@@ -131,7 +131,6 @@ export default implementDaemon(manifest, {
             github,
             cache,
             logs: jobLogs,
-            redaction: kernel.redaction,
             projects: needs.projects,
             accounts: needs.gitAccounts,
             ferret: {

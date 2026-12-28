@@ -275,7 +275,7 @@ export function PullPageView({
     // A link in anybody's words here stands in THIS project, whatever chat the page is beside.
     <LinkPlaceProvider project={address.project}>
       <Page
-        className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel pt-xs' : 'flex-1 p-xs'}`}
+        className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel pt-0' : 'flex-1 p-xs pt-0'}`}
         data-pull-page={`${address.owner}/${address.name}#${String(address.number)}`}
         data-pull-side={side === undefined ? undefined : ''}
       >
@@ -285,7 +285,7 @@ export function PullPageView({
           </PageBar>
         )}
         <div
-          className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start ${side === undefined ? 'gap-panel' : 'gap-xs'}${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
+          className={`mx-auto w-full min-w-0 ${side === undefined ? 'grid max-w-4xl content-start gap-panel' : page === undefined ? 'grid content-start gap-xs' : 'flex flex-col gap-xs'}${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
         >
           {side !== undefined && page === undefined && (
             <div className="grid gap-xs">

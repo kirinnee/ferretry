@@ -1,4 +1,4 @@
-import { ApiError, queryValue, type Redaction } from '@ferretry/kernel/contract';
+import { ApiError, queryValue } from '@ferretry/kernel/contract';
 import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import { type ProjectsApi, ProjectIdSchema } from '@ferretry/plugin-projects/contract';
@@ -11,8 +11,6 @@ export interface CiRouteDeps {
   readonly reader: CiReader;
   readonly projects: Pick<ProjectsApi, 'find'>;
   readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog'>;
-  /** The kernel's masker: a value this machine keeps secret leaves here as a mark, whatever a build wrote into its log. */
-  readonly redaction: Pick<Redaction, 'read'>;
 }
 
 /** GitHub's own bounds on a branch name and a run's attempts. */

@@ -41,8 +41,6 @@ export interface OwnPage {
   readonly to: string;
   /** Opens it as a tab beside the chat on screen; `false` where there is no such column (a phone, a page that is no chat): `to` is then the way. */
   readonly here: () => boolean;
-  /** What to call it in place of a bare address, once that is known. What is drawn must keep its size. */
-  readonly label?: (() => ReactNode) | undefined;
 }
 
 export interface OwnPages {

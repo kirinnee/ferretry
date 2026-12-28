@@ -3,7 +3,7 @@
  * inside the job's own span (so the bar says what share of the job a step took, and where it sat).
  *
  * The header is a real button (`aria-expanded`); the "Logs on GitHub" link sits BESIDE it, never inside, so a tap on one
- * can never be a tap on the other. Under an open job is its log (`ci-log.tsx`), above its steps.
+ * can never be a tap on the other. A failed job also offers "Show log" (`ci-log.tsx`), which reads its log on demand.
  */
 import { ExternalLink, useMotionAllowed } from '@ferretry/app/ui';
 import { ChevronRight, Turtle } from 'lucide-react';
@@ -114,13 +114,11 @@ export interface CiJobViewProps {
   readonly onToggle: () => void;
   /** The step number that took longest in the whole run, when it is in this job. */
   readonly slowestStep: number | undefined;
-  /** What reads a log; without it the job only links to GitHub. */
+  /** What reads a log; with it, a failed job offers "Show log". Without it the job only links to GitHub. */
   readonly logs?: { readonly client: PullsClient; readonly scope: CiScope };
-  /** Its log is read when the job is drawn open; else on a press ("Show log"). */
-  readonly readLog?: boolean;
 }
 
-export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, logs, readLog = false }: CiJobViewProps) {
+export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, logs }: CiJobViewProps) {
   const bodyId = `ci-job-${job.id}`;
   // How many steps are drawn: a job may carry 500, so a page of them at first, then twice as many each time asked.
   const [limit, setLimit] = useState(STEPS_FIRST_PAGE);
@@ -165,15 +163,8 @@ export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, lo
       </div>
       {open && (
         <div id={bodyId} className="border-t border-border-soft px-control-x py-1">
-          {logs !== undefined && job.status !== 'skipped' && (
-            <JobLogView
-              client={logs.client}
-              ended={jobSettled(job)}
-              jobId={job.id}
-              jobName={job.name}
-              read={readLog}
-              scope={logs.scope}
-            />
+          {logs !== undefined && job.status === 'failed' && (
+            <JobLogView client={logs.client} scope={logs.scope} jobId={job.id} jobName={job.name} />
           )}
           {job.queuedMs > 0 && (
             <p className="m-0 py-0.5 text-meta text-muted" data-ci-queued={job.queuedMs}>

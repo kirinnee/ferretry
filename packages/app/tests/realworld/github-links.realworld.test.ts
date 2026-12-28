@@ -4,7 +4,7 @@
  *
  * Asserted at 1280: a pull request, a comment of it, a comment on a line, a CI job and an issue pressed in the chat each stand in a tab beside
  * it, at the place the link names, while the chat stays; a repository that is not the project's stays a link to GitHub, and so does any press
- * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
+ * with Ctrl. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Page } from 'playwright-core';
@@ -26,8 +26,8 @@ const open = async (page: Page, goto: (path: string) => Promise<void>, path: str
   await settled(page, { within: 30_000 }).catch(() => undefined);
 };
 /** Presses the link and waits for what it leads to, in view. */
-const press = async (page: Page, href: string, lands: string, within = '') => {
-  await page.locator(`${within} a[data-own-page][href="${href}"]`).first().click();
+const press = async (page: Page, href: string, lands: string) => {
+  await page.locator(`a[data-own-page][href="${href}"]`).first().click();
   const place = page.locator(lands).first();
   await place.waitFor({ timeout: 20_000 });
   await page.waitForTimeout(400);
@@ -36,6 +36,25 @@ const press = async (page: Page, href: string, lands: string, within = '') => {
     return box.height > 0 && box.bottom > 0 && box.top < window.innerHeight;
   });
   expect(seen, `${lands} is in view`).toBe(true);
+  // However far down the link led, the way back is in view, and nothing of the page shows above it.
+  const back = await page
+    .locator('[data-pull-back]:visible')
+    .first()
+    .evaluate(button => {
+      let bar: Element = button;
+      while (getComputedStyle(bar).position !== 'sticky' && bar.parentElement !== null) bar = bar.parentElement;
+      let scroller: Element | null = bar.parentElement;
+      while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight + 1) scroller = scroller.parentElement;
+      const box = bar.getBoundingClientRect();
+      const own = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(own.left + own.width / 2, own.top + own.height / 2);
+      const top = scroller === null ? box.top : scroller.getBoundingClientRect().top + scroller.clientTop;
+      return {
+        seen: hit !== null && button.contains(hit),
+        above: scroller !== null && scroller.scrollTop > 0 ? Math.round(box.top - top) : 0,
+      };
+    });
+  expect(back, `the way back from ${lands}`).toEqual({ seen: true, above: 0 });
 };
 const tabs = (page: Page) =>
   page.evaluate(() =>
@@ -50,20 +69,11 @@ const PLACES: readonly (readonly [string, string, string, string])[] = [
   ['issue', `${HOME}/issues/12`, '[data-issue-header]', 'Issue #12'],
 ];
 
-/** The words of the first link to `href`, as a person reads them. */
-const words = async (page: Page, href: string): Promise<string> =>
-  (await page.locator(`a[data-own-page][href="${href}"]`).first().innerText()).replace(/\s+/gu, ' ').trim();
-
 describe('links to GitHub in the chat', () => {
   for (const scheme of ['dark', 'light'] as const) {
     it(`each opens its own tab beside the chat at 1280, ${scheme}`, () =>
       scene.open({ width: 1280, scheme }, async (page, run) => {
         await open(page, run.goto, CHAT, scheme);
-        await page.waitForSelector('a[data-own-page] [data-link-label="pull"] [data-link-ci="failing"]', {
-          timeout: 20_000,
-        });
-        expect(await words(page, `${HOME}/pull/42`)).toStartWith('#42 Water the beds by a timer');
-        expect(await words(page, `${HOME}/issues/12`)).toBe('the leaking hose');
         await run.shot(page, `1280-${scheme}-chat`);
         for (const [name, href, lands, tab] of PLACES) {
           await press(page, href, lands);
@@ -107,44 +117,6 @@ describe('links to GitHub in the chat', () => {
       expect((await tabs(page)).join('|')).toBe(before);
       expect(await page.locator('[data-pull-header]').count()).toBe(0);
     }));
-});
-
-describe('the red check of a pull request', () => {
-  for (const [width, scheme] of [
-    [1280, 'dark'],
-    [1280, 'light'],
-    [390, 'dark'],
-    [390, 'light'],
-  ] as const)
-    it(`leads to its job, the end of its log in view, at ${String(width)}, ${scheme}`, () =>
-      scene.open({ width, scheme }, async (page, run) => {
-        await open(page, run.goto, CHAT, scheme);
-        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
-        await page.locator('[data-pull-tab="ci"]').first().click();
-        await press(
-          page,
-          `${HOME}/actions/runs/1002/job/5`,
-          '[data-ci-job="5"] [data-ci-log-ready]',
-          '[data-pull-ci-tab]',
-        );
-        const line = (words: string) => page.locator('[data-ci-log-line]', { hasText: words }).first();
-        await line('The pump test ended with exit code 1.').waitFor({ timeout: 20_000 });
-        // Its box stands at the end: the last line is inside the box's own window.
-        const inBox = await line('The pump test ended').evaluate(row => {
-          const box = row.closest('section[tabindex]')?.getBoundingClientRect();
-          const own = row.getBoundingClientRect();
-          return box !== undefined && own.top >= box.top - 1 && own.bottom <= box.bottom + 1;
-        });
-        expect(inBox).toBe(true);
-        await run.shot(page, `${String(width)}-${scheme}-log`);
-        await page.locator('[data-ci-log-search]').first().fill('no water');
-        await page.keyboard.press('Enter');
-        await page.locator('[data-ci-log-here] mark').waitFor({ timeout: 10_000 });
-        await run.shot(page, `${String(width)}-${scheme}-search`);
-        // Nothing pushes the page sideways.
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        expect(run.errors).toEqual([]);
-      }));
 });
 
 describe('the same link in an item, a topic and a task', () => {

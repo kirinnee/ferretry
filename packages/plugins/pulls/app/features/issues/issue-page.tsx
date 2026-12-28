@@ -289,7 +289,7 @@ export function IssuePageView({
   return (
     <LinkPlaceProvider project={address.project}>
       {side === undefined ? (
-        <main className="h-full min-h-0 overflow-y-auto p-panel pt-xs" data-issue-page={name}>
+        <main className="h-full min-h-0 overflow-y-auto p-panel pt-0" data-issue-page={name}>
           <PageBar daemon={daemon} onNavigate={onNavigate} project={address.project}>
             {again}
           </PageBar>
