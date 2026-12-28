@@ -147,7 +147,7 @@ export function createPrLinks(options: BoardCreateOptions): string[] {
 }
 
 /** The ask `--approval` / `--thread` names, as `fy ask` takes it (`^A12` or `A12`), or a topic (`T12`). */
-export const requireAgendaFlag = (flag: string, value: string): string => {
+const requireAgendaFlag = (flag: string, value: string): string => {
   const parsed = AskIdTextSchema.safeParse(askIdOfTopicReference(value.trim()) ?? stripAskReferenceSigil(value));
   return parsed.success
     ? parsed.data

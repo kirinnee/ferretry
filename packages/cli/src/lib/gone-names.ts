@@ -21,7 +21,7 @@ const oneHarness =
   (act: string) =>
   (typed: TypedLine): string => {
     const words = typed.rest.split(' ');
-    const named = words.find(word => HARNESSES[word] !== undefined);
+    const named = words.find(word => Object.hasOwn(HARNESSES, word));
     const rest = words.filter(word => word !== '' && word !== named);
     return [typed.binary, 'harness', HARNESSES[named ?? 'claude'], act, ...rest].join(' ');
   };
