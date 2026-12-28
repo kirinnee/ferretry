@@ -120,7 +120,16 @@ export function MarkdownDiffView(props: MarkdownDiffProps): ReactNode {
     <ReferenceSurfaceProvider surface={{}}>
       <AddressesShown>
         <ViewerBoundary fallback={fallback} newText={props.newText} oldText={props.oldText}>
-          <Suspense fallback={fallback}>
+          <Suspense
+            fallback={
+              <>
+                <p className="m-0 px-3 py-1 text-meta text-muted" data-md-diff-loading="" role="status">
+                  Loading the view
+                </p>
+                {fallback}
+              </>
+            }
+          >
             <Provided {...props} />
           </Suspense>
         </ViewerBoundary>
