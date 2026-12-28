@@ -7,6 +7,7 @@ import type { Word } from '@ferretry/kernel/contract';
 import { defineConfig, definePort, defineState } from '@ferretry/kernel/contract';
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { PROJECT_FILE_NAME, type ProjectToolsFile, ProjectToolsFileSchema } from './install.ts';
+import { GrantsFileSchema } from './tool-acts/grants.ts';
 import { actsLoosens } from './tool-acts/loosen.ts';
 import { AskedUpdatesSchema, KeptBuildsSchema, pinLoosens } from './update.ts';
 import type { ToolCommand, ToolCommandResult } from './run.ts';
@@ -65,6 +66,16 @@ export const TOOLS_APPROVALS_STATE = defineState({
   format: 1,
   schema: AskedUpdatesSchema,
   maxBytes: 1024 * 1024,
+});
+
+/** `state/tools/tool-grants.json`: the yes that lasts for a tool with a login (point 129), one list for the machine; read, taken from and written in ONE step on the file's own chain. */
+export const TOOL_GRANTS_STATE = defineState({
+  name: 'tool-grants',
+  path: 'tool-grants.json',
+  store: 'json',
+  format: 1,
+  schema: GrantsFileSchema,
+  maxBytes: 256 * 1024,
 });
 
 /** `state/tools/search/<pin>.json`: the Nix channel's package list as compact entries, one copy, for the pin it was read at (TL-1). */

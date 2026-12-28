@@ -11,6 +11,7 @@ import { defineState } from '@ferretry/kernel/contract';
 import {
   TOOL_INSTALLS_CONFIG,
   TOOLS_APPROVALS_STATE,
+  TOOL_GRANTS_STATE,
   TOOLS_BUILDS_STATE,
   TOOLS_PACKAGES_STATE,
   CHANNEL_HOST,
@@ -330,6 +331,7 @@ export default definePlugin({
       TOOLS_SEARCH_STATE,
       TOOLS_BUILDS_STATE,
       TOOLS_APPROVALS_STATE,
+      TOOL_GRANTS_STATE,
       TOOL_AUTHORING_SKILLS,
     ],
     config: [TOOL_INSTALLS_CONFIG],
