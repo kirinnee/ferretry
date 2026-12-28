@@ -139,13 +139,22 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
   };
   const call = async <T>(plugin: string, route: string, body: unknown, shot?: string): Promise<T> => {
     const { world, page } = requireReady();
+    const sameDocument = await page.evaluate(
+      () => (window as unknown as { minuteWalkDocument?: boolean }).minuteWalkDocument === true,
+    );
+    if (!sameDocument) throw new Error('the app opened another document after the unlock');
     await startPageCall(page, world.daemonId, plugin, route, { body, quiet: false });
     const end = Date.now() + 30_000;
     while (!(await pageCallDone(page)) && Date.now() < end) {
       const confirm = page.locator('[data-step-up-confirm]').last();
-      if (await confirm.isVisible()) {
+      if ((await confirm.isVisible()) && (await confirm.isEnabled({ timeout: 500 }).catch(() => false))) {
         if (shot !== undefined) await picture(shot);
-        await confirm.click();
+        if (
+          !(await pageCallDone(page)) &&
+          (await confirm.isVisible()) &&
+          (await confirm.isEnabled({ timeout: 500 }).catch(() => false))
+        )
+          await confirm.click();
       }
       await page.waitForTimeout(50);
     }
@@ -204,6 +213,9 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         await page.getByRole('button', { name: 'Connect', exact: true }).click();
         const first = page.locator('[data-first-passkey-add], [data-step-up-first-passkey]').first();
         await first.waitFor({ timeout: 60_000 });
+        await page.evaluate(() => {
+          (window as unknown as { minuteWalkDocument: boolean }).minuteWalkDocument = true;
+        });
         await picture('first-passkey-offer');
         await first.click();
         await page
@@ -224,10 +236,14 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         });
         const total = await count();
         if (total !== 1) throw new Error(`first registration/unlock produced ${total} assertions`);
+        const sameDocument = await page.evaluate(
+          () => (window as unknown as { minuteWalkDocument?: boolean }).minuteWalkDocument === true,
+        );
+        if (!sameDocument) throw new Error('Continue opened another document after the unlock');
         ready = true;
         started = Date.now();
         lastPasskeyAt = started;
-        return `required passkeys; createdCounter=${[...registrationCounters.values()].join(',')} unlockAssertions=${total}; signed app and worker on loopback`;
+        return `required passkeys; createdCounter=${[...registrationCounters.values()].join(',')} unlockAssertions=${total}; sameDocument=${sameDocument}; signed app and worker on loopback`;
       } catch (reason) {
         await picture('setup-failed').catch(() => undefined);
         if (page !== undefined)
