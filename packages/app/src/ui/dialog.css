@@ -7,6 +7,8 @@
      - height by content: a short body makes a short dialog;
      - ONE scroll container, the body, and a scroll bar only when its content overflows
        (`overflow-y: auto`, never `scroll`); never a sideways one (`overflow-x: hidden`).
+   The `left` form is a list that comes from the left edge of the view it belongs to: the screen on a phone, the column itself
+   (`data-area`, its place in `--area-*`) where that view is a column. A press anywhere beside it closes it.
    A body that holds its own scroller (a search box above a long list) takes `data-scroller="content"`:
    the body then clips and the child scrolls, so there is still exactly one. */
 
@@ -56,6 +58,34 @@
   border: 0;
   border-radius: 0;
   padding: var(--inset-top) var(--inset-right) var(--safe-bottom) var(--inset-left);
+}
+.fy-dialog[data-variant='left'] {
+  display: block;
+  padding: 0;
+}
+.fy-dialog[data-variant='left'] .fy-dialog__scrim {
+  background: transparent;
+}
+.fy-dialog[data-variant='left'] .fy-dialog__scrim::before,
+.fy-dialog[data-variant='left'] .fy-dialog__panel {
+  position: absolute;
+  top: var(--area-top, 0);
+  left: var(--area-left, 0);
+  height: var(--area-height, 100%);
+}
+.fy-dialog[data-variant='left'] .fy-dialog__scrim::before {
+  width: var(--area-width, 100%);
+  background: var(--scrim, rgb(0 0 0 / 0.4));
+  content: '';
+}
+.fy-dialog[data-variant='left'] .fy-dialog__panel {
+  width: min(calc(var(--area-width, 100vw) - 56px), 22rem);
+  max-height: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.fy-dialog[data-variant='left']:not([data-area]) .fy-dialog__panel {
+  padding: var(--inset-top) 0 var(--safe-bottom) var(--inset-left);
 }
 /* DARK: a dark panel on a near-black scrim has only its 1px edge to say where it ends, and the shared panel's decorative
    hairline (`--border`) read 1.1-2.1:1 against the scrim in six of the twelve dark palettes. The control edge
@@ -133,6 +163,14 @@
     from {
       opacity: 0;
       transform: translateY(6px);
+    }
+  }
+  .fy-dialog[data-variant='left'] .fy-dialog__panel {
+    animation-name: fy-dialog-from-left;
+  }
+  @keyframes fy-dialog-from-left {
+    from {
+      transform: translateX(-100%);
     }
   }
 }
