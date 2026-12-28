@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { PageBody, type PageStands } from '../../../app/views/detail/page-body.tsx';
 import { useEffect, useRef } from 'react';
 import { type PagePictures, type PictureRead, usePagePictures } from '../../../app/hooks/use-page-pictures.ts';
@@ -12,6 +13,7 @@ ensureDom();
 let view: Mounted | null = null;
 // The page of these tests says "load" of a picture the moment it has an address. Here it is said by the row, when it is time.
 const pictureEvent = HTMLImageElement.prototype.dispatchEvent;
+const putBack = rememberOwn(HTMLImageElement.prototype, 'dispatchEvent');
 let mine: Event | null = null;
 beforeEach(() => {
   HTMLImageElement.prototype.dispatchEvent = function (event) {
@@ -19,7 +21,7 @@ beforeEach(() => {
   };
 });
 afterEach(async () => {
-  HTMLImageElement.prototype.dispatchEvent = pictureEvent;
+  putBack();
   await view?.unmount();
   view = null;
 });

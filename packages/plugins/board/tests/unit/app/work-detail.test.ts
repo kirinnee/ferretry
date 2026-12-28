@@ -33,7 +33,7 @@ describe('triageView', () => {
       { label: 'Risk', value: 'medium (data)' },
       { label: 'Spec depth', value: 'full' },
       { label: 'Goes to', value: 'discovery first' },
-      { label: 'Find out', value: 'survey' },
+      { label: 'Discovery', value: 'survey' },
       { label: 'Performance', value: 'felt: latency > memory' },
     ]);
     expect(view?.questions).toHaveLength(6);

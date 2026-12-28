@@ -350,15 +350,22 @@ is the one that skips the spec step).
 
 ### A task nobody triaged
 
-A helper's task is born in New and nobody writes its triage. So that it never sits in New for good, the Board gives it a **quick
-path** (below). **The owner's own ask is the exception: it is triaged first.** Whose ask it is is read on **the task and every task
-above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and his ask can be put under
-an agent's task, so reading one task alone would let either go round the rule. While such a task stands in New with no triage, no
-ferret starts on it by the quick path:
+**Everything goes through triage** (the owner, 27 Dec 2026). A task nobody triaged is not begun: work on it is refused with ONE sentence that holds the
+command, and nothing else ever is: a ferret starts, a task is made, a pull request and a merge are recorded, a turn ends (`daemon/lib/work/triage-first.ts`).
+
+- **A part is triaged with its lead's task.** A helper's task, and a sub-task a ferret made, under a TRIAGED task goes to work at the start on it, with the smallest
+  true record and the origin `part`. While that task is not at work itself (it waits for its yes, or is a Discovery) the part is a Discovery too: it reads and
+  changes nothing. Under a task nobody triaged a helper gets no task at all, silently. A helper never triages.
+- **Never a part:** the owner's own ask, anything under their untriaged ask, and a task that came out of a Discovery, wherever it stands, with what is under it.
+- **A triaged tiny sub-task** waits in New until the task above it is at work, and begins with it.
+- **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
+
+Whose ask it is is read on **the task and every task above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and
+his ask can be put under an agent's task. While a task stands in New with no triage:
 
 - a ferret that **hands it on** (`fy new --task`), **claims** it, or runs a plain `fy new` while its own focus task is itself still
   in New under such an ask, is refused before anything is written or launched, with one sentence that names the command
-  (`fy task triage <id> --kind … --size … --risk …`; a `--no <question>` answer needs `--discovery`; a helper asks its lead to run
+  (`fy task triage <id> --kind … --size … --risk …`; a helper asks its lead to run
   it). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
   (`fy new --task <other task>`, or `fy task focus <other task>` first). The dependency is judged first, then this hold, so a start
   of his ask that waits on another task is still refused `blocked-by`;
@@ -379,13 +386,13 @@ and that it is started with `fy new --task <id> …` once what it waits for is f
 `heldInNew` answers for it, so its merge and its done are not silent.
 
 After the triage the Board decides by what the record says. **Tiny, low risk, all clear, no risk tag, no emergency, no discovery, no
-blocking assumption** on his own top task: the Board itself marks it `quick` and moves it to work in the same write, held by the ferret
-that triaged it (reason "his ask, triaged tiny, low risk and clear: no spec step"); this keeps "direct and no-code work goes fast". A
+blocking assumption**, whoever asked, and nothing above it that waits for a yes: the Board itself marks it `quick` and moves it to work in the same write, held by the ferret
+that triaged it (reason "triaged tiny, low risk and clear: no spec step"); this keeps "direct and no-code work goes fast". A
 quick task of any kind finishes by its done (a `make` task through built). A tiny ask that waits on another task is not moved: it
 takes the spec. Anything else takes the normal spec and his yes. Its intent stands on the topic as the task's own
 **title**, stage and lane (the topic's to-do list), as for every task; the why and the done-when are not stored there.
-`TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
-gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
+A Watch of any size is never ended by its ferret's done: only by its window, its lead or the owner. A **Discovery** of any size goes to work the same way, for it
+changes nothing ([The end of a Discovery](#the-end-of-a-discovery)). A task already at work before this rule keeps its mark and goes on to built and done as before.
 
 **A job ends on one result item** (`daemon/lib/work/job-result.ts`, `job-result-service.ts`). The ferret decides what is tiny, does it, checks it and tells the owner with one plain item. When it told him
 nothing, the Board does: "Done: <title>", "Finished without a loop.", "Nova says: …" and **Got it**. When a round passed it, it says "One other ferret reviewed it." instead (read from the review mark). The words are the ferret's own (what it said with its done, else its last line in the chat, else the
@@ -417,15 +424,15 @@ only what is clearly about another: the item names that one and not this, it was
 more when a task called tiny earlier goes to work. When they cannot be read, a tiny task waits and the ferret is told to try again. GAP: words pressed when a tiny task is at work already (one that was parked meanwhile gets its plan first).
 GAP: only a ferret's newest 1,000 items are looked at (by when they were raised): his words on an older one do not hold its tiny task.
 
-**Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
-done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
-`fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
-rule for find-out children first: Work 5).
+For a TINY task everything it says of itself is read, whoever wrote it: title, ask, brief, the line "what it changes", its answer, and the title and ask of
+the tasks above it and of the wish it came out of.
 
-Every other task takes the quick path:
+**Not covered:** a second task under a tiny one does not stop it; a ferret that changes the work without a new triage.
 
-1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
-   record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
+The quick path, of a part and of a tiny task:
+
+1. When a ferret **starts** work on a part (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
+   record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "part of &F1, triaged there") and moves it to **work**
    (Doing). There is **no spec step**: the move from triage to work is allowed for a task that carries the `quick` mark and for
    no other. **A dependency holds it like any stage move**: the quick path uses the same admission as an explicit move (the stage
    rules, handed what the task still waits on, read inside the write after the clash queue is settled). A start or a claim of a task
@@ -453,6 +460,34 @@ Every other task takes the quick path:
 
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.
+
+### A plain question makes no task
+
+The daemon makes a task for the owner's first message to a ferret (its ask has the source `owner (first message)`). When the turn **only read** and gave an
+answer, that task goes out of sight at the turn's end: on no board, in no list, in no count, and nobody is reminded of it (`daemon/lib/board/held-ready.ts`).
+
+- **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, and ONE plain command of `ls cat head tail grep rg find wc pwd`, `git
+status|log|diff|show` and `fy … show|ls|search`, with pipes only between them; and the ferret's own small item (`fy agenda add`). Anything else, or in doubt, is work.
+- **It comes back** at the first write of it (a triage, a pull request), at a turn that did something, and when a turn or the ferret ended with no answer. Once
+  anything was done with it, it never goes out of sight again. Tasks from before, and tasks somebody made, never do.
+- At its triage what the owner wrote since is **added** to its ask, never put in its place, and an older "just do it" is no word for the later work.
+- It is stored as a `private` task with the default source, which no other top-level task of the owner's is: there is no field for it.
+
+### The end of a Discovery
+
+Only the kind `find-out` has a discovery, and everybody reads it as **Discovery** (`kindWord`; `--kind discovery` is taken). A make, act or watch with something
+unknown that blocks it is refused at its triage with the command that makes it a Discovery (`daemon/lib/work/triage-given.ts`; an emergency goes first).
+
+- `fy task answer F12 --text "…" --next "make | <title> | <what it changes>"` (`POST /v1/board/tasks/:taskId/answer`): the answer (`work.answer`), the end and ALL next
+  tasks in one write (`answer-service.ts`). The same command again makes nothing twice: a title that is there stays as it is.
+- **A next task** is born in New beside the Discovery, never under it, and is triaged by itself. Project, topic, owner, visibility, the ask and whose ask it is come from the
+  Discovery's own record. Its origin names the Discovery, the line "what it changes" and the wish's risk; a triage that says less is refused until `--less-risk "<why>"`.
+- **It ends only from work.** Refused: while its design waits for the yes, while a part of it is open, and when a pull request hangs on it (it changed something, so it takes a
+  plan and its yes). On one that is done a better text takes the place of the old one, which stays in the story; after a person's yes the first text stands and the new one is beside it (`answer.later`).
+- A plain `fy signal done "<words>"` of the ferret that holds it, or `fy task stage F12 done --reason`, ends it too: the words are the answer.
+- **It never looks done while work goes on:** `TaskView.goesOn` counts its next tasks that are open (done, dropped, failed and replaced ones are not).
+- `fy task unknown F12 "<question>"` (`POST …/unknown`): something unknown on the way. A Discovery under F12, triaged and at work, and F12 waits for it (`work.asks`, at most 8).
+  Its answer may show that a tiny F12 is one of the four: then it is not tiny any more and gets its plan.
 
 **Retired in 5.0** (owner rule 2026-12-20: no backward compatibility): there is no lane set to propose, edit or confirm,
 no lane template, no `enterOn` trigger, no gate lane or `ownerGate`, no workflow, no lane proposal ask and no lane editor;
@@ -1197,11 +1232,13 @@ Two writes give a task its Work shape and move it. Both call part A's rules and 
 (`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
 first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
 
-| Write                         | CLI                                        | Route                                 |
-| ----------------------------- | ------------------------------------------ | ------------------------------------- |
-| write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
-| move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
-| answer a stop the rounds made | (the Loops item's buttons)                 | `POST /v1/board/tasks/:taskId/hold`   |
+| Write                         | CLI                                        | Route                                  |
+| ----------------------------- | ------------------------------------------ | -------------------------------------- |
+| write the triage record       | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage`  |
+| end a Discovery               | `fy task answer <id> --text … [--next …]`  | `POST /v1/board/tasks/:taskId/answer`  |
+| ask something unknown         | `fy task unknown <id> "<question>"`        | `POST /v1/board/tasks/:taskId/unknown` |
+| move to another stage         | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`   |
+| answer a stop the rounds made | (the Loops item's buttons)                 | `POST /v1/board/tasks/:taskId/hold`    |
 
 - **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
   it. A helper never triages (that is its lead's call); it moves only a task it holds.
@@ -1216,9 +1253,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     **its kind (`act`)** whatever the record says and routes by clarity alone, so it never makes a mitigation of its own (one
     child, not a chain). The parent does not leave `triage` for `discovery` or the spec until that mitigation is **done**
     (mitigate first, then investigate): the hold is read from the ids stored on the PARENT (below) and the child's stored origin, so `undepend`, `reparent` and a build cannot release it.
-  - **A vague task** (`scoping-with-owner`) makes a `find-out` child "Scope: …" whose brief names the inquiry `scoping`, owned
-    by the same lead; the parent waits on it. The child stores its origin (a scoping of the parent) and stays a `find-out`; the
-    parent neither records a `clear` discovery nor reaches the spec until that child is **done**.
+  - **A vague wish** IS a Discovery; no child is made for it any more. A scoping child from before stays a `find-out` and holds its parent until it is **done**.
   - **A hold is a recorded fact** (`daemon/lib/work/holds.ts`), never a dependency edge or the child's parent pointer: the
     mitigation and scoping children by the ids the triage stored on the parent's block (`work.made`, written by the same
     write that made them, kept only if the child's stored origin names the parent), a fanned-out discovery by the task ids stored
@@ -1238,7 +1273,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   - The answer to a plan that is taken at once (`fy task spec`, or a lead's `fy task approve`) names the step after it when a loop was decided and one can run: "Now start the rounds of &F12 and build
     nothing yourself: fy round start F12 …", the words the owner's yes gives a lead (`nextStep`, `daemon/spec-wiring.ts`). Nothing is said when the Board starts the task itself, the merge builds it, or no rounds can run.
     A `fy task loop` whose answer was written ends well (exit 0) also when the plan has to be written again; the same `next` line says so.
-  - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the plan: <title>"). The daemon takes it only while the title is still
+  - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the spec: <title>"). The daemon takes it only while the title is still
     the one it cut from the wish (`isBornTitle`), inside the triage's own write; a title somebody set stays and the answer says so in one line. No `--title` changes nothing.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
     made counts wherever it sits now).
@@ -1571,7 +1606,7 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`). It is never raised again, whatever state its agenda stands in
   (open, answered, closed without a pick), and never once the topic has a word. The rule is `topic-word-rule.ts`. A task a session starts
   with is born titled by the ferret's own title (`--name`), else the brief's own words, else "New work" (never the ferret's callsign), and
-  its plan is asked as "Approve the plan: <title>" (while the title is still "New work", the first words of the plan's goal).
+  its plan is asked as "Approve the spec: <title>" (while the title is still "New work", the first words of the plan's goal).
   The item shows the plan of exactly the version the yes is for: its first screen says the goals under "Done when" (five, then how many more), which decisions are new in the words of the plan (three, then how many more; a row that says `owner:` or `rule:` at its FRONT is only counted, and it still asks: only a mark at the end counts for who says yes),
   and what is hard to undo; the tab Plan holds every word of it (over more than one tab when it is long).
   **What is approved is shown whole**: every text with a yes beside it (that tab, the plan on the task's page and in an item, a design's page) goes through ONE function

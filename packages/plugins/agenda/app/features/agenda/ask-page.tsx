@@ -877,7 +877,7 @@ export function AskPage({
   const notWanted =
     shown !== undefined &&
     !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
-  /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the plan") shows a code block as code. */
+  /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the spec") shows a code block as code. */
   const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */

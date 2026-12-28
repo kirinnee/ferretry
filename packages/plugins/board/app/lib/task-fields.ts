@@ -22,6 +22,8 @@ export const taskFields = (
     ['Project', projectName(task.projectId)],
     ['Type', kindLabel(task.kind)],
     ['Work', `${kindWord(work.kind)}: ${WORK_KIND_HINT[work.kind].toLowerCase()}`],
+    // A helper triages nothing: its task was triaged with the one it is a part of.
+    ['Part of', work.origin?.kind === 'part' ? `${formatTaskRef({ id: work.origin.of })}, triaged there` : null],
     ['Stage', laneWords(task, laneNameOf(task.lane))],
     ['Priority', work.priority],
     ['Deadline', work.deadline === undefined ? null : absoluteTime(work.deadline)],

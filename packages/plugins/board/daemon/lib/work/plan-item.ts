@@ -1,6 +1,6 @@
 /**
- * THE WORDS OF "APPROVE THE PLAN" (pure). The owner says yes to one stored version of one plan, so the item shows THAT text: what will be
- * done and what is hard to undo on its first screen, and the whole plan, word for word, in the tab Plan.
+ * THE WORDS OF "APPROVE THE SPEC" (pure). The owner says yes to one stored version of one plan, so the item shows THAT text: what will be
+ * done and what is hard to undo on its first screen, and the whole plan, word for word, in the tab Spec.
  *
  * The plan is a ferret's text and the rest is the program's: every ferret word stands behind "The plan says", and is written as the board shows
  * every text that is approved (`contract/work/plan-letters.ts`).

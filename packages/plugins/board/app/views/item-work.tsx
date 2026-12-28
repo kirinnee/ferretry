@@ -6,6 +6,7 @@
  *    approval (`approve: 'host'`), without it.
  *  - `design`: the pages its Discovery put out, with what it found (`design-document.tsx`), and the same two ways to say yes.
  *  - `plans`, `discovery`, `result`: the same documents the task's page shows.
+ *  - `from-discovery`: what the task changes, and the answer of the Discovery it came from, as its page shows them.
  *  - `documents`: nothing is drawn; the item is told which documents the task has, and shows each as a tab by itself.
  *  - `cards`: the task and its children in their lanes, the same mini board a chat block draws (`embed.tsx`), live through `board.changed`.
  *  - A task that is unknown, that this caller cannot read, a board that cannot be read, or a document the task has not got is ONE sentence, never
@@ -19,8 +20,10 @@ import { useBoardTask } from '../hooks/use-board.ts';
 import { useDesign } from '../hooks/use-design.ts';
 import type { FerretNames } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
+import { navigateTo } from '../lib/navigate.ts';
 import { TASK_DOCUMENTS, type TaskDocumentKind } from '../lib/task-documents.ts';
 import { DesignDocument } from './design-document.tsx';
+import { FromDiscovery, WhatItChanges } from './detail/from-discovery.tsx';
 import { TaskEmbed } from './embed.tsx';
 import type { BoardRuntime } from './runtime.ts';
 import { SpecDocument, type SpecSeen } from './spec-document.tsx';
@@ -30,7 +33,7 @@ import { documentText, TaskDocument } from './task-document.tsx';
 export interface ItemWorkProps {
   readonly item: string;
   readonly task: string;
-  readonly kind: 'design' | 'spec' | 'plans' | 'discovery' | 'result' | 'cards' | 'documents';
+  readonly kind: 'design' | 'spec' | 'plans' | 'discovery' | 'result' | 'cards' | 'from-discovery' | 'documents';
   readonly stamp: string;
   readonly approve?: 'here' | 'host';
   readonly onSpec?: (seen: SpecSeen | null) => void;
@@ -42,13 +45,13 @@ export interface ItemWorkProps {
 
 /** One document a task has, by the name its tab gets. */
 export interface NamedDocument {
-  readonly kind: 'discovery' | 'design' | 'spec' | 'plans';
+  readonly kind: 'from-discovery' | 'discovery' | 'design' | 'spec' | 'plans';
   readonly name: string;
   /** The task it is read from, where that is another one: the Discovery this task came from. */
   readonly task?: string;
 }
 
-const KINDS: readonly unknown[] = ['design', ...TASK_DOCUMENTS, 'cards', 'documents'];
+const KINDS: readonly unknown[] = ['design', ...TASK_DOCUMENTS, 'cards', 'from-discovery', 'documents'];
 
 /** A narrowing for the panel: the props are untyped at the shell, so the panel checks what it reads. */
 export const isItemWorkProps = (props: unknown): props is ItemWorkProps => {
@@ -133,8 +136,7 @@ function Documents({
   readonly stamp: string;
   readonly onDocuments: ItemWorkProps['onDocuments'];
 }) {
-  const from = discoveriesOf(task.work);
-  const [origin] = from;
+  const [origin] = discoveriesOf(task.work);
   const source = useBoardTask(runtime.store, origin === undefined ? undefined : THIS_MACHINE, origin ?? '');
   const [designs, setDesigns] = useState<ReadonlyMap<string, boolean>>(new Map());
   const onKnown = useCallback(
@@ -148,11 +150,7 @@ function Documents({
     own === undefined || theirs === undefined
       ? null
       : [
-          ...from.map(of => ({
-            kind: 'discovery' as const,
-            name: from.length === 1 ? 'From discovery' : `From ${of}`,
-            task: of,
-          })),
+          ...(origin === undefined ? [] : [{ kind: 'from-discovery' as const, name: 'From discovery' }]),
           ...(documentText('discovery', task, []) === null ? [] : [{ kind: 'discovery' as const, name: 'Discovery' }]),
           ...(own
             ? [{ kind: 'design' as const, name: 'Design' }]
@@ -253,6 +251,15 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
           store={runtime.store}
           task={state.task}
         />
+      );
+    if (slot.kind === 'from-discovery')
+      return (
+        <div className="fy-item-work" data-item-work="from-discovery" data-task={id}>
+          <WhatItChanges task={state.task} />
+          {discoveriesOf(state.task.work).map(of => (
+            <FromDiscovery id={of} key={of} machine={THIS_MACHINE} onNavigate={navigateTo} store={runtime.store} />
+          ))}
+        </div>
       );
     if (slot.kind !== 'spec')
       return (

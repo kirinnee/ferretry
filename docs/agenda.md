@@ -1125,18 +1125,26 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   `about`, `where`, `need`, `tabs` (each 1 to 3 sentences of at most 320 characters, or the word `not-needed`; a longer one goes in a tab), the
   parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. The first sentence of `need` is always in view: keep it
   under 45 characters. Every part is said every time. `not-needed` exists only in the file: the plain version never holds an empty part.
-- **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
-  `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
+- **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or something of a task
+  `{id, from-work: discovery|design|spec|plans|result|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
   plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The Board draws them
-  in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`). It can also draw a task's `plans`,
-  `discovery` and `result`.
-- **The yes to a plan is given in its item.** The Board raises one item for one version of a plan (raise key `board.spec:F12:v4`; a design:
-  `board.design:F12:v2`). The whole text stands as the item's **first tab**, drawn by the Board in that slot with `approve: 'host'` (no button of its
-  own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. Where the Board's view
+  in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`). A build from before a name was known shows
+  that one tab as "Update the app to see this page." and the rest of the item as it is.
+- **What a task has to read stands in its item by itself.** An item about ONE task (the one its answer is the yes to, else the only one it links or
+  names) shows a tab for each document that task has: From discovery, Discovery, Design, Spec, Plans, in that order, around the one the yes is for,
+  and after the tabs of a ferret's own item. A design made in the Discovery a task came from is shown too. No ferret adds them and nothing is
+  copied: the Board's panel, asked with `kind: 'documents'`, draws nothing and tells which there are (`onDocuments`), and only an open item asks. A
+  document that is not there has no tab; an item with several tasks shows none by itself. The same document never stands twice, and a ferret's own
+  tab that is called "Spec" keeps its words while the real one is named "Spec of F12".
+- **A yes has one place.** A spec or a design that waits for the owner is only read in every item but the one that asks: there it says "Version 4
+  waits for your yes in ^A10" with the way to it, or, after "Not now", that it waits on the page of the task.
+- **The yes to a spec is given in its item.** The Board raises one item for one version of a spec (raise key `board.spec:F12:v4`; a design:
+  `board.design:F12:v2`). The whole text stands in the tab that is **open**, drawn by the Board in that slot with `approve: 'host'` (no button of its
+  own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. They stand at the foot of the text, in sight while it is read (`onActions`: the Board's view offers the place, the item puts its own buttons in it). Where the Board's view
   shows another version, or none, the item's own copy (its tabs `plan`, `plan-2`, …) stands instead: always the version asked about. A design's item holds no copy: it
   stays with the Board's view, which reads again. Approve can be pressed only once that text stands on the page whole (`whole` of `onSpec`; [board.md](board.md)) and no newer version is known; the machine takes the yes for the version in the key alone, so one
   that comes too late is refused. On another tab the item then says
-  "Open the plan first" with the way to it, and a copy on more than one tab says how many of its pages were read; neither holds the yes back. The page of an item whose plan was rewritten says so and leads to the item of the new version.
+  "Open the spec first" with the way to it, and a copy on more than one tab says how many of its pages were read; neither holds the yes back. The page of an item whose spec was rewritten says so and leads to the item of the new version.
 - **A step that only sends the owner to another approval is given back.** "Approve the plan on your agenda, then tick this" or "Go and approve ^A12"
   as a step of a to-do, or as the need of a Got it, is refused (`400`) with one sentence (`pointer-step.ts`): the Approve of that other item is the
   approval, and the ferret waits for its answer there.

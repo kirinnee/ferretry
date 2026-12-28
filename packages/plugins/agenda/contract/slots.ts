@@ -124,14 +124,17 @@ export interface AgendaDecisionSlotProps {
   readonly outcome: (task: string, sentence: string | null) => void;
 }
 
-/** What a task may have to read, in the order it is written: an item about the task shows each that is there. */
-export const TASK_DOCUMENTS = ['discovery', 'design', 'spec', 'plans'] as const;
+/**
+ * What a task may have to read, in the order it is written: an item about the task shows each that is there. `from-discovery` is the answer of the
+ * Discovery the task came from, with what the task changes.
+ */
+export const TASK_DOCUMENTS = ['from-discovery', 'discovery', 'design', 'spec', 'plans'] as const;
 export type TaskDocument = (typeof TASK_DOCUMENTS)[number];
 /** One the task has, by the name its tab gets. */
 export interface TaskDocumentNamed {
   readonly kind: TaskDocument;
   readonly name: string;
-  /** The task it is read from, where that is another one: a task that came from a Discovery shows what was found and designed there. */
+  /** The task it is read from, where that is another one: a task that came from a Discovery shows what was designed there. */
   readonly task?: string;
 }
 
