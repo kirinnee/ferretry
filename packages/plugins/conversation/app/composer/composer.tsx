@@ -458,7 +458,6 @@ export function attachmentHoldNotice(
  * every call goes through that client: no bundled origin, token, or singleton daemon exists here.
  */
 export function Composer({
-  ((globalThis as { __r?: Record<string, number> }).__r ??= {}).composer = (((globalThis as { __r?: Record<string, number> }).__r ??= {}).composer ?? 0) + 1;
   daemon: daemonProp,
   ferretId,
   api: apiProp,
@@ -500,6 +499,7 @@ export function Composer({
   detached,
   autoFocus = false,
 }: ComposerProps) {
+  ((globalThis as { __r?: Record<string, number> }).__r ??= {}).composer = (((globalThis as { __r?: Record<string, number> }).__r ??= {}).composer ?? 0) + 1;
   const client = useOptionalConversationClient() ?? UNCONNECTED;
   const clientDaemon = daemonOfClient(client);
   // A daemon is its id, not the object that names it: the chat page builds a fresh `daemonConnection(...)` every render,

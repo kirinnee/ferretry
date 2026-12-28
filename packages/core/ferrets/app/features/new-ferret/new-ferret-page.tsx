@@ -215,7 +215,6 @@ export interface NewFerretPageProps {
  * traffic it causes.
  */
 export function NewFerretPage({
-  ((globalThis as { __r?: Record<string, number> }).__r ??= {}).page = (((globalThis as { __r?: Record<string, number> }).__r ??= {}).page ?? 0) + 1;
   daemon,
   client,
   onNavigate,
@@ -228,6 +227,7 @@ export function NewFerretPage({
   entry,
   AccountSlot = ShellAccountSlot,
 }: NewFerretPageProps) {
+  ((globalThis as { __r?: Record<string, number> }).__r ??= {}).page = (((globalThis as { __r?: Record<string, number> }).__r ??= {}).page ?? 0) + 1;
   // What was typed here before a reload stands in the box again; nothing starts from it.
   const [opened] = useState(() =>
     openForm(
