@@ -6,7 +6,7 @@ import type { Page } from 'playwright-core';
 export const BOX = '.fy-composer-input-layer :is(textarea, .fy-live-editor):not([data-chat-foot="away"] *)';
 export const BUTTON = '[data-quote-button]';
 
-/** The place of the words `text` on the screen, scrolled into view first. */
+/** The place of the words `text` on the screen, scrolled into view first; never the copy a message box holds. */
 const placeOf = async (page: Page, text: string) => {
   const found = await page.waitForFunction(
     words => {
@@ -14,7 +14,11 @@ const placeOf = async (page: Page, text: string) => {
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         const start = (node.textContent ?? '').indexOf(words);
         const parent = node.parentElement;
-        if (start < 0 || parent === null || parent.closest('script, style, textarea, [hidden], [inert]') !== null)
+        if (
+          start < 0 ||
+          parent === null ||
+          parent.closest('script, style, textarea, .fy-composer, [hidden], [inert]') !== null
+        )
           continue;
         parent.scrollIntoView({ block: 'center' });
         const range = document.createRange();
