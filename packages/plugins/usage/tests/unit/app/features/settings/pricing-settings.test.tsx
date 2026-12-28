@@ -387,10 +387,13 @@ describe('PricingSettings', () => {
     enterValidManualDraft(renderer, 'manual:made-up', 'made-up-1');
     const day = (): ReactTestInstance | undefined => marked(renderer, 'data-pricing-field', 'validFrom')[0];
     expect([day()?.props.type, day()?.props.value]).toEqual(['date', '2026-08-06']);
+    // A screen reader hears what the day leaves out, then what is wrong.
+    expect(day()?.props['aria-describedby']).toEndWith('-valid-from-detail');
     // The day is taken out again.
     change(renderer, 'data-pricing-field', 'validFrom', '');
     submitPricingForm(renderer);
     expect(day()?.props['aria-invalid']).toBe(true);
+    expect(day()?.props['aria-describedby']).toEndWith('-valid-from-error');
     expect(text(renderer)).toContain('Choose a day.');
     expect(api.calls).toHaveLength(1);
 

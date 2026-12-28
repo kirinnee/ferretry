@@ -208,6 +208,7 @@ export function PricingEditor({
                   value={dayOf(draft.validFrom)}
                   disabled={busy}
                   aria-invalid={errors.validFrom !== undefined}
+                  aria-describedby={errors.validFrom ? `${formId}-valid-from-error` : `${formId}-valid-from-detail`}
                   data-pricing-field="validFrom"
                   onChange={event => onChange({ ...draft, validFrom: startOfDay(event.currentTarget.value) })}
                 />
