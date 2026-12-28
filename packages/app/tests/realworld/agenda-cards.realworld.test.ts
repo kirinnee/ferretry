@@ -218,19 +218,21 @@ describe('the cards of an agenda item', () => {
               expect(air.afterColour, 'what happens after is in the colour of the words').toBe(air.wordsColour);
             expect(run.errors).toEqual([]);
             if (kind === 'said') {
-              const toggle = page.locator('[data-said-before-toggle]');
-              expect(await toggle.innerText()).toBe('Said before, 2');
-              expect(await page.locator('[data-said-before-list]').count(), 'closed').toBe(0);
+              // The earlier answers stand under "History", folded under the content: its number is the talk's, and nothing is read until it is opened.
+              const toggle = page.locator('[data-item-below-fold="history"] [data-item-below-toggle]');
+              expect(((await toggle.textContent()) ?? '').replace(/\s+/gu, '')).toMatch(/^History[1-9]\d*$/u);
+              expect(await toggle.getAttribute('aria-expanded')).toBe('false');
+              expect(await page.locator('[data-item-talk]').count(), 'closed').toBe(0);
               expect(await toggle.evaluate(each => each.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
               await toggle.scrollIntoViewIfNeeded();
               await run.shot(page, `said-shut-${width}-${scheme}`);
               await toggle.click();
-              await page.waitForSelector('[data-said-before-list] [data-ask-part="yours"]', { timeout: 10_000 });
-              expect(await page.locator('[data-said-before-list] [data-ask-part="yours"]').count()).toBe(2);
+              await page.waitForSelector('[data-item-talk] [data-ask-part="yours"]', { timeout: 10_000 });
+              expect(await page.locator('[data-item-talk] [data-ask-part="yours"]').count()).toBeGreaterThanOrEqual(2);
               // The press is seen to have done something: the first answer is in view, above the buttons and the message box.
               await page.waitForTimeout(400);
               const first = await page.evaluate(() => {
-                const card = document.querySelector('[data-said-before-list] [data-ask-part="yours"]');
+                const card = document.querySelector('[data-item-talk] [data-ask-part="yours"]');
                 const box = card?.getBoundingClientRect();
                 return box === undefined ? null : { top: box.top, height: box.height, view: window.innerHeight };
               });

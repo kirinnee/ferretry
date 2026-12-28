@@ -84,11 +84,11 @@ const lineOf = (text: string): string => {
 export const aboutLine = (title: string): OverviewLine => ({ label: 'About', text: lineOf(title) });
 
 /** `need` is given, never guessed: an item of before that left its need out has none, whatever its last paragraph says. */
-const withNeed = (overview: readonly OverviewLine[], now: string, need: string | undefined): ItemWords => ({
-  overview,
-  now,
-  ...(need === undefined ? {} : { need }),
-});
+const withNeed = (overview: readonly OverviewLine[], now: string, need: string | undefined): ItemWords => {
+  // As it stands in `now`: a blank at its end would let a reader miss that it is said there already.
+  const asked = need?.trim() ?? '';
+  return { overview, now, ...(asked === '' ? {} : { need: asked }) };
+};
 
 export function itemWords(stored: StoredWords): ItemWords {
   const { page, premise, whereWeAre } = stored;
