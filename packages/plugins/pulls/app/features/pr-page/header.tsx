@@ -9,6 +9,7 @@ import type { BadgeTone } from '@ferretry/app/ui';
 import type { CiState, PullDetail } from '../../../contract/index.ts';
 import { VisibleText } from '../diff/visible-text.tsx';
 import { CI_WORDS, localTime, REVIEW_WORDS, STATE_WORDS } from './format.ts';
+import { STAYS } from './way-back.tsx';
 
 const MERGE_VERB: Readonly<Record<PullDetail['state'], string>> = {
   open: 'wants to merge',
@@ -54,8 +55,9 @@ export function PullHeaderCompact({
   const trigger = useRef<HTMLButtonElement | null>(null);
   const icon = 'inline-flex size-control items-center justify-center rounded-control text-muted hover:text-fg';
   return (
-    <header className="grid gap-xs" data-pull-header="" data-pull-compact="">
-      <div className="flex min-w-0 items-start gap-xs">
+    // No box of its own: line 1 stays for as long as the whole page scrolls, not only this header.
+    <header className="contents" data-pull-compact="">
+      <div className={`flex min-w-0 items-start gap-xs ${STAYS}`} data-pull-header="">
         <button
           aria-label="Back to the pull requests"
           className={icon}

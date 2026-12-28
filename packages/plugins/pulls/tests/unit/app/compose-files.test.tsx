@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PullDetail, ReviewThread } from '../../../contract/index.ts';
 import type { PullAddress, PullsClient } from '../../../app/lib/client.ts';
+import type { ThingPlace } from '../../../app/lib/thing.ts';
 import { ComposeDock, ReviewableFiles } from '../../../app/features/compose/index.ts';
 
 const ADDRESS: PullAddress = {
@@ -12,6 +13,10 @@ const ADDRESS: PullAddress = {
 };
 const PULL = { updatedAt: '2026-11-01T10:00:00Z', headSha: 'b'.repeat(40) } as PullDetail;
 const PATCH = ['@@ -10,4 +10,4 @@', ' keep', '-old line', '+new line', ' tail'].join('\n');
+/** Longer than the part of a file that is drawn at first. */
+const LONG = ['@@ -0,0 +1,4000 @@', ...Array.from({ length: 4000 }, (_, index) => `+row ${String(index + 1)}`)].join(
+  '\n',
+);
 const comment = (id: string, body: string) => ({
   id,
   author: { login: 'reviewer' },
@@ -30,13 +35,16 @@ const thread = (id: string, patch: Partial<ReviewThread> = {}): ReviewThread => 
   ...patch,
 });
 
-function scene(threads: readonly ReviewThread[]) {
+function scene(threads: readonly ReviewThread[], at?: ThingPlace) {
   const posts: Array<{ route: string; body: unknown }> = [];
   const client: PullsClient = {
     call: (async (route: string, init?: { body?: unknown }) => {
       if (route.endsWith('/files'))
         return {
-          files: [{ path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1, patch: PATCH }],
+          files: [
+            { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1, patch: PATCH },
+            { path: 'src/long.ts', status: 'modified', additions: 4000, deletions: 0, patch: LONG },
+          ],
           truncated: false,
           unreadable: 0,
           fromCache: false,
@@ -55,7 +63,7 @@ function scene(threads: readonly ReviewThread[]) {
       onChanged={() => undefined}
       pullUrl="https://github.com/octo/demo/pull/7"
     >
-      <ReviewableFiles address={ADDRESS} client={client} daemon="workstation" pull={PULL} />
+      <ReviewableFiles address={ADDRESS} at={at} client={client} daemon="workstation" pull={PULL} />
     </ComposeDock>
   );
   return { view, posts };
@@ -104,6 +112,27 @@ describe('the Files tab with threads and a way to reply', () => {
     expect(posts[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/reply');
     expect(posts[0]?.body).toMatchObject({ body: 'done', threadId: 'T1' });
     await mounted.unmount();
+  });
+
+  it('a link to lines far down a long file, or to a comment on one, draws the file as far as them', async () => {
+    const line = '[data-diff-path="src/long.ts"][data-diff-number="3900"]';
+    const plain = await mount(scene([]).view);
+    await settleUntil(
+      () => plain.container.querySelector('[data-diff-file="src/a.ts"]') !== null,
+      'the files',
+      interact,
+    );
+    expect(plain.container.querySelector(line)).toBeNull();
+    await plain.unmount();
+    for (const [threads, at] of [
+      [[], { path: 'src/long.ts', line: 3890, endLine: 3900 }],
+      [[thread('T9', { path: 'src/long.ts', line: 3900 })], { comment: 'discussion_T9c' }],
+    ] as const) {
+      const mounted = await mount(scene(threads, at).view);
+      await settleUntil(() => mounted.container.querySelector(line) !== null, 'the line', interact);
+      if (threads.length > 0) expect(mounted.container.querySelector('[data-gh-at="discussion_T9c"]')).not.toBeNull();
+      await mounted.unmount();
+    }
   });
 
   it('an outdated or unplaced thread can still be resolved, and a resolved one reopened, with no Reply open', async () => {

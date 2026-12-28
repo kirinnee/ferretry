@@ -257,6 +257,7 @@ export { usePanelIntent } from './shell/panel-intent.ts';
 export {
   announcePanelReveal,
   type PanelRevealEvent,
+  showPullHere,
   showTaskHere,
   showTopicHere,
   taskBesideAddress,
@@ -419,6 +420,12 @@ export * from './references/reference-demand.ts';
 export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
 export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
+export {
+  type LinkPlace,
+  LinkPlaceProvider,
+  type OwnPage,
+  type OwnPages,
+} from './links/own-pages.tsx';
 export { type CodeDecorationRequest, type CodeNode, decoratedCodeNodes } from './references/code-spans.ts';
 
 // ─── browser-side names and records (§9.4) ─────────────────────────────────────────────────────────────────────────

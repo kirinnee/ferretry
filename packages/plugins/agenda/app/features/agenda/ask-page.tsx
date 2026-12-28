@@ -89,6 +89,7 @@ import {
   daemonFerretScope,
   PageStripPlace,
   PanelSlot,
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   useEnterPause,
   useFerretWorkspace,
@@ -203,7 +204,11 @@ function AskReferences({
     // to `outer` alone: on the Agenda page there is no surface around the item, and a terminal or a page would be asked of nobody.
     return { ...base, ...composeAttachmentReferences(files, base) };
   }, [outer, facts, proofs, files]);
-  return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
+  return (
+    <ReferenceSurfaceProvider surface={surface}>
+      <LinkPlaceProvider ferret={ferret}>{children}</LinkPlaceProvider>
+    </ReferenceSurfaceProvider>
+  );
 }
 
 /** How long the message box may take to say whether it takes words, before an answer gets a box of its own. */
