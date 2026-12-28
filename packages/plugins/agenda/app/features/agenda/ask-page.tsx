@@ -26,6 +26,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -258,6 +259,8 @@ export function AskPage({
   // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
   const [fresh] = useFresh(() => deck === undefined && ledHere());
   const wordsKey = answerWordsKey(runtime.connection.daemonId, id);
+  /** The place "3 questions below" jumps to: the answers, under the last top card. */
+  const answersId = useId();
   const [text, setText] = useKept<string>(runtime.store, wordsKey, { persist: true });
   /** The words typed in the box under Change (the Board's plan and spec question): kept on this device, so a reload brings the box back as it was. */
   const changeKey = changeWordsKey(runtime.connection.daemonId, id);
@@ -1327,11 +1330,30 @@ export function AskPage({
             : {}),
         };
 
-  const needNode =
+  /**
+   * The need is drawn in TWO places: its CARD (the ask in words,
+   * one short line with "3 questions below" where a form follows) stands with the top cards, and its ANSWERS (the form, the options, the buttons) stand under the last
+   * card, in the whole width. `both` is the one frame of a notice or a Got it, which has nothing to separate.
+   */
+  const questionsBelow =
+    olderForm.state === 'ready'
+      ? olderForm.fields.length
+      : readyRound !== undefined && !itemAnswers && readyRound.action.type === 'form'
+        ? ((readyRound.action as { readonly fields?: readonly unknown[] }).fields?.length ?? 0)
+        : 0;
+  const needNodeOf = (part: 'card' | 'answers' | 'both') =>
     shown === undefined ? null : (
       <AskNeed
+        part={part}
+        answersId={answersId}
+        below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
         after={itemAnswers ? undefined : after}
-        asksNothing={shown.type === 'notice'}
+        // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
+        asksNothing={shown.type === 'notice' || itemPage?.type === 'got-it'}
+        // A Got it's own words (the need that says more than the title) stand once, over its button.
+        knowWords={shown.type === 'notice' || itemPage?.type === 'got-it' ? once.need : undefined}
+        // No words of an ask (never the title again, never made up): no card; the answers stand by themselves.
+        hasAsk={once.need !== undefined || factsInside || owned}
         afterInside={program}
         becausePrefix={!program}
         // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
@@ -1370,84 +1392,117 @@ export function AskPage({
         whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
         why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
       >
-        {once.need === undefined || itemAnswers || cardHere ? null : (
-          <div className="fy-ask-need__words">
-            <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
-          </div>
+        {part === 'answers' ? null : (
+          <>
+            {once.need === undefined || itemAnswers || cardHere ? null : (
+              <div className="fy-ask-need__words">
+                <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
+              </div>
+            )}
+            {/* What the program wrote about what it asks stands right after the need's words, before any form and before every button. */}
+            {factsInside ? (
+              <div className="fy-ask-need__facts" data-ask-part="about">
+                <WorkProse
+                  docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
+                  text={once.about as string}
+                  {...(descriptionTextTarget(shown.type) === undefined
+                    ? {}
+                    : { postProcessing: descriptionTextTarget(shown.type) })}
+                />
+              </div>
+            ) : null}
+            {program && after !== undefined && !itemAnswers && !choicesStandAlone(choices, inDock) ? (
+              <AfterLine words={after} />
+            ) : null}
+          </>
         )}
-        {/* What the program wrote about what it asks stands right after the need's words, before any form and before every button. */}
-        {factsInside ? (
-          <div className="fy-ask-need__facts" data-ask-part="about">
-            <WorkProse
-              docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
-              text={once.about as string}
-              {...(descriptionTextTarget(shown.type) === undefined
-                ? {}
-                : { postProcessing: descriptionTextTarget(shown.type) })}
-            />
-          </div>
-        ) : null}
-        {program && after !== undefined && !itemAnswers && !choicesStandAlone(choices, inDock) ? (
-          <AfterLine words={after} />
-        ) : null}
-        {shown.type === 'input' && !cardHere ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
-        {olderForm.state === 'reading' ? (
-          <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
-            Reading the questions…
-          </p>
-        ) : null}
-        {olderForm.state === 'failed' ? (
-          <p className="fy-ask-page__error" data-ask-form-failed="" role="alert">
-            Couldn’t read the questions.{' '}
-            <Button
-              onClick={() => {
-                olderForm.again();
-                reload();
-              }}
-              size="sm"
-              type="button"
-              variant="quiet"
-            >
-              Try again
-            </Button>
-          </p>
-        ) : null}
-        {olderForm.state === 'ready' ? (
-          <AskForm
-            disabled={!sendable}
-            fields={olderForm.fields}
-            key={`${id}@${shown.version}`}
-            keptKey={`${daemon}/${id}/form`}
-            onSend={reply => {
-              const refused = sendOlderForm(reply);
-              if (refused !== undefined) setHint(refused);
-            }}
-            byArrow={byArrow}
-            onReply={tellFilled}
-            owner={runtime.store}
-            sending={phase.kind === 'sending'}
-            // Only a yes lets the kept picks go: an answer nobody knows arrived keeps them.
-            taken={phase.kind === 'sent' && !phase.maybe}
-            typed={(typedWords || text.trim() !== '') && words() !== ''}
-            wordsStay={false}
-          />
-        ) : null}
-        {readyRound === undefined || itemAnswers ? null : (
-          <AgendaRoundForm
-            daemon={daemon}
-            disabled={!sendable || !roundIsOpen(readyRound)}
-            onSend={reply => void choose(readyRound, reply, !wordsAnswer)}
-            byArrow={byArrow}
-            onReply={tellFilled}
-            owner={runtime.store}
-            round={readyRound}
-            sending={phase.kind === 'sending'}
-            taken={phase.kind === 'sent' && !phase.maybe}
-            wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
-          />
+        {part === 'card' ? null : (
+          <>
+            {shown.type === 'input' && !cardHere ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
+            {olderForm.state === 'reading' ? (
+              <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
+                Reading the questions…
+              </p>
+            ) : null}
+            {olderForm.state === 'failed' ? (
+              <p className="fy-ask-page__error" data-ask-form-failed="" role="alert">
+                Couldn’t read the questions.{' '}
+                <Button
+                  onClick={() => {
+                    olderForm.again();
+                    reload();
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="quiet"
+                >
+                  Try again
+                </Button>
+              </p>
+            ) : null}
+            {olderForm.state === 'ready' ? (
+              <AskForm
+                disabled={!sendable}
+                fields={olderForm.fields}
+                key={`${id}@${shown.version}`}
+                keptKey={`${daemon}/${id}/form`}
+                onSend={reply => {
+                  const refused = sendOlderForm(reply);
+                  if (refused !== undefined) setHint(refused);
+                }}
+                byArrow={byArrow}
+                onReply={tellFilled}
+                owner={runtime.store}
+                sending={phase.kind === 'sending'}
+                // Only a yes lets the kept picks go: an answer nobody knows arrived keeps them.
+                taken={phase.kind === 'sent' && !phase.maybe}
+                typed={(typedWords || text.trim() !== '') && words() !== ''}
+                wordsStay={false}
+              />
+            ) : null}
+            {readyRound === undefined || itemAnswers ? null : (
+              <AgendaRoundForm
+                daemon={daemon}
+                disabled={!sendable || !roundIsOpen(readyRound)}
+                onSend={reply => void choose(readyRound, reply, !wordsAnswer)}
+                byArrow={byArrow}
+                onReply={tellFilled}
+                owner={runtime.store}
+                round={readyRound}
+                sending={phase.kind === 'sending'}
+                taken={phase.kind === 'sent' && !phase.maybe}
+                wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
+              />
+            )}
+          </>
         )}
       </AskNeed>
     );
+  const needNode = needNodeOf('both');
+  /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
+  /** A to-do and a long form are answered in their own parts: the need card stands with the top cards, the steps or sections under the last one. */
+  const itemAskOf = (part: 'need' | 'answers') =>
+    readyRound === undefined ? null : (
+      <ItemRoundAsk
+        part={part}
+        // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
+        need={itemAnswers && !yours ? (once.need ?? null) : null}
+        disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
+        sendDisabled={!sendable || !roundIsOpen(readyRound)}
+        onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
+        byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
+        onReply={tellFilled}
+        after={itemAnswers ? after : undefined}
+        answeredLead={answeredLead(readyRound, names)}
+        onRefresh={() => setRoundTurn(turn => turn + 1)}
+        onWorking={working}
+        wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
+        pressed={phase.kind === 'sending' ? pressed : null}
+        read={readyRound}
+        runtime={runtime}
+      />
+    );
+  const answersNode = open && shown !== undefined && asksSomething && !gotItInCard ? needNodeOf('answers') : null;
 
   return (
     // Escape closes the page, unless a field in it has the focus.
@@ -1551,25 +1606,7 @@ export function AskPage({
                 </Button>
               </p>
             ) : null}
-            {readyRound === undefined ? null : (
-              <ItemRoundAsk
-                // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
-                need={itemAnswers && !yours ? (once.need ?? null) : null}
-                disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
-                sendDisabled={!sendable || !roundIsOpen(readyRound)}
-                onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
-                byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
-                onReply={tellFilled}
-                after={itemAnswers ? after : undefined}
-                answeredLead={answeredLead(readyRound, names)}
-                onRefresh={() => setRoundTurn(turn => turn + 1)}
-                onWorking={working}
-                wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
-                pressed={phase.kind === 'sending' ? pressed : null}
-                read={readyRound}
-                runtime={runtime}
-              />
-            )}
+            {itemAskOf('need')}
             {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
             {agenda && round.kind === 'failed' ? (
               <p className="fy-ask-page__error" data-round-failed="">
@@ -1607,7 +1644,7 @@ export function AskPage({
                     text={once.basis}
                   />
                 ) : null}
-                {gotItInCard ? null : needNode}
+                {gotItInCard ? null : needNodeOf('card')}
               </>
             )}
             {(once.about === undefined || factsInside || (yours && program)) &&
@@ -1643,7 +1680,19 @@ export function AskPage({
             )}
             {readyRound === undefined ? null : (
               <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
-                <AgendaRoundRest daemon={daemon} id={id} names={names} round={readyRound} words={once} />
+                <AgendaRoundRest
+                  answers={
+                    <>
+                      {answersNode}
+                      {itemAskOf('answers')}
+                    </>
+                  }
+                  daemon={daemon}
+                  id={id}
+                  names={names}
+                  round={readyRound}
+                  words={once}
+                />
               </ItemRound>
             )}
             {readyRound !== undefined || once.background === undefined ? null : (
@@ -1668,6 +1717,7 @@ export function AskPage({
                 text={tab.body}
               />
             ))}
+            {readyRound === undefined ? answersNode : null}
             {given.map(tab => (
               <AskSection
                 docKey={`agenda:${id}:tab:${tab.name}`}

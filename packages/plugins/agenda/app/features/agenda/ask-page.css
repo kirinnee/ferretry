@@ -210,6 +210,15 @@
   max-height: 24em;
   overflow: hidden;
 }
+/* A top card: three lines on a phone, two from 640 px (of the card's own width), at the words' line height of 1.45. */
+.fy-ask-part__text[data-brief][data-top] {
+  max-height: 4.35em;
+}
+@container (min-width: 640px) {
+  .fy-ask-part__text[data-brief][data-top] {
+    max-height: 2.9em;
+  }
+}
 .fy-ask-part__text[data-brief='cut'] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);
 }
@@ -612,19 +621,11 @@
 
 /* ---- THE CARDS (ui/segments.tsx, natalie's drawing, Kirin Dec 26 10:06 PM: "colored card with the field of the card"): every part of an item is a named card with its
    OWN GROUND in its colour role, a border all round (corner 14 px) and NO stripe at the left; the same in every item, old form or new, and on the topic page (topic-page.css
-   uses the same numbers). The name (the sign and the words, in the role mixed 70 % into the text colour) stands on a line of its own over the words on a phone, and in a column of 248 px
-   from 640 px of the CARD'S own width (a container, since an item also stands in a side panel). "What I need from you" is the strongest: a 2 px border and larger words.
+   uses the same numbers). The name (the sign and the words, in the role mixed 70 % into the text colour) stands on ONE quiet line over its words at every width (no column of 248 px any more: the cards were too big and the names too wide). "What I need from you" is the strongest: a 2 px border and larger words.
    DARK: the role 14 % in the surface (need 17 %, choices 8 %). LIGHT, where the same percents look muddy: 9 % (need: the warning 8 % in --warn-bg; choices: --warn-bg 45 % in the surface). ---- */
 .fy-ask-parts,
 [data-ask-why] {
-  gap: 12px;
-}
-/* Between two cards: 12 px on a phone, 10 px from 640 px of the page (natalie's drawing). */
-@container ask-page (min-width: 640px) {
-  .fy-ask-parts,
-  [data-ask-why] {
-    gap: 10px;
-  }
+  gap: 8px;
 }
 [data-ask-why] {
   display: flex;
@@ -681,24 +682,25 @@
 .fy-ask-part[data-seg='after'] {
   --seg: var(--seg-after);
 }
-/* Inside a card: 12 px over, 13 under, 14 at the sides (18 from 640 px). */
+/* Inside a card: 8 px over, 9 under, 12 at the sides, the name as ONE quiet
+   line ABOVE its words at every width, the words the whole width. */
 .fy-ask-part__box {
-  padding: 12px 14px 13px;
+  padding: 8px 12px 9px;
 }
 .fy-ask-part__box .fy-ask-part__text {
   display: block;
-  font-size: 16px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.45;
 }
 .fy-ask-part__box .fy-ask-part__head {
-  margin: 0 0 5px;
+  margin: 0 0 2px;
 }
 .fy-ask-part__box .fy-ask-part__label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 650;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.4;
   color: color-mix(in srgb, var(--seg) 70%, var(--fg));
 }
@@ -711,12 +713,12 @@
   flex: none;
 }
 .fy-ask-part__sign svg {
-  width: 16px;
-  height: 16px;
+  width: 13px;
+  height: 13px;
 }
 /* What I need from you: the first line of its words is larger and stronger. */
 .fy-ask-need__words {
-  font-size: 18px;
+  font-size: 16px;
 }
 .fy-ask-need__words :is(p, h1, h2, h3, h4):first-child {
   font-weight: 650;
@@ -724,38 +726,26 @@
 .fy-ask-need__body {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 6px;
   min-width: 0;
 }
 @container (min-width: 640px) {
   .fy-ask-part__box {
-    padding: 12px 18px;
+    padding: 9px 14px 10px;
   }
-  /* The name in a column of 248 px on the first line of its words; a long name wraps inside it. */
-  .fy-ask-part__box .fy-ask-part__text {
-    display: grid;
-    grid-template-columns: 248px minmax(0, 1fr);
-    column-gap: 18px;
-    font-size: 15px;
-  }
-  .fy-ask-part__box .fy-ask-part__head {
-    margin: 0;
-    align-self: start;
-    min-width: 0;
-  }
-  .fy-ask-part__box .fy-ask-part__label {
-    align-items: flex-start;
-    min-width: 0;
-    font-size: 14px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .fy-ask-need__words {
-    font-size: 17px;
-  }
-  .fy-ask-part__box > .fy-ask-part__more {
-    margin-inline-start: calc(248px + 18px);
-  }
+}
+/* "For you to know": the one small line over the Got it of an item that only tells something. */
+.fy-ask-need__know {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.fy-ask-need__know-words {
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 /* What a program wrote about its question (the command, folder, repository and number) stands in the need's card over the buttons, whole, broken into lines, never cut. */
 .fy-ask-need__facts {
@@ -947,22 +937,6 @@
   color: var(--fg);
   font-size: inherit;
 }
-/* One baseline at 1280: the name and the first line of its words; the name's sign stands in the middle of the name. */
-@container (min-width: 640px) {
-  .fy-ask-part__box .fy-ask-part__text {
-    align-items: baseline;
-  }
-  .fy-ask-part__box .fy-ask-part__head {
-    align-self: baseline;
-  }
-  .fy-ask-part__box .fy-ask-part__label {
-    align-items: center;
-    line-height: 1.5;
-  }
-  .fy-ask-part__box .fy-ask-part__sign {
-    height: auto;
-  }
-}
 /* A note travelling with a Yes or a No is a note: ordinary weight and size, under the answer. */
 .fy-your-answer__text[data-note] {
   font-size: 16px;
@@ -1024,4 +998,26 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* "3 questions below": one quiet line at the foot of the need's card; a press jumps to the questions. */
+.fy-ask-need__below {
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+/* The answers under the last top card: a part of their own, the whole width, no frame. */
+.fy-ask-answers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-width: 0;
+  scroll-margin-top: 12px;
 }
