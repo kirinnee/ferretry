@@ -1,0 +1,282 @@
+/**
+ * ONE DOCUMENT OF THE WORK, DRAWN WHOLE: a spec, plans, what discovery found, a result. It is the one view for all of them, on a task's page
+ * and inside an item of the Agenda, so a document looks and reads the same wherever it stands.
+ *
+ * It decides nothing and reads nothing: the text, the version and where it stands come from outside, and so do its buttons (`actions`: beside
+ * the version where the view is wide, at the foot where it is narrow). A document of one page is just its text. One of several gets the list of
+ * its pages (`page-list.tsx`), a column at the left where the view is wide; where it is narrow, a row that stays in sight with a menu button,
+ * the page's name and "4 of 9", and the list as a panel from the left. Previous and Next stand at the end of each page. Wide and narrow are the
+ * VIEW's own width, never the screen's. The root says which task, page and version is drawn (`data-doc-*`), so words taken from it can say
+ * where they stand.
+ *
+ * WHERE THE READER STANDS. A page opened from the list, by Next or by a link begins at its top or at the heading asked for; the way back
+ * (`before`) leads to the place that was left. Where the address carries the page, the shell puts the scroll back itself. Only the open page
+ * is drawn: a page that arrives behind it changes nothing on screen.
+ */
+import {
+  type HeadingRequest,
+  type ProseTerm,
+  ReferenceSurfaceProvider,
+  useHeadingLanding,
+  useReferenceSurface,
+  WorkProse,
+} from '@ferretry/app';
+import { Dialog, scrollerOf } from '@ferretry/app/ui';
+import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
+import { type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { formatTaskRef } from '../../../contract/index.ts';
+import type { DocPlace } from '../../hooks/use-doc-place.ts';
+import { pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
+import { Prose } from './board-detail-sections.tsx';
+import { PageList } from './page-list.tsx';
+
+export interface WorkDocumentPage {
+  readonly id: string;
+  readonly title: string;
+  /** Pages with the same group stand together under its name in the list. */
+  readonly group?: string;
+  /** Said beside the page's name in the list. */
+  readonly mark?: 'new' | 'changed';
+  /** The page's text; absent while it is still being read. */
+  readonly markdown?: string;
+  /** Drawn in place of the plain text, by a host that marks something in it (what changed since the last version read). */
+  readonly body?: ReactNode;
+}
+
+export interface WorkDocumentProps {
+  readonly task: string;
+  /** `null` for a document that has no versions (a result). */
+  readonly version: number | null;
+  /** Where its yes stands; `null` when it needs none or nothing is said about it. */
+  readonly state: 'draft' | 'waits' | 'approved' | null;
+  /** The words after the version ("waiting for your yes"); absent: the version and the task alone. */
+  readonly stateText?: string | undefined;
+  readonly pages: readonly WorkDocumentPage[];
+  /** The page on show; absent: the first. */
+  readonly page?: string;
+  readonly onPage?: (id: string) => void;
+  /** The way back to the page before, for a host whose address does not remember it (`useDocPlace`). */
+  readonly before?: DocPlace['before'];
+  /** The address of a page. Given, a link written in one page to another (`rain.md#why`) opens that page here; absent, it is its words. */
+  readonly pageHref?: (id: string) => string;
+  readonly terms?: readonly ProseTerm[];
+  /** The host's own buttons. */
+  readonly actions?: ReactNode;
+  /** The version line, for a host that moves the focus to it. */
+  readonly headRef?: Ref<HTMLParagraphElement>;
+  /** Drawn between the head and the text. */
+  readonly note?: ReactNode;
+  /** Drawn after the text. */
+  readonly children?: ReactNode;
+}
+
+const TONE = { draft: undefined, waits: 'accent', approved: 'ok' } as const;
+
+/** Room left above what a page is opened at. */
+const AIR = 12;
+
+/** Where to stand once a page is on show: at its top, at a heading, or where the reader left it. */
+interface Landing {
+  readonly page: string;
+  readonly heading?: HeadingRequest | undefined;
+  readonly top?: number | undefined;
+}
+
+export function WorkDocument({
+  task,
+  version,
+  state,
+  stateText,
+  pages,
+  page,
+  onPage,
+  before,
+  pageHref,
+  terms,
+  actions,
+  headRef,
+  note,
+  children,
+}: WorkDocumentProps): ReactNode {
+  const shown = pages.find(each => each.id === page) ?? pages[0];
+  const ordered = useMemo(() => readingOrder(pages), [pages]);
+  const at = ordered.findIndex(each => each.id === shown?.id);
+  const several = pages.length > 1;
+  const [listed, setListed] = useState(false);
+  const [landing, setLanding] = useState<Landing | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  /** Where each page of this document was left. */
+  const places = useRef(new Map<string, number>());
+  const open = shown?.id;
+  const go = (id: string, heading?: HeadingRequest): void => {
+    const top = scrollerOf(text.current)?.scrollTop;
+    if (open !== undefined && top !== undefined) places.current.set(open, top);
+    setListed(false);
+    setLanding({ page: id, heading });
+    if (id !== open) onPage?.(id);
+  };
+  const goBack = (): void => {
+    const id = before?.page ?? pages[0]?.id;
+    if (id === undefined) return;
+    setLanding({ page: id, top: places.current.get(id) ?? 0 });
+    before?.back();
+  };
+  /** Puts `target` under the row that stays in sight. */
+  const bring = useCallback((target: Element, onlyUp: boolean): void => {
+    const scroller = scrollerOf(target);
+    if (scroller === null) return;
+    const room = (bar.current?.offsetHeight ?? 0) + AIR;
+    const by = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - room;
+    if (by < 0 || !onlyUp) scroller.scrollTop += by;
+  }, []);
+  useLayoutEffect(() => {
+    if (landing === null || landing.page !== open || landing.heading !== undefined || text.current === null) return;
+    const scroller = scrollerOf(text.current);
+    // A top already in sight stays where it is: opening a page never pushes the page down.
+    if (landing.top === undefined) bring(text.current, true);
+    else if (scroller !== null) scroller.scrollTop = landing.top;
+    // The link that was pressed is gone with its page: the reader goes on from the new one, never from the top of the app.
+    if (document.activeElement === document.body) text.current.focus({ preventScroll: true });
+    setLanding(null);
+  }, [landing, open, bring]);
+  useHeadingLanding({
+    paneRef: text,
+    request: landing?.page === open ? landing?.heading : undefined,
+    ready: shown?.markdown !== undefined,
+    onSettled: () => setLanding(null),
+    scroll: (_pane, target) => bring(target, false),
+  });
+  const surface = useReferenceSurface();
+  const opening = useRef(go);
+  opening.current = go;
+  const linked = useMemo(
+    () =>
+      pageHref === undefined
+        ? surface
+        : {
+            ...surface,
+            pageLink: (href: string) => {
+              const target = pageOfLink(href, pages);
+              const named = pages.find(each => each.id === target?.page);
+              if (target === null || named === undefined) return null;
+              return {
+                title: named.title,
+                href: pageHref(target.page),
+                open: () =>
+                  opening.current(target.page, target.heading === undefined ? undefined : { id: target.heading }),
+              };
+            },
+          },
+    [surface, pages, pageHref],
+  );
+  const docKey = `task:${task}:${open ?? ''}:${String(version ?? 0)}`;
+  const step = (to: WorkDocumentPage | undefined, words: string, Arrow: typeof ArrowLeft): ReactNode =>
+    to === undefined ? (
+      <span />
+    ) : (
+      <button className="fy-work-doc__step" data-step={words} onClick={() => go(to.id)} type="button">
+        <span className="fy-work-doc__step-word">
+          <Arrow aria-hidden="true" size={14} /> {words}
+        </span>
+        <span className="fy-work-doc__step-name">{to.title}</span>
+      </button>
+    );
+  return (
+    <div
+      className="fy-work-doc"
+      data-doc-page={shown?.id}
+      data-doc-task={task}
+      data-doc-version={version ?? undefined}
+      data-pages={several ? '' : undefined}
+    >
+      <div className="fy-work-doc__grid">
+        {version === null ? null : (
+          <p className="fy-work-state fy-work-doc__head" data-state={state ?? 'none'} ref={headRef} tabIndex={-1}>
+            <span className="kt-badge" data-tone={state === null ? undefined : TONE[state]}>
+              version {version}
+            </span>{' '}
+            of {formatTaskRef({ id: task })}
+            {stateText === undefined ? '' : `: ${stateText}`}
+          </p>
+        )}
+        {note === undefined || note === null ? null : <div className="fy-work-doc__note">{note}</div>}
+        {several ? (
+          <>
+            <div className="fy-work-doc__bar" ref={bar}>
+              <button
+                aria-expanded={listed}
+                aria-haspopup="dialog"
+                aria-label="All pages"
+                className="fy-work-doc__menu"
+                onClick={() => setListed(true)}
+                type="button"
+              >
+                <Menu aria-hidden="true" size={20} />
+              </button>
+              <span className="fy-work-doc__here">
+                {shown?.title}
+                {shown?.mark === undefined ? null : <span className="fy-work-doc__mark">{shown.mark}</span>}
+              </span>
+              <span className="fy-work-doc__count">
+                {at + 1} of {ordered.length}
+              </span>
+            </div>
+            <nav aria-label="Pages" className="fy-work-doc__pages">
+              <PageList onOpen={go} open={open} pages={pages} />
+            </nav>
+            <Dialog
+              closeLabel="Close"
+              onClose={() => setListed(false)}
+              open={listed}
+              title="Pages"
+              variant="left"
+              within={bar}
+            >
+              <PageList onOpen={go} open={open} pages={pages} />
+            </Dialog>
+          </>
+        ) : null}
+        <div className="fy-work-doc__text" key={open} ref={text} tabIndex={several ? -1 : undefined}>
+          {before === undefined ? null : (
+            <button className="fy-work-doc__back" onClick={goBack} type="button">
+              <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
+              {(pages.find(each => each.id === before.page) ?? pages[0])?.title}
+            </button>
+          )}
+          {shown === undefined
+            ? null
+            : (shown.body ??
+              (shown.markdown === undefined ? (
+                <p className="fy-board-detail__quiet" role="status">
+                  Reading {shown.title}…
+                </p>
+              ) : pageHref === undefined ? (
+                <Prose docKey={docKey} text={shown.markdown} {...(terms === undefined ? {} : { terms })} />
+              ) : (
+                // A page is a document of its own, not a message: read like a file (no limits of a chat message, its relative links kept).
+                <ReferenceSurfaceProvider surface={linked}>
+                  <div className="fy-board-detail__prose">
+                    <WorkProse
+                      className="fy-seg"
+                      docKey={docKey}
+                      fileKey={`page:${docKey}`}
+                      text={shown.markdown}
+                      {...(terms === undefined ? {} : { terms })}
+                    />
+                  </div>
+                </ReferenceSurfaceProvider>
+              )))}
+          {children}
+          {several ? (
+            <div className="fy-work-doc__steps">
+              {step(ordered[at - 1], 'Previous', ArrowLeft)}
+              {step(ordered[at + 1], 'Next', ArrowRight)}
+            </div>
+          ) : null}
+        </div>
+        {actions === undefined ? null : <div className="fy-work-doc__actions">{actions}</div>}
+      </div>
+    </div>
+  );
+}
