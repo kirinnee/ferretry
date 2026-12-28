@@ -23,14 +23,22 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { readAsk } from '../../lib/ask-find.ts';
 import { askAge } from '../../lib/ask-time.ts';
-import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
+import { isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { PLAN_YES, planAskOf } from '../../lib/plan-ask.ts';
 import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, readOpenAgenda } from '../../lib/topic-read.ts';
-import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
+import {
+  Button,
+  openRequest,
+  PanelSlot,
+  RouteLink,
+  useOptionalRouter,
+  useSlotHasUsablePanels,
+  WorkProse,
+} from '../../shell.ts';
 
 type Phase =
   | { readonly kind: 'idle' }
@@ -136,7 +144,6 @@ function Decision({
   /** Answered from this device a moment ago, and still on its way (the page was opened again meanwhile). */
   const onItsWay = () => answers.onItsWay(daemon, summary.id);
   const away = useSyncExternalStore(answers.outbox.subscribe, onItsWay, onItsWay);
-  const router = useOptionalRouter();
   // A held configuration change is opened, never answered here: who raised it is read from the ask itself, and nothing is offered until that is known.
   const [held, setHeld] = useState<boolean | 'unread' | undefined>(undefined);
   const [heldTurn, setHeldTurn] = useState(0);
@@ -349,7 +356,7 @@ function Decision({
         <div className="fy-topic__answers">
           <Button
             data-open-held=""
-            onClick={() => router?.navigate(heldChangeHref(runtime.connection.daemonId))}
+            onClick={() => openRequest({ daemon, ask: summary.id })}
             type="button"
             variant="primary"
           >

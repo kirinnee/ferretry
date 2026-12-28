@@ -10,7 +10,7 @@
  */
 
 import { SettingGroup, useMachineAway, useRead } from '@ferretry/app';
-import { browserClipboardWriter, CopyButton, Loading } from '@ferretry/app/ui';
+import { browserClipboardWriter, CopyButton, Loading, WaitsForYourOk } from '@ferretry/app/ui';
 import { CircleAlert, Gauge, ShieldCheck } from 'lucide-react';
 import type { LimitsPanelView } from '../../../contract/index.ts';
 import type { TerminalsApi } from '../../lib/plugin-client.ts';
@@ -119,9 +119,11 @@ function LimitsCard({ view }: { readonly view: LimitsPanelView }) {
         </div>
       )}
       <p className="m-0 px-1 text-meta leading-base text-muted">
-        To change a limit, edit <code className="font-mono text-fg">{view.file}</code> in Settings › Files. A change
-        that tightens a limit applies at once; one that raises a limit, or switches limits off, waits for you to confirm
-        it. Ferrets already running keep the limits they started with.
+        To change a limit, edit <code className="font-mono text-fg">{view.file}</code> in Settings › Files.
+      </p>
+      <p className="m-0 px-1 text-meta leading-base text-muted">
+        A change that tightens a limit applies at once; one that raises a limit, or switches limits off, waits for your
+        OK first. Ferrets already running keep the limits they started with.
       </p>
     </section>
   );
@@ -138,7 +140,13 @@ export function LimitsSurface({
   const { value: view, error, refresh } = useRead(call => api.limits(call), [api]);
   // Away: the shell's line says so and no loader turns; what was read stays, and is read again behind it when the machine is back.
   const away = useMachineAway(daemon, () => void refresh());
-  if (view !== undefined) return <LimitsCard view={view} />;
+  if (view !== undefined)
+    return (
+      <>
+        <WaitsForYourOk daemon={daemon} file="limits.yaml" onAnswered={() => void refresh()} />
+        <LimitsCard view={view} />
+      </>
+    );
   if (error === undefined) return away ? null : <Loading kind="panel" label="Reading ferret limits…" />;
   return (
     <section aria-label="Ferret limits unavailable" className="kt-panel p-panel" role="status">

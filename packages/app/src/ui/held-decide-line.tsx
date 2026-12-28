@@ -15,7 +15,7 @@ export function HeldDecideLine({
   busy = false,
 }: {
   readonly words?: string;
-  /** Absent when the machine gave no ask for the change: the line then says where it is and draws no button that does nothing. */
+  /** Absent where a press could decide nothing: the line then stands alone, with no button that does nothing. */
   readonly onDecide?: (() => void) | undefined;
   readonly busy?: boolean;
 }) {
@@ -25,10 +25,7 @@ export function HeldDecideLine({
       className="kt-panel kt-panel--flat py-panel flex flex-wrap items-center gap-3"
       data-held-decide=""
     >
-      <p className="m-0 min-w-0 flex-1 text-cell leading-base text-muted">
-        {words}
-        {onDecide === undefined ? '. It is not in Requests yet.' : ''}
-      </p>
+      <p className="m-0 min-w-0 flex-1 text-cell leading-base text-muted">{words}</p>
       {onDecide === undefined ? null : (
         <Button className="min-h-[44px]" data-held-decide-button="" disabled={busy} onClick={onDecide} type="button">
           Decide

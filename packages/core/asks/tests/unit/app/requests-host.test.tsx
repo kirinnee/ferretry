@@ -1112,6 +1112,11 @@ describe('the modal’s rules', () => {
     expect(chooseCard({ ...base, cards: [two], currentKey: 'a', settled: true })).toBe('a');
     expect(chooseCard({ ...base, cards: [two], currentKey: 'a' })).toBe('b');
     expect(chooseCard({ ...base, cards: [one, two], currentKey: 'b', pinnedAsk: 'A1' })).toBe('a');
+    // A card with no ask of its own is named by its key.
+    const { ask: _none, ...nameless } = card('config-held:usage.yaml@e3');
+    expect(chooseCard({ ...base, cards: [nameless, one], currentKey: 'a', pinnedAsk: nameless.key })).toBe(
+      nameless.key,
+    );
     expect(chooseCard({ ...base, cards: [one], currentKey: undefined, dismissed: new Set(['a']) })).toBeUndefined();
   });
 });
@@ -1461,6 +1466,21 @@ describe('a kind that registers after the modal has mounted', () => {
       // The tap was given up: a card raised later waits in the bar, and opens for the press.
       await openBar();
       expect(shown()).toBe('c');
+    } finally {
+      await vault.unmount();
+      await host.unmount();
+    }
+  });
+
+  it('a Request decided a moment ago elsewhere opens nothing: a late press on "Decide" shows no window', async () => {
+    const world = rig([]);
+    const host = await mount(<RequestsHost client={{} as never} daemon="m" />);
+    const vault = await mount(<Registrar daemon="m" id="v" kind={world.kind} />);
+    try {
+      await settle();
+      await interact(() => tappedAsks.want('m', 'A3'));
+      await settle();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
     } finally {
       await vault.unmount();
       await host.unmount();

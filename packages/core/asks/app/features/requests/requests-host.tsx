@@ -58,7 +58,7 @@ import {
 import { Dialog } from '@ferretry/app/ui';
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { listKind } from './kind-reads.ts';
-import { chooseCard, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
+import { chooseCard, isNamed, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
 import { pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
@@ -144,7 +144,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     // machine has no such card (every registered kind has listed since the tap and none had it); until then it is held,
     // and no other card is chosen. A tap the app was opened with waits for its card or the deadline.
     if (read && now.pinnedAsk !== undefined) {
-      const found = orderCards(list).some(card => card.ask === now.pinnedAsk);
+      const named = now.pinnedAsk;
+      const found = orderCards(list).some(card => isNamed(card, named));
       const asked = !now.pinnedAtBoot && now.kinds.length > 0 && now.kinds.every(kind => now.reported.has(kind));
       if (found || asked) {
         // A card that was found is chosen below by this very tap; one that was not lets the queue order take over.
@@ -179,11 +180,11 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
         return;
       }
     }
-    if (read && pinned !== undefined && list.some(card => card.key === key && card.ask === pinned))
+    if (read && pinned !== undefined && list.some(card => card.key === key && isNamed(card, pinned)))
       now.pinnedAsk = undefined;
     if (
       key !== undefined &&
-      (now.ownerStep || (pinned !== undefined && list.some(c => c.key === key && c.ask === pinned)))
+      (now.ownerStep || (pinned !== undefined && list.some(c => c.key === key && isNamed(c, pinned))))
     ) {
       now.ownerStep = false;
       setAskedKey(key);
