@@ -224,7 +224,47 @@ export async function readGitArguments(
   args: readonly string[],
   options: SpawnOptions | undefined,
 ): Promise<readonly string[]> {
-  const probe = [...args.slice(0, gitCommandIndex(args)), 'config', '--list', '--includes', '--name-only', '-z'];
+  const { names } = await judgedListing(base, program, args, options);
+  return Object.freeze([
+    '-c',
+    'safe.bareRepository=explicit',
+    ...names.flatMap(name => [
+      '-c',
+      `filter.${name}.clean=`,
+      '-c',
+      `filter.${name}.smudge=`,
+      '-c',
+      `filter.${name}.process=`,
+      '-c',
+      `filter.${name}.required=false`,
+    ]),
+    ...args,
+  ]);
+}
+
+const CONFIG_LISTING = ['config', '--list', '--includes', '--name-only', '-z'] as const;
+
+/** Whether the asked command IS the preflight's own listing, with room for all of it: its judged answer is then the answer. */
+const asksTheListing = (
+  args: readonly string[],
+  options: SpawnOptions & { readonly maxStdoutBytes?: number },
+): boolean => {
+  const command = args.slice(gitCommandIndex(args));
+  return (
+    command.length === CONFIG_LISTING.length &&
+    CONFIG_LISTING.every((word, index) => command[index] === word) &&
+    (options.maxStdoutBytes ?? FILTER_PREFLIGHT_LIMIT) >= FILTER_PREFLIGHT_LIMIT
+  );
+};
+
+/** Lists the repository's config keys and judges them: the bytes that were judged and the drivers to switch off, or a refusal. */
+async function judgedListing(
+  base: Pick<SpawnPort, 'runBytes'>,
+  program: string,
+  args: readonly string[],
+  options: SpawnOptions | undefined,
+): Promise<{ readonly listed: Awaited<ReturnType<SpawnPort['runBytes']>>; readonly names: readonly string[] }> {
+  const probe = [...args.slice(0, gitCommandIndex(args)), ...CONFIG_LISTING];
   const { stdin: _stdin, ...rest } = options ?? {};
   let listed: Awaited<ReturnType<SpawnPort['runBytes']>>;
   try {
@@ -244,21 +284,7 @@ export async function readGitArguments(
     throw new PermissionError(
       'the repository names a content filter that cannot be switched off safely, so Git was not started on a read-only pinned root.',
     );
-  return Object.freeze([
-    '-c',
-    'safe.bareRepository=explicit',
-    ...names.flatMap(name => [
-      '-c',
-      `filter.${name}.clean=`,
-      '-c',
-      `filter.${name}.smudge=`,
-      '-c',
-      `filter.${name}.process=`,
-      '-c',
-      `filter.${name}.required=false`,
-    ]),
-    ...args,
-  ]);
+  return { listed, names };
 }
 
 /**
@@ -382,6 +408,10 @@ export function restrictSpawn(
     runBytes: async (program, args, options) => {
       const argv = Object.freeze([...args]);
       const { options: forwarded, readGit } = check(program, argv, options);
+      // The same listing twice in a row proves nothing more: the bytes the preflight judged are handed on, so the caller reads exactly
+      // what was judged. Every refusal stays the preflight's.
+      if (readGit && asksTheListing(argv, { ...forwarded }))
+        return (await judgedListing(base, program, argv, forwarded)).listed;
       return await base.runBytes(
         program,
         readGit ? await readGitArguments(base, program, argv, forwarded) : argv,
