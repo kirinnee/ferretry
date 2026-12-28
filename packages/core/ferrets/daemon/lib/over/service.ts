@@ -53,8 +53,8 @@ export type AskedRead =
 export interface OverPorts {
   nowMs(): number;
   record(ferret: string): OverRecord | undefined;
-  /** It declared a wait or long work. */
-  declared(ferret: string): boolean;
+  /** What it declared: nothing, a wait that nothing ends (`open`), or a wait that something ends or long work (`bound`). */
+  declared(ferret: string): 'nothing' | 'open' | 'bound';
   /** What its pane shows: an open question, a dialog, a draft, nobody at a ready prompt, or it could not be read. */
   screen(ferret: string): Promise<ScreenFact>;
   /**
@@ -206,7 +206,10 @@ export class OverService {
     const step = await this.#step(ferret, record, launch, nowMs, asked);
     if (step.do === 'over') {
       const lastWords = await this.ports.lastWords(ferret);
-      return { asked: true, over: { since: iso(step.sinceMs), ...(lastWords === undefined ? {} : { lastWords }) } };
+      return {
+        asked: step.asked,
+        over: { since: iso(step.sinceMs), ...(lastWords === undefined ? {} : { lastWords }) },
+      };
     }
     const part = stored?.over;
     if (step.do === 'resend' && stored !== undefined && part !== undefined)
@@ -236,7 +239,8 @@ export class OverService {
     const idleSinceMs = idleSince(record);
     const helper =
       record.parent !== undefined && record.mode === 'auto' && record.machine === undefined && live(record);
-    const declared = this.ports.declared(ferret);
+    const said = this.ports.declared(ferret);
+    const declared = said === 'bound';
     const leased = this.#ledger.leased(ferret, nowMs);
     const base = {
       nowMs,
@@ -244,6 +248,7 @@ export class OverService {
       helper,
       idleSinceMs,
       declared,
+      openWait: said === 'open',
       ends: this.#ledger.endsOf(ferret, launch),
       beganAtMs: this.#ledger.lastWord(ferret, launch)?.beganAtMs,
       asked,
