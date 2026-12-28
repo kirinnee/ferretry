@@ -85,7 +85,8 @@ export const askedLater = (task: Task, later: readonly HisMessage[], limit: numb
 export interface HeldReadyPorts {
   readonly focusOf: (ferret: string) => Promise<{ readonly id: TaskId } | null>;
   readonly get: (id: TaskId) => Promise<Task | undefined>;
-  readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
+  /** `undefined`: the conversation cannot be read now. */
+  readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[] | undefined>;
   /** Stores `next` of the task, as the board's upkeep. */
   readonly write: (id: TaskId, next: (held: Task) => Task | null) => Promise<void>;
   /** A line in the story of the task, by the daemon: from then on it is a task like every other. */
@@ -134,6 +135,15 @@ export class HeldReady {
     }
   }
 
+  /** The same for a done nobody heard: a conversation that cannot be read is no answer. */
+  async wasPlainAnswer(ferret: string): Promise<boolean | 'unread'> {
+    const task = await this.taskOf(ferret);
+    if (task === undefined) return false;
+    const events = await this.ports.tail(ferret, BOARD_CHECK_TAIL).catch(() => undefined);
+    if (events === undefined) return 'unread';
+    return turnCameTo(sinceThen(events, task.createdAt, BOARD_CHECK_TAIL)) !== 'worked';
+  }
+
   private async taskOf(ferret: string): Promise<Task | undefined> {
     const focus = await this.ports.focusOf(ferret);
     const task = focus === null ? undefined : await this.ports.get(focus.id);
@@ -141,6 +151,8 @@ export class HeldReady {
   }
 
   private async cameTo(ferret: string, task: Task): Promise<TurnCameTo> {
-    return turnCameTo(sinceThen(await this.ports.tail(ferret, BOARD_CHECK_TAIL), task.createdAt, BOARD_CHECK_TAIL));
+    return turnCameTo(
+      sinceThen((await this.ports.tail(ferret, BOARD_CHECK_TAIL)) ?? [], task.createdAt, BOARD_CHECK_TAIL),
+    );
   }
 }
