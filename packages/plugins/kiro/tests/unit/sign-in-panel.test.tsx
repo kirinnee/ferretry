@@ -109,7 +109,7 @@ describe('Sign in to Kiro', () => {
     expect(text()).toContain('1 · Open Kiro’s page, on any device.');
     expect(text()).toContain('2 · Check that Kiro shows the same code:');
     expect(find('code')?.textContent).toBe(CODE);
-    expect(text()).toContain('Only if you started this sign-in yourself.');
+    expect(text()).toContain('Go on only if you started this sign-in yourself.');
     expect(text()).not.toContain('https://');
     const looks = d.calls.filter(call => call === 'look').length;
     await settle(30);
@@ -119,7 +119,10 @@ describe('Sign in to Kiro', () => {
     d.now.view = { flow: { state: 'signed-in' }, spends: 'this-computer' };
     await settle(30);
     expect(text()).toContain('Signed in on this computer. Start a ferret with kiro.');
-    expect(text()).toContain('To see which account:');
+    // The long path stands behind one press.
+    expect(text()).not.toContain('whoami');
+    await press('which-account');
+    expect(find('which-account')?.getAttribute('aria-expanded')).toBe('true');
     expect(text()).toContain(`'${PROGRAM}' whoami`);
     expect(find('code')).toBeNull();
     expect(told).toBe(1);
@@ -141,7 +144,7 @@ describe('Sign in to Kiro', () => {
     let told = 0;
     await show(d.api, { onSignedIn: () => void told++ });
     expect(text()).toContain('Kiro is signed in on this computer already.');
-    expect(text()).toContain('whoami');
+    expect(text()).toContain('Which account?');
     // Nothing is told or made before the person presses.
     expect(told).toBe(0);
     expect(d.calls).toEqual(['look']);
@@ -331,6 +334,18 @@ describe('the runtime of this computer’s Kiro sign-in', () => {
     const there = client([{ name: 'my-kiro', harness: 'kiro', credential: { id: 'kiro' } }], ['plain']);
     expect(await ensureOwnSignInRuntime(there.client, KIRO_TOOL)).toBe('my-kiro');
     expect(there.sent).toHaveLength(1);
+  });
+  it('made by somebody else in the same second: the refusal is no news, that one is used', async () => {
+    let reads = 0;
+    const call = async (route: string) => {
+      if (route === 'GET /v1/runtimes') {
+        reads += 1;
+        return { runtimes: reads === 1 ? [] : [{ name: 'kiro', harness: 'kiro', credential: { id: 'kiro' } }] };
+      }
+      if (route === 'GET /v1/runtimes/profiles') return { profiles: [{ name: 'plain' }] };
+      throw new Error('A runtime named kiro exists.');
+    };
+    expect(await ensureOwnSignInRuntime({ call }, KIRO_TOOL)).toBe('kiro');
   });
   it('leaves the runtime of a key login alone and takes the next name; a refusal is thrown', async () => {
     const c = client([{ name: 'kiro', harness: 'kiro', credential: { id: 'kiro-api-key' } }], ['plain']);

@@ -96,6 +96,7 @@ export function KiroSignInPanel({
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [opened, setOpened] = useState(false);
   const [otherWay, setOtherWay] = useState(false);
+  const [which, setWhich] = useState(false);
   const [runtime, setRuntime] = useState<{ readonly name?: string; readonly problem?: string } | undefined>(undefined);
   /** This page saw the sign-in end: it says so at once. A page that opens later waits for Kiro's own word. */
   const [sawTheEnd, setSawTheEnd] = useState(false);
@@ -294,7 +295,7 @@ export function KiroSignInPanel({
           ) : null}
           <p className="m-0 text-meta leading-base text-muted" role="status">
             {flow.state === 'awaiting-approval'
-              ? 'Only if you started this sign-in yourself. Waiting for Kiro…'
+              ? 'Go on only if you started this sign-in yourself. Waiting for Kiro…'
               : 'Kiro is getting your link…'}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -357,13 +358,26 @@ export function KiroSignInPanel({
         </>
       ) : null}
       {(inUse || notInUse) && program !== undefined ? (
-        <div className="flex min-w-0 flex-col gap-1" data-kiro-which="">
-          <Muted>To see which account:</Muted>
-          <TerminalLine
-            text={terminalLine(program, 'whoami')}
-            label="Copy the line that shows the account"
-            copy={copy}
-          />
+        <div className="flex min-w-0 flex-col items-start gap-2" data-kiro-which="">
+          <Button
+            type="button"
+            variant="quiet"
+            aria-expanded={which}
+            onClick={() => setWhich(value => !value)}
+            data-kiro-which-account=""
+          >
+            Which account?
+          </Button>
+          {which ? (
+            <div className="flex w-full min-w-0 flex-col gap-1">
+              <Muted>Ferretry does not know it. This line shows it, at a terminal on this computer:</Muted>
+              <TerminalLine
+                text={terminalLine(program, 'whoami')}
+                label="Copy the line that shows the account"
+                copy={copy}
+              />
+            </div>
+          ) : null}
         </div>
       ) : null}
 
