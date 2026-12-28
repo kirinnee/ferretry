@@ -87,7 +87,7 @@ export function PendingAttachmentStrip({
   return (
     <ul
       aria-label="Attached files"
-      className="flex min-w-0 list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b px-1.5 pb-1 pt-2"
+      className="flex w-0 min-w-full list-none gap-1.5 scroll-thin overflow-x-auto border-border-soft border-b px-1.5 pb-1 pt-2"
     >
       {entries.map(entry => {
         const encryption = isAttachmentEncryption(entry.view?.encrypted) ? entry.view.encrypted : undefined;
