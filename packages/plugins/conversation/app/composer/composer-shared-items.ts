@@ -283,7 +283,11 @@ export function useSharedComposerItems({
     let next = highest;
     for (const item of held) {
       const mine = attachments.entries.find(each => each.view?.id === item.id && each.status === 'ready');
-      const name = mine === undefined ? item.name : (settledNames.current.get(mine.localId) ?? mine.file.name);
+      // The draft's name is the name; a name this device settled stands until the draft shows it.
+      const settled = mine === undefined ? undefined : settledNames.current.get(mine.localId);
+      if (settled !== undefined && settled === item.name)
+        settledNames.current.delete((mine as PendingAttachment).localId);
+      const name = settled ?? item.name;
       const number = numberOfName(name);
       if (number === undefined) continue;
       if (!used.has(number.number)) {
@@ -364,13 +368,15 @@ export function useSharedComposerItems({
     // A file of this device whose number another file of the draft held first was given the next free one, ONCE, by this device (it wrote
     // the new name into its own chip and into the shared draft): the chip shows that name from then on, whatever is taken out later.
     const mineNow = attachments.entries.map(entry => {
-      const settled = settledNames.current.get(entry.localId);
-      return settled === undefined
+      // The name the shared draft holds for this file is its name (the shelf of this device may still say an older number); a name this
+      // device settled stands until the draft shows it.
+      const named = settledNames.current.get(entry.localId) ?? items.find(item => item.id === entry.view?.id)?.name;
+      return named === undefined || named === entry.file.name
         ? entry
-        : { ...entry, file: new File([entry.file], settled, { type: entry.file.type }) };
+        : { ...entry, file: new File([entry.file], named, { type: entry.file.type }) };
     });
     return [...mineNow, ...remote, ...placeholders];
-  }, [attachments.entries, previews, remoteItems, settledVersion, uploads]);
+  }, [attachments.entries, items, previews, remoteItems, settledVersion, uploads]);
 
   // Every file a send names, as (file, name) PAIRS in the order of the chips: the same picture under two numbers is two files, the same pair once.
   const sendRefs = useMemo(() => {

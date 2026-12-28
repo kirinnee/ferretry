@@ -136,6 +136,25 @@ describe('composer attachments', () => {
     run(() => composer.unmount());
   });
 
+  test('the same picture added again is one chip, its number goes into the words, the box says so, and the note is gone after the send', async () => {
+    const { composer, sent, strip, form } = mountComposer({ upload: async file => view('att_same', file) });
+    const add = async () => {
+      const picker = composer.root.findByProps({ type: 'file', accept: undefined });
+      run(() => picker.props.onChange({ currentTarget: { files: [png()], value: '' } }));
+      await settleUntil(() => strip() !== undefined, 'the strip', runAsync);
+      await runAsync(async () => await new Promise(done => setTimeout(done, 20)));
+    };
+    await add();
+    await add();
+    expect(strip()?.props.entries.length).toBe(1);
+    expect(composer.root.findAllByProps({ 'data-composer-already': '' }).length).toBeGreaterThan(0);
+    await runAsync(async () => form().props.onSubmit({ preventDefault() {} }));
+    expect(sent.length).toBe(1);
+    // After the send the box is empty again: no note about words that are gone.
+    expect(composer.root.findAllByProps({ 'data-composer-already': '' })).toHaveLength(0);
+    run(() => composer.unmount());
+  });
+
   test('a drop and a paste add files; text drags and text pastes stay the browser’s', async () => {
     const { composer, strip, form } = mountComposer({ upload: async file => view(`att_${file.name}`, file) });
     let prevented = 0;

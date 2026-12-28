@@ -46,6 +46,23 @@ describe('a failed send is tried again under its own id only for the same files 
   });
 });
 
+describe('a machine one version older that refuses the field naming the files gets the same send without it', () => {
+  it('is sent once more without attachmentNames under the same request id, and not again for another refusal', async () => {
+    const refused = Object.assign(new Error('unrecognized key attachmentNames'), { status: 400 });
+    const { client, calls } = build([refused]);
+    const api = composerApi(client, { requestId: () => 'm-1' });
+    const id = `att_${'a'.repeat(64)}`;
+    await api.send('f1', { message: 'x', attachmentIds: [id], attachmentNames: ['picture-3-lamp.jpg'] });
+    expect(calls.length).toBe(2);
+    expect(calls[1]?.init?.body).toEqual({ message: 'x', attachmentIds: [id], sendId: 'm-1' });
+    expect(calls[1]?.init?.headers).toEqual({ 'x-fy-request-id': 'm-1' });
+    // A refusal of a send that names no files is not retried.
+    const other = build([refused]);
+    await expect(composerApi(other.client, { requestId: () => 'm-2' }).send('f1', { message: 'x' })).rejects.toThrow();
+    expect(other.calls.length).toBe(1);
+  });
+});
+
 describe('the composer’s send carries its idempotency key in the header the daemon requires', () => {
   it('sends x-fy-request-id equal to the body sendId, or the daemon refuses the send (missing_request_id)', async () => {
     const { client, calls } = build();

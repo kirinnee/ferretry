@@ -61,6 +61,7 @@ const mount = (
     readonly uploads?: readonly SharedDraftRemoteUpload[];
     readonly call?: CallHandler;
     readonly onAlready?: (existingName: string) => void;
+    readonly onMoved?: (moved: { readonly name: string; readonly from: number; readonly to: number }) => void;
   } = {},
 ) => {
   const client = fakeClient(options.call);
@@ -113,6 +114,7 @@ const mount = (
       location,
       setLocation,
       ...(options.onAlready === undefined ? {} : { onAlready: options.onAlready }),
+      ...(options.onMoved === undefined ? {} : { onMoved: options.onMoved }),
       urls: {
         create: () => `blob:preview-${++urls.made}`,
         revoke: url => urls.revoked.push(url),
@@ -212,6 +214,24 @@ describe('useSharedComposerItems', () => {
     await settle();
     expect(both.items().entries.map(each => each.file.name)).toEqual(['picture-2-gate.png']);
     expect(both.items().attachmentNames).toEqual(['picture-2-gate.png']);
+  });
+
+  test('a number settled before the chat was left is still that number when it is opened again: the draft names the file, the shelf may say an older number', async () => {
+    const moved: string[] = [];
+    // The shelf still says picture-1-gate (this device's file), the draft says it is number 2 beside picture-1-lamp.
+    const { items } = mount({
+      entries: [entry('g', 'ready', view('gate', 'picture-1-gate.png'))],
+      items: [photo('lamp', 'picture-1-lamp.png'), photo('gate', 'picture-2-gate.png')],
+      onMoved: change => moved.push(change.name),
+    });
+    await settle();
+    expect(
+      items()
+        .entries.map(each => each.file.name)
+        .sort(),
+    ).toEqual(['picture-1-lamp.png', 'picture-2-gate.png']);
+    expect(items().attachmentNames).toContain('picture-2-gate.png');
+    expect(moved).toEqual([]);
   });
 
   test('the same picture added again is ONE chip: the new one is dropped and the number the first already has is reported; one added when another device already put it in the draft too', async () => {

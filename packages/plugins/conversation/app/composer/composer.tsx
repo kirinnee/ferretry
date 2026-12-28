@@ -1204,20 +1204,25 @@ export function Composer({
       return held === undefined ? [] : [held];
     });
   /** Puts the mark of a numbered file into the words where the caret is, and keeps the caret after it. */
-  const putMark = (kind: NumberKind, number: number): void => {
+  const putMark = (kind: NumberKind, number: number, quietly = false): void => {
     const input = inputRef.current;
-    const start = input?.selectionStart ?? draft.length;
-    const end = input?.selectionEnd ?? start;
-    const done = insertMark(draft, start, end, markOf(kind, number));
+    // The newest words, not the ones of the last drawing: two marks in one moment both stay.
+    const text = draftRef.current;
+    const end = input?.selectionEnd ?? text.length;
+    // A mark that comes by itself (a picture added again, when its upload ends) goes AFTER a selection and replaces nothing.
+    const start = quietly ? end : (input?.selectionStart ?? text.length);
+    const done = insertMark(text, start, end, markOf(kind, number));
+    draftRef.current = done.text;
     pendingSelection.current = { value: done.text, start: done.caret, end: done.caret };
     setDraft(done.text);
     draftChange.current?.(done.text);
-    input?.focus();
+    // Nor does it open the keyboard: the box takes the focus only for a press the person made.
+    if (!quietly || document.activeElement === input) input?.focus();
   };
   alreadyHere.current = name => {
     const held = numberOfName(name);
     if (held === undefined) return;
-    putMark(held.kind, held.number);
+    putMark(held.kind, held.number, true);
     setAlready(labelOf(held.kind, held.number));
   };
   // A file taken out takes its number with it, and the other numbers stay: its marks in the words turn into plain words, and the box says
@@ -1239,6 +1244,20 @@ export function Composer({
       current.includes(labelOf(held.kind, held.number)) ? current : [...current, labelOf(held.kind, held.number)],
     );
   };
+  // The notes belong to the words and the chat they were about: an emptied box (a send) or another chat has none.
+  const chatKey = `${daemon.daemonId}/${ferretId}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the chat is the trigger
+  useEffect(() => {
+    setAlready(null);
+    setMoved(null);
+    setTakenOut([]);
+  }, [chatKey]);
+  useEffect(() => {
+    if (draft === '') {
+      setAlready(null);
+      setMoved(null);
+    }
+  }, [draft]);
   // The note belongs to the words it was about: an emptied box (a send) has none.
   useEffect(() => {
     if (draft === '' && takenOut.length > 0) setTakenOut([]);
