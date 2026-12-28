@@ -316,6 +316,29 @@ describe('what still holds a finished tiny task of which the change is loose', (
     expect(held({ tasks: [], at: '2000-01-01T00:00:00.000Z' })).toBeUndefined();
     expect(looseDone(tiny(), [], true, loose)).toBeUndefined();
   });
+  it('should go by his newest word alone, in whatever order the items come', () => {
+    const [old, newer] = ['2099-01-01T00:00:00.000Z', '2099-01-02T00:00:00.000Z'];
+    const pressed = item({ id: 'A5', at: old, open: false, answered: 'commit' });
+    const last = (over: Partial<OwnItem>) => {
+      const nine = item({ id: 'A9', at: newer, ...over });
+      const both = [looseDone(tiny(), [nine, pressed], true, loose), looseDone(tiny(), [pressed, nine], true, loose)];
+      expect(both[0]).toEqual(both[1]);
+      return both[0];
+    };
+    expect(last({ open: false, answered: 'left' })).toBeUndefined();
+    expect(last({})).toEqual({ item: 'A9', why: 'waits' });
+    // One that was put away unanswered, or only wants to be read, says nothing: his "Commit it" stands.
+    expect(last({ open: false })).toEqual({ item: 'A5', why: 'commit' });
+    expect(last({ gotIt: true })).toEqual({ item: 'A5', why: 'commit' });
+  });
+  it('should be nothing while a pull request of it is open: the loose files are not its own', () => {
+    const why = (state: string) => {
+      const pr = { url: 'https://github.com/acme/shop/pull/7', number: 7, repo: 'acme/shop', state, mergedAt: null };
+      const withPr = { ...tiny(), links: { ...tiny().links, prs: [pr] } } as unknown as Task;
+      return looseDone(withPr, [item({ open: false, answered: 'commit' })], true, loose)?.why;
+    };
+    expect([why('open'), why('closed')]).toEqual([undefined, 'commit']);
+  });
   it('should be nothing once it is committed, and when git cannot say', () => {
     expect(held({}, changed({ 'src/a.ts': 1 }))).toBeUndefined();
     expect(held({}, { kind: 'cannot-say', why: 'the folder has no git' } as never)).toBeUndefined();
