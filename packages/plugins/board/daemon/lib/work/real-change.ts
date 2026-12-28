@@ -15,6 +15,8 @@ export type RealChange =
       readonly files: readonly ChangedFile[];
       /** Files changed since the task began that are in no commit: perhaps the owner's own edits. */
       readonly uncommitted: readonly string[];
+      /** The same files with their lines, only where somebody asked for them. A new file counts all of its lines. */
+      readonly loose?: readonly ChangedFile[];
       /** Commits made here since the task began that are not among the ones linked to the task (only when some are linked). */
       readonly others: readonly string[];
     }
