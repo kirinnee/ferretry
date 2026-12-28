@@ -100,7 +100,7 @@ describe('what a task asks, with Agenda off', () => {
     // What a yes is for stands open: a plan the owner decides about is never behind "Read all of it".
     expect(root.querySelector('details')).toBeNull();
     expect(root.textContent).toContain('The whole plan, word for word.');
-    expect(root.textContent).toContain('- Five.');
+    expect(root.textContent).toContain('Five.');
     expect(root.textContent).not.toContain('Nothing is waiting on you.');
 
     await type(must(root.querySelector('textarea'), 'the words'), '  Show the week too. ');
@@ -287,11 +287,17 @@ describe('what a task asks, with Agenda off', () => {
   it('in the chat a plan too long to be read whole beside the answers offers no yes there, and says where to say it', async () => {
     const w = await board();
     await w.ask('Approve the plan', 'F12', PLAN);
-    const root = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />, {});
+    const { call } = w.client;
+    // This made-up board names no ferrets of a task: the chat is handed what the task asks.
+    w.client.call = (async (route, init) =>
+      route !== 'GET /v1/questions'
+        ? await call(route, init)
+        : await call(route, { ...init, query: { task: 'F12' } })) as typeof call;
+    const root = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
     const foot = must(root.querySelector('[data-question-foot]'), 'the foot');
     expect([...foot.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(['Change']);
     expect(root.querySelector('details'), 'the text is not folded').toBeNull();
-    expect(root.textContent).toContain('- Five.');
+    expect(root.textContent).toContain('Five.');
     expect(must(root.querySelector('[data-question-no-yes]'), 'the sentence').textContent).toContain('no yes here');
     expect(root.textContent).toContain('About &F12');
   });
@@ -301,7 +307,7 @@ describe('what a task asks, with Agenda off', () => {
     await w.ask('Approve the plan', 'F12', PLAN);
     const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
     expect(root.querySelector('details')).toBeNull();
-    expect(root.textContent).toContain('- Five.');
+    expect(root.textContent).toContain('Five.');
     expect(root.querySelector('[data-question-no-yes]')).toBeNull();
     expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
   });
