@@ -1,7 +1,7 @@
 /** What a device asks of its picture: the message for a choice on a way, the way from the carrier, and when the message is said again. */
 import { describe, expect, it } from 'bun:test';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
-import { defaultPictureWishSource } from '../../../app/lib/picture-wish-live.ts';
+import { pictureWishSourceFor } from '../../../app/lib/picture-wish-live.ts';
 import {
   BrowserStreamPictureWishKnownSchema,
   PICTURE_WISH_KNOWN_FRAME,
@@ -37,8 +37,8 @@ describe('the pictures a second of a choice', () => {
         expect(wish).toEqual({ mode: choice, fps: picturesAtSecond(choice, way) });
       }
   });
-  it('offers three choices, and not Smooth yet', () => {
-    expect([...PICTURE_CHOICES]).toEqual(['automatic', 'sharp', 'save']);
+  it('offers four choices, each of them a mode the daemon reads', () => {
+    expect([...PICTURE_CHOICES]).toEqual(['automatic', 'sharp', 'smooth', 'save']);
   });
 });
 
@@ -136,7 +136,7 @@ describe('the default source (the real stored choice, the live way and a real ti
     const withdraw = publishLinkMode({
       linkMode: () => 'normal',
       subscribe: () => () => undefined,
-      carrierKind: () => carrier,
+      carrierKind: daemonId => (daemonId === 'machine-a' ? carrier : 'relay'),
     });
     const timers = new Map<number, { work: () => void; milliseconds: number }>();
     let next = 1;
@@ -151,7 +151,7 @@ describe('the default source (the real stored choice, the live way and a real ti
       timers.delete(id);
     }) as unknown as typeof clearInterval;
     try {
-      const source = defaultPictureWishSource();
+      const source = pictureWishSourceFor('machine-a');
       let told = 0;
 
       // Act / Assert — on: one timer at the look interval; a changed carrier is told once
@@ -170,7 +170,10 @@ describe('the default source (the real stored choice, the live way and a real ti
       expect(timers.size).toBe(0);
       carrier = 'direct';
       expect(told).toBe(1);
-      expect(defaultPictureWishSource()).toBe(source);
+      expect(pictureWishSourceFor('machine-a')).toBe(source);
+      // another machine has its own source, and its own way: here a relay, whatever the first one's way is
+      expect(pictureWishSourceFor('machine-b')).not.toBe(source);
+      expect(pictureWishSourceFor('machine-b').message()).toBe(pictureWishMessage('automatic', 'slow'));
     } finally {
       globalThis.setInterval = realSet;
       globalThis.clearInterval = realClear;
