@@ -3,7 +3,7 @@
  *
  * Every paired machine now sends every event (`packages/daemon/src/lib/push/service.ts`); this
  * screen is the only place left that decides what a reader actually sees: the five switches
- * (needs you, finished, failed, new device, PRs & CI) and quiet hours, all device-wide. Muting one machine alone is a
+ * (needs you, finished, failed, new device, PRs & CI, requests) and quiet hours, all device-wide. Muting one machine alone is a
  * row of that machine's notification switch (Access's). All of it is local to this browser; nothing here is sent to any
  * daemon.
  *
@@ -11,7 +11,7 @@
  * the width of the PANEL they sit in, never the window's (`notification-tiles.css`); a long name or line wraps, it never
  * clips. Quiet hours is ONE row (its switch, and From / To inline while it is on). One surface per tile, no box in a box.
  */
-import { BellRing, CircleAlert, CircleCheck, GitPullRequest, Moon, Smartphone } from 'lucide-react';
+import { BellRing, CircleAlert, CircleCheck, GitPullRequest, KeyRound, Moon, Smartphone } from 'lucide-react';
 import type { ReactNode } from 'react';
 import {
   type DeviceNotificationFilterPreferences,
@@ -30,11 +30,12 @@ const ICON_PROPS = { size: 18, strokeWidth: 1.75, focusable: false } as const;
 
 /** One glyph per kind, and the one-line wording a tile shows (the full sentence stays on its hover and for assistive tech). */
 const TILE: Readonly<Record<NotificationCategory, { readonly icon: ReactNode; readonly line: string }>> = {
-  'needs-you': { icon: <BellRing {...ICON_PROPS} />, line: 'A plan or a question waits. Requests still ring.' },
+  'needs-you': { icon: <BellRing {...ICON_PROPS} />, line: 'A plan, a question or a result waits' },
   finished: { icon: <CircleCheck {...ICON_PROPS} />, line: 'A ferret completed' },
   failed: { icon: <CircleAlert {...ICON_PROPS} />, line: 'A ferret failed or stalled' },
   'new-device': { icon: <Smartphone {...ICON_PROPS} />, line: 'Another browser was paired' },
   'prs-ci': { icon: <GitPullRequest {...ICON_PROPS} />, line: 'CI, reviews and PR changes' },
+  requests: { icon: <KeyRound {...ICON_PROPS} />, line: 'A ferret needs your yes' },
 };
 
 export interface NotificationFilterSettingsViewProps {

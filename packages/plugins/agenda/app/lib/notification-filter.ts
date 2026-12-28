@@ -47,7 +47,8 @@ export type PushNotificationKind =
   | 'completed'
   | 'device-paired'
   | 'pr'
-  | 'ci';
+  | 'ci'
+  | 'request';
 
 import { type NotificationFilterDocument, shouldShowPush } from '@ferretry/kernel/contract/notification-filter';
 import type { NotificationFilterMirrorWriter } from './notification-filter-mirror.ts';
@@ -68,6 +69,7 @@ const NOTIFICATION_KIND_FIELDS = {
   'device-paired': true,
   pr: true,
   ci: true,
+  request: true,
 } as const satisfies { readonly [K in PushNotificationKind]: true };
 
 /** Every protocol notification kind. */
@@ -76,7 +78,7 @@ export const ALL_NOTIFICATION_KINDS: readonly PushNotificationKind[] = Object.ke
 ) as PushNotificationKind[];
 
 /** The four switches the Settings screen exposes, in the owner-approved spec's own order. */
-export const NOTIFICATION_CATEGORIES = ['needs-you', 'finished', 'failed', 'new-device', 'prs-ci'] as const;
+export const NOTIFICATION_CATEGORIES = ['needs-you', 'finished', 'failed', 'new-device', 'prs-ci', 'requests'] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
 export const NOTIFICATION_CATEGORY_COPY: Record<
@@ -85,13 +87,16 @@ export const NOTIFICATION_CATEGORY_COPY: Record<
 > = {
   'needs-you': {
     label: 'Needs you',
-    description:
-      'A plan, a question or a result waits for you. A request still rings: its ferret stands still until you act.',
+    description: 'A plan, a question or a result waits for you.',
   },
   finished: { label: 'Finished', description: 'A ferret completed its task.' },
   failed: { label: 'Failed', description: 'A ferret failed, stalled, or could not be stopped.' },
   'new-device': { label: 'New device', description: 'Another browser was paired with this machine.' },
   'prs-ci': { label: 'PRs & CI', description: 'CI failed, a review was asked of you, or a PR of yours changed.' },
+  requests: {
+    label: 'Requests',
+    description: 'A ferret needs your yes: a code, a sign-in, a command or a setting.',
+  },
 };
 
 /**
@@ -115,6 +120,8 @@ export function notificationCategoryFor(kind: PushNotificationKind): Notificatio
     case 'pr':
     case 'ci':
       return 'prs-ci';
+    case 'request':
+      return 'requests';
   }
 }
 
@@ -144,6 +151,8 @@ const DEFAULT_CATEGORIES: NotificationCategoryPrefs = Object.freeze({
   failed: true,
   'new-device': true,
   'prs-ci': true,
+  // ON for everybody, off only by an own press: a Request rang whatever Needs you said, and still does.
+  requests: true,
 });
 
 const DEFAULT_MACHINES: Readonly<Record<string, boolean>> = Object.freeze({});

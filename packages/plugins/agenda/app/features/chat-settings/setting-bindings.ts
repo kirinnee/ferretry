@@ -37,6 +37,7 @@ const KINDS: Readonly<Record<string, NotificationCategory>> = {
   'notify.failed': 'failed',
   'notify.new-device': 'new-device',
   'notify.prs': 'prs-ci',
+  'notify.requests': 'requests',
 };
 
 const isQuiet = (value: unknown): value is QuietHours =>
@@ -76,7 +77,7 @@ export function notifySettingBindings(store: DeviceNotificationFilterStore): Rea
         // A person who turns this off must know what they stop hearing, before the press and not after it.
         warning: value =>
           category === 'needs-you' && value === 'off'
-            ? 'This device will not ring for plans, questions and results any more; only a request still rings. You still see all of them under Needs you in Agenda.'
+            ? 'This device will not ring for plans, questions and results any more. A request still rings (it has its own switch). You still see all of them under Needs you in Agenda.'
             : undefined,
       },
     ]),

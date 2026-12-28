@@ -30,6 +30,7 @@
 import { type PushClear, pushServiceAllowsSilent } from '@ferretry/kernel/contract/push-envelope';
 import { shownTag } from './notify-group.ts';
 import { machineHomeUrl, notificationBrand, type PushMachine, UNVERIFIED_LABEL } from './notifications.ts';
+import { restack, stackAfter } from './request-stack.ts';
 
 export { shownTag } from './notify-group.ts';
 
@@ -151,15 +152,26 @@ export const applyClear = async (
   const tags = [...new Set(clear.tags.map(tag => shownTag(tag, machine)))];
   // Remembered before anything is awaited: a push for one of these tags still on its way through this worker reads it.
   order?.recent.remember(tags, order.place);
-  const found = await Promise.all(tags.map(async tag => [tag, await registration.getNotifications({ tag })] as const));
+  const found: (readonly [string, readonly ShownNotification[]])[] = await Promise.all(
+    tags.map(async tag => [tag, await registration.getNotifications({ tag })] as const),
+  );
+  // A Request in a stack has no line of its own: only its own tag leaves the stack, and the stack goes the way of a closed line
+  // only when nobody is left in it (`request-stack.ts`).
+  const stack = await stackAfter(registration, machine, clear.tags);
+  if (stack !== undefined && stack.remaining.length === 0) found.push([stack.tag, [stack.notification]]);
   const showing = found.filter(([, notifications]) => notifications.length > 0).map(([tag]) => tag);
-  const plan = planClear(showing, await mustShowSomething(registration), machine, origin);
+  // The silent count that follows is itself a push that shows something, so no quiet "Handled" line is added for it.
+  const plan =
+    stack !== undefined && stack.remaining.length > 0 && showing.length === 0
+      ? { close: [] as readonly string[] }
+      : planClear(showing, await mustShowSomething(registration), machine, origin);
   // The line is shown first: where a push must show something, the replacement is that something.
   if (plan.show !== undefined) await showHandled(registration, plan.show, machine);
   for (const [tag, notifications] of found) {
     if (!plan.close.includes(tag)) continue;
     for (const notification of notifications) notification.close();
   }
+  if (stack !== undefined) await restack(registration, machine, stack);
   return plan;
 };
 
@@ -280,7 +292,7 @@ export const settleIfCleared = async (
  * browser gives no `timestamp` is left up then: losing a newer alert is worse than keeping an old one.
  */
 export const closeShownTags = async (
-  registration: Pick<ClearRegistration, 'getNotifications'>,
+  registration: Pick<ClearRegistration, 'getNotifications'> & Partial<Pick<ClearRegistration, 'showNotification'>>,
   tags: readonly string[],
   machine: PushMachine,
   shownBy?: number,
@@ -293,6 +305,21 @@ export const closeShownTags = async (
       notification.close();
       closed += 1;
     }
+  }
+  // A Request in the stack has no line of its own: it leaves the stack, and the stack is put right (or closed when it was the last).
+  const stack = await stackAfter(registration, machine, tags, shownBy);
+  if (stack !== undefined) {
+    if (stack.remaining.length === 0) stack.notification.close();
+    else if (registration.showNotification !== undefined)
+      await restack(
+        {
+          getNotifications: registration.getNotifications.bind(registration),
+          showNotification: registration.showNotification.bind(registration),
+        },
+        machine,
+        stack,
+      );
+    closed += 1;
   }
   return closed;
 };

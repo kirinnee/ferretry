@@ -141,6 +141,9 @@ export type NotificationPresentation =
         readonly latestBody: string;
         readonly tag?: string;
         readonly eventKey?: string;
+        /** A Request's line says so and keeps its words, so the stack can count it and show it again as the last one. */
+        readonly kind?: string;
+        readonly title?: string;
       };
     };
 
@@ -182,7 +185,7 @@ export const planNotificationPresentation = (
   if (isRequestKind(shown.kind)) {
     // One plain line, never counted: a Request already showing under this tag is answered by it, not sounded again.
     if (existing.length > 0) return { action: 'skip' };
-    return { action: 'show', body: shown.body, count: 1, data: data(1) };
+    return { action: 'show', body: shown.body, count: 1, data: { ...data(1), kind: 'request', title: shown.title } };
   }
   if (namesOneEvent(shown) && existing.some(item => item.eventKey === shown.eventKey)) return { action: 'skip' };
   const merges = shown.kind !== undefined && shown.kind !== UNMERGED_KIND;

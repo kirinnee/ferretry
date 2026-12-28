@@ -41,7 +41,8 @@ import { isLoopbackHost } from '../release/loopback.ts';
 import type { ReleaseRewrite } from '../release/manifest.ts';
 import { CacheStorageReleaseCaches, FetchReleaseNetwork, IndexedDbReleaseState } from '../release/storage.ts';
 import { readFilterDocument } from './filter-document.ts';
-import { filteredPushNotification, machineShow, showGroupedNotification } from './notify-group.ts';
+import { filteredPushNotification, isRequestKind, machineShow, showGroupedNotification } from './notify-group.ts';
+import { showRequest } from './request-stack.ts';
 import {
   notificationBrand,
   notificationClick,
@@ -246,7 +247,9 @@ worker.addEventListener('push', event => {
           (await settleIfCleared(registration, shown.tag, recentlyCleared, place, machine, origin))
         )
           return;
-        await showGroupedNotification(registration, shown);
+        // A Request joins this machine's stack of open Requests (`request-stack.ts`); every other push groups under its own tag.
+        if (isRequestKind(shown.kind)) await showRequest(registration, shown, machine);
+        else await showGroupedNotification(registration, shown);
       });
     })().catch(async () => {
       // A show that failed part-way still leaves the reader something (never for a clear, which has nothing to say).
