@@ -49,8 +49,15 @@ interface Asked {
 const rightOf = (question: Asked): RightQuestion | undefined =>
   RIGHT_QUESTIONS.find(each => each.raiser === question.raiser && question.raiseKey?.startsWith(each.key) === true);
 
-/** Whether a yes to it gives a right: it is always sent with its version, so that every page can name it. */
-export const isRightQuestion = (question: Asked): boolean => rightOf(question) !== undefined;
+/**
+ * Whether a yes to it gives a right, whatever is answered. Two uses: it is always sent with its version, so that every page can name it; and it is
+ * answered only where its whole item is read, never on the chat's message box.
+ */
+export const isRightQuestion = (question: {
+  readonly raiser?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+}): boolean =>
+  question.raiser !== undefined && rightOf({ raiser: question.raiser, raiseKey: question.raiseKey }) !== undefined;
 
 /** Whether this answer gives the right the question is about. A question asked back, a dismissal and a no give nothing. */
 function givesRight(question: Asked, answer: Pick<AnswerInput, 'effect' | 'choice'>): boolean {

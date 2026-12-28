@@ -7,6 +7,7 @@
 @import './features/agenda/ask-page.css';
 @import './features/agenda/ask-need-got-it.css';
 @import './features/agenda/dock-answers.css';
+@import './features/agenda/chat-answers.css';
 @import './features/places/places.css';
 @import './features/agenda/topic-panels.css';
 @import './features/settings/notification-tiles.css';
