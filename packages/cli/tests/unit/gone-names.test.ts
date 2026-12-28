@@ -4,6 +4,7 @@ import { registry } from '../../src/generated/commands.ts';
 import { GONE_NAMES } from '../../src/lib/gone-names.ts';
 import { goneWord } from '../../src/lib/gone-words.ts';
 import { runFy } from '../../src/lib/run.ts';
+import { declaredOptionNames, isSelfValidating } from '../../src/lib/option-guard.ts';
 import { buildVerbTable, resolveVerb } from '../../src/lib/verbs.ts';
 import { fakeWorld } from './fakes.ts';
 
@@ -39,6 +40,7 @@ const TYPED: readonly (readonly [readonly string[], string])[] = [
   [['credential', 'show', 'work'], 'fy login ls'],
   [['credential'], 'fy login ls'],
   [['fleet', 'recommend', 'mend the gate'], "fy recommend 'mend the gate'"],
+  [['fleet', 'recommend', 'mend it', '--no-usage'], "fy recommend 'mend it'"],
   [['fleet', 'health'], 'fy runtime ls'],
   [['harness', 'status', 'codex'], 'fy harness codex status'],
   [['harness', 'status', 'claude-code', '--json'], 'fy harness claude-code status --json'],
@@ -107,6 +109,39 @@ describe('a verb that got another name', () => {
       ...['claude', 'claude-code', 'codex'].flatMap(name => [`harness status ${name}`, `harness update ${name}`]),
     ];
     should(refusedTwice(lines.map(line => line.split(' ')))).eql([]);
+  });
+
+  it('should name only flags the new command knows, for each flag the old one had', () => {
+    const old = [
+      'migrate wren -a work --agent work --model m --conversation fresh --convert --preview --force-inflight --allow-context-downgrade --request-id r --json',
+      'daemon update --check --to 5.1.0 --major --when-idle --switch-to-profile --report f --json --yes -y',
+      'daemon import codex --name smoke --only a --dry-run --json --yes',
+      'daemon tunnel status --json',
+      'fleet recommend mend --no-usage --json',
+      'harness status --json',
+      'harness update codex --to verified --yes --allow-unverified',
+      'session compact-at wren 250k --json',
+      'import conversations --since 7d --select a --runtime work --all --start --json',
+      'connector approve K7Q-2MF --json',
+      'credential add glm --label a --id b --no-sign-in --preset p --cloud-credential c --for claude --from-env --test',
+      'credential signin work --force',
+      'credential test work --allow-inference',
+      'credential disable work --until 3d --reason r',
+      'credential label work --clear',
+      'credentials --json',
+    ];
+    const unknown = old.flatMap(line => {
+      const said = goneWord('fy', line.split(' ')) ?? '';
+      const now = said.slice(said.indexOf('Type: fy ') + 'Type: fy '.length);
+      const found = resolveVerb(table, now.split(' '));
+      if (found.kind !== 'verb') return [`${line}: ${now}`];
+      // A half that checks its own flags declares none of them here.
+      if (isSelfValidating(found.entry.owner, found.entry.line)) return [];
+      const known = declaredOptionNames(found.entry.options);
+      const flags = now.split(' ').filter(word => word.startsWith('-'));
+      return flags.filter(flag => !known.has(flag.replace(/^-+/u, ''))).map(flag => `${line}: ${flag}`);
+    });
+    should(unknown).eql([]);
   });
 
   it('should take none of them as a verb, nor list one in the help', async () => {

@@ -54,7 +54,14 @@ export const GONE_NAMES: readonly GoneWord[] = [
     why: 'A credential is a login, and this lists them.',
     command: typed => `${typed.binary} login ls`,
   },
-  { words: ['fleet', 'recommend'], now: ['recommend'] },
+  {
+    words: ['fleet', 'recommend'],
+    // `--no-usage` skipped a slow read of the quota that no longer is one, and `fy recommend` does not know it.
+    command: typed =>
+      [typed.binary, 'recommend', ...typed.rest.split(' ').filter(word => word !== '' && word !== '--no-usage')].join(
+        ' ',
+      ),
+  },
   {
     words: ['fleet'],
     why: 'The runtimes are under fy runtime ls, the logins under fy login ls, and which to start a ferret on under fy recommend.',
