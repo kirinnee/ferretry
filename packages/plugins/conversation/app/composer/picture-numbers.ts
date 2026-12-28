@@ -52,6 +52,45 @@ export function numberFiles(files: readonly File[], taken: readonly string[]): r
   });
 }
 
+/**
+ * TWO FILES OF ONE NUMBER, settled by every device the same way. Two devices adding at the same moment may both give their file number 1;
+ * the order of the files in the shared draft is the same on every device, so each one works out the same answer from it: the first keeps its
+ * number, a later one with a number already used gets the next free one (the highest used plus one). `names` are in that order; the answer
+ * is the name of each, and which ones moved. Names without a number are left as they are.
+ */
+export function settleNumbers(names: readonly string[]): {
+  readonly names: readonly string[];
+  readonly moved: readonly {
+    readonly index: number;
+    readonly kind: NumberKind;
+    readonly from: number;
+    readonly to: number;
+  }[];
+} {
+  const used = new Set<number>();
+  const moved: { index: number; kind: NumberKind; from: number; to: number }[] = [];
+  const settled = names.map((name, index) => {
+    const held = numberOfName(name);
+    if (held === undefined) return name;
+    if (!used.has(held.number)) {
+      used.add(held.number);
+      return name;
+    }
+    const to = Math.max(0, ...used) + 1;
+    used.add(to);
+    moved.push({ index, kind: held.kind, from: held.number, to });
+    return `${held.kind.toLowerCase()}-${to}-${plainName(name)}`;
+  });
+  return { names: settled, moved };
+}
+
+/** The words with the marks of number `from` turned into the marks of number `to` (the file that held `from` was given `to`). */
+export function withMarksMoved(text: string, kind: NumberKind, from: number, to: number): string {
+  return text.replace(MARK, (whole, k: string, n: string) =>
+    k === kind && Number(n) === from ? markOf(kind, to) : whole,
+  );
+}
+
 /** Every mark `[Picture 2]` / `[File 3]` of a text, with where it stands. */
 const MARK = /\[(Picture|File) ([1-9]\d{0,2})\]/gu;
 

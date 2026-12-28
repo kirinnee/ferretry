@@ -176,6 +176,34 @@ describe('useSharedComposerItems', () => {
     run(() => root.unmount());
   });
 
+  test('a send names its files by the numbers the box shows, only when the store knows one by another name; two files of one number are settled the same way on every device', async () => {
+    // The store gave back its FIRST name (picture-3-lamp.jpg) for a file this box calls picture-4-lamp.jpg.
+    const lamp = entry('l1', 'ready', view('lamp', 'picture-3-lamp.jpg'));
+    const asFour = { ...lamp, file: new File([new Uint8Array([1])], 'picture-4-lamp.jpg', { type: 'image/png' }) };
+    const { items } = mount({ entries: [asFour], items: [photo('lamp', 'picture-4-lamp.jpg')] });
+    await settle();
+    expect(items().attachmentIds).toEqual(['lamp']);
+    expect(items().attachmentNames).toEqual(['picture-4-lamp.jpg']);
+    // Nothing to say when every name is the store's own.
+    const same = mount({ entries: [entry('s1', 'ready', view('shed', 'picture-1-shed.png'))], items: [] });
+    await settle();
+    expect(same.items().attachmentNames).toBeUndefined();
+    // Two devices added at once, both as 1: the draft's order decides, so the later file is 2 here and on the other device.
+    const both = mount({
+      entries: [entry('g', 'ready', view('gate', 'picture-1-gate.png'))],
+      items: [photo('shed', 'picture-1-shed.png'), photo('gate', 'picture-1-gate.png')],
+    });
+    await settle();
+    expect(
+      both
+        .items()
+        .entries.map(each => each.file.name)
+        .sort(),
+    ).toEqual(['picture-1-shed.png', 'picture-2-gate.png']);
+    expect(both.items().attachmentIds.length).toBe(2);
+    expect(both.items().attachmentNames).toContain('picture-2-gate.png');
+  });
+
   test('removing a chip removes it on every device; a file removed elsewhere goes from here too', async () => {
     // Arrange — this device's file, already seen back in the draft, and another device's.
     const { world, items, changes, removedLocally, root } = mount({

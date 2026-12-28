@@ -21,7 +21,7 @@ import type { SharedDraft } from './use-shared-draft.ts';
 import { loadAttachmentBlob } from './attachment-source.ts';
 import { isImageMime } from './attachments.ts';
 import type { PendingAttachment } from './pending-attachments.tsx';
-import { numberOfName } from './picture-numbers.ts';
+import { numberOfName, settleNumbers } from './picture-numbers.ts';
 import type { ConversationCaller, DaemonFerretScope } from './seam.ts';
 
 type SharedDraftAttachment = Extract<DraftItem, { readonly kind: 'attachment' }>;
@@ -277,6 +277,7 @@ export function useSharedComposerItems({
   );
   const previews = useRemotePreviews(client, scope, remoteItems, urls);
 
+  const draftOrder = useMemo(() => items.filter(isAttachment).map(item => item.id), [items]);
   const entries = useMemo((): readonly PendingAttachment[] => {
     const remote = remoteItems.map((item): PendingAttachment => {
       const objectUrl = previews.get(item.id);
@@ -297,8 +298,36 @@ export function useSharedComposerItems({
         removable: false,
       }),
     );
-    return [...attachments.entries, ...remote, ...placeholders];
-  }, [attachments.entries, previews, remoteItems, uploads]);
+    const all = [...attachments.entries, ...remote, ...placeholders];
+    // Two files of one number (two devices adding at once): the order of the shared draft decides, the same on every device; files not
+    // in the draft yet (still on their way there) come after it, in their order.
+    const rank = (entry: PendingAttachment): number => {
+      const id = entry.localId.startsWith(REMOTE_PREFIX) ? entry.localId.slice(REMOTE_PREFIX.length) : entry.view?.id;
+      const at = id === undefined ? -1 : draftOrder.indexOf(id);
+      return at < 0 ? draftOrder.length : at;
+    };
+    const ranked = all
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index);
+    const settled = settleNumbers(ranked.map(each => each.entry.file.name));
+    if (settled.moved.length === 0) return all;
+    const renamed = new Map(
+      ranked.flatMap((each, at) =>
+        settled.names[at] === each.entry.file.name
+          ? []
+          : [
+              [
+                each.entry.localId,
+                {
+                  ...each.entry,
+                  file: new File([each.entry.file], settled.names[at] as string, { type: each.entry.file.type }),
+                },
+              ] as const,
+            ],
+      ),
+    );
+    return all.map(entry => renamed.get(entry.localId) ?? entry);
+  }, [attachments.entries, draftOrder, previews, remoteItems, uploads]);
 
   // Every file a send names, as (file, name) PAIRS in the order of the chips: the same picture under two numbers is two files, the same pair once.
   const sendRefs = useMemo(() => {

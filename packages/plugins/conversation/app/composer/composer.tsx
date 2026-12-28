@@ -72,6 +72,7 @@ import {
   numberFiles,
   numberOfName,
   plainName,
+  withMarksMoved,
   withoutMarksOf,
 } from './picture-numbers.ts';
 import {
@@ -1212,6 +1213,24 @@ export function Composer({
       current.includes(labelOf(held.kind, held.number)) ? current : [...current, labelOf(held.kind, held.number)],
     );
   };
+  // A file of THIS device that another device's file outranked for its number (both added at once) was given the next free number: the
+  // marks the person wrote for it move with it, once. Only the device that added the file changes its words.
+  const movedSeen = useRef(new Set<string>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read when the files change
+  useEffect(() => {
+    for (const mine of attachments.entries) {
+      const was = numberOfName(mine.file.name);
+      const now = numberOfName(sharedItems.entries.find(each => each.localId === mine.localId)?.file.name ?? '');
+      if (was === undefined || now === undefined || was.number === now.number) continue;
+      const key = `${mine.localId}:${now.number}`;
+      if (movedSeen.current.has(key)) continue;
+      movedSeen.current.add(key);
+      const next = withMarksMoved(draftRef.current, was.kind, was.number, now.number);
+      if (next === draftRef.current) continue;
+      setDraft(next);
+      draftChange.current?.(next);
+    }
+  }, [attachments.entries, sharedItems.entries]);
   // The note belongs to the words it was about: an emptied box (a send) has none.
   useEffect(() => {
     if (draft === '' && takenOut.length > 0) setTakenOut([]);

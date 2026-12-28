@@ -173,6 +173,26 @@ describe('a file that is only named by a token is handed over by its path', () =
     expect(namedTokens(`%attachment:abcdef/x.bin and attachment:${short('a')}/x.bin`)).toEqual([]);
   });
 
+  test('a message may call a file by another number than the store: a whole id proves it alone, a short start needs the same name without the number', () => {
+    const lamp = { id: `att_${'a'.repeat(64)}`, filename: 'picture-3-lamp.jpg' };
+    const list = [lamp, { id: `att_${'b'.repeat(64)}`, filename: 'gate.jpg' }];
+    // the number of the token is not the store's: same content (whole id), the name is what is shown
+    expect(fileOfToken(list, 'a'.repeat(64), 'picture-4-holiday.jpg')?.id).toBe(lamp.id);
+    // a short start: the name must be the same once the number's prefix is off
+    expect(fileOfToken(list, 'a'.repeat(10), 'picture-4-lamp.jpg')?.id).toBe(lamp.id);
+    expect(fileOfToken(list, 'a'.repeat(10), 'lamp.jpg')?.id).toBe(lamp.id);
+    expect(fileOfToken(list, 'a'.repeat(10), 'picture-4-holiday.jpg')).toBeUndefined();
+  });
+
+  test('the same file twice stands twice in the order given, each with its own copy', () => {
+    const copies = [
+      { path: '/f/a/picture-1-x.jpg', mime: 'image/jpeg' },
+      { path: '/f/b/y.jpg', mime: 'image/jpeg' },
+      { path: '/f/a/picture-2-x.jpg', mime: 'image/jpeg' },
+    ];
+    expect(inTheOrderGiven(['a', 'b', 'a'], { byId: new Map(), rest: ['a', 'b', 'a'] }, copies)).toEqual(copies);
+  });
+
   test('a file that cannot be handed over takes no other file with it', async () => {
     const w = world(['a', 'b']);
     const got = await deliverNamed({
