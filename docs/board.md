@@ -641,8 +641,9 @@ list looks through every page and opens the place it found. A link from one page
 its heading. On the task's own page the open page stands in the address (`?tab=design&page=rain`), so a link, a reload and Back keep it.
 
 **What is new for the reader.** A page counts as read when its end stood on the screen for a second; the computer keeps that, so the phone knows what was
-read at the desk. The list then marks a page that was never read **new** and one that was read with another text **changed**. A changed page has a line
-beside each part that changed, and "What changed since" under it shows before and after. Before the first page is read nothing is marked.
+read at the desk. The list marks a page that was read with another text **changed**, and one the version before did not have **new**; no page of a first
+version is new. A changed page has a line beside each part that changed, and "What changed since" under it shows before and after. Before the first page
+is read nothing is marked. On a phone how much was read, the next page and Approve stay in sight at the foot while the page is read.
 
 **How to test**: a list is drawn as numbered steps, each with a box the owner ticks as they go (on that screen only — a tick is a reminder, never a
 verdict). Steps keep the number they were written with (a list that starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a
