@@ -66,3 +66,14 @@
     margin-right: 38px;
   }
 }
+
+/* A finger's Copy always stands there: the longest line can be scrolled out from under it. */
+@media (pointer: coarse) {
+  .fy-code > pre > code {
+    display: block;
+    width: max-content;
+    min-width: 100%;
+    box-sizing: border-box;
+    padding-inline-end: 44px;
+  }
+}

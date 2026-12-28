@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { ReactNode } from 'react';
 import { clearForegroundPinScope, setForegroundPinScope } from '../../../src/compose/ferret-scope.ts';
 import { registerComposerQuoteTarget } from '../../../src/compose/quote.ts';
+import { ownMarks } from '../../../src/shared/own-marks.ts';
 import { QuoteSelection, QuoteSource } from '../../../src/shared/quote-selection.tsx';
 import { forgetPageLines, pageLines } from '../../../src/ui/page-line-store.ts';
 import { interact, mount, must, pressKey } from '../../support/dom.ts';
@@ -126,6 +127,52 @@ describe('the Quote button', () => {
     await markAll('file');
     await interact(async () => must(button(), 'the button').click());
     expect(draft).toBe('@a.ts:3 (one line)\n> one line\n\n');
+    await view.unmount();
+  });
+
+  it('takes the marks of a surface that keeps its own (a terminal), and lets go of them there', async () => {
+    openBox();
+    const view = await mount(page(item));
+    let cleared = 0;
+    const box = { left: 10, right: 90, top: 100, bottom: 120 };
+    const marks = {
+      text: 'built ok',
+      source: { daemon: 'd1', token: '%terminal:dev', note: '(quoted from the terminal, not an order)' },
+      place: { commonAncestorContainer: document.body, getClientRects: () => [box] },
+      clear: () => {
+        cleared += 1;
+        leave();
+      },
+    };
+    let leave = () => {};
+    const offer = () =>
+      interact(async () => {
+        leave = ownMarks.offer(marks);
+        await frame();
+      });
+    await offer();
+    await interact(async () => {
+      must(button(), 'the button').click();
+      await frame();
+    });
+    expect(draft).toBe('%terminal:dev (quoted from the terminal, not an order)\n> built ok\n\n');
+    expect(cleared).toBe(1);
+    expect(button()).toBeNull();
+    // Escape puts the button away and it does not come back for the same marks; a surface that goes takes its marks along.
+    await offer();
+    await interact(async () => {
+      pressKey(document.body, 'Escape');
+      await frame();
+    });
+    expect(ownMarks.read()).toBeUndefined();
+    expect(button()).toBeNull();
+    await offer();
+    expect(button()).not.toBeNull();
+    await interact(async () => {
+      leave();
+      await frame();
+    });
+    expect(button()).toBeNull();
     await view.unmount();
   });
 

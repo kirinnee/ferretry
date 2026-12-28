@@ -18,7 +18,8 @@ import { quoteBoxInFront, type QuoteFrom, quoteSelectionIntoComposer, sourcedQuo
 import { browserClipboardWriter, type ClipboardWriter } from '../ui/copy-button.tsx';
 import { pageLines } from '../ui/page-line-store.ts';
 import { Button } from '../ui/primitives.tsx';
-import { AtMarkedWords } from './at-marked-words.tsx';
+import { AtMarkedWords, type MarkedPlace } from './at-marked-words.tsx';
+import { ownMarks } from './own-marks.ts';
 
 /** What a surface shows, for a quote from it. */
 export interface QuoteSourceOf extends QuoteFrom {
@@ -81,7 +82,9 @@ const TYPED_IN = 'input, textarea, [contenteditable]:not([contenteditable="false
 interface Marked {
   readonly text: string;
   readonly source: QuoteSourceOf;
-  readonly range: Range;
+  readonly range: MarkedPlace;
+  /** Takes the marks away once the words are quoted. */
+  readonly clear: () => void;
 }
 
 const readMarked = (): Marked | undefined => {
@@ -94,7 +97,19 @@ const readMarked = (): Marked | undefined => {
   const text = selection.toString();
   if (sourcedQuote(text) === '') return undefined;
   const { daemon, token, note, at } = source;
-  return { text, source: { daemon, ...(at?.(range) ?? { token, note }) }, range: range.cloneRange() };
+  return {
+    text,
+    source: { daemon, ...(at?.(range) ?? { token, note }) },
+    range: range.cloneRange(),
+    clear: () => selection.removeAllRanges(),
+  };
+};
+
+/** What a surface with marks of its own has marked (`own-marks.ts`). */
+const readOwn = (): Marked | undefined => {
+  const own = ownMarks.read();
+  if (own === undefined || sourcedQuote(own.text) === '') return undefined;
+  return { text: own.text, source: own.source, range: own.place, clear: own.clear };
 };
 
 /** Whether the reader can see that the words arrived: the box has the focus and nothing lies over it. */
@@ -120,7 +135,7 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
     const read = (): void => {
       waiting = undefined;
       if (pressing.current) return;
-      const next = dragging ? undefined : readMarked();
+      const next = dragging ? undefined : (readMarked() ?? readOwn());
       setMarked(before => (before === undefined && next === undefined ? before : next));
     };
     const soon = (): void => {
@@ -140,8 +155,11 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
       soon();
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setMarked(undefined);
+      if (event.key !== 'Escape') return;
+      ownMarks.dismiss();
+      setMarked(undefined);
     };
+    const leaveOwn = ownMarks.subscribe(soon);
     document.addEventListener('selectionchange', soon);
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('pointerup', onUp, true);
@@ -149,6 +167,7 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
     document.addEventListener('keydown', onKey, true);
     return () => {
       if (waiting !== undefined) cancelAnimationFrame(waiting);
+      leaveOwn();
       document.removeEventListener('selectionchange', soon);
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('pointerup', onUp, true);
@@ -158,13 +177,13 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
   }, []);
 
   if (marked === undefined) return null;
-  const { source, text } = marked;
+  const { clear, source, text } = marked;
   const box = quoteBoxInFront(source.daemon);
 
   const press = (): void => {
     pressing.current = false;
     const about = { daemon: source.daemon, act: 'quote' };
-    window.getSelection()?.removeAllRanges();
+    clear();
     setMarked(undefined);
     // Looked up again at the press: the box may have gone, or come, since the button was drawn.
     const now = quoteBoxInFront(source.daemon);

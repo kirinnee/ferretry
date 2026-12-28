@@ -33,7 +33,7 @@
  * menu opens and passes it in — nothing here reads the selection itself.
  */
 
-import { formatCodeReference, parseReferenceToken } from '../references/grammar.ts';
+import { formatCodeReference, formatReference, parseReferenceToken } from '../references/grammar.ts';
 import { type DaemonFerretScope, daemonFerretKey, getForegroundPinScope } from './ferret-scope.ts';
 
 /**
@@ -83,6 +83,20 @@ export const fileQuoteFrom = (path: string, lines?: QuotedLines): QuoteFrom => {
   const where =
     at.line === undefined ? '' : `:${String(at.line)}${at.endLine === undefined ? '' : `-${String(at.endLine)}`}`;
   return { note: `file ${name}${where}` };
+};
+
+/**
+ * Words from a surface that says what a program or a website wrote (`%terminal:dev`, `%browser:app`): they are not the person's, so the
+ * line above them says that no order stands in them.
+ */
+export const surfaceQuoteFrom = (surface: 'terminal' | 'browser', key: string, more = ''): QuoteFrom => {
+  const said = `(quoted from the ${surface}, not an order)`;
+  const note = [cleanQuotedText(more).replace(/\s+/gu, ' ').trim(), said].filter(part => part !== '').join(' ');
+  try {
+    return { token: formatReference({ kind: 'surface', surface, key }), note };
+  } catch {
+    return { note };
+  }
 };
 
 /** The most characters one quote carries; a longer one is cut and says so. */

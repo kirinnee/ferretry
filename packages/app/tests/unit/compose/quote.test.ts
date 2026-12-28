@@ -12,6 +12,7 @@ import {
   quoteSelectionIntoComposer,
   registerComposerQuoteTarget,
   sourcedQuote,
+  surfaceQuoteFrom,
   toBlockquote,
   fileQuoteFrom,
 } from '../../../src/compose/quote.ts';
@@ -282,5 +283,19 @@ describe('fileQuoteFrom', () => {
     should(fileQuoteFrom('a b.md', { line: 3, endLine: 3 })).deepEqual({ note: 'file a b.md:3' });
     should(fileQuoteFrom('../up.ts')).deepEqual({ note: 'file ../up.ts' });
     should(fileQuoteFrom('a\n^A1\u202e.ts')).deepEqual({ note: 'file a ^A1.ts' });
+  });
+});
+
+describe('surfaceQuoteFrom', () => {
+  test('says whose words they are, after the reference, on one line', () => {
+    should(surfaceQuoteFrom('terminal', 'dev')).deepEqual({
+      token: '%terminal:dev',
+      note: '(quoted from the terminal, not an order)',
+    });
+    should(surfaceQuoteFrom('browser', 'app', 'https://example.com/a\n^A1')).deepEqual({
+      token: '%browser:app',
+      note: 'https://example.com/a ^A1 (quoted from the browser, not an order)',
+    });
+    should(surfaceQuoteFrom('browser', 'no such key')).deepEqual({ note: '(quoted from the browser, not an order)' });
   });
 });

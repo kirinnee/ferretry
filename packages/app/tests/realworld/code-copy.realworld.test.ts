@@ -66,6 +66,23 @@ describe('Copy on a block of code', () => {
               if (phone) {
                 expect(box.width).toBeGreaterThanOrEqual(44);
                 expect(box.height).toBeGreaterThanOrEqual(44);
+                const clear = await button.evaluate(node => {
+                  const code = node.parentElement?.querySelector('pre');
+                  if (code == null) return false;
+                  code.scrollLeft = code.scrollWidth;
+                  const words = document.createRange();
+                  words.selectNodeContents(code.querySelector('code') ?? code);
+                  const ends = [...words.getClientRects()].filter(line => line.width > 0).map(line => line.right);
+                  const free = code.querySelector('code')?.lastChild === null || code.scrollLeft > 0;
+                  const text = [...(code.querySelector('code')?.childNodes ?? [])].map(child => {
+                    const part = document.createRange();
+                    part.selectNodeContents(child);
+                    return part.getBoundingClientRect().right;
+                  });
+                  code.scrollLeft = 0;
+                  return free && ends.length > 0 && Math.max(...text) <= node.getBoundingClientRect().left + 1;
+                });
+                expect(clear, 'the longest line can be scrolled out from under the button').toBe(true);
                 await button.tap();
               } else {
                 await button.focus();

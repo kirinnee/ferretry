@@ -351,6 +351,9 @@ reference of the person's own message:
 - **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
   With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
 - **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
+- **A terminal** keeps its own marks, which the page's selection does not hold: it offers them with `ownMarks` (`packages/app/src/shared/own-marks.ts`) and the
+  same button takes them, as `%terminal:dev (quoted from the terminal, not an order)`. What a program prints hidden (SGR 8) is left out. A finger cannot mark
+  in an emulator, so on a touch screen one button of the terminal marks what is on the screen.
 
 ## 6. Proof before link
 

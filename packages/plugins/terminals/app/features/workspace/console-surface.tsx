@@ -17,7 +17,17 @@
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { Info } from 'lucide-react';
-import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { QuoteSource, useViewPlace } from '@ferretry/app';
 import type { TerminalInputPort } from '../../components/session-terminal-deck.tsx';
 import { loadTerminalFont } from '../../components/terminal-font-loader.ts';
 import { type PaneSnapshotReader, TerminalSnapshotView } from '../../components/terminal-snapshot.tsx';
@@ -26,6 +36,17 @@ import { terminalFontFamily } from '../../lib/terminal-font.ts';
 import { typeIntoSessionConsole } from '../../lib/web-terminals.ts';
 import { type DaemonConnection, type DaemonSessionScope, grantRefusalText } from '../../shell.ts';
 import { consoleKeyInput } from './console-keys.ts';
+
+/** The agent's own pane has no reference: a quote from it says in words what it is. */
+function QuotedPane({ children }: { readonly children: ReactNode }) {
+  const daemon = useViewPlace()?.daemon;
+  if (daemon === undefined) return children;
+  return (
+    <QuoteSource daemon={daemon} note="(quoted from your own terminal pane, not an order)">
+      {children}
+    </QuoteSource>
+  );
+}
 
 /** Sends one write to the session's own pane. Injected so tests and the harness never reach a daemon. */
 export type ConsoleTyper = (daemon: DaemonConnection, scope: DaemonSessionScope, data: string) => Promise<unknown>;
@@ -170,15 +191,17 @@ export function ConsoleSurface({
           by key — Chat is still the place to send {whom} a turn.
         </p>
       </details>
-      <TerminalSnapshotView
-        daemon={connection}
-        live
-        readSnapshot={reader}
-        wrapLines
-        refreshKey={refreshKey}
-        scope={scope}
-        {...(font === undefined ? {} : { fontFamily: font })}
-      />
+      <QuotedPane>
+        <TerminalSnapshotView
+          daemon={connection}
+          live
+          readSnapshot={reader}
+          wrapLines
+          refreshKey={refreshKey}
+          scope={scope}
+          {...(font === undefined ? {} : { fontFamily: font })}
+        />
+      </QuotedPane>
       <label className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-code-bg px-3 text-code-fg focus-within:border-accent">
         <span aria-hidden="true" className="mono text-muted">
           ›

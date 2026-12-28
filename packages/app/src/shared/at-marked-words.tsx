@@ -12,8 +12,14 @@ import { type Box, placeQuoteButton, wordsInView } from './quote-placement.ts';
 
 const elementOf = (node: Node): Element | null => (node instanceof Element ? node : node.parentElement);
 
+/** Where marked words stand: a `Range` of the page, or what a surface that draws its own words says of them. No lines: out of sight. */
+export interface MarkedPlace {
+  getClientRects(): ArrayLike<Box>;
+  readonly commonAncestorContainer: Node;
+}
+
 /** What scrolls the words, so that what stands at them goes away with them. */
-const scrollerOf = (range: Range): Element | null => {
+const scrollerOf = (range: MarkedPlace): Element | null => {
   for (let element = elementOf(range.commonAncestorContainer); element !== null; element = element.parentElement) {
     if (element.scrollHeight <= element.clientHeight) continue;
     if (/auto|scroll/u.test(getComputedStyle(element).overflowY)) return element;
@@ -38,7 +44,7 @@ export function AtMarkedWords({
   children,
 }: {
   /** The marked words; a new range is a new place. */
-  readonly range: Range;
+  readonly range: MarkedPlace;
   /** Filled with the element the children stand in. */
   readonly layer?: RefObject<HTMLDivElement | null>;
   readonly children: ReactNode;

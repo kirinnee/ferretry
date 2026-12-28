@@ -195,6 +195,8 @@ export interface XtermInstance {
   binary(value: string): void;
   /** Simulates the reader selecting pane text. */
   select(value: string): void;
+  /** Simulates the emulator drawing its screen again (new output, a scroll). */
+  rendered(): void;
   /** Asks the deck's own key handler whether it keeps a shortcut. */
   key(event: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; code: string }): boolean;
   /** How many times something focused the pane — the phone key bar's ⌨. */
@@ -222,6 +224,10 @@ export function xtermSpy(
     readonly onOpen?: () => void;
     /** The screen buffer the link paths read. */
     readonly buffer?: LinkableBuffer;
+    /** Where the selection is, for a quote of it; absent: the emulator cannot say. */
+    readonly selectedAt?: { readonly start: { x: number; y: number }; readonly end: { x: number; y: number } };
+    /** Told what the deck did to the selection. */
+    readonly onMarks?: (act: string) => void;
   } = {},
 ): {
   readonly modules: {
@@ -251,6 +257,7 @@ export function xtermSpy(
     #data: (value: string) => void = () => {};
     #binary: (value: string) => void = () => {};
     #selection: () => void = () => {};
+    #render: () => void = () => {};
     #key: (event: never) => boolean = () => true;
     #focused = 0;
 
@@ -266,6 +273,7 @@ export function xtermSpy(
         type: value => this.#data(value),
         binary: value => this.#binary(value),
         select: () => this.#selection(),
+        rendered: () => this.#render(),
         key: event => this.#key(event as never),
       });
     }
@@ -287,6 +295,19 @@ export function xtermSpy(
     dispose(): void {}
     hasSelection(): boolean {
       return (options.selection ?? '') !== '';
+    }
+    getSelectionPosition() {
+      return options.selectedAt;
+    }
+    clearSelection(): void {
+      options.onMarks?.('clear');
+    }
+    selectLines(from: number, to: number): void {
+      options.onMarks?.(`lines ${from}-${to}`);
+    }
+    onRender(listener: () => void): { dispose(): void } {
+      this.#render = listener;
+      return { dispose: () => {} };
     }
     getSelection(): string {
       return options.selection ?? '';
