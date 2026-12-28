@@ -9,6 +9,8 @@
  *  - A host that says the yes itself (`approve: 'host'`, an item whose buttons are the approval) gets no button here and is told what is on
  *    screen (`onDesign`).
  */
+import { type ChangeReads, ChangesSince } from '@ferretry/app';
+import { diffBlocks } from '@ferretry/core-asks/contract/v2';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type BoardResult,
@@ -20,6 +22,7 @@ import {
 } from '../../contract/index.ts';
 import { useDesign, useDesignPages } from '../hooks/use-design.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
+import { usePageReads } from '../hooks/use-page-reads.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
@@ -142,6 +145,8 @@ export function DesignDocument({
   );
 }
 
+const marked = (mark: WorkDocumentPage['mark']): Pick<WorkDocumentPage, 'mark'> => (mark === undefined ? {} : { mark });
+
 /** One version on screen. */
 function DesignReading({
   store,
@@ -173,12 +178,25 @@ function DesignReading({
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
   const found = useMemo(() => discoveryText(task), [task]);
+  const open = place.page ?? (found === null ? pages[0]?.id : FOUND_PAGE);
+  const { markOf, was, onEnd } = usePageReads(store, machine, design, open);
+  const words = pages.find(page => page.id === open);
+  const changes = useMemo<ChangeReads | null>(() => {
+    if (was === undefined || words?.markdown === undefined) return null;
+    const { at, text: before } = was;
+    const change = { key: words.id, label: words.title, before, after: words.markdown };
+    return { previous: () => Promise.resolve({ at }), changes: () => Promise.resolve({ at, changes: [change] }) };
+  }, [was?.at, was?.text, words?.id, words?.title, words?.markdown]);
   const all = useMemo<readonly WorkDocumentPage[]>(
     () => [
       ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found }]),
       ...pages.map(({ failed, ...page }) =>
         failed === undefined
-          ? page
+          ? {
+              ...page,
+              ...marked(markOf(page.id)),
+              ...(page.id === open && was !== undefined ? { was: was.text } : {}),
+            }
           : {
               ...page,
               body: (
@@ -192,7 +210,7 @@ function DesignReading({
             },
       ),
     ],
-    [found, pages, retry],
+    [found, pages, retry, markOf, open, was?.text],
   );
   // After a newer version was opened its Approve waits a moment, so a second tap meant for Read never lands on it.
   const [settled, setSettled] = useState(true);
@@ -261,6 +279,7 @@ function DesignReading({
         headRef={line}
         onPage={place.open}
         page={place.page}
+        onEnd={onEnd}
         pageHref={href}
         pages={all}
         state={design.state === 'approved' ? 'approved' : design.state === 'waits' ? 'waits' : 'draft'}
@@ -268,7 +287,17 @@ function DesignReading({
         task={task.id}
         terms={task.terms}
         version={version}
-      />
+      >
+        {changes === null || open === undefined ? null : (
+          <ChangesSince
+            compare={diffBlocks}
+            id={`${task.id}-${open}`}
+            reads={changes}
+            subject={`design:${task.id}:${open}`}
+            version={String(version)}
+          />
+        )}
+      </WorkDocument>
       {other === null ? null : (
         <p className="fy-item-work__newer" data-newer={other} role="status">
           {otherWords(other, version, now.version)} {failed === null ? null : `It could not be read: ${failed} `}

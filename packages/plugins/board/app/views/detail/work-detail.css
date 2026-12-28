@@ -129,6 +129,23 @@
   border-radius: 3px;
   background: var(--accent-soft);
   color: var(--fg);
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 3px;
+}
+/* The end of a page's text (it takes no room), and the line beside a part that changed since it was read: over the edge, so nothing moves. */
+.fy-work-doc__end {
+  height: 1px;
+  margin-block-start: calc(var(--space-unit) * -4 - 1px);
+}
+.fy-work-doc[data-pages] .fy-work-doc__text {
+  position: relative;
+}
+.fy-work-doc__changed {
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  inset-inline-start: -9px;
 }
 /* What stands above and below a page: the way back, and the pages before and after it. */
 .fy-work-doc__back {

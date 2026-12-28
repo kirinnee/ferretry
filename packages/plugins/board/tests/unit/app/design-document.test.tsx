@@ -3,7 +3,7 @@
  * drawn and exists only when the daemon would take it; a newer version is announced and never swapped in; the open page is fetched first and a
  * page is fetched once; a design that cannot be read is a sentence. A task without a design has none of it. Every name is invented.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   ensureDom,
   installManualClock,
@@ -19,6 +19,7 @@ import type { FunctionComponent } from 'react';
 import type { DesignPart, DesignView, TaskView } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
+import { END_SEEN_MS } from '../../../app/hooks/use-end-seen.ts';
 import {
   DesignDocument,
   type DesignDocumentProps,
@@ -61,6 +62,7 @@ const design = (
   approver: 'owner',
   canApprove: true,
   reasons: [],
+  reads: [],
   ...over,
 });
 
@@ -68,6 +70,8 @@ interface World {
   readonly store: DaemonBoardStore;
   readonly parts: string[];
   readonly approved: number[];
+  /** The pages said to be read, "page:text". */
+  readonly read: string[];
   now: DesignView | null | Error;
   /** Parts are answered at once, or by `release`. */
   hold: boolean;
@@ -80,11 +84,13 @@ interface World {
 const world = (now: World['now'], texts: readonly string[]): World => {
   const parts: string[] = [];
   const approved: number[] = [];
+  const read: string[] = [];
   const waiting: (() => void)[] = [];
   const known = new Map(texts.map(text => [sha(text), text]));
   const own: World = {
     parts,
     approved,
+    read,
     now,
     hold: false,
     broken: new Set(),
@@ -109,6 +115,10 @@ const world = (now: World['now'], texts: readonly string[]): World => {
           if (own.hold) await new Promise<void>(resolve => waiting.push(resolve));
           if (own.broken.has(text)) throw new Error('the page is damaged');
           return { kind: 'page', text };
+        },
+        readDesignPage: async (_daemon, _id, page, wanted) => {
+          if (own.refuse) throw new Error('no');
+          read.push(`${page}:${known.get(wanted) ?? ''}`);
         },
         approveDesign: async (_daemon, _id, version) => {
           approved.push(version);
@@ -322,6 +332,131 @@ describe('a task’s design', () => {
     view = await mount(slot('design'));
     await settle();
     expect(view.container.textContent).toBe('&F1 has no design yet.');
+  });
+});
+
+/** The screen as a test says it: whether the end of the open page is in sight. */
+const eyes = (() => {
+  const real = globalThis.IntersectionObserver;
+  let watchers: { readonly tell: (seen: boolean) => void }[] = [];
+  class Screen {
+    readonly own: { readonly tell: (seen: boolean) => void };
+    constructor(back: (entries: readonly { readonly isIntersecting: boolean }[]) => void) {
+      this.own = { tell: seen => back([{ isIntersecting: seen }]) };
+    }
+    observe(): void {
+      watchers.push(this.own);
+    }
+    disconnect(): void {
+      watchers = watchers.filter(each => each !== this.own);
+    }
+  }
+  return {
+    open: () => {
+      watchers = [];
+      (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = Screen;
+    },
+    close: () => {
+      globalThis.IntersectionObserver = real;
+    },
+    watching: () => watchers.length,
+    end: async (seen: boolean, forMs = END_SEEN_MS) => {
+      await interact(() => {
+        for (const each of [...watchers]) each.tell(seen);
+        clock.advance(forMs);
+      });
+      await settle();
+    },
+  };
+})();
+
+describe('what is new for the reader', () => {
+  const AT = '2026-08-01T09:00:00.000Z';
+  const OLD = '# Rain\n\nRain counts.\n\n## How we know\n\nWe look up.';
+  const NEW = '# Rain\n\nRain counts.\n\n## How we know\n\nWe ask two forecasts.\n\n## What we ask\n\nTwelve hours.';
+  const marks = (): readonly string[] =>
+    [...document.querySelectorAll('nav [aria-label], nav .fy-work-doc__mark')].flatMap(each => {
+      const words = each.classList.contains('fy-work-doc__mark') ? each.textContent : null;
+      return words === null ? [] : [words];
+    });
+  beforeEach(() => eyes.open());
+  afterEach(() => eyes.close());
+
+  it('is not said of a design nobody read yet', async () => {
+    await show(world(design(3, { a: 'a', b: 'b' }), ['a', 'b']));
+    expect(marks()).toEqual([]);
+  });
+
+  it('is a page never read, and one read with another text; the mark goes when the page was read and left', async () => {
+    const reads = [
+      { page: 'a', sha: sha('a'), at: AT },
+      { page: 'b', sha: sha(OLD), at: AT },
+    ];
+    const w = world(design(3, { a: 'a', b: NEW, c: 'c' }, { reads }), ['a', OLD, NEW, 'c']);
+    await show(w);
+    expect(marks()).toEqual(['changed', 'new']);
+    // The end of a page that was read before says nothing again.
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    await press(find('[data-step="Next"]'));
+    // Leafed through: its end was in sight for less than a moment.
+    await eyes.end(true, END_SEEN_MS - 1);
+    await eyes.end(false);
+    expect(w.read).toEqual([]);
+    await eyes.end(true);
+    expect(w.read).toEqual([`b:${NEW}`]);
+    expect(eyes.watching()).toBe(0);
+    // Still open: what changed in it is still said.
+    expect(marks()).toEqual(['changed', 'new']);
+    await press(find('[data-step="Next"]'));
+    expect(marks()).toEqual(['new']);
+  });
+
+  it('is not taken for read while the app is behind, or when the computer did not hear it', async () => {
+    const w = world(design(3, { a: 'a', b: 'b' }, { reads: [{ page: 'b', sha: sha('b'), at: AT }] }), ['a', 'b']);
+    await show(w);
+    const shown = spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await eyes.end(true);
+    expect(w.read).toEqual([]);
+    shown.mockReturnValue('visible');
+    w.refuse = true;
+    await interact(() => document.dispatchEvent(new Event('visibilitychange')));
+    await interact(() => clock.advance(END_SEEN_MS));
+    await settle();
+    shown.mockRestore();
+    await press(find('[data-step="Next"]'));
+    expect(marks()).toEqual(['new']);
+    // Read once more, and heard this time.
+    w.refuse = false;
+    await press(find('[data-step="Previous"]'));
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:a']);
+  });
+
+  it('shows before and after under a changed page, with the time it was read', async () => {
+    const w = world(design(3, { b: NEW, c: 'c' }, { reads: [{ page: 'b', sha: sha(OLD), at: AT }] }), [OLD, NEW, 'c']);
+    await show(w);
+    const line = find('[data-changes-line]');
+    expect(line.textContent).toContain('What changed since Aug 1, 2:00 AM');
+    await press(line);
+    const words = find('.fy-changes__body').textContent ?? '';
+    expect(words).toContain('We look up.');
+    expect(words).toContain('We ask two forecasts.');
+    expect(words).not.toContain('Rain counts.');
+    await press(find('[data-step="Next"]'));
+    expect(document.querySelector('[data-changes-line]')).toBeNull();
+  });
+
+  it('says what changed in the next version against what was read on this screen', async () => {
+    const w = world(design(3, { a: 'a', b: 'b' }), ['a', 'b', 'a2']);
+    await show(w);
+    await eyes.end(true);
+    expect(w.read).toEqual(['a:a']);
+    // The daemon’s answer was on its way before the page was read.
+    w.now = design(4, { a: 'a2', b: 'b' });
+    await again(w, { stamp: 's2' });
+    await press(must(button('Read version 4'), 'read it'));
+    expect(marks()).toEqual(['changed', 'new']);
   });
 });
 

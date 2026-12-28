@@ -418,6 +418,7 @@ describe('a task’s design', () => {
     approver: 'owner',
     canApprove: true,
     reasons: [],
+    reads: [],
   };
   const READ = 'GET /v1/board/tasks/:taskId/design';
 
@@ -459,6 +460,15 @@ describe('a task’s design', () => {
     expect(await odd.catch(reason => (reason as Error).message)).toBe(
       'the daemon answered with a page this app cannot read',
     );
+  });
+
+  it('says which text of a page was read', async () => {
+    const DONE = 'POST /v1/board/tasks/:taskId/design/read';
+    const client = clientOf({ [DONE]: { ok: true } });
+    await clientBoardPort(client).readDesignPage(laptop, 'F1' as never, 'rain', SHA);
+    expect(client.calls).toEqual([
+      { route: DONE, init: { params: { taskId: 'F1' }, body: { page: 'rain', sha: SHA } } },
+    ]);
   });
 
   it('posts the yes with the version that was read, and gives a refusal back as a value', async () => {

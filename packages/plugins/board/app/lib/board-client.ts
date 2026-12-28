@@ -165,6 +165,8 @@ export interface BoardPort {
     id: TaskId,
     version: number,
   ): Promise<BoardResult<DesignWriteAnswer, BoardWriteError>>;
+  /** Says that the reader had the end of this text of this page on the screen. */
+  readDesignPage(daemon: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void>;
   /** Opens a task the owner writes, on the machine that will hold it. */
   create(
     daemon: DaemonConnection,
@@ -423,6 +425,9 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       writeError,
       'the daemon answered with a design this app cannot read',
     ),
+  readDesignPage: async (_daemon, id, page, sha) => {
+    await client.call('POST /v1/board/tasks/:taskId/design/read', { params: { taskId: id }, body: { page, sha } });
+  },
   create: async (_daemon, request) => {
     const checked = CardCreateRequestSchema.safeParse(request);
     if (!checked.success) return boardErr(writeError(0, checked.error.message, 'invalid'));
