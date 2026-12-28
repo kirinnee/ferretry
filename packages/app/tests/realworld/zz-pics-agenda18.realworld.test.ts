@@ -43,3 +43,25 @@ describe('the calmer agenda page', () => {
             expect(run.errors).toEqual([]);
           }));
 });
+
+const PAGES = [
+  ['agenda-list', '/d/ws/agenda?asks=3'],
+  ['board', '/d/ws/board'],
+  ['topics', '/d/ws/topics?topic=1'],
+  ['topic', '/d/ws/topic/A7?topic=1'],
+  ['ask-head', '/d/ws/agenda/zoe/A1?asks=1&cards=spec'],
+] as const;
+
+describe('the small pale number beside the title and in the lists', () => {
+  for (const scheme of ['dark', 'light'] as const)
+    for (const width of [390, 1280])
+      for (const [name, path] of PAGES)
+        it(`${name} at ${width} px, ${scheme}`, () =>
+          scene.open({ width, height: 900, scheme }, async (page, run) => {
+            await run.goto(path);
+            await page.waitForSelector('main, [role="main"], h1', { timeout: 60_000 });
+            await settled(page, { within: 30_000 });
+            await run.shot(page, `num-${name}-${width}-${scheme}`);
+            expect(run.errors).toEqual([]);
+          }));
+});
