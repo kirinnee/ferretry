@@ -2,7 +2,7 @@
  * WHETHER A DELETE LOSES WORK: git is asked what it has not kept beneath a path. What a build makes again is nothing lost, though git ignores it;
  * a key or a database that git ignores is. No answer in time is no.
  */
-import { readdir, stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isBuilt, isPrecious, UNKNOWN } from '../lib/places.ts';
 import { git } from './repository.ts';
@@ -64,9 +64,11 @@ export class Loss {
   async none(path: string, whole = true): Promise<boolean> {
     if (this.isMine(path)) return true;
     const { base, whole: isKnown } = knownPart(path);
-    const there = await stat(base).catch((error: NodeJS.ErrnoException) => error.code);
+    const there = await lstat(base).catch((error: NodeJS.ErrnoException) => error.code);
     if (there === 'ENOENT' || there === 'ENOTDIR') return true;
     if (there === undefined || typeof there === 'string') return false;
+    // A link is only a name: what it leads to stays.
+    if (isKnown && there.isSymbolicLink()) return true;
     const folder = there.isDirectory() ? base : dirname(base);
     const root = await git(folder, ['rev-parse', '--show-toplevel']);
     if (root === undefined) return false;
