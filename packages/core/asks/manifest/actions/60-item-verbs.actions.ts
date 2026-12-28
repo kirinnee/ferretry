@@ -45,7 +45,7 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
 const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   {
     flag: '-f, --file <path>',
-    help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
+    help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. overview: 1 to 3 lines of {label, text}; now: about 80 words, its last paragraph says what they do; tabs: or the word not-needed',
   },
   { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
   { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
@@ -98,7 +98,7 @@ export default manifestFragment({
         },
         {
           flag: '--still-true <fields>',
-          help: 'fields left word for word as they were that still hold, like premise,context (never all)',
+          help: 'fields left word for word as they were that still hold, like overview,now (never all)',
         },
       ],
     }),
@@ -111,7 +111,7 @@ export default manifestFragment({
     verb('agenda guide', {
       withPlugin: 'agenda',
       summary:
-        'how to write a context and a page for the owner, with a good and a bad example: read it before you write one',
+        'how to write an item and a page for the owner, with a good and a bad example: read it before you write one',
       args: [],
       options: [],
     }),

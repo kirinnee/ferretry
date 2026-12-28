@@ -9,9 +9,13 @@ import {
   type TickInput,
   TickInputSchema,
   type TickResult,
+  type AgendaRead,
+  aboutLine,
   MAX_PART,
   NOT_NEEDED,
   doneStepsOf,
+  itemWords,
+  needOf,
   mergeTicks,
   withAnswerDone,
   pageOf,
@@ -86,13 +90,13 @@ import {
   requireSameTopic,
 } from './no-topic.ts';
 
-/** A `got-it` with no `need` asks nothing of the owner, so it is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
-const SAY_THE_NEED = 'if there is an answer or a result to read, say it in need ("Press Got it.")';
-const ASKS_NOTHING = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: ${SAY_THE_NEED}.`;
-const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_THE_NEED}.`;
+/** A new `got-it` nobody has to press is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
+const SAY_IT = 'if there is an answer or a result to read, leave `ack` out';
+const ASKS_NOTHING = `This got-it asks nothing of the owner (ack: false), so it is not an item: ${SAY_IT}.`;
+const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (ack: false), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_IT}.`;
 
 const refusePointer = (item: Parameters<typeof pointerProblem>[0]): void => {
-  const problem = pointerProblem(item);
+  const problem = pointerProblem({ ...item, need: needOf(item.now) });
   if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
 };
 
@@ -144,7 +148,7 @@ async function itemCreatedOf(
 ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
   const { item } = parsed;
   const writer = meta.by === undefined ? {} : { by: meta.by };
-  const ask = item.about !== NOT_NEEDED ? item.about : item.need !== NOT_NEEDED ? item.need : item.title;
+  const ask = item.overview[0]?.text ?? item.title;
   const digest = digestOf('item.create', parsed);
   // A repeat of a request that made its item is answered from its stamp, before anything reads the switch: an item made while topics were off is
   // found again after they are on, and no topic is made for it.
@@ -155,12 +159,7 @@ async function itemCreatedOf(
     const stored = await ctx.deps.store.one<ObjectDb>(planObject(idNumber(made.id)));
     return { ...made, topic: stored?.topic_id == null ? made.id : idText(stored.topic_id) };
   }
-  if (
-    who.raisedBy === 'agent' &&
-    !isOwner(by) &&
-    item.type === 'got-it' &&
-    (item.need === NOT_NEEDED || item.ack === false)
-  )
+  if (who.raisedBy === 'agent' && !isOwner(by) && item.type === 'got-it' && item.ack === false)
     throw new AskRefusedError(off ? ASKS_NOTHING : ASKS_NOTHING_BUT_A_TOPIC, 'invalid');
   if (who.raisedBy === 'agent' && !isOwner(by)) refusePointer(item);
   if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
@@ -325,7 +324,6 @@ export async function finishAgenda(
     read as {
       page?: {
         type: string;
-        idea?: true;
         steps?: { id: string; text: string }[];
         ticks: { done: Record<string, string> };
       };
@@ -355,11 +353,9 @@ export async function finishAgenda(
     topic: read.topic,
     title: read.agenda.title,
     type: 'got-it' as const,
-    about: Array.from(read.agenda.premise).length <= MAX_PART ? read.agenda.premise : NOT_NEEDED,
-    // whose wish it was stays said; what it was based on and what lay around it belonged to the question, and the result is one line
-    ...(page?.idea === undefined ? {} : { idea: page.idea }),
-    where,
-    need: NOT_NEEDED,
+    // What the item was about stays said over it; the rest belonged to the question.
+    overview: overviewKept(read),
+    now: where,
     tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
     after: 'Nothing is asked of you: it is finished.',
     ...(ack === undefined ? {} : { ack }),
@@ -374,11 +370,16 @@ export async function finishAgenda(
   return { finished: true };
 }
 
+const overviewKept = (read: AgendaRead) => {
+  const { overview } = itemWords({ ...read.agenda, page: read.page });
+  return overview.length === 0 ? [aboutLine(read.agenda.title)] : [...overview];
+};
+
 /** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */
 const WHAT_CAME_OF_IT = (ref: AskRef, answer: AnswerInput | undefined): string =>
   `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it could not be done: add \`--ack\`; they decided it in words: \`--no-ack\`), or put something NEW you need on this same item${
     inOwnWords(answer)
-      ? '. If their words asked you something back, answer it in `where` and say in `need` what is still open'
+      ? '. If their words asked you something back, answer it in `now` and say in its last paragraph what is still open'
       : ''
   }`;
 
@@ -398,9 +399,13 @@ async function askedBefore(
   if (was === undefined) return false;
   const words = JSON.parse(was.content_json) as {
     title: string;
-    document: { whereWeAre: string; page?: { need?: string } };
+    document: Pick<StoredAgenda, 'whereWeAre' | 'page'>;
   };
-  const then = { title: words.title, where: words.document.whereWeAre, need: words.document.page?.need };
+  const then = {
+    title: words.title,
+    where: words.document.whereWeAre,
+    need: needOfStored(words.document),
+  };
   const { action: answered, reply } = stored.rounds[at - 1] as AgendaRound;
   return askedAgain(
     {
@@ -412,7 +417,11 @@ async function askedBefore(
   );
 }
 
-/** Whether `where` and `need` both stand as they were and the ferret said of neither that it still holds. */
+/** What a stored item asked, in words: an item of before kept it by itself. */
+const needOfStored = (stored: Pick<StoredAgenda, 'whereWeAre' | 'page'>): string | undefined =>
+  stored.page?.overview === undefined ? stored.page?.need : needOf(stored.whereWeAre);
+
+/** Whether `now` stands as it was and the ferret did not say that it still holds. */
 const saysTheSame = (
   was: Compared,
   now: Compared,
@@ -508,11 +517,11 @@ export async function replaceItem(
         answered && row.answer_json !== null
           ? (JSON.parse(row.answer_json) as AnswerInput)
           : stored.rounds[lastAnswered(stored.rounds) - 1]?.reply?.answer;
-      const then = { title: row.title, where: stored.whereWeAre, need: stored.page?.need };
+      const then = { title: row.title, where: stored.whereWeAre, need: needOfStored(stored) };
       const now = {
         title: item.title,
         where: projection.whereWeAre,
-        need: item.need === NOT_NEEDED ? undefined : item.need,
+        need: needOf(item.now),
       };
       if (
         answered &&

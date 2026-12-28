@@ -1,0 +1,8 @@
+/* THE WAY TO THE TASK (open-task.tsx): at the right of the first line, 44 px high, as "Open topic" stands on a page of a topic. */
+.fy-item__open.kt-btn {
+  align-self: flex-end;
+  height: 2.75rem;
+  margin-block-end: calc((1.5rem - 2.75rem) / 2);
+  padding: 0;
+  font-size: max(14px, var(--text-sm));
+}
