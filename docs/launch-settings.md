@@ -763,6 +763,9 @@ daemon that is away or late, or a non-200 answer leaves the prompt unchanged. A 
 message, at most once per session (an empty `task-hook-away` marker in the ferret's own session folder remembers it and
 is removed with that folder by the existing ferret cleanup):
 “Ferretry did not answer, so this went through without a look at its task.” A Claude background job asks nothing.
+Only the daemon's written no stops a command. The ask runs in an inner part and the hook itself always ends with 0: a harness reads exit 2 as
+“blocked”, and 2 is also what a shell ends with at text it cannot read. So a `sed`, `git` or `curl` that fails lets the command go. The look stands in
+a function, not inside `$( )`, for bash 3.2 (a Mac's `sh`) cannot read a `case` there.
 Existing hooks keep their order and results. Ferrets already running keep their launch's hooks until their next start;
 this fixed-layer change never adds **Restart needed**.
 

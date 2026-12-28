@@ -194,12 +194,17 @@ const INSPECT = [
 
 const AWAY = '{"systemMessage":"Ferretry did not answer, so this went through without a look at its task."}';
 
-/** Best-effort two-second ask. A prompt is drained in a separate job, including all early exits. */
+/**
+ * Only the daemon's written no stops a command. A harness reads exit 2 as "blocked", and 2 is also what a shell ends with when it cannot
+ * read its text: so the ask runs inside, and whatever becomes of it (no sed, no curl, a shell that reads it otherwise) the hook ends with 0.
+ */
 export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: string): string =>
+  ['set +x', 'exec 2>/dev/null', `( eval ${quote(askText(event, systemPath))} )`, 'exit 0'].join('\n');
+
+/** Best-effort two-second ask. A prompt is drained in a separate job, including all early exits. */
+const askText = (event: 'prompt' | 'hand-over', systemPath?: string): string =>
   [
-    'set +x',
     ...(systemPath === undefined ? [] : [`PATH=${quote(systemPath)}`]),
-    'exec 2>/dev/null',
     ...(event === 'prompt'
       ? [
           '( : <&0 ) && [ ! -t 0 ] && { exec 3<&0; { if command -v cat >/dev/null 2>&1; then cat; else while IFS= read -r line || [ -n "$line" ]; do :; done; fi; } <&3 3<&- >/dev/null & }',
@@ -208,7 +213,9 @@ export const taskAskCommand = (event: 'prompt' | 'hand-over', systemPath?: strin
           'input=; while IFS= read -r line || [ -n "$line" ]; do input="$input$line\n"; done',
           '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
           'case $input in *commit*|*push*|*create*) ;; *) exit 0 ;; esac',
-          `look=$(printf '%s\\n' "$input" | ${INSPECT})`,
+          // A function, not text inside $( ): bash 3.2, a Mac's sh, ends a $( ) at the first bracket of a `case`.
+          `inspect() {\n${INSPECT}\n}`,
+          `look=$(printf '%s\\n' "$input" | inspect)`,
           '[ "$look" = yes ] || exit 0',
         ]),
     '[ -z "${CLAUDE_JOB_DIR:-}" ] || exit 0',
