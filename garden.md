@@ -1,3 +1,3 @@
 # A made-up garden
 
-Two beds.
+Three beds.
