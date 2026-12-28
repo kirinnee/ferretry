@@ -8,12 +8,7 @@ import { describe, expect, it } from 'bun:test';
 const ROOT = new URL('../../../../../../', import.meta.url).pathname;
 
 /** The pages that still do, by name. A page that is cured leaves this list in the same commit; nothing may join it. */
-const STILL_OPEN = [
-  'packages/core/kernel/app/config-files/held-set-request.tsx',
-  'packages/plugins/projects/app/features/settings-copy/proposal-card.tsx',
-  'packages/plugins/warden/app/features/warden/warden-config-card.tsx',
-  'packages/plugins/writing/app/settings.tsx',
-];
+const STILL_OPEN: readonly string[] = [];
 
 const PLACE = /(?:Settings › (?:Files|Config files|Configuration files)|the Files panel)/u;
 const YES = /\b(?:allow(?:ed)?|approve|confirm|waits|waiting|held|yes)\b/iu;
