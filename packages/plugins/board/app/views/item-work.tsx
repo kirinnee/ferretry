@@ -13,8 +13,8 @@
  */
 
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useRef } from 'react';
-import { formatTaskRef, type TaskView } from '../../contract/index.ts';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { discoveriesOf, formatTaskRef, type TaskView } from '../../contract/index.ts';
 import { useBoardTask } from '../hooks/use-board.ts';
 import { useDesign } from '../hooks/use-design.ts';
 import type { FerretNames } from '../lib/board-present.ts';
@@ -44,6 +44,8 @@ export interface ItemWorkProps {
 export interface NamedDocument {
   readonly kind: 'discovery' | 'design' | 'spec' | 'plans';
   readonly name: string;
+  /** The task it is read from, where that is another one: the Discovery this task came from. */
+  readonly task?: string;
 }
 
 const KINDS: readonly unknown[] = ['design', ...TASK_DOCUMENTS, 'cards', 'documents'];
@@ -100,7 +102,26 @@ function CardsTab({
   );
 }
 
-/** The documents of a task that are there now, and nothing on the page. A design is asked for: only its own read knows whether there is one. */
+/** Whether a task has a design, which only its own read knows. One that cannot be read counts: its tab says so, and it never looks like none. */
+function HasDesign({
+  runtime,
+  task,
+  stamp,
+  onKnown,
+}: {
+  readonly runtime: BoardRuntime;
+  readonly task: TaskView;
+  readonly stamp: string;
+  readonly onKnown: (task: string, has: boolean) => void;
+}) {
+  const { kind } = useDesign(runtime.store, THIS_MACHINE, task, stamp);
+  useEffect(() => {
+    if (kind !== 'reading') onKnown(task.id, kind !== 'none');
+  }, [kind, task.id, onKnown]);
+  return null;
+}
+
+/** The documents of a task that are there now, and nothing on the page: its own, and what the Discovery it came from found and designed. */
 function Documents({
   runtime,
   task,
@@ -112,30 +133,51 @@ function Documents({
   readonly stamp: string;
   readonly onDocuments: ItemWorkProps['onDocuments'];
 }) {
-  const design = useDesign(runtime.store, THIS_MACHINE, task, stamp);
-  // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
-  const there: Readonly<Record<NamedDocument['kind'], boolean>> = {
-    discovery: documentText('discovery', task, []) !== null,
-    design: design.kind === 'here' || design.kind === 'failed',
-    spec: task.work?.spec !== undefined,
-    plans: documentText('plans', task, []) !== null,
-  };
-  const has = design.kind === 'reading' ? null : IN_ORDER.filter(({ kind }) => there[kind]);
-  const key = has?.map(each => each.kind).join(' ');
+  const from = discoveriesOf(task.work);
+  const [origin] = from;
+  const source = useBoardTask(runtime.store, origin === undefined ? undefined : THIS_MACHINE, origin ?? '');
+  const [designs, setDesigns] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const onKnown = useCallback(
+    (of: string, has: boolean) => setDesigns(held => (held.get(of) === has ? held : new Map(held).set(of, has))),
+    [],
+  );
+  const own = designs.get(task.id);
+  // A Discovery that is gone, or not to be seen, has no design to show: its own tab says why.
+  const theirs = origin === undefined || noTaskSentence(origin, source) !== null ? false : designs.get(origin);
+  const has: readonly NamedDocument[] | null =
+    own === undefined || theirs === undefined
+      ? null
+      : [
+          ...from.map(of => ({
+            kind: 'discovery' as const,
+            name: from.length === 1 ? 'From discovery' : `From ${of}`,
+            task: of,
+          })),
+          ...(documentText('discovery', task, []) === null ? [] : [{ kind: 'discovery' as const, name: 'Discovery' }]),
+          ...(own
+            ? [{ kind: 'design' as const, name: 'Design' }]
+            : theirs && origin !== undefined
+              ? [{ kind: 'design' as const, name: 'Design', task: origin }]
+              : []),
+          ...(task.work.spec === undefined ? [] : [{ kind: 'spec' as const, name: 'Spec' }]),
+          ...(documentText('plans', task, []) === null ? [] : [{ kind: 'plans' as const, name: 'Plans' }]),
+        ];
+  const key = has?.map(each => `${each.kind}:${each.task ?? ''}`).join(' ');
   const tell = useRef(onDocuments);
   tell.current = onDocuments;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is what moves when `has` does
   useEffect(() => {
     if (has !== null) tell.current?.(has);
   }, [key]);
-  return null;
+  return (
+    <>
+      <HasDesign key={task.id} onKnown={onKnown} runtime={runtime} stamp={stamp} task={task} />
+      {source.task === null ? null : (
+        <HasDesign key={source.task.id} onKnown={onKnown} runtime={runtime} stamp={stamp} task={source.task} />
+      )}
+    </>
+  );
 }
-const IN_ORDER: readonly NamedDocument[] = [
-  { kind: 'discovery', name: 'Discovery' },
-  { kind: 'design', name: 'Design' },
-  { kind: 'spec', name: 'Spec' },
-  { kind: 'plans', name: 'Plans' },
-];
 
 /** What stands in place of a document the task has not got. */
 const missing = (task: string, kind: 'design' | TaskDocumentKind): string => {

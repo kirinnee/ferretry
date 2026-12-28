@@ -570,6 +570,17 @@ describe('the documents of the task an item is about', () => {
     expect(put.root.querySelector('[data-open-asking]')).toBeNull();
   });
 
+  it('are read from the Discovery the task came from, where they are its', async () => {
+    const theirs = [{ ...ALL[0], task: 'F3' }, { ...ALL[1], task: 'F3' }, ALL[2]];
+    const { root, tabs, given } = await open({ documents: theirs, tabs: COPY });
+    expect(tabs()).toEqual(['From discovery', 'Design', '> Spec']);
+    await click(root, '[data-item-tab="work:F3:design"]');
+    await settle();
+    // To read, not to approve: the yes of this item is for the spec.
+    expect(given.at(-1)).toMatchObject({ kind: 'design', task: 'F3', approve: 'host' });
+    expect(given.at(-1)?.onActions).toBeUndefined();
+  });
+
   it('are those of the one task the item names; with several none stands by itself', async () => {
     const links = { tasks: ['F12', 'F13'], artifacts: [] };
     const many = await open({ over: OWN, documents: ALL, tabs: [COST], links });

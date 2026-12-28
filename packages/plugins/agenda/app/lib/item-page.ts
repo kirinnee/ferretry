@@ -217,5 +217,11 @@ export const documentTabs = (
   shown: readonly ItemTab[],
 ): readonly Extract<ItemTab, { kind: 'work' }>[] =>
   documents
-    .filter(each => !shown.some(tab => tab.kind === 'work' && tab.work === each.kind && tab.task === task))
-    .map(({ kind, name }) => ({ kind: 'work', id: `work:${task}:${kind}`, work: kind, task, name }));
+    .map(({ kind, name, task: of = task }) => ({
+      kind: 'work' as const,
+      id: `work:${of}:${kind}`,
+      work: kind,
+      task: of,
+      name,
+    }))
+    .filter(each => !shown.some(tab => tab.kind === 'work' && tab.work === each.work && tab.task === each.task));
