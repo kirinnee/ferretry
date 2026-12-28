@@ -2,6 +2,7 @@ import { CompactionRecordSchema } from '@ferretry/core-ferrets/contract';
 import { defineState } from '@ferretry/kernel/contract';
 import { ProviderQuotaReadingSchema } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
+import { widenPricing } from './pricing.upgrade.ts';
 import { AnalyticsPricingCatalogSchema, ConfiguredAnalyticsPricingSourcesSchema } from './analytics-pricing.ts';
 import { TimeZoneSchema } from './budget.ts';
 import { InstantSchema } from './common.ts';
@@ -59,7 +60,9 @@ export const PRICING_STATE = defineState({
   name: 'pricing',
   path: 'pricing.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  // Format 1 had no `conflict` mark and three fewer makers: both are optional or wider now, so the step passes the body on (docs/upgrade-step.md).
+  upgrade: { from: 1, run: widenPricing },
   schema: PricingFileSchema,
 });
 

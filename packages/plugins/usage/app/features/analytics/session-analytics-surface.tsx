@@ -404,7 +404,9 @@ function SessionCostBody({
           ? undefined
           : sessionMoney(priced, sessionId, {
               ...(final || (cost !== undefined && cost !== priced && usable !== undefined)
-                ? { own: { micros: usable?.equivalentApiCostUsdMicros ?? null, floor: false } }
+                ? {
+                    own: { micros: usable?.equivalentApiCostUsdMicros ?? null, floor: usable?.costFloor !== undefined },
+                  }
                 : {}),
               previous: lastMicros.current,
               finalRows: below,
@@ -648,7 +650,7 @@ function SessionCostFigures({
               ? own === null
                 ? live
                   ? 'Not known yet'
-                  : 'Unpriced'
+                  : 'No list price'
                 : formatUsd(own)
               : moneyWords(own, money.ownFloor, money.ownNoPrice)
           }
