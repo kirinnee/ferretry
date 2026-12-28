@@ -52,6 +52,12 @@ describe('all the fields of a task', () => {
       ]),
     );
 
+  it('says of a helper’s task which one it is a part of, and that it was triaged there', () => {
+    const work = (kind: string) => ({ work: { kind: 'make', stage: 'work', origin: { kind, of: 'F12' } } });
+    expect(rows(work('part'))['Part of']).toBe('&F12, triaged there');
+    expect(rows(work('discovery'))['Part of']).toBeUndefined();
+  });
+
   it('says who, what and when in words, and leaves out what the task has not got', () => {
     const plain = rows();
     expect(plain).toMatchObject({
@@ -63,6 +69,7 @@ describe('all the fields of a task', () => {
       'Answers for it': 'Nova',
     });
     for (const absent of [
+      'Part of',
       'Priority',
       'Deadline',
       'Emergency',
