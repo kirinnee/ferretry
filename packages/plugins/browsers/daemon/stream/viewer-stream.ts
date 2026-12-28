@@ -9,7 +9,7 @@ import type { FrameClock, FrameTimer } from './contracts.ts';
 import { type PictureLayout, pictureLayoutOf } from '../../contract/wire/picture-layout.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
 import { type BrowserKeyInput, keyIdentity, keyReleaseSequence, normalizeBrowserInput } from './input.ts';
-import { HELD_BEHIND_MS, PicturePace, pictureWishOfMessage } from './picture-pace.ts';
+import { HELD_BEHIND_MS, ORDINARY_PICTURE_MS, PicturePace, pictureWishOfMessage } from './picture-pace.ts';
 import {
   type BrowserViewerHost,
   VIEWER_CLOSE_INTERNAL,
@@ -98,6 +98,8 @@ export class BrowserViewerStream {
   private lastSentAt?: number;
   /** When the picture now waiting first found the transport still holding bytes. */
   private heldSince?: number;
+  /** The pace the host was last told (the ordinary one before any wish: the page's cast starts there). */
+  private toldCastMs = ORDINARY_PICTURE_MS;
   private readonly maxInputMessageBytes: number;
   private readonly maxQueuedInputBytes: number;
   private readonly maxBufferedBytes: number;
@@ -189,7 +191,7 @@ export class BrowserViewerStream {
     if (wish === 'dropped') return;
     if (wish !== undefined) {
       this.pace.set(wish);
-      this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, this.pace.castMs(this.clock.now()));
+      this.tellPace();
       this.flushPending();
       return;
     }
@@ -331,6 +333,8 @@ export class BrowserViewerStream {
     if (!this.mayLeave()) return;
     // This viewer's own pace: a picture that comes too soon waits (the newest replaces it, as ever) and nobody else is held.
     const now = this.clock.now();
+    // A viewer whose way came back after being behind says so with the next picture it is sent: the page's cast may go quicker again.
+    this.tellPace();
     const interval = this.pace.intervalMs(now);
     const wait = this.lastSentAt === undefined ? 0 : this.lastSentAt + interval - now;
     // One that is less than a quarter of the interval early goes at once: the cast's own tick is a millisecond short of a whole interval.
@@ -341,7 +345,10 @@ export class BrowserViewerStream {
     if ((this.downstream.bufferedBytes?.() ?? 0) > this.maxBufferedBytes) {
       // Held bytes only WAIT, as ever. A way that cannot take the picture for HELD_BEHIND_MS is the one that is behind: a short hold is the ordinary way.
       this.heldSince ??= now;
-      if (now - this.heldSince >= HELD_BEHIND_MS) this.pace.behind(now);
+      if (now - this.heldSince >= HELD_BEHIND_MS) {
+        this.pace.behind(now);
+        this.tellPace();
+      }
       this.scheduleRecovery();
       return;
     }
@@ -383,6 +390,7 @@ export class BrowserViewerStream {
         // accepted-but-backpressured and must never be resent.
         this.pendingFrame = envelope;
         this.pace.behind(this.clock.now());
+        this.tellPace();
         this.scheduleRecovery();
         return;
       }
@@ -390,6 +398,14 @@ export class BrowserViewerStream {
     // An envelope that yields no chunks (a budget too small for one) was never sent, so it is not
     // what the viewer holds.
     if (chunks.length > 0) this.deliveredFrame = envelope;
+  }
+
+  /** Tells the host the time between pictures this viewer wishes the page's cast to keep, only when it is another than the last told. */
+  private tellPace(): void {
+    const castMs = this.pace.castMs(this.clock.now());
+    if (castMs === this.toldCastMs) return;
+    this.toldCastMs = castMs;
+    this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, castMs);
   }
 
   private scheduleRecovery(delayMs = this.recoveryPollMs): void {

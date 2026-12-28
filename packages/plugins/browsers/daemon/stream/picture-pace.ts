@@ -5,7 +5,7 @@
  * its own measure of the way: a transport that drops a picture, or still holds bytes, slows THIS viewer to 5 a second for a while
  * (never in Save data, which is already there, and never another viewer: frames are replaced, not queued).
  *
- * A viewer that never sent the message is paced by the page's own cast alone (15 a second), as before.
+ * A viewer that never sent the message is held to the ordinary 15 a second, as before: the page's own cast may go faster for another viewer.
  */
 import {
   isPictureMode,
@@ -70,9 +70,9 @@ export class PicturePace {
     return this.behindAt !== undefined && now - this.behindAt < BEHIND_HOLD_MS;
   }
 
-  /** The least time between two pictures sent to this viewer; 0 leaves it to the page's own cast. */
+  /** The least time between two pictures sent to this viewer: its own, and the ordinary one when it asked for none (the page's cast may go faster for another viewer). */
   intervalMs(now: number): number {
-    if (this.wish === undefined) return 0;
+    if (this.wish === undefined) return ORDINARY_PICTURE_MS;
     const own = Math.ceil(1000 / this.wish.fps);
     return this.wish.mode !== 'save' && this.isBehind(now) ? Math.max(own, SLOW_PICTURE_MS) : own;
   }
