@@ -165,7 +165,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     const second = await call('get_attention', { item: notes });
     expect(second.isError, second.text).toBe(false);
     // The raw board DOES hold them (the owner's own read is the daemon's, unmasked), so the masking below is the connector's work.
-    const rawOf = async (id: string) => (await daemon.call('GET', `/v1/ferrets/e2e-lead/agenda/${id}`)).text;
+    const rawOf = async (id: string) => (await daemon.call('GET', `/v1/agendas/${id}`)).text;
     const raw = `${await rawOf(region)}\n${await rawOf(notes)}`;
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) expect(raw).toContain(secret);
     // The e2e that matters: no credential shape, digest or Vault value reaches Claude, whichever door it leaves by.
@@ -214,7 +214,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       '--file',
       changed,
       '--still-true',
-      'about,where,context,recommended,options',
+      'overview,recommended,options',
     ]);
     expect(put.code, put.err).toBe(0);
     const stale = await call('answer_attention', { item: lamp, answer: 'Red' });
