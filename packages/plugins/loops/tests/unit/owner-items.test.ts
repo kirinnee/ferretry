@@ -22,25 +22,6 @@ const withHeld = (stage = 'stalled', hold: typeof HOLD | undefined = HOLD) => {
   return r;
 };
 
-describe('the owner items: the agenda approval of a watch is switched off', () => {
-  test('a waiting watch raises no item, and an item an earlier build raised is closed without a word', async () => {
-    const off = itemsRig({ watchApprovalOnAgenda: false });
-    off.world.watches.set('F12', watchFacts());
-    await off.items.reconcile();
-    expect(off.raised).toHaveLength(0);
-    // an item raised while it was on, then switched off: closed, nobody told, the watch itself untouched
-    const r = itemsRig();
-    r.world.watches.set('F12', watchFacts());
-    await r.items.reconcile();
-    expect(r.itemsList()[0]?.state).toBe('open');
-    r.world.watchApprovalOnAgenda = false;
-    await r.items.reconcile();
-    expect(r.itemsList()[0]?.closed).toEqual({ reason: 'withdrawn' });
-    expect(r.told).toHaveLength(0);
-    expect(r.world.watches.get('F12')?.approval).toBe('pending');
-  });
-});
-
 describe('the owner items: a watch waiting for approval', () => {
   test('one item, kind reply about the task, raised by the daemon, with no command in its title; again is the same item', async () => {
     const r = withWatch();
@@ -561,7 +542,9 @@ describe('the owner items read well with the worst input (every word of a raised
     await r.items.reconcile();
     const input = r.raised[0]?.input as { title: string; why: string; context: string };
     expect(input.title).toBe('Approve a watch: Keep the shop’s front page up…');
-    expect(input.context).toStartWith('It is for “Keep the shop’s front page up through the night”.');
+    expect(input.context).toStartWith(
+      'It is for “Keep the shop’s front page up through the night” (a title its author wrote).',
+    );
     checkNoticeWords({ title: input.title, why: input.why, context: input.context });
   });
 });

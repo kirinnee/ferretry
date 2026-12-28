@@ -4,7 +4,7 @@
  * daemon's refusal as one sentence.
  */
 import type { WatchRule, WatchRow } from '../../contract/index.ts';
-import { hasUnseenCharacters } from '../../contract/watch-wire.ts';
+import { hasUnseenCharacters, MAX_WATCH_MESSAGES } from '../../contract/watch-wire.ts';
 
 /** A stretch of text, and whether it is a visible escape written for a character the owner could not otherwise see. */
 export interface TextPart {
@@ -89,6 +89,22 @@ export const TARGET_LABEL = {
   file: 'File',
   github: 'GitHub',
 } as const;
+
+/** How to know what to say: the one line over the buttons. An address may act when it is asked, so the line promises nothing of it. */
+export const LOOK_FIRST = {
+  command: 'Look at the command: it should only look, and change nothing.',
+  http: 'It only asks this address.',
+  file: 'It only reads this file.',
+  github: 'It only reads this on GitHub.',
+} as const;
+
+/** How many messages it may send, and when they are used up that silence does not mean all is quiet. Nothing where the daemon has no limit. */
+export const messageWords = (row: Pick<WatchRow, 'messagesToday'>): string | undefined =>
+  row.messagesToday === undefined
+    ? undefined
+    : row.messagesToday >= MAX_WATCH_MESSAGES
+      ? `${row.messagesToday} of ${MAX_WATCH_MESSAGES} messages today: what it finds next waits in the Log.`
+      : `At most ${MAX_WATCH_MESSAGES} a day.`;
 
 /** The folder a watch runs in. The daemon adds it to the row; a row without it says so rather than leaving a gap. */
 export const folderOf = (row: WatchRow): string | undefined => {
