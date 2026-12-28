@@ -1,5 +1,7 @@
 /** What a device asks of its picture: the message for a choice on a way, the way from the carrier, and when the message is said again. */
 import { describe, expect, it } from 'bun:test';
+import { publishLinkMode } from '@ferretry/plugin-connections/contract';
+import { defaultPictureWishSource } from '../../../app/lib/picture-wish-live.ts';
 import {
   BrowserStreamPictureWishKnownSchema,
   PICTURE_WISH_KNOWN_FRAME,
@@ -124,5 +126,55 @@ describe('the source', () => {
     rig.state.carrier = 'relay';
     rig.look();
     expect(said).toBe(0);
+  });
+});
+
+describe('the default source (the real stored choice, the live way and a real timer)', () => {
+  it('looks at the way on a timer, tells a listener when the carrier changed, and leaves no timer when the listener goes', () => {
+    // Arrange — a way that can change, and a timer the test drives
+    let carrier: 'direct' | 'relay' | undefined = 'direct';
+    const withdraw = publishLinkMode({
+      linkMode: () => 'normal',
+      subscribe: () => () => undefined,
+      carrierKind: () => carrier,
+    });
+    const timers = new Map<number, { work: () => void; milliseconds: number }>();
+    let next = 1;
+    const realSet = globalThis.setInterval;
+    const realClear = globalThis.clearInterval;
+    globalThis.setInterval = ((work: () => void, milliseconds: number) => {
+      const id = next++;
+      timers.set(id, { work, milliseconds });
+      return id;
+    }) as unknown as typeof setInterval;
+    globalThis.clearInterval = ((id: number) => {
+      timers.delete(id);
+    }) as unknown as typeof clearInterval;
+    try {
+      const source = defaultPictureWishSource();
+      let told = 0;
+
+      // Act / Assert — on: one timer at the look interval; a changed carrier is told once
+      const off = source.subscribe(() => {
+        told += 1;
+      });
+      expect([...timers.values()].map(timer => timer.milliseconds)).toEqual([WAY_LOOK_MS]);
+      expect(source.message()).toBe(pictureWishMessage('automatic', 'fast'));
+      carrier = 'relay';
+      for (const timer of timers.values()) timer.work();
+      expect(told).toBe(1);
+      expect(source.message()).toBe(pictureWishMessage('automatic', 'slow'));
+
+      // off: nothing more is told and no timer stays
+      off();
+      expect(timers.size).toBe(0);
+      carrier = 'direct';
+      expect(told).toBe(1);
+      expect(defaultPictureWishSource()).toBe(source);
+    } finally {
+      globalThis.setInterval = realSet;
+      globalThis.clearInterval = realClear;
+      withdraw();
+    }
   });
 });
