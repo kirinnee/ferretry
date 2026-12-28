@@ -115,6 +115,7 @@ describe('changing a login from its page', () => {
     expect(view.container.querySelector('[data-login-address-sends]')?.textContent).toContain(
       'Your sign-in itself is sent',
     );
+    expect(view.container.querySelector('[data-login-address-old]')).toBeNull();
     await click(view.container.querySelector('[data-login-address] [data-change-submit]'), 'Save address');
     await until(() => calls.some(call => call.route === APPLY), 'the apply');
     expect(calls.find(call => call.route === STAGE)?.body).toEqual({
@@ -125,8 +126,18 @@ describe('changing a login from its page', () => {
     await view.unmount();
 
     const there = await openPage({ ...routes, [LIST]: loginList(login({ goesTo: { address } })) }, calls);
-    await type(there.container.querySelector('#login-address-claude-you'), '');
-    expect(there.container.querySelector('[data-login-address-sends]')).toBeNull();
+    expect(there.container.querySelector('[data-login-address-old]')).toBeNull();
+    // Emptied or changed: before Save it says that a tool which runs may go on to the old one.
+    for (const [next, sends] of [
+      ['https://other.example', true],
+      ['', false],
+    ] as const) {
+      await type(there.container.querySelector('#login-address-claude-you'), next);
+      expect(there.container.querySelector('[data-login-address-sends]') !== null).toBe(sends);
+      expect(there.container.querySelector('[data-login-address-old]')?.textContent).toContain(
+        'may go on sending to the old address',
+      );
+    }
     await click(there.container.querySelector('[data-login-address] [data-change-submit]'), 'Save address');
     await until(() => calls.filter(call => call.route === STAGE).length === 2, 'the second stage');
     expect(calls.filter(call => call.route === STAGE)[1]?.body).toEqual({

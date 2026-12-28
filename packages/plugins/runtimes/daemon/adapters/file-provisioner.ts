@@ -1358,9 +1358,12 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const copy = `${target}.before-${this.now().toISOString().replace(/[-:.]/gu, '')}`;
     if ((await this.disk.lstat(copy)) !== undefined)
       throw new Error(`refusing to replace ${copy}: it holds an earlier copy`);
+    const mark = journal.beginOperation();
     await journal.capture(copy);
     // A copy that cannot be made refuses the apply: the line would be gone for good.
     await this.disk.create(copy, Buffer.from(before), 0o600);
+    // Known as this apply's own at once: the very next write may be the one that fails.
+    await journal.sealOperation(mark);
     return copy;
   }
 

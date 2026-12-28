@@ -62,7 +62,13 @@ export function AddressEditor({ login, machineName, changes, reload }: PanelProp
       </div>
       {wanted === '' || wanted === now ? null : (
         <span className="text-meta leading-base text-warn" data-login-address-sends="">
-          Your sign-in itself is sent to this address. Use only one you trust.
+          Your sign-in itself is sent to this address, by a tool that already runs in your terminal, too. Use only one
+          you trust.
+        </span>
+      )}
+      {now === '' || wanted === now ? null : (
+        <span className="text-meta leading-base text-warn" data-login-address-old="">
+          A tool you started in a terminal may go on sending to the old address. Start it again.
         </span>
       )}
       {wanted === now ? null : (

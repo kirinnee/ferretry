@@ -11,10 +11,11 @@ import { unavailableSharedHistory } from '../../daemon/adapters/shared-history-u
 import { EMPTY_RUNTIME_IDS, type RuntimeIds } from '../../daemon/lib/account/ids.ts';
 import { materialiseFleet } from '../../daemon/lib/account/materialise.ts';
 import { type AccountModelDocument, parseAccountModel } from '../../daemon/lib/account/schema.ts';
-import type { FleetLayout } from '../../daemon/lib/provisioning.ts';
+import type { FleetApplyFailureError, FleetLayout } from '../../daemon/lib/provisioning.ts';
 import { parseSettings } from '../../daemon/lib/settings.ts';
 import { REAL_KITS } from '../support/real-kits.ts';
 import { fleetWorld } from '../unit/support/fleet-world.ts';
+import { faultingDisk } from './support/faulting-disk.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
@@ -316,8 +317,9 @@ describe('an apply that takes a typed line out', () => {
         onePair: { harness: 'claude', place: 'signed-in', flags: [] },
       })),
     };
-    const apply = async () => await world.provisioner(options).apply(plan as never);
-    return { apply, text, homes, names: async () => (await readdir(homes[0] as string)).toSorted() };
+    const apply = async (more: typeof options = {}) =>
+      await world.provisioner({ ...options, ...more }).apply(plan as never);
+    return { apply, disk: world.disk, text, homes, names: async () => (await readdir(homes[0] as string)).toSorted() };
   };
   const kit = REAL_KITS.get('claude')?.onePair;
 
@@ -331,6 +333,26 @@ describe('an apply that takes a typed line out', () => {
       should(await names()).eql(['settings.json']);
       should(await readFile(path.join(homes[0] as string, 'settings.json'), 'utf8')).equal(text);
     }
+  });
+
+  it('should leave no copy behind when the settings file itself cannot be written, and say nothing is left undone', async () => {
+    const { apply, disk, names, homes, text } = await twoHomes({});
+    const file = path.join(homes[0] as string, 'settings.json');
+    let copied = false;
+    const full = faultingDisk(disk, async (call, [at]) => {
+      if (call !== 'create') return;
+      if (String(at).includes('.before-')) copied = true;
+      if (at === file) throw new Error('no space left');
+    });
+    const failed = await apply({ disk: full }).then(
+      () => undefined,
+      error => error as FleetApplyFailureError,
+    );
+    should(failed?.message).containEql('no space left');
+    should(failed?.failure.kind).equal('rolled-back');
+    should(copied).equal(true);
+    should(await names()).eql(['settings.json']);
+    should(await readFile(file, 'utf8')).equal(text);
   });
 
   it('should refuse, and write nothing, when the name of the copy is taken', async () => {
