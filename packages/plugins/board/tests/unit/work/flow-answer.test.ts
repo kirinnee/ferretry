@@ -15,7 +15,10 @@ const F2 = 'F2' as TaskId;
 type World = ReturnType<typeof workWorld>;
 type Over = Omit<Partial<Task>, 'work'> & { readonly work?: Partial<Task['work']> };
 
-const quick = (kind: 'find-out' | 'make', size: 'tiny' | 'medium') => ({ ...triage({ kind, size }), quick: true });
+const quick = (kind: 'find-out' | 'make', size: 'tiny' | 'medium') => ({
+  ...triage({ kind, size }),
+  quick: true as const,
+});
 /** A Discovery at work. */
 const discovery = ({ work, ...over }: Over = {}): Task =>
   boardTask({
