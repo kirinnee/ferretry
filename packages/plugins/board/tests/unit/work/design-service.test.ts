@@ -261,6 +261,13 @@ describe('who is asked', () => {
       'it is about deleting something',
     );
   });
+  test('a topic the owner named that runs by itself: the missing first yes is the reason, not the topic', async () => {
+    const world = designWorld([{ ...ofFerret(), facts: { topicNamed: true } }], OWN);
+    const { design } = await world.hand(F1, PAGES, LEAD);
+    expect(design.reasons.map(reason => reason.text)).toEqual([
+      'the owner has not said yes to a plan of this task yet',
+    ]);
+  });
   test('a ferret’s own design on a topic that runs by itself needs no yes: the task goes on to its spec', async () => {
     const world = designWorld([ofFerret()], OWN);
     const { design, next } = await world.hand(F1, PAGES, LEAD);
