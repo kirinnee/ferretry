@@ -299,18 +299,6 @@ export function DependencyChips({ task, onOpen }: { readonly task: TaskView; rea
   );
 }
 
-/** What the task waits on and what waits on it, or one line saying nothing. Read-only: the owner edits no dependency. */
-export function DependsLine({ task, onOpen }: { readonly task: TaskView; readonly onOpen: (id: string) => void }) {
-  const none = task.dependsOn.length === 0 && task.blocks.length === 0;
-  return none ? (
-    <p className="fy-board-detail__quiet" data-kind="no-dependencies">
-      Nothing.
-    </p>
-  ) : (
-    <DependencyChips onOpen={onOpen} task={task} />
-  );
-}
-
 const Anchor = ({ value }: { readonly value: string }) =>
   isWebLink(value) ? (
     <a className="fy-board-detail__anchor" href={value} rel="noreferrer" target="_blank">

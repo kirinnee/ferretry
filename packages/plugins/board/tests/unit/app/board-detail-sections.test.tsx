@@ -6,7 +6,6 @@ import {
   Avatar,
   ChildrenList,
   DependencyChips,
-  DependsLine,
   DetailSection,
   HistorySection,
   HowToTest,
@@ -305,25 +304,6 @@ describe('DependencyChips', () => {
     await view?.render(<DependencyChips onOpen={() => undefined} task={waiting} />);
     expect(root.querySelector('.fy-board-chip__x')).toBeNull();
     expect(root.querySelector('[aria-label="Blocks"]')).toBeNull();
-  });
-});
-
-describe('DependsLine', () => {
-  const line = (task: TaskView) => <DependsLine onOpen={() => undefined} task={task} />;
-
-  it('says "Nothing." and offers no way to add a dependency', async () => {
-    const root = await show(line(boardTask('F1')));
-    expect(root.textContent).toBe('Nothing.');
-    expect(root.querySelector('button, form, input, [data-action="add-dependency"]')).toBeNull();
-  });
-
-  it('draws the chips of what it already waits for, and still no way to add or stop one', async () => {
-    const waiting = boardTask('F1', { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
-    const root = await show(line(waiting));
-    expect(root.textContent).not.toContain('Nothing.');
-    expect(root.querySelector('.fy-board-chip')).not.toBeNull();
-    expect(root.querySelector('form, input, [data-action="add-dependency"], .fy-board-chip__x')).toBeNull();
-    expect(root.textContent).not.toContain('Add dependency');
   });
 });
 

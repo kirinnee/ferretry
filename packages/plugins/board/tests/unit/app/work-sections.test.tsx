@@ -5,6 +5,7 @@ import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
+import { ApproveSpec } from '../../../app/views/detail/work-sections.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 import { CREATED, openTab, specState, specTask, tabsOf } from './work-detail-support.ts';
 
@@ -243,4 +244,39 @@ it('puts the daemon’s reason with the versions, under the text, when a find-ou
   expect(reasons.textContent).toContain('The Bound is not in the Time: … form.');
   expect(reasons.closest('[data-section="versions"]')).not.toBeNull();
   expect(approveButtons(root)).toHaveLength(0);
+});
+
+describe('the refusal under Approve', () => {
+  it('is brought into view when it appears, not at every drawing, and again for the refusal of a new press', async () => {
+    const seen: string[] = [];
+    const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value(this: Element) {
+        seen.push(this.getAttribute('role') ?? '');
+      },
+    });
+    try {
+      const scene = (note: string) => (
+        <ApproveSpec note={note} onApprove={() => Promise.reject(new Error('gone'))} version={2} />
+      );
+      view = await mount(scene('one'));
+      const root = view.container as HTMLElement;
+      const press = async (): Promise<void> => {
+        await interact(() => must(root.querySelector('button'), 'Approve').click());
+        await flush();
+      };
+      await press();
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('did not answer');
+      expect(seen).toEqual(['alert']);
+      await view.render(scene('two'));
+      await view.render(scene('three'));
+      expect(seen).toEqual(['alert']);
+      await press();
+      expect(seen).toEqual(['alert', 'alert']);
+    } finally {
+      if (own === undefined) Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      else Object.defineProperty(Element.prototype, 'scrollIntoView', own);
+    }
+  });
 });
