@@ -4,6 +4,7 @@ import {
   type CgroupLaunchPorts,
   EndOrder,
   EnforcementRuntime,
+  LAUNCH_WRAPPER_PROGRAMS,
   type EnforcementState,
   raiseRunningFerrets,
   WARDEN_LABEL,
@@ -116,6 +117,73 @@ test('a ferret goes before the daemon with a fence, without one, when its scope 
   // Not a limit, so `enabled: false` keeps it; nothing else is put there.
   expect(await planner({ enabled: false }, FENCED).command('f1', CLAUDE)).toEqual([...FERRET, ...CLAUDE]);
   expect(await planner({ enabled: false }, FENCED).browserCommand(CLAUDE)).toEqual([...FERRET, ...CLAUDE]);
+});
+
+test('every program the planner really puts before a ferret is known as a step of its launch', async () => {
+  // A pane that shows a program the list does not name reads as "no longer live", and the first message to a new ferret is lost.
+  const mac = (wrapper: 'taskpolicy' | 'nice') => planner({}, { kind: 'priority', wrapper }).command('f1', CLAUDE);
+  const environment = { managerEnvironment: () => ({ XDG_RUNTIME_DIR: '/run/user/1' }) };
+  const launches = [
+    await planner({}, FENCED, environment).command('f1', CLAUDE),
+    await planner({}, FENCED, environment).command('f1', CLAUDE, { terminal: true }),
+    await planner({}, UNFENCED).command('f1', CLAUDE),
+    await planner({ enabled: false }, FENCED).command('f1', CLAUDE),
+    await mac('taskpolicy'),
+    await mac('nice'),
+  ];
+  // A program stands first, after the names `env` sets, after a `--`, or (macOS) after the QoS word.
+  const programs = launches.flatMap(argv => {
+    const before = argv.slice(0, argv.indexOf('claude'));
+    return before.filter(
+      (word, at) =>
+        /^[a-z-]+$/u.test(word) &&
+        !word.startsWith('-') &&
+        (at === 0 || before[at - 1] === '--' || before[at - 1] === 'utility' || before[at - 1]?.includes('=') === true),
+    );
+  });
+  expect(new Set(programs)).toEqual(new Set(['env', 'systemd-run', 'ionice', 'choom', 'taskpolicy', 'nice']));
+  expect(new Set(LAUNCH_WRAPPER_PROGRAMS)).toEqual(new Set(programs));
+});
+
+test('one test that runs out of memory does not end its ferret, and an older systemd that refuses the word starts it without', async () => {
+  const GOES_ON = '--property=OOMPolicy=continue';
+  const scopes: (readonly string[])[] = [];
+  const answering = (stderr: string | undefined) => ({
+    commands: {
+      execute: async (argv: readonly string[]) => {
+        if (argv[0] !== 'systemd-run') return { code: 0, stdout: '', stderr: '' };
+        scopes.push(argv);
+        return argv.includes(GOES_ON) && stderr !== undefined
+          ? { code: 1, stdout: '', stderr }
+          : { code: 0, stdout: '', stderr: '' };
+      },
+    },
+  });
+  const today = await planner({}, FENCED, answering(undefined)).command('f1', CLAUDE);
+  expect(today.slice(0, today.indexOf('--'))).toContain(GOES_ON);
+  expect(scopes).toHaveLength(1);
+
+  // Both spellings of the refusal: the program's own, and the user manager's.
+  for (const refusal of [
+    'Unknown assignment: OOMPolicy=continue',
+    'Failed to start transient scope unit: Cannot set property OOMPolicy, or unknown property.',
+  ]) {
+    scopes.length = 0;
+    const old = planner({}, FENCED, answering(refusal));
+    for (let start = 0; start < 2; start += 1) {
+      const argv = await old.command('f1', CLAUDE);
+      expect(argv[0]).toBe('systemd-run');
+      expect(argv).not.toContain(GOES_ON);
+    }
+    // Asked with the word once, without it at every start.
+    expect(scopes.map(argv => argv.includes(GOES_ON))).toEqual([true, false, false]);
+  }
+
+  // Any other failure is not taken for an old systemd: the ferret starts without a scope, as before.
+  scopes.length = 0;
+  const gone = await planner({}, FENCED, answering('Failed to connect to bus: No medium found')).command('f1', CLAUDE);
+  expect(gone[0]).toBe('ionice');
+  expect(scopes).toHaveLength(1);
 });
 
 test('supervision is left alone; a person’s own shell stands between the ferrets and the daemon and gets no limit', async () => {

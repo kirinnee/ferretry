@@ -40,6 +40,7 @@ import {
   IONICE_PREFIX,
   MACOS_NICE_PREFIX,
   MACOS_PREFIX,
+  GOES_ON_WITHOUT_ONE,
   probeScopeName,
   slicePropertyCommand,
 } from './scope.ts';
@@ -85,6 +86,9 @@ function priorityPrefix(state: Extract<EnforcementState, { kind: 'priority' }>):
 
 /** Decides, per launch, how this agent is wrapped. */
 export class CgroupLaunchPlanner {
+  /** This user manager refused {@link GOES_ON_WITHOUT_ONE} by name (systemd before 253): not asked again. */
+  private refusesToGoOn = false;
+
   constructor(private readonly ports: CgroupLaunchPorts) {}
 
   /**
@@ -172,6 +176,7 @@ export class CgroupLaunchPlanner {
     const allowance = ferretSliceName(kind === undefined ? 'browser' : sessionId, slice);
     const nonce = this.ports.nonce();
     const properties = ferretScopeProperties(resolved.perFerret, this.ports.host, interactive);
+    let scopeProperties: readonly string[];
     try {
       await runCgroupCommand(
         this.ports.commands,
@@ -183,11 +188,7 @@ export class CgroupLaunchPlanner {
         slicePropertyCommand(allowance, properties),
         `could not configure ${allowance}`,
       );
-      await runCgroupCommand(
-        this.ports.commands,
-        agentScopeCommand({ scope: probeScopeName(nonce), slice: allowance, properties: [], command: ['true'] }),
-        `could not start a scope in ${allowance}`,
-      );
+      scopeProperties = await this.provenScope(allowance, nonce);
     } catch (error) {
       // The manager may have gone away since boot: ask again (rate limited) so the status says so.
       const reason = failureText(error);
@@ -206,10 +207,33 @@ export class CgroupLaunchPlanner {
           ? browserScopeName(nonce)
           : agentScopeName(sessionId, kind.terminal === true ? `t${nonce}` : nonce),
       slice: allowance,
-      properties: [],
+      properties: scopeProperties,
       command: [...wrap, ...command],
       ...(this.ports.managerEnvironment === undefined ? {} : { environment: this.ports.managerEnvironment() }),
     });
+  }
+
+  /**
+   * Starts the throwaway scope around `true` and answers the properties the real one may carry. Only a refusal that NAMES the property
+   * is a reason to try without it: any other failure is this launch's failure, as before.
+   */
+  private async provenScope(slice: string, nonce: string): Promise<readonly string[]> {
+    const probe = async (name: string, properties: readonly string[]): Promise<readonly string[]> => {
+      await runCgroupCommand(
+        this.ports.commands,
+        agentScopeCommand({ scope: probeScopeName(name), slice, properties, command: ['true'] }),
+        `could not start a scope in ${slice}`,
+      );
+      return properties;
+    };
+    if (!this.refusesToGoOn)
+      try {
+        return await probe(nonce, [GOES_ON_WITHOUT_ONE]);
+      } catch (error) {
+        if (!failureText(error).includes('OOMPolicy')) throw error;
+        this.refusesToGoOn = true;
+      }
+    return await probe(`${nonce}b`, []);
   }
 
   /**

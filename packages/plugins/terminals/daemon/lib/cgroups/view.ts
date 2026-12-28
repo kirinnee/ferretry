@@ -15,7 +15,7 @@ import {
   resolveLimits,
   VOICE_CPU_WEIGHT,
 } from '../protocol/limits.ts';
-import type { EnforcementState } from './enforcement.ts';
+import type { EnforcementState, LimitsTodo } from './enforcement.ts';
 import { ownerStep } from './owner-step.ts';
 import type { AppliedCaps, CgroupHostFacts, DiskSchedulerReading, ServiceWeights } from './ports.ts';
 import type { MemoryWatchState } from './watch.ts';
@@ -119,30 +119,43 @@ function ferretsAgainst(
   return { shown, stale: stale.length };
 }
 
+/** An order the kernel is asked for, never a promise (docs/ferret-limits.md, "Who is ended first"). */
+const ORDER_LINE = 'If memory runs out, the system is asked to stop ferrets first and the daemon last.';
+
 /**
  * Limits are ON and this computer cannot keep them: what a person has to see on the computer's first page. Not said while the first look
  * is still out, nor when somebody switched the limits off (their own choice stands in Settings), nor on a Mac that lowers priority.
  */
-function notHeldBack(
+function noMemoryLimit(
   input: LimitsViewInput,
   switchedOn: boolean,
   kind: LimitsView['enforcement'],
-): LimitsView['notHeldBack'] {
+  because: string | undefined,
+): LimitsView['noMemoryLimit'] {
   const state = input.enforcement;
   if (!switchedOn || state === undefined || kind !== 'none') return undefined;
-  if (state.kind === 'direct')
-    // The words of the system's own error stand in Settings; the first page has room for one plain line.
-    return {
-      because: state.reason.replace(/ \(.*$/su, ''),
-      todo: state.todo ?? 'Start fewer ferrets at once.',
-    };
-  if (input.launchFailure !== undefined)
-    return {
-      because: 'the last ferret could not be limited',
-      todo: 'Start a ferret again. If this line stays, run: fy daemon restart',
-    };
-  return { because: 'this Mac has neither taskpolicy nor nice', todo: 'Start fewer ferrets at once.' };
+  const todo: LimitsTodo =
+    state.kind === 'direct'
+      ? (state.todo ?? FEWER)
+      : input.launchFailure === undefined
+        ? FEWER
+        : { say: 'Start a ferret again. If this stays, run:', command: 'fy daemon restart' };
+  return {
+    because: because ?? 'not known',
+    ...todo,
+    ...(input.host.platform === 'linux' ? { order: ORDER_LINE } : {}),
+  };
 }
+
+/** The same in lines, for a terminal: `fy daemon status`. */
+export const noMemoryLimitLines = (it: NonNullable<LimitsView['noMemoryLimit']>): readonly string[] => [
+  'Ferrets have no memory limit on this computer.',
+  `Why: ${it.because}`,
+  `What to do: ${[it.say, it.command].filter(part => part !== undefined).join(' ')}`,
+  ...[it.also, it.order].filter(part => part !== undefined),
+];
+
+const FEWER: LimitsTodo = { say: 'Start fewer ferrets at once.' };
 
 export function buildLimitsView(input: LimitsViewInput): LimitsView {
   const { host, enforcement } = input;
@@ -160,7 +173,7 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
     if (enforcement.wrapper === 'none') because = 'this Mac has neither taskpolicy nor nice';
   } else kind = 'cgroups';
 
-  const unheld = notHeldBack(input, resolved.enabled, kind);
+  const unlimited = noMemoryLimit(input, resolved.enabled, kind, because);
   const lines: string[] = [];
   const memory = (bytes: number | null | undefined): string =>
     bytes === undefined ? 'unknown' : bytes === null ? 'no limit' : formatBytes(bytes);
@@ -235,13 +248,9 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
       `each ferret is watched against ${memory(resolved.perFerret.memoryHigh)} of memory`,
     );
   } else {
-    if (unheld === undefined) lines.push(`limits not enforced: ${because ?? 'unknown'}`);
-    else
-      lines.push(
-        `Ferrets are not held back on this computer: ${because ?? unheld.because}`,
-        `What to do: ${unheld.todo}`,
-        ...(host.platform === 'linux' ? ['If memory runs out, ferrets are ended first and the daemon last.'] : []),
-      );
+    // A page draws these from `noMemoryLimit` (the command alone, to copy); a terminal gets them as lines.
+    if (unlimited === undefined) lines.push(`limits not enforced: ${because ?? 'unknown'}`);
+    else lines.push(...noMemoryLimitLines(unlimited));
     if (resolved.enabled && explicit && host.platform === 'linux')
       lines.push(`${input.file} says enabled: true, so a ferret that cannot be limited will not start`);
   }
@@ -283,7 +292,7 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
     switchedOn: resolved.enabled,
     enforcement: kind,
     ...(because === undefined ? {} : { notEnforcedBecause: because }),
-    ...(unheld === undefined ? {} : { notHeldBack: unheld }),
+    ...(unlimited === undefined ? {} : { noMemoryLimit: unlimited }),
     explicit,
     platform: host.platform,
     budget: {

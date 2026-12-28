@@ -272,7 +272,15 @@ const FerretLimitsViewFields = z.object({
   cpuPercent: z.number().finite().nullable().optional(),
 });
 
-const LimitsNotHeldBackSchema = z.object({ because: z.string().min(1), todo: z.string().min(1) });
+const Words = z.string().min(1);
+/** Why ferrets have no memory limit here, what to do (the one command alone, to copy), and what the system is asked instead. */
+const NoMemoryLimitSchema = z.object({
+  because: Words,
+  say: Words,
+  command: Words.optional(),
+  also: Words.optional(),
+  order: Words.optional(),
+});
 
 export const LimitsViewSchema = z.object({
   /** Limits are on, off by `enabled: false`, or cannot be applied here. */
@@ -281,8 +289,8 @@ export const LimitsViewSchema = z.object({
   enforcement: LimitsEnforcementSchema,
   /** Why nothing (or less than usual) is enforced, in plain words; absent when all is well. */
   notEnforcedBecause: z.string().min(1).optional(),
-  /** Limits are on and this computer cannot keep them: the one line a person must see, and what to do. */
-  notHeldBack: LimitsNotHeldBackSchema.optional(),
+  /** Limits are on and this computer cannot keep them: what a person must see. `lines` begins with the same, for a terminal. */
+  noMemoryLimit: NoMemoryLimitSchema.optional(),
   /** The owner wrote `enabled: true` themselves, so a launch that cannot be limited fails. */
   explicit: z.boolean(),
   platform: z.string().min(1),

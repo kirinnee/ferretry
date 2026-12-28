@@ -212,7 +212,7 @@ test('regression: a Mac wrapper failure reports no priority enforcement', async 
   });
   expect(view.enforcement).toBe('none');
   expect(view.notEnforcedBecause).toContain('taskpolicy: not permitted');
-  expect(view.lines[0]).toContain('Ferrets are not held back on this computer:');
+  expect(view.lines[0]).toBe('Ferrets have no memory limit on this computer.');
 });
 
 test('regression: shared Chrome and worker get bounded scopes below the fleet', async () => {

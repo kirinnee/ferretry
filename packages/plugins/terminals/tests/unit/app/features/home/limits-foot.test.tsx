@@ -2,14 +2,14 @@ import '@ferretry/app/testing';
 import { afterEach, expect, test } from 'bun:test';
 import { type Mounted, mount, noteClientDaemon, RouterProvider, runAsync, settleUntil } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { createLimitsFootPanel, notHeldBackLine } from '../../../../../app/features/home/limits-foot.tsx';
+import { createLimitsFootPanel, noMemoryLimitLine } from '../../../../../app/features/home/limits-foot.tsx';
 
 const DAEMON = `fy_daemon_${'A'.repeat(43)}`;
 const view = (over: Record<string, unknown> = {}) =>
   ({ switchedOn: true, enforcement: 'cgroups', file: 'limits.yaml', lines: ['x'], warnings: [], ...over }) as never;
 const UNHELD = view({
   enforcement: 'none',
-  notHeldBack: { because: 'the user’s systemd manager does not answer', todo: 'Sign in.' },
+  noMemoryLimit: { because: 'the user’s systemd manager does not answer', say: 'Sign in.' },
 });
 
 const shown: Mounted[] = [];
@@ -31,11 +31,9 @@ async function draw(limits: () => Promise<never>): Promise<Mounted> {
 }
 
 test('the line is there only when limits are on and cannot be kept', () => {
-  expect(notHeldBackLine(UNHELD)).toBe(
-    'Ferrets are not held back on this computer: the user’s systemd manager does not answer',
-  );
-  expect(notHeldBackLine(view())).toBeUndefined();
-  expect(notHeldBackLine(undefined)).toBeUndefined();
+  expect(noMemoryLimitLine(UNHELD)).toBe('Ferrets have no memory limit on this computer. See what to do');
+  expect(noMemoryLimitLine(view())).toBeUndefined();
+  expect(noMemoryLimitLine(undefined)).toBeUndefined();
 });
 
 test('it warns on the first page and leads to the page that says what to do', async () => {
@@ -43,7 +41,7 @@ test('it warns on the first page and leads to the page that says what to do', as
   await settleUntil(() => container.querySelector('a.fy-quiet') !== null, 'the line', runAsync);
   const line = container.querySelector('a.fy-quiet');
   expect(line?.getAttribute('data-tone')).toBe('warn');
-  expect(line?.textContent).toContain('Ferrets are not held back on this computer');
+  expect(line?.textContent).toContain('Ferrets have no memory limit on this computer');
   expect(line?.getAttribute('href')).toContain('limits');
 });
 

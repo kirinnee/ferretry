@@ -12,7 +12,7 @@ a plugin owns its facts and puts them in a place. Nobody else decides what stand
 | `home.ferrets`  | Who works, needs the person, rests and stopped, and the few that moved last                         |
 | `home.left`     | One number per KIND of login (what is left of the week), its next refresh, and each login's own bar |
 | `home.today`    | Money today beside the last seven days, and this computer in three facts                            |
-| `home.foot`     | Quiet facts: connection, checks, version. Loud only when something is wrong (ferrets not held back) |
+| `home.foot`     | Quiet facts: connection, checks, version. Loud only when something is wrong (no memory limit)       |
 | `daemon.status` | Anything else a plugin wants to say here, and first-run setup, which holds the whole page           |
 
 A plugin that is off leaves its place empty and the page closes over it.

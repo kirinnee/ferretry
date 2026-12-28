@@ -1,5 +1,6 @@
 import { END_ORDER } from '@ferretry/std';
 import type { CgroupCommandPort } from './ports.ts';
+import { END_ORDER_PROGRAM } from './scope.ts';
 
 /**
  * PUTS A PROGRAM IN THE END ORDER (docs/ferret-limits.md, "Who is ended first"): `choom` (util-linux, the package `ionice` is in)
@@ -9,7 +10,7 @@ import type { CgroupCommandPort } from './ports.ts';
  * PROVEN BEFORE IT IS USED, like every wrapper: a `choom` that is missing or refuses would end every ferret before it began. Only a
  * yes is kept; a no is asked again after a while, because a probe on a busy computer can run into its time limit.
  */
-export const endOrderPrefix = (number: number): readonly string[] => ['choom', '-n', String(number), '--'];
+export const endOrderPrefix = (number: number): readonly string[] => [END_ORDER_PROGRAM, '-n', String(number), '--'];
 
 const ASK_AGAIN_MS = 30_000;
 

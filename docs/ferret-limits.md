@@ -68,7 +68,7 @@ best-effort class at the lowest level (`-c2 -n7`), not idle: idle can starve a f
 
 If the user's systemd manager does not answer (a system service, a container, a plain `su`) or the host is not
 cgroup v2, ferrets launch without a limit (their place in the end order stays, below) and the computer's first page, Settings › Ferret limits and
-`fy daemon status` say **`Ferrets are not held back on this computer: <reason>`**, the last two with what to do. A launch
+`fy daemon status` say **`Ferrets have no memory limit on this computer`**, the last two with why and what to do. A launch
 that fails re-checks (at most every 30 s). If you wrote `enabled: true` yourself, a ferret that cannot be limited
 **fails to start** instead — you asked for a guarantee.
 
@@ -241,6 +241,8 @@ at 200, the daemon and the ferrets alike, so the biggest was ended, and that is 
 - **A `fyd` that a ferret starts for a test** lowers itself too and then stands beside the real one. That is only for people who build Ferretry.
 - **It is an order, not a lock.** A program of the same user may lower its own number again (down to 100 under systemd). Chrome does it
   for its page processes: they stand at 300, still before the daemon.
+- **One program's end no longer ends the ferret.** Its scope says `OOMPolicy=continue` too, so a test that runs out of memory ends with 137 and
+  the agent goes on and reads it. A scope takes that word from systemd 253 on; an older one refuses it, so it is proven first and left out.
 - **A helper's end no longer stops the daemon.** systemd's own rule for a unit is `OOMPolicy=stop`: when one process of it is ended for
   lack of memory, the whole unit is stopped. Speech and Chrome are such processes, so the unit says `OOMPolicy=continue`. A daemon that is
   itself ended is started again by `Restart=always`.
