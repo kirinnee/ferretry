@@ -998,6 +998,11 @@ flag	mcp rm --remove-from-profiles
 flag	mcp rm --yes
 flag	mcp rm -y
 flag	mcp show --json
+flag	mcp-server --json
+flag	mcp-server approve --json
+flag	mcp-server deny --json
+flag	mcp-server revoke --json
+flag	mcp-server status --json
 flag	member forget-key --json
 flag	member forget-key --yes
 flag	member forget-key -y
@@ -2005,6 +2010,7 @@ route	DELETE /v1/git-accounts/gh-leaves/:ask
 route	DELETE /v1/git-accounts/merge-grants/:ferret
 route	DELETE /v1/hosts/:id
 route	DELETE /v1/layouts/:layoutId
+route	DELETE /v1/logins/changes/:changeId
 route	DELETE /v1/logins/sign-in/:flowId
 route	DELETE /v1/mcp/auth/:component
 route	DELETE /v1/mcp/auth/flows/:flowId
@@ -3236,6 +3242,11 @@ verb	mcp rm
 verb	mcp serve
 verb	mcp show
 verb	mcp token
+verb	mcp-server
+verb	mcp-server approve
+verb	mcp-server deny
+verb	mcp-server revoke
+verb	mcp-server status
 verb	member forget-key
 verb	member ls
 verb	member rename
