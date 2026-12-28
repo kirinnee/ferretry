@@ -1289,6 +1289,75 @@ describe("a ferret's done on the board", () => {
     should(warnings).have.length(1);
   });
 
+  it('should say that the board could not be reached, so that its caller tries again, and warn of nothing yet', async () => {
+    const { subject, focus, warnings } = build({ cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child' })] });
+    focus.focused.set('child', { id: 'F2' });
+    Object.assign((subject as unknown as { ports: object }).ports, {
+      board: { signalDone: async () => await Promise.reject(new Error('the board is busy')) },
+    });
+
+    should(await subject.signalled('child', 'shipped it')).eql({ unavailable: 'the board is busy' });
+    should(warnings).be.empty();
+  });
+
+  it('should start nobody for a done the board missed, whatever it has to say, and write it only while it is still missed', async () => {
+    // Arrange: every notice a done can bring, each on a task of its own
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'small' }) };
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const worlds = [
+      { cards: [boardTask({ id: 'F2', owner: 'child', ask, askedBy: 'person' })] },
+      { cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work })], unreviewed: async () => ({}) },
+      {
+        cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work })],
+        course: { hold: async () => ({ why: 'the lid is still painted' }) },
+      },
+    ];
+    for (const given of worlds) {
+      for (const [madeUp, start] of [
+        [undefined, true],
+        [{ still: () => true, wakes: false }, false],
+      ] as const) {
+        const starts: unknown[] = [];
+        const { subject, focus } = build({
+          reviews: new MemoryReviewMarks('on'),
+          tell: async (_ferret: string, _message: string, _key: string, about: unknown) => void starts.push(about),
+          ...given,
+        } as never);
+        focus.focused.set('child', { id: 'F2' });
+        // Act
+        await subject.signalled('child', 'shipped it', madeUp);
+        // Assert
+        should(starts).eql([{ task: 'F2', start }]);
+      }
+    }
+    const { subject, ports, focus } = build({
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+    should(await subject.signalled('child', 'shipped it', { still: () => false, wakes: false })).equal(null);
+    should(stored(ports, 'F2').history.map(event => event.type)).not.containEql('note');
+  });
+
+  it('should not ask a second time whether a missed done was a plain answer, and pass on that its question wakes nobody', async () => {
+    const { subject, ports, focus } = build({ cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child' })] });
+    focus.focused.set('child', { id: 'F2' });
+    const wakes: unknown[] = [];
+    Object.assign((subject as unknown as { ports: object }).ports, {
+      plainAnswer: async () => true,
+      outgrown: {
+        atDone: async () => ({ task: stored(ports, 'F2'), words: 'Is it still tiny?' }),
+        say: async (_question: object, wake: boolean) => void wakes.push(wake),
+      },
+    });
+
+    should(await subject.signalled('child', 'shipped it')).equal(null);
+    should(wakes).be.empty();
+    await subject.signalled('child', 'shipped it', { still: () => true, wakes: false });
+
+    should(wakes).eql([false]);
+    should(stored(ports, 'F2').history.map(event => event.type)).containEql('note');
+  });
+
   it('should note it on the card, and tell nobody: the done reaches the lead through fy wait', async () => {
     // Arrange
     const { subject, ports, focus, warnings } = build({
@@ -1300,7 +1369,7 @@ describe("a ferret's done on the board", () => {
     const outcome = await subject.signalled('child', 'shipped it');
 
     // Assert
-    should(outcome?.task.id).equal('F2');
+    should(outcome).have.propertyByPath('task', 'id').equal('F2');
     should(stored(ports, 'F2').history.map(event => event.type)).containEql('note');
     should(warnings).be.empty();
   });

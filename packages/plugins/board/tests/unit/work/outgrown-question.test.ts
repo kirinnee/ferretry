@@ -194,6 +194,14 @@ describe('the question, once', () => {
     expect(world.counted).toBe(1);
   });
 
+  it('should be asked at the done of a task that waits for a slot too, and not between two turns of it', async () => {
+    const { world, service } = rig(tiny({ stage: 'stalled', resumeTo: 'work' }), WORKERS);
+
+    expect(await service.question(F1, false)).toBeUndefined();
+    expect(world.notes).toEqual([]);
+    expect((await service.question(F1, true))?.words).toContain('git counts 2 files and 21 lines');
+  });
+
   it('should be asked again of nobody because a ferret wrote the same words', async () => {
     const note = askedNote(sizeOf(WORKERS) as NonNullable<ReturnType<typeof sizeOf>>);
     const copied = withEvent(
@@ -262,6 +270,12 @@ describe('done said again while the owner is still asked what to do with the cha
       words:
         'Heard: &F1 is still the change you triaged. Its change is not committed, and ^A5 still waits for the owner. &F1 ends by itself after their press: nothing more to do now.',
     });
+  });
+  it('should be its answer too while the task waits for a slot', async () => {
+    const task = his();
+    const waits: Task = { ...task, work: { ...task.work, stage: 'stalled', resumeTo: 'work' } };
+    const { service } = await asking({ item: 'A5', why: 'waits' }, waits);
+    expect((await service.heard(F1))?.quiet).toBe(true);
   });
   it('should be told to commit when he said so and nothing is committed', async () => {
     const { service } = await asking({ item: 'A5', why: 'commit' });
