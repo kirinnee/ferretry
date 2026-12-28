@@ -369,46 +369,36 @@ describe('an item on the ask page', () => {
   });
 
   it('says how many answers end below the edge, in words and never as a press; an item whose answers all fit has no such row', async () => {
-    type Box = readonly [ratio: number, bottom: number];
-    let hear: ((boxes: readonly Box[], edge?: number) => void) | undefined;
-    const Real = globalThis.IntersectionObserver;
-    globalThis.IntersectionObserver = class {
-      private readonly answers: Element[] = [];
-      constructor(on: (seen: readonly unknown[]) => void) {
-        hear = (boxes, edge) =>
-          on(
-            this.answers.map((target, at) => ({
-              target,
-              intersectionRatio: boxes[at]?.[0],
-              boundingClientRect: { bottom: boxes[at]?.[1] },
-              rootBounds: edge === undefined ? null : { bottom: edge },
-            })),
-          );
-      }
-      observe(answer: Element): void {
-        this.answers.push(answer);
-      }
-      disconnect(): void {}
-    } as unknown as typeof IntersectionObserver;
-    try {
-      const request = { yes: ['red'] };
-      const { root } = await open({ ...saying(choicePage({ need: 'May he?' }), {}), request });
-      const line = () => root.querySelector('[data-answers-below]');
-      expect(root.querySelectorAll('.fy-ask-page__answers [data-answer]')).toHaveLength(2);
-      const says = async (first: Box, second: Box, edge?: number) => {
-        await interact(() => hear?.([first, second], edge));
-        return line()?.textContent;
+    const request = { yes: ['red'] };
+    const { root } = await open({ ...saying(choicePage({ need: 'May he?' }), {}), request });
+    const line = () => root.querySelector<HTMLElement>('[data-answers-below]');
+    const sheet = root.querySelector('.fy-ask-sheet') as HTMLElement;
+    const answers = [...root.querySelectorAll('.fy-ask-page__answers [data-answer]')];
+    expect(answers).toHaveLength(2);
+    const ROW = 22;
+    /** The sheet ends at 700, or higher by the row that stands under it; the answers end where they are given, less what is scrolled. */
+    const says = async (ends: readonly number[], scrolled = 0, shown = true) => {
+      const put = (element: Element, bottom: () => number) => {
+        element.getBoundingClientRect = () => ({ bottom: bottom() }) as DOMRect;
+        element.getClientRects = () => (shown ? [1] : []) as unknown as DOMRectList;
       };
-      expect(await says([1, 600], [1, 690], 700), 'both fit').toBeUndefined();
-      expect(await says([0, 760], [0, 840]), 'an edge nobody knows').toBeUndefined();
-      expect(await says([0.4, 760], [0, 840], 700), 'a half seen one counts').toBe('2 answers below');
-      expect(line()?.closest('button, a') ?? line()?.querySelector('button, a')).toBeNull();
-      expect(await says([1, 600], [0.9, 701], 700)).toBe('1 answer below');
-      expect(await says([1, 600], [1, 690], 700), 'the row stays, empty').toBe('');
-      expect(await says([0, -20], [0, 60], 700), 'scrolled past').toBe('');
-    } finally {
-      globalThis.IntersectionObserver = Real;
-    }
+      put(sheet, () => (line() === null ? 700 : 700 - ROW));
+      for (const [at, answer] of answers.entries()) put(answer, () => (ends[at] ?? 0) - scrolled);
+      sheet.scrollTop = scrolled;
+      const own = line();
+      if (own !== null) Object.defineProperty(own, 'offsetHeight', { configurable: true, value: ROW });
+      await interact(() => void sheet.dispatchEvent(new Event('scroll')));
+      return line()?.textContent;
+    };
+    expect(await says([600, 690]), 'both fit').toBeUndefined();
+    expect(await says([760, 840]), 'a half seen one counts').toBe('2 answers below');
+    expect(line()?.closest('button, a') ?? line()?.querySelector('button, a')).toBeNull();
+    expect(await says([760, 840], 100)).toBe('1 answer below');
+    expect(await says([760, 840], 200), 'all seen: the row stays, empty').toBe('');
+    expect(await says([600, 690]), 'only the row itself is in the way: no row').toBeUndefined();
+    expect(await says([600, 690])).toBeUndefined();
+    await says([760, 840]);
+    expect(await says([760, 840], 0, false), 'in a closed tab').toBeUndefined();
   });
 
   it('an answer’s small print is not its label again, and the reason of the pick is not that answer’s small print again', async () => {

@@ -166,7 +166,7 @@ export interface AskNeedProps {
   /** "Because" stands before the reason of a pick only where a FERRET gave it as a reason; a program's sentence is no reason and stands as written. */
   readonly becausePrefix?: boolean;
   /** Told how many of several answers end below the edge of the page (`AnswersBelow` then says so). */
-  readonly onBelow?: ((below: number) => void) | undefined;
+  readonly onBelow?: ((below: number | undefined) => void) | undefined;
 }
 
 /** The card of what follows the answer ("What happens after your answer"), right under the question and its answers: they belong together (the owner's side, 2026-12-26). */

@@ -1,44 +1,45 @@
 /** ANSWERS UNDER THE EDGE: a long list of answers ends below the message box on a phone, and its last one is often the "No". One line then says how many. */
-import { type RefCallback, useCallback, useState } from 'react';
+import { type RefCallback, useCallback } from 'react';
 
-type Tell = (below: number) => void;
+/** How many answers end below the edge now; undefined for an item whose answers all fit, which has no row for the line. */
+type Tell = (below: number | undefined) => void;
 
-/** Watches the answers of a list (`keys`: which ones) and tells how many end below the sheet's edge, a half seen one too. None in a closed tab, and none where the browser cannot tell. */
+/** Two boxes that meet on a part of a pixel do not cut each other. */
+const A_HAIR = 1;
+
+/**
+ * Watches the answers of a list (`keys`: which ones) while its sheet scrolls and grows. A half seen answer counts; one in a closed tab does not.
+ * WHETHER THERE IS A ROW is the item's alone: would all answers fit, unscrolled and without the row? So the row never makes itself needed, and it
+ * neither comes nor goes under a finger that scrolls.
+ */
 export const useAnswersWatched = (keys: string, tell: Tell | undefined): RefCallback<HTMLElement> =>
   useCallback(
     node => {
-      if (node === null || keys === '' || tell === undefined || typeof IntersectionObserver === 'undefined') return;
-      const below = new Set<Element>();
-      const observer = new IntersectionObserver(
-        seen => {
-          for (const { target, intersectionRatio, boundingClientRect, rootBounds } of seen)
-            if (rootBounds !== null && intersectionRatio < 1 && boundingClientRect.bottom > rootBounds.bottom)
-              below.add(target);
-            else below.delete(target);
-          tell(below.size);
-        },
-        { root: node.closest('.fy-ask-sheet'), threshold: [0, 1] },
-      );
-      for (const answer of node.querySelectorAll('[data-answer]')) observer.observe(answer);
+      const sheet = node?.closest<HTMLElement>('.fy-ask-sheet');
+      if (node === null || sheet == null || keys === '' || tell === undefined) return;
+      const look = (): void => {
+        const ends = [...node.querySelectorAll('[data-answer]')]
+          .filter(answer => answer.getClientRects().length > 0)
+          .map(answer => answer.getBoundingClientRect().bottom - A_HAIR);
+        const edge = sheet.getBoundingClientRect().bottom;
+        const row = sheet.parentElement?.querySelector<HTMLElement>('[data-answers-below]')?.offsetHeight ?? 0;
+        const fits = ends.every(end => end + sheet.scrollTop <= edge + row);
+        tell(fits ? undefined : ends.filter(end => end > edge).length);
+      };
+      look();
+      const grows = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(look);
+      for (const each of [sheet, ...sheet.children]) grows?.observe(each);
+      sheet.addEventListener('scroll', look, { passive: true });
       return () => {
-        observer.disconnect();
-        tell(0);
+        grows?.disconnect();
+        sheet.removeEventListener('scroll', look);
+        tell(undefined);
       };
     },
     [keys, tell],
   );
 
-/** How many answers of the open item are below; undefined while none ever was, so that an item whose answers all fit has no row for the line. */
-export const useAnswersBelow = (item: string): readonly [below: number | undefined, tell: Tell] => {
-  const [last, setLast] = useState<{ readonly item: string; readonly below: number }>();
-  const tell = useCallback<Tell>(
-    below => setLast(before => (below === 0 && before?.item !== item ? undefined : { item, below })),
-    [item],
-  );
-  return [last?.item === item ? last.below : undefined, tell];
-};
-
-/** The number alone, and only words: a press here would jump over what stands before the answers. With none left the row stays, so nothing moves under a finger. */
+/** The number alone, and only words: a press here would jump over what stands before the answers. */
 export const AnswersBelow = ({ below }: { readonly below: number }) => (
   <p aria-hidden="true" className="fy-ask-answers-below" data-answers-below={below}>
     {below === 0 ? null : `${String(below)} answer${below === 1 ? '' : 's'} below`}

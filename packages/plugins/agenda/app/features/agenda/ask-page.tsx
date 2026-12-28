@@ -130,7 +130,7 @@ import {
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
-import { AnswersBelow, useAnswersBelow } from './answers-below.tsx';
+import { AnswersBelow } from './answers-below.tsx';
 import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
@@ -573,7 +573,7 @@ export function AskPage({
   /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
   const noteCard = useRef<HTMLDivElement | null>(null);
   const [noteSeen, setNoteSeen] = useState(false);
-  const [answersBelow, setAnswersBelow] = useAnswersBelow(id);
+  const [answersBelow, setAnswersBelow] = useState<number>();
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),

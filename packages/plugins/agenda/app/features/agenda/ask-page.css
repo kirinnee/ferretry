@@ -574,7 +574,7 @@
   flex: none;
   margin-top: auto;
 }
-/* How many answers end below the edge: a row of its own over the box. Once it was needed it keeps its room. */
+/* How many answers end below the edge: a row of its own over the box, and it keeps its room while they are scrolled through. */
 .fy-ask-answers-below {
   min-height: calc(var(--text-sm) * 1.5);
   margin: 0;
