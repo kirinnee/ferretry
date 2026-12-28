@@ -65,6 +65,20 @@ export function stepUpStaysSentence(minutes: number): string {
     : `After this, nothing else asks for a passkey on this device for ${describeSettingValue('stepUpWindowMinutes', minutes)}. Closing the app ends it.`;
 }
 
+/** The line for an act that takes this one passkey once and then lets the minute cover the rest (point 170; "Always ask" keeps today's). */
+export const STEP_UP_ONCE_SENTENCE =
+  'This confirms this one change. The next change like it asks for your passkey again.';
+
+/**
+ * The line under a prompt for ONE ordinary change (an act that rides the minute): the passkey it asks for starts the minute, so what
+ * follows asks nothing for that long, except what always asks. With "Always ask" (0) it is today's one-change line.
+ */
+export function stepUpMinuteSentence(minutes: number): string {
+  return minutes === 0
+    ? STEP_UP_ONCE_SENTENCE
+    : `Then nothing else asks for ${describeSettingValue('stepUpWindowMinutes', minutes)}, except what always asks.`;
+}
+
 /** What always asks for a passkey, whatever the time above says (owner order, point 170): shown under that setting. */
 export const ALWAYS_ASK_LINES: readonly string[] = [
   'letting a new device in, or giving a device more',
@@ -116,7 +130,7 @@ export const SECURITY_SETTING_COPY: Readonly<Record<SecuritySettingField, Securi
   stepUpOnActions: {
     label: 'Ask for a passkey on changes too',
     explanation:
-      'Ask for a passkey for changes, terminals and other sensitive acts too, even while unlocked: at most once in the time above.',
+      'Ask for a passkey for changes, terminals and other sensitive acts too, even while unlocked: at most once in the time set under Limits.',
     unit: null,
   },
   idleExpiryDays: {

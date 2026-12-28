@@ -25,7 +25,7 @@
  * the app; the browser holds nothing it could lose, replay or leak.
  */
 
-import { type StepUpAct, stepUpSkippableAtMachine } from '@ferretry/core-gate/contract';
+import { type StepUpAct, stepUpRidesMinute, stepUpSkippableAtMachine } from '@ferretry/core-gate/contract';
 import type { StepUpOptionsRequest } from '../../contract/index.ts';
 import type { DaemonConnection, DaemonId } from '../shell-grants.ts';
 import { STEP_UP_FALLBACK_ACT } from './grants.ts';
@@ -64,10 +64,17 @@ export interface StepUpPrompt {
    * is one act"). Only while that one named request is all that waits; the prompt then never promises a window.
    */
   readonly once?: true;
+  /**
+   * With `once`: that one act is an ordinary change that rides the minute, so its passkey starts the minute and the prompt says so
+   * (`ridesScope`) rather than promising that the next change asks again. An act on the always-ask list keeps the once words.
+   */
+  readonly rides?: true;
   /** One plain sentence for the person, or nothing. */
   readonly failure?: string;
   /** What this confirmation buys, once the machine has said; until then the prompt's own words stand. */
   readonly scope?: string;
+  /** What a confirmation buys for an act that rides the minute (read with {@link scope}); until the machine says, neutral words. */
+  readonly ridesScope?: string;
   /**
    * This device has no passkey for the machine yet and may add its first one right now (its window is
    * open). The prompt then leads with setting one up, which its button does before it unlocks.
@@ -116,6 +123,8 @@ export interface StepUpGateDependencies {
    * nothing: the prompt keeps the words it already has, and a confirmation never waits on it.
    */
   readonly scope?: (daemon: DaemonConnection) => Promise<string>;
+  /** The same read, for the one ordinary change whose passkey starts the minute; read when the prompt opens, a failed read says nothing. */
+  readonly ridesScope?: (daemon: DaemonConnection) => Promise<string>;
   /**
    * Whether this device can only get in by adding its FIRST passkey, which it may do now. Read once when
    * the prompt opens, like {@link scope}; a read that fails says nothing.
@@ -228,7 +237,13 @@ export class StepUpGate {
         // Every join re-checks what the prompt covers: the same words with a second stage is no longer one bound act,
         // and an unnamed request joining a stamped one leaves a proof stamped for nothing.
         const now = this.#boundWords(waiting);
-        if (named || now.bound !== covered.bound || now.shared !== covered.shared || now.once !== covered.once)
+        if (
+          named ||
+          now.bound !== covered.bound ||
+          now.shared !== covered.shared ||
+          now.once !== covered.once ||
+          now.rides !== covered.rides
+        )
           this.#refreshActs(daemon.daemonId);
         if (this.#prompt === null && this.#mayShow(waiting)) this.#show(waiting);
         return;
@@ -389,6 +404,12 @@ export class StepUpGate {
         scope => this.#adopt(waiting, { scope }),
         () => undefined,
       );
+    const readRides = this.deps.ridesScope;
+    if (readRides !== undefined)
+      void readRides(waiting.daemon).then(
+        ridesScope => this.#adopt(waiting, { ridesScope }),
+        () => undefined,
+      );
     // A device with no passkey must read "Add a passkey", never "Unlock" (A555 r7, kasen (c)): a read of its passkeys
     // that failed (the machine a moment out of reach) is tried again while this prompt is the one on screen.
     const first = this.deps.firstPasskey;
@@ -422,7 +443,7 @@ export class StepUpGate {
   }
 
   /** What the machine said about this prompt, if its prompt is still the one on screen. */
-  #adopt(waiting: Waiting, said: Pick<StepUpPrompt, 'scope' | 'firstPasskey' | 'ownerCommand'>): void {
+  #adopt(waiting: Waiting, said: Pick<StepUpPrompt, 'scope' | 'ridesScope' | 'firstPasskey' | 'ownerCommand'>): void {
     const prompt = this.#prompt;
     if (prompt?.daemon.daemonId !== waiting.daemon.daemonId || this.#waiting.get(waiting.daemon.daemonId) !== waiting)
       return;
@@ -434,7 +455,7 @@ export class StepUpGate {
     const prompt = this.#prompt;
     if (prompt === null || prompt.daemon.daemonId !== daemonId) return;
     const waiting = this.#waiting.get(daemonId);
-    const { bound: _bound, shared: _shared, words: _words, once: _once, ...rest } = prompt;
+    const { bound: _bound, shared: _shared, words: _words, once: _once, rides: _rides, ...rest } = prompt;
     this.#set({
       ...rest,
       acts: [...(waiting?.acts ?? [])],
@@ -454,12 +475,14 @@ export class StepUpGate {
    * The boundness, plus the structured words only while exactly one bound request is waiting, plus `once` while the
    * proof will be stamped for one act the machine may skip (the sole proof, with no stage): that act takes it once.
    */
-  #boundWords(waiting: Waiting): Pick<StepUpPrompt, 'bound' | 'shared' | 'words' | 'once'> {
+  #boundWords(waiting: Waiting): Pick<StepUpPrompt, 'bound' | 'shared' | 'words' | 'once' | 'rides'> {
     const boundness = this.#boundness(waiting);
     const words = boundness.bound === true && waiting.words !== undefined ? { words: waiting.words } : {};
     const sole = this.#soleProof(waiting.daemon.daemonId, waiting);
     const once = sole !== undefined && sole.subject === undefined ? { once: true as const } : {};
-    return { ...boundness, ...words, ...once };
+    const rides =
+      sole !== undefined && sole.subject === undefined && stepUpRidesMinute(sole.act) ? { rides: true as const } : {};
+    return { ...boundness, ...words, ...once, ...rides };
   }
 
   #set(prompt: StepUpPrompt | null): void {

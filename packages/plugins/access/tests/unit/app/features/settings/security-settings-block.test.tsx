@@ -163,7 +163,7 @@ describe('SecuritySettingsBlock reading', () => {
     expect(text(block)).toContain('An unlock lasts');
     expect(text(block)).toContain('Ask for a passkey on changes too');
     expect(text(block)).toContain(
-      'Ask for a passkey for changes, terminals and other sensitive acts too, even while unlocked: at most once in the time above.',
+      'Ask for a passkey for changes, terminals and other sensitive acts too, even while unlocked: at most once in the time set under Limits.',
     );
     should(marked(block, 'data-security-value', 'stepUpOnActions')[0]?.children).eql(['Off']);
     // The time is the whole feature now (owner order, point 170): it is always drawn, with what always asks under it.
