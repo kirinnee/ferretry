@@ -17,9 +17,15 @@ const PRICING_STATE_BEFORE = defineState({
 test('a person who steps back by hand: the older release says the file is from a newer Ferretry, prices nothing from nothing, and the owner’s own price stays in the file', async () => {
   const folder = new MemoryStateFolder();
   folder.plant(PRICING_STATE, readFileSync(new URL('../fixtures/upgrade/pricing.v1.json', import.meta.url), 'utf8'));
-  // This release reads the format 1 file once: it is now format 2 on disk, the owner's price whole.
-  const now = await new StatePricingConfiguration(folder.port([PRICING_STATE])).readPricing();
+  // This release reads the format 1 file (the step runs in memory), and the first write of the owner's prices puts format 2 on disk.
+  const port = folder.port([PRICING_STATE]);
+  const now = await new StatePricingConfiguration(port).readPricing();
   expect(now.kind).toBe('read');
+  const touched = await port.update(PRICING_STATE, current => ({
+    catalog: current?.catalog ?? [],
+    sources: current?.sources ?? [],
+  }));
+  expect(touched.ok).toBe(true);
   const onDisk = folder.raw(PRICING_STATE) ?? '';
   expect(JSON.parse(onDisk).format).toBe(2);
   expect(onDisk).toContain('my-claude');
