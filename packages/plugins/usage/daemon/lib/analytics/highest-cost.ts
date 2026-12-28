@@ -7,13 +7,8 @@
  * `null`: no bound can be stated (several models, no price, two lists that disagree, a kind of token with no rate, no tokens). It bounds
  * the PRICE of the tokens the row holds; a row that may lack tokens is the caller's to refuse (`spent-today.ts`). Pure.
  */
-import {
-  type AnalyticsPricingRate,
-  type AnalyticsPricingRates,
-  type AnalyticsRawSession,
-  normalizeAnalyticsModelIdentity,
-} from '../../../contract/index.ts';
-import { analyticsCatalogAliasGroups } from './pricing.ts';
+import type { AnalyticsPricingRate, AnalyticsPricingRates, AnalyticsRawSession } from '../../../contract/index.ts';
+import { catalogIdentityOf, catalogRatesOf } from './pricing.ts';
 
 const MILLION = 1_000_000n;
 
@@ -31,12 +26,11 @@ export function highestCostOf(
   const { inputTokens, cachedInputTokens, cacheWriteInputTokens, outputTokens } = raw;
   if (inputTokens === null || cachedInputTokens === null || cacheWriteInputTokens === null || outputTokens === null)
     return null;
-  const model = normalizeAnalyticsModelIdentity(raw.pricingModel, analyticsCatalogAliasGroups(catalog))?.modelId;
+  const model = catalogIdentityOf(catalog, raw.pricingModel)?.modelId;
   const from = Date.parse(raw.createdAt ?? '');
   if (model === undefined || Number.isNaN(from)) return null;
-  const entries = catalog.filter(
+  const entries = catalogRatesOf(catalog, model).filter(
     entry =>
-      normalizeAnalyticsModelIdentity(entry.modelId)?.modelId === model &&
       Date.parse(entry.validFrom) <= Date.parse(now) &&
       (entry.validThrough === null || Date.parse(entry.validThrough) >= from),
   );
