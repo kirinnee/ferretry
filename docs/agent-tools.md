@@ -842,9 +842,9 @@ Old closed work is left out unless `all` is true; when it was, a last line says 
 `GET /v1/search` through the person gateway the MCP server already holds (the route is operator-minimum plus
 `fleet:use`, and an agent's own credential is not that), so it adds no route of its own. The ferret is told
 to search before it files (the board and agenda sections end their opening with the same rule), and
-`fy task create` runs the daemon's related check itself
+`fy task new` runs the daemon's related check itself
 (`POST /v1/search/related`): a strong match refuses the create unless `--new` (or `--related <id>`) says what to
-do instead. `fy task create` also lists
+do instead. `fy task new` also lists
 weaker related tasks and refuses an umbrella task
 ([board.md § One task, one outcome](board.md#one-task-one-outcome)). `fy agenda add` runs no search: it opens the item and
 warns when the ask looks like two decisions ([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)). A

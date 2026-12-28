@@ -1397,7 +1397,7 @@ Turning the tunnel on or off is `pairing.configure`. `PUT /v1/tunnel` ([relay-pr
 §15) changes how OTHER devices reach this host — a public hostname on Cloudflare's edge in front of it —
 and how this host may be reached is the subject `pairing` already governs, beside `PATCH /v1/security`.
 So a governed caller (relay, tunnel, WebRTC, or a device on a loopback peer) needs that grant and a
-current step-up, the rule for every `configure` demand; the host's own `fy daemon tunnel on|off`, with
+current step-up, the rule for every `configure` demand; the host's own `fy tunnel on|off`, with
 the admin token over loopback, is ungoverned. It is not a host-only widen like the security settings:
 a tunnel reaches nobody who was not already paired — every session through it is the §6 handshake
 against the pinned identity, and pairing itself is refused on the tunnel listener — which is why the

@@ -98,8 +98,6 @@ export const safeFyVerbLines: readonly string[] = [
 ];
 /** Verbs that have sub-verbs in {@link safeFyVerbLines}: the word after them must be one listed, or none. */
 export const fyVerbsWithSubverbs = words('guide task');
-/** The shell's hidden old spellings, read as the verb they run: `fy card note` is `fy task note`, so it is classified as that. */
-export const fyVerbOldSpellings: ReadonlyMap<string, string> = new Map([['card', 'task']]);
 /**
  * `fy send` queues a message, so a killed send is a message to say again (`re_armable`) — except with a flag that
  * interrupts the peer (`--now`), parks this session until it answers (`--ask`) or waits on delivery (`--wait`), which

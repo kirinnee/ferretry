@@ -209,8 +209,7 @@ boundary characters as every other kind, so `cd ~/L12` and `a~L12` stay prose.
 
 ### What is NOT a reference
 
-- `#F12`, `!A3` and `?A3` — the older sigils. Gone as output; use `&F12` and `^A3`. The CLI still
-  accepts `#F12` as input for one release, and nothing prints it.
+- `#F12`, `!A3` and `?A3` — the older sigils. Plain words everywhere; use `&F12` and `^A3`.
 - A bare path (`src/api.ts`) — a path is only a reference with `@` in front of it.
 - `@@`, `@@@`, `@@@@` — those are composer **triggers** (section 5), not authored syntax.
 - `/plugin:skill`, `$apps/web:deploy` — a harness may accept these invocation forms; the reference

@@ -12,6 +12,7 @@
  * here; the mechanism knows no word of any of them.
  */
 import { GONE_LOOP_WORDS } from './gone-loops.ts';
+import { GONE_NAMES } from './gone-names.ts';
 
 /** What was typed after the program name, taken apart once for every sentence. */
 export interface TypedLine {
@@ -43,7 +44,7 @@ export interface GoneWord {
   readonly command?: (typed: TypedLine) => string;
 }
 
-const GONE: readonly GoneWord[] = [...GONE_LOOP_WORDS];
+const GONE: readonly GoneWord[] = [...GONE_LOOP_WORDS, ...GONE_NAMES];
 
 const isFlag = (token: string): boolean => token.startsWith('-') && token !== '-' && !/^-\d/u.test(token);
 const nameOf = (token: string): string => token.replace(/^-+/u, '').split('=')[0] as string;

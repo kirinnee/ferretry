@@ -402,7 +402,7 @@ which carries the task: say yours there (fy agenda put A3 --file f, with `answer
   `fy task note F12 "<text>"`. An add with no `--task` that would take the focus task while that task is asking is
   raised **without** the task link, and the response carries `notes` (the CLI prints each as `Note: …`). If the task's
   ask cannot be read, the add is raised without the task, with a note saying so. Notices are never refused.
-- **`--thread` only links.** `fy task create --thread ^A12` sets the `task` of the caller's own open thread to the
+- **`--thread` only links.** `fy task new --thread ^A12` sets the `task` of the caller's own open thread to the
   new task (refused when that thread is already linked to another task): that thread then carries the task's asks.
 - **The duplicate sweep.** At boot and on every Warden sweep the daemon reads every agenda (pure `findDuplicates`) and
   closes only what is provably the same ask. Every rule is scoped to **one lineage** (one home): one task with more than
@@ -2109,7 +2109,7 @@ The teaching that makes a ferret follow these rules is pinned by
 
 The agenda was called Attention. The app and the CLI dial the agenda names only; the `/attention` routes,
 `POST …/notify` and `SessionState.attention` are gone. The app ships from `main` the moment a change merges while a daemon
-changes only after a release and `fy daemon update`, so the CLI still checks the features below before sending a
+changes only after a release and `fy update`, so the CLI still checks the features below before sending a
 request an older daemon would refuse.
 
 ### The channel (`agenda.channel.1`)

@@ -3788,17 +3788,17 @@ partial one. The operator runbook is
   `enabled` key is on (writing it is the decision); `"enabled": false` is off, and a daemon that held a
   tunnel then releases it. At most one tunnel. **Migration:** a daemon updated from the implied-on
   release, whose document names no tunnel, releases the tunnel it holds on its first boot and says
-  `tunnel carrier off (opt-in) — released <url>; turn on with fy daemon tunnel on`.
+  `tunnel carrier off (opt-in) — released <url>; turn on with fy tunnel on`.
 - **Switching it, live.** `GET /v1/tunnel` (`authenticated`, no capability) answers
   `TunnelStatusView` — `enabled`, `explicit`, `state` (`off` · `unavailable` · `provisioning` ·
   `connecting` · `up`), `tunnelUrl` and one `sentence`; off by default it is
-  `Tunnel: off (opt-in) — turn on with fy daemon tunnel on or Settings › Connection`. `PUT /v1/tunnel`
+  `Tunnel: off (opt-in) — turn on with fy tunnel on or Settings › Connection`. `PUT /v1/tunnel`
   with `{ "enabled": true | false }` (`pairing.configure`, so a remote caller needs a step-up — see
   [grants.md](grants.md#turning-the-tunnel-on-or-off)) writes exactly that one entry into the document
   the daemon booted from, under the barrier grant and pricing writes hold, and applies it **without a
   restart**: on starts a new carrier; off withdraws the published tunnel, stops `cloudflared`, closes the
   dedicated listener and releases the tunnel, and answers only once the release has. Changes are
-  serialised. `fy daemon tunnel on|off|status` is the host's door to the
+  serialised. `fy tunnel on|off|status` is the host's door to the
   same route, and `fy daemon status` prints its sentence. The contract is
   `packages/protocol/src/lib/tunnel.ts`.
 - **`cloudflared` is never fetched by itself.** The Nix package names the store's own binary

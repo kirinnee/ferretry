@@ -72,7 +72,7 @@ export function configFileWriteRefusal(
   stage: 'describe' | 'apply',
 ): string | undefined {
   if (governance === undefined) {
-    return `this daemon could not check whether this caller may change ${path}, which is a daemon bug (update it: fy daemon update); nothing was changed`;
+    return `this daemon could not check whether this caller may change ${path}, which is a daemon bug (update it: fy update); nothing was changed`;
   }
   const capability = path === 'warden.yaml' ? 'warden' : 'fleet';
   const reading = governance.decide(cap(capability, 'use'));

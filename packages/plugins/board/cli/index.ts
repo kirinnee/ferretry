@@ -53,8 +53,7 @@ const first = (invocation: VerbInvocation): string => invocation.args[0] ?? '';
 
 /**
  * Board's CLI half: `fy board …` and `fy task …`. A task never asks (#1552), so there is no answer verb; `task
- * progress` writes the progress, and the agenda is where the owner is asked. (`fy card …` is the shell's hidden old
- * spelling: it runs these.)
+ * progress` writes the progress, and the agenda is where the owner is asked.
  */
 export default implementCli(manifest, {
   build: context => {

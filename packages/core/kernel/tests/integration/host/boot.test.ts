@@ -786,10 +786,9 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(agenda).toBe(404);
     });
 
-    // No home with `work: on` loses topics by itself: an accepted set an older build wrote does not name them, and only the owner's own line turns them off.
-    test('`work: on`, topics not in the accepted set an older build wrote, and no line turns them off: they stay ON', async () => {
+    test('`work: on`, topics not named by the accepted set: a fall back on that set leaves them off, as any other plugin', async () => {
       const { topics } = await recovering('work: on\nplugins:\n  accounts: off\n', true, true);
-      expect(topics).toBe('serving');
+      expect(topics).toBe('off');
     });
 
     // The FIRST start of this build over a home the older build made (`work: on` in effect, no `topics` line, a set that does not name topics): nothing is stranded, so
@@ -810,22 +809,13 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(host.plugins.get('voice')?.status).not.toBe('serving');
     });
 
-    test('his own `topics: off` wins even over an accepted set that names topics (a fall back never turns them on against his word)', async () => {
-      const { topics } = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true, true);
-      expect(topics).toBe('off');
-      const named = await recovering('work: on\nplugins:\n  accounts: off\n', true, true, true);
-      expect(named.topics).toBe('serving');
+    test('topics named by the accepted set serve on a fall back, with Board and Agenda', async () => {
+      const { topics, board, agenda } = await recovering('work: on\nplugins:\n  accounts: off\n', true, true, true);
+      expect([topics, board, agenda]).toEqual(['serving', 200, 200]);
     });
 
-    test('one fall back, both rules: topics missing from the set stay on unless his line says off, and a plugin that starts off stays off (its own confirmed line is the row above)', async () => {
-      const plain = await recovering('work: on\nplugins:\n  accounts: off\n', true, true);
-      expect([plain.topics, plain.quiet]).toEqual(['serving', 'off']);
-      const topicsOff = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true);
-      expect([topicsOff.topics, topicsOff.quiet]).toEqual(['off', 'off']);
-    });
-
-    test('one fall back, the third rule: a plugin that starts off and has its own CONFIRMED `on` line comes on, with topics', async () => {
-      const both = await recovering('work: on\nplugins:\n  accounts: off\n  quiet: on\n', true, true, false, true);
+    test('one fall back: a plugin that starts off and has its own CONFIRMED `on` line comes on, with topics', async () => {
+      const both = await recovering('work: on\nplugins:\n  accounts: off\n  quiet: on\n', true, true, true, true);
       expect([both.topics, both.quiet]).toEqual(['serving', 'serving']);
     });
 

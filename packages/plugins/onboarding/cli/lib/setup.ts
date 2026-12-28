@@ -5,7 +5,7 @@
  *
  * It never re-implements the import: it calls the routes Runtimes serves to the app (the machine, the scan, a staged
  * proposal, its apply, the tool install) and asks the questions. It needs a person: with nobody to ask it refuses and
- * names `daemon import <tool>`, the no-questions verb for scripts. A login or secret is never asked for or printed: the
+ * names `runtime link <tool>`, the no-questions verb for scripts. A login or secret is never asked for or printed: the
  * scan carries names only, and a signed-out tool is signed in afterwards with `login signin`.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -124,7 +124,7 @@ export async function runDaemonSetup(deps: SetupDeps, flags: SetupFlags): Promis
   const { out, prompt, bin } = deps;
   if (prompt === undefined) {
     out.warn(
-      `\`${bin} daemon setup\` asks a few questions, so it needs a terminal. In a script, run \`${bin} daemon import claude\` or \`${bin} daemon import codex\` instead.`,
+      `\`${bin} daemon setup\` asks a few questions, so it needs a terminal. In a script, run \`${bin} runtime link claude\` or \`${bin} runtime link codex\` instead.`,
     );
     return 1;
   }
