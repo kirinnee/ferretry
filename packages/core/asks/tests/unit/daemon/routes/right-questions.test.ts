@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ANSWER_IN_APP, MERGE_QUESTION_KEY } from '../../../../contract/v2/index.ts';
+import { ANSWER_IN_APP, MERGE_QUESTION_KEY, READ_FIRST, WORDS_STAY } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -109,15 +109,21 @@ const topicQuestion = async (): Promise<string> => {
   );
 };
 
-const byOlder = async (who: object, id: string, choice: string) =>
+const versionOf = async (id: string): Promise<number> => (await rig.service().show(id as never))?.version ?? 0;
+const byOlder = async (who: object, id: string, choice: string, askVersion?: number | null) =>
   await older({
     method: 'POST',
     path: `/v1/ferrets/${FERRET}/agenda`,
     headers: who as never,
-    body: JSON.stringify({ action: 'resolve', id, response: { kind: 'multiple-choice', choice } }),
+    body: JSON.stringify({
+      action: 'resolve',
+      id,
+      response: { kind: 'multiple-choice', choice },
+      ...(askVersion === null ? {} : { askVersion: askVersion ?? (await versionOf(id)) }),
+    }),
   });
 const byNewer = async (who: object, id: string, choice: string) => {
-  const etag = `${id}.v${String((await rig.service().show(id as never))?.version ?? 0)}`;
+  const etag = `${id}.v${String(await versionOf(id))}`;
   return await newer({
     method: 'POST',
     path: `/v1/agendas/${id}/answer`,
@@ -191,5 +197,118 @@ describe('a yes that gives a right', () => {
       ['pulls', MERGE_QUESTION_KEY],
     ] as const)
       expect((await byOlder(connector, await mergeQuestion(raiser, key), 'Yes')).status).toBe(200);
+  });
+});
+
+describe('a question for a right keeps its words', () => {
+  const OWNERS = ['host', 'device:phone'];
+  const STRANGERS = ['admin-ui', 'connector:cg_abcdefghij', 'agenda', LEAD, FERRET];
+  /** Every way to write an item, by `by`: an older item has its document, its result and the topic spelling; an agenda its two forms and its result. */
+  const plain = {
+    'its document': async (id: string, by: string) => {
+      const read = await rig.service().document('host', id as never);
+      const document = { ...read?.document, title: 'Other words', why: 'Nothing happens.', etag: read?.etag };
+      await rig.service().patch(by, id as never, document as never, meta());
+    },
+    'its result': async (id: string, by: string) => {
+      await rig.service().finish(id as never, 'It is all done.', { ...meta(), by });
+    },
+    'the topic spelling': async (id: string, by: string) => {
+      const topic = { title: 'Other words', premise: 'Nothing happens.', context: '', tabs: [] };
+      const etag = `${id}.v${String(await versionOf(id))}`;
+      await topics.replaceTopic(by, id as never, { etag, topic } as never, meta());
+    },
+  };
+  const agenda = {
+    'its rounds': async (id: string, by: string) => {
+      const read = await topics.readAgenda(id as never, { existing: false });
+      const next = { ...read?.agenda, title: 'Other words', premise: 'Nothing happens.' };
+      const rounds = read?.agenda.rounds.map(({ reply: _reply, ...round }) => round);
+      await topics.replaceAgenda(by, id as never, { etag: read?.etag, agenda: { ...next, rounds } } as never, meta());
+    },
+    'an item': async (id: string, by: string) => {
+      const read = await topics.readAgenda(id as never, { existing: false });
+      const item = {
+        type: 'got-it',
+        topic: read?.agenda.topic,
+        title: 'Other words',
+        about: 'The apples.',
+        where: 'Nothing happens.',
+        need: 'Press Got it.',
+        tabs: 'not-needed',
+        after: 'It will be done.',
+      };
+      await topics.replaceItem(by, id as never, { etag: read?.etag, item } as never, meta());
+    },
+    'its result': async (id: string, by: string) => {
+      await topics.finishAgenda(id as never, 'It is all done.', { ...meta(), by });
+    },
+  };
+  const said = async (run: Promise<unknown>): Promise<string> =>
+    await run.then(
+      () => 'written',
+      (error: unknown) => (error as Error).message,
+    );
+
+  const QUESTIONS = [
+    ['a merge or a push', mergeQuestion, plain, 'git-accounts', 'Yes'],
+    ['keep going on its own', topicQuestion, agenda, 'board', 'own'],
+  ] as const;
+  for (const [name, ask, ways, raiser, yes] of QUESTIONS) {
+    test(`${name}: nobody but its raiser writes it, and the yes after such a try is for the words that stand`, async () => {
+      const id = await ask();
+      const before = await rig.service().show(id as never);
+      for (const [way, write] of Object.entries(ways))
+        for (const by of [...OWNERS, ...STRANGERS]) {
+          const heard = await said(write(id, by));
+          // The owner's own access, a device included, hears the rule; everybody else was no writer of it before either.
+          if (OWNERS.includes(by)) expect(heard, `${way} by ${by}`).toBe(WORDS_STAY);
+          else expect(heard, `${way} by ${by}`).not.toBe('written');
+        }
+      expect(await rig.service().show(id as never)).toEqual(before as never);
+      const heard = raiser === 'board' ? await byNewer(device(), id, yes) : await byOlder(device(), id, yes);
+      expect(heard.status).toBe(200);
+    });
+
+    test(`${name}: its raiser writes it each way; the same item of anyone else is the owner's to write`, async () => {
+      for (const [way, write] of Object.entries(ways))
+        expect(await said(write(await ask(), raiser)), way).toBe('written');
+    });
+  }
+
+  test('an item under another key, or of another raiser, is the owner’s to write as before', async () => {
+    for (const [raiser, key] of [
+      ['git-accounts', 'other:'],
+      ['pulls', MERGE_QUESTION_KEY],
+    ] as const)
+      for (const [way, write] of Object.entries(plain))
+        expect(await said(write(await mergeQuestion(raiser, key), 'host')), way).toBe('written');
+  });
+
+  test('a yes names the version it was given to: without one, or with an older one, it is refused and the question stays', async () => {
+    const merge = await mergeQuestion();
+    const without = await byOlder(device(), merge, 'Yes', null);
+    expect([without.status, jsonBody(without)]).toMatchObject([409, { error: READ_FIRST, code: 'ask_changed' }]);
+    await plain['its document'](merge, 'git-accounts');
+    expect((await byOlder(device(), merge, 'Yes', 1)).status).toBe(409);
+    await untouched(merge, 'git-accounts');
+    expect((await byOlder(device(), merge, 'Yes', 2)).status).toBe(200);
+
+    const topic = await topicQuestion();
+    const old = `${topic}.v${String(await versionOf(topic))}`;
+    await agenda['its rounds'](topic, 'board');
+    const late = await newer({
+      method: 'POST',
+      path: `/v1/agendas/${topic}/answer`,
+      headers: device() as never,
+      body: JSON.stringify({ etag: old, reply: { type: 'choice', choice: 'own' } }),
+    });
+    expect(late.status).toBe(409);
+    await untouched(topic, 'board');
+  });
+
+  test('a no gives nothing, so it needs no version; nor does a yes to any other question', async () => {
+    expect((await byOlder(device(), await mergeQuestion(), 'No', null)).status).toBe(200);
+    expect((await byOlder(device(), await mergeQuestion('git-accounts', 'other:'), 'Yes', null)).status).toBe(200);
   });
 });
