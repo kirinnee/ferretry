@@ -128,12 +128,12 @@ far above a server's text. The runtime wrapper composes it per ferret at exec ti
 called `fy`:
 
 ```text
-Pack mode: hand self-contained parts of your task to sub-ferrets. Use no built-in helpers, use sub-ferrets; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.
+Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
-2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
+2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). `--name`: 2–5 Title Case words. The brief is all it knows: what to do, where, what to report, and to ask you when a fact is missing.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
-Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
+Check children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
 ```
 
@@ -470,8 +470,13 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   machine), does the daemon ask ONE question for each piece of new work, through `ferrets.wake` (Mailbox delivers it): "Your turn
   is over and nothing of yours is running. Finished: `fy signal done "<result>"`. Need an answer or a decision from your lead: write it
   here as your last words and end your turn without a signal, your lead gets them. Waiting for something that comes by itself:
-  `fy signal waiting`. Otherwise go on." So a helper that needs its lead ends the lead's wait with **exit 4** and its question, stays
-  alive, and goes on at the lead's `fy send`. It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
+  `fy signal waiting --on "<what>" --until <how long, like 45m>`. Otherwise go on." So a helper that needs its lead ends the lead's wait with **exit 4** and its question, stays
+  alive, and goes on at the lead's `fy send`.
+  **A wait that names nothing ends it too.** A helper that said `fy signal waiting` with no `--until`, no `--on` and no `--peer` (or
+  with its own lead as the peer) waits for nothing that could come, while its lead waits for it. With every fact below as for a
+  question, the lead's wait ends at once with **exit 4** and the helper's last words, and the helper is asked nothing. A job of its
+  own, or one nobody can rule out, is what it waits for: then the wait goes on. `fy resume` of a living ferret with words refuses
+  and names `fy send`: the words were lost before. It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
   state has been `idle` for 5 s without a break, no declared wait or long work, no question, permission, dialog, usage limit or
   unsent draft on its screen, no message queued or being typed (Mailbox's answer), no live helper of its own at any depth (one
   that cannot be read counts as live), and nothing running in the background. **A fact that cannot be read means no question

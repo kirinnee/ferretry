@@ -1,5 +1,5 @@
 /**
- * The six whole-way rows of "a helper's turn ended without done", the same for every harness (`over-without-done*.sit.test.ts`).
+ * The seven whole-way rows of "a helper's turn ended without done", the same for every harness (`over-without-done*.sit.test.ts`).
  * All but the fifth run side by side, each with a helper of its own; the fifth restarts the daemon, so it runs alone, after them.
  * Waiting times are the product's own (a 5 s settling time, a look every 2 to 10 s): nothing is made shorter for the test.
  *
@@ -11,6 +11,8 @@
  *   5. the daemon restarted between the question and its answer: no second question.
  *   6. the helper needs its lead and answers with a question of its own: `fy wait` ends with 4 and prints it, the helper still runs, no
  *      second question, nobody else is told; `fy send` lets it go on.
+ *   7. the helper declares a wait that names nothing: `fy wait` ends with 4 and its last words, unasked; and `fy send lead` reaches the
+ *      ferret that started it.
  */
 import { expect, test } from 'bun:test';
 import { BACKGROUND_SECONDS, eventually, NEEDS_LEAD, type OverWorld } from './over-world.ts';
@@ -65,6 +67,33 @@ export function overRows(world: () => { readonly world: OverWorld; readonly lead
       () => w.model.story(),
     );
   });
+
+  row(
+    'ends the wait of the lead when a helper waits for nothing it named, and fy send lead reaches that lead',
+    async () => {
+      const { world: w } = world();
+      const lead = await w.ferret('LEAD-7', 'say hi');
+      w.model.modes.set('HELPER-7', 'waits');
+      w.model.modes.set('HELPER-8', 'tells');
+      const id = await w.ferret('HELPER-7', 'say hi', lead);
+      const ended = await w.fy('wait', id).done(120_000);
+      await w.endedWith(4, id, ended);
+      expect(ended.err).toContain('of HELPER-7');
+      expect(w.model.questionsOf('HELPER-7')).toBe(0);
+      expect(await w.isRunning(id)).toBe(true);
+      const refused = await w.fy('resume', id, 'green').done(60_000);
+      expect(refused.code).not.toBe(0);
+      expect(refused.err).toContain('your words were NOT passed on');
+      // Nobody else writes to this lead, and a wait types nothing to it: a second request is the helper's message.
+      expect(w.model.kindsOf('LEAD-7')).toEqual(['first']);
+      await w.ferret('HELPER-8', 'say hi', lead);
+      await eventually(
+        'the lead got the words of its helper',
+        () => w.model.kindsOf('LEAD-7').length > 1,
+        () => w.model.story(),
+      );
+    },
+  );
 
   row('asks again after fy send, and only once the new turn has ended', async () => {
     const { world: w, lead } = world();

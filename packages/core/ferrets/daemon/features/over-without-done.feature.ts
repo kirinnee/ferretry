@@ -13,6 +13,7 @@ import {
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import { liveHelpers } from '../lib/over/helpers.ts';
+import { isOpenWait } from '../lib/over/open-wait.ts';
 import { endBounded, fitted, newestAgentText } from '../lib/over/last-words.ts';
 import { readScreen } from '../lib/over/screen.ts';
 import { askedStore } from '../lib/over/asked-store.ts';
@@ -55,10 +56,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     declared: ferret => {
       const working = registry.workingOf(asId(ferret));
-      return (
-        registry.waitingOf(asId(ferret)) !== undefined ||
-        (working !== undefined && Date.parse(working.until) > kernel.clock.nowMs())
-      );
+      if (working !== undefined && Date.parse(working.until) > kernel.clock.nowMs()) return 'bound';
+      const waiting = registry.waitingOf(asId(ferret));
+      if (waiting === undefined) return 'nothing';
+      return isOpenWait(waiting, registry.get(asId(ferret))?.parent) ? 'open' : 'bound';
     },
     screen: async ferret =>
       await readScreen({

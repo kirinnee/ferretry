@@ -131,6 +131,16 @@ export const ParsedAnalyticsQuerySchema = z.object({
 });
 export type ParsedAnalyticsQuery = z.infer<typeof ParsedAnalyticsQuerySchema>;
 
+/**
+ * Why an ENDED session's cost is a floor (at least that much, never less), kept as a reason so the screen can say it:
+ * `long_prompt`: a request may have gone over the model's long-prompt size, where the whole request costs more, and a session's
+ * totals cannot tell; `price_changed`: the model's price changed while the session ran, and some of its tokens were charged at
+ * the other one. A running session is priced request by request and never carries one.
+ */
+export const ANALYTICS_COST_FLOORS = ['long_prompt', 'price_changed'] as const;
+export const AnalyticsCostFloorSchema = z.enum(ANALYTICS_COST_FLOORS);
+export type AnalyticsCostFloor = z.infer<typeof AnalyticsCostFloorSchema>;
+
 export const AnalyticsMeasureSchema = z
   .object({
     value: z.number().finite().nullable(),
@@ -205,6 +215,11 @@ export const AnalyticsAggregateResultSchema = z.object({
    * every session is priced.
    */
   costGaps: z.record(z.string(), PositiveIntegerSchema).optional(),
+  /**
+   * Why some sessions' costs are floors: a count per `AnalyticsCostFloor`. Those sessions ARE in the cost (it is a number, not
+   * unknown), and the total is then at least that much. Absent from an older daemon, and when every cost is exact.
+   */
+  costFloors: z.record(z.string(), PositiveIntegerSchema).optional(),
 });
 export type AnalyticsAggregateResult = z.infer<typeof AnalyticsAggregateResultSchema>;
 
@@ -254,6 +269,11 @@ export const AnalyticsRawSessionSchema = z.object({
    * daemon older than this field, which reads as "no reason given", never as "priced".
    */
   costGap: z.string().nullable().optional(),
+  /**
+   * Set when the cost above is a floor and says why (see `AnalyticsCostFloor`); absent when it is exact, and from a daemon
+   * older than this field.
+   */
+  costFloor: AnalyticsCostFloorSchema.optional(),
   /**
    * `true` when this row keeps the figures (and the price) it was stored with because its conversation can no longer be read: a
    * price edit or a new rule sent it to be read again, the read was refused, and a stored number is never dropped because its

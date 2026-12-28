@@ -440,6 +440,30 @@ describe('merging analytics answers across machines', () => {
       );
     });
 
+    it('should add the floors of each machine by reason and keep them absent when none has any', () => {
+      // Arrange
+      const zero = Object.fromEntries(MEASURES.map(key => [key, 3])) as Record<AnalyticsMeasureKey, number>;
+      const plain = answer([{ labels: {}, values: zero, status: 'completed' }], [], 'sum');
+      const floored = (costFloors: Record<string, number>): AnalyticsResponse =>
+        AnalyticsResponseSchema.parse({
+          ...plain,
+          results: (plain.kind === 'aggregate' ? plain.results : []).map(row => ({ ...row, costFloors })),
+        });
+
+      // Act
+      const merged = mergeAnalyticsResponses([
+        floored({ long_prompt: 2 }),
+        floored({ long_prompt: 1, price_changed: 4 }),
+        plain,
+      ]);
+      const none = mergeAnalyticsResponses([plain, plain]);
+
+      // Assert
+      const row = merged.kind === 'aggregate' ? merged.results[0]! : undefined;
+      should(row!.costFloors).deepEqual({ long_prompt: 3, price_changed: 4 });
+      should(none.kind === 'aggregate' && none.results[0]!.costFloors).be.undefined();
+    });
+
     it('should leave a complete merged sum without a lower bound', () => {
       // Arrange
       const zero = Object.fromEntries(MEASURES.map(key => [key, 3])) as Record<AnalyticsMeasureKey, number>;

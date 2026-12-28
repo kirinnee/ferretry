@@ -25,7 +25,7 @@ const MEASURES: readonly {
   missing: string;
 }[] = [
   { key: 'turns', label: 'Turns', read: row => row.turns, text: String, missing: '' },
-  { key: 'cost', label: 'Cost', read: row => row.costUsdMicros, text: usdText, missing: 'unpriced' },
+  { key: 'cost', label: 'Cost', read: row => row.costUsdMicros, text: usdText, missing: 'no list price' },
   { key: 'peak', label: 'Peak context', read: row => row.peak, text: tokensText, missing: 'not known' },
   { key: 'brief', label: 'Brief ↓', read: row => row.brief?.tokens ?? null, text: estimate, missing: 'not recorded' },
   { key: 'result', label: 'Result ↑', read: row => row.result?.tokens ?? null, text: estimate, missing: 'none yet' },
@@ -61,7 +61,7 @@ export function SubFerretsCool({ analysis }: { readonly analysis: ContextAnalysi
           id,
           label: row.name,
           value: row.costUsdMicros,
-          text: row.costUsdMicros === null ? 'unpriced' : usdText(row.costUsdMicros),
+          text: row.costUsdMicros === null ? 'no list price' : usdText(row.costUsdMicros),
           tone: colourOfFerret(analysis, id),
         };
   });

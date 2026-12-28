@@ -1,4 +1,5 @@
 import type { AnalyticsRawSession, AnalyticsRunning, SessionSpend } from '../../../contract/index.ts';
+import { callGapCode } from '../context/call-cost.ts';
 import { gateAnalyticsIngest } from './ingest.ts';
 import type { AnalyticsIngestCandidate } from './ingestion.ts';
 import type { AnalyticsPricingRate } from './pricing.ts';
@@ -70,7 +71,6 @@ const UNKNOWN_FIGURES = {
 
 /** Why a row has no cost, in the index's own vocabulary (see `costGapOf`). */
 const GAP_NOT_READ = 'transcript_incomplete';
-const GAP_UNPRICED = 'unknown_pricing_model';
 
 type Read = Extract<SessionSpend, { status: 'read' | 'partial' }>;
 
@@ -93,7 +93,7 @@ function figuresOf(read: Read): Partial<AnalyticsRawSession> {
     // differ only if a price changed during the run; this row states them as one number.
     equivalentApiCostUsdMicros: priced ? read.cost.usdMicros : null,
     equivalentApiCostCurrentUsdMicros: priced ? read.cost.usdMicros : null,
-    ...(priced ? { costGap: null } : { costGap: GAP_UNPRICED }),
+    ...(priced ? { costGap: null } : { costGap: callGapCode(read.cost.why) }),
     turns: read.turns,
   };
 }
