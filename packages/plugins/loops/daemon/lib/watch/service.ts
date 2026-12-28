@@ -26,6 +26,7 @@ import { callerKey, type LoopCaller } from '../caller.ts';
 import { type Asker, approvalHolds, bindingDigest, mayApprove } from './approval.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
+import { DAY_MS } from './step.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
 const RECENT = 20;
@@ -253,6 +254,7 @@ export class WatchService {
       stats: row.stats,
       brokenReported: row.brokenReported,
       window: windowState(row.spec, this.deps.clock.now(), row.stats),
+      messagesToday: (await this.deps.store.messages(task, this.deps.clock.nowMs() - DAY_MS)).told,
       recent: [...(await this.deps.store.recent(task, RECENT))],
     };
   }

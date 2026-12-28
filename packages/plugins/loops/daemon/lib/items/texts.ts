@@ -28,7 +28,7 @@ export const watchItemWhy = (): string =>
 /** The details: which task, as whom it runs, and the buttons. */
 export const watchItemContext = (facts: WatchItemFacts): string =>
   [
-    `${facts.taskTitle === undefined ? '' : `It is for “${facts.taskTitle}”. `}It runs as \`${facts.lead}\`.`,
+    `${facts.taskTitle === undefined ? '' : `It is for “${facts.taskTitle}” (a title its author wrote). `}It runs as \`${facts.lead}\`.`,
     'Read the command on the item before you approve it, and use its buttons.',
   ].join('\n');
 
@@ -62,8 +62,8 @@ export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | '
   how === 'approved'
     ? `${task}: your watch is approved by the owner and runs now.`
     : how === 'withdrawn'
-      ? `${task}: your watch is stopped (the owner rejected it, or it ended); nothing runs.`
-      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new approval: only the owner gives it, by typing the approve command himself.`;
+      ? `${task}: your watch is stopped (the owner does not need it, or it ended); nothing runs.`
+      : `${task}: your watch changed (another command, lead or folder, or a new start) and needs a new yes: a new item asks the owner.`;
 
 /** Why a watch's item closes when its task ended: the sentence the item carries, nothing is sent to anybody. */
 export const watchEndedWithTaskWords = (stage: 'dropped' | 'done' | 'superseded'): string =>

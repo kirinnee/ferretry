@@ -1,6 +1,6 @@
 /**
  * THE LOG TAB'S CHECKS (Work E16, slot `agenda.topic-checks`): the recent checks of the watches on the topic's tasks, newest first, each with
- * the task it ran on, when, and whether it was quiet or woke the lead. Read-only. Nothing is drawn while reading, when the read failed
+ * the task it ran on, when, and whether it was quiet or found something. Read-only. Nothing is drawn while reading, when the read failed
  * or when no watch has checked yet: the Log's own words say what else is there.
  */
 
@@ -34,7 +34,7 @@ export const topicChecksPanel = (client: Pick<PluginClient, 'call'>): AppCompone
                 <TaskLink client={client} id={task.id} /> {task.title}
               </p>
               <p className="fy-watch__line">
-                {pacific(check.at)}: {check.outcome === 'wake' ? 'woke the lead' : 'quiet'}
+                {pacific(check.at)}: {check.outcome === 'wake' ? 'found something' : 'quiet'}
               </p>
             </li>
           ))}
