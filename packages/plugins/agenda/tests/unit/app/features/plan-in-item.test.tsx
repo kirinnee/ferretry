@@ -13,7 +13,7 @@ import {
   ShellContext,
   WithViewPlace,
 } from '@ferretry/app/testing';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { type AgendaItemWorkSlotProps, isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import type { AskRow } from '../../../../contract/index.ts';
@@ -91,6 +91,10 @@ const open = async (
     /** The plan of another task waits too, as A11. */
     readonly other?: boolean;
     readonly key?: string;
+    /** The Board's view offers a place for the answers at the foot of its pages. */
+    readonly place?: boolean;
+    /** What the round asks, when it is not the plain choice. */
+    readonly round?: Record<string, unknown>;
     /** Another item than the Board's yes to a plan. */
     readonly over?: Record<string, unknown>;
   } = {},
@@ -111,7 +115,7 @@ const open = async (
   } as never);
   world.daemon.agendas.A9 = roundOf(
     options.tabs ?? COPY,
-    options.closed === true ? { state: 'dismissed', closedAs: 'superseded' } : {},
+    options.closed === true ? { state: 'dismissed', closedAs: 'superseded' } : (options.round ?? {}),
   );
   if (options.next === true) {
     const { raiseKey: _key, ...listed } = item;
@@ -119,12 +123,16 @@ const open = async (
     world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
   }
   if (options.other === true) {
-    world.daemon.asks.A11 = full(11, { ...item, raiseKey: 'board.spec:F13:v1' } as never);
+    world.daemon.asks.A11 = full(11, {
+      ...item,
+      raiseKey: `board.${options.key?.includes('design') === true ? 'design' : 'spec'}:F13:v1`,
+    } as never);
     world.daemon.agendas.A11 = roundOf(options.tabs ?? COPY, { id: 'A11' });
   }
   const table = tableOf(world);
   const given: AgendaItemWorkSlotProps[] = [];
   let tell: ((seen: SpecSeen | null) => void) | undefined;
+  let offer: ((place: boolean) => void) | undefined;
   const Panel = (props: Record<string, unknown>) => {
     const slot = isAgendaItemWorkSlotProps(props) ? props : undefined;
     if (slot !== undefined) {
@@ -136,7 +144,14 @@ const open = async (
     useEffect(() => {
       if (says !== 'nothing') slot?.onSpec?.(says);
     }, []);
-    return <p data-board-view="">The Board’s view</p>;
+    const [place, setPlace] = useState(options.place === true);
+    offer = setPlace;
+    return (
+      <div data-board-view="">
+        The Board’s view
+        {place ? <footer data-foot-place="" ref={slot?.onActions} /> : null}
+      </div>
+    );
   };
   const shell = {
     runtime: {
@@ -188,6 +203,15 @@ const open = async (
       await interact(() => tell?.(seen));
       await settle();
     },
+    offer: async (place: boolean) => {
+      await interact(() => offer?.(place));
+      await settle();
+    },
+    /** Where each answer stands: `foot` or `item`. An answer that is drawn twice is named twice. */
+    stand: () =>
+      [...root.querySelectorAll('[data-answer]')].map(
+        each => `${each.getAttribute('data-answer')} ${each.closest('[data-foot-place]') === null ? 'item' : 'foot'}`,
+      ),
     yes: () => root.querySelector<HTMLButtonElement>('[data-answer="approve"]'),
     change: () => root.querySelector<HTMLButtonElement>('[data-answer="change"]'),
     answers: () => world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer'),
@@ -346,5 +370,97 @@ describe('the plan in its item', () => {
     expect(given[0]?.kind).toBe('design');
     expect(root.querySelector('[data-board-view]')).not.toBeNull();
     expect(yes()?.disabled).toBe(false);
+  });
+});
+
+describe('the answers at the foot of a design’s pages', () => {
+  const DESIGN = {
+    key: 'board.design:F12:v2',
+    tabs: [{ id: 'cost', title: 'Cost', body: 'Two pots of paint.' }],
+    says: { task: 'F12', version: 2, newest: 2, canApprove: true, whole: true },
+  };
+  const every = (where: 'foot' | 'item') => OPTIONS.map(({ id }) => `${id} ${where}`);
+
+  it('stand there once, while there is a place, and in the item whenever there is none', async () => {
+    const { root, stand, offer } = await open({ ...DESIGN, place: true });
+    expect(stand()).toEqual(every('foot'));
+    await offer(false);
+    expect(stand()).toEqual(every('item'));
+    await offer(true);
+    expect(stand()).toEqual(every('foot'));
+    // Another page of the item: the pages of the design are gone, and their foot with them.
+    await click(root, '[data-item-tab="cost"]');
+    await settle();
+    expect(root.querySelector('[data-board-view]')).toBeNull();
+    expect(stand()).toEqual(every('item'));
+    await click(root, '[data-item-tab="design"]');
+    await settle();
+    expect(stand()).toEqual(every('foot'));
+  });
+
+  it('are the same answers: held while the pages are not whole or a newer version is there, and one press is one yes', async () => {
+    const { root, yes, change, tell, stand, answers } = await open({ ...DESIGN, place: true });
+    for (const seen of [
+      { task: 'F12', version: 2, newest: 2, canApprove: true, whole: false },
+      null,
+      { task: 'F12', version: 2, newest: 3, canApprove: false, whole: true },
+    ]) {
+      await tell(seen);
+      expect(yes()?.disabled).toBe(true);
+      expect(change()?.disabled).toBe(false);
+      expect(stand()).toEqual(every('foot'));
+      await click(root, '[data-answer="approve"]');
+      expect(answers()).toEqual([]);
+    }
+    await tell({ task: 'F12', version: 2, newest: 2, canApprove: true, whole: true });
+    expect(yes()?.disabled).toBe(false);
+    await click(root, '[data-answer="approve"]');
+    expect(answers().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } },
+    ]);
+  });
+
+  it('belong to the item that is open: the next design has its own place, and its press is its own', async () => {
+    const { root, stand, goOn, tell, answers } = await open({ ...DESIGN, place: true, other: true });
+    expect(stand()).toEqual(every('foot'));
+    await goOn('A11');
+    await tell({ task: 'F13', version: 1, newest: 1, canApprove: true, whole: true });
+    expect(stand()).toEqual(every('foot'));
+    await click(root, '[data-answer="approve"]');
+    expect(answers()).toHaveLength(1);
+    expect(JSON.stringify(answers()[0])).toContain('A11');
+  });
+
+  it('take no second press where they are drawn anew while one is on its way', async () => {
+    const { root, yes, offer, answers } = await open({ ...DESIGN, place: true });
+    await click(root, '[data-answer="approve"]');
+    for (const place of [false, true]) {
+      await offer(place);
+      expect(yes()?.disabled ?? true).toBe(true);
+      if (yes() !== null) await click(root, '[data-answer="approve"]');
+    }
+    expect(answers()).toHaveLength(1);
+  });
+
+  it('have what the press did right over them', async () => {
+    const { root } = await open({ ...DESIGN, place: true });
+    await click(root, '[data-answer="change"]');
+    await settle();
+    // The words to change stand where the press was, not at the top of the item.
+    expect(root.querySelector('[data-foot-place] textarea')).not.toBeNull();
+    expect(root.querySelectorAll('textarea')).toHaveLength(1);
+  });
+
+  it('stay in the item for a plan, and where the yes wants a word typed first', async () => {
+    const plan = await open({ place: true });
+    expect(plan.given[0]?.onActions).toBeUndefined();
+    expect(plan.stand()).toEqual(every('item'));
+    await mounted?.unmount();
+    const typed = await open({
+      ...DESIGN,
+      place: true,
+      round: { request: { yes: [], match: { yes: 'approve', text: 'paint' } } },
+    });
+    expect(typed.stand().every(each => each.endsWith('item'))).toBe(true);
   });
 });

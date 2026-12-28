@@ -144,6 +144,13 @@ export interface AgendaItemWorkSlotProps {
    * reader has not opened it) and `canApprove` whether this caller's yes to the version on screen would be taken. `null`: there is no spec to show.
    */
   readonly onSpec?: (seen: SpecSeen | null) => void;
+  /**
+   * The item offers to stand its own answers at the foot of the pages, in sight while they are read: the panel gives the empty place for them, and
+   * `null` when that place goes (the document went, it waits for no yes any more). THE PLACE IS THE CLAIM: while there is none the item draws them
+   * itself, so they stand once and never nowhere. A place nobody can see is none: give `null` for it. The panel puts nothing in it and decides nothing
+   * about them.
+   */
+  readonly onActions?: (place: HTMLElement | null) => void;
 }
 
 /** The spec a panel in {@link AGENDA_ITEM_WORK_SLOT} has on screen. */
@@ -168,7 +175,8 @@ export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWo
     ITEM_WORK_KINDS.includes(candidate.kind) &&
     typeof candidate.stamp === 'string' &&
     (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
-    (candidate.onSpec === undefined || typeof candidate.onSpec === 'function')
+    (candidate.onSpec === undefined || typeof candidate.onSpec === 'function') &&
+    (candidate.onActions === undefined || typeof candidate.onActions === 'function')
   );
 }
 

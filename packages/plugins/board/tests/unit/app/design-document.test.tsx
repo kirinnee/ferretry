@@ -565,6 +565,35 @@ describe('a task’s design', () => {
     expect(find('.fy-work-doc').dataset.docPage).toBe('b');
   });
 
+  it('offers its host an empty place at its foot while the version waits, and takes it back with itself', async () => {
+    const places: (HTMLElement | null)[] = [];
+    const onActions = (place: HTMLElement | null): void => void places.push(place);
+    const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
+    const root = await show(w, { approve: 'host', onActions });
+    expect(places).toHaveLength(1);
+    expect(places[0]?.childNodes).toHaveLength(0);
+    // Under the count and the next page, in the part that stays in sight at every width.
+    expect(places[0]?.closest('.fy-work-doc__yes')?.textContent).toContain('You have read 0 of 2 pages.');
+    expect(find('.fy-work-doc').dataset.foot).toBe('always');
+    // A page more, a read that failed, a newer version: the same place, told once.
+    await press(find('[data-step="Next"]'));
+    const good = w.now;
+    w.now = new Error('the machine did not answer');
+    await again(w, { approve: 'host', onActions, stamp: '2' });
+    w.now = design(3, { a: 'a' });
+    await again(w, { approve: 'host', onActions, stamp: '3' });
+    expect(places).toHaveLength(1);
+    w.now = { ...(good as DesignView), state: 'approved' };
+    await again(w, { approve: 'host', onActions, stamp: '4' });
+    expect(places.at(-1)).toBeNull();
+    expect(root.querySelector('.fy-work-doc__host')).toBeNull();
+    // Its own yes and its host's never stand side by side.
+    await view?.unmount();
+    places.length = 0;
+    await show(world(design(1, { a: 'a' }), ['a']), { onActions });
+    expect(places).toEqual([]);
+  });
+
   it('is the panel an item shows for kind “design”, and says when the task has none', async () => {
     const w = world(design(2, { a: 'the words' }), ['the words']);
     const Panel = itemWork({ store: w.store } as never, () =>
