@@ -186,7 +186,7 @@ describe('history', () => {
     });
     expect(rowOf('spec-approved', { version: 2, via: 'owner' })).toMatchObject({
       text: 'approved spec version 2',
-      detail: 'by the owner',
+      detail: 'approved by you',
     });
     expect(rowOf('spec-approved', { version: 1, via: 'none' })).toMatchObject({ detail: 'needed no yes' });
     expect(rowOf('superseded', { fromVersion: 2, toVersion: 3, words: 'sqlite' })).toMatchObject({
