@@ -63,8 +63,10 @@ const sessionGone = (error: unknown): boolean =>
 const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan.hides]);
 
 /** One capture boundary for the worker's tools, live stream and recording stream. */
-/** The one picture a page sends once it has stood still: crisp enough to read small text, and only one. The moving pictures stay at 50. */
+/** The one picture a page sends once it has stood still: crisp enough to read small text, and only one. */
 export const SHARP_FRAME_QUALITY = 80;
+/** Every picture of a page in motion. */
+export const MOVING_FRAME_QUALITY = 50;
 
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
@@ -568,7 +570,7 @@ export class BrowserCapture {
   }
 
   async sharpFrame(page: Page): Promise<string> {
-    if (this.paintsOwnPixels(page)) return await this.frame(page, '');
+    if (this.paintsOwnPixels(page)) return await this.frame(page, '', undefined, undefined, SHARP_FRAME_QUALITY);
     const session = await this.session(page);
     const asked = { renderedAt: 0 as unknown };
     const shot = await this.cleanFrame(page, asked, async () => {
@@ -593,7 +595,13 @@ export class BrowserCapture {
     if (ahead > 0 && ahead <= STAMP_AHEAD_MAX_MS) await this.wait(ahead);
   }
 
-  async frame(page: Page, nativePixels: string, renderedAt?: unknown, receivedAt = this.now()): Promise<string> {
+  async frame(
+    page: Page,
+    nativePixels: string,
+    renderedAt?: unknown,
+    receivedAt = this.now(),
+    quality = MOVING_FRAME_QUALITY,
+  ): Promise<string> {
     if (!this.paintsOwnPixels(page)) await this.reached(renderedAt);
     if (!this.paintsOwnPixels(page)) {
       // A stamp ahead of the moment the frame was handed over is at least that much later than its drawing.
@@ -608,7 +616,7 @@ export class BrowserCapture {
       const generation = JSON.stringify(await session.send('Page.getFrameTree'));
       const metrics = await session.send('Page.getLayoutMetrics');
       const viewport = metrics.cssVisualViewport;
-      const shot = await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
+      const shot = await session.send('Page.captureScreenshot', { format: 'jpeg', quality, fromSurface: true });
       // The masks were measured BEFORE the screenshot, and a page can still run between the two: a field that turned into
       // a filled password field, moved, or appeared in that gap would be painted with no mask. Measure again and withhold
       // the frame unless the picture of sensitive fields is unchanged; the cast re-arm asks for another.
