@@ -202,7 +202,7 @@ export class ConnectorOAuthHttp implements ConnectorHttpHandler {
           ? error
           : error instanceof BodyTooLargeError
             ? new OAuthError('invalid_request', 'Request body exceeds 8 KiB.', 413)
-            : new OAuthError('server_error', 'The connector could not complete this request.', 503);
+            : new OAuthError('server_error', 'The MCP server could not complete this request.', 503);
       // RFC 6749 §4.1.2.1: a protocol error after client and redirect_uri are trusted goes back to the client.
       if (failure.redirectTo !== undefined) return redirect(failure.redirectTo);
       if (!html && (failure.status === 429 || failure.retryAfter !== undefined))

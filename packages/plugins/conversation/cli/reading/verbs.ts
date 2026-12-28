@@ -193,15 +193,8 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       const query = words(invocation);
       if (query === '') throw new Usage(`say what to look for: ${BIN} search <words...>`);
       const kind = option(invocation, 'kind');
-      // The daemon reads every spelling (`wire-search.ts`): `card` is the old name of `task`; `topic` and `agenda` read the ask row's own kind.
-      if (
-        kind !== undefined &&
-        kind !== 'task' &&
-        kind !== 'card' &&
-        kind !== 'ask' &&
-        kind !== 'agenda' &&
-        kind !== 'topic'
-      )
+      if (kind === 'card') throw new Usage('`--kind card` is gone. Type the same search with --kind task');
+      if (kind !== undefined && kind !== 'task' && kind !== 'ask' && kind !== 'agenda' && kind !== 'topic')
         throw new Usage('--kind is one of task | ask | topic | agenda');
       const state = option(invocation, 'state');
       if (state !== undefined && state !== 'open' && state !== 'closed' && state !== 'all')
@@ -249,7 +242,7 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
             : [];
       if (answer.hits.length === 0) {
         const subject =
-          kind === 'card' || kind === 'task'
+          kind === 'task'
             ? 'tasks'
             : kind === 'ask'
               ? 'asks'

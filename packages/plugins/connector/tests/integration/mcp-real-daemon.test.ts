@@ -118,7 +118,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       for (let wait = 0; wait < 30 && !listening; wait++) {
         const answered =
           (await fetch(`${originOf(candidate)}/oauth/authorize/wait`).catch(() => undefined))?.status === 400;
-        if (answered) listening = ((await daemon.fy(['connector', '--json'])).json as { enabled: boolean }).enabled;
+        if (answered) listening = ((await daemon.fy(['mcp-server', '--json'])).json as { enabled: boolean }).enabled;
         if (!listening) await Bun.sleep(100);
       }
       if (listening) {
@@ -142,7 +142,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     const html = await (await fetch(waitUrl)).text();
     const code = /<strong class="code">([A-Z0-9]{3}-[A-Z0-9]{3})<\/strong>/u.exec(html)?.[1] ?? '';
     expect(code).not.toBe('');
-    const approved = await daemon.fy(['connector', 'approve', code]);
+    const approved = await daemon.fy(['mcp-server', 'approve', code]);
     expect(approved.code, approved.err).toBe(0);
     const callback = new URL((await fetch(waitUrl, { redirect: 'manual' })).headers.get('location') ?? '');
     await transport.finishAuth(callback.searchParams.get('code') ?? '');
@@ -368,8 +368,8 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
   });
 
   test('the owner revokes the grant: the next call is a 401 that says how to reconnect', async () => {
-    const grants = (await daemon.fy(['connector', '--json'])).json as { grants: { id: string }[] };
-    const revoked = await daemon.fy(['connector', 'revoke', grants.grants[0]?.id ?? '']);
+    const grants = (await daemon.fy(['mcp-server', '--json'])).json as { grants: { id: string }[] };
+    const revoked = await daemon.fy(['mcp-server', 'revoke', grants.grants[0]?.id ?? '']);
     expect(revoked.code, revoked.err).toBe(0);
     const answer = await fetch(mcpUrl(), {
       method: 'POST',

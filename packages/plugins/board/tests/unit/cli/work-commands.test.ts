@@ -313,6 +313,10 @@ describe('WorkController.triage', () => {
     await work.triage('F7', { ...FLAGS, topic: 'T12' });
     should(gateway.triages.map(each => each.request.topic)).eql(['A12', 'A12']);
     await should(work.triage('F7', { ...FLAGS, topic: 'Shop engine' })).be.rejectedWith(/--topic: "Shop engine"/);
+    // The sign of an item names no topic, and the sentence says how a topic is written.
+    await should(work.triage('F7', { ...FLAGS, topic: '^A12' })).be.rejectedWith(
+      /--topic: "\^A12" is no topic: write it like T12/,
+    );
   });
 
   it('should send a name with the triage, from flags and from a file, and none when it is empty', async () => {

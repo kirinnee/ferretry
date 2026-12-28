@@ -276,7 +276,7 @@ For the CLI, that means a message on **stderr** and a **non-zero exit code** —
 trace, and never a raw dump of the library's internal error object:
 
 ```text
-$ fy task create --limit banana
+$ fy task new --limit banana
 error: --limit must be a whole number (got "banana")
 ```
 

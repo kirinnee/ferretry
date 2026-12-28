@@ -101,24 +101,24 @@ describe('connector config loosening is held', () => {
   const on = parse({ enabled: true, publicUrl: 'https://mcp.example.com' });
 
   it('holds switching it on, including from a file that did not exist', () => {
-    should(connectorLoosens(off, on)).deepEqual(['Turns the Claude connector on.']);
-    should(connectorLoosens(undefined, on)).containEql('Turns the Claude connector on.');
+    should(connectorLoosens(off, on)).deepEqual(['Turns the MCP server on, so an AI app can reach your ferrets.']);
+    should(connectorLoosens(undefined, on)).containEql('Turns the MCP server on, so an AI app can reach your ferrets.');
   });
 
   it('holds a redirect URI that was not allowed before, and only that one', () => {
     const before = parse({ extraRedirectUris: ['http://localhost:6274/cb'] });
     const after = parse({ extraRedirectUris: ['http://localhost:6274/cb', 'https://other.example/cb'] });
     should(connectorLoosens(before, after)).deepEqual([
-      'Lets https://other.example/cb complete a Claude connector sign-in.',
+      'Lets https://other.example/cb finish a sign-in to the MCP server.',
     ]);
   });
 
   it('holds a new address, a removed address and nothing else about it', () => {
     should(connectorLoosens(on, parse({ enabled: true, publicUrl: 'https://other.example.com' }))).deepEqual([
-      'Changes the address the Claude connector is published at.',
+      'Changes the address the MCP server is published at.',
     ]);
     should(connectorLoosens(on, parse({ enabled: true }))).deepEqual([
-      'Changes the address the Claude connector is published at.',
+      'Changes the address the MCP server is published at.',
     ]);
     should(connectorLoosens(on, parse({ enabled: true, publicUrl: 'https://mcp.example.com', port: 7999 }))).deepEqual(
       [],

@@ -56,7 +56,7 @@ alone did not hold, because a person's own instructions that say "record every t
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `fy start`, the app's New session                         | no task is made, unless `--task` hands over an existing one                                                        |
 | `fy new`                                                  | a task only under a live task the lead holds on the child's board (brief or focus), or the one `--task` hands over |
-| `fy task create`, `fy task refile` to another board       | a ferret's task is refused unless it rests on a live parent it holds there or on the owner's Yes                   |
+| `fy task new`, `fy task refile` to another board          | a ferret's task is refused unless it rests on a live parent it holds there or on the owner's Yes                   |
 | the [turn-end check](#the-turn-end-check)                 | silent                                                                                                             |
 | the sweep's stale and unblocked nudges, a PR or a release | unchanged: they only ever touch a task that exists, so only a ferret holding one hears them                        |
 
@@ -96,7 +96,7 @@ somebody else's task, a closed or dropped one, or one on another board gives no 
 Not asked: the owner (a paired device, the admin CLI), the admin token, and the daemon's own writes — gates, PRs,
 releases. Moves, links, notes and closes of a task a ferret holds are unchanged.
 
-**GAP: the same user is the owner.** The admin token (`fy --as-owner task create`, an old `fy` without the session
+**GAP: the same user is the owner.** The admin token (`fy --as-owner task new`, an old `fy` without the session
 credential) passes, the same GAP the switch has (below; closing it is RF-3, &F291). A ferret runs as the owner's own
 user, so it can also write the daemon's files directly — the board, the switch, its agenda ledger — as
 [secrets.md](secrets.md) says of every same-user process. The rule stops a ferret that follows instructions, not one
@@ -149,7 +149,7 @@ the command exit non-zero.
 **GAP: `fy tidy` does not see task asks.** It keeps a task or an item only for a legacy gate item (`item.gate`), not for an open task ask (`cardAsks`; `tidy/service.ts`, `tidy/plan.ts`). A follow-up should make tidy treat an open task ask like a gate.
 
 A sub-ferret may run it: its plan has no tasks (the daemon already refuses a sub-ferret's drop) and only its own
-tracking items. An older daemon without the route answers 404; the CLI says to run `fy daemon update`.
+tracking items. An older daemon without the route answers 404; the CLI says to run `fy update`.
 
 ## Boards, tasks and lanes at a glance
 
@@ -172,11 +172,11 @@ How they are put together, and how long they may be, is [Texts stack](launch-set
 ferret launched with older words is told the new ones on the owner's next message
 ([launch-settings.md](launch-settings.md#instructions-that-changed-since-the-launch)).
 
-Tasks are `&F412` and agenda items are `^A48`; nothing prints the retired `#F412`
+Tasks are `&F412` and agenda items are `^A48`; nothing reads or prints `#F412`
 ([reference-standard.md](reference-standard.md)). The task-writing part is the owner's (2026-10-31): a title of at
 most five words, a one-line summary, premise and context as short bullets, and — before a task reaches Released or Ready to try — a
 How to test written for the owner ([How a task reads](#how-a-task-reads)). Registering a project by hand is no
-longer in the rule, because a ferret's first task registers its repository. The full `fy task create` command is no
+longer in the rule, because a ferret's first task registers its repository. The full `fy task new` command is no
 longer in the rule either: the command's own refusals and `--help` say every flag it needs.
 
 The rule names no gate: **the board runs itself and a task never asks** (the owner, 2026-11-04: _"TASK no longer have
@@ -202,7 +202,7 @@ The rest of the rule is the owner's too (2026-11-04):
 the task's agenda ([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)).
 
 **No umbrella or overarching tasks.** A task that gathers many outcomes ("Agenda overhaul", "Misc fixes") shows no
-progress anybody can read and hides each part's asks. `fy task create` refuses one — and creates nothing — unless
+progress anybody can read and hides each part's asks. `fy task new` refuses one — and creates nothing — unless
 `--broad "<why this must be one task>"` says why it must be one. The heuristic is `umbrellaSignals` in
 `packages/cli/src/lib/board/umbrella.ts`; it reads the title and the summary, never the owner's own words in `--ask`:
 
@@ -216,7 +216,7 @@ progress anybody can read and hides each part's asks. `fy task create` refuses o
 A task with a `--parent` is one part of a bigger task already, so it is never refused. The refusal offers one task per
 outcome, `--parent F12`, `--related F12` and `--broad`.
 
-**Check related tasks first, and prefer adding to one.** `fy task create` asks the daemon's related check
+**Check related tasks first, and prefer adding to one.** `fy task new` asks the daemon's related check
 ([work-search.md](work-search.md#the-related-check)) before it creates. A strong duplicate refuses, as before. Weaker
 related tasks, up to five, are listed on stderr with `--related F12` offered, which adds the new ask to that task as
 a note and creates nothing; the task is then created. `--new` skips the check. The command's `--help` ends with the
@@ -232,7 +232,7 @@ session identity — in `BoardService` (`create`, `act`) and on the lane route �
 
 | A sub-ferret may                                                                                           | A sub-ferret is refused                                                                                                     |
 | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| read the board, `fy task note` on a task, `fy task edit --status-*` / `--how-to-test` on the task it holds | `fy task create`, `depend` / `undepend`, `block` / `unblock`,                                                               |
+| read the board, `fy task note` on a task, `fy task edit --status-*` / `--how-to-test` on the task it holds | `fy task new`, `depend` / `undepend`, `block` / `unblock`,                                                                  |
 | `fy task link --pr <url>` / `--branch <branch>` on a task                                                  | `reparent`, `focus`, `edit` (but `status` and `howToTest`), `file`, `order`, `refile`, `clarify`, `link --commit` / `--doc` |
 | `fy task drop` / `assign` on a task **in its own subtree**                                                 | `drop` / `assign` on any task outside it (see [Authority](#authority))                                                      |
 | `fy send` its lead (and peers the lead names)                                                              |                                                                                                                             |
@@ -271,7 +271,7 @@ belongs to (worktrees included), else the registered folder that contains it, el
 
 **The owner never has to register a project.** Projects get registered in two ways:
 
-1. **Automatically, by a ferret's first task.** When a ferret on the Unfiled board makes a task (`fy task create`,
+1. **Automatically, by a ferret's first task.** When a ferret on the Unfiled board makes a task (`fy task new`,
    or the task `fy start` / `fy new` makes) while it stands in a **git repository** whose main checkout is inside
    one of the daemon's `projectRoots` (`config/daemon.json`; default `~/Workspace` and `~/.config`), the daemon
    registers that repository and moves the ferret onto its board. A linked
@@ -279,7 +279,7 @@ belongs to (worktrees included), else the registered folder that contains it, el
    (`packages/daemon/src/lib/board-projects/project-adoption.ts`).
 2. **By hand, with `fy project add <path> [--name <name>]`.** It registers a folder (`fy project add .` for the one
    you are in) and prints the project's name, id and folder. A folder, or a git repository, that is already
-   registered prints the project it already is and changes nothing. `fy project ls` lists every project. Use it for
+   registered prints the project it already is and changes nothing. `fy project list` lists every project. Use it for
    a folder the automatic path leaves alone: one that is not a git repository, or a repository outside every
    project root.
 
@@ -643,8 +643,8 @@ The view adds fields that are never stored:
 | `origin`                     | `human` (the owner asked for it) or `agent`; see below             |
 | `humanParent`                | the nearest ancestor task whose origin is `human`, or none         |
 
-A task is referenced as `&F412`, an agenda item as `^A48`. The retired `#F12` is still accepted as input, and
-never printed ([reference-standard.md](reference-standard.md)).
+A task is referenced as `&F412`, an agenda item as `^A48`. `#F12` and `!A48` are
+plain words ([reference-standard.md](reference-standard.md)).
 
 ### Patch: a task as one document
 
@@ -664,7 +664,7 @@ fy task patch F12 --file f12.yaml    # one atomic edit; --file - reads stdin; JS
   patch without it is refused before anything is sent; one whose revision is not the task's is refused
   `version-conflict` — by the CLI against the task it just read, and by the daemon inside the task's write, so a
   change in between is never overwritten unseen. Read it again, update, patch it back. It needs a daemon that
-  reports `board.patch.1`; an older one refuses the field as malformed (`fy daemon update`).
+  reports `board.patch.1`; an older one refuses the field as malformed (`fy update`).
 - **The document**: `revision`, `title`, `summary`, `premise`, `context`, `terms` (a list of `{ term, meaning }`),
   `brief`, `howToTest`, `visibility` and the task's **Status** (`status: { now, doneSoFar, next }`, Markdown each,
   &C48) — the fields `fy task edit` changes. `show --yaml` prints the status whole when the task has one.
@@ -758,7 +758,7 @@ The kanban task face shows the summary as one truncated line under the title (no
 one short line), a small **How to test** marker when the task has one, and a quiet **no test steps** on a task in a
 `verify` lane that has none, so a missing one stands out to the lead.
 
-`fy task create` and `fy task edit` take `--how-to-test <md>` or `--how-to-test-file <path>`; any ferret that may
+`fy task new` and `fy task edit` take `--how-to-test <md>` or `--how-to-test-file <path>`; any ferret that may
 edit the task may write it (it is not a re-plan), and so may a sub-ferret on the task it holds, as it writes the
 task's `status` ([The task's Status](#the-tasks-status)).
 
@@ -828,8 +828,8 @@ to its PRs and its approval exactly as any task is: visibility only decides whet
 ("what's the sitrep?"), and that question is how a ferret decides whether a task is public. A task for the owner's ask is
 **top-level**: no `--parent`, no `--private`, because a sub-task is private and a ferret cannot make it public. `--parent` and
 `--private` are for the ferret's own bookkeeping only. Related work is named in the task's `--context`, not by grouping the
-asks under a parent. The Board prompt teaches it in one sentence, `fy task create --help` says it on `--parent` and in its rule,
-and `fy task create --parent … --ask …` (without `--public`) prints one line: `this task will be private (a sub-task); drop --parent so the owner sees it`.
+asks under a parent. The Board prompt teaches it in one sentence, `fy task new --help` says it on `--parent` and in its rule,
+and `fy task new --parent … --ask …` (without `--public`) prints one line: `this task will be private (a sub-task); drop --parent so the owner sees it`.
 
 A task stores `visibility: public | private` and `visibilitySource: default | chosen`. A task stored before the field
 reads through one pure, total function, `cardVisibility` (`packages/daemon/src/lib/board/visibility.ts`): **public** when
@@ -2161,7 +2161,7 @@ The owner: _"make sure that features that will conflcit gets "queued up", and ad
 for that feature to be built before merging."_ (&I38; the design is
 [design/clash-queue.md](design/clash-queue.md)).
 
-- **A claim is a file or a folder** the work will touch: `fy task create --file <path>` or `fy task file <id> <path>`.
+- **A claim is a file or a folder** the work will touch: `fy task new --file <path>` or `fy task file <id> <path>`.
   The task's lead claims at brief time, and the ferret holding the task may claim and release files on it too.
   Claim the shared hot files when the work touches them: `packages/daemon/bin/fyd.ts`,
   `packages/protocol/src/lib/daemon-features/index.ts`.
@@ -2387,7 +2387,7 @@ The check is a queued nudge, not a refusal to end the turn (`board-design.md` §
 Records that this session's work needs no task — chit-chat, or the owner said not to track it — as
 `config.boardSkip` (`{ reason, at }`) on the calling session, through `POST /v1/board/skip`. Only a ferret records
 one, and only for itself; the owner has no session to record it on. While a skip stands the turn-end check stays
-quiet. Taking a task (`fy task create`, `fy task focus`, a start) clears it, so a later ask is checked afresh.
+quiet. Taking a task (`fy task new`, `fy task focus`, a start) clears it, so a later ask is checked afresh.
 
 ## `fy ps`
 
@@ -2400,7 +2400,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 
 | Verb                                              | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fy task create`                                  | make a task: `-k/--kind`, `-t/--title`, `--summary`, `--ask`, `--ask-source`, `--premise`, `--context` (each repeatable, one bullet each), `--term`, `--brief`, `--brief-file`, `--how-to-test`, `--how-to-test-file`, `--workflow`, `--depends-on`, `--parent`, `--assignee`, `--project`, `--lane`, `--file`, `--pr`, `--branch`, `--doc`, `--private` or `--public`; asks the daemon first and refuses a strong duplicate unless `--new` (or `--related <id>` notes that task instead), lists weaker related tasks, and refuses an umbrella task unless `--broad "<why>"` ([One task, one outcome](#one-task-one-outcome)) |
+| `fy task new`                                     | make a task: `-k/--kind`, `-t/--title`, `--summary`, `--ask`, `--ask-source`, `--premise`, `--context` (each repeatable, one bullet each), `--term`, `--brief`, `--brief-file`, `--how-to-test`, `--how-to-test-file`, `--workflow`, `--depends-on`, `--parent`, `--assignee`, `--project`, `--lane`, `--file`, `--pr`, `--branch`, `--doc`, `--private` or `--public`; asks the daemon first and refuses a strong duplicate unless `--new` (or `--related <id>` notes that task instead), lists weaker related tasks, and refuses an umbrella task unless `--broad "<why>"` ([One task, one outcome](#one-task-one-outcome)) |
 | `fy tidy`                                         | drop your own unwanted tasks and close your own work-tracking agenda items; a dry run unless `--yes`; `--reason`, `--ferret <id>` (owner), `--json` ([Tidy](#tidy-dropping-what-nobody-asked-for))                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `fy search <words>`                               | find tasks and agenda items by what they say; `--kind`, `--open`, `--all`, `--project`, `--limit`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task show <id>`                               | print one task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |

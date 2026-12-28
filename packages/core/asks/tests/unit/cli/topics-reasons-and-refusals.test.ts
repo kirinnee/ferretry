@@ -118,7 +118,7 @@ describe('agenda put, when the daemon refuses', () => {
   test('a daemon with no ticks route says to update it, in one plain sentence', async () => {
     const t = rig(`etag: A13.v1\n${ITEM_FILE}`, () => new Error('404 route not found: /v1/agendas/A13/ticks'));
     expect(await t.verb('agenda put <id>', ['A13'], { file: 'f.yaml' })).toBe(1);
-    expect(t.err.join('')).toContain('has no ticks yet: update the daemon (`fy daemon update`)');
+    expect(t.err.join('')).toContain('has no ticks yet: update the daemon (`fy update`)');
   });
 });
 

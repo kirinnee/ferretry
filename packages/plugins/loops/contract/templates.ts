@@ -61,7 +61,7 @@ export const LOOP_TEMPLATES: readonly LoopTemplate[] = [
       title: 'Update after each release',
       goal: 'This machine runs the newest release',
       on: { event: 'release.published' },
-      brief: 'Run `fy daemon update --yes`. Report `changed` when it updated, `nothing` when it was current.',
+      brief: 'Run `fy update --yes`. Report `changed` when it updated, `nothing` when it was current.',
       budget: { minutes: 10 },
       stop: { haltAfter: 2 },
     },

@@ -1,5 +1,5 @@
 /**
- * A PATCH DOCUMENT'S TEXT (`fy card patch`, `fy card progress --file`): YAML or JSON in, a plain value out, and the editable
+ * A PATCH DOCUMENT'S TEXT (`fy task patch`, `fy task progress --file`): YAML or JSON in, a plain value out, and the editable
  * document back out as YAML for `show --yaml`. JSON is YAML, so one reader takes both.
  *
  * Read with YAML 1.2's core schema, as the configuration files are: `no`, `off`

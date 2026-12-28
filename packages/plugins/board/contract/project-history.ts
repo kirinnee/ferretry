@@ -2,7 +2,7 @@
  * THE BOARD'S PROJECT-WIDE HISTORY (E20b): what happened to tasks across a whole project, newest first, a page at a time,
  * optionally only the tasks of one topic. It is the agenda's Log and a topic page's Log tab.
  *
- *   GET /v1/board/history   `project` (default: every project the caller may read), `topic` (an ask: `A12` or `^A12`: the
+ *   GET /v1/board/history   `project` (default: every project the caller may read), `topic` (its number, `A12`: the
  *                           tasks whose EFFECTIVE topic it is, the top task that carries it and everything below it),
  *                           `before` (the `next` of the page before), `limit` (1..50, 25 by default).
  *
@@ -10,7 +10,6 @@
  * never a private step, never the pile of notes. `GET /v1/board/tasks/:taskId/history` is one task's own history, and is
  * not this.
  */
-import { stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import { AskIdTextSchema, BoardInstantSchema, BoardProjectIdSchema, CardIdSchema } from './refs.ts';
 import { CardEventSchema } from './wire.ts';
@@ -30,14 +29,8 @@ const limitOf = z
 /** The query of the project-wide history, as the URL spells it. */
 export const ProjectHistoryQuerySchema = z.strictObject({
   project: BoardProjectIdSchema.optional(),
-  /** An ask, as a person writes it (`A12`, `^A12`); the query carries its id. */
-  topic: z
-    .string()
-    .min(1)
-    .max(32)
-    .transform(value => stripAskReferenceSigil(value))
-    .pipe(AskIdTextSchema)
-    .optional(),
+  /** The topic's number (`A12`; a command says `T12`). */
+  topic: AskIdTextSchema.optional(),
   before: z.string().min(1).max(MAX_CURSOR).optional(),
   limit: limitOf.default(DEFAULT_PROJECT_HISTORY_PAGE),
 });

@@ -235,7 +235,7 @@ describe('board command parity', () => {
     await expect(run('board lanes show', { answers: BASE })).rejects.toThrow(/does not implement/u);
   });
 
-  test('V-0455 fy task is the group of every task verb, one per thing fy task had; the old fy card is the shell’s hidden alias, not a verb line here', () => {
+  test('V-0455 fy task is the group of every task verb, one per thing fy task had; the old fy card is no verb line', () => {
     const task = [...declared].filter(verb => verb.startsWith('task '));
     expect(task.length).toBeGreaterThanOrEqual(25);
     expect([...declared].filter(verb => /^card\b/u.test(verb))).toEqual([]);

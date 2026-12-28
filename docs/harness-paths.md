@@ -94,7 +94,7 @@ failure names the key to correct and says what the absence breaks.
 
 **Nothing is ever launched to find out.** Every step is a lookup or a stat. Running an
 operator-named binary as a side effect of a health check is not something this daemon does, and a
-`--version` that hung would hang the boot. The one exception is a person LOOKING: Settings › Agent CLIs and `fy harness status`
+`--version` that hung would hang the boot. The one exception is a person LOOKING: Settings › Agent CLIs and `fy harness <claude-code|codex> status`
 run the located file's `--version`, isolated and bounded, to show which version it is
 ([updating.md](updating.md) › "Updating Claude Code and Codex"). No report the daemon makes on its own does.
 Reading `HOME`/`XDG_STATE_HOME` and the platform may run `printenv` / `uname -s` (fixed system programs, 10 s bound); the harness itself is never run.

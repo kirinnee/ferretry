@@ -18,7 +18,7 @@ export * from './wire.ts';
 export const CONNECTOR = 'connector' as const;
 
 export const CONNECTOR_WORDS: readonly Word[] = [
-  { word: 'Claude connector', means: 'lets the Claude app reach your ferrets, once you approve it' },
+  { word: 'AI app', means: 'an app like Claude that reaches your ferrets over MCP, once you approve it' },
   { word: 'match code', means: 'the short code that shows a sign-in request on screen is the one you started' },
 ];
 
