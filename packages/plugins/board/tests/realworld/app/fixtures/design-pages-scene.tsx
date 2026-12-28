@@ -59,7 +59,7 @@ const COMMENTS: readonly DesignComment[] = [
     nth: 0,
     says: [
       said('Twice in a hot week?'),
-      { by: 'ferret', words: 'Yes: above **30 degrees** it waters twice.', at: AT, sent: true, version: 3 },
+      { by: 'ferret' as const, words: 'Yes: above **30 degrees** it waters twice.', at: AT, sent: true, version: 3 },
     ],
     state: 'answered' as const,
   },
