@@ -1,0 +1,1282 @@
+diff --git a/src/parts/kit/kit.css b/src/parts/kit/kit.css
+index 9754550..acbfe17 100644
+--- a/src/parts/kit/kit.css
++++ b/src/parts/kit/kit.css
+@@ -231,7 +231,7 @@
+ .dh-pop-slot[data-tall]:has(> .dh-pop-slotted) { position: sticky; bottom: 0; z-index: 6; background: var(--surface); padding-top: 8px; box-shadow: 0 -6px 6px -6px color-mix(in oklab, var(--ink) 28%, transparent); } /* solid, and a soft edge on top: nothing here changes its height */
+ /* p21k: the slot is ONE grid cell: the quiet hint line, the likeliest tallest cards (hidden, popover.tsx PopSlot: the browser lays them out, so the slot is as tall as the tallest card at first paint,
+    server HTML and woken part alike) and the open card (in the slot by a portal) all sit in it; the hint goes while a card is open */
+-.dh-pop-slot > *, .dh-pop-slot::before, .dh-pop-ghosts > * { grid-area: 1 / 1; }
++:where(.dh-pop-slot) > .dh-pop-ghosts, :where(.dh-pop-slot) > .dh-pop, .dh-pop-slot::before, :where(.dh-pop-ghosts) > .dh-pop-ghost { grid-area: 1 / 1; }
+ .dh-pop-slot::before { content: attr(data-hint); align-self: start; color: var(--faint); font-size: var(--tip-fs-s); line-height: 1.4; }
+ .dh-pop-slot:has(> .dh-pop-slotted)::before { visibility: hidden; }
+ .dh-pop-ghosts { display: grid; visibility: hidden; pointer-events: none; min-width: 0; }
+diff --git a/src/ui/controls.css b/src/ui/controls.css
+index fb75ad1..bf48682 100644
+--- a/src/ui/controls.css
++++ b/src/ui/controls.css
+@@ -91,9 +91,11 @@
+   content: ""; position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--seg-n)); border-radius: var(--r-pill);
+   background: var(--acc); box-shadow: var(--shadow-sm); transform: translateX(calc(100% * var(--seg-i))); transition: transform .22s cubic-bezier(.3, .7, .2, 1);
+ }
+-.pc-seg:has(> .pc-seg-b:nth-child(3)), .ck-seg:has(> .ck-seg-b:nth-child(3)) { --seg-n: 3; }
++.pc-seg:has(> .pc-seg-b:nth-child(3)) { --seg-n: 3; }
++.ck-seg:has(> .ck-seg-b:nth-child(3)) { --seg-n: 3; }
+ .dh-pill:has(> button:nth-child(3)) { --seg-n: 3; } .dh-pill:has(> button:nth-child(4)) { --seg-n: 4; }
+-.pc-seg:has(> .pc-seg-b:nth-child(4)), .ck-seg:has(> .ck-seg-b:nth-child(4)) { --seg-n: 4; }
++.pc-seg:has(> .pc-seg-b:nth-child(4)) { --seg-n: 4; }
++.ck-seg:has(> .ck-seg-b:nth-child(4)) { --seg-n: 4; }
+ .pc-seg:has(> .pc-seg-b:nth-child(2)[aria-pressed="true"]) { --seg-i: 1; }
+ .pc-seg:has(> .pc-seg-b:nth-child(3)[aria-pressed="true"]) { --seg-i: 2; }
+ .pc-seg:has(> .pc-seg-b:nth-child(4)[aria-pressed="true"]) { --seg-i: 3; }
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 213e0c2..591a636 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,10 @@ This package follows [semantic versioning](https://semver.org). Before 1.0.0 a m
+ every such change is listed here. The `Document` shape has its own number (`doc.ast`) and the format its own
+ (`doc.format`, SPEC.md).
+ 
++## Unreleased
++
++- CSS rules for selector rows, touch fields, segment counts and readout slots now use class subjects to reduce selector matching work. Selector-row children and controls, and native touch fields, gain the additive `dh-control` class; existing classes, attributes, IDs and interactions are preserved. Static and reduced-motion animation stops still cover every descendant and pseudo-element.
++
+ ## 0.12.0
+ 
+ Format version 13. One release for everything since 0.10.0: the review fixes and new options (planned as 0.11.0, which was never published) and the document diff.
+diff --git a/scripts/build-css.ts b/scripts/build-css.ts
+index b50af9c..f060c48 100644
+--- a/scripts/build-css.ts
++++ b/scripts/build-css.ts
+@@ -17,7 +17,7 @@ const UI = join(PKG, "src/ui");
+ const CHROME = /^(html|body|\.skip|\.site-|\.brand|\.theme-btn|\.page\b|\.col\b|\.toc-side|\.toc-inline|\.kicker|h1\.title|\.lead\b|\.meta-row|\.lang-links|\.fine\b|\.cards?\b|\.nums\b|\.three\b|\.three-h|\.pane-label|\.pane-src|\.pane-out|\.pane-none|\.cites|\.llm-raw|\.mt-note)/;
+ 
+ type Rule = { prelude: string; body: string };
+-function rules(css: string): Rule[] {
++export function rules(css: string): Rule[] {
+   const out: Rule[] = [];
+   let i = 0;
+   while (i < css.length) {
+@@ -38,7 +38,7 @@ function rules(css: string): Rule[] {
+   }
+   return out;
+ }
+-function splitSel(s: string): string[] {
++export function splitSel(s: string): string[] {
+   const out: string[] = []; let depth = 0, cur = "";
+   for (const c of s) { if (c === "(" || c === "[") depth++; if (c === ")" || c === "]") depth--; if (c === "," && !depth) { out.push(cur.trim()); cur = ""; } else cur += c; }
+   if (cur.trim()) out.push(cur.trim());
+diff --git a/scripts/css-rule-tails.ts b/scripts/css-rule-tails.ts
+new file mode 100644
+index 0000000..3e63680
+--- /dev/null
++++ b/scripts/css-rule-tails.ts
+@@ -0,0 +1,26 @@
++import { rules, splitSel } from "./build-css";
++
++/** A top-level class in the subject gives the browser a class bucket. Classes in :not/:has do not. */
++export function hasClassTail(selector: string): boolean {
++  let depth = 0, quote = "", tail = "";
++  for (let i = 0; i < selector.length; i++) {
++    const c = selector[i];
++    if (quote) { if (c === "\\") i++; else if (c === quote) quote = ""; continue; }
++    if (c === '"' || c === "'") { quote = c; continue; }
++    if (c === "(" || c === "[") { depth++; continue; }
++    if (c === ")" || c === "]") { depth--; continue; }
++    if (depth) continue;
++    if (/[\s>+~]/.test(c)) tail = "";
++    else tail += c;
++  }
++  return /\.[\w-]+/.test(tail);
++}
++
++export function unbucketedSelectors(css: string): string[] {
++  const out: string[] = [];
++  for (const rule of rules(css.replace(/\/\*[\s\S]*?\*\//g, ""))) {
++    if (/^@(media|supports|container|layer)\b/.test(rule.prelude)) out.push(...unbucketedSelectors(rule.body));
++    else if (!rule.prelude.startsWith("@")) out.push(...splitSel(rule.prelude).filter(s => !hasClassTail(s)));
++  }
++  return [...new Set(out)].sort();
++}
+diff --git a/src/parts/audio/view.tsx b/src/parts/audio/view.tsx
+index d26ae7f..fab2110 100644
+--- a/src/parts/audio/view.tsx
++++ b/src/parts/audio/view.tsx
+@@ -274,7 +274,7 @@ export default function AudioView({ data: spec }: PartViewProps<AudioSpec>) {
+       </div>
+       {spec.chapters.length && !spec.compact ? (
+         <SelectorRow className="am-chapters" role="group" aria-label={STR.chapters}>
+-          {spec.chapters.map((c, i) => <button key={i} type="button" className="m-chip" data-dh-slot="chapter" aria-current={i === chapterNow ? "true" : undefined} onClick={() => seek(c.t)}><span className="m-chip-t">{fmtTime(c.t)}</span>{c.title}</button>)}
++          {spec.chapters.map((c, i) => <button key={i} type="button" className="m-chip dh-control" data-dh-slot="chapter" aria-current={i === chapterNow ? "true" : undefined} onClick={() => seek(c.t)}><span className="m-chip-t">{fmtTime(c.t)}</span>{c.title}</button>)}
+         </SelectorRow>
+       ) : null}
+       <div className="m-row">
+diff --git a/src/parts/calendar/view.tsx b/src/parts/calendar/view.tsx
+index 0cd3448..c63ff6d 100644
+--- a/src/parts/calendar/view.tsx
++++ b/src/parts/calendar/view.tsx
+@@ -256,19 +256,19 @@ function CalendarRenderer({ spec, ui, now, width }: { spec: CalSpec; ui: Ui; now
+       {spec.title ? <div className="cal-title-line">{spec.title}</div> : null}
+       <div className="cal-bar" data-dh-slot="toolbar">
+         <SelectorRow className="cal-nav" role="group" aria-label="Move">
+-          <button type="button" className="cal-btn" onClick={() => { pop.close(); go(-1); }} aria-label="Back">←</button>
+-          <button type="button" className="cal-btn cal-today" onClick={() => { pop.close(); setCursor(todayIso); }}>Today</button>
+-          <button type="button" className="cal-btn" onClick={() => { pop.close(); go(1); }} aria-label="Next">→</button>
++          <button type="button" className="cal-btn dh-control" onClick={() => { pop.close(); go(-1); }} aria-label="Back">←</button>
++          <button type="button" className="cal-btn cal-today dh-control" onClick={() => { pop.close(); setCursor(todayIso); }}>Today</button>
++          <button type="button" className="cal-btn dh-control" onClick={() => { pop.close(); go(1); }} aria-label="Next">→</button>
+         </SelectorRow>
+         <label className="cal-pick"><span className="cal-title" aria-live="polite">{title}</span><input type="date" value={cursor} aria-label="Go to date" onChange={(e) => { if (e.target.value) { pop.close(); setCursor(e.target.value); } }} /></label>
+         <SelectorRow className="cal-views" role="group" aria-label="View">
+-          {views.map((v) => <button key={v} type="button" className="cal-btn" aria-pressed={view === v} onClick={() => { pop.close(); setView(v); }}>{VIEW_LABEL[v]}</button>)}
++          {views.map((v) => <button key={v} type="button" className="cal-btn dh-control" aria-pressed={view === v} onClick={() => { pop.close(); setView(v); }}>{VIEW_LABEL[v]}</button>)}
+         </SelectorRow>
+       </div>
+       {(calendarsShown.length > 0 || spec.tz) ? ( /* p21k: the zone label is drawn from the first paint (the reader's own zone is only an extra option once known), so nothing appears when the part wakes */
+         <div className="cal-opts">
+           <SelectorRow className="cal-legend" role="group" aria-label="Calendars">
+-            {calendarsShown.map((c) => <button key={c.id} type="button" className={`cal-chipbtn pl-${c.colour}`} aria-pressed={!off.includes(c.id)} onClick={() => setOff((o) => (o.includes(c.id) ? o.filter((x) => x !== c.id) : [...o, c.id]))}><i />{c.name}</button>)}
++            {calendarsShown.map((c) => <button key={c.id} type="button" className={(`cal-chipbtn pl-${c.colour}`) + " dh-control"} aria-pressed={!off.includes(c.id)} onClick={() => setOff((o) => (o.includes(c.id) ? o.filter((x) => x !== c.id) : [...o, c.id]))}><i />{c.name}</button>)}
+           </SelectorRow>
+           {spec.tz ? <label className="cal-tz">Times in <select value={tz} onChange={(e) => setTz(e.target.value)} aria-label="Time zone"><option value={spec.tz}>{spec.tz}</option>{readerTz ? <option value={readerTz}>{readerTz} (yours)</option> : null}</select></label> : null}
+         </div>
+diff --git a/src/parts/chart-kinds/view.tsx b/src/parts/chart-kinds/view.tsx
+index 623e790..a1995a2 100644
+--- a/src/parts/chart-kinds/view.tsx
++++ b/src/parts/chart-kinds/view.tsx
+@@ -116,8 +116,8 @@ export default function ChartKindsView({ data, ui, static: stp }: PartViewProps<
+       <Stepper n={n} titles={titles} st={st} ui={ui} plain={pins === true} />
+       {v.kind === "funnel" && (!st.sx.on || (stp === undefined && !st.sx.print)) && (
+         <SelectorRow className="ck-style" role="group" aria-label={W.style} data-dh-slot="funnel-style">
+-          <span className="ck-style-label" aria-hidden="true">{W.style}</span>
+-          <span className="ck-seg">{FUNNEL_STYLES.map((k) => <button key={k} type="button" className="ck-seg-b" aria-pressed={v.style === k} onClick={() => setLook(k)}>{W[k]}</button>)}</span>
++          <span className="ck-style-label dh-control" aria-hidden="true">{W.style}</span>
++          <span className="ck-seg dh-control">{FUNNEL_STYLES.map((k) => <button key={k} type="button" className="ck-seg-b dh-control" aria-pressed={v.style === k} onClick={() => setLook(k)}>{W[k]}</button>)}</span>
+         </SelectorRow>
+       )}
+       {(!st.sx.on || (stp === undefined && !st.sx.print)) && annSw.node}
+diff --git a/src/parts/compare/view.tsx b/src/parts/compare/view.tsx
+index 74b4df4..236d819 100644
+--- a/src/parts/compare/view.tsx
++++ b/src/parts/compare/view.tsx
+@@ -151,12 +151,12 @@ export default function CompareView({ data, ui, stage }: PartViewProps<CompareDa
+       {options.length > 1 && (   // p21k: drawn on the server and in the first client render for every width; CSS (style.css: container query) shows it under COMPARE_NARROW
+         <div className="cmp-ctls">
+           <SelectorRow className="cmp-switch dh-pill" role="group" aria-label={W.view} data-dh-slot="switch">
+-            <button type="button" aria-pressed={!single} aria-label={W.allLong} title={W.allLong} onClick={() => setPicked("table")}>{W.all}</button>
+-            <button type="button" aria-pressed={single} aria-label={W.oneLong} title={W.oneLong} onClick={() => setPicked("single")}>{W.one}</button>
++            <button className="dh-control" type="button" aria-pressed={!single} aria-label={W.allLong} title={W.allLong} onClick={() => setPicked("table")}>{W.all}</button>
++            <button className="dh-control" type="button" aria-pressed={single} aria-label={W.oneLong} title={W.oneLong} onClick={() => setPicked("single")}>{W.one}</button>
+           </SelectorRow>
+           <div className="cmp-tabs-hold" data-off={(picked ?? (compare?.viewSet ? compare.view : null)) === "table" ? "" : undefined} ref={holdRef} style={{ ["--cmp-need" as string]: `${(picked ?? (compare?.viewSet ? compare.view : null)) === "single" ? 99999 : need}px` }}>
+             <SelectorRow className="cmp-tabs" role="group" aria-label={W.options} data-dh-slot="tabs" rowRef={tabs} data-more={more || undefined} onScroll={measureTabs}>
+-              {options.map((o, i) => <button type="button" key={i} aria-pressed={i === opt} data-c={o.colour || undefined} onClick={() => setOpt(i)} style={optStyle(o.colour)}>{o.name}</button>)}
++              {options.map((o, i) => <button className="dh-control" type="button" key={i} aria-pressed={i === opt} data-c={o.colour || undefined} onClick={() => setOpt(i)} style={optStyle(o.colour)}>{o.name}</button>)}
+             </SelectorRow>
+           </div>
+         </div>
+diff --git a/src/parts/diff/view.tsx b/src/parts/diff/view.tsx
+index e6d8f46..39b30f7 100644
+--- a/src/parts/diff/view.tsx
++++ b/src/parts/diff/view.tsx
+@@ -142,8 +142,8 @@ export default function DiffPartView({ data, ui, static: stp, stage, anchors = f
+         <Stat adds={data.adds} dels={data.dels} />
+         {!data.view && !sx.on && (
+           <SelectorRow as="span" className="seg diff-seg dh-pill" role="group" aria-label={u(ui, "diffView", "View")}>
+-            <button type="button" aria-pressed={label === "unified"} onClick={() => setMode("unified")}>{u(ui, "diffUnified", "Unified")}</button>
+-            <button type="button" aria-pressed={label === "split"} onClick={() => setMode("split")}>{u(ui, "diffSplit", "Split")}</button>
++            <button className="dh-control" type="button" aria-pressed={label === "unified"} onClick={() => setMode("unified")}>{u(ui, "diffUnified", "Unified")}</button>
++            <button className="dh-control" type="button" aria-pressed={label === "split"} onClick={() => setMode("split")}>{u(ui, "diffSplit", "Split")}</button>
+           </SelectorRow>
+         )}
+         {!sx.on && (
+diff --git a/src/parts/explore/table-view.tsx b/src/parts/explore/table-view.tsx
+index c0ade7a..38b795a 100644
+--- a/src/parts/explore/table-view.tsx
++++ b/src/parts/explore/table-view.tsx
+@@ -41,10 +41,10 @@ function SqlBox({d,onShow,active,onReset}:{d:ExploreData;onShow:(s:SqlShown)=>vo
+  return <details className="dx-sql" ref={box} open={csv.sql?true:undefined} onKeyDown={key}>
+   <summary>SQL{active?' (showing a result)':''}</summary>
+   <p className="dx-note" id={`${id}-h`}>The table is called <code>data</code>. Columns: {csv.headers.map((h,i)=><React.Fragment key={h}>{i?', ':''}<code>{h}</code></React.Fragment>)}. Read only: one <b>SELECT</b> (WHERE, ORDER BY, LIMIT, GROUP BY, COUNT, SUM, AVG, LIKE and more).</p>
+-  <SelectorRow rowRef={chips} className="dx-chips dh-rowfade" role="group" aria-label="SQL starters" tabIndex={0}>{starters.map(s=><button key={s} type="button" className="dx-chip" onClick={()=>{setQ(s);run(s);}}><SourceTokens text={s} lang="sql" /></button>)}</SelectorRow>
++  <SelectorRow rowRef={chips} className="dx-chips dh-rowfade" role="group" aria-label="SQL starters" tabIndex={0}>{starters.map(s=><button key={s} type="button" className="dx-chip dh-control" onClick={()=>{setQ(s);run(s);}}><SourceTokens text={s} lang="sql" /></button>)}</SelectorRow>
+   <form className="dx-sql-form" onSubmit={e=>{e.preventDefault();run(q);}}>
+    <label className="dx-lab" htmlFor={`${id}-q`}>SQL</label>
+-   <TapField><input id={`${id}-q`} ref={input} className="dx-input" type="text" enterKeyHint="go" spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off" value={q} placeholder="SELECT * FROM data LIMIT 10" maxLength={d.caps.readerQueryChars} aria-describedby={`${id}-h`} aria-invalid={err?true:undefined} onChange={e=>{setQ(e.target.value);setErr('');}}/></TapField>
++   <TapField><input id={`${id}-q`} ref={input} className="dx-input dh-control" type="text" enterKeyHint="go" spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off" value={q} placeholder="SELECT * FROM data LIMIT 10" maxLength={d.caps.readerQueryChars} aria-describedby={`${id}-h`} aria-invalid={err?true:undefined} onChange={e=>{setQ(e.target.value);setErr('');}}/></TapField>
+    <button className="dx-btn dx-run" type="submit" disabled={!q.trim()}>Run</button>
+    {active||q||err?<button className="dx-btn" type="button" onClick={()=>{setQ('');setErr('');onReset();}}>Reset</button>:null}
+   </form>
+@@ -75,11 +75,11 @@ function TableControls({d,tbl,staticOn,sql,note}:{d:ExploreData;tbl:Tbl;staticOn
+  const update=(column:string,op:Condition['op'],value:string)=>setConditions(s=>[...s.filter(c=>c.column!==column),...(value?[{column,op,value}]:[])]);
+  const toggleSort=(column:string)=>setSort(s=>s===column?'-'+column:s==='-'+column?'':column);
+  return <>
+-  <details className="dx-columns"><summary>Columns ({columns.length} of {all.length})</summary><SelectorRow className="dx-column-options">{all.map(c=><label key={c}><input type="checkbox" checked={columns.includes(c)} onChange={()=>setColumns(s=>s.includes(c)?s.filter(x=>x!==c):[...s,c])}/>{c}</label>)}</SelectorRow></details>
++  <details className="dx-columns"><summary>Columns ({columns.length} of {all.length})</summary><SelectorRow className="dx-column-options">{all.map(c=><label className="dh-control" key={c}><input type="checkbox" checked={columns.includes(c)} onChange={()=>setColumns(s=>s.includes(c)?s.filter(x=>x!==c):[...s,c])}/>{c}</label>)}</SelectorRow></details>
+   <details className="dx-filters"><summary>Filter rows{conditions.length?` (${conditions.length})`:''}</summary><p className="dx-note">All filters must match. Text contains ignores case.</p>{all.map((c,i)=>{
+    const condition=conditions.find(x=>x.column===c),numeric=csv.rows.some(r=>typeof r[c]==='number')&&csv.rows.every(r=>typeof r[c]==='number'||r[c]===''||r[c]==null);
+    const op=(Object.hasOwn(operators,c)?operators[c]:undefined)??condition?.op??(numeric?'=':'~');
+-   return <div className="dx-filter" key={c}><label htmlFor={`${id}-${i}`}>{c}</label>{numeric||Object.hasOwn(operators,c)||op!=='~'?<TapField fit><select aria-label={`Compare ${c}`} value={op} onChange={e=>{const op=e.target.value as Condition['op'],value=condition?.value??'';setOperators(s=>({...s,[c]:op}));update(c,op,op==='~'||value===''?value:Number.isFinite(Number(value))?String(Number(value)):'');}}><option value="=">=</option><option value="<">&lt;</option><option value=">">&gt;</option><option value="~">contains</option></select></TapField>:<span className="dx-note">contains</span>}<TapField><input id={`${id}-${i}`} className="dx-input" type={op==='~'?'search':'number'} step="any" aria-label={`Filter ${c}`} value={condition?.value??''} onChange={e=>update(c,op,e.target.value)} maxLength={d.caps.readerQueryChars}/></TapField></div>;
++   return <div className="dx-filter" key={c}><label htmlFor={`${id}-${i}`}>{c}</label>{numeric||Object.hasOwn(operators,c)||op!=='~'?<TapField fit><select className="dh-control" aria-label={`Compare ${c}`} value={op} onChange={e=>{const op=e.target.value as Condition['op'],value=condition?.value??'';setOperators(s=>({...s,[c]:op}));update(c,op,op==='~'||value===''?value:Number.isFinite(Number(value))?String(Number(value)):'');}}><option value="=">=</option><option value="<">&lt;</option><option value=">">&gt;</option><option value="~">contains</option></select></TapField>:<span className="dx-note">contains</span>}<TapField><input id={`${id}-${i}`} className="dx-input dh-control" type={op==='~'?'search':'number'} step="any" aria-label={`Filter ${c}`} value={condition?.value??''} onChange={e=>update(c,op,e.target.value)} maxLength={d.caps.readerQueryChars}/></TapField></div>;
+   })}{conditions.length?<button className="dx-btn" type="button" onClick={()=>setConditions([])}>Clear filters</button>:null}</details>
+   {sql}
+   <p className="dx-status" role="status">{result.error||`${result.rows.length} of ${csv.rows.length} rows`}{note?<> · {note}</>:null}{sort?` · Sorted by ${sort.replace(/^-/,'')} ${sort.startsWith('-')?'descending':'ascending'}`:''}</p>
+diff --git a/src/parts/explore/view.tsx b/src/parts/explore/view.tsx
+index c06c1ce..0e86b50 100644
+--- a/src/parts/explore/view.tsx
++++ b/src/parts/explore/view.tsx
+@@ -166,17 +166,17 @@ function DataExplorer({ d, staticOn, initialView = "raw" }: { d: D; staticOn: bo
+     <div ref={host} className="dx dh-pop-host" data-lang={d.lang} data-dh-static={staticOn || undefined}>
+       <div className="dx-head">{d.title ? <span className="dx-title">{d.title}</span> : null}<span className="chip dx-lang">{d.lang}</span>
+         <SelectorRow className="dx-switch dh-pill" role="group" aria-label="View" data-dh-slot="switch">
+-          <button type="button" className="dx-sw" aria-pressed={view === "raw"} onClick={() => setView("raw")}>Raw</button>
+-          <button type="button" className="dx-sw" aria-pressed={view === "rich"} onClick={() => setView("rich")}>Rich</button>
++          <button type="button" className="dx-sw dh-control" aria-pressed={view === "raw"} onClick={() => setView("raw")}>Raw</button>
++          <button type="button" className="dx-sw dh-control" aria-pressed={view === "rich"} onClick={() => setView("rich")}>Rich</button>
+         </SelectorRow></div>
+       {d.errors.length ? <p className="dx-err" role="alert">{d.errors.map(e=>e.msg).join(' ')}</p> : null}
+       {view === "raw" ? <><div className="dx-meta"><span className="dx-status">{d.raw.split("\n").length} lines</span>{copyAll}</div><RawView text={d.raw} lang={d.lang} hl={d.rawHl} /></> : d.lang==='csv' ? d.csv ? <CsvTable d={d} staticOn={staticOn}/> : <div className="dx-body">{d.errors.length?null:<><p className="dx-note">Legacy query result</p><pre><SourceTokens text={JSON.stringify(d.results??d.value,null,2)} lang="json" /></pre></>}</div> : <>
+       <div className="dx-q" data-dh-slot="query">
+         <label className="dx-lab" htmlFor={`${uid}q`}>{mode==='jq'&&!fallback?'jq':'Search'}</label>
+-        <TapField><input id={`${uid}q`} className="dx-input" type="text" aria-label="Search keys and values or run jq" spellCheck={false} autoCapitalize="off" autoComplete="off" value={q} placeholder="Search words, or .items[] for jq" maxLength={d.caps.readerQueryChars} onChange={(e) => setQ(e.target.value)} aria-describedby={`${uid}h`} /></TapField>
++        <TapField><input id={`${uid}q`} className="dx-input dh-control" type="text" aria-label="Search keys and values or run jq" spellCheck={false} autoCapitalize="off" autoComplete="off" value={q} placeholder="Search words, or .items[] for jq" maxLength={d.caps.readerQueryChars} onChange={(e) => setQ(e.target.value)} aria-describedby={`${uid}h`} /></TapField>
+         {q ? <button type="button" className="dx-btn" onClick={() => setQ("")} aria-label="Clear search or query">Clear</button> : null}
+       </div>
+-      {starters.length ? <SelectorRow rowRef={chipRow} className="dx-chips dh-rowfade" role="group" aria-label="Starter queries" tabIndex={0}>{starters.map((s) => <button key={s} type="button" className="dx-chip" onClick={() => setQ(asQuery(s))}><SourceTokens text={s} lang="jq" /></button>)}</SelectorRow> : null}
++      {starters.length ? <SelectorRow rowRef={chipRow} className="dx-chips dh-rowfade" role="group" aria-label="Starter queries" tabIndex={0}>{starters.map((s) => <button key={s} type="button" className="dx-chip dh-control" onClick={() => setQ(asQuery(s))}><SourceTokens text={s} lang="jq" /></button>)}</SelectorRow> : null}
+       <div className="dx-meta"><div className="dx-status" id={`${uid}h`} role="status" aria-live="polite" data-dh-slot="result">
+         {fallback ? <span>Not jq; {found?.n??0} text match{found?.n===1?'':'es'}{found?.cut?' (stopped early)':''}. <span className="dx-note">{err?.message}</span></span> : err ? <span className={`dx-err dx-err-${err.kind}`}>{err.message}</span> : run ? <span>{roots.length} result{roots.length === 1 ? "" : "s"}</span> : <span>Search keys and values. Start with . or | for jq. Start with " for text.</span>}
+       </div>{copyAll}</div>
+diff --git a/src/parts/gallery/lightbox.tsx b/src/parts/gallery/lightbox.tsx
+index e1c42a2..5784f08 100644
+--- a/src/parts/gallery/lightbox.tsx
++++ b/src/parts/gallery/lightbox.tsx
+@@ -155,7 +155,7 @@ export function Lightbox({ images, index, onIndex, onClose }: { images: Im[]; in
+       </div>
+       {images.length > 1 && images.length <= MAX_DOTS ? (
+         <SelectorRow className="lb-dots" data-dh-slot="dots" role="group" aria-label={`${images.length} ${STR.images}`}>
+-          {images.map((m, k) => <button key={k} type="button" className="lb-dot" aria-label={`${STR.image} ${k + 1}: ${m.alt}`} aria-current={k === index ? "true" : undefined} onClick={() => onIndex(k)}><i /></button>)}
++          {images.map((m, k) => <button key={k} type="button" className="lb-dot dh-control" aria-label={`${STR.image} ${k + 1}: ${m.alt}`} aria-current={k === index ? "true" : undefined} onClick={() => onIndex(k)}><i /></button>)}
+         </SelectorRow>
+       ) : null}
+             {/* the caption area is as tall as the tallest caption of the gallery at this width (a hidden copy of every caption shares its cell), so the picture and the arrows do not move from one picture to the next */}
+diff --git a/src/parts/gallery/view.tsx b/src/parts/gallery/view.tsx
+index 55f3cab..510e49e 100644
+--- a/src/parts/gallery/view.tsx
++++ b/src/parts/gallery/view.tsx
+@@ -59,7 +59,7 @@ function GalleryLoaded({ data: spec, stage, static: stp, hrefs, why }: PartViewP
+         <button type="button" className="m-ctl gl-nav gl-prev" onClick={() => step(-1)} disabled={!spec.loop && i === 0} aria-label={STR.prev}><Icon n="left" size={24} /></button>
+         <button type="button" className="m-ctl gl-nav gl-next" onClick={() => step(1)} disabled={!spec.loop && i === n - 1} aria-label={STR.next}><Icon n="right" size={24} /></button>
+         <SelectorRow className="gl-dots" data-dh-slot="dots" role="group" aria-label={`${n} ${STR.images}`}>
+-          {imgs.map((im, k) => <button key={k} type="button" className="gl-dot" aria-label={`${STR.image} ${k + 1}: ${im.alt}`} aria-current={k === i ? "true" : undefined} onClick={() => setI(k)}><i /></button>)}
++          {imgs.map((im, k) => <button key={k} type="button" className="gl-dot dh-control" aria-label={`${STR.image} ${k + 1}: ${im.alt}`} aria-current={k === i ? "true" : undefined} onClick={() => setI(k)}><i /></button>)}
+         </SelectorRow>
+       </div>
+     ) : spec.view === "grid" && n > 1 ? (
+diff --git a/src/parts/gantt/view.tsx b/src/parts/gantt/view.tsx
+index 0fd10ff..a99693e 100644
+--- a/src/parts/gantt/view.tsx
++++ b/src/parts/gantt/view.tsx
+@@ -76,7 +76,7 @@ export default function GanttView({ data: spec, ui, static: stp, stage }: PartVi
+       {spec.title && <div className="gantt-title">{spec.title}</div>}
+       {!st.sx.on && (
+         <SelectorRow className="gantt-bar" data-dh-slot="scale-buttons" role="group" aria-label={W.scale}>
+-          {SCALE_LIST.map((s) => <button key={s} type="button" className="btn btn-s" aria-pressed={L.scale === s} onClick={() => setScale(s)}>{W[s]}</button>)}
++          {SCALE_LIST.map((s) => <button key={s} type="button" className="btn btn-s dh-control" aria-pressed={L.scale === s} onClick={() => setScale(s)}>{W[s]}</button>)}
+         </SelectorRow>
+       )}
+       <div className="gantt-body" style={{ minHeight: (st.sx.on ? L.totalH : bodyHeight) + 1 }}>
+diff --git a/src/parts/graph/view.tsx b/src/parts/graph/view.tsx
+index 81c9f46..b4ba813 100644
+--- a/src/parts/graph/view.tsx
++++ b/src/parts/graph/view.tsx
+@@ -574,7 +574,7 @@ function GraphLive({ spec, t, theme, motionOff }: { spec: GraphSpec; t: GUi; the
+       <div className="gr-bar" data-dh-slot="toolbar">
+         <div className="gr-find" role="search">
+           <svg className="gr-find-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+-          <TapField><input type="search" className="gr-find-input" placeholder={t.find} aria-label={t.findLabel} value={query} disabled={!ready} onChange={(e) => search(e.target.value)} onKeyDown={onSearchKey} role="combobox" aria-expanded={hits.length > 0} aria-controls={`${uid}-hits`} aria-autocomplete="list" aria-activedescendant={hits.length ? `${uid}-hit-${hitAt}` : undefined} /></TapField>
++          <TapField><input type="search" className="gr-find-input dh-control" placeholder={t.find} aria-label={t.findLabel} value={query} disabled={!ready} onChange={(e) => search(e.target.value)} onKeyDown={onSearchKey} role="combobox" aria-expanded={hits.length > 0} aria-controls={`${uid}-hits`} aria-autocomplete="list" aria-activedescendant={hits.length ? `${uid}-hit-${hitAt}` : undefined} /></TapField>
+           {hits.length ? (
+             <ul className="gr-hits" role="listbox" id={`${uid}-hits`} data-dh-slot="search-results">
+               {hits.map((h, k) => <li key={h.id} id={`${uid}-hit-${k}`} role="option" aria-selected={k === hitAt}><button type="button" tabIndex={-1} className={k === hitAt ? "is-on" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h.id)}><span className={`gr-dot tone-${toneOf(h.id)}`} /><span className="gr-hit-l">{h.label}</span>{h.label !== h.id ? <code>{h.id}</code> : null}{h.where ? <span className="gr-hit-w">{h.where}</span> : null}</button></li>)}
+@@ -583,8 +583,8 @@ function GraphLive({ spec, t, theme, motionOff }: { spec: GraphSpec; t: GUi; the
+         </div>
+         <span className="gr-focus"><span className="gr-seg-l" aria-hidden="true">{t.focus}</span>
+           <SelectorRow className="gr-seg dh-pill" role="group" aria-label={t.focus}>
+-          <button type="button" aria-pressed={steps === 1} onClick={() => setSteps(1)} disabled={!ready}>{t.step1}</button>
+-          <button type="button" aria-pressed={steps === 2} onClick={() => setSteps(2)} disabled={!ready}>{t.step2}</button>
++          <button className="dh-control" type="button" aria-pressed={steps === 1} onClick={() => setSteps(1)} disabled={!ready}>{t.step1}</button>
++          <button className="dh-control" type="button" aria-pressed={steps === 2} onClick={() => setSteps(2)} disabled={!ready}>{t.step2}</button>
+         </SelectorRow></span>
+         {topGroups.length ? <button type="button" className="gr-btn" onClick={foldAll} disabled={!ready}>{anyOpen ? t.foldAll : t.openAll}</button> : null}
+       </div>
+diff --git a/src/parts/kit/kit.css b/src/parts/kit/kit.css
+index acbfe17..eb61ea2 100644
+--- a/src/parts/kit/kit.css
++++ b/src/parts/kit/kit.css
+@@ -143,16 +143,17 @@
+ .dh-selector-line > [data-dh-selector]:where(:not(.dh-pill)) { flex-wrap: nowrap; min-width: 0; max-width: 100%; width: fit-content; box-sizing: border-box; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; white-space: nowrap; padding-block: 2px; }
+ /* Shared flex layout is for screens; each part keeps its existing print visibility. */
+ @media screen { .dh-selector-line > [data-dh-selector]:where(:not(.dh-pill)) { display: flex; } }
+-.dh-selector-line > [data-dh-selector]:where(:not(.dh-pill)) > * { flex-shrink: 0; white-space: nowrap; }
+-.dh-selector-line > [data-dh-selector]:where(:not(.dh-pill)) button, .dh-selector-line > [data-dh-selector]:where(:not(.dh-pill)) label { min-height: 32px; box-sizing: border-box; }
+-.dh-selector-line > [data-dh-selector]:where(:not(.dh-pill)) button { padding-inline: 10px; font-size: 12px; }
++.dh-selector-line > :where([data-dh-selector]:not(.dh-pill)) > .dh-control { flex-shrink: 0; white-space: nowrap; }
++.dh-selector-line > :where([data-dh-selector]:not(.dh-pill)) button.dh-control { min-height: 32px; box-sizing: border-box; }
++.dh-selector-line > :where([data-dh-selector]:not(.dh-pill)) label.dh-control { min-height: 32px; box-sizing: border-box; }
++.dh-selector-line > :where([data-dh-selector]:not(.dh-pill)) button.dh-control { padding-inline: 10px; font-size: 12px; }
+ /* pass 21j (Kirin: "horizontal scroll on bar is kinda ugly"): a row of chips, segments or tabs never shows a scrollbar. It still scrolls (a wheel, a trackpad, a finger,
+    the arrow keys, and a focused chip scrolls into view), and its faded edge still says there is more. Where a row sits in a panel with room (the options menu), it wraps instead. */
+ .dh-selector-line > [data-dh-selector]:where(:not(.dh-pill))::-webkit-scrollbar, .dx-chips::-webkit-scrollbar, .lg-hl-list::-webkit-scrollbar, .lg-levels::-webkit-scrollbar, .lg-key-list::-webkit-scrollbar,
+ .tab-bar::-webkit-scrollbar, .ed-tabs::-webkit-scrollbar, .ide-tabs::-webkit-scrollbar { display: none; width: 0; height: 0; }
+ .dx-chips, .lg-hl-list, .lg-levels, .lg-key-list, .tab-bar, .ed-tabs, .ide-tabs { scrollbar-width: none; }
+ .dh-menu .dh-selector-line > [data-dh-selector] { flex-wrap: wrap; width: 100%; overflow: visible; -webkit-mask-image: none; mask-image: none; padding-block: 2px; }
+-.dh-menu .dh-selector-line > [data-dh-selector] > * { flex-shrink: 1; min-width: 0; white-space: normal; }
++.dh-menu .dh-selector-line > :where([data-dh-selector]) > .dh-control { flex-shrink: 1; min-width: 0; white-space: normal; }
+ .dh-menu .dh-selector-line > .lg-hl-menu[data-dh-selector] { display: grid; }
+ /* the menu's own bar (a long panel) is thin and quiet, in light and dark */
+ .dh-menu, .dh-menu-sheet { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 30%, transparent) transparent; }
+@@ -192,15 +193,20 @@
+ 
+ /* Replaced elements cannot draw a hit-area pseudo element. The wrapper paints their slim surface instead. */
+ .dh-tap-field { --dh-tap-bg: var(--surface); --dh-tap-line: var(--line-2); --dh-tap-radius: var(--r-s, 8px); display: flex; flex: 1 1 0; align-items: center; min-width: 0; cursor: text; }
+-.dh-tap-field > :is(input, select) { flex: 1 1 0; min-width: 0; width: 100%; }
++:where(.dh-tap-field) > input.dh-control { flex: 1 1 0; min-width: 0; width: 100%; }
++:where(.dh-tap-field) > select.dh-control { flex: 1 1 0; min-width: 0; width: 100%; }
+ .dh-tap-field.is-fit { --dh-tap-radius: 6px; flex: none; cursor: pointer; }
+ .dh-tap-field.is-fit > select { flex: none; width: auto; }
+ .gr-find > .dh-tap-field { --dh-tap-bg: var(--ctl-bg, var(--surface-2)); --dh-tap-line: var(--line); --dh-tap-radius: var(--ctl-radius, var(--r-pill)); }
+ @media screen and (pointer: coarse) {
+  /* The scroll box owns the extra space, so overflow cannot clip a hit area or put it over data. */
+  .dh-selector-line > [data-dh-selector]:where(:not(.dh-pill)), .dh-selector-line > .ctl[data-dh-selector] { padding-block: 6px; }
+- .dh-selector-line > [data-dh-selector] :is(button, label) { position: relative; overflow: visible; }
+- .dh-selector-line > [data-dh-selector] :is(button, label)::after {
++ .dh-selector-line > :where([data-dh-selector]) button.dh-control { position: relative; overflow: visible; }
++ .dh-selector-line > :where([data-dh-selector]) label.dh-control { position: relative; overflow: visible; }
++ .dh-selector-line > :where([data-dh-selector]) button.dh-control::after {
++  content: ""; position: absolute; left: 0; right: 0; top: 50%; bottom: auto; width: auto; height: max(100%, 44px); transform: translateY(-50%);
++ }
++ .dh-selector-line > :where([data-dh-selector]) label.dh-control::after {
+   content: ""; position: absolute; left: 0; right: 0; top: 50%; bottom: auto; width: auto; height: max(100%, 44px); transform: translateY(-50%);
+  }
+  /* The native field itself is 44 px. A transparent label alone is not reliable: touch adjustment may choose a nearby control. */
+diff --git a/src/parts/log/view.tsx b/src/parts/log/view.tsx
+index 3713c48..4150edc 100644
+--- a/src/parts/log/view.tsx
++++ b/src/parts/log/view.tsx
+@@ -125,7 +125,7 @@ export default function LogView({ data: d, static: stp }: PartViewProps<D>) {
+   // the highlight options: in the menu on a live log, on the page itself in a static one (which has no menu)
+   const hlList = (inMenu: boolean, close?: (refocus?: boolean) => void) => (
+     <SelectorRow as="ol" rowRef={inMenu ? undefined : hlRow} className={inMenu ? "lg-hl-menu" : "lg-hl-list dh-rowfade"} tabIndex={inMenu ? undefined : 0} aria-label="Highlight options">{hOrder.map((i) => { const h = d.highlights[i]; return (
+-      <li key={i}><button id={inMenu ? undefined : `${uid}option-${i}`} type="button" className={`lg-hl tone-${h.colour}`} aria-pressed={note === i} aria-label={`H${num[i]}: ${h.why}`} onClick={ev => { if (inMenu) { openNote(i, null, ev.currentTarget); close?.(false); return; } if(note===i&&activeLine===null)closeNote();else openNote(i,null,ev.currentTarget); }}><b>H{num[i]}</b> · {hlName(h)}{inMenu ? <span className="lg-hl-why"> — {h.why}</span> : null}</button></li>
++      <li className="dh-control" key={i}><button id={inMenu ? undefined : `${uid}option-${i}`} type="button" className={(`lg-hl tone-${h.colour}`) + " dh-control"} aria-pressed={note === i} aria-label={`H${num[i]}: ${h.why}`} onClick={ev => { if (inMenu) { openNote(i, null, ev.currentTarget); close?.(false); return; } if(note===i&&activeLine===null)closeNote();else openNote(i,null,ev.currentTarget); }}><b>H{num[i]}</b> · {hlName(h)}{inMenu ? <span className="lg-hl-why"> — {h.why}</span> : null}</button></li>
+     ); })}</SelectorRow>
+   );
+   // the filter words: in the Options menu on the page; in a static copy (no menu) under the lines
+@@ -140,11 +140,11 @@ export default function LogView({ data: d, static: stp }: PartViewProps<D>) {
+     <div className="lg-menu">
+       <div className="dh-menu-sec" data-dh-slot="levels"><div className="dh-menu-h" id={`${uid}lv`}>Show levels</div>
+         <SelectorRow className="dh-menu-row" role="group" aria-labelledby={`${uid}lv`}>{LEVELS.map((l) => (
+-          <button key={l} type="button" className={`dh-opt lg-lvbtn lv-${l}`} aria-pressed={on[l]} onClick={() => setOn((s) => ({ ...s, [l]: !s[l] }))}>{l} <span className="lg-n">{counts[l] ?? 0}</span></button>
++          <button key={l} type="button" className={(`dh-opt lg-lvbtn lv-${l}`) + " dh-control"} aria-pressed={on[l]} onClick={() => setOn((s) => ({ ...s, [l]: !s[l] }))}>{l} <span className="lg-n">{counts[l] ?? 0}</span></button>
+         ))}</SelectorRow></div>
+       <div className="dh-menu-sec"><div className="dh-menu-h" id={`${uid}tm`}>Times</div>
+         <SelectorRow className="dh-menu-row" role="group" aria-labelledby={`${uid}tm`}>{TIME_MODES.map((m) => (
+-          <button key={m} type="button" className="dh-opt" aria-pressed={mode === m} disabled={m === "relative" ? !facts.counted : m !== "as-written" && !facts.dated} onClick={() => setMode(m)}>{MODE_NAMES[m]}</button>
++          <button key={m} type="button" className="dh-opt dh-control" aria-pressed={mode === m} disabled={m === "relative" ? !facts.counted : m !== "as-written" && !facts.dated} onClick={() => setMode(m)}>{MODE_NAMES[m]}</button>
+         ))}</SelectorRow>
+         <label className="dh-menu-h" htmlFor={`${uid}zn`}>Time zone</label>
+         <select id={`${uid}zn`} value={zone} disabled={!moved} onChange={(e) => setZone(e.target.value)}>
+@@ -156,7 +156,7 @@ export default function LogView({ data: d, static: stp }: PartViewProps<D>) {
+         <p className="dh-menu-note">{!facts.dated ? "These times have no date, so they cannot move to another zone." : moved ? `Times are shown in ${zoneName(zone, reader)}. A time with no zone is read as UTC.` : "Pick Time only or Date and time to choose a zone."}</p>
+       </div>
+       <div className="dh-menu-sec"><div className="dh-menu-h">Lines</div>
+-        <SelectorRow className="dh-menu-row"><button type="button" className="dh-opt lg-wrap" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>Wrap long lines: {wrap ? "on" : "off"}</button></SelectorRow></div>
++        <SelectorRow className="dh-menu-row"><button type="button" className="dh-opt lg-wrap dh-control" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>Wrap long lines: {wrap ? "on" : "off"}</button></SelectorRow></div>
+       {d.highlights.length ? <div className="dh-menu-sec" data-dh-slot="highlight"><div className="dh-menu-h">Highlights</div>{hlList(true, close)}</div> : null}
+       {counts && Object.keys(counts).length ? <LogKey counts={counts} highlights={d.highlights} folded={d.entries.some((e) => e.repeat > 1)} search={!sx.on} noH /> : null}
+       <div className="dh-menu-sec" data-dh-slot="help">{help}</div>
+@@ -175,7 +175,7 @@ export default function LogView({ data: d, static: stp }: PartViewProps<D>) {
+       ) : null}
+       <div className="lg-bar" data-dh-slot="filter">
+         <label className="lg-lab" htmlFor={`${uid}f`}>LogQL</label>
+-        <TapField><input id={`${uid}f`} className="lg-input" type="text" spellCheck={false} autoCapitalize="off" autoComplete="off" value={filter} onChange={(e) => setFilter(e.target.value)} maxLength={d.caps.readerQueryChars} placeholder={'{level="error"} |= "timeout"   or just words'} aria-describedby={`${uid}s`} /></TapField>
++        <TapField><input id={`${uid}f`} className="lg-input dh-control" type="text" spellCheck={false} autoCapitalize="off" autoComplete="off" value={filter} onChange={(e) => setFilter(e.target.value)} maxLength={d.caps.readerQueryChars} placeholder={'{level="error"} |= "timeout"   or just words'} aria-describedby={`${uid}s`} /></TapField>
+         {filter ? <button type="button" className="lg-btn" onClick={() => setFilter("")} aria-label="Clear the filter">Clear</button> : null}
+         {sx.on ? null : <span className="lg-opts"><OptionsMenu label="Options" title="Log options" badge={changed} badgeLabel={`${changed} setting${changed === 1 ? "" : "s"} changed`}>{({ close }) => menu(close)}</OptionsMenu></span>}
+       </div>
+diff --git a/src/parts/pdf/view.tsx b/src/parts/pdf/view.tsx
+index cc61c0c..f326075 100644
+--- a/src/parts/pdf/view.tsx
++++ b/src/parts/pdf/view.tsx
+@@ -364,8 +364,8 @@ export default function PdfView({ data: spec, static: stp }: PartViewProps<PdfSp
+         <span className="pv-zoom" aria-live="polite">{Math.round(scale * 100)}%</span>
+         <button type="button" className="m-ctl" onClick={() => zoom(1.25)} disabled={!ready || scale >= MAX_ZOOM} aria-label={STR.zoomIn} title={STR.zoomIn}><Icon n="plus" /></button>
+         <SelectorRow className="pv-fit" role="group" aria-label={STR.fit}>
+-          <button type="button" className="m-ctl" onClick={() => setMode("fitw")} disabled={!ready} aria-pressed={mode === "fitw"} aria-label={STR.fitWidth} title={STR.fitWidth}><Icon n="fitw" /></button>
+-          <button type="button" className="m-ctl" onClick={() => setMode("fitp")} disabled={!ready} aria-pressed={mode === "fitp"} aria-label={STR.fitPage} title={STR.fitPage}><Icon n="fitp" /></button>
++          <button type="button" className="m-ctl dh-control" onClick={() => setMode("fitw")} disabled={!ready} aria-pressed={mode === "fitw"} aria-label={STR.fitWidth} title={STR.fitWidth}><Icon n="fitw" /></button>
++          <button type="button" className="m-ctl dh-control" onClick={() => setMode("fitp")} disabled={!ready} aria-pressed={mode === "fitp"} aria-label={STR.fitPage} title={STR.fitPage}><Icon n="fitp" /></button>
+         </SelectorRow>
+         <button type="button" className="m-ctl" onClick={() => { setSearching((s) => !s); window.setTimeout(() => qin.current?.focus(), 0); }} disabled={!ready} aria-expanded={searching} aria-label={STR.findInPdf} title={STR.findInPdf}><Icon n="search" /></button>
+         <button type="button" className="m-ctl has-text pv-edit-btn" onClick={() => setEditing((e) => !e)} disabled={!ready} aria-expanded={editing} aria-controls={editId} title={T.editTitle}>{T.edit}{total ? <span className="pv-badge" aria-label={`${total} edits`}>{total}</span> : null}</button>
+@@ -374,12 +374,12 @@ export default function PdfView({ data: spec, static: stp }: PartViewProps<PdfSp
+       {editing && !sx.on ? (
+         <div className="pv-edit" id={editId} data-dh-slot="edit" role="group" aria-label={T.editTitle}>
+           <SelectorRow className="pv-tools" role="group" aria-label={`${T.highlight}, ${T.note}, ${T.undo}`}>
+-            <button type="button" className="pv-tool" onClick={highlight} disabled={!hasSel}>{T.highlight}</button>
+-            <span className="pv-colours" role="radiogroup" aria-label={T.colour}>
+-              {colorsOf.map((c) => <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={T.colours[c]} title={T.colours[c]} className="pv-dot" data-c={c} onClick={() => setColor(c)}><i style={{ background: `rgb(${HL_COLORS[c].join(",")})` }} /></button>)}
++            <button type="button" className="pv-tool dh-control" onClick={highlight} disabled={!hasSel}>{T.highlight}</button>
++            <span className="pv-colours dh-control" role="radiogroup" aria-label={T.colour}>
++              {colorsOf.map((c) => <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={T.colours[c]} title={T.colours[c]} className="pv-dot dh-control" data-c={c} onClick={() => setColor(c)}><i style={{ background: `rgb(${HL_COLORS[c].join(",")})` }} /></button>)}
+             </span>
+-            <button type="button" className="pv-tool" onClick={() => { setTool((t) => (t === "note" ? "none" : "note")); setPop(null); }} aria-pressed={tool === "note"}>{T.note}</button>
+-            <button type="button" className="pv-tool" onClick={undo} disabled={!marks.length}>{T.undo}</button>
++            <button type="button" className="pv-tool dh-control" onClick={() => { setTool((t) => (t === "note" ? "none" : "note")); setPop(null); }} aria-pressed={tool === "note"}>{T.note}</button>
++            <button type="button" className="pv-tool dh-control" onClick={undo} disabled={!marks.length}>{T.undo}</button>
+           </SelectorRow>
+           <div className="pv-tools">
+             <button type="button" className="pv-tool pv-primary" onClick={() => void download()} disabled={!ready || making}>{T.copy}</button>
+diff --git a/src/parts/trace/view.tsx b/src/parts/trace/view.tsx
+index eca6226..8a9fc88 100644
+--- a/src/parts/trace/view.tsx
++++ b/src/parts/trace/view.tsx
+@@ -284,8 +284,8 @@ export function TraceView({ spec, error, ui, stage, static: stp }: { spec: Trace
+       {spec.title && <div className="chart-title">{spec.title}</div>}
+       {!still && <div className="trace-bar" data-pop-avoid="">
+         <SelectorRow className="trace-seg dh-pill" role="group" aria-label={w.view} data-dh-slot="view">
+-          <button type="button" aria-pressed={view === "waterfall"} onClick={() => setView("waterfall")}>{w.waterfall}</button>
+-          <button type="button" aria-pressed={view === "flame"} onClick={() => setView("flame")}>{w.flame}</button>
++          <button className="dh-control" type="button" aria-pressed={view === "waterfall"} onClick={() => setView("waterfall")}>{w.waterfall}</button>
++          <button className="dh-control" type="button" aria-pressed={view === "flame"} onClick={() => setView("flame")}>{w.flame}</button>
+         </SelectorRow>
+         {view === "waterfall" && (
+           <>
+@@ -308,7 +308,7 @@ export function TraceView({ spec, error, ui, stage, static: stp }: { spec: Trace
+         <>
+           {!still && <SelectorRow className="trace-legend" data-pop-avoid="" role="group" aria-label={w.services} data-dh-slot="service">
+             {spec.services.map((s) => (
+-              <button key={s.id} type="button" className="trace-chip" aria-pressed={svcOn === s.id} onClick={() => setSvcOn(svcOn === s.id ? null : s.id)} style={{ ["--trace-svc" as any]: colourVar(s.colour), ["--trace-svc-soft" as any]: colourVar(s.colour, "soft"), ["--trace-svc-ink" as any]: colourVar(s.colour, "ink") }}>
++              <button key={s.id} type="button" className="trace-chip dh-control" aria-pressed={svcOn === s.id} onClick={() => setSvcOn(svcOn === s.id ? null : s.id)} style={{ ["--trace-svc" as any]: colourVar(s.colour), ["--trace-svc-soft" as any]: colourVar(s.colour, "soft"), ["--trace-svc-ink" as any]: colourVar(s.colour, "ink") }}>
+                 <span className="trace-dot" aria-hidden="true" />{s.label}<span className="trace-n">{s.spans}</span>
+               </button>
+             ))}
+diff --git a/src/parts/weather/view.tsx b/src/parts/weather/view.tsx
+index 6979927..d82449f 100644
+--- a/src/parts/weather/view.tsx
++++ b/src/parts/weather/view.tsx
+@@ -89,8 +89,8 @@ export function UnitsMenu({ spec, units, onChoose }: { spec: WxSpec; units: Unit
+     <div className="wx-units" role="group" aria-label={WORDS.units} data-dh-slot="units">
+       {GROUPS.filter((g) => has[g.key]).map((g) => (
+         <SelectorRow key={g.key} className="wx-ug" role="group" aria-label={g.label}>
+-          <span className="wx-ul" aria-hidden="true">{g.label}</span>
+-          <span className="wx-seg dh-pill">{g.options.map(([v, w]) => <button key={v} type="button" data-unit={`${g.key}:${v}`} aria-pressed={units[g.key] === v} onClick={() => onChoose(g.key, v)}>{w}</button>)}</span>
++          <span className="wx-ul dh-control" aria-hidden="true">{g.label}</span>
++          <span className="wx-seg dh-pill dh-control">{g.options.map(([v, w]) => <button className="dh-control" key={v} type="button" data-unit={`${g.key}:${v}`} aria-pressed={units[g.key] === v} onClick={() => onChoose(g.key, v)}>{w}</button>)}</span>
+         </SelectorRow>
+       ))}
+     </div>
+diff --git a/src/react/containers.tsx b/src/react/containers.tsx
+index be2d657..ba9c7a4 100644
+--- a/src/react/containers.tsx
++++ b/src/react/containers.tsx
+@@ -13,7 +13,7 @@ export function TabsPart({ block }: { block: TabsBlock }) {
+     <div className="tabs">
+       <SelectorRow className="tab-bar" role="tablist">
+         {tabs.map((t, k) => (
+-          <button key={k} type="button" role="tab" id={`${t.id}-t`} aria-controls={`${t.id}-p`} aria-selected={k === i} tabIndex={k === i ? 0 : -1}
++          <button className="dh-control" key={k} type="button" role="tab" id={`${t.id}-t`} aria-controls={`${t.id}-p`} aria-selected={k === i} tabIndex={k === i ? 0 : -1}
+             onClick={() => setI(k)} onKeyDown={(e) => { if (e.key === "ArrowRight") { go(i + 1, true); e.preventDefault(); } if (e.key === "ArrowLeft") { go(i - 1, true); e.preventDefault(); } }}>{t.title}</button>
+         ))}
+       </SelectorRow>
+diff --git a/src/ui/pagecharts.tsx b/src/ui/pagecharts.tsx
+index 10b57cb..47d2b02 100644
+--- a/src/ui/pagecharts.tsx
++++ b/src/ui/pagecharts.tsx
+@@ -29,10 +29,10 @@ export const PW = (ui: Ui): PW => ({ ...en, ...((ui as any).w11 ?? {}) });
+ export function ScaleToggle({ log, onChange, w }: { log: boolean; onChange: (log: boolean) => void; w: PW }) {
+   return (
+     <SelectorRow className="pc-scale" role="group" aria-label={w.axisScale} data-dh-slot="scale-toggle">
+-      <span className="pc-scale-label">{w.axisScale}</span>
+-      <span className="pc-seg">
+-        <button type="button" className="pc-seg-b" aria-pressed={!log} onClick={() => onChange(false)}>{w.linear}</button>
+-        <button type="button" className="pc-seg-b" aria-pressed={log} onClick={() => onChange(true)}>{w.log}</button>
++      <span className="pc-scale-label dh-control">{w.axisScale}</span>
++      <span className="pc-seg dh-control">
++        <button type="button" className="pc-seg-b dh-control" aria-pressed={!log} onClick={() => onChange(false)}>{w.linear}</button>
++        <button type="button" className="pc-seg-b dh-control" aria-pressed={log} onClick={() => onChange(true)}>{w.log}</button>
+       </span>
+     </SelectorRow>
+   );
+@@ -120,7 +120,7 @@ export function Calculator({ calc, controls, vals, set, reset, vars, isStatic, w
+   };
+   return (
+     <div className="pc-calc" data-dh-slot="calculator" data-inputs={calc.inputLook} data-formulas={calc.formulaLook}>
+-      {!isStatic && presets.length > 0 && <SelectorRow className="pc-presets" role="group" aria-label={w.presets} data-dh-slot="presets">{presets.map((c) => <button key={c.name} type="button" className="btn btn-s" onClick={() => { for (const [k, v] of Object.entries(c.set ?? {})) set(k, v as Val); }}>{c.label ?? c.name}</button>)}</SelectorRow>}
++      {!isStatic && presets.length > 0 && <SelectorRow className="pc-presets" role="group" aria-label={w.presets} data-dh-slot="presets">{presets.map((c) => <button key={c.name} type="button" className="btn btn-s dh-control" onClick={() => { for (const [k, v] of Object.entries(c.set ?? {})) set(k, v as Val); }}>{c.label ?? c.name}</button>)}</SelectorRow>}
+       <section className="pc-in" aria-label={w.inputs}>
+         <div className="pc-head"><h4 className="pc-h">{w.inputs}</h4>{!isStatic && <div className="pc-actions"><button type="button" className="btn btn-s btn-quiet" onClick={reset}><ResetIco />{w.reset}</button></div>}</div>
+         {isStatic ? (
+diff --git a/src/ui/parts.tsx b/src/ui/parts.tsx
+index 0a13240..a59ec31 100644
+--- a/src/ui/parts.tsx
++++ b/src/ui/parts.tsx
+@@ -43,17 +43,17 @@ export function Controls(p: { ui: Ui; i: number; n: number; onGo: (k: number) =>
+   }, [n, p.slider, !!p.children]);
+   return (
+     <SelectorRow rowRef={row} {...countTip.bind} className="ctl" role="group" aria-label={p.label ?? ui.step} data-measured={compact !== null || undefined} data-compact={compact || undefined}>
+-      <button type="button" className="btn" onClick={() => p.onGo(i - 1)} disabled={i <= 0} title={p.stepNames?.[i - 1] || undefined}>{ui.back}</button>
+-      {p.onPlay && <button type="button" className="btn btn-play" onClick={p.onPlay} aria-pressed={!!p.playing}>{p.playing ? ui.pause : ui.play}{p.playing && p.dwell ? <span className="ctl-tick-mask" aria-hidden="true"><span key={i} className="ctl-tick" style={{ animationDuration: `${Math.round(p.dwell)}ms` }} /></span> : null}</button>}
+-      {p.onPlay && p.onSpeed && <button type="button" className="btn btn-speed" onClick={p.onSpeed} aria-label={`${ui.speed ?? "Speed"} ${speedText(p.speed ?? 1)}`} title={ui.speed ?? "Speed"}>{speedText(p.speed ?? 1)}</button>}
+-      <div className="ctl-mid">
++      <button type="button" className="btn dh-control" onClick={() => p.onGo(i - 1)} disabled={i <= 0} title={p.stepNames?.[i - 1] || undefined}>{ui.back}</button>
++      {p.onPlay && <button type="button" className="btn btn-play dh-control" onClick={p.onPlay} aria-pressed={!!p.playing}>{p.playing ? ui.pause : ui.play}{p.playing && p.dwell ? <span className="ctl-tick-mask" aria-hidden="true"><span key={i} className="ctl-tick" style={{ animationDuration: `${Math.round(p.dwell)}ms` }} /></span> : null}</button>}
++      {p.onPlay && p.onSpeed && <button type="button" className="btn btn-speed dh-control" onClick={p.onSpeed} aria-label={`${ui.speed ?? "Speed"} ${speedText(p.speed ?? 1)}`} title={ui.speed ?? "Speed"}>{speedText(p.speed ?? 1)}</button>}
++      <div className="ctl-mid dh-control">
+         {p.children ?? (p.slider !== false && n > 1 ? (
+           <input type="range" className="ctl-range" min={0} max={n - 1} step={1} value={i} aria-label={ui.step} aria-valuetext={`${ui.step} ${i + 1} / ${n}${p.stepNames?.[i] ? ": " + p.stepNames[i] : ""}`} title={p.stepNames?.[i] || undefined} onChange={(e) => p.onGo(+e.currentTarget.value)} style={{ ["--pct" as any]: `${n > 1 ? (i / (n - 1)) * 100 : 0}%` }} />
+         ) : null)}
+         {!p.children && p.slider !== false && n > 1 && p.bands && p.bands.length > 0 && <span className="ctl-bands" aria-hidden="true">{p.bands.map((b, k) => <span key={k} className={`ctl-band d-${b.depth}`} title={b.label} style={{ left: `${(b.from / (n - 1)) * 100}%`, width: `${(Math.max(0.5, b.to - b.from) / (n - 1)) * 100}%` }} />)}</span>}
+-        <button type="button" className="ctl-count" aria-live="polite" data-note-id="step:current" data-note-words={countWords} aria-label={countWords}>{i + 1} / {n}</button>
++        <button type="button" className="ctl-count dh-control" aria-live="polite" data-note-id="step:current" data-note-words={countWords} aria-label={countWords}>{i + 1} / {n}</button>
+       </div>
+-      <button type="button" className="btn btn-go" onClick={() => p.onGo(i + 1)} disabled={p.nextDisabled ?? i >= n - 1} title={p.stepNames?.[i + 1] || undefined}>{ui.next}</button>
++      <button type="button" className="btn btn-go dh-control" onClick={() => p.onGo(i + 1)} disabled={p.nextDisabled ?? i >= n - 1} title={p.stepNames?.[i + 1] || undefined}>{ui.next}</button>
+       {countTip.node}
+     </SelectorRow>
+   );
+@@ -218,8 +218,8 @@ export function Editor({ files, steps, ui, rows, static: stp }: { files: EdFile[
+             <span className="cw-num">{k + 1}</span><span className="ide-step-t">{step ? step.title : ui.original}</span>
+             {step && step.removed.length > 0 && (
+               <SelectorRow as="span" className="seg dh-pill" role="group" aria-label={ui.beforeAfter}>
+-                <button type="button" aria-pressed={before} onClick={() => setBefore(true)}>{ui.before}</button>
+-                <button type="button" aria-pressed={!before} onClick={() => setBefore(false)}>{ui.after2}</button>
++                <button className="dh-control" type="button" aria-pressed={before} onClick={() => setBefore(true)}>{ui.before}</button>
++                <button className="dh-control" type="button" aria-pressed={!before} onClick={() => setBefore(false)}>{ui.after2}</button>
+               </SelectorRow>
+             )}
+           </div>
+diff --git a/src/ui/stage.tsx b/src/ui/stage.tsx
+index 25711bd..d5474de 100644
+--- a/src/ui/stage.tsx
++++ b/src/ui/stage.tsx
+@@ -338,7 +338,7 @@ export function Stage({ src, roles, ui, static: stp, srText, hydrate }: { src: S
+       {srText && <p className="sr-only">{srText}</p>}
+       {n > 0 && !st.on && (
+         <div className="stg-foot">
+-          <SelectorRow as="ol" className="stg-steps" aria-label={ui.step}>{titles.map((t, i) => <li key={i}><button type="button" className="stg-stepbtn" data-bar-step={i + 1} aria-current={i + 1 === k ? "step" : undefined} onClick={() => go(i + 1)} aria-label={`${i + 1} ${t}`}><span className="stg-num">{i + 1}</span><span className="stg-stepname"> {t}</span></button></li>)}</SelectorRow>
++          <SelectorRow as="ol" className="stg-steps" aria-label={ui.step}>{titles.map((t, i) => <li className="dh-control" key={i}><button type="button" className="stg-stepbtn dh-control" data-bar-step={i + 1} aria-current={i + 1 === k ? "step" : undefined} onClick={() => go(i + 1)} aria-label={`${i + 1} ${t}`}><span className="stg-num">{i + 1}</span><span className="stg-stepname"> {t}</span></button></li>)}</SelectorRow>
+           {/* every step's caption sits, hidden, in the same grid cell as the shown one, so the caption is as tall as the tallest from the
+  first step and a caption that wraps to one more line never moves what is under the stage */}
+           <div className="stg-capbox"><p className="stg-cap" data-bar-caption="">{step?.caption}</p>{m.steps.map((s, i) => <p key={i} className="stg-cap stg-cap-room" aria-hidden="true">{s.caption}</p>)}</div>
+diff --git a/test/css-control-markers.test.ts b/test/css-control-markers.test.ts
+new file mode 100644
+index 0000000..c7dccd4
+--- /dev/null
++++ b/test/css-control-markers.test.ts
+@@ -0,0 +1,39 @@
++import { expect, test } from "bun:test";
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++import ts from "typescript";
++
++test("every authored selector-row child/control and touch field carries the CSS bucket class", () => {
++  const root = join(import.meta.dir, ".."), missing: string[] = [];
++  let checked = 0;
++  for (const path of new Bun.Glob("src/**/*.tsx").scanSync(root)) {
++    const source = readFileSync(join(root, path), "utf8");
++    if (!source.includes("<SelectorRow") && !source.includes("<TapField")) continue;
++    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
++    const visit = (node: ts.Node) => {
++      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
++        const tag = node.tagName.getText(file);
++        if (/^[a-z]/.test(tag)) {
++          let owner = node.parent, nativeDepth = 0, row = false, tap = false;
++          if (ts.isJsxElement(owner) && owner.openingElement === node) owner = owner.parent;
++          for (let p: ts.Node | undefined = owner; p; p = p.parent) {
++            if (!ts.isJsxElement(p)) continue;
++            const parent = p.openingElement.tagName.getText(file);
++            if (parent === "SelectorRow") { row = true; break; }
++            if (parent === "TapField") { tap = true; break; }
++            if (/^[a-z]/.test(parent)) nativeDepth++;
++          }
++          if ((row && (nativeDepth === 0 || tag === "button" || tag === "label")) || (tap && nativeDepth === 0)) {
++            checked++;
++            const cls = node.attributes.properties.find(a => ts.isJsxAttribute(a) && a.name.getText(file) === "className");
++            if (!cls || !/\bdh-control\b/.test(cls.getText(file))) missing.push(`${path}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`);
++          }
++        }
++      }
++      ts.forEachChild(node, visit);
++    };
++    visit(file);
++  }
++  expect(checked).toBeGreaterThan(50);
++  expect(missing).toEqual([]);
++});
+diff --git a/test/css-rule-tails.test.ts b/test/css-rule-tails.test.ts
+new file mode 100644
+index 0000000..cbed0a7
+--- /dev/null
++++ b/test/css-rule-tails.test.ts
+@@ -0,0 +1,22 @@
++import { expect, test } from "bun:test";
++import { buildCss } from "../scripts/build-css";
++import { hasClassTail, unbucketedSelectors } from "../scripts/css-rule-tails";
++const allowed = await Bun.file(new URL("./fixtures/css-rule-tails-allowed.json", import.meta.url)).json() as { reason: string; selectors: string[] }[];
++
++test("new stylesheet rules use a class on the subject, or have an explicit exception", () => {
++  const actual = unbucketedSelectors(buildCss());
++  const exceptions = allowed.flatMap(group => {
++    expect(group.reason.length).toBeGreaterThan(20);
++    return group.selectors;
++  });
++  expect(actual.filter(s => !exceptions.includes(s))).toEqual([]);
++  // Removing a broad rule should remove its exception too.
++  expect(exceptions.filter(s => !actual.includes(s))).toEqual([]);
++});
++
++test("the guard rejects universal, structural, native and functional-only subjects", () => {
++  for (const tail of ["*", ":first-child", ":last-child", "p", "button[type]:disabled", ":not(.skip)", ":is(.a,.b)", "*:has(.child)", "::before"])
++    expect(hasClassTail(`.dh-doc .parent > ${tail}`)).toBe(false);
++  for (const tail of [".child", "button.child", ".child:first-child", ".child:has(> .nested)", ".child::after"])
++    expect(hasClassTail(`.dh-doc .parent > ${tail}`)).toBe(true);
++});
+diff --git a/test/fixtures/css-rule-tails-allowed.json b/test/fixtures/css-rule-tails-allowed.json
+new file mode 100644
+index 0000000..93d61be
+--- /dev/null
++++ b/test/fixtures/css-rule-tails-allowed.json
+@@ -0,0 +1,631 @@
++[
++  {
++    "reason": "Universal motion stops must cover every descendant and pseudo-element, including host content and future parts; the document-wide box-sizing reset also needs the universal subject.",
++    "selectors": [
++      ".dh-doc *",
++      ".dh-doc *::after",
++      ".dh-doc *::before",
++      ".dh-doc .ck[data-dh-static] *",
++      ".dh-doc .flame[data-dh-static] *",
++      ".dh-doc .gantt[data-dh-static] *",
++      ".dh-doc .map[data-dh-static] *",
++      ".dh-doc .map[data-dh-static] .map-place-acts button",
++      ".dh-doc .map[data-dh-static] .map-values ul",
++      ".dh-doc .trace[data-dh-static] *",
++      ".dh-doc [data-dh-motion=\"off\"] .dh-dg *",
++      ".dh-doc [data-dh-motion=\"off\"] .wx-icon *",
++      ".dh-doc [data-dh-static] *",
++      ".dh-doc [data-dh-static] *::after",
++      ".dh-doc [data-dh-static] *::before",
++      ".dh-doc[data-dh-motion=\"off\"] *",
++      ".dh-doc[data-dh-motion=\"off\"] *::after",
++      ".dh-doc[data-dh-motion=\"off\"] *::before"
++    ]
++  },
++  {
++    "reason": "Third-party PDF annotation markup is owned by the PDF renderer, including generated native controls and attribute-only nodes.",
++    "selectors": [
++      ".dh-doc .annotationLayer .buttonWidgetAnnotation.checkBox input:checked",
++      ".dh-doc .annotationLayer .buttonWidgetAnnotation.radioButton input",
++      ".dh-doc .annotationLayer .buttonWidgetAnnotation.radioButton input:checked",
++      ".dh-doc .annotationLayer .buttonWidgetAnnotation:is(.checkBox, .radioButton) input",
++      ".dh-doc .annotationLayer .buttonWidgetAnnotation:is(.checkBox, .radioButton) input:focus-visible",
++      ".dh-doc .annotationLayer .textWidgetAnnotation textarea",
++      ".dh-doc .annotationLayer :is(.textWidgetAnnotation :is(input, textarea), .choiceWidgetAnnotation select):focus",
++      ".dh-doc .annotationLayer :is(.textWidgetAnnotation :is(input, textarea), .choiceWidgetAnnotation select, .buttonWidgetAnnotation:is(.checkBox, .radioButton) input)",
++      ".dh-doc .annotationLayer :is(.textWidgetAnnotation :is(input, textarea), .choiceWidgetAnnotation select, .buttonWidgetAnnotation:is(.checkBox, .radioButton) input):hover",
++      ".dh-doc .annotationLayer :is(.textWidgetAnnotation :is(input, textarea), .choiceWidgetAnnotation select, .buttonWidgetAnnotation:is(.checkBox, .radioButton) input)[disabled]",
++      ".dh-doc .annotationLayer [data-canvas-name]",
++      ".dh-doc .annotationLayer section",
++      ".dh-doc .textLayer .markedContent span:not(.markedContent)",
++      ".dh-doc .textLayer ::selection",
++      ".dh-doc .textLayer :is(span, br)",
++      ".dh-doc .textLayer > :not(.markedContent)"
++    ]
++  },
++  {
++    "reason": "Existing structural and functional selectors outside the measured selector-row and readout changes retain their matching set and specificity; narrowing them needs separate markup and visual coverage.",
++    "selectors": [
++      ".dh-doc .callout p:last-child",
++      ".dh-doc .cmp-table tbody tr:last-child > *",
++      ".dh-doc .column > :first-child",
++      ".dh-doc .column > :last-child",
++      ".dh-doc .dh-ix-fallback > :first-child",
++      ".dh-doc .dh-ix-fallback > :last-child",
++      ".dh-doc .dh-media :is(button, a, input, [role=\"slider\"], [tabindex=\"0\"], [tabindex=\"-1\"]):focus-visible",
++      ".dh-doc .dh-selector-line > [data-dh-selector]:where(:not(.dh-pill))",
++      ".dh-doc .dh-selector-line > [data-dh-selector]:where(:not(.dh-pill))::-webkit-scrollbar",
++      ".dh-doc .dh-tap-field:not(.is-fit) > input",
++      ".dh-doc .dh-tap-field:not(.is-fit) > input:focus-visible",
++      ".dh-doc .dx :is(.dx-btn, .dx-more)",
++      ".dh-doc .dx :is(.dx-btn, .dx-more, .dx-sort)",
++      ".dh-doc .dx :is(.dx-btn, .dx-more, .dx-sort)::after",
++      ".dh-doc .dx :is(.dx-columns, .dx-filters, .dx-sql)",
++      ".dh-doc .dx :is(.dx-columns, .dx-filters, .dx-sql) > summary",
++      ".dh-doc .dx :is(.dx-columns, .dx-filters, .dx-sql) > summary::after",
++      ".dh-doc .dx-row:not(.is-cont) .dx-v a",
++      ".dh-doc .gr-kb-list button:not(:focus)",
++      ".dh-doc .gr-list li > button:not(.gr-btn)",
++      ".dh-doc .gr-list li > button:not(.gr-btn):hover",
++      ".dh-doc .lg :is(.lg-btn, .dh-menu-btn)",
++      ".dh-doc .lg :is(.lg-btn, .dh-menu-btn)::after",
++      ".dh-doc .llm-text p:last-child",
++      ".dh-doc .m-ctl:has(.m-ctl-n) svg",
++      ".dh-doc .math mi:not(.math-it)",
++      ".dh-doc .scn-ent.is-down > *:not(.scn-x)",
++      ".dh-doc .stack > :not(.is-active)",
++      ".dh-doc .win-dots i:nth-child(2)",
++      ".dh-doc .win-dots i:nth-child(3)",
++      ".dh-doc :is(h1, h2, h3, h4)",
++      ".dh-doc :where(.dh-media) button",
++      ".dh-doc :where(.eng-p)",
++      ".dh-doc figure.part :is(.dh-hold, .dh-var, [data-dh-held])",
++      ".dh-doc figure.part > :not(.dh-turn)",
++      ".dh-doc figure.part:is([data-dh-part=\"terminal\"], [data-dh-part=\"compare\"], [data-dh-part=\"calendar\"], [data-dh-part=\"gantt\"], [data-dh-part=\"graph\"], [data-dh-part=\"er\"], [data-dh-part=\"state\"], [data-dh-part=\"class\"], [data-dh-part=\"alignment\"], [data-dh-part=\"map\"], [data-dh-part=\"audio\"], [data-dh-part=\"lottie\"], [data-dh-part=\"pdf\"], [data-dh-part=\"video\"])[data-dh-shown=\"live\"] > :not(.dh-turn)",
++      ".dh-doc figure.part[data-dh-shown=\"live\"] :is(.dh-hold, .dh-var, [data-dh-held])",
++      ".dh-doc figure.part[data-dh-shown] :is(.dh-hold, .dh-var, [data-dh-held])",
++      ".dh-doc figure.part[data-dh-shown] > :not(.dh-turn)",
++      ".dh-doc figure:has(.chart[data-dh-layout=\"calculator\"])",
++      ".dh-doc figure:has(> .chart[data-dh-layout=\"calculator\"])",
++      ".dh-doc li:has(.dh-mouse)",
++      ".dh-doc tbody tr:last-child td",
++      ".dh-doc tbody tr:last-child th",
++      ".dh-doc.dh-diff .dh-cell :is(svg, img, video, canvas)",
++      ".dh-doc.dh-diff .dh-cell > .dh-doc > :first-child",
++      ".dh-doc.dh-diff .dh-cell > .dh-doc > :last-child",
++      ".dh-doc.dh-diff .dh-tbl tr.dh-row-del > td:first-child",
++      ".dh-doc.dh-diff .dh-tbl tr.dh-row-del > th:first-child",
++      ".dh-doc.dh-diff .dh-tbl tr.dh-row-ins > td:first-child",
++      ".dh-doc.dh-diff .dh-tbl tr.dh-row-ins > th:first-child",
++      ".dh-doc.dh-diff .diff[data-wrap=\"on\"] .diff-sp > tbody > tr:not(.diff-l)",
++      ".dh-doc.dh-diff .diff[data-wrap=\"on\"] .diff-sp > tbody > tr:not(.diff-l) > td",
++      ".dh-doc:not([data-dh-page-static]) figure.part:not(.dh-doc[data-dh-live] *):has(> .dh-turn):not([data-dh-shown]) :is(.dh-hold, .dh-var, [data-dh-held])",
++      ".dh-doc:not([data-dh-page-static]) figure.part:not(.dh-doc[data-dh-live] *):is([data-dh-part=\"terminal\"], [data-dh-part=\"compare\"], [data-dh-part=\"calendar\"], [data-dh-part=\"gantt\"], [data-dh-part=\"graph\"], [data-dh-part=\"er\"], [data-dh-part=\"state\"], [data-dh-part=\"class\"], [data-dh-part=\"alignment\"], [data-dh-part=\"map\"], [data-dh-part=\"audio\"], [data-dh-part=\"lottie\"], [data-dh-part=\"pdf\"], [data-dh-part=\"video\"]):has(> .dh-turn):not([data-dh-shown]) > :not(.dh-turn)",
++      ".dh-doc:not([data-dh-page-static]) figure.part:not([data-dh-page-static] *):has(> .dh-turn):not([data-dh-shown]) :is(.dh-hold, .dh-var, [data-dh-held])",
++      ".dh-doc:not([data-dh-page-static]) figure.part:not([data-dh-page-static] *):is([data-dh-part=\"terminal\"], [data-dh-part=\"compare\"], [data-dh-part=\"calendar\"], [data-dh-part=\"gantt\"], [data-dh-part=\"graph\"], [data-dh-part=\"er\"], [data-dh-part=\"state\"], [data-dh-part=\"class\"], [data-dh-part=\"alignment\"], [data-dh-part=\"map\"], [data-dh-part=\"audio\"], [data-dh-part=\"lottie\"], [data-dh-part=\"pdf\"], [data-dh-part=\"video\"]):has(> .dh-turn):not([data-dh-shown]) > :not(.dh-turn)",
++      ".dh-doc[data-dh-variant=\"bold\"] :is(.callout)",
++      ".dh-doc[data-dh-variant=\"bold\"] :is(.term, .cw, .ide, .fx, .chart, .scn, .dg, .tl, .al, .code-block, .table-wrap)",
++      ".dh-doc[data-dh-variant=\"bold\"] :is(h1, h2, h3, h4)",
++      ".dh-doc[data-dh-variant=\"flat\"] :is(.term, .cw, .ide, .fx, .chart, .scn, .dg, .tl, .al, .code-block, .callout, .acc-item, .tabs)"
++    ]
++  },
++  {
++    "reason": "Existing native HTML and attribute subjects style Markdown, custom slots and other part controls; their markup has no shared subject class. Kept unchanged outside the measured optimization.",
++    "selectors": [
++      ".dh-doc .acc-item summary",
++      ".dh-doc .al-row span",
++      ".dh-doc .am-cue mark",
++      ".dh-doc .am-flag svg",
++      ".dh-doc .am-search input",
++      ".dh-doc .am-title b",
++      ".dh-doc .am-wave canvas",
++      ".dh-doc .ann i",
++      ".dh-doc .ann-event i",
++      ".dh-doc .ann-range i",
++      ".dh-doc .ann-threshold span",
++      ".dh-doc .ca-chip.ca-un rect",
++      ".dh-doc .cal :focus-visible",
++      ".dh-doc .cal-allday b",
++      ".dh-doc .cal-chip b",
++      ".dh-doc .cal-chip em",
++      ".dh-doc .cal-chipbtn i",
++      ".dh-doc .cal-chipbtn[aria-pressed=\"false\"] i",
++      ".dh-doc .cal-dots i",
++      ".dh-doc .cal-ev b",
++      ".dh-doc .cal-ev span",
++      ".dh-doc .cal-ev.is-narrow span",
++      ".dh-doc .cal-mh span",
++      ".dh-doc .cal-pick input[type=\"date\"]",
++      ".dh-doc .cal-pick input[type=\"date\"]::-webkit-calendar-picker-indicator",
++      ".dh-doc .cal-static h3",
++      ".dh-doc .cal-static-list li",
++      ".dh-doc .cal-static-list p",
++      ".dh-doc .cal-static-list strong",
++      ".dh-doc .cal-tz select",
++      ".dh-doc .cal-tz select:hover",
++      ".dh-doc .callout-icon svg",
++      ".dh-doc .cc select",
++      ".dh-doc .cc select:disabled",
++      ".dh-doc .cc select:hover",
++      ".dh-doc .cc-slider input[type=\"range\"]",
++      ".dh-doc .cc-slider input[type=\"range\"]::-moz-range-progress",
++      ".dh-doc .cc-slider input[type=\"range\"]::-moz-range-thumb",
++      ".dh-doc .cc-slider input[type=\"range\"]::-moz-range-track",
++      ".dh-doc .cc-slider input[type=\"range\"]::-webkit-slider-runnable-track",
++      ".dh-doc .cc-slider input[type=\"range\"]::-webkit-slider-thumb",
++      ".dh-doc .cc-slider input[type=\"range\"]:disabled",
++      ".dh-doc .cc-slider input[type=\"range\"]:hover::-webkit-slider-thumb",
++      ".dh-doc .cc-toggle input",
++      ".dh-doc .cc-toggle input::after",
++      ".dh-doc .cc-toggle input:disabled",
++      ".dh-doc .cc-toggle input[role=\"switch\"]",
++      ".dh-doc .cc-toggle input[role=\"switch\"]::after",
++      ".dh-doc .cc-toggle input[role=\"switch\"]:checked",
++      ".dh-doc .cc-toggle input[role=\"switch\"]:checked::after",
++      ".dh-doc .cc-toggle input[type=\"checkbox\"]",
++      ".dh-doc .cc-toggle input[type=\"checkbox\"]::after",
++      ".dh-doc .cc-toggle input[type=\"checkbox\"]:checked",
++      ".dh-doc .cc-toggle input[type=\"checkbox\"]:checked::after",
++      ".dh-doc .cc-toggle input[type=\"checkbox\"]:focus-visible",
++      ".dh-doc .ch-pre code",
++      ".dh-doc .ch-row > div",
++      ".dh-doc .chart svg",
++      ".dh-doc .chart-anns ol",
++      ".dh-doc .chart-anns ul",
++      ".dh-doc .chart-note-key li",
++      ".dh-doc .chart-note-key ul",
++      ".dh-doc .chart-svg text",
++      ".dh-doc .chart-table summary",
++      ".dh-doc .chart-tip b",
++      ".dh-doc .ck .chart-table > summary",
++      ".dh-doc .ck-cal-wd span",
++      ".dh-doc .ck-core circle",
++      ".dh-doc .ck-core[role=\"button\"]:hover circle",
++      ".dh-doc .ck-key i",
++      ".dh-doc .ck-mark line",
++      ".dh-doc .ck-mark:focus-visible line",
++      ".dh-doc .ck-mark:hover line",
++      ".dh-doc .cmp-bar i",
++      ".dh-doc .cmp-bar-key i",
++      ".dh-doc .cmp-legend li",
++      ".dh-doc .cmp-star svg",
++      ".dh-doc .cmp-table td",
++      ".dh-doc .cmp-table td[data-best]",
++      ".dh-doc .cmp-table td[data-pick]",
++      ".dh-doc .cmp-table th",
++      ".dh-doc .cmp-table thead th",
++      ".dh-doc .cmp-table thead th[data-pick]",
++      ".dh-doc .cmp-tabs button",
++      ".dh-doc .cmp-tabs button:focus-visible",
++      ".dh-doc .cmp-tabs button[aria-pressed=\"true\"]",
++      ".dh-doc .cmp-tabs button[aria-pressed=\"true\"][data-c]",
++      ".dh-doc .cmp[data-narrow] .cmp-table td",
++      ".dh-doc .cmp[data-narrow] .cmp-table thead th",
++      ".dh-doc .cmp[data-view=\"single\"] .cmp-table td",
++      ".dh-doc .cmp[data-view=\"single\"] .cmp-table thead th",
++      ".dh-doc .cmpi-grip svg",
++      ".dh-doc .coderef code",
++      ".dh-doc .cw-file b",
++      ".dh-doc .cw-note p",
++      ".dh-doc .dh-dg *",
++      ".dh-doc .dh-dg [tabindex]:focus-visible",
++      ".dh-doc .dh-error b",
++      ".dh-doc .dh-media *",
++      ".dh-doc .dh-media *::after",
++      ".dh-doc .dh-media *::before",
++      ".dh-doc .dh-menu .dh-selector-line > [data-dh-selector]",
++      ".dh-doc .dh-menu [tabindex]:focus-visible",
++      ".dh-doc .dh-menu button:focus-visible",
++      ".dh-doc .dh-menu select",
++      ".dh-doc .dh-menu select:disabled",
++      ".dh-doc .dh-menu select:focus-visible",
++      ".dh-doc .dh-menu select:hover",
++      ".dh-doc .dh-note b",
++      ".dh-doc .dh-pill > button",
++      ".dh-doc .dh-pill > button[aria-pressed=\"false\"]:hover",
++      ".dh-doc .dh-pill > button[aria-pressed=\"true\"]",
++      ".dh-doc .dh-pill > button[type]:disabled",
++      ".dh-doc .dh-pill > button[type]:focus-visible",
++      ".dh-doc .dh-pill > button[type][aria-pressed=\"true\"]",
++      ".dh-doc .dh-pill > button[type][aria-pressed]",
++      ".dh-doc .dh-pop-row b",
++      ".dh-doc .dh-selector-line > [data-dh-selector]:focus-visible",
++      ".dh-doc .dh-seq .seq-head rect",
++      ".dh-doc .dh-static-steps details > summary",
++      ".dh-doc .dh-static-steps details > summary:focus-visible",
++      ".dh-doc .dh-static-steps li[aria-current]",
++      ".dh-doc .dh-static-steps ol",
++      ".dh-doc .dh-step-title > span",
++      ".dh-doc .dh-svg text",
++      ".dh-doc .dh-tap-field.is-fit > select",
++      ".dh-doc .dh-tap-field.is-fit > select:focus-visible",
++      ".dh-doc .diff table",
++      ".dh-doc .diff td",
++      ".dh-doc .diff tr.is-add td",
++      ".dh-doc .diff tr.is-del td",
++      ".dh-doc .diff-gap td",
++      ".dh-doc .diff-hunk td",
++      ".dh-doc .diff-sq i",
++      ".dh-doc .dl-chip code",
++      ".dh-doc .dx .dx-column-options label",
++      ".dh-doc .dx .dx-columns summary",
++      ".dh-doc .dx .dx-filter select",
++      ".dh-doc .dx .dx-filters summary",
++      ".dh-doc .dx .dx-sql summary",
++      ".dh-doc .dx button",
++      ".dh-doc .dx button:focus-visible",
++      ".dh-doc .dx input:focus-visible",
++      ".dh-doc .dx summary:focus-visible",
++      ".dh-doc .dx-column-options input",
++      ".dh-doc .dx-column-options input[type=\"checkbox\"]",
++      ".dh-doc .dx-column-options input[type=\"checkbox\"]::after",
++      ".dh-doc .dx-column-options input[type=\"checkbox\"]:checked",
++      ".dh-doc .dx-column-options input[type=\"checkbox\"]:checked::after",
++      ".dh-doc .dx-column-options input[type=\"checkbox\"]:focus-visible",
++      ".dh-doc .dx-column-options label",
++      ".dh-doc .dx-columns summary",
++      ".dh-doc .dx-filter label",
++      ".dh-doc .dx-filter select",
++      ".dh-doc .dx-filter select:hover",
++      ".dh-doc .dx-filters summary",
++      ".dh-doc .dx-sql code",
++      ".dh-doc .dx-sql summary",
++      ".dh-doc .dx-subset p",
++      ".dh-doc .dx-subset summary",
++      ".dh-doc .dx-table td",
++      ".dh-doc .dx-table th",
++      ".dh-doc .dx-ul > li",
++      ".dh-doc .eng .eng-chipkey li",
++      ".dh-doc .eng .eng-svg *",
++      ".dh-doc .eng .g-r0 rect",
++      ".dh-doc .eng .g-r1 rect",
++      ".dh-doc .eng .g-r10 rect",
++      ".dh-doc .eng .g-r11 rect",
++      ".dh-doc .eng .g-r12 rect",
++      ".dh-doc .eng .g-r2 rect",
++      ".dh-doc .eng .g-r3 rect",
++      ".dh-doc .eng .g-r4 rect",
++      ".dh-doc .eng .g-r5 rect",
++      ".dh-doc .eng .g-r6 rect",
++      ".dh-doc .eng .g-r7 rect",
++      ".dh-doc .eng .g-r8 rect",
++      ".dh-doc .eng .g-r9 rect",
++      ".dh-doc .fish-bone.is-lit .fish-cat rect",
++      ".dh-doc .fish-cause text",
++      ".dh-doc .fish-head rect",
++      ".dh-doc .fish-head text",
++      ".dh-doc .fish-narrow .fish-cause text",
++      ".dh-doc .flame .chart-table td",
++      ".dh-doc .flame .chart-table th",
++      ".dh-doc .flame button:focus-visible",
++      ".dh-doc .flame input:focus-visible",
++      ".dh-doc .flame svg",
++      ".dh-doc .flame-search input",
++      ".dh-doc .ft-mark b",
++      ".dh-doc .ftree ul",
++      ".dh-doc .ftree ul ul",
++      ".dh-doc .fx-badge b",
++      ".dh-doc .fx-key li",
++      ".dh-doc .gantt svg",
++      ".dh-doc .gl figcaption",
++      ".dh-doc .gl figcaption b",
++      ".dh-doc .gl figcaption.is-alt span",
++      ".dh-doc .gl figure",
++      ".dh-doc .gl-dot i",
++      ".dh-doc .gl-dot[aria-current=\"true\"] i",
++      ".dh-doc .gl-img img",
++      ".dh-doc .gl-img:hover img",
++      ".dh-doc .gl-slide img",
++      ".dh-doc .glossary-def a",
++      ".dh-doc .glossary-item dd",
++      ".dh-doc .glossary-item dd a",
++      ".dh-doc .glossary-item dt",
++      ".dh-doc .gn-task span",
++      ".dh-doc .gr button:disabled",
++      ".dh-doc .gr button:focus-visible",
++      ".dh-doc .gr input:disabled",
++      ".dh-doc .gr-hits button",
++      ".dh-doc .gr-hits button:hover",
++      ".dh-doc .gr-hits code",
++      ".dh-doc .gr-info-t b",
++      ".dh-doc .gr-info-t code",
++      ".dh-doc .gr-kb-list button",
++      ".dh-doc .gr-kb-list button:focus-visible",
++      ".dh-doc .gr-list li",
++      ".dh-doc .gr-list ul",
++      ".dh-doc .gr-list-h span",
++      ".dh-doc .gr-still-cell rect",
++      ".dh-doc .gr-still-cell text",
++      ".dh-doc .gr-still-edge path",
++      ".dh-doc .gr-still-item rect",
++      ".dh-doc .gr-still-item text",
++      ".dh-doc .gr-still-item.is-group rect",
++      ".dh-doc .gr-still-svg[data-still=\"grid\"] .gr-still-item text",
++      ".dh-doc .gr-sum b",
++      ".dh-doc .gr-tag b",
++      ".dh-doc .gr-x svg",
++      ".dh-doc .gr-zoom button",
++      ".dh-doc .gr-zoom button:hover",
++      ".dh-doc .gr-zoom svg",
++      ".dh-doc .gt-today line",
++      ".dh-doc .http-body pre",
++      ".dh-doc .http-heads dd",
++      ".dh-doc .http-heads dl",
++      ".dh-doc .http-heads dl > div",
++      ".dh-doc .http-heads dt",
++      ".dh-doc .http-q b",
++      ".dh-doc .http-q em",
++      ".dh-doc .http-q i",
++      ".dh-doc .http-status b",
++      ".dh-doc .http-status.tone-acc b",
++      ".dh-doc .http-status.tone-bad b",
++      ".dh-doc .http-status.tone-good b",
++      ".dh-doc .http-status.tone-muted b",
++      ".dh-doc .http-status.tone-warn b",
++      ".dh-doc .ide-crumbs > span",
++      ".dh-doc .ide-side ul",
++      ".dh-doc .ide-tab button",
++      ".dh-doc .ide-tab.is-cur button",
++      ".dh-doc .is-dim > *",
++      ".dh-doc .is-playing > .am-top .m-play svg",
++      ".dh-doc .kd-chip rect",
++      ".dh-doc .kd-chip text",
++      ".dh-doc .lb-cap b",
++      ".dh-doc .lb-cap span",
++      ".dh-doc .lb-dot i",
++      ".dh-doc .lb-dot[aria-current=\"true\"] i",
++      ".dh-doc .lb-stage img",
++      ".dh-doc .lg button",
++      ".dh-doc .lg button:focus-visible",
++      ".dh-doc .lg input:focus-visible",
++      ".dh-doc .lg summary:focus-visible",
++      ".dh-doc .lg-bar input",
++      ".dh-doc .lg-hl-list li",
++      ".dh-doc .lg-key-t b",
++      ".dh-doc .lg-levels button",
++      ".dh-doc .lg-menu .lg-subset summary",
++      ".dh-doc .lg-menu button",
++      ".dh-doc .lg-note [role=\"heading\"]:focus-visible",
++      ".dh-doc .lg-note code",
++      ".dh-doc .lg-note p",
++      ".dh-doc .lg-subset summary",
++      ".dh-doc .llm-peek summary",
++      ".dh-doc .llm-peek summary::before",
++      ".dh-doc .lt-holder svg",
++      ".dh-doc .m-ctl svg",
++      ".dh-doc .m-play svg",
++      ".dh-doc .m-play[aria-label^=\"Pause\"] svg",
++      ".dh-doc .m-vol input[type=\"range\"]",
++      ".dh-doc .m-vol input[type=\"range\"]::-moz-range-progress",
++      ".dh-doc .m-vol input[type=\"range\"]::-moz-range-thumb",
++      ".dh-doc .m-vol input[type=\"range\"]::-moz-range-track",
++      ".dh-doc .m-vol input[type=\"range\"]::-webkit-slider-runnable-track",
++      ".dh-doc .m-vol input[type=\"range\"]::-webkit-slider-thumb",
++      ".dh-doc .map :focus-visible",
++      ".dh-doc .map-attr a",
++      ".dh-doc .map-band i",
++      ".dh-doc .map-btn svg",
++      ".dh-doc .map-grid line",
++      ".dh-doc .map-legend li",
++      ".dh-doc .map-place-text code",
++      ".dh-doc .map-scale span",
++      ".dh-doc .map-spin svg",
++      ".dh-doc .map-values > summary",
++      ".dh-doc .map-values > summary:focus-visible",
++      ".dh-doc .map-values ul",
++      ".dh-doc .map-vbar i",
++      ".dh-doc .math math",
++      ".dh-doc .math mi",
++      ".dh-doc .math mn",
++      ".dh-doc .math mo",
++      ".dh-doc .math mtext",
++      ".dh-doc .math-block math",
++      ".dh-doc .math-block math[display=\"block\"]",
++      ".dh-doc .math-fail code",
++      ".dh-doc .part-intro p",
++      ".dh-doc .pc-check input",
++      ".dh-doc .pc-check input::after",
++      ".dh-doc .pc-check input:disabled",
++      ".dh-doc .pc-check input:focus-visible",
++      ".dh-doc .pc-check input[type=\"checkbox\"]",
++      ".dh-doc .pc-check input[type=\"checkbox\"]::after",
++      ".dh-doc .pc-check input[type=\"checkbox\"]:checked",
++      ".dh-doc .pc-check input[type=\"checkbox\"]:checked::after",
++      ".dh-doc .pc-check input[type=\"checkbox\"]:focus-visible",
++      ".dh-doc .pc-in-row dd",
++      ".dh-doc .pc-in-row dt",
++      ".dh-doc .pc-rows > *",
++      ".dh-doc .pc-units-key li",
++      ".dh-doc .pv-dot i",
++      ".dh-doc .pv-dot[aria-checked=\"true\"] i",
++      ".dh-doc .pv-find input",
++      ".dh-doc .pv-marks i",
++      ".dh-doc .pv-outline button",
++      ".dh-doc .pv-outline button:hover",
++      ".dh-doc .pv-outline button[aria-current=\"true\"]",
++      ".dh-doc .pv-outline i",
++      ".dh-doc .pv-page canvas",
++      ".dh-doc .pv-pn input",
++      ".dh-doc .pv-pn input::-webkit-inner-spin-button",
++      ".dh-doc .pv-pn input::-webkit-outer-spin-button",
++      ".dh-doc .refs-text a",
++      ".dh-doc .refs-uses a",
++      ".dh-doc .sankey svg",
++      ".dh-doc .sankey-box.is-pre-phone svg",
++      ".dh-doc .scn .scn-band .scn-cap > span",
++      ".dh-doc .scn .scn-band .scn-cap strong",
++      ".dh-doc .scn .scn-cap strong",
++      ".dh-doc .scn .scn-note strong",
++      ".dh-doc .scn .scn-steps strong",
++      ".dh-doc .scn > .dh-static-steps details > summary",
++      ".dh-doc .scn-arrow-l rect",
++      ".dh-doc .scn-conn path",
++      ".dh-doc .scn-conn-l rect",
++      ".dh-doc .scn-conn.cc .scn-conn-l rect",
++      ".dh-doc .scn-conn.cc path",
++      ".dh-doc .scn-conn.is-dashed .scn-ends *",
++      ".dh-doc .scn-conn.is-dashed path",
++      ".dh-doc .scn-conn.is-implicit path",
++      ".dh-doc .scn-fit svg",
++      ".dh-doc .scn-info b",
++      ".dh-doc .scn-mk path",
++      ".dh-doc .scn-mk.cc path",
++      ".dh-doc .scn-more span",
++      ".dh-doc .scn-more span::after",
++      ".dh-doc .scn-only3d li + li",
++      ".dh-doc .scn-only3d ol",
++      ".dh-doc .scn-only3d p",
++      ".dh-doc .scn-say path",
++      ".dh-doc .scn-send-chip rect",
++      ".dh-doc .scn-send-chip text",
++      ".dh-doc .scn-send.cc .scn-arrow-l rect",
++      ".dh-doc .scn-send.cc .scn-send-chip rect",
++      ".dh-doc .scn-send.cc .scn-send-chip text",
++      ".dh-doc .scn-steps .scn-sub ol",
++      ".dh-doc .scn-steps button",
++      ".dh-doc .scn-steps button:hover",
++      ".dh-doc .scn-steps ol",
++      ".dh-doc .scn-steps summary",
++      ".dh-doc .scn-tools .scn-reset svg",
++      ".dh-doc .scn-tools button",
++      ".dh-doc .scn-tools button:disabled",
++      ".dh-doc .scn-tools button:hover",
++      ".dh-doc .scn3-labels > div",
++      ".dh-doc .seq-block rect",
++      ".dh-doc .seq-note rect",
++      ".dh-doc .spark svg",
++      ".dh-doc .st button",
++      ".dh-doc .st button:focus-visible",
++      ".dh-doc .st summary:focus-visible",
++      ".dh-doc .st-state th",
++      ".dh-doc .st-state tr.is-changed code",
++      ".dh-doc .st-state tr.is-changed td",
++      ".dh-doc .st-text p",
++      ".dh-doc .st-thread > summary",
++      ".dh-doc .stack > *",
++      ".dh-doc .stats-change svg",
++      ".dh-doc .stats-spark circle",
++      ".dh-doc .stg .dh-static-steps details > summary",
++      ".dh-doc .stg .dh-static-steps ol",
++      ".dh-doc .stg .stg-bar .stg-title b",
++      ".dh-doc .stg > *",
++      ".dh-doc .stg-play > [aria-hidden=\"true\"]",
++      ".dh-doc .stg-play > span",
++      ".dh-doc .stg-still li + li",
++      ".dh-doc .stg-title b",
++      ".dh-doc .stp-state tr.is-changed td",
++      ".dh-doc .t-key b",
++      ".dh-doc .t-key li",
++      ".dh-doc .tab-bar [aria-selected=\"true\"]",
++      ".dh-doc .tab-bar [role=\"tab\"]",
++      ".dh-doc .table-wrap td",
++      ".dh-doc .table-wrap td[align=\"right\"]",
++      ".dh-doc .table-wrap td[style*=\"text-align: right\"]",
++      ".dh-doc .table-wrap td[style*=\"text-align:right\"]",
++      ".dh-doc .table-wrap th",
++      ".dh-doc .timeline-card ul",
++      ".dh-doc .toc-block li a",
++      ".dh-doc .toc-block li a:hover",
++      ".dh-doc .toc-block li.toc-3 a",
++      ".dh-doc .toc-block li.toc-4 a",
++      ".dh-doc .toc-block ol",
++      ".dh-doc .tr-d-attrs dd",
++      ".dh-doc .tr-d-attrs dt",
++      ".dh-doc .tr-d-logs li",
++      ".dh-doc .tr-detail p",
++      ".dh-doc .tr-err circle",
++      ".dh-doc .tr-err text",
++      ".dh-doc .trace .chart-table td",
++      ".dh-doc .trace .chart-table th",
++      ".dh-doc .trace button:focus-visible",
++      ".dh-doc .trace input:focus-visible",
++      ".dh-doc .trace svg",
++      ".dh-doc .trace-bar .flame-search input",
++      ".dh-doc .tree-file pre",
++      ".dh-doc .venn-legend li",
++      ".dh-doc .vm .m-vol input[type=\"range\"]",
++      ".dh-doc .vm .m-vol input[type=\"range\"]::-webkit-slider-runnable-track",
++      ".dh-doc .vm .mu-btn.has-text > svg",
++      ".dh-doc .vm [data-dh-slot=\"pip\"]",
++      ".dh-doc .vm-bigplay svg",
++      ".dh-doc .vm-cc span",
++      ".dh-doc .vm-seg i",
++      ".dh-doc .vm-stage video",
++      ".dh-doc .vm-tip b",
++      ".dh-doc .win-dots i",
++      ".dh-doc .wm-group rect",
++      ".dh-doc .wm-note rect",
++      ".dh-doc .wm-note text",
++      ".dh-doc .wx-band i",
++      ".dh-doc .wx-gauge i",
++      ".dh-doc .wx-hbars li",
++      ".dh-doc .wx-hl b",
++      ".dh-doc .wx-hl span",
++      ".dh-doc .wx-hrow li",
++      ".dh-doc .wx-icon *",
++      ".dh-doc .wx-icon .wx-drops line",
++      ".dh-doc .wx-icon .wx-drops.is-light line",
++      ".dh-doc .wx-icon .wx-flakes circle",
++      ".dh-doc .wx-icon .wx-fog line",
++      ".dh-doc .wx-icon .wx-hail circle",
++      ".dh-doc .wx-icon .wx-rays line",
++      ".dh-doc .wx-icon .wx-wind path",
++      ".dh-doc .wx-place span",
++      ".dh-doc .wx-plot circle",
++      ".dh-doc .wx-plot polyline",
++      ".dh-doc .wx-plot text",
++      ".dh-doc .wx-rain em",
++      ".dh-doc :focus-visible",
++      ".dh-doc [data-dh-part=\"class\"] .scn-conn path",
++      ".dh-doc [data-dh-part=\"er\"] .scn-conn path",
++      ".dh-doc [data-dh-part=\"state\"] .scn-conn path",
++      ".dh-doc [data-dh-selector][data-more=\"l\"]",
++      ".dh-doc [data-dh-selector][data-more=\"lr\"]",
++      ".dh-doc [data-dh-selector][data-more=\"r\"]",
++      ".dh-doc [data-note-id]",
++      ".dh-doc [data-note-id]:focus-visible",
++      ".dh-doc a",
++      ".dh-doc a:hover",
++      ".dh-doc b",
++      ".dh-doc blockquote",
++      ".dh-doc code",
++      ".dh-doc g[data-arc]",
++      ".dh-doc h1",
++      ".dh-doc h2",
++      ".dh-doc h3",
++      ".dh-doc h4",
++      ".dh-doc img",
++      ".dh-doc kbd",
++      ".dh-doc li",
++      ".dh-doc li.task > input",
++      ".dh-doc ol",
++      ".dh-doc p",
++      ".dh-doc pre",
++      ".dh-doc strong",
++      ".dh-doc table",
++      ".dh-doc td",
++      ".dh-doc td code",
++      ".dh-doc th",
++      ".dh-doc th code",
++      ".dh-doc ul",
++      ".dh-doc.dh-diff .dh-cell .ch-pre *",
++      ".dh-doc.dh-diff .dh-ct td",
++      ".dh-doc.dh-diff .dh-ct tr.is-add td",
++      ".dh-doc.dh-diff .dh-ct tr.is-del td",
++      ".dh-doc.dh-diff .dh-doc.dh-diff .dh-pair-cap del",
++      ".dh-doc.dh-diff .dh-pair-cap del mark",
++      ".dh-doc.dh-diff .dh-pair-cap ins",
++      ".dh-doc.dh-diff .dh-pair-cap mark",
++      ".dh-doc.dh-diff .dh-tbl table",
++      ".dh-doc.dh-diff .dh-tbl tr.dh-row-del > *",
++      ".dh-doc.dh-diff .dh-tbl tr.dh-row-ins > *",
++      ".dh-doc.dh-diff .diff[data-wrap=\"on\"] .diff-sp > tbody",
++      ".dh-doc.dh-diff a:focus-visible",
++      ".dh-doc.dh-diff button:focus-visible",
++      ".dh-doc[data-dh-variant=\"bold\"] *",
++      ".dh-doc[data-dh-variant=\"bold\"] *::after",
++      ".dh-doc[data-dh-variant=\"bold\"] *::before",
++      ".dh-doc[data-dh-variant=\"bold\"] .tab-bar [role=\"tab\"][aria-selected=\"true\"]"
++    ]
++  }
++]
