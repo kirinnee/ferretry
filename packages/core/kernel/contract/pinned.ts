@@ -148,6 +148,11 @@ export interface PinnedListing {
   readonly entries: readonly PinnedDirectoryEntry[];
   /** The directory held at least one entry past the cap, or the budget ran out part-way through it. */
   readonly truncated: boolean;
+  /**
+   * Something is there that `entries` does not name: a pipe, a socket, a device, or an entry whose kind the disk did not
+   * tell. Nothing a viewer can show, but a caller that must know every NAME has not seen it.
+   */
+  readonly omitted?: true;
 }
 
 /**
@@ -242,8 +247,11 @@ export interface PinnedTarget {
    * the same thing the entry cap already means: entries exist that this answer does not name. Classifying
    * one child needs its own filesystem calls, so a directory of thousands is the one enumeration long
    * enough to be worth abandoning from the inside rather than after it finishes.
+   *
+   * `detail: 'names'` asks for no more than each entry's name and own kind, both of which the directory itself tells: no
+   * size, no date and nothing about where a link leads. A caller that only looks for a name saves one call per file.
    */
-  list(maxEntries: number, budget?: WorkBudget): Promise<PinnedListing>;
+  list(maxEntries: number, budget?: WorkBudget, detail?: 'names'): Promise<PinnedListing>;
   close(): Promise<void>;
 }
 

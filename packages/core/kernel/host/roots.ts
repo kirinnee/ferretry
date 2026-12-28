@@ -90,6 +90,7 @@ import {
 import { HOME_ROOT_FOLDERS, isInternalRoot, isKernelMadeRoot } from '../contract/internal-roots.ts';
 import type { PinRegistry, UnjudgedRoot } from './pins.ts';
 import { mintRootPin, withWritePin } from './pin-authority.ts';
+import { sharedLook } from './shared-look.ts';
 import {
   credentialFileListed,
   credentialFileRefusal,
@@ -1666,12 +1667,14 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup, hardLinks = true)
   const { fs, immutable } = setup;
   const named = (rel: string): string => join(pinned.rootReal, rel);
   const byFolder = fenceVerdict(pinned, setup, false);
+  // Many folders of one root are opened at once: those that asked before a look at the fence began share it.
+  const fenceSince = sharedLook(() => fenceNow(setup));
   return Object.freeze({
     rootReal: pinned.rootReal,
     policyCwd: pinned.policyCwd,
     fenced: fenceVerdict(pinned, setup, true),
     open: async (rel: string, options?: PinnedOpenOptions): Promise<PinnedTarget> => {
-      const fence = (await fenceNow(setup)) ?? refuse('fenced');
+      const fence = (await fenceSince()) ?? refuse('fenced');
       if (fencedByName(fence, named(rel))) return refuse('fenced');
       const target = await pinned.open(rel, options);
       try {

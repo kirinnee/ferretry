@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
-import { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
 import { placeOf } from '../../../daemon/features/files/pins.ts';
 import { fileContentRoute } from '../../../daemon/features/files/routes.ts';
 import { kernelBrowser } from '../../../daemon/features/folders/adapter.ts';
@@ -46,10 +45,7 @@ async function setup() {
   const browser = kernelBrowser(w.kernel as never);
   const route = fileContentRoute(
     base.registry,
-    new ProjectIndexCache(
-      async () => ({ files: [], summary: {} as never }),
-      () => 0,
-    ),
+    { evict: () => undefined },
     placeOf(browser),
     () => ferrets,
     () => w.deps.pins({ expired: () => false, remainingMs: () => 5000 }),

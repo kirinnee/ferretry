@@ -276,6 +276,7 @@ export function realAdapters(
       release: options.release,
       environment: { ...options.childEnv, ...options.managerEnv },
       transcriptRoots: ownTranscriptRoots(homedir(), home),
+      tools: options.toolEnv ?? {},
     }),
     fetch: globalFetch(),
     publicWeb: publicWeb(httpsWebIO(clock)),
