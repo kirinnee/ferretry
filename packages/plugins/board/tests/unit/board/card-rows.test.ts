@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { z } from 'zod';
-import { askedAtNote, putOnNote } from '../../../contract/index.ts';
+import { askedAtNote, factsFromHistory, movedOnNote, namedOnNote, putOnNote } from '../../../contract/index.ts';
 import {
   CARD_COLUMNS,
   cardParams,
@@ -110,6 +110,30 @@ describe('a card as rows', () => {
     ]);
     should(before.parse(JSON.parse(body).facts)).eql({ unfiledOnPurpose: false });
     should(read.ok && [read.task.facts?.askedAt, read.task.facts?.topicAt]).eql(['2026-10-30T10:01:00.000Z', at]);
+  });
+
+  it('should keep beside the moment that the owner named the topic, and end it with a move', () => {
+    const note = (seq: number, text: string) => ({
+      ...{
+        seq,
+        at: `2026-10-30T10:0${String(seq)}:00.000Z`,
+        actor: { kind: 'daemon' as const },
+        type: 'note' as const,
+        text,
+      },
+    });
+    const facts = (...texts: string[]) => factsFromHistory(texts.map((text, at) => note(at + 2, text)) as never);
+    const named = facts(namedOnNote('#T20'));
+    should(named.topicNamed).equal(true);
+    const task = { ...boardTask(), facts: named };
+    const links = linkRows(task, here).map(([, kind, ref, state, state_at]) => ({ kind, ref, state, state_at }));
+    should(links).containDeep([{ kind: 'topic-at', state: 'named', state_at: '2026-10-30T10:02:00.000Z' }]);
+    const { body } = cardRow(task, here);
+    should(JSON.parse(body).facts).not.have.property('topicNamed');
+    const read = joinTask(task.id, body, [JSON.stringify(task.history[0])], links);
+    should(read.ok && read.task.facts?.topicNamed).equal(true);
+    should(facts(namedOnNote('#T20'), movedOnNote('#T3'))).not.have.property('topicNamed');
+    should(facts(putOnNote('#T20'))).not.have.property('topicNamed');
   });
 
   it('should keep the first 4 KiB of an event text, whole characters only', () => {

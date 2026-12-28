@@ -343,8 +343,13 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
   passed by, and the next one above counts. Under one that was **dropped or replaced** nothing begins: drop the piece too, or put it under another task.
 - **A wish that was put off** (parked or stalled before it began) goes back to New with its triage, in the same write.
 - **Its topic comes with the triage**: `fy task triage F12 … --topic T12` puts a top task that stands on no topic on one of the ferret's own open topics, judged as
-  `fy task new --thread` is, never from one topic to another. One it did not raise is refused with the way on: triage without it, and ask in the item. What the owner said on that topic BEFORE is no word for this task ("just do it", a "Build it"): from
+  `fy task new --thread` is, never from one topic to another. What the owner said on that topic BEFORE is no word for this task ("just do it", a "Build it"): from
   before, only an item that names the task counts (`putOnTopicAt`). The same holds for a task that `fy topic move` puts on another topic.
+- **A wish for a topic that is there already** (`daemon/lib/work/named-topic.ts`, `daemon/adapters/named-topics.ts`): `--topic` takes a topic the ferret did not raise only when **the owner's own message names it**: by its number, or by its whole title with the word "topic" or a # beside it. The daemon reads
+  that from the stored messages (`ConversationLedger.ownerOn`), never from the task's own text, and only when one message of theirs names exactly ONE open topic of the task's project. In doubt it is a no, with its reason and the way on: triage without `--topic`, and ask in the item. What cannot be read just now is
+  said as that ("run the same command again in a moment"), never as "no such topic". Being there lends the task nothing: until the owner's first yes to a plan of it the topic's "keep going on its own" reads as "ask" and an idea pinned there counts for nothing; a "Build it" or "just do it" on an item there counts only when the
+  item names the task; its helpers start under the ferret that has the task, not under the topic's lead. It is no way round `fy topic move`: a task that has a topic, or stands under another task, keeps its place. The mark stands on the `topic-at` row (`topicNamed`); a move ends it. GAPs: a message of theirs
+  about ANOTHER task of the same ferret, written since this one was made, names the topic too; and a program from before this rule that changes a link of the task drops the mark and the moment.
 - **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
 
 Whose ask it is is read on **the task and every task above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and
