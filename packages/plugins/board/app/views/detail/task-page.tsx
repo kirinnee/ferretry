@@ -11,7 +11,7 @@ import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
-import { useDesign } from '../../hooks/use-design.ts';
+import { designIn, useDesign } from '../../hooks/use-design.ts';
 import { useDesignAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
@@ -175,6 +175,7 @@ export function TaskPage({
     : {};
 
   const design = useDesign(store, machine.connection, task);
+  const read = designIn(design);
   const { asked, leave } = useDesignAsked(!beside);
   // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
   const designed = design.kind === 'here' || design.kind === 'failed' || (asked && design.kind === 'reading');
@@ -277,7 +278,7 @@ export function TaskPage({
     ),
     spec: () => (
       <div data-section="spec">
-        {design.kind === 'here' ? <OlderDesign design={design.design} /> : null}
+        {read === null ? null : <OlderDesign design={read} />}
         <SpecDocument
           after={view => <SpecVersions view={view} />}
           key={task.id}

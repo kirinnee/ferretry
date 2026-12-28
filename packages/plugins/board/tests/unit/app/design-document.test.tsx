@@ -229,6 +229,29 @@ describe('a task’s design', () => {
     expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true, whole: true });
   });
 
+  it('keeps the page when a later read fails, holds the yes meanwhile, and tells the host anew once a read works', async () => {
+    const seen: (SpecSeen | null)[] = [];
+    const onDesign = (each: SpecSeen | null): void => void seen.push(each);
+    const w = world(design(1, { a: 'the words' }), ['the words']);
+    await show(w, { onDesign });
+    const whole = { task: 'F1', version: 1, newest: 1, canApprove: true, whole: true };
+    expect(seen.at(-1)).toEqual(whole);
+    const good = w.now;
+    w.now = new Error('the machine did not answer');
+    await again(w, { stamp: 's2', onDesign });
+    expect(find('.fy-work-doc__text').textContent).toContain('the words');
+    expect(find('[data-design-unsure]').textContent).toContain('could not be read again: the machine did not answer');
+    expect((must(button('Approve version 1'), 'the yes') as HTMLButtonElement).disabled).toBe(true);
+    expect(seen.at(-1)).toBeNull();
+    // The very same design again: nothing of it moved, and the host still hears that the yes can be said.
+    w.now = good;
+    await press(must(button('Try again'), 'try again'));
+    expect(document.querySelector('[data-design-unsure]')).toBeNull();
+    expect(seen.at(-1)).toEqual(whole);
+    await press(must(button('Approve version 1'), 'the yes'));
+    expect(w.approved).toEqual([1]);
+  });
+
   it('announces a newer version and never swaps it in; its pages come only when it is asked for, and its yes a moment later', async () => {
     const w = world(design(3, { a: 'old words', b: 'same' }), ['old words', 'same', 'new words']);
     const seen: (SpecSeen | null)[] = [];

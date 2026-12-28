@@ -21,7 +21,7 @@ import {
   letterForLetter,
   type TaskView,
 } from '../../contract/index.ts';
-import { useDesign, useDesignPages } from '../hooks/use-design.ts';
+import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
 import { usePageReads } from '../hooks/use-page-reads.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
@@ -101,24 +101,25 @@ export function DesignDocument({
   const read = useDesign(store, machine, task, `${stamp}:${turn}`);
   // What the reader is reading: the first version this view drew, kept until THEY ask for another.
   const [held, setHeld] = useState<DesignView | null>(null);
-  const now = read.kind === 'here' ? read.design : null;
+  const now = designIn(read);
   useEffect(() => {
     if (held === null && now !== null) setHeld(now);
   }, [held, now]);
-  const absent = read.kind === 'none' || read.kind === 'failed';
+  const absent = read.kind === 'none' || (read.kind === 'failed' && now === null);
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
     if (absent) tell.current?.(null);
   }, [absent]);
   if (read.kind === 'none') return none;
-  if (read.kind === 'failed')
+  const askAgain = (): void => setTurn(value => value + 1);
+  if (read.kind === 'failed' && now === null)
     return (
       <div className="fy-board-detail__quiet" data-design="failed" role="alert">
         <p>
           The design of {formatTaskRef({ id: task.id })} could not be read: {read.why}
         </p>
-        <button className="kt-btn" onClick={() => setTurn(value => value + 1)} type="button">
+        <button className="kt-btn" onClick={askAgain} type="button">
           Try again
         </button>
       </div>
@@ -141,8 +142,9 @@ export function DesignDocument({
       now={now}
       onDesign={onDesign}
       onRead={setHeld}
+      unsure={read.kind === 'failed' ? { why: read.why, onRetry: askAgain } : null}
       onRefused={() => {
-        setTurn(value => value + 1);
+        askAgain();
         void store.reconcile(machine.daemonId, [task.id]);
       }}
       store={store}
@@ -168,6 +170,7 @@ function DesignReading({
   onDesign,
   onRead,
   onRefused,
+  unsure,
 }: {
   readonly store: DaemonBoardStore;
   readonly machine: DaemonConnection;
@@ -183,6 +186,8 @@ function DesignReading({
   readonly onDesign: ((seen: SpecSeen | null) => void) | undefined;
   readonly onRead: (design: DesignView) => void;
   readonly onRefused: () => void;
+  /** The design could not be read again: what stands here is the last one, so nobody knows whether it still waits. */
+  readonly unsure: { readonly why: string; readonly onRetry: () => void } | null;
 }): ReactNode {
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
@@ -253,13 +258,16 @@ function DesignReading({
   // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
   const [looked, setLooked] = useState<PageShown | null>(null);
   const stands = looked?.whole === true && looked.page === open && looked.version === version;
-  // The one rule for this view's own yes and for an item's: the page on screen stands there whole, and every page is here and could be read.
-  const whole = stands && missing.length === 0 && coming === 0;
+  // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
+  // design itself could be read just now.
+  const known = unsure === null;
+  const whole = known && stands && missing.length === 0 && coming === 0;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
-    tell.current?.({ task: task.id, version, newest: now.version, canApprove, whole });
-  }, [task.id, version, now.version, canApprove, whole]);
+    // After a read that failed the host is told anew once one works: `known` moves with it, though the version is the same.
+    tell.current?.(known ? { task: task.id, version, newest: now.version, canApprove, whole } : null);
+  }, [task.id, version, now.version, canApprove, whole, known]);
   const readOther = (next: DesignView): void => {
     setFailed(null);
     setSettled(false);
@@ -308,11 +316,20 @@ function DesignReading({
     <div className="fy-item-work" data-design={design.state} data-task={task.id}>
       <WorkDocument
         actions={
-          button === null && !counted
+          button === null && !counted && unsure === null
             ? undefined
             : go => (
                 <div className="fy-work-doc__yes">
-                  {count(go)}
+                  {unsure === null ? (
+                    count(go)
+                  ) : (
+                    <p className="fy-board-detail__quiet" data-design-unsure="" role="alert">
+                      The design could not be read again: {unsure.why}{' '}
+                      <button className="kt-btn" onClick={unsure.onRetry} type="button">
+                        Try again
+                      </button>
+                    </p>
+                  )}
                   {button}
                 </div>
               )
