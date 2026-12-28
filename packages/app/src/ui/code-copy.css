@@ -70,12 +70,6 @@
     height: 44px;
     background: transparent;
   }
-  /* A line of its own and not more padding: each look sets the padding of a code block itself, so what stands here is added to it. */
-  .fy-code > pre::before {
-    content: '';
-    display: block;
-    height: 36px;
-  }
   .fy-code.fy-code.fy-code > .code-lang {
     top: 0;
     margin-right: 38px;
