@@ -260,21 +260,21 @@ describe('the log of a job', () => {
 
   test('steps that share one log keep a row each; it opens once, under the last of them, and says whose it is', async () => {
     const shared = { failed: false, text: 'bye' };
-    for (const [part, note] of [
+    const cases: readonly (readonly [CiJobLog['steps'][number], string])[] = [
       [
         { ...shared, number: 1, numbers: [1, 2], name: 'Set up job + Install' },
         'One log for these 2 steps: Set up job, Install',
       ],
       // An older daemon tells one number only.
       [{ ...shared, number: 2, name: 'Install + Set up job' }, 'One log for these steps: Install, Set up job'],
-    ] as const) {
+    ];
+    for (const [part, note] of cases) {
       const mounted = await open({ ...LOG, steps: [part, must(LOG.steps[1], 'the failed step')] });
-      if ('numbers' in part) await click(row(mounted, 1));
-      else await click(row(mounted, 2));
+      await click(row(mounted, part.numbers === undefined ? 2 : 1));
       expect([lines(mounted, 1), lines(mounted, 2)]).toEqual([[], ['1bye']]);
       expect(mounted.container.querySelector('[data-ci-step="2"] [data-ci-log-shared]')?.textContent).toBe(note);
       expect(mounted.container.querySelectorAll('[data-ci-log-shared]')).toHaveLength(1);
-      if (!('numbers' in part)) continue;
+      if (part.numbers === undefined) continue;
       expect([1, 2].map(number => row(mounted, number).getAttribute('aria-expanded'))).toEqual(['true', 'true']);
       await click(row(mounted, 2));
       expect([1, 2].map(number => row(mounted, number).getAttribute('aria-expanded'))).toEqual(['false', 'false']);
@@ -391,7 +391,7 @@ describe('the log of a job', () => {
     await click(row(second, 2));
     await settleUntil(() => second.container.querySelector('[data-ci-log-ready]') !== null, 'the log', interact);
     expect(second.container.querySelector('[data-ci-step="2"] [data-ci-log-none]')?.textContent).toBe(
-      'This step wrote no log.',
+      'The log has no lines of its own for this step.',
     );
   });
 

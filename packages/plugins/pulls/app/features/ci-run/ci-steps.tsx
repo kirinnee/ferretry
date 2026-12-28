@@ -366,7 +366,7 @@ export function JobSteps({ job, nowMs, runLive, slowestStep, logs, readLog }: Jo
         )}
         {log !== undefined && asked && part === undefined && (
           <p className="m-0 pb-1 text-meta text-muted" data-ci-log-none="">
-            This step wrote no log.
+            The log has no lines of its own for this step.
           </p>
         )}
       </li>
