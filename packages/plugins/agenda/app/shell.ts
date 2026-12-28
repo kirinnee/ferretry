@@ -21,6 +21,8 @@ export {
   CopyButton,
   type PageLineAbout,
   pageLines,
+  GroupArrow,
+  PageGroupList,
   PageTabs,
   pagePanelId,
   pageTabId,
