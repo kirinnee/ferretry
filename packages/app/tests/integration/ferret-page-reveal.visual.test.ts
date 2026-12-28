@@ -181,3 +181,73 @@ describe('a page the agent opens, on a phone', () => {
     });
   }
 });
+
+describe('the side column takes as much of a big screen as the person gives it', () => {
+  const BIG: Viewport = { name: '1920', width: 1_920, height: 1_000, phone: false };
+  const STRIP = '[data-resize-handle="ferret-side"]';
+  /** What a person sees: the row, the column, the chat that is left, and where the message box ends. */
+  const drawn = async (tab: Page): Promise<{ row: number; side: number; chat: number; box: number }> =>
+    await tab.evaluate(() => {
+      const of = (selector: string): DOMRect => {
+        const found = [...document.querySelectorAll(selector)].find(one => one.getBoundingClientRect().width > 0);
+        if (found === undefined) throw new Error(`${selector} is not on the page`);
+        return found.getBoundingClientRect();
+      };
+      const row = of('.fy-ferret-row');
+      const side = of('[data-ferret-side]');
+      return {
+        row: Math.round(row.width),
+        side: Math.round(side.width),
+        chat: Math.round(side.left - row.left),
+        box: Math.round(side.left - of('.fy-chat-input').right),
+      };
+    });
+  const shot = async (tab: Page, name: string): Promise<void> => {
+    if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
+  };
+
+  it('past the middle until the chat has 420 left, kept over a reload, fitted to a smaller window, and back with a double click', async () => {
+    const { tab, problems, close } = await open(BIG, 'dark');
+    try {
+      const usual = await drawn(tab);
+      expect(usual.side).toBe(400);
+      await shot(tab, '1920-usual');
+      // The strip is an item without a width of its own (its hit area lies around the edge), so it is found by place.
+      const edge = async (): Promise<number> => {
+        const box = await tab.locator(STRIP).boundingBox();
+        if (box === null) throw new Error('the strip is not drawn');
+        return box.x;
+      };
+      await tab.mouse.move(await edge(), 400);
+      await tab.mouse.down();
+      await tab.mouse.move(700, 400, { steps: 8 });
+      await tab.mouse.move(40, 400, { steps: 8 });
+      await tab.mouse.up();
+      const widest = await drawn(tab);
+      expect(widest.side / widest.row).toBeGreaterThan(0.7);
+      expect(widest.chat).toBeGreaterThanOrEqual(420);
+      expect(widest.chat).toBeLessThan(440);
+      expect(widest.box, 'the message box ends before the column begins').toBeGreaterThanOrEqual(0);
+      await shot(tab, '1920-widest');
+      await tab.reload();
+      await tab.locator('[data-side-toggle]:visible').waitFor();
+      if ((await tab.locator(`${ASIDE}:visible`).count()) === 0)
+        await tab.locator('[data-side-toggle]:visible').click();
+      await tab.locator(STRIP).waitFor({ state: 'attached' });
+      await settled(tab, { loading: true });
+      expect((await drawn(tab)).side).toBe(widest.side);
+      await tab.setViewportSize({ width: 1_280, height: 800 });
+      const smaller = await drawn(tab);
+      expect(smaller.chat).toBeGreaterThanOrEqual(420);
+      expect(smaller.box).toBeGreaterThanOrEqual(0);
+      await shot(tab, '1280-widest');
+      await tab.setViewportSize({ width: BIG.width, height: BIG.height });
+      expect((await drawn(tab)).side, 'the big screen has its width back').toBe(widest.side);
+      await tab.mouse.dblclick(await edge(), 400);
+      expect((await drawn(tab)).side).toBe(400);
+      expect(problems).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+});
