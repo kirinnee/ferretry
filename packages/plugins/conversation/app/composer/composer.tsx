@@ -1345,6 +1345,9 @@ export function Composer({
     onChange: (event: { readonly currentTarget: ComposerFieldSelection & { readonly value: string } }) => {
       const input = event.currentTarget;
       setDraft(input.value);
+      // The host hears a typed change IN the event, so its update and this box's are ONE draw: told from the effect below, every key drew twice
+      // and a chain of such draws at a machine's typing speed ended in React error 185. The effect still tells every other change (a restore).
+      draftChange.current?.(input.value);
       autocomplete.syncSelection({ start: input.selectionStart, end: input.selectionEnd });
     },
     onCompositionEnd: (event: { readonly currentTarget: ComposerFieldSelection }) => {

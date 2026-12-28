@@ -11,7 +11,7 @@ import {
   type MessageBoxSlotProps,
   toInitialAttachments,
 } from '@ferretry/core-ferrets/contract';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 export { FIRST_MESSAGE_FILES, toInitialAttachments };
 
@@ -48,7 +48,10 @@ export function FirstMessageBox(props: FirstMessageBoxProps): ReactNode {
   const placed = useSlotPanels(MESSAGE_BOX_SLOT, daemon);
   const [failed, setFailed] = useState(false);
   const drawn = offered && !failed && placed.length > 0;
-  useEffect(() => onDrawn?.(drawn), [drawn, onDrawn]);
+  // Told when the box appears or goes, not at every drawing of the page: the page's callback is a new one each time.
+  const drawnTold = useRef(onDrawn);
+  drawnTold.current = onDrawn;
+  useEffect(() => drawnTold.current?.(drawn), [drawn]);
   if (!drawn) return fallback;
   // Exactly ONE panel of the slot: a second plugin must not draw a second box.
   const only = placed[0];

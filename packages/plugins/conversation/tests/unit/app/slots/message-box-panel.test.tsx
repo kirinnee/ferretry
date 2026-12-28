@@ -137,6 +137,41 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     expect(told.filter(each => each === 'another')).toEqual([]);
   });
 
+  test('a typed key is ONE drawing of the host: the box tells its words in the change itself, not from an effect that draws the host a second time', async () => {
+    // Two drawings per key chained at a machine's typing speed end in React error 185.
+    let renders = 0;
+    function Host(): ReactNode {
+      const [words, setWords] = useState('');
+      renders += 1;
+      return (
+        <MessageBoxPanel
+          {...({
+            formKey: 'form-1',
+            words,
+            onWords: (next: string) => setWords(next),
+            sendLabel: 'Start',
+            onSend: async () => undefined,
+          } as unknown as PanelProps)}
+        />
+      );
+    }
+    view = await mount(
+      <ConversationClientProvider client={fakeClient({}, `alpha-${daemons}`)}>
+        <Host />
+      </ConversationClientProvider>,
+    );
+    await interact(() => flush());
+    const field = (): HTMLTextAreaElement =>
+      must(view?.container.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
+    const keys = ['L', 'Lo', 'Loo', 'Look', 'Look ', 'Look a', 'Look at'];
+    await type(field(), keys[0] as string);
+    const before = renders;
+    for (const text of keys.slice(1)) await type(field(), text);
+    expect(field().value).toBe('Look at');
+    // One drawing for each key, none more.
+    expect(renders - before).toBe(keys.length - 1);
+  });
+
   test('Enter makes a new line and sends nothing; Ctrl+Enter and the button start', async () => {
     const { seen, field, root } = await open({ words: 'go' });
     await press(field(), {});
