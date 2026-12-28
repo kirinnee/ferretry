@@ -64,7 +64,7 @@ describe('at most ten messages in 24 hours', () => {
     expect(r.woke).toHaveLength(10);
     const tenth = r.woke[9]?.message ?? '';
     expect(tenth).toEndWith(
-      "This is message 10 of 10 for today: what the checks find next waits in the Log. To hear more today, stop the watch and start it again; it rests until the owner's yes.",
+      "This is message 10 of 10 for today: what the checks find next waits in the Log. To hear more today, stop this watch and start one on a new task; it rests until the owner's yes.",
     );
     expect(tenth).not.toContain('fy watch heard');
     // A new start begins at none, and it asks the owner.

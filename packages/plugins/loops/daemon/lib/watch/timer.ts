@@ -86,8 +86,8 @@ const earlierSentence = (earlier: number): string =>
 const waitingSentence = (task: string, count: number, more: boolean): string =>
   `${String(count)}${more ? ' or more' : ''} ${count === 1 && !more ? 'finding' : 'findings'} since the last message ${count === 1 && !more ? 'is' : 'are'} in the Log: \`${SHOWN_COMMANDS.watchShow(task)}\`.`;
 
-/** Not "fy watch heard": the lead types that itself, and would lift its own limit. */
-const LAST_TODAY = `This is message ${String(MAX_WATCH_MESSAGES)} of ${String(MAX_WATCH_MESSAGES)} for today: what the checks find next waits in the Log. To hear more today, stop the watch and start it again; it rests until the owner's yes.`;
+/** Not "fy watch heard": the lead types that itself, and would lift its own limit. A new task: the Board finishes the one of a watch that was stopped. */
+const LAST_TODAY = `This is message ${String(MAX_WATCH_MESSAGES)} of ${String(MAX_WATCH_MESSAGES)} for today: what the checks find next waits in the Log. To hear more today, stop this watch and start one on a new task; it rests until the owner's yes.`;
 
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();

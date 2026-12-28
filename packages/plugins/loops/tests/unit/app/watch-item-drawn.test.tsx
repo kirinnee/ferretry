@@ -41,6 +41,8 @@ const CLOSERS = [
   '’ʼ’ʼy',
   'ꞌꞌ',
   'ʹʹ',
+  '’\u034f’',
+  '’\ufe0e’',
   '’\\’',
   '’',
   '`&#8221;`',
@@ -57,7 +59,8 @@ describe('the ferret’s words on the item of a watch, as they are drawn', () =>
           <WorkProse docKey="watch-item" text={text} />
         </RouterProvider>,
       );
-      const drawn = (mounted.container.textContent ?? '').trim();
+      // A person does not see an invisible sign, so it goes before the signs are looked at.
+      const drawn = (mounted.container.textContent ?? '').replace(/[\p{M}\p{Cf}]/gu, '').trim();
       expect(drawn.match(QUOTE)).toEqual(['“', '”', '“', '”']);
       expect(drawn).toEndWith('”');
       // A single one stands only between two letters, so no two can look like a double one.
