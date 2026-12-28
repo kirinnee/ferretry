@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 
-/** A held file, and the name of its Request as `openRequest` takes it. */
+/** A held file, and the name of its Request as `openRequest` takes it: its ask, or its card's key when it has none. */
 export type HeldFiles = ReadonlyMap<string, string>;
 
 const NONE: HeldFiles = new Map();

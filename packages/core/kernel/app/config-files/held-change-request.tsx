@@ -375,8 +375,7 @@ export function heldChangeCard(
   const edited = movedSince(seen.first(daemon, pending.path, now), now);
   return {
     key,
-    // No ask yet, or none on a machine whose Agenda is off: the card goes by its own key, so a page's "Decide" still finds it.
-    ask: pending.ask ?? key,
+    ...(pending.ask === undefined ? {} : { ask: pending.ask }),
     pending: true,
     ...(pending.ownSave === true ? { own: true as const } : {}),
     // The key already holds the version (path and etag): a new text under a finger is a new card.
@@ -414,11 +413,17 @@ export function heldChangeKind(
   askSetPasskey?: AskSetPasskey,
 ): RequestKind {
   const reviewTo = daemon === undefined ? undefined : daemonSettingsHref(daemon, 'kernel', 'files');
+  let newest = 0;
   return {
     list: async () => {
+      const mine = ++newest;
+      // Two reads can be out at once and the older one can answer last: only the newest says what waits.
+      const say = (files: ReadonlyMap<string, string>): void => {
+        if (daemon !== undefined && mine === newest) publishHeldFiles(daemon, files);
+      };
       // What could not be read is not known to wait: no page says it does.
       const status = await readConfigStatus(client).catch((cause: unknown) => {
-        if (daemon !== undefined) publishHeldFiles(daemon, new Map());
+        say(new Map());
         throw cause;
       });
       const bySet = new Map<string, ConfigPending[]>();
@@ -429,7 +434,8 @@ export function heldChangeKind(
       // A maker's files are ONE card when there are two or more; one file stands as it always did.
       const together = (pending: ConfigPending): boolean =>
         pending.set !== undefined && (bySet.get(pending.set)?.length ?? 0) > 1;
-      /** Every held file with the name of the card that decides it: what the pages' own lines open (`WaitsForYourOk`). */
+      // Every held file with the name of the card that decides it, for the pages' own lines (`WaitsForYourOk`): its ask, or its key
+      // when it has none (not raised yet, or a machine whose Agenda is off). The window finds a card by either.
       const held = new Map<string, string>();
       const cardFor = (card: RequestCard, files: readonly ConfigPending[]): RequestCard => {
         for (const file of files) held.set(file.path, card.ask ?? card.key);
@@ -456,7 +462,7 @@ export function heldChangeKind(
             files,
           ),
         );
-      if (daemon !== undefined) publishHeldFiles(daemon, held);
+      say(held);
       return [...sets, ...single];
     },
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),

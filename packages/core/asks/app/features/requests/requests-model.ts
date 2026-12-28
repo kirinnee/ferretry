@@ -24,6 +24,9 @@ export function orderCards(cards: readonly RequestCard[]): readonly RequestCard[
   return cards.filter(card => card.pending).toSorted((a, b) => a.rank - b.rank || raised(b) - raised(a));
 }
 
+/** Whether `name` (what `openRequest` was given) names this card: its ask, or its own key for one that has no ask. */
+export const isNamed = (card: RequestCard, name: string): boolean => card.ask === name || card.key === name;
+
 /** Whether the card was raised longer ago than it says it may stay unobserved (`staleAfterMs`). */
 export function isStale(card: RequestCard, now: number): boolean {
   if (card.staleAfterMs === undefined) return false;
@@ -62,7 +65,7 @@ export function chooseCard(input: {
   readonly pinnedAsk: string | undefined;
 }): string | undefined {
   const { cards, currentKey, settled, dismissed, pinnedAsk } = input;
-  const pinned = pinnedAsk === undefined ? undefined : orderCards(cards).find(card => card.ask === pinnedAsk);
+  const pinned = pinnedAsk === undefined ? undefined : orderCards(cards).find(card => isNamed(card, pinnedAsk));
   if (pinned !== undefined) return pinned.key;
   const keeps = currentKey !== undefined && (settled || cards.some(card => card.key === currentKey));
   if (pinnedAsk !== undefined) return keeps ? currentKey : undefined;

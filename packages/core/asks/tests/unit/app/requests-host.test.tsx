@@ -1112,6 +1112,11 @@ describe('the modal’s rules', () => {
     expect(chooseCard({ ...base, cards: [two], currentKey: 'a', settled: true })).toBe('a');
     expect(chooseCard({ ...base, cards: [two], currentKey: 'a' })).toBe('b');
     expect(chooseCard({ ...base, cards: [one, two], currentKey: 'b', pinnedAsk: 'A1' })).toBe('a');
+    // A card with no ask of its own is named by its key.
+    const { ask: _none, ...nameless } = card('config-held:usage.yaml@e3');
+    expect(chooseCard({ ...base, cards: [nameless, one], currentKey: 'a', pinnedAsk: nameless.key })).toBe(
+      nameless.key,
+    );
     expect(chooseCard({ ...base, cards: [one], currentKey: undefined, dismissed: new Set(['a']) })).toBeUndefined();
   });
 });

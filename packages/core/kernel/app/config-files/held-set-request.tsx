@@ -313,11 +313,10 @@ export function heldSetCard(input: {
       : all(['runtimes/', 'profiles/', 'logins/', 'models/', 'model-sets/'])
         ? 'your runtimes'
         : 'your settings';
-  const key = `config-held-set:${input.set}`;
+  const ask = input.files.find(file => file.ask !== undefined)?.ask;
   return {
-    key,
-    // No ask yet, or none on a machine whose Agenda is off: the card goes by its own key, so a page's "Decide" still finds it.
-    ask: input.files.find(file => file.ask !== undefined)?.ask ?? key,
+    key: `config-held-set:${input.set}`,
+    ...(ask === undefined ? {} : { ask }),
     pending: true,
     rank: 1,
     raisedAt: input.raisedAt,

@@ -42,6 +42,21 @@ describe('the line a page draws while its file waits for the person’s OK', () 
     await view.unmount();
   });
 
+  it('tells its page once that the answer came, so the page reads its values again', async () => {
+    let answered = 0;
+    const view = await mount(<WaitsForYourOk daemon="m" file="browsers.yaml" onAnswered={() => (answered += 1)} />);
+    await interact(() => publishHeldFiles('m', new Map([['browsers.yaml', 'A3']])));
+    // A newer save of the same file still waits: nothing is answered yet.
+    await interact(() => publishHeldFiles('m', new Map([['browsers.yaml', 'A4']])));
+    expect(answered).toBe(0);
+    await interact(() => publishHeldFiles('m', new Map()));
+    expect(answered).toBe(1);
+    await interact(() => publishHeldFiles('m', new Map([['usage.yaml', 'A5']])));
+    expect(answered).toBe(1);
+    await interact(() => publishHeldFiles('m', new Map()));
+    await view.unmount();
+  });
+
   it('two files that wait are two lines, each with its own Request', async () => {
     const files = new Map([
       ['browsers.yaml', 'A3'],

@@ -490,11 +490,11 @@ describe('the kind', () => {
     expect(w.calls).toEqual([{ route: 'GET /v1/config/status', init: {} }]);
   });
 
-  it('a card keeps the instant it was first seen, and goes by its own key when the daemon named no ask', () => {
+  it('a card keeps the instant it was first seen, and has no ask when the daemon named none', () => {
     const w = card(() => ({}));
     const bare = { path: 'a.yaml', etag: 'e', changes: ['x'] };
     const first = heldChangeCard(w.client, bare);
-    expect(first.ask).toBe('config-held:a.yaml@e');
+    expect('ask' in first).toBe(false);
     expect(heldChangeCard(w.client, bare).raisedAt).toBe(first.raisedAt);
   });
 
@@ -577,13 +577,34 @@ describe('what the pages hear of the files that wait', () => {
     });
     const asks = await opened();
     expect(asks).toEqual(['A7', 'A9', 'A9', 'config-held:usage.yaml@e3']);
-    // Every name a page opens is the name of a card the window has.
-    for (const ask of asks) expect(cards.map(each => each.ask)).toContain(ask);
+    // Every name a page opens is the name of a card the window has; the key is never passed off as an ask of the machine.
+    for (const ask of asks) expect(cards.flatMap(each => [each.ask, each.key])).toContain(ask);
+    expect(cards.map(each => each.ask).filter(ask => ask?.startsWith('config-held') === true)).toEqual([]);
     // Decided, on this device or another: the lines go.
     held = [];
     await interact(async () => void (await kinds[0]?.list()));
     expect(view.container.innerHTML).toBe('');
     await view.unmount();
+  });
+
+  it('of two reads at once only the newest says what waits, whichever answers last', async () => {
+    const answers: ((value: object) => void)[] = [];
+    const client: KernelClient = {
+      call: async () => await new Promise<object>(resolve => void answers.push(resolve)),
+      subscribe: () => () => undefined,
+    } as never;
+    const line = await mount(<WaitsForYourOk daemon="daemon-3" file="voice.yaml" />);
+    const kind = heldChangeKind(client, 'daemon-3');
+    const both = [kind.list(), kind.list()];
+    // The newer read finds it decided; the older one, from before the answer, comes last.
+    await interact(async () => {
+      answers[1]?.(status([]));
+      await both[1];
+      answers[0]?.(status([pending]));
+      await both[0];
+    });
+    expect(line.container.textContent).toBe('');
+    await line.unmount();
   });
 
   it('a read that fails says of no file that it waits, and neither does a machine that went', async () => {
