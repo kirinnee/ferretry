@@ -12,6 +12,7 @@ import {
 } from '../../../../daemon/adapters/worktrees/index.ts';
 import { RepoWorktreeLister } from '../../../../daemon/lib/worktrees/repo-list.ts';
 import { WorktreeError } from '../../../../daemon/lib/worktrees/index.ts';
+import { HARDENED_GIT_ARGUMENTS } from '@ferretry/kernel/contract';
 import { PosixSessionRootPinner, ProcfsSessionRootPinner } from '@ferretry/kernel/testing';
 import { NodeWorktreeFileSystem, TestWorktreeClock, testGitRunner } from '../../../support/daemon/host-io.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
@@ -112,6 +113,33 @@ describe('the repository worktree list over real Git', () => {
     should(managed.worktrees[0]?.live?.status).be.undefined();
     should(managed.worktrees[0]?.live?.undetermined.join(' ')).match(/filter/u);
     should(await Bun.file(marker).exists()).equal(false);
+  });
+
+  it('should ask Git each question once for each checkout', async () => {
+    const world = await worktreeRouteWorld('repo-list-questions');
+    const root = world.repository.root;
+    await setupGit(root, 'worktree', 'add', '-b', 'feature/second', path.join(root, 'second'));
+    const asked: string[] = [];
+    const runBytes = world.io.git.runBytes;
+    world.io.git.runBytes = async (...args) => {
+      asked.push(args[1].slice(HARDENED_GIT_ARGUMENTS.length).filter(word => !word.startsWith('--'))[0] ?? '');
+      return await runBytes(...args);
+    };
+    const answer = await world.call('GET /v1/worktrees/repo', { query: { commonDir: path.join(root, '.git') } });
+    should(answer.status).equal(200);
+    const times = (command: string) => asked.filter(one => one === command).length;
+    // One of each for the repository itself, then one of each for each of its two checkouts.
+    should({
+      where: times('rev-parse'),
+      list: times('worktree'),
+      status: times('status'),
+      config: times('config'),
+    }).eql({
+      where: 3,
+      list: 3,
+      status: 2,
+      config: 2,
+    });
   });
 
   it('should report the status of a detached dirty checkout', async () => {
