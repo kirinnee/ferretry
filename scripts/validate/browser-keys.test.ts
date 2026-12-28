@@ -1,7 +1,17 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { baseKeys, currentKeys, judge, keysOf, LIST, readList, readRemoved } from './browser-keys.ts';
+import {
+  baseKeys,
+  byHandOf,
+  currentKeys,
+  handFindings,
+  judge,
+  keysOf,
+  LIST,
+  readList,
+  readRemoved,
+} from './browser-keys.ts';
 
 const root = join(import.meta.dir, '..', '..');
 
@@ -64,6 +74,18 @@ describe('the names a browser keeps a choice under are a list that only grows', 
       args[0] === 'log' ? 'aaa\n' : args[0] === 'show' ? '# h\nkey\nfy:a:b\n' : '';
     expect(baseKeys(run, 'origin/gone').problem).toContain('the base origin/gone is not in this clone');
     expect(baseKeys(run, undefined).keys).toEqual(['fy:a:b']);
+  });
+});
+
+describe('names put in by hand, for the ones that reach the store through a wrapper', () => {
+  const rows = byHandOf('# h\nkey\tfile\thow\nfy-machine-rtt\ta.ts\tthrough the rtt store\n');
+  test('a row that still stands in its file is green; a rename, a missing file or a row with no how is red', () => {
+    expect(handFindings(rows, () => "export const KEY = 'fy-machine-rtt';")).toEqual([]);
+    expect(handFindings(rows, () => "export const KEY = 'fy-machine-latency';")[0]).toContain(
+      'no longer stands in a.ts',
+    );
+    expect(handFindings(rows, () => undefined)[0]).toContain('which is not there');
+    expect(handFindings(byHandOf('fy-x\ta.ts\t \n'), () => 'fy-x')[0]).toContain('says not how');
   });
 });
 

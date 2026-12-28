@@ -9,6 +9,7 @@ fy-carrier-drops-v1
 fy-carrier-preference-v1
 fy-dismissed-sends-v1
 fy-install-dismissed-v1
+fy-machine-rtt
 fy-map-style
 fy-md-table-view-v1
 fy-passkey-nudge-dismissed-v1
@@ -20,9 +21,13 @@ fy-registry-withdrawal-queue
 fy-transcription-log-v1
 fy-whats-new-viewed-v1
 fy-work-height-v1
+fy.agenda.topic-seen
+fy.projects.first-ferret
+fy.pulls.viewed
 fy.registry.download-link
 fy.start.v1
 fy.start.walked.v1
+fy.topic.pages-read
 fy:access:paired-toast
 fy:agenda:kept
 fy:app:ask-before-closing
@@ -54,6 +59,7 @@ fy:conversation:send-anchors
 fy:conversation:setting-changes
 fy:ferrets:new-ferret
 fy:onboarding:client
+fy:onboarding:express
 fy:onboarding:later
 fy:onboarding:stepper
 fy:packs:messages-diagram

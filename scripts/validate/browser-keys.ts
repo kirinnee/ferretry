@@ -13,9 +13,15 @@
  * browser starts empty, access first), and the OLDER \`fy-…\` / \`fy.…\` names handed to getItem / setItem / removeItem by a quoted text or a
  * constant (of any file). No list of exceptions: a CSS class is never handed to a store.
  *
- * Not seen, said openly: a name put together at run time (the owner or the name is not a quoted text or a constant of the same file: it is
- * listed as \`fy:?:?\` with its file, so a NEW dynamic one is still a new line), what is stored under a name (a changed form of the value
- * reads as absent by design, \`format: 1\` inside), and sessionStorage / IndexedDB names other than the typed \`fy:…\` texts.
+ * Names the scan cannot follow are put in BY HAND (\`config/browser-keys-by-hand.tsv\`: name, the file it stands in, how it reaches the store): a name
+ * handed over through a wrapper function or a template. Each such row must still STAND as a text in its file, else it is red (a rename is
+ * seen without following the wrapper); a row that stands counts as a name of the program like any other.
+ *
+ * Not seen, said openly: a name handed over through a wrapper function that is not in that file (a NEW one is not found until somebody adds
+ * the row), a name put together at run time (a \`localKey\` or \`databaseName\` call with a variable is listed as \`fy:?:?\` / \`idb:fy-?\` with its
+ * file, so a NEW dynamic one is still a new line), what is stored under a name (a changed form of the value reads as absent by design,
+ * \`format: 1\` inside), and sessionStorage names other than the ones handed to a store by a text or a constant. Choices of little cost
+ * (what was seen or folded) are among them on purpose: naming the blind place is the cure.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -37,9 +43,9 @@ export interface Removed {
 
 /** The names a source text keeps: `localKey(owner, 'name'…)` calls and whole `'fy:owner:name'` texts. */
 /** The `const NAME = 'fy…'` texts of the whole program: a name handed to the store by a constant that lies in another file. */
-export const constantsOf = (texts: ReadonlyMap<string, string>): ReadonlyMap<string, ReadonlySet<string>> => {
+export const constantsOf = (texts: Iterable<string>): ReadonlyMap<string, ReadonlySet<string>> => {
   const found = new Map<string, Set<string>>();
-  for (const text of texts.values())
+  for (const text of texts)
     for (const match of text.matchAll(
       /\b(?:const|let)\s+([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*['"`](fy[-.][^'"`]*)['"`]/gu,
     )) {
@@ -132,6 +138,34 @@ const dataLines = (text: string): readonly string[] =>
 
 export const readList = (root: string): readonly string[] =>
   existsSync(join(root, LIST)) ? dataLines(readFileSync(join(root, LIST), 'utf8')) : [];
+export interface ByHand {
+  readonly key: string;
+  readonly file: string;
+  readonly how: string;
+}
+export const BY_HAND = 'config/browser-keys-by-hand.tsv';
+
+export const byHandOf = (text: string): readonly ByHand[] =>
+  dataLines(text).map(line => {
+    const [key, file, ...how] = line.split('\t');
+    return { key: key ?? '', file: file ?? '', how: how.join('\t') };
+  });
+
+/** A by-hand row is red when its name no longer stands as a text in its file (a rename), or says not how it reaches the store. */
+export const handFindings = (rows: readonly ByHand[], read: (file: string) => string | undefined): readonly string[] =>
+  rows.flatMap(row => {
+    const text = read(row.file);
+    if (text === undefined)
+      return [
+        `${BY_HAND}: ${row.key} is said to stand in ${row.file}, which is not there: if the name moved, change the row; if it went, add its line to ${REMOVED}`,
+      ];
+    if (!text.includes(row.key))
+      return [
+        `${BY_HAND}: ${row.key} no longer stands in ${row.file}: a person's choice kept under it is lost if it was renamed. Change the row to the new name and add the old one to ${REMOVED}`,
+      ];
+    return row.how.trim() === '' ? [`${BY_HAND}: ${row.key} says not how it reaches the store`] : [];
+  });
+
 export const readRemoved = (root: string): readonly Removed[] =>
   existsSync(join(root, REMOVED))
     ? dataLines(readFileSync(join(root, REMOVED), 'utf8')).map(line => {
@@ -175,13 +209,25 @@ export const currentKeys = (root: string): readonly string[] => {
   const files = run(['ls-files', '--', 'packages/**/*.ts', 'packages/**/*.tsx'])
     .split('\n')
     .filter(file => file !== '' && !/(^|\/)tests\/|\.test\.|\/generated\//u.test(file));
-  const texts = new Map<string, string>();
-  for (const file of files) if (existsSync(join(root, file))) texts.set(file, readFileSync(join(root, file), 'utf8'));
-  const global = constantsOf(texts);
+  // ONE FILE AFTER THE OTHER, never all texts at once: a first pass keeps only the constants, a second reads each file again.
+  const readFile = (file: string): string =>
+    existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : '';
+  const global = constantsOf(
+    (function* () {
+      for (const file of files) yield readFile(file);
+    })(),
+  );
   const keys = new Set<string>();
-  for (const [file, text] of texts) for (const key of keysOf(file, text, global)) keys.add(key);
+  for (const file of files) for (const key of keysOf(file, readFile(file), global)) keys.add(key);
+  const byHandText = existsSync(join(root, BY_HAND)) ? readFileSync(join(root, BY_HAND), 'utf8') : '';
+  // A by-hand name counts only while it stands in its file: a rename makes the old name "gone" (red) and the row red.
+  for (const row of byHandOf(byHandText)) if (readFile(row.file).includes(row.key)) keys.add(row.key);
   return [...keys];
 };
+
+const readIf = (root: string, file: string): string | undefined =>
+  existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : undefined;
+const read = (root: string, file: string): string => readIf(root, file) ?? '';
 
 const CHECK = 'browser-keys';
 
@@ -193,7 +239,10 @@ export const check: Check = {
     const named = ctx.base ?? (process.env.FY_CHECK_BASE || undefined);
     const against = baseKeys(git, named);
     const lines = judge(against.keys, readList(ctx.root), currentKeys(ctx.root), readRemoved(ctx.root));
-    const found: Finding[] = lines.map(message => ({ check: CHECK, where: LIST, message }));
+    const found: Finding[] = [
+      ...lines,
+      ...handFindings(byHandOf(read(ctx.root, BY_HAND)), file => readIf(ctx.root, file)),
+    ].map(message => ({ check: CHECK, where: LIST, message }));
     if (against.problem !== undefined) found.push({ check: CHECK, where: LIST, message: against.problem });
     return found;
   },
@@ -206,7 +255,10 @@ if (import.meta.main) {
     process.env.FY_CHECK_BASE === undefined || process.env.FY_CHECK_BASE === '' ? undefined : process.env.FY_CHECK_BASE;
   const against = baseKeys(git, named);
   const current = currentKeys(root);
-  const found = judge(against.keys, readList(root), current, readRemoved(root));
+  const found = [
+    ...judge(against.keys, readList(root), current, readRemoved(root)),
+    ...handFindings(byHandOf(read(root, BY_HAND)), file => readIf(root, file)),
+  ];
   if (process.argv.includes('--write')) {
     const blocking = found.filter(line => !line.includes('is new and'));
     if (blocking.length > 0) {
