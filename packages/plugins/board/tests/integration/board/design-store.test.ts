@@ -1,0 +1,255 @@
+/** The designs on a real database thread and real files: what is written is read again by a daemon that starts anew, and every guard holds. */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { StateFileDef } from '@ferretry/kernel/contract';
+import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
+import { BoardDbFile } from '../../../contract/board-db.ts';
+import { DesignPartsState, DesignsDbFile } from '../../../contract/designs-db.ts';
+import type { TaskId } from '../../../contract/index.ts';
+import { SqliteDesignStore } from '../../../daemon/adapters/store/design-store.ts';
+import { type LazyBoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
+import { DESIGNS_DB_WORKER_URL } from '../../../daemon/design-wiring.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
+import type { DesignRecord } from '../../../daemon/lib/work/design-ports.ts';
+import { shaOf } from '../../support/design-world.ts';
+
+const C1 = 'C1' as TaskId;
+const C2 = 'C2' as TaskId;
+const AT = '2026-12-28T10:00:00.000Z';
+const LATER = '2026-12-28T11:00:00.000Z';
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+const open: LazyBoardDb[] = [];
+const homes: string[] = [];
+afterEach(async () => {
+  for (const db of open.splice(0)) await db.close();
+  for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
+});
+
+const rig = async (existing?: string) => {
+  const home = existing ?? (await mkdtemp(join(tmpdir(), 'fy-designs-')));
+  if (existing === undefined) homes.push(home);
+  const port = state.createStatePort({
+    home,
+    pluginId: 'board',
+    fs: state.createNodeHostFs(),
+    files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
+  });
+  const db = lazyBoardDb({
+    workers: workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name)),
+    clock: systemClock(),
+    file: { url: DESIGNS_DB_WORKER_URL, def: DesignsDbFile },
+  });
+  open.push(db);
+  let minted = 0;
+  const run = crypto.randomUUID();
+  const store = new SqliteDesignStore({
+    db,
+    state: port,
+    serial: new KeyedSerial(),
+    mint: () => {
+      minted += 1;
+      return `${run}-${String(minted)}`;
+    },
+  });
+  return { home, db, store, folder: join(home, 'state', 'board', 'designs') };
+};
+type Rig = Awaited<ReturnType<typeof rig>>;
+
+const send = async ({ store }: Rig, task: TaskId, text: string, at = AT): Promise<string> => {
+  const sha = shaOf(text);
+  await store.keep(task, { sha, bytes: bytes(text).byteLength, kind: 'page' }, bytes(text), at);
+  return sha;
+};
+const record = (version: number, texts: readonly string[], over: Partial<DesignRecord> = {}): DesignRecord => ({
+  version,
+  state: 'waits',
+  approver: 'owner',
+  at: AT,
+  body: {
+    content: {
+      pages: texts.map((text, at) => ({
+        id: `p${String(at)}`,
+        title: 'P',
+        sha: shaOf(text),
+        bytes: bytes(text).byteLength,
+      })),
+      pictures: [],
+    },
+    reasons: [{ code: 'owner-idea', text: 'the owner’s own idea' }],
+    decisions: [{ page: 'p0', words: 'a second tank' }],
+  },
+  ...over,
+});
+const request = (id: string) => ({ caller: 'ferret:lead', id, asked: { id } });
+
+test('a damaged file is the designs’ alone: the Board does not stop for it', () => {
+  for (const file of [DesignsDbFile, DesignPartsState]) expect(file.onDamaged).toHaveProperty('narrower');
+  expect(BoardDbFile.onDamaged).toBe('subsystem');
+});
+
+describe('versions', () => {
+  test('are written whole, listed newest first, and are there after a restart', async () => {
+    const first = await rig();
+    await send(first, C1, 'one');
+    await send(first, C1, 'two');
+    expect(await first.store.add(C1, record(1, ['one']), [], request('r1'))).toBe(1);
+    await first.store.add(C1, record(2, ['one', 'two']), [{ version: 1, from: 'waits', to: 'older' }], request('r2'));
+    await open.pop()?.close();
+    const again = await rig(first.home);
+    expect(await again.store.rows(C1)).toEqual([
+      { version: 2, state: 'waits', approver: 'owner', at: AT },
+      { version: 1, state: 'older', approver: 'owner', at: AT },
+    ]);
+    expect(await again.store.record(C1, 2)).toEqual(record(2, ['one', 'two']));
+    expect(await again.store.record(C1, 9)).toBeUndefined();
+    expect(await again.store.rows(C2)).toEqual([]);
+    expect(new TextDecoder().decode((await again.store.part(C1, shaOf('two')))?.bytes)).toBe('two');
+  });
+  test('one request makes one version, and says which', async () => {
+    const world = await rig();
+    await send(world, C1, 'one');
+    await world.store.add(C1, record(1, ['one']), [], request('r1'));
+    expect(await world.store.madeBy(request('r1'))).toBe(1);
+    expect(await world.store.madeBy(request('r2'))).toBeUndefined();
+    expect(await world.store.add(C1, record(2, ['one']), [], request('r1'))).toBe(1);
+    expect(await world.store.rows(C1)).toHaveLength(1);
+  });
+  test('a version that names a part which is gone is not written, nor what it would replace', async () => {
+    const world = await rig();
+    await send(world, C1, 'one');
+    await world.store.add(C1, record(1, ['one']), [], request('r1'));
+    await expect(
+      world.store.add(C1, record(2, ['one', 'gone']), [{ version: 1, from: 'waits', to: 'older' }], request('r2')),
+    ).rejects.toThrow();
+    expect((await world.store.rows(C1)).map(row => [row.version, row.state])).toEqual([[1, 'waits']]);
+  });
+  test('more parts than one statement names', async () => {
+    const world = await rig();
+    const texts = Array.from({ length: 100 }, (_, at) => `page ${String(at)}`);
+    for (const text of texts) await send(world, C1, text);
+    const pictures = Array.from({ length: 30 }, (_, at) => `picture ${String(at)}`);
+    for (const text of pictures)
+      await world.store.keep(
+        C1,
+        { sha: shaOf(text), bytes: text.length, kind: 'picture', type: 'png' },
+        bytes(text),
+        AT,
+      );
+    const large = record(1, texts);
+    const body = {
+      ...large.body,
+      content: {
+        ...large.body.content,
+        pictures: pictures.map(text => ({
+          path: `${text}.png`,
+          sha: shaOf(text),
+          bytes: text.length,
+          type: 'png' as const,
+        })),
+      },
+    };
+    await world.store.add(C1, { ...large, body }, [], request('r1'));
+    expect((await world.store.held(C1, [...texts, ...pictures].map(shaOf))).length).toBe(130);
+    expect((await world.store.part(C1, shaOf('picture 29')))?.part.type).toBe('png');
+  });
+});
+
+describe('a change of state', () => {
+  test('is made once, with the words, and only from the state it names', async () => {
+    const world = await rig();
+    await send(world, C1, 'one');
+    await world.store.add(C1, record(1, ['one']), [], request('r1'));
+    expect(
+      await world.store.change(C1, [{ version: 1, from: 'waits', to: 'changes', words: 'less "water"' }], LATER),
+    ).toBe(true);
+    expect(await world.store.record(C1, 1)).toMatchObject({
+      state: 'changes',
+      at: LATER,
+      body: { words: 'less "water"', decisions: [{ page: 'p0' }] },
+    });
+    expect(await world.store.change(C1, [{ version: 1, from: 'waits', to: 'approved' }], LATER)).toBe(false);
+    expect((await world.store.rows(C1))[0]?.state).toBe('changes');
+  });
+  test('two together are both made or none', async () => {
+    const world = await rig();
+    await send(world, C1, 'one');
+    await world.store.add(C1, record(1, ['one'], { state: 'approved' }), [], request('r1'));
+    await world.store.add(C1, record(2, ['one']), [], request('r2'));
+    const swap = [
+      { version: 1, from: 'approved', to: 'older' },
+      { version: 2, from: 'draft', to: 'approved' },
+    ] as const;
+    expect(await world.store.change(C1, swap, LATER)).toBe(false);
+    expect((await world.store.rows(C1)).map(row => row.state)).toEqual(['waits', 'approved']);
+    expect(await world.store.change(C1, [swap[0], { ...swap[1], from: 'waits' }], LATER)).toBe(true);
+    // Since when it counts is written with the yes, and stays with it.
+    expect((await world.store.record(C1, 2))?.body.since).toBe(LATER);
+    expect((await world.store.record(C1, 1))?.body.since).toBeUndefined();
+  });
+});
+
+describe('parts', () => {
+  test('belong to the task that sent them, and are given once a version names them', async () => {
+    const world = await rig();
+    const sha = await send(world, C1, 'one');
+    expect(await world.store.held(C1, [sha])).toEqual([{ sha, bytes: 3, kind: 'page' }]);
+    expect(await world.store.held(C2, [sha])).toEqual([]);
+    expect(await world.store.part(C1, sha)).toBeUndefined();
+    expect(new TextDecoder().decode(await world.store.bytes(C1, sha))).toBe('one');
+    await expect(world.store.bytes(C2, sha)).rejects.toThrow('cannot be read');
+    await world.store.add(C1, record(1, ['one']), [], request('r1'));
+    expect((await world.store.part(C1, sha))?.part.kind).toBe('page');
+    expect(await world.store.part(C2, sha)).toBeUndefined();
+  });
+  test('a file that was changed or is gone is never given, and is good again when it is sent again', async () => {
+    const world = await rig();
+    const sha = await send(world, C1, 'one');
+    await world.store.add(C1, record(1, ['one']), [], request('r1'));
+    await writeFile(join(world.folder, sha), 'another text');
+    await expect(world.store.part(C1, sha)).rejects.toThrow('cannot be read');
+    await rm(join(world.folder, sha));
+    await expect(world.store.part(C1, sha)).rejects.toThrow('cannot be read');
+    await send(world, C1, 'one');
+    expect(new TextDecoder().decode((await world.store.part(C1, sha))?.bytes)).toBe('one');
+  });
+  test('what no version names is cleared after its time; a file another task has stays', async () => {
+    const world = await rig();
+    const shared = await send(world, C1, 'shared');
+    await send(world, C2, 'shared');
+    const loose = await send(world, C1, 'loose');
+    const fresh = await send(world, C1, 'fresh', LATER);
+    await world.store.add(C2, record(1, ['shared']), [], request('r1'));
+    await world.store.clearLoose(LATER);
+    expect((await world.store.held(C1, [shared, loose, fresh])).map(part => part.sha)).toEqual([fresh]);
+    expect((await readdir(world.folder)).toSorted()).toEqual([shared, fresh].toSorted());
+    expect((await world.store.part(C2, shared))?.part.bytes).toBe(6);
+  });
+});
+
+test('what the owner read last of each page is there after a restart, for that task alone', async () => {
+  const world = await rig();
+  await world.store.noteRead(C1, { page: 'rain', sha: shaOf('one'), at: AT });
+  await world.store.noteRead(C1, { page: 'rain', sha: shaOf('two'), at: LATER });
+  await world.store.noteRead(C1, { page: 'beds', sha: shaOf('one'), at: LATER });
+  await open.pop()?.close();
+  const again = await rig(world.home);
+  expect(await again.store.reads(C1)).toEqual([
+    { page: 'beds', sha: shaOf('one'), at: LATER },
+    { page: 'rain', sha: shaOf('two'), at: LATER },
+  ]);
+  expect(await again.store.reads(C2)).toEqual([]);
+});
+
+test('a state this build does not know is unreadable, never guessed at', async () => {
+  const world = await rig();
+  await send(world, C1, 'one');
+  await world.store.add(C1, record(1, ['one'], { state: 'dreamt' as never }), [], request('r1'));
+  const said = await world.store.rows(C1).then(
+    () => 'read',
+    (error: Error & { detail?: string }) => `${error.message}: ${error.detail ?? ''}`,
+  );
+  expect(said).toContain('cannot be read');
+});

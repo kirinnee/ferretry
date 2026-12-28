@@ -4,7 +4,7 @@
  * damaged file included) answers a typed failure to the call that asked and is tried again by the next one: nothing
  * is wiped, and nothing waits on a worker that never started.
  */
-import type { Clock, WorkersPort } from '@ferretry/kernel/contract';
+import type { Clock, StateFileDef, WorkersPort } from '@ferretry/kernel/contract';
 import { type DbResult, type WorkerDb, openWorkerDb, StoreDamagedError } from '@ferretry/kernel/worker-db';
 import { err } from '@ferretry/std';
 import { BoardDbFile } from '../../../contract/board-db.ts';
@@ -26,6 +26,8 @@ const RETRY_OPEN_MS = 5_000;
 export function lazyBoardDb(ports: {
   readonly workers: WorkersPort;
   readonly clock: Pick<Clock, 'nowMs' | 'after' | 'sleep'>;
+  /** Another database of the board, opened the same way; absent: the board's own. */
+  readonly file?: { readonly url: URL; readonly def: StateFileDef };
 }): LazyBoardDb {
   let opening: Promise<WorkerDb> | undefined;
   let failed: { readonly at: number; readonly result: DbResult<never> } | undefined;
@@ -34,8 +36,8 @@ export function lazyBoardDb(ports: {
     if (failed !== undefined && ports.clock.nowMs() - failed.at < RETRY_OPEN_MS) return failed.result;
     opening ??= openWorkerDb({
       workers: ports.workers,
-      url: BOARD_DB_WORKER_URL,
-      def: BoardDbFile,
+      url: ports.file?.url ?? BOARD_DB_WORKER_URL,
+      def: ports.file?.def ?? BoardDbFile,
       clock: ports.clock,
     });
     try {
