@@ -64,13 +64,13 @@ describe('where a launch’s login sends its key by itself', () => {
     expect(await launchStanding(sources(), { runtime: 'r-2' }, rule)).toEqual(standing);
   });
 
-  test('a launch that names no login is on its runtime’s, by id or by name, and on a sign-in without one', async () => {
+  test('a launch that names no login is on its runtime’s, by id or by name; nobody finds it: nothing counts beside it', async () => {
     expect(await launchStanding(sources(), { runtime: 'r-1' }, rule)).toEqual({ place: 'open' });
     expect(await launchStanding(sources(), { runtime: 'one' }, rule)).toEqual({ place: 'open' });
-    expect(await launchStanding(sources(), { runtime: 'gone' }, rule)).toEqual({ place: 'signed-in' });
+    expect(await launchStanding(sources(), { runtime: 'gone' }, rule)).toEqual({ place: 'own-address' });
     expect(await launchStanding(sources(), {}, rule)).toEqual({ place: 'signed-in' });
     expect(await launchStanding({ ...sources(), runtimes: undefined }, { runtime: 'r-1' }, rule)).toEqual({
-      place: 'signed-in',
+      place: 'own-address',
     });
   });
 

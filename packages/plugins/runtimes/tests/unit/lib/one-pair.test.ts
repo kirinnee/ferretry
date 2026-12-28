@@ -69,11 +69,22 @@ describe('what a runtime’s page says', () => {
     expect(besideSentences(viewOf({ store: 'host', address: 'https://own.example' }, settings))).toEqual([said]);
   });
 
-  it('should say what became of the lines in the home, and a line of the profile only once', () => {
-    const lines = { one: { takenOut: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_UNIX_SOCKET'], kept: ['apiKeyHelper'] } };
+  it('should say that a whole settings document given as a flag goes with everything in it', () => {
+    const beside = { place: 'signed-in', leftOut: ['--settings'], takenOut: [], kept: [] } as const;
+    expect(besideSentences({ beside })[0]).toContain('so --settings (everything in it) of this profile is not used');
+  });
+
+  it('should say what became of the lines in the home, and where the file lies as it was', () => {
+    const lines = {
+      one: {
+        takenOut: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_UNIX_SOCKET'],
+        kept: ['apiKeyHelper'],
+        copy: '/h/one/settings.json.before-1',
+      },
+    };
     const sentences = besideSentences(viewOf({ store: 'host' }, { env }, lines));
     expect(sentences.slice(1)).toEqual([
-      "ANTHROPIC_UNIX_SOCKET stood in this runtime's own settings file. Ferretry took it out: this login does not go there.",
+      "ANTHROPIC_BASE_URL and ANTHROPIC_UNIX_SOCKET stood in this runtime's own settings file. Ferretry took them out: this login does not go there. The file as it was is kept at /h/one/settings.json.before-1",
       "apiKeyHelper stands in this runtime's own settings file and not in its profile. If you did not put it there, take it out of that file.",
     ]);
     const beside = { place: 'open', leftOut: [], takenOut: ['A', 'B'], kept: ['C', 'D', 'E'] } as const;
@@ -92,9 +103,19 @@ describe('the lines an apply reports', () => {
     ];
     const at = (path: string) => ({ path, takenOut: ['A'], kept: [] });
     expect(homeLinesOfRuntimes(undefined, accounts)).toEqual({});
-    expect(homeLinesOfRuntimes([at('/h/two/settings.json'), at('/h/twofold/settings.json')], accounts)).toEqual({
+    const taken = { ...at('/h/two/settings.json'), copy: '/h/two/copy' };
+    const first = homeLinesOfRuntimes([taken, at('/h/twofold/settings.json')], accounts);
+    expect(first).toEqual({ two: { takenOut: ['A'], kept: [], copy: '/h/two/copy' } });
+    // Said on after an apply that takes out nothing, with what stands there now; a runtime that is gone says nothing.
+    expect(homeLinesOfRuntimes(undefined, accounts, first)).toEqual(first);
+    const kept = { path: '/h/two/settings.json', takenOut: [], kept: ['B'] };
+    expect(homeLinesOfRuntimes([kept], accounts, first)).toEqual({
+      two: { takenOut: ['A'], kept: ['B'], copy: '/h/two/copy' },
+    });
+    expect(homeLinesOfRuntimes([at('/h/two/settings.json')], accounts, first)).toEqual({
       two: { takenOut: ['A'], kept: [] },
     });
+    expect(homeLinesOfRuntimes(undefined, accounts.slice(0, 1), first)).toEqual({});
   });
 });
 

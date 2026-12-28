@@ -10,6 +10,7 @@
  */
 import type { LoginFile } from '../../../contract/index.ts';
 import { harnessName } from '../../../contract/harness-words.ts';
+import { isBaseAddressName } from '@ferretry/std';
 import { cloudCredentialVariable, parseCloudCredential, templatePlaceholders } from './environment.ts';
 import {
   credentialCodexProvider,
@@ -32,11 +33,14 @@ export function credentialOf(file: LoginFile): Credential {
 
 /** Why an address is refused on a login that is no sign-in Claude Code or Codex reads. */
 export const ADDRESS_REFUSED =
-  '"address" belongs only to a signed-in login of Claude Code or Codex: a login with variables names its address in one of them';
+  '"address" belongs only to a signed-in login of Claude Code or Codex that names none among its variables: one login has one address';
 
 /** Whether the login is a person's sign-in (a one-year token too) that its harness can send to another address. */
-export const takesAddress = (credential: Pick<Credential, 'store' | 'token'>): boolean =>
-  credential.store !== 'environment' || credential.token !== undefined;
+export const takesAddress = (credential: Credential): boolean =>
+  credential.store !== 'environment' ||
+  (credential.token !== undefined &&
+    credentialCodexProvider(credential) === undefined &&
+    !credentialEnvironments(credential).some(env => Object.keys(env).some(isBaseAddressName)));
 
 /** Every rule that spans two fields, as sentences naming the field; empty when the login is usable. */
 export function credentialIssues(credential: Credential): readonly string[] {

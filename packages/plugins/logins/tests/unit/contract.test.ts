@@ -63,6 +63,16 @@ describe('logins contract', () => {
     }
   });
 
+  test('a login change (its address too) is fleet/configure to stage and to apply, and only a person applies it', () => {
+    const [stage, apply] = [route('POST /v1/logins/changes'), route('POST /v1/logins/changes/:changeId/apply')];
+    for (const declared of [stage, apply]) {
+      expect(String(declared?.capability?.capability)).toBe('fleet');
+      expect(declared?.capability?.axis).toBe('configure');
+      expect(declared?.noStore).toBe(true);
+    }
+    expect(apply?.caller).toBe('person');
+  });
+
   test('Check now and Test are fleet/configure open to a ferret caller; the list and presets are fleet/use reads', () => {
     expect(route('POST /v1/logins/:loginId/check')?.capability?.axis).toBe('configure');
     expect(route('POST /v1/logins/:loginId/test')?.capability?.axis).toBe('configure');

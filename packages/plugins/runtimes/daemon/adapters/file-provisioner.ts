@@ -712,6 +712,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
         path: operation.path,
         ...(operation.record === undefined ? {} : { record: operation.record }),
         ...(operation.onePair === undefined ? {} : { onePair: operation.onePair }),
+        ...(existing === undefined ? {} : { before: existing.text }),
         state,
       });
       await this.writeFileAtomically(operation.path, content, operation.mode);
@@ -1209,6 +1210,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
       readonly path: string;
       readonly record?: string;
       readonly onePair?: HomePair;
+      /** The file as it stood, word for word. */
+      readonly before?: string;
       readonly state: ApplyState;
     },
   ): Promise<string> {
@@ -1229,7 +1232,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
     if (options.onePair !== undefined) {
       const planned = mergeSettingsLayers(existing === undefined ? resolved : resolved.slice(1));
       const sources = { standing: existing ?? {}, planned, merged };
-      return serializeSettings(this.besideLogin(options.onePair, sources, previous, options), format);
+      return serializeSettings(await this.besideLogin(options.onePair, sources, previous, options), format);
     }
     if (options.replaceKeys.length === 0) return serializeSettings(merged, format);
     const written: Record<string, string> = {};
@@ -1293,13 +1296,21 @@ export class FileFleetProvisioner implements FleetProvisioner {
     return serializeSettings(result, format);
   }
 
-  /** The home's settings without what does not count beside its login; what this apply wrote of such lines goes into the record. */
-  private besideLogin(
+  /**
+   * The home's settings without what does not count beside its login; what this apply wrote of such lines goes into the record. A line it
+   * did not write may be the only place a key is kept, so the file goes aside as it stood before one is taken out.
+   */
+  private async besideLogin(
     onePair: HomePair,
     sources: Parameters<typeof homeBesideLogin>[2],
     previous: RecordView,
-    { record, path: target, state }: { readonly record?: string; readonly path: string; readonly state: ApplyState },
-  ): SettingsObject {
+    {
+      record,
+      path: target,
+      before,
+      state,
+    }: { readonly record?: string; readonly path: string; readonly before?: string; readonly state: ApplyState },
+  ): Promise<SettingsObject> {
     const member = (name: string): string => `${HOME_LINE}${name}`;
     const hash = (value: unknown): string => sha256Text(stableJson(value));
     const pair = this.onePair(onePair.harness);
@@ -1318,8 +1329,23 @@ export class FileFleetProvisioner implements FleetProvisioner {
       );
       state.members.set(record, { ...state.members.get(record), ...written });
     }
-    if (home.lines.takenOut.length + home.lines.kept.length > 0) state.homeLines.set(target, home.lines);
+    const { takenOut, kept } = home.lines;
+    const copy = takenOut.length === 0 || before === undefined ? undefined : await this.keepSettings(target, before);
+    if (copy !== undefined)
+      this.say?.(
+        `took ${takenOut.join(', ')} out of ${target}: its login does not go there. The file as it was is kept at ${copy}`,
+      );
+    if (takenOut.length + kept.length > 0)
+      state.homeLines.set(target, { ...home.lines, ...(copy === undefined ? {} : { copy }) });
     return home.settings;
+  }
+
+  /** The settings file as it stood, beside itself, for its owner alone and under a name of its own: an earlier copy is never replaced. */
+  private async keepSettings(target: string, before: string): Promise<string> {
+    const copy = `${target}.before-${this.now().toISOString().replace(/[-:.]/gu, '')}`;
+    // A name that is taken refuses the apply: the line would be gone for good.
+    await this.disk.create(copy, Buffer.from(before), 0o600);
+    return copy;
   }
 
   /**
@@ -1333,7 +1359,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
   ): Promise<
     | { readonly kind: 'link' }
     | { readonly kind: 'oversized' }
-    | { readonly kind: 'settings'; readonly settings: SettingsObject }
+    | { readonly kind: 'settings'; readonly settings: SettingsObject; readonly text: string }
     | undefined
   > {
     const stats = await this.disk.lstat(backup);
@@ -1352,7 +1378,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
       throw new Error(`refusing to merge settings over ${backup}: it could not be read (${reasonOf(error)})`);
     }
     try {
-      return { kind: 'settings', settings: parseSettings(document, format) };
+      return { kind: 'settings', settings: parseSettings(document, format), text: document };
     } catch (error) {
       throw new Error(`refusing to merge settings over ${backup}: it could not be parsed (${reasonOf(error)})`);
     }

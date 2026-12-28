@@ -131,3 +131,62 @@ test('the lines a home keeps a record of', () => {
   });
   expect(pairLines(settingsGoingTo(PLACE))).toEqual({ openai_base_url: PLACE });
 });
+
+describe('shapes of a provider that read as a pair and are none', () => {
+  const keyed = {
+    model_provider: 'gate',
+    model_providers: { gate: { name: 'Gate', base_url: PLACE, env_key: 'GATE_KEY' } },
+  };
+  const all = [
+    'model_provider',
+    'model_providers.gate.base_url',
+    'model_providers.gate.env_key',
+    'model_providers.gate.name',
+  ];
+
+  test.each([
+    [
+      'a whole provider',
+      `model_providers.gate={base_url="${PLACE}",requires_openai_auth=true}`,
+      'model_providers.gate',
+    ],
+    ['all providers', `model_providers = {gate={base_url="${PLACE}"}}`, 'model_providers'],
+    ['a quoted name', 'model_providers."gate".env_key="OTHER"', undefined],
+    [
+      'the account asked for, with a comment',
+      'model_providers.gate.requires_openai_auth=true # yes',
+      'model_providers.gate.requires_openai_auth',
+    ],
+  ])('%s in a flag', (_what, word, key) => {
+    const item = { settings: keyed, flags: ['-c', word] };
+    const left = leftOutBeside([item], 'signed-in');
+    expect(left).toEqual([...all, ...(key === undefined ? [] : [key])].toSorted());
+    expect<unknown>(withoutKeys(item, left)).toEqual({ settings: {}, flags: [] });
+  });
+
+  test('a flag that says no more of the account than the document keeps the pair', () => {
+    const flags = [
+      '-c',
+      'model_providers.gate.requires_openai_auth=false',
+      '-c',
+      'model_providers.gate.env_key="OTHER"',
+    ];
+    expect(leftOutBeside([{ settings: keyed, flags }], 'signed-in')).toEqual([]);
+  });
+
+  test('a named profile with dots in its name', () => {
+    const settings = {
+      profile: 'a.b',
+      profiles: { 'a.b': { openai_base_url: PLACE, model_provider: 'gate', model: 'one' } },
+    };
+    expect(leftOutBeside([{ settings }], 'signed-in')).toEqual([
+      'profiles.a.b.model_provider',
+      'profiles.a.b.openai_base_url',
+    ]);
+    expect<unknown>(withoutKeys({ settings }, leftOutBeside([{ settings }], 'signed-in'))).toEqual({
+      settings: { profile: 'a.b', profiles: { 'a.b': { model: 'one' } } },
+    });
+    const flags = ['-c', `profiles.a.b.chatgpt_base_url="${PLACE}"`];
+    expect(leftOutBeside([{ settings: {}, flags }], 'own-address')).toEqual(['profiles.a.b.chatgpt_base_url']);
+  });
+});

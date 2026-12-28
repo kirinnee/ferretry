@@ -76,7 +76,7 @@ export interface LoginPlaceSources {
 
 /**
  * The standing of the login a launch runs on, read now: the one it names, else its runtime's. An answer that fails is `own-address`, the
- * narrowest: nothing of the profile then counts beside a login nobody could read.
+ * narrowest: nothing of the profile then counts beside a login nobody could read, or beside the login of a runtime nobody finds.
  */
 export async function launchStanding(
   { logins, runtimes }: LoginPlaceSources,
@@ -88,6 +88,7 @@ export async function launchStanding(
     const [templates, addresses] = await Promise.all([logins.environmentTemplates(), logins.signInAddresses()]);
     const views = login === undefined && runtime !== undefined ? await runtimes?.catalog() : undefined;
     const id = login ?? views?.find(view => view.id === runtime || view.name === runtime)?.credential.id;
+    if (id === undefined && runtime !== undefined) return { place: 'own-address' };
     const address = id === undefined ? undefined : addresses[id];
     return address === undefined ? { place: loginPlace(templates, id, rule) } : { place: 'own-address', address };
   } catch {

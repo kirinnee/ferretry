@@ -147,3 +147,24 @@ test('the lines a home keeps a record of are the ones that name a place or bring
   expect(pairLines({ theme: 'dark' })).toEqual({});
   expect(pairLines(settingsGoingTo(PLACE))).toEqual({ ANTHROPIC_BASE_URL: PLACE });
 });
+
+test('a whole settings document given as a flag leaves with its value, and is named; the other words stay as written', () => {
+  const value = JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gateway.example' }, theme: 'dark' });
+  const whole = { ANTHROPIC_BASE_URL: 'https://gateway.example', ANTHROPIC_AUTH_TOKEN: 'word' };
+  for (const words of [['--settings', value], [`--settings=${value}`]])
+    for (const place of ['signed-in', 'own-address'] as const) {
+      const item = { settings: { theme: 'light' }, flags: ['--verbose', ...words, '--add-dir', '/one'] };
+      expect(leftOutBeside([item], place)).toEqual(['--settings']);
+      expect<unknown>(withoutNames(item, ['--settings'])).toEqual({
+        settings: { theme: 'light' },
+        flags: ['--verbose', '--add-dir', '/one'],
+      });
+      // Beside a whole pair as well: nobody reads what the flag would put over it.
+      expect(leftOutBeside([{ settings: { env: whole }, flags: words }], place)).toContain('--settings');
+      expect(leftOutBeside([item], 'open')).toEqual([]);
+    }
+  expect<unknown>(withoutNames({ settings: {}, flags: ['--settings'] }, ['--settings'])).toEqual({
+    settings: {},
+    flags: [],
+  });
+});

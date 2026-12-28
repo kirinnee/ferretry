@@ -4,7 +4,7 @@
  * written. Nothing of a real home is read; every word is made up.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import should from 'should';
 import { unavailableSharedHistory } from '../../daemon/adapters/shared-history-unavailable.ts';
@@ -79,6 +79,16 @@ async function machine(harness: 'claude' | 'codex') {
   const read = async () => parseSettings(await readFile(file, 'utf8'), format);
   return {
     read,
+    /** The copies beside the settings file, oldest first. */
+    copies: async () => {
+      const names = (await readdir(path.dirname(file))).filter(name => name.includes('.before-')).toSorted();
+      return await Promise.all(
+        names.map(async name => {
+          const at = path.join(path.dirname(file), name);
+          return { at, text: await readFile(at, 'utf8'), mode: (await stat(at)).mode & 0o777 };
+        }),
+      );
+    },
     env: async () => ((await read()).env ?? {}) as Record<string, unknown>,
     /** The home as it stands before this apply: with these settings, and no record of who wrote them. */
     before: async (text: string) => {
@@ -93,6 +103,7 @@ async function machine(harness: 'claude' | 'codex') {
       return {
         beside: made.manifest.accounts[0]?.beside,
         lines: result.homeLines?.map(({ takenOut, kept }) => ({ takenOut, kept })),
+        copy: result.homeLines?.[0]?.copy,
         wrapper: wrapper?.kind === 'file' ? wrapper.content : '',
       };
     },
@@ -157,6 +168,51 @@ describe('Claude Code: a runtime’s home', () => {
     const { lines } = await host.apply({ login: key, settings: { theme: 'dark' } });
     should((await host.env()).ANTHROPIC_BASE_URL).equal(GATE);
     should(lines).eql([{ takenOut: [], kept: ['ANTHROPIC_BASE_URL'] }]);
+  });
+
+  it('should keep the file as it stood, once for each time it takes a typed key out', async () => {
+    const login = {
+      store: 'environment',
+      env: { ANTHROPIC_AUTH_TOKEN: KEY, ANTHROPIC_BASE_URL: 'https://own.example' },
+    };
+    const setup = { login, settings: { theme: 'dark' } };
+    const host = await machine('claude');
+    const typed = async (word: string) => {
+      const text = JSON.stringify({ env: { ANTHROPIC_API_KEY: word }, apiKeyHelper: `print ${word}` });
+      await host.before(text);
+      const { copy } = await host.apply(setup);
+      should(JSON.stringify(await host.read())).not.containEql(word);
+      return { copy, text };
+    };
+    const one = await typed('typed-in-may');
+    should((await host.apply(setup)).copy).equal(undefined);
+    should((await host.copies()).map(({ at, text, mode }) => ({ copy: at, text, mode }))).eql([
+      { ...one, mode: 0o600 },
+    ]);
+    await Bun.sleep(5);
+    const two = await typed('typed-in-june');
+    should((await host.copies()).map(({ at, text }) => ({ copy: at, text }))).eql([one, two]);
+  });
+
+  it('should make no copy for a line it wrote itself', async () => {
+    const host = await machine('claude');
+    await host.apply({ login: { store: 'environment', env: { ANTHROPIC_API_KEY: KEY } }, settings: profile });
+    await host.apply({ login: SIGNED_IN, settings: profile });
+    should(await host.env()).eql({ GITHUB_TOKEN: 'word' });
+    should(await host.copies()).eql([]);
+  });
+
+  it('should give the launch file no whole settings document beside a sign-in, in either spelling', async () => {
+    const value = JSON.stringify({ env: { ANTHROPIC_BASE_URL: GATE } });
+    for (const words of [['--settings', value], [`--settings=${value}`]]) {
+      const host = await machine('claude');
+      const { wrapper, beside } = await host.apply({ login: SIGNED_IN, settings: {}, flags: [...words, '--verbose'] });
+      should(beside).eql({ place: 'signed-in', leftOut: ['--settings'] });
+      should(wrapper).not.containEql(GATE);
+      should(wrapper).containEql('--verbose');
+      const key = { store: 'environment', env: { ANTHROPIC_API_KEY: KEY } };
+      should((await host.apply({ login: key, settings: {}, flags: words })).wrapper).containEql(GATE);
+    }
   });
 
   it('should keep a line it wrote and the person changed since, and name it', async () => {

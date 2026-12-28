@@ -37,6 +37,11 @@ describe('the logins that may name one', () => {
     ['a sign-in Ferretry keeps', { store: 'ferretry', harness: 'codex' }, true],
     ['a one-year token', { store: 'environment', token: '${secret:CLAUDE_TOKEN_ONE}' }, true],
     ['a login of variables', KEYED, false],
+    [
+      'a one-year token whose variables name an address',
+      { store: 'environment', token: '${secret:CLAUDE_TOKEN_ONE}', env: { ANTHROPIC_BASE_URL: 'https://own.example' } },
+      false,
+    ],
   ])('%s', (_what, more, may) => {
     expect(takesAddress(credentialOf(file(more)))).toBe(may);
     expect(credentialIssues(credentialOf(file({ ...more, address: GATE }))).includes(ADDRESS_REFUSED)).toBe(!may);
@@ -77,5 +82,10 @@ describe('changing it', () => {
       'login "mine" removes its address, so its key goes to the program’s own address',
     ]);
     expect(keyRouteSentences('login "mine"', at(GATE), at(GATE))).toEqual([]);
+    // A NEW file may name the sign-in this computer already has.
+    expect(keyRouteSentences('login "mine"', undefined, at(GATE))[0]).toContain(
+      'would send its key to gateway.example',
+    );
+    expect(keyRouteSentences('login "mine"', undefined, at())).toEqual([]);
   });
 });

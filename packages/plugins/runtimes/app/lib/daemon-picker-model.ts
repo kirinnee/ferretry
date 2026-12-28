@@ -49,6 +49,8 @@ export interface AccountPickerOption {
   readonly modelCatalog?: PickerAccount['modelCatalog'];
   readonly available: boolean;
   readonly unavailableReason: string | null;
+  /** What of its profile is not used with its login, when something is not. */
+  readonly leftOut?: string;
   /** The cached quota row joined by `wrapper`, or `null` when the feed has none. */
   readonly quota: UsageAccountView | null;
   /** The login's status joined by `credentialId`, or `null` while it is unread. */

@@ -24,17 +24,18 @@ const CODEX_KEY = /^(?:OPENAI|CODEX)_API_KEY$/u;
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Below a named profile of Codex's own the same keys mean the same. */
-const CODEX_PROFILE = /^profiles\.(?:"[^"]*"|[^.]+)\./u;
-const plainKey = (key: string): string => key.replace(CODEX_PROFILE, '');
+/** Below a named profile of Codex's own the same keys mean the same; its name may hold dots, so they count wherever they stand. */
+const inProfile = (key: string): boolean => /^profiles(?:\.|$)/u.test(key);
 
 /** A key that chooses or makes a provider, and a base address (`openai_base_url`, `chatgpt_base_url`). */
-const isProviderKey = (key: string): boolean => /^model_providers?(?:$|\.)/u.test(plainKey(key));
-const isAddressKey = (key: string): boolean => /^[a-z_]*base_url$/u.test(plainKey(key));
+const isProviderKey = (key: string): boolean =>
+  (inProfile(key) ? /\.model_providers?(?:$|\.)/u : /^model_providers?(?:$|\.)/u).test(key);
+const isAddressKey = (key: string): boolean =>
+  (inProfile(key) ? /\.[a-z_]*base_url$/u : /^[a-z_]*base_url$/u).test(key);
 
 /** A whole table given to a flag (`-c 'profiles.p={openai_base_url=…}'`) cannot be walked: it counts by the words in it. */
 const isTableWithPlace = (key: string, value: string): boolean =>
-  /^profiles(?:\.|$)/u.test(key) && value.trim().startsWith('{') && /model_provider|base_url/u.test(value);
+  inProfile(key) && value.trim().startsWith('{') && /model_provider|base_url|\\/u.test(value);
 
 /** Every leaf of a settings document as its dotted key and its value. */
 const leaves = (value: unknown, path: string): readonly (readonly [string, unknown])[] =>
@@ -44,21 +45,46 @@ const leaves = (value: unknown, path: string): readonly (readonly [string, unkno
 
 const unquoted = (value: string): string => value.trim().replace(/^(["'])(.*)\1$/su, '$2');
 
+/** The assignments of the items' flags. */
+const flagged = (items: readonly Item[]): readonly string[] =>
+  items.flatMap(item => configAssignments(item.flags ?? []));
+
 /** What the items say, key by key; a flag goes over the document, as Codex reads them. */
 const factsOf = (items: readonly Item[]): ReadonlyMap<string, string> =>
   new Map([
     ...items.flatMap(item => leaves(item.settings, '')).map(([key, value]) => [key, String(value)] as const),
-    ...items
-      .flatMap(item => configAssignments(item.flags ?? []))
-      .map(word => [configKeyOf(word), unquoted(word.slice(word.indexOf('=') + 1))] as const),
+    ...flagged(items).map(word => [configKeyOf(word), unquoted(word.slice(word.indexOf('=') + 1))] as const),
   ]);
 
+/**
+ * A flag that gives a whole provider, or all of them, as a table: Codex puts it in place of what the document says. A quoted name in a
+ * flag's key is another name to Codex than the document's. Neither is read here, so nothing beside it counts as a pair.
+ */
+const isUnreadProvider = (word: string): boolean => {
+  const key = configKeyOf(word);
+  if (!isProviderKey(key) || key === 'model_provider') return false;
+  return (
+    /["']/u.test(word.slice(0, word.indexOf('='))) ||
+    word
+      .slice(word.indexOf('=') + 1)
+      .trim()
+      .startsWith('{')
+  );
+};
+
+/** A plain word: a value that is blank, quoted twice or followed by a comment is in doubt. */
+const isPlainWord = (value: string): boolean => /^[^\s"'#]+$/u.test(value);
+
 /** Whether the provider the items choose always reads a key of its own, so nothing of a sign-in reaches it. */
-function choosesKeyedProvider(facts: ReadonlyMap<string, string>): boolean {
+function choosesKeyedProvider(items: readonly Item[], facts: ReadonlyMap<string, string>): boolean {
   const chosen = facts.get('model_provider');
-  if (chosen === undefined || [...facts.keys()].some(key => key !== plainKey(key) && isProviderKey(key))) return false;
+  if (chosen === undefined || flagged(items).some(isUnreadProvider)) return false;
+  if ([...facts.keys()].some(key => inProfile(key) && isProviderKey(key))) return false;
   const own = (name: string): string => facts.get(`model_providers.${chosen}.${name}`) ?? '';
-  return (own('env_key') !== '' || own('experimental_bearer_token') !== '') && own('requires_openai_auth') !== 'true';
+  return (
+    (isPlainWord(own('env_key')) || isPlainWord(own('experimental_bearer_token'))) &&
+    ['', 'false'].includes(own('requires_openai_auth'))
+  );
 }
 
 /** Where a login sends its key by itself: its provider is its address. A login that gives Codex no key leaves it on the sign-in it finds. */
@@ -72,7 +98,7 @@ export const codexPlaceRule: LoginPlaceRule = {
 export function leftOutBeside(items: readonly Item[], place: LoginPlace): readonly string[] {
   if (place === 'open') return [];
   const facts = factsOf(items);
-  const keepsProvider = place === 'signed-in' && choosesKeyedProvider(facts);
+  const keepsProvider = place === 'signed-in' && choosesKeyedProvider(items, facts);
   return [...facts]
     .filter(
       ([key, value]) => isAddressKey(key) || isTableWithPlace(key, value) || (!keepsProvider && isProviderKey(key)),

@@ -14,7 +14,9 @@ const them = (names: readonly string[]): string => (names.length === 1 ? 'it' : 
 /** What of the profile is not used with this login, and why; absent when all of it is. Said where a ferret starts on it, too. */
 export function leftOutSentence({ beside }: Pick<RuntimeView, 'beside'>): string | undefined {
   if (beside === undefined || beside.leftOut.length === 0) return undefined;
-  const { place, leftOut } = beside;
+  const { place } = beside;
+  // The flag brings a whole settings document, which nobody reads apart: all of it goes, a theme and a hook, too.
+  const leftOut = beside.leftOut.map(name => (name === '--settings' ? '--settings (everything in it)' : name));
   return place === 'signed-in'
     ? `A signed-in login goes to its maker only, so ${listed(leftOut)} of this profile ${areUsed(leftOut)} not used. To use a gateway, set the address on the login.`
     : `This login has its own address, so ${listed(leftOut)} of this profile ${areUsed(leftOut)} not used with it.`;
@@ -23,13 +25,13 @@ export function leftOutSentence({ beside }: Pick<RuntimeView, 'beside'>): string
 /** Every sentence of a runtime's page; none when everything counts. */
 export function besideSentences(runtime: Pick<RuntimeView, 'beside'>): readonly string[] {
   const left = leftOutSentence(runtime);
-  const { takenOut = [], kept = [] } = runtime.beside ?? {};
+  const { takenOut = [], kept = [], copy } = runtime.beside ?? {};
   return [
     ...(left === undefined ? [] : [left]),
     ...(takenOut.length === 0
       ? []
       : [
-          `${listed(takenOut)} stood in this runtime's own settings file. Ferretry took ${them(takenOut)} out: this login does not go there.`,
+          `${listed(takenOut)} stood in this runtime's own settings file. Ferretry took ${them(takenOut)} out: this login does not go there.${copy === undefined ? '' : ` The file as it was is kept at ${copy}`}`,
         ]),
     ...(kept.length === 0
       ? []

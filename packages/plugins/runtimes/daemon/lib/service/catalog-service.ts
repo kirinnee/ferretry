@@ -682,7 +682,7 @@ export class FleetCatalogService {
       return 'unchanged';
     try {
       const result = await this.deps.provisioner.apply(plan, []);
-      this.#homeLines = homeLinesOfRuntimes(result.homeLines, plan.manifest.accounts);
+      this.#homeLines = homeLinesOfRuntimes(result.homeLines, plan.manifest.accounts, this.#homeLines);
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_failed', errorMessage(error));
     }
@@ -1479,7 +1479,7 @@ export class FleetCatalogService {
         written = payload.documents.length > 0;
         const result = await this.deps.provisioner.apply(payload.plan, []);
         this.#skipped = skippedWithinRuntimes(result.skipped, payload.plan.manifest.accounts);
-        this.#homeLines = homeLinesOfRuntimes(result.homeLines, payload.plan.manifest.accounts);
+        this.#homeLines = homeLinesOfRuntimes(result.homeLines, payload.plan.manifest.accounts, this.#homeLines);
         if (record.mutation.kind === 'runtime.rename') await this.#renameSessions(record.mutation);
         return { outcome: 'applied', apply: { outcome: 'committed', result: applyResultSummary(result) } };
       } catch (error) {

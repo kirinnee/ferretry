@@ -163,17 +163,26 @@ export const skippedWithinRuntimes = (
   return found;
 };
 
-/** The lines an apply took out of each runtime's settings file, or left there, keyed by the runtime's id. Names only. */
+/**
+ * The lines an apply took out of each runtime's settings file, or left there, keyed by the runtime's id. Names only. What an EARLIER apply
+ * took out is still said after one that takes out nothing: a person reads the page later than the next apply runs.
+ */
 export const homeLinesOfRuntimes = (
   lines: readonly HomeLinesAt[] | undefined,
   accounts: readonly { readonly id: string; readonly home: string }[],
+  earlier: Readonly<Record<string, HomeLines>> = {},
 ): Readonly<Record<string, HomeLines>> =>
   Object.fromEntries(
-    (lines ?? []).flatMap(({ path, takenOut, kept }) =>
-      accounts
-        .filter(({ home }) => path.startsWith(`${home.replace(/\/+$/u, '')}/`))
-        .map(({ id }) => [id, { takenOut, kept }] as const),
-    ),
+    accounts.flatMap(({ id, home }) => {
+      const found = lines?.find(({ path }) => path.startsWith(`${home.replace(/\/+$/u, '')}/`));
+      const before = earlier[id];
+      const { takenOut, copy } =
+        found !== undefined && found.takenOut.length > 0 ? found : (before ?? { takenOut: [] });
+      const kept = found?.kept ?? [];
+      return takenOut.length + kept.length === 0
+        ? []
+        : [[id, { takenOut, kept, ...(copy === undefined ? {} : { copy }) }] as const];
+    }),
   );
 
 /** Residue is optional on the wire, so an apply that left none says nothing rather than empty. */

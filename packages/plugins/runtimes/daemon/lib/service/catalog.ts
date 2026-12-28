@@ -1133,10 +1133,9 @@ function conflictView(conflict: Conflict): LayerConflict {
 function besideView(beside: BesideLogin | undefined, lines: HomeLines | undefined): Pick<RuntimeView, 'beside'> {
   if (beside === undefined) return {};
   const { place, leftOut } = beside;
-  // A line of the profile that 23 and older wrote is said once, as the profile's.
-  const takenOut = (lines?.takenOut ?? []).filter(name => !leftOut.includes(name));
-  const kept = lines?.kept ?? [];
-  return leftOut.length + takenOut.length + kept.length === 0 ? {} : { beside: { place, leftOut, takenOut, kept } };
+  const { takenOut, kept, copy } = lines ?? { takenOut: [], kept: [] };
+  if (leftOut.length + takenOut.length + kept.length === 0) return {};
+  return { beside: { place, leftOut, takenOut, kept, ...(copy === undefined ? {} : { copy }) } };
 }
 
 /** A profile resolved for one harness, or `undefined` when it cannot be (a document the schema refused). */

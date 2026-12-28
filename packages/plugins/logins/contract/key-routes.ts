@@ -12,8 +12,8 @@
  *
  * A unit holds a key when its file holds a sign-in (the harness's own store or the host's), a token, or a secret reference in
  * its variables. A unit with no key sends nothing, so it asks nothing. A route is judged only against an EARLIER one: the first
- * file of a login asks nothing about its address. A unit a file does not write is read as the top level. Pure: no IO, and no secret
- * name or value leaves it in a sentence (a connection setting is named by its variable, never by its value).
+ * file of a login asks nothing about its address, unless it is a sign-in's: the person's own sign-in is there before the file is.
+ * A unit a file does not write is read as the top level. Pure: no IO, and no secret name or value leaves it in a sentence (a connection setting is named by its variable, never by its value).
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import {
@@ -212,19 +212,27 @@ function placeSentences(who: string, now: KeyPlace, before: ReadonlyMap<string, 
   ];
 }
 
+/** The first file of a login that names an address for a sign-in: a file may name the sign-in this computer already has. */
+function firstAddress(who: string, { address }: LoginFile): readonly string[] {
+  return address === undefined
+    ? []
+    : placeSentences(who, readAddress(address, {}, ADDRESS_SLOT), new Map([[OWN_SLOT, ownPlace]]));
+}
+
 /**
  * What would send a login's key somewhere it did not go before: a new, moved, renamed or removed place (a removed primary address
  * is the program's own address, which is new too), another secret on a variable (or the same one on another variable), a
  * connection setting that is new or changed, or another `preset` on a login that holds a key. The units of BOTH files are walked:
- * a half one of them does not write reads as its top level. Empty for the first file of a login and for any change that moves no
- * key (a label, a model, a variable no address uses).
+ * a half one of them does not write reads as its top level. Empty for the first file of a login that names no address of its own (`firstAddress`), and for any
+ * change that moves no key (a label, a model, a variable no address uses).
  */
 export function keyRouteSentences(
   who: string,
   before: LoginFile | undefined,
   after: LoginFile | undefined,
 ): readonly string[] {
-  if (before === undefined || after === undefined) return [];
+  if (after === undefined) return [];
+  if (before === undefined) return firstAddress(who, after);
   const was = unitsOf(before);
   const now = unitsOf(after);
   const names = new Set([...was.keys(), ...now.keys()]);

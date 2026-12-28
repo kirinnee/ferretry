@@ -186,6 +186,30 @@ describe('1 the address itself waits for the owner', () => {
     expect(w.asked).toEqual([]);
   });
 
+  test('a sign-in sent to an address: a new file, a changed one and one that takes it away', async () => {
+    const signedIn = (address?: string): Doc => ({
+      harness: 'claude-code',
+      store: 'host',
+      ...(address === undefined ? {} : { address }),
+    });
+    const old = signedIn('https://old.example.test');
+    await expectHeld(signedIn(), old, 'old.example.test', '');
+    await expectHeld(old, signedIn('https://new.example.test'), 'new.example.test');
+    await expectHeld(old, signedIn(), 'own address', '');
+
+    // A NEW file waits as well, whatever kind of sign-in it is: the person's own is on the machine before the file is.
+    const year = { harness: 'claude-code', store: 'environment', token: '${secret:GOLDEN_KEY}', address: old.address };
+    for (const file of [old, { ...old, store: 'ferretry' }, year]) {
+      const fresh = await world(undefined, false);
+      const outcome = await fresh.port.write(LOGINS_CONFIG, 'work', JSON.stringify(file));
+      expect(outcome.kind).toBe('held');
+      expect(outcome.kind === 'held' ? outcome.sentences.join(' ') : '').toContain(
+        'would send its key to old.example.test',
+      );
+      expect(fresh.inEffect()).toBeUndefined();
+    }
+  });
+
   test('an edit that moves no address is not held (a label, a model, the budget)', async () => {
     const w = await world(codexLogin(), false);
 

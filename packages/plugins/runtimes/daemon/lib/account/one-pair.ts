@@ -84,6 +84,8 @@ export interface HomeLines {
   readonly takenOut: readonly string[];
   /** Still there: nobody can say who wrote them. */
   readonly kept: readonly string[];
+  /** Where the file lies as it was before lines were taken out. */
+  readonly copy?: string;
 }
 
 /**

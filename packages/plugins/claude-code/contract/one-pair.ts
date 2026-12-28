@@ -16,10 +16,18 @@ import {
 } from '@ferretry/plugin-logins/contract';
 import type { SettingsItem } from './wire.ts';
 
-type Item = Pick<SettingsItem, 'settings'>;
+type Item = Pick<SettingsItem, 'settings' | 'flags'>;
 
 /** The setting beside `env` that names a command which prints a key. */
 const KEY_HELPER = 'apiKeyHelper';
+
+/** The flag that brings a whole settings document, or the path of one: it goes over the home, and nobody reads it here. */
+const SETTINGS_FLAG = '--settings';
+const isSettingsWord = (word: string): boolean => word === SETTINGS_FLAG || word.startsWith(`${SETTINGS_FLAG}=`);
+
+/** The flags without that one and its value, which Claude Code takes from the next word, whatever it is. */
+const withoutSettingsFlag = (words: readonly string[]): string[] =>
+  words.filter((word, at) => !isSettingsWord(word) && words[at - 1] !== SETTINGS_FLAG);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -52,6 +60,7 @@ export const claudePlaceRule: LoginPlaceRule = {
 /** The names of the profile's items that do not count beside a login of this place, in name order. */
 export function leftOutBeside(items: readonly Item[], place: LoginPlace): readonly string[] {
   if (place === 'open') return [];
+  const flags = items.some(item => item.flags?.some(isSettingsWord) === true) ? [SETTINGS_FLAG] : [];
   const env = envOf(items);
   const names = [...env.keys()];
   const addresses = names.filter(isClaudeAddressName);
@@ -60,23 +69,26 @@ export function leftOutBeside(items: readonly Item[], place: LoginPlace): readon
     ...(items.some(({ settings }) => typeof settings[KEY_HELPER] === 'string') ? [KEY_HELPER] : []),
   ];
   // A blank one leaves, too: it would put the login's key back on the tool's own address.
-  if (place === 'own-address') return [...addresses, ...names.filter(isClaudeCloudSwitchName), ...keys].toSorted();
+  if (place === 'own-address')
+    return [...flags, ...addresses, ...names.filter(isClaudeCloudSwitchName), ...keys].toSorted();
   // Signed in. On a cloud Claude signs in there, and the account stays home.
   const cloud = [...env].some(([name, value]) => isClaudeCloudSwitchName(name) && !switchedOff(value));
   const token = env.get('ANTHROPIC_AUTH_TOKEN') ?? '';
-  if (addresses.every(name => env.get(name) === '') || cloud || (token !== '' && !token.includes('${'))) return [];
-  return [...addresses, ...keys].toSorted();
+  if (addresses.every(name => env.get(name) === '') || cloud || (token !== '' && !token.includes('${'))) return flags;
+  return [...flags, ...addresses, ...keys].toSorted();
 }
 
 /** The item without those names. */
 export function withoutNames<I extends Item>(item: I, names: readonly string[]): I {
   const left = new Set(names);
   if (left.size === 0) return item;
+  const kept = left.has(SETTINGS_FLAG) && item.flags !== undefined ? { flags: withoutSettingsFlag(item.flags) } : {};
   const { env, ...rest } = item.settings;
   const settings = Object.fromEntries(Object.entries(rest).filter(([name]) => !left.has(name)));
-  if (!isRecord(env)) return { ...item, settings: env === undefined ? settings : { ...settings, env } };
+  if (!isRecord(env)) return { ...item, ...kept, settings: env === undefined ? settings : { ...settings, env } };
   return {
     ...item,
+    ...kept,
     settings: { ...settings, env: Object.fromEntries(Object.entries(env).filter(([name]) => !left.has(name))) },
   };
 }
