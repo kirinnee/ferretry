@@ -404,7 +404,9 @@ function SessionCostBody({
           ? undefined
           : sessionMoney(priced, sessionId, {
               ...(final || (cost !== undefined && cost !== priced && usable !== undefined)
-                ? { own: { micros: usable?.equivalentApiCostUsdMicros ?? null, floor: false } }
+                ? {
+                    own: { micros: usable?.equivalentApiCostUsdMicros ?? null, floor: usable?.costFloor !== undefined },
+                  }
                 : {}),
               previous: lastMicros.current,
               finalRows: below,

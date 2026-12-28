@@ -650,6 +650,18 @@ describe('SessionAnalyticsSurface', () => {
       expect(text(unpriced.renderer)).not.toContain('so far');
     });
 
+    it('says AT LEAST on the ferret own page when its ended cost is only a floor, and the plain figure when it is exact', async () => {
+      const floored = live({
+        row: { ...ENDED_ROW, costFloor: 'long_prompt' },
+        members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }],
+      });
+      await settle();
+      expect(text(floored.renderer)).toContain('At least $2.70');
+      const exact = live({ row: ENDED_ROW, members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }] });
+      await settle();
+      expect(text(exact.renderer)).not.toContain('At least');
+    });
+
     it('says Not known yet when no member has a price, never At least $0.00 or $0', async () => {
       const page = live({
         row: RUNNING_ROW,
