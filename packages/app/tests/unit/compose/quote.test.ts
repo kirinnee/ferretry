@@ -132,17 +132,10 @@ describe('cleanQuotedText', () => {
     should(left).eql([]);
   });
 
-  test('should read a line of many blanks once, not once for each blank', () => {
-    // Arrange
-    const line = `${' '.repeat(32_000)}x`;
-    const start = performance.now();
-
-    // Act
-    const clean = cleanQuotedText(line);
-
-    // Assert: about 1 ms; the square of its length took a second
-    should(performance.now() - start).be.below(250);
-    should(clean).equal(line);
+  test('should keep the blanks inside a line, and none at its end', () => {
+    // Assert: how fast a long run is read is in `tests/perf/compose/quote.test.ts`
+    const run = ' '.repeat(40);
+    should(cleanQuotedText(`${run}x${run}`)).equal(`${run}x`);
   });
 
   test('should keep every line inside the quote, and every blank a plain one', () => {

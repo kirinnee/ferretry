@@ -6,6 +6,7 @@
 #   gh run download <run> -p 'perf-results*' -D /tmp/perf/<run> ; bun scripts/ci/perf-split.ts refresh --runs <n> config/perf-seconds.tsv /tmp/perf/*/*/attempt-1/process-*/junit.xml
 # A file without a row weighs the median row; a row naming no file fails scripts/ci/perf-split.test.ts.
 packages/app/tests/perf/bad-network/shaper-timing.test.ts	1.1
+packages/app/tests/perf/compose/quote.test.ts	0.1
 packages/app/tests/perf/release/no-wait.test.ts	2.5
 packages/cli/tests/perf/sleep.test.ts	0.5
 packages/cli/tests/perf/startup.test.ts	0.5
