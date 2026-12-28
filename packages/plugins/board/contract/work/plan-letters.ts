@@ -10,6 +10,8 @@
  * same design) or a picture's bytes (one of this version) may keep it.
  */
 
+import { everySignSeen } from '@ferretry/std';
+
 /**
  * What stays live of a text, asked for each address as the text writes it, a heading (`#…`) included: say yes only to one that is known to its end.
  * Nothing said: nothing stays live. A link or a picture with a title in quotes, or with an address outside (`https://…`), is never asked about: it stays
@@ -26,14 +28,6 @@ const NOTHING: StaysLive = {};
 const LINK = /(!?)\[([^[\]]*)\]\(([^\s()<>"'\\&]+)\)/gu;
 // Bold that stands as a word of its own. In a path like "src/**/tests/**" the stars are characters of the path.
 const BOLD = /((?<![^\s(])\*\*(?=\S)[^*]+?(?<=\S)\*\*(?![^\s.,;:!?)]))/u;
-
-/** Characters that take no room or turn the ones around them. The joiners and the emoji sign count only where no script or emoji needs them. */
-const UNSEEN =
-  /[^\P{Cc}\t\n\r]|(?!\u200C|\u200D|[\uFE00-\uFE0F])\p{Default_Ignorable_Code_Point}|[\u2028\u2029\u2800\uFFF9-\uFFFB]|(?<![\p{Lo}\p{M}])\u200C|(?<![\p{Extended_Pictographic}\p{Lo}\p{M}\p{Emoji_Modifier}])\u200D|(?<![\p{Extended_Pictographic}\p{Lo}0-9#*])[\uFE00-\uFE0F]/gu;
-
-/** A text in which every character is seen: one that takes no room stands by its number, `<U+200B>`. */
-export const everySignSeen = (text: string): string =>
-  text.replace(UNSEEN, each => `<U+${(each.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`);
 
 const escaped = (text: string): string =>
   text
@@ -53,11 +47,15 @@ const escaped = (text: string): string =>
 /** Where a bare address ends: at a space, or at a sign that could be read as Markdown behind it. */
 const ADDRESS = /^(?:https?|ftp):\/\/(?:[^\s<>`|\\&]|&(?!#?[\p{L}\p{N}]+;))+/iu;
 
-/** The address at the front of `text`, without the signs that belong to the sentence around it; '' when there is none. */
+/**
+ * The address at the front of `text`, without the signs that belong to the sentence around it; '' when there is none. A run of such signs is only
+ * asked from its first one: from each of them, a long run would take the square of its length.
+ */
 const addressAt = (text: string): string => {
   const whole = ADDRESS.exec(text)?.[0] ?? '';
-  const words = whole.replace(/[.,:;!?"'*_~]+$/u, '');
-  const closed = words.endsWith(')') && !words.includes('(') ? words.replace(/[)\].,:;!?"'*_~]+$/u, '') : words;
+  const words = whole.replace(/(?<![.,:;!?"'*_~])[.,:;!?"'*_~]+$/u, '');
+  const closed =
+    words.endsWith(')') && !words.includes('(') ? words.replace(/(?<![)\].,:;!?"'*_~])[)\].,:;!?"'*_~]+$/u, '') : words;
   return /:\/\/./u.test(closed) ? closed : '';
 };
 

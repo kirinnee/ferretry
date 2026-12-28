@@ -108,6 +108,12 @@ describe('a text with a yes beside it, looked at where it stands', () => {
     expect(view.container.querySelector('pre')?.textContent).toBe('the <b>');
   });
 
+  it('is not whole while a sign of it is one that nobody sees: the code says it by its number', async () => {
+    const { as, box } = await look('1\uFE01 bed', <p>{'1\uFE01 bed'}</p>);
+    expect(as()).toBe('code');
+    expect(box().querySelector('pre')?.textContent).toBe('plain 1<U+FE01> bed');
+  });
+
   it('is looked at again when a word of it goes', async () => {
     const { as, box, said } = await look('the bed', <p>the bed</p>);
     await interact(() => {

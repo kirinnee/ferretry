@@ -39,6 +39,9 @@ describe('a text that is approved, letter for letter', () => {
     expect(letterForLetter('two\u200Bwords \u202Eback')).toBe('two&lt;U+200B>words &lt;U+202E>back');
     expect(letterForLetter(lines('```', 'a\u{E0061}', '```'))).toBe(lines('```', 'a<U+E0061>', '```'));
     expect(letterForLetter('a\u200Db \uFE0F')).toBe('a&lt;U+200D>b &lt;U+FE0F>');
+    expect(letterForLetter('1\uFE01 水\uFE03\u200D 🙂\uFE05')).toBe(
+      '1&lt;U+FE01> 水&lt;U+FE03>&lt;U+200D> 🙂&lt;U+FE05>',
+    );
     for (const kept of ['👨‍👩‍👧 ❤️ 1️⃣ 👍🏽', 'क्‍ष', 'می‌خواهم']) expect(letterForLetter(kept)).toBe(kept);
   });
 

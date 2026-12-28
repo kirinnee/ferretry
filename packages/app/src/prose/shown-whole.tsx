@@ -2,12 +2,14 @@
  * WHAT IS APPROVED IS SHOWN WHOLE, looked at on the page itself. The text goes to the page written so that every sign of it is drawn; this part does
  * not take that for granted. Once the text is drawn it reads the words that stand there, and says "whole" only when
  *  - every sign of the text that is no space stands in them, in its order, and
+ *  - no sign of it is one that nobody sees (`everySignSeen`), and
  *  - every link shows the address it leads to, and no picture stands there that nobody named.
  * If not, the whole text stands there as plain code, and that is whole by itself. A yes waits for that word (`onShown`).
  *
  * In doubt the answer is no: a text as code is ugly and complete. The look is one walk over the words drawn, again only when they change.
  */
 
+import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 
@@ -129,6 +131,7 @@ const ofTheText = (element: Element): boolean =>
 
 /** Whether the words that stand in `box` are the whole text. */
 const standsWhole = (box: Element, signs: string, live: LiveOnPage): boolean => {
+  if (everySignSeen(signs) !== signs) return false;
   const all = (what: string): readonly Element[] =>
     [...box.querySelectorAll(what)].filter(each => each.closest(TIP) === null);
   if (!all('a[href]').every(link => showsItsAddress(link, live))) return false;
@@ -215,7 +218,7 @@ export function ShownWhole({
     <div data-shown-whole={asCode ? 'code' : 'page'} ref={box}>
       {asCode ? (
         <pre className="md" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
-          {plain ?? plainOf(written)}
+          {everySignSeen(plain ?? plainOf(written))}
         </pre>
       ) : (
         children

@@ -15,3 +15,16 @@ test('one line of 100,000 signs is written out in a moment, whatever the signs a
     expect([sign, large < 250]).toEqual([sign, true]);
   }
 });
+
+test('an address with a long run of dots or brackets behind it is written out in a moment', () => {
+  for (const sign of ['.', ')', '~'])
+    for (const end of ['', 'x']) {
+      const line = (length: number) => `https://x${sign.repeat(length)}${end}`;
+      const { large } = interleavedBest(
+        () => letterForLetter(line(60_000)),
+        () => letterForLetter(line(15_000)),
+        { rounds: 3 },
+      );
+      expect([sign, end, large < 250]).toEqual([sign, end, true]);
+    }
+});
