@@ -420,7 +420,7 @@ describe('every command Loops shows runs against a real daemon', () => {
   test('watch heard: the lead it wakes says it is cured; the watch goes on as it was', async () => {
     const before = JSON.parse((await fy(['watch', 'show', ids.watch, '--json'])).out);
     const heard = await type('watchHeard', ids.watch);
-    expect(heard.out).toContain('is forgotten: you hear at once');
+    expect(heard.out).toContain('starts fresh: you hear at once');
     const after = JSON.parse((await fy(['watch', 'show', ids.watch, '--json'])).out);
     expect([after.state, after.approval, after.digest]).toEqual([before.state, 'approved', before.digest]);
   }, 90_000);

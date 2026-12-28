@@ -7,6 +7,7 @@ import {
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
   skeletonSentence,
+  spokenAsMany,
   spokenPlugin,
   switchNote,
   switchedPluginsText,
@@ -154,7 +155,7 @@ const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
 };
 
 /** Whether a sentence about these plugins is in the plural: more than one, or one whose name is (Watches, Loops). */
-const plural = (ids: readonly string[]): boolean => ids.length !== 1 || ids.some(id => spokenPlugin(id) !== id);
+const plural = (ids: readonly string[]): boolean => ids.length !== 1 || ids.some(spokenAsMany);
 const areOrIs = (ids: readonly string[]): string => (plural(ids) ? 'are' : 'is');
 
 /** "start" or "stop", in the form that agrees with the plugins the sentence names. */

@@ -115,7 +115,7 @@ describe('Loops starts off', () => {
     for (const [table, count] of running) expect(kept.get(table) ?? 0, table).toBeGreaterThanOrEqual(count);
     const off = await daemon.fy('owner', ['round', 'status', id]);
     expect(off.code).not.toBe(0);
-    expect(`${off.err}${off.out}`).toContain('Loops is turned off');
+    expect(`${off.err}${off.out}`).toContain('Loops are turned off');
     expect(`${off.err}${off.out}`).toContain('plugin on rounds');
     // The watches of the same home are on.
     expect((await ran('owner', 'plugin', 'list')).out).toMatch(/^loops +\S+ +on /mu);

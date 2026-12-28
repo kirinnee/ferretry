@@ -183,7 +183,7 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
       io.out(
         has(invocation, 'json')
           ? `${JSON.stringify(row)}\n`
-          : `What ${row.task}'s watch told is forgotten: you hear at once if a check finds something again.\n`,
+          : `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
       );
       return OK;
     },

@@ -86,7 +86,7 @@ describe('a plugin that is off is not talked about', () => {
     // A group that is gone says that it is off; only a word nothing owns is "unknown verb".
     const group = await run(false, ['round', '--help']);
     should(group.code).equal(69);
-    should(group.err).containEql('Loops is turned off');
+    should(group.err).containEql('Loops are turned off');
     should((await run(false, ['roundd', '--help'])).err).containEql('unknown verb');
     for (const words of [
       ['job', 'loop', '--help'],
@@ -95,7 +95,7 @@ describe('a plugin that is off is not talked about', () => {
     ]) {
       const off = await run(false, words, { environment: { FY_SESSION_ID: 'lead', FY_SESSION_TOKEN: 'fys_made-up' } });
       should(off.code).not.equal(0);
-      should(off.err).containEql('Loops is turned off');
+      should(off.err).containEql('Loops are turned off');
       should(off.seen).eql([]);
     }
   });
@@ -103,7 +103,7 @@ describe('a plugin that is off is not talked about', () => {
   it('should leave out an option given all the same, with one line and no failure', async () => {
     const off = await run(false, ['job', 'size', 'J1', '--size', 'small', '--loop', 'yes', '--form', 'x']);
     should(off.code).equal(0);
-    should(off.err).equal('Loops is off, so --loop is left out.\n');
+    should(off.err).equal('Loops are off, so --loop is left out.\n');
     should(off.seen).eql([{ size: 'small', form: 'x', off: true }]);
 
     const on = await run(true, ['job', 'size', 'J1', '--size', 'small', '--loop', 'yes']);
@@ -196,7 +196,7 @@ describe('a plugin that is off is not talked about', () => {
     // All of them speak of Loops: Loops is named, not the plugin they belong to.
     const spoken = await typo('loops', { crate: true, loops: false });
     should(spoken.code).equal(69);
-    should(spoken.err).containEql('Loops is turned off');
+    should(spoken.err).containEql('Loops are turned off');
     should(spoken.err).not.match(/Crate|sub-verb/u);
     // They speak of no other plugin: the one they belong to is named.
     const owned = await typo(undefined, { crate: false, loops: true });

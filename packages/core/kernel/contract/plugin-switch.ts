@@ -167,6 +167,8 @@ const noneStartsOff: StartsOff = () => false;
 const SPOKEN: Readonly<Record<string, string>> = { loops: 'Watches', rounds: 'Loops' };
 /** The word a person reads for a plugin id: the id itself for every other one. */
 export const spokenPlugin = (id: string): string => SPOKEN[id] ?? id;
+/** Whether that word is in the plural: "Loops are off", but "Board is off". */
+export const spokenAsMany = (id: string): boolean => SPOKEN[id] !== undefined;
 
 /**
  * What is said beside a switch of `loops`, whose id still says what the plugin `rounds` is: on is watches alone, off ends both.

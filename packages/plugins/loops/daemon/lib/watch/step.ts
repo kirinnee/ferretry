@@ -62,7 +62,7 @@ export interface Settled {
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The lead must know that silence does not mean it is over, and how to hear of it at once after a cure. */
 const once = (task: string): string =>
-  `As long as the checks see just this, you hear of it once a day. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
+  `While the checks find only this, you hear of it once a day. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
 const SEEN = ' (already reported)';
 /** The Log line the lead has heard and cured (`fy watch heard`): it is like no finding, so the next one is new ({@link sameThing}). No longer than {@link SEEN}. */
 const HEARD = ' (heard)';

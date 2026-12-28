@@ -247,7 +247,7 @@ describe('fy watch show, stop: the rest of the verbs', () => {
     expect(r.sent[0]?.init.params).toEqual({ task: 'F1' });
     expect(r.sent[0]?.init.headers?.['x-fy-request-id']).toBeDefined();
     expect(r.out.join('')).toBe(
-      `What ${row.task}'s watch told is forgotten: you hear at once if a check finds something again.\n`,
+      `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
     );
     await r.run('watch heard', ['F1'], { json: true });
     expect(JSON.parse(r.out.at(-1) ?? '')).toEqual(row);
