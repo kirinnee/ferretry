@@ -224,7 +224,6 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         await next.click();
         await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
         await page.goto(`${fixtureOrigin}/d/${world.daemonId}/settings/access/security`);
-        await pageSettled(page);
         await page.evaluate(() => {
           (window as unknown as { minuteWalkDocument: boolean }).minuteWalkDocument = true;
         });
