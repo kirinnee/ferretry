@@ -63,7 +63,7 @@ export function FeedPanel({ view, busy, note, nowMs, onRefresh }: FeedPanelProps
   const read = status.readAt;
   return (
     <section
-      aria-label="Updates and models"
+      aria-label="Model list"
       className="flex min-w-0 flex-col [&_[data-setting-hint]]:overflow-visible [&_[data-setting-hint]]:whitespace-normal [&_[data-setting-hint]]:[text-overflow:clip]"
     >
       <SettingGroup label="Model list">
