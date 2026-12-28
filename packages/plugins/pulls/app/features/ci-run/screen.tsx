@@ -3,7 +3,7 @@ import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { runPlaceOf } from '../../lib/thing.ts';
-import { PageBack } from '../pr-page/way-back.tsx';
+import { PageBar } from '../pr-page/way-back.tsx';
 import { CiRunPage } from './ci-run-page.tsx';
 
 /** The `ci-run` screen: `/pulls/:project/:repo/runs/:runId`, one workflow run's jobs, steps and timing. */
@@ -25,8 +25,8 @@ export const createCiRunScreen = (client: PullsClient): AppComponent<ScreenProps
         </p>
       );
     return (
-      <div className="m-panel grid gap-panel">
-        <PageBack daemon={route.daemon} onNavigate={navigate} project={params.project} />
+      <div className="m-panel">
+        <PageBar daemon={route.daemon} onNavigate={navigate} project={params.project} />
         <CiRunPage
           client={client}
           key={`${params.project}/${params.repo}/${params.runId}`}

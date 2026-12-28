@@ -16,7 +16,7 @@ export interface SideWay {
 const quiet = 'inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg';
 
 /** The whole page's way back: to the page whose link was pressed, else to the project. */
-export function PageBack({
+function PageBack({
   daemon,
   project,
   onNavigate,
@@ -39,10 +39,23 @@ export function PageBack({
   );
 }
 
+/** The first line of a page stays while the page scrolls: a link can lead far down, and the way back is still there. */
+const STAYS = 'sticky top-0 z-10 flex items-center justify-between gap-md bg-bg py-1';
+
+/** The first line of a whole page: Back, and what the page puts at its end. Put it BEFORE the page's grid, not in it (a grid row holds it). */
+export function PageBar({ children, ...way }: Parameters<typeof PageBack>[0] & { readonly children?: ReactNode }) {
+  return (
+    <div className={`mx-auto w-full max-w-4xl ${STAYS}`}>
+      <PageBack {...way} />
+      {children}
+    </div>
+  );
+}
+
 /** The first line of a page beside a chat: Back, and the whole page. */
 export function SideBar({ side, children }: { readonly side: SideWay; readonly children?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-md">
+    <div className={STAYS}>
       <button className={quiet} data-pull-back="list" onClick={side.onBack} type="button">
         <ArrowLeft aria-hidden="true" size={14} /> Back
       </button>
@@ -57,10 +70,11 @@ export function SideBar({ side, children }: { readonly side: SideWay; readonly c
 }
 
 /** The box a page stands in beside a chat: narrow whatever the window is, and its own scroller. */
-export function SideFrame({ children }: { readonly children: ReactNode }) {
+export function SideFrame({ bar, children }: { readonly bar: ReactNode; readonly children: ReactNode }) {
   return (
     <NarrowFrame>
-      <div className="grid h-full min-h-0 min-w-0 content-start gap-xs overflow-y-auto p-xs" data-pull-side="">
+      <div className="h-full min-h-0 min-w-0 overflow-y-auto p-xs pt-0" data-pull-side="">
+        {bar}
         {children}
       </div>
     </NarrowFrame>

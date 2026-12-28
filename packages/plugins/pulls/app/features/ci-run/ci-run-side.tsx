@@ -19,8 +19,7 @@ export function CiRunSide({
 }) {
   const { project, owner, name, runId, attempt, jobId } = thing;
   return (
-    <SideFrame>
-      <SideBar side={side} />
+    <SideFrame bar={<SideBar side={side} />}>
       <CiRunPage
         asked={asked}
         client={client}

@@ -19,7 +19,7 @@ import { PullHeader, PullHeaderCompact } from './header.tsx';
 import { MergeBar } from '../merge/merge-bar.tsx';
 import { canOfferMerge } from '../merge/merge-model.ts';
 import { findPlace, placeKey } from './place.ts';
-import { PageBack, SideBar } from './way-back.tsx';
+import { PageBar, SideBar } from './way-back.tsx';
 
 export type PullTab = 'conversation' | 'files' | 'ci';
 type TabId = PullTab;
@@ -266,32 +266,31 @@ export function PullPageView({
       </NarrowFrame>
     );
   const Page = side === undefined ? 'main' : 'section';
+  const again = (
+    <button className="kt-btn kt-btn--sm" disabled={reading.status === 'loading'} onClick={refresh} type="button">
+      Refresh
+    </button>
+  );
   return frame(
     // A link in anybody's words here stands in THIS project, whatever chat the page is beside.
     <LinkPlaceProvider project={address.project}>
       <Page
-        className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel' : 'flex-1 p-xs'}`}
+        className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel pt-xs' : 'flex-1 p-xs'}`}
         data-pull-page={`${address.owner}/${address.name}#${String(address.number)}`}
         data-pull-side={side === undefined ? undefined : ''}
       >
+        {side === undefined && (
+          <PageBar daemon={daemon} onNavigate={onNavigate} project={address.project}>
+            {again}
+          </PageBar>
+        )}
         <div
-          className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start ${side === undefined ? 'gap-panel' : 'gap-xs'}${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+          className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start ${side === undefined ? 'gap-panel' : 'gap-xs'}${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
         >
-          {(side === undefined || page === undefined) && (
-            <div className={side === undefined ? 'flex items-center justify-between gap-md' : 'grid gap-xs'}>
-              {side === undefined ? (
-                <PageBack daemon={daemon} onNavigate={onNavigate} project={address.project} />
-              ) : (
-                <SideBar side={side} />
-              )}
-              <button
-                className="kt-btn kt-btn--sm"
-                disabled={reading.status === 'loading'}
-                onClick={refresh}
-                type="button"
-              >
-                Refresh
-              </button>
+          {side !== undefined && page === undefined && (
+            <div className="grid gap-xs">
+              <SideBar side={side} />
+              {again}
             </div>
           )}
           {reading.status === 'loading' && <Loading kind="panel" label="Loading this pull request…" />}

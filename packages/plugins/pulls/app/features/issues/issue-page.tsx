@@ -15,7 +15,7 @@ import { localTime } from '../pr-page/format.ts';
 import { trimSpace } from '../pr-page/prose-model.ts';
 import { commentName, findPlace, placeKey } from '../pr-page/place.ts';
 import { SafeProse } from '../pr-page/safe-prose.tsx';
-import { PageBack, SideBar, SideFrame, type SideWay } from '../pr-page/way-back.tsx';
+import { PageBar, SideBar, SideFrame, type SideWay } from '../pr-page/way-back.tsx';
 import { CardChip } from './card-chip.tsx';
 import { COMMENT_STEP, MAKING_WORDS, UNSURE_WORDS } from './model.ts';
 import { useMakeCard } from './use-make-card.ts';
@@ -254,14 +254,6 @@ export function IssuePageView({
   const name = `${address.owner}/${address.name}#${String(address.number)}`;
   const parts = (
     <>
-      {side === undefined ? (
-        <div className="flex items-center justify-between gap-md">
-          <PageBack daemon={daemon} onNavigate={onNavigate} project={address.project} />
-          {again}
-        </div>
-      ) : (
-        <SideBar side={side}>{again}</SideBar>
-      )}
       {reading.status === 'loading' && <Loading kind="panel" label="Loading this issue…" />}
       {reading.status === 'failed' && (
         <p className="kt-panel m-0 p-panel text-meta text-warn" data-issue-failed="" role="alert">
@@ -297,15 +289,18 @@ export function IssuePageView({
   return (
     <LinkPlaceProvider project={address.project}>
       {side === undefined ? (
-        <main className="h-full min-h-0 overflow-y-auto p-panel" data-issue-page={name}>
+        <main className="h-full min-h-0 overflow-y-auto p-panel pt-xs" data-issue-page={name}>
+          <PageBar daemon={daemon} onNavigate={onNavigate} project={address.project}>
+            {again}
+          </PageBar>
           <div
-            className={`mx-auto grid w-full max-w-4xl content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+            className={`mx-auto grid w-full max-w-4xl content-start gap-panel${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
           >
             {parts}
           </div>
         </main>
       ) : (
-        <SideFrame>
+        <SideFrame bar={<SideBar side={side}>{again}</SideBar>}>
           <section className="grid min-w-0 content-start gap-sm" data-issue-page={name}>
             {parts}
           </section>
