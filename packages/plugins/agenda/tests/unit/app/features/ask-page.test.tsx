@@ -1176,7 +1176,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       expect(then.closest('[data-item-pane]')?.getAttribute('data-item-pane')).toBe('item:more');
     });
 
-    it('is said from the answer where only its own words are heavy', async () => {
+    it('is not added by a heavy word in an answer’s own small print: that stands on its button, and what happens after is no heavier', async () => {
       const root = await open(
         setup(
           asking(
@@ -1184,12 +1184,13 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
               { id: 'yes', label: 'Pay it', detail: 'It costs 40 dollars.' },
               { id: 'no', label: 'Not now' },
             ],
-            'Nothing more.',
+            'I draw it on the plan.',
           ),
         ),
         'A9',
       );
-      expect(root.querySelector('[data-ask-yes]')?.textContent).toBe('Pay it: It costs 40 dollars.');
+      expect(root.querySelector('[data-ask-yes]')).toBeNull();
+      expect(root.textContent).toContain('It costs 40 dollars.');
     });
 
     it('is not drawn for an item that deletes, costs and publishes nothing: its after-line stays under More', async () => {
