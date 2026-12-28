@@ -110,8 +110,6 @@ export interface StepOptions {
   /** The write lands only when NO row answers this query (an answer that won the race, for a miss). */
   readonly unless?: { readonly sql: string; readonly params: readonly unknown[] };
   readonly judged?: NeedMarks;
-  /** The design review of this round (whatever head and visit it was about) goes in the SAME transaction (a push voided it, and the visit moves). */
-  readonly voidDesign?: { readonly round: number };
 }
 
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
@@ -221,14 +219,6 @@ export class Ledger {
           expectChanges: 1,
         },
         ...(opts.judged === undefined ? [] : [this.judgedRow(epoch, opts.judged)]),
-        ...(opts.voidDesign === undefined
-          ? []
-          : [
-              {
-                sql: 'DELETE FROM round_designs WHERE task = ? AND generation = ? AND round = ?',
-                params: [epoch.task, epoch.generation, opts.voidDesign.round],
-              },
-            ]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, startedAt)),
       ],
       { entity: 'round', id: epoch.task },
@@ -516,14 +506,7 @@ export class Ledger {
    * active at its generation and the round is not closed. `false` says it was not (the caller stops the ferret it started,
    * which nothing else knows).
    */
-  async launched(
-    intent: StartSeat,
-    ferret: string,
-    lead: string,
-    at: number,
-    /** For a design reviewer: the ONE time limit of its review, stored with its seat. */
-    deadline?: number,
-  ): Promise<boolean> {
+  async launched(intent: StartSeat, ferret: string, lead: string, at: number): Promise<boolean> {
     const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
     const where = [intent.task, intent.generation, intent.task, intent.round, intent.generation];
     const written = await this.store.write(
@@ -554,14 +537,6 @@ export class Ledger {
           ],
           expectChanges: 1,
         },
-        ...(deadline === undefined
-          ? []
-          : [
-              {
-                sql: `UPDATE round_designs SET deadline = ? WHERE task = ? AND generation = ? AND deadline IS NULL`,
-                params: [deadline, intent.task, intent.generation],
-              },
-            ]),
       ],
       { entity: 'round', id: intent.task },
     );

@@ -55,12 +55,6 @@ export const RoundRuntimesSchema = z
         path: ['reviewers'],
         message: 'two reviewers must run on two different runtimes',
       });
-    if (runtimes.verifier === runtimes.builder)
-      context.addIssue({
-        code: 'custom',
-        path: ['verifier'],
-        message: `verifier ${runtimes.verifier ?? runtimes.builder} is also the builder (${runtimes.builder}): give --verifier another runtime. \`fy runtime ls\` shows every runtime that is set up here: take one that is ready (\`fy recommend\` may leave one out). Or leave it out: it then runs on the first reviewer's.`,
-      });
     if (runtimes.reviewers.includes(runtimes.builder))
       context.addIssue({
         code: 'custom',
@@ -69,6 +63,41 @@ export const RoundRuntimesSchema = z
       });
   });
 export type RoundRuntimes = z.infer<typeof RoundRuntimesSchema>;
+
+/** What the start of a round is refused with when it still names a runtime for the fixer or the verifier (the words are gone). */
+export const FIXER_VERIFIER_GONE =
+  "a fixer's and a verifier's runtime are not chosen any more: the builder's runtime repairs what the reviewers find, and the first reviewer's runtime verifies it. Send the same start without `fixer` and `verifier`";
+
+/**
+ * The runtimes of a NEW start: the builder and the reviewers, and nothing else. A `fixer` or a `verifier` is refused by one sentence
+ * and nothing is written (a tool, the connector or an app open from before the update may still send them); the stored run keeps
+ * the fields of a run that was started earlier ({@link RoundRuntimesSchema}).
+ */
+export const RoundStartRuntimesSchema = z
+  .looseObject({ builder: RuntimeNameSchema, reviewers: z.array(RuntimeNameSchema).min(1).max(2) })
+  .superRefine((runtimes, context) => {
+    for (const key of Object.keys(runtimes)) {
+      if (key === 'builder' || key === 'reviewers') continue;
+      context.addIssue({
+        code: 'custom',
+        path: [key],
+        message: key === 'fixer' || key === 'verifier' ? FIXER_VERIFIER_GONE : `${key} is not a runtime of a round`,
+      });
+    }
+    if (new Set(runtimes.reviewers).size !== runtimes.reviewers.length)
+      context.addIssue({
+        code: 'custom',
+        path: ['reviewers'],
+        message: 'two reviewers must run on two different runtimes',
+      });
+    if (runtimes.reviewers.includes(runtimes.builder))
+      context.addIssue({
+        code: 'custom',
+        path: ['reviewers'],
+        message: `reviewer ${runtimes.builder} is also the builder (${runtimes.builder}): give --reviewer another runtime. \`fy runtime ls\` shows every runtime that is set up here: take one that is ready (\`fy recommend\` may leave one out). Only if that list has a single one, the owner adds a second in Settings > Runtimes.`,
+      });
+  })
+  .transform(({ builder, reviewers }) => ({ builder, reviewers }));
 
 /** `POST /v1/rounds/:task/start`. The caller is the lead (a ferret) or the owner, who then names the lead. */
 export const RoundStartRequestSchema = z
@@ -80,7 +109,7 @@ export const RoundStartRequestSchema = z
     /** The branch the work is on, to read what branch protection requires of it. */
     branch: z.string().min(1).max(255).regex(NO_CONTROL).optional(),
     repo: RoundRepoSchema.optional(),
-    runtimes: RoundRuntimesSchema,
+    runtimes: RoundStartRuntimesSchema,
   })
   .refine(request => request.repo === undefined || request.branch !== undefined, {
     path: ['branch'],
