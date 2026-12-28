@@ -211,6 +211,8 @@ describe('what was spent today in some folders', () => {
       );
       should(ask(many)).have.property('onlyPricesMissing', true);
       should(ask([...many, missing('last', 'no_usage_evidence')])).not.have.property('onlyPricesMissing');
+      // The order says nothing: the one that lacks more may come first.
+      should(ask([missing('first', 'no_usage_evidence'), ...many])).not.have.property('onlyPricesMissing');
       should(ask([session('a', '/w', 1)])).eql({ micros: 1, unpriced: 0 });
     });
   });
