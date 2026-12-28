@@ -7,7 +7,7 @@
  * A phone has no column: a press there goes to the task's own page (`navigateTo`).
  */
 
-import { useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
+import { usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -61,12 +61,11 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
     useEffect(() => {
       workspace?.remembered.set(PANEL, open);
     }, [workspace, open]);
-    // Every request is one the panel has not seen (its number rises); the same task asked for again is the same tab.
-    useEffect(() => {
-      const id = intent?.action === 'show-task' ? intent.target : undefined;
-      if (id === undefined) return;
-      setOpen(current => (current.some(task => task.id === id) ? current : [...current, { id }]));
-    }, [intent]);
+    // Taken once: a task closed by its X stays closed when the panel is drawn anew. The same task asked for again is the same tab.
+    usePanelIntent(intent, 'show-task', () => {
+      const id = intent?.target;
+      if (id !== undefined) setOpen(current => (current.some(task => task.id === id) ? current : [...current, { id }]));
+    });
     useWorkspaceInstanceList(
       PANEL,
       open.map(({ id, title }) => ({ id, label: title ?? formatTaskRef({ id }) })),
