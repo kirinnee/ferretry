@@ -88,12 +88,12 @@ export function asksStandIn(store: StubAsksV2Store) {
       if (name === 'show')
         return async (...args: Parameters<typeof view.show>) => {
           const row = await view.show(...args);
-          return row === undefined ? row : { ...row, at: new Date().toISOString() };
+          return row === undefined ? row : justNow(row);
         };
       if (name === 'find')
         return async (...args: Parameters<typeof view.find>) => {
           const found = await view.find(...args);
-          return { ...found, rows: found.rows.map(row => ({ ...row, at: new Date().toISOString() })) };
+          return { ...found, rows: found.rows.map(justNow) };
         };
       const member: unknown = Reflect.get(target, name, target);
       return typeof member === 'function' ? member.bind(target) : member;
@@ -101,6 +101,12 @@ export function asksStandIn(store: StubAsksV2Store) {
   });
   return implementDaemon(asksManifest, { build: () => ({ provides: { asks: api } }) });
 }
+
+/** A row of the stub's agenda as the host's own clock reads it: raised and closed just now. */
+const justNow = <Row extends { at: string; closedAt?: string | undefined }>(row: Row): Row => {
+  const now = new Date().toISOString();
+  return { ...row, at: now, ...(row.closedAt === undefined ? {} : { closedAt: now }) };
+};
 
 /** The options every question raised through {@link asksStandIn} carried, by the ask's id. */
 export const optionsRaised = new Map<string, NonNullable<RaiseInput['options']>>();

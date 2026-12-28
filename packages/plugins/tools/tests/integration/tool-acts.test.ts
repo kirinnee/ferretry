@@ -236,7 +236,8 @@ describe('a ferret runs kubectl on a real host', () => {
 
     // A look goes without a question.
     expect((await whenBuilt(host, 'get', 'pods')).stdout).toBe('ran get pods\n');
-    expect([...store.asks.keys()]).toEqual([]);
+    // (The one notice about the new rules may stand; a question about a look may not.)
+    expect([...store.asks.values()].filter(ask => String(ask.full.raiseKey ?? '').startsWith('tool-ask:'))).toEqual([]);
 
     // A change is asked: the command is held until the person presses.
     const change = kubectl(host, 'scale', 'deploy/pump', '--replicas=2');
