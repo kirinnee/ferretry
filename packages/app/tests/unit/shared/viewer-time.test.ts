@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   viewerClock,
+  viewerHour,
   viewerizeUtcStamps,
   viewerTime,
   viewerZoneLabel,
@@ -28,6 +29,9 @@ describe('a time on the viewer’s own clock, the zone named', () => {
 
   it('draws the time alone, and the label alone', () => {
     expect(viewerClock(Date.parse('2026-12-01T22:05:00Z'), PST)).toBe('2:05 PM PST');
+    expect(viewerHour(Date.parse('2026-12-01T22:05:00Z'), PST)).toBe('2:05 PM');
+    // Here the zone stands before the hour.
+    expect(viewerHour('2026-12-01T06:34:00Z', { timeZone: 'Asia/Shanghai', locale: 'zh-CN' })).toBe('14:34');
     expect(viewerZoneLabel(PST, new Date('2026-12-01T00:00:00Z'))).toBe('PST');
     expect(viewerZoneName(PST)).toBe('America/Los_Angeles');
   });
@@ -35,6 +39,7 @@ describe('a time on the viewer’s own clock, the zone named', () => {
   it('hands back what is not an instant, unchanged', () => {
     expect(viewerTime('soon', PST)).toBe('soon');
     expect(viewerClock('soon', PST)).toBe('soon');
+    expect(viewerHour('soon', PST)).toBe('soon');
   });
 
   it('replaces each UTC stamp in a sentence the daemon wrote, and nothing else', () => {
