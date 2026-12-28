@@ -922,8 +922,8 @@ describe('Nix is its own first step (E0)', () => {
       await wait(500);
       expect(text()).toContain('What do you have?');
       const said = find('[data-express-restarted]')?.textContent ?? '';
-      expect(said).toContain('Ferretry was restarted while it installed.');
-      expect(said).toContain('tmux and git are still missing.');
+      // the program cannot know the install was cut, so it does not say the daemon was restarted
+      expect(said).toBe('tmux and git are still missing.');
       expect(state.presses).toEqual([]);
       await pressLabel('Install tmux and git');
       expect(text()).toContain('Install what is missing');

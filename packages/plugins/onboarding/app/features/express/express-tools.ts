@@ -101,8 +101,9 @@ export const passwordWords = (computer: string, plan: ToolsPlan): string =>
 const WORKING: readonly InstallJob['tools'][number]['state'][] = ['waiting', 'installing'];
 
 /**
- * The daemon ended in the middle of an install the person had pressed: no job any more and something is still missing. The page says so in
- * Advanced's own words (`RESTARTED_WORDS`, with the names) and offers the press again; nothing is said before a press went out, while a job
+ * A press went out, there is no job any more and something is still missing: the install may have been cut by the daemon ending, or ended with
+ * one program failed and a later restart; the program cannot tell, so the page says only what is always true ("tmux and git are still
+ * missing.") and offers the press again; nothing is said before a press went out, while a job
  * runs, or when the person went on without.
  */
 export interface RestartedNote {
@@ -118,7 +119,7 @@ export function restartedNote(view: ToolsView | undefined, pressed: boolean): Re
   const ids = loud.length === 0 ? plan.ids : loud;
   const names = andList(ids.map(id => named(view, id)));
   return {
-    words: `Ferretry was restarted while it installed. ${names} ${verbOf(ids)} still missing.`,
+    words: `${names} ${verbOf(ids)} still missing.`,
     press: `Install ${names}`,
   };
 }
