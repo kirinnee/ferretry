@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
-import { UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
+import { publishHeldFiles, requestOpens, UnsavedChangesGuard, useAskBeforeLeaving } from '@ferretry/app';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { AgentsTab } from '../../../../../../app/features/fleet/machine/agents-tab.tsx';
 import type { MachineView } from '../../../../../../contract/index.ts';
 import { interact, type Mounted, mount as mountView, must } from '../../../../support/dom.ts';
@@ -121,6 +122,7 @@ const open = async (options: Options = {}) => {
             return () => undefined;
           },
         };
+  noteClientDaemon(liveClient, 'agents-machine');
   function Shell() {
     const [now, setNow] = useState(shown);
     return (
@@ -292,14 +294,12 @@ describe('the Agents tab', () => {
     expect([...radios].every(radio => radio.disabled)).toBe(true);
   });
 
-  it('says so when the daemon holds the change, and writes nothing to a file it cannot edit', async () => {
+  it('a change the daemon holds is no failure and gets no words of its own, and nothing is written to a file it cannot edit', async () => {
     const held = await open({
       routes: { [WRITE]: { path: 'harness-claude-code.yaml', etag: 'e', outcome: 'pending' } },
     });
     await click(held.container, '[role="radiogroup"] input[value="auto"]');
-    expect(must(held.container.querySelector('[data-agent-permissions-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for your OK.',
-    );
+    expect(held.container.querySelector('[data-agent-permissions-note]')).toBeNull();
     const calls: Call[] = [];
     const broken = await open({
       calls,
@@ -387,9 +387,6 @@ describe('the Agents tab', () => {
         [SAVE]: saved({ waiting: [waitingSentence] }, { browsers: false }),
       },
     });
-    const waiting =
-      must(view.container.querySelector('[data-agent-control-waiting]'), 'waiting note').textContent ?? '';
-    expect(waiting).not.toContain('Settings › Files');
     // The waiting value stands BESIDE the switch in effect, on its own row.
     expect(must(view.container.querySelector('[data-setting-row="Ferretry settings"]'), 'row').textContent).toContain(
       'Waiting for you: on',
@@ -776,6 +773,26 @@ describe('the Agents tab', () => {
     );
   });
 
+  it('each file of the page that waits is one line with one Decide in its own section, and nothing sends to a settings page', async () => {
+    const view = await open();
+    const files = [
+      ['harness-claude-code.yaml', 'A1', 'agent-permissions'],
+      ['harness-codex.yaml', 'A2', 'agent-permissions'],
+      [LIMITS, 'A3', 'agent-control'],
+      [AGENDA, 'A4', 'agenda-mode'],
+      ['conversation.yaml', 'A5', 'conversations'],
+    ] as const;
+    expect(view.container.querySelector('[data-held-decide]')).toBeNull();
+    for (const [file, ask, group] of files) {
+      await interact(() => publishHeldFiles('agents-machine', new Map([[file, ask]])));
+      expect(view.container.querySelectorAll('[data-held-decide]')).toHaveLength(1);
+      expect(view.container.textContent).not.toMatch(/confirm|in Settings › Files/iu);
+      await click(section(view.container, group), '[data-held-decide-button]');
+      expect(requestOpens.take('agents-machine')).toBe(ask);
+    }
+    await interact(() => publishHeldFiles('agents-machine', undefined));
+  });
+
   it('says so when the daemon holds the widening for the owner, and shows a refusal as it is', async () => {
     // A held save leaves the file WAITING, with the etag the answer carried.
     const waitingFile = (call: Call) => ({
@@ -786,10 +803,9 @@ describe('the Agents tab', () => {
     const held = await open({ routes: { [FILE]: waitingFile, [SAVE]: saved({ outcome: 'pending' }) } });
     await flip(held.container, 'Ferretry settings');
     await click(held.container, '[data-change-submit]');
-    expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for your OK.',
-    );
-    // The daemon says WHAT waits: the sentences come before the way out, and the switch stays off in effect.
+    expect(held.container.querySelector('[data-agent-control-note]')).toBeNull();
+    expect(held.container.querySelector('[data-agent-control-not-saved]')).toBeNull();
+    // The daemon says WHAT waits: so does the page, and the switch stays off in effect.
     const named = await open({
       routes: {
         [FILE]: waitingFile,
@@ -981,12 +997,10 @@ describe('Conversations › Keep in sync', () => {
     expect(body?.text).toContain('keepInSync: false');
   });
 
-  it('says so when the daemon holds the edit, and when it refuses it', async () => {
+  it('an edit the daemon holds is no failure; one it refuses says why', async () => {
     const held = await open({ routes: { [WRITE]: { path: 'conversation.yaml', etag: 'e', outcome: 'pending' } } });
     await flip(held.container, 'Keep in sync');
-    expect(must(held.container.querySelector('[data-keep-in-sync-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for your OK.',
-    );
+    expect(held.container.querySelector('[data-keep-in-sync-note]')).toBeNull();
     const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
     await flip(refused.container, 'Keep in sync');
     const note = refused.container.querySelectorAll('[data-keep-in-sync-note]');

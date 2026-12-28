@@ -29,12 +29,9 @@ export function publishHeldFiles(daemon: string, files: HeldFiles | undefined): 
   for (const listener of [...listeners]) listener();
 }
 
-/** The Request that decides `file` on `daemon`; `null` when the machine says nothing of it waits; `undefined` when that is not known. */
-export function useHeldFile(daemon: string | undefined, file: string): string | null | undefined {
-  const read = (): string | null | undefined => {
-    const files = daemon === undefined ? undefined : said.get(daemon);
-    return files === undefined ? undefined : (files.get(file) ?? null);
-  };
+/** What `daemon` holds now; `undefined` when that is not known. The same map until it changes. */
+export function useHeldFiles(daemon: string | undefined): HeldFiles | undefined {
+  const read = (): HeldFiles | undefined => (daemon === undefined ? undefined : said.get(daemon));
   return useSyncExternalStore(
     listener => {
       listeners.add(listener);

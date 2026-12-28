@@ -85,6 +85,34 @@ describe('the line a page draws while its file waits for the person’s OK', () 
     await view.unmount();
   });
 
+  it('a folder of files is one line per Request, each naming its files, and tells its page as soon as one of them is answered', async () => {
+    let answered = 0;
+    const view = await mount(<WaitsForYourOk daemon="m" file="logins/" onAnswered={() => (answered += 1)} />);
+    const said = (): readonly string[] =>
+      [...view.container.querySelectorAll('[data-held-decide]')].map(line => line.textContent ?? '');
+    await interact(() =>
+      publishHeldFiles(
+        'm',
+        new Map([
+          ['logins/one.yaml', 'A3'],
+          ['logins/two.yaml', 'A3'],
+          ['logins/three.yaml', 'A4'],
+          ['logins.yaml', 'A5'],
+          ['logins-old/four.yaml', 'A6'],
+        ]),
+      ),
+    );
+    expect(said()).toEqual([
+      'Waiting for your OK: logins/one.yaml, logins/two.yamlDecide',
+      'Waiting for your OK: logins/three.yamlDecide',
+    ]);
+    await interact(() => publishHeldFiles('m', new Map([['logins/three.yaml', 'A4']])));
+    expect(said()).toEqual(['Waiting for your OK: logins/three.yamlDecide']);
+    expect(answered).toBe(1);
+    await interact(() => publishHeldFiles('m', undefined));
+    await view.unmount();
+  });
+
   it('a device that may not decide reads that it waits, with no button that would end in a refusal', async () => {
     await interact(() => publishHeldFiles('m', new Map([['browsers.yaml', 'A3']])));
     const view = await mount(
