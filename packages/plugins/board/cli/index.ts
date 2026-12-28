@@ -233,6 +233,7 @@ export default implementCli(manifest, {
             loopWhy: text(invocation, 'loopWhy'),
             loopSaid: text(invocation, 'loopSaid'),
             title: text(invocation, 'title'),
+            lessRisk: text(invocation, 'lessRisk'),
           });
         }),
         'task loop': verb(async invocation => {
@@ -240,6 +241,20 @@ export default implementCli(manifest, {
             json: json(invocation),
             why: text(invocation, 'why'),
             said: text(invocation, 'said'),
+          });
+        }),
+        'task answer': verb(async invocation => {
+          await work.answer(first(invocation), {
+            text: text(invocation, 'text'),
+            next: list(invocation, 'next'),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
+            json: json(invocation),
+          });
+        }),
+        'task unknown': verb(async invocation => {
+          await work.unknown(first(invocation), rest(invocation).join(' '), {
+            size: text(invocation, 'size'),
+            json: json(invocation),
           });
         }),
         'task stage': verb(async invocation => {
