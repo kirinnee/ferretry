@@ -120,7 +120,7 @@ const root = document.getElementById('root');
 if (root !== null && params.get('page') === '1') {
   createRoot(root).render(
     <ReferenceSurfaceProvider surface={{}}>
-      <div className="scene-chat">
+      <div style={{ boxSizing: 'border-box', padding: 12 }}>
         <ProvidedProse illustrations text={PAGE_TEXT} />
       </div>
     </ReferenceSurfaceProvider>,
