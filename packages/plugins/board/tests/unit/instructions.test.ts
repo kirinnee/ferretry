@@ -54,7 +54,7 @@ describe('the Board instruction', () => {
       '`fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`',
       '`fy task unknown F12 "<question>"`; the work waits.',
       '`fy task design F12 --from <folder>`',
-      'No answer and nothing next: ask the owner (wider, another way, park, drop).',
+      'No answer, nothing next: ask the owner (wider, another way, park, drop).',
     ])
       expect(BOARD_RULE).toContain(word);
     expect(`${BOARD_RULE}${WITH_ITEMS}${WITH_TOPICS}${HELPER_RULE}`).not.toMatch(
@@ -94,7 +94,7 @@ describe('the Board instruction', () => {
       // The owner, 27 Dec 2026: spec, plans, designs and discovery results "RIGHT as tabs" of the item.
       "It shows the task's discovery, design, spec and plans in tabs by itself: copy none in.",
       // The same evening: "any feedback will be handed to the ferret, the ferret decides when to update topics, work, spec, and agenda".
-      'The owner speaks to you through the item. You decide what changes: item, spec or task. Keep all true, and say on the item in one line what you changed.',
+      'The owner speaks to you through the item. You decide what changes: item, spec or task. Keep all true; the item says in one line what changed.',
       'raise no choice, write the spec',
       'A job ends on one item, yours: the result',
     ])

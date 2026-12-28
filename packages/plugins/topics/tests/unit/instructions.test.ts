@@ -27,7 +27,7 @@ describe('the Topics instructions', () => {
       'facts, decisions, open questions',
       '`premise`: one short line. `context`: 2 to 3 short sentences for somebody who knows NOTHING of it. Never the news.',
       '`fy topic new --file t.yaml` with `title, goal, premise, context,',
-      '`goal`: what must come out of it, one sentence, or none.',
+      '`goal`: what it is for, one sentence, or none.',
       '`fy topic put T12 --file t.yaml`',
       // The owner, 26 Dec 2026: "topics should be read in full and re-written, like a contiunously updated report".
       'a report that is true today, never a list of additions',
