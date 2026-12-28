@@ -149,6 +149,11 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
   useEffect(() => {
     // The list first: typing "L", "Lo" and taking one back to "L" tells L, Lo, L, and the host's first L equals the LAST words told.
     const echo = onTheirWay.current.indexOf(words);
+    (globalThis as { __n?: number }).__n = ((globalThis as { __n?: number }).__n ?? 0) + 1;
+    if (((globalThis as { __n?: number }).__n ?? 0) < 60)
+      console.log(
+        `PANEL#${(globalThis as { __n?: number }).__n} words=${JSON.stringify(words.slice(-12))} told=${JSON.stringify(told.current.slice(-12))} list=${onTheirWay.current.length} echo=${echo}`,
+      );
     if (echo >= 0) {
       onTheirWay.current.splice(0, echo + 1);
       return;
