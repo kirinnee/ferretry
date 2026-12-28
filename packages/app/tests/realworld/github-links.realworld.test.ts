@@ -36,6 +36,25 @@ const press = async (page: Page, href: string, lands: string, within = '') => {
     return box.height > 0 && box.bottom > 0 && box.top < window.innerHeight;
   });
   expect(seen, `${lands} is in view`).toBe(true);
+  // However far down the link led, the way back is in view, and nothing of the page shows above it.
+  const back = await page
+    .locator('[data-pull-back]:visible')
+    .first()
+    .evaluate(button => {
+      let bar: Element = button;
+      while (getComputedStyle(bar).position !== 'sticky' && bar.parentElement !== null) bar = bar.parentElement;
+      let scroller: Element | null = bar.parentElement;
+      while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight + 1) scroller = scroller.parentElement;
+      const box = bar.getBoundingClientRect();
+      const own = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(own.left + own.width / 2, own.top + own.height / 2);
+      const top = scroller === null ? box.top : scroller.getBoundingClientRect().top + scroller.clientTop;
+      return {
+        seen: hit !== null && button.contains(hit),
+        above: scroller !== null && scroller.scrollTop > 0 ? Math.round(box.top - top) : 0,
+      };
+    });
+  expect(back, `the way back from ${lands}`).toEqual({ seen: true, above: 0 });
 };
 const tabs = (page: Page) =>
   page.evaluate(() =>
