@@ -65,6 +65,8 @@ import {
   type AgentReferenceResolver,
   type CodeReference,
   findReferences,
+  type PullReference,
+  type PullReferenceResolver,
   parseReferenceHref,
   REFERENCE_ARCHIVED_ATTRIBUTE,
   REFERENCE_ORIGIN_ATTRIBUTE,
@@ -199,6 +201,8 @@ export interface MarkdownProps {
   readonly skillReferenceResolver?: SkillReferenceResolver;
   /** Proves `+project` against the machine's project list, aliases included. Without it, prose. */
   readonly projectReferenceResolver?: ProjectReferenceResolver;
+  /** Proves `%pull:owner/repo#7` against the repositories of the project the text stands in. */
+  readonly pullReferenceResolver?: PullReferenceResolver;
   /** Session filesystem context. Without it, code-shaped text stays plain. */
   readonly resolveFilePaths?: FilePathResolver;
   readonly onTaskOpen?: (id: string, opener?: HTMLElement | null) => void;
@@ -212,6 +216,9 @@ export interface MarkdownProps {
   /** Where a proved `#topic` points as an ordinary address: its ferret's chat with the topic open beside it. */
   readonly topicHref?: (id: string) => string | undefined;
   readonly onTopicOpen?: (id: string, opener?: HTMLElement | null) => void;
+  /** Where a proved `%pull:` points as an ordinary address: the page of the pull request, at the file and lines it names. */
+  readonly pullHref?: (reference: PullReference) => string | undefined;
+  readonly onPullOpen?: (reference: PullReference, opener?: HTMLElement | null) => void;
   /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
   readonly projectHref?: (handle: string) => string | undefined;
   /** Opens a proved project; the handle is the project's CURRENT one (the live index is asked for its address when the link is drawn and again when it is followed). */
@@ -482,6 +489,9 @@ export const Markdown = memo(function Markdown({
   onTopicOpen,
   projectHref,
   onProjectOpen,
+  pullReferenceResolver,
+  pullHref,
+  onPullOpen,
   onCodeReferenceOpen,
   onAgendaOpen,
   onSurfaceOpen,
@@ -534,6 +544,7 @@ export const Markdown = memo(function Markdown({
     surface: surfaceReferenceResolver,
     skill: skillReferenceResolver,
     project: projectReferenceResolver,
+    pull: pullReferenceResolver,
   };
   // Re-proving a rendered link asks whether its CANONICAL path is still one we
   // resolved, not whether the authored candidate maps to it again.
@@ -570,8 +581,10 @@ export const Markdown = memo(function Markdown({
         onTopicOpen?.(target.id, opener);
         break;
       case 'loop':
+        // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
+        break;
       case 'pull':
-        // No opener until the Loops screens (L4), and Pulls, lend one: a proved one is not yet a click target.
+        onPullOpen?.(target, opener);
         break;
       case 'project':
         onProjectOpen?.(target.handle, opener);
@@ -601,8 +614,9 @@ export const Markdown = memo(function Markdown({
       case 'topic':
         return onTopicOpen !== undefined;
       case 'loop':
-      case 'pull':
         return false;
+      case 'pull':
+        return onPullOpen !== undefined;
       case 'project':
         return onProjectOpen !== undefined;
       case 'surface':
@@ -623,7 +637,9 @@ export const Markdown = memo(function Markdown({
             ? (topicHref?.(target.id) ?? referenceHref(target))
             : target.kind === 'project'
               ? (projectHref?.(target.handle) ?? referenceHref(target))
-              : referenceHref(target);
+              : target.kind === 'pull'
+                ? (pullHref?.(target) ?? referenceHref(target))
+                : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A

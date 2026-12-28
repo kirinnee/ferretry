@@ -455,6 +455,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/git-accounts/gh-leaves/:ask",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/git-accounts/merge-grants/:ferret",
       "minimum": "operator",
       "caller": "person",
@@ -3077,14 +3093,6 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/ferrets/:id/runtime-models",
-      "minimum": "operator",
-      "caller": "any",
-      "noStore": true,
-      "guard": "none"
-    },
-    {
-      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/sends",
       "minimum": "operator",
       "caller": "any",
@@ -3340,6 +3348,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:id/runtime-models",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/by-request/:requestId",
       "minimum": "operator",
       "caller": "any",
@@ -3412,22 +3428,6 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/git-accounts/:provider/device/:flowId",
-      "minimum": "operator",
-      "caller": "person",
-      "capability": {
-        "capability": "secrets",
-        "axis": "configure"
-      },
-      "noStore": true,
-      "guard": "none",
-      "demand": {
-        "capability": "secrets",
-        "axis": "configure"
-      }
-    },
-    {
-      "table": "route",
       "key": "GET /v1/git-accounts/:id/repositories",
       "minimum": "operator",
       "caller": "person",
@@ -3460,7 +3460,39 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/git-accounts/:provider/device/:flowId",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/git-accounts/gh-acts",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/git-accounts/gh-leaves",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -8826,22 +8858,6 @@
     },
     {
       "table": "route",
-      "key": "POST /v1/ferrets/:id/runtime",
-      "minimum": "operator",
-      "caller": "any",
-      "capability": {
-        "capability": "fleet",
-        "axis": "configure"
-      },
-      "noStore": true,
-      "guard": "none",
-      "demand": {
-        "capability": "fleet",
-        "axis": "configure"
-      }
-    },
-    {
-      "table": "route",
       "key": "POST /v1/ferrets/:ferretId/send",
       "minimum": "operator",
       "caller": "any",
@@ -9082,6 +9098,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:id/runtime",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/auto-preview",
       "minimum": "operator",
       "caller": "any",
@@ -9134,22 +9166,6 @@
       "guard": "none",
       "demand": {
         "capability": "filesystem",
-        "axis": "configure"
-      }
-    },
-    {
-      "table": "route",
-      "key": "POST /v1/git-accounts/:provider/device",
-      "minimum": "operator",
-      "caller": "person",
-      "capability": {
-        "capability": "secrets",
-        "axis": "configure"
-      },
-      "noStore": true,
-      "guard": "none",
-      "demand": {
-        "capability": "secrets",
         "axis": "configure"
       }
     },
@@ -9231,6 +9247,22 @@
       "demand": {
         "capability": "secrets",
         "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/git-accounts/:provider/device",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "configure"
       }
     },
     {
@@ -10586,6 +10618,22 @@
     {
       "table": "route",
       "key": "POST /v1/pulls/:project/:repo/:number/review",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "secrets",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "secrets",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/pulls/:project/:repo/issues/:number/comment",
       "minimum": "operator",
       "caller": "person",
       "capability": {

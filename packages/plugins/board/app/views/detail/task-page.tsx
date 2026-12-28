@@ -6,7 +6,7 @@
  * READ-ONLY but for the owner's yes on a spec: the board runs itself, and a question is answered in the agenda.
  */
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
-import { PageTabs, pagePanelId, pageTabId, SegmentCard } from '@ferretry/app/ui';
+import { PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
@@ -128,9 +128,9 @@ function TaskHead({
           <BoardIcon name={activityIcon(task, category === 'verify')} size={13} /> {activityText(task, category)}
         </span>
         {pr === null ? null : (
-          <a className="fy-board-detail__metalink" data-meta="pr" href={pr.url} rel="noreferrer" target="_blank">
+          <TextLink className="fy-board-detail__metalink" data-meta="pr" href={pr.url}>
             <BoardIcon name={prIconName(pr)} size={13} /> {pr.repo}#{pr.number}
-          </a>
+          </TextLink>
         )}
       </div>
       {task.dropped === null ? null : (

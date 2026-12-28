@@ -57,6 +57,10 @@ describe('a ferret on the Overview', () => {
     const mounted = await mount(page({}));
     await settleUntil(() => (mounted.container.textContent ?? '').toLowerCase().includes('f1'), 'the ferret', interact);
     expect(mounted.container.querySelector('[data-overview-ferret-pr]')).toBeNull();
+    // No open-PRs part drew anything: the left column is EMPTY (so it is hidden and the ferrets take its place), not a box with nothing in it.
+    const left = mounted.container.querySelector('[data-overview-left]');
+    expect(left).not.toBeNull();
+    expect(left?.childNodes.length).toBe(0);
     await mounted.unmount();
   });
 
