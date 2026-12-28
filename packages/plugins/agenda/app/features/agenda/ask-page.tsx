@@ -130,6 +130,7 @@ import {
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
+import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
@@ -568,6 +569,9 @@ export function AskPage({
   const goTo = (tab: string): void => setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1 }));
   /** The place the pages of a design offer for the answers at their foot; `null` while they offer none. */
   const [footPlace, setFootPlace] = useState<HTMLElement | null>(null);
+  /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
+  const noteCard = useRef<HTMLDivElement | null>(null);
+  const [noteSeen, setNoteSeen] = useState(false);
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),
@@ -1643,6 +1647,7 @@ export function AskPage({
       : createPortal(
           <div className="fy-ask-at-foot" data-ask-at-foot="">
             <div className="fy-ask-at-foot__note">{note}</div>
+            {holdsNote(once.where) ? <NoteLine card={noteCard} inSight={noteSeen} /> : null}
             <AskChoices
               choices={choices}
               disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
@@ -1812,13 +1817,15 @@ export function AskPage({
                   // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Overview" alone.
                   overPlan={
                     planOn === undefined || !open || once.where === undefined ? undefined : (
-                      <AskSection
-                        docKey={`agenda:${id}:where`}
-                        label="Where we are"
-                        part="where"
-                        text={once.where}
-                        whole
-                      />
+                      <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
+                        <AskSection
+                          docKey={`agenda:${id}:where`}
+                          label="Where we are"
+                          part="where"
+                          text={once.where}
+                          whole
+                        />
+                      </NoteBeforeYes>
                     )
                   }
                   onRefresh={() => setRoundTurn(turn => turn + 1)}
