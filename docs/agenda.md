@@ -1133,8 +1133,8 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
 - **The yes to a plan is given in its item.** The Board raises one item for one version of a plan (raise key `board.spec:F12:v4`; a design:
   `board.design:F12:v2`). The whole text stands as the item's **first tab**, drawn by the Board in that slot with `approve: 'host'` (no button of its
   own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. Where the Board's view
-  shows another version, or none, the item's own copy (its tabs `plan`, `plan-2`, …) stands instead: always the version asked about. Approve can be
-  pressed only once that text stands on the page whole (`whole` of `onSpec`; [board.md](board.md)) and no newer version is known; the machine takes the yes for the version in the key alone, so one
+  shows another version, or none, the item's own copy (its tabs `plan`, `plan-2`, …) stands instead: always the version asked about. A design's item holds no copy: it
+  stays with the Board's view, which reads again. Approve can be pressed only once that text stands on the page whole (`whole` of `onSpec`; [board.md](board.md)) and no newer version is known; the machine takes the yes for the version in the key alone, so one
   that comes too late is refused. On another tab the item then says
   "Open the plan first" with the way to it, and a copy on more than one tab says how many of its pages were read; neither holds the yes back. The page of an item whose plan was rewritten says so and leads to the item of the new version.
 - **A step that only sends the owner to another approval is given back.** "Approve the plan on your agenda, then tick this" or "Go and approve ^A12"

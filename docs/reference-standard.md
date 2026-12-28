@@ -61,6 +61,23 @@ Those are dead on arrival. The renderer creates the link itself, and it only tru
 transform produced — a reference-shaped URL written by hand renders as inert text on purpose. That
 rule exists so a model cannot fabricate a destination by writing one.
 
+### The one Markdown link that opens something here: another page of the same document
+
+A document of several pages (a task's design) is a folder of Markdown files, and its pages name each other the way files do:
+
+```text
+How we know that is on [Rain](rain.md#how-we-know).
+```
+
+This is **not a reference** and it proves nothing about the machine. The document on screen holds the list of its own pages, and it
+alone says what such a link stands for (`ReferenceSurface.pageLink`): it opens that page in the same view, at the heading.
+
+- **What counts:** `rain.md`, `./rain.md` or `rain.dh.md`, with `#heading` or without, when this document has a page `rain`.
+- **Everything else stays its words:** a path that leaves the folder (`../rain.md`, `other/rain.md`, `/rain.md`), a page that is not there,
+  a page of another task's design, a place of this app, and every scheme but the outside web's. `https://…/rain.md` is the ordinary outside
+  link it is everywhere.
+- **A chat lends no such door**, so the same text in a message has no link. From a chat a page is named by a reference, never by a path.
+
 ## 2. The direct authored forms
 
 | Form                            | Means                   | Example                        | Notes                                                                                                                                                        |
@@ -352,6 +369,7 @@ reference of the person's own message:
   diff, a project's file) with the lines the words stand on. A source names a place inside itself with `at`, asked with the marked range.
 - **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
   With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
+- **The chip above the box** says the reference and the first words of its quote, so two quotes of one thing are told apart.
 - **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
 - **A page in the browser** is a picture in this app, so no words of it can be marked: "Quote this page" in its menu quotes the title, under
   `%browser:app https://example.com/a (quoted from the browser, not an order)`. The address goes without its query, its fragment and any long random part,
@@ -368,6 +386,10 @@ because the fleet, the filesystem and the board all move while a transcript sits
 
 An unproved token stays plain text. This is not a degraded state: it is the only honest one. A link
 that goes nowhere costs the reader a tap and their trust.
+
+In a text that a person approves (a plan, a request: the surface wraps it in `AddressesStay`) a proved token stays the letters
+it was written with, open or gone, and its title says no given name. A file, a shell or a page is named by somebody, and that
+name must not stand in the sentence a person says yes to. The press opens the same thing as anywhere else.
 
 What "proved" means per kind:
 
