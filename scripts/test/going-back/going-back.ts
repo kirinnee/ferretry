@@ -268,10 +268,19 @@ try {
   await seedFerret();
   let d = await boot(NEW);
   console.log(`# new build ${NEW} on ${home}`);
-  const topic = await call(d, 'POST', '/v1/topics', TOPIC_BODY);
-  check('new: the topic is made', topic.status === 200 && topic.json?.id === 'A1', topic.text);
+  // Work is off until somebody turns it on: here the owner does, at the machine.
+  const work = await call(d, 'PUT', '/v1/config/file', { path: 'plugins.yaml', text: 'work: on\n' });
+  check('new: Work is turned on', work.status === 200, work.text);
+  // Topics starts behind that answer: asked again until its door is there.
+  let topic = await call(d, 'POST', '/v1/topics', TOPIC_BODY);
+  for (let turn = 0; topic.status === 404 && turn < 60; turn += 1) {
+    await Bun.sleep(500);
+    topic = await call(d, 'POST', '/v1/topics', TOPIC_BODY);
+  }
+  const topicId = String(topic.json?.id);
+  check('new: the topic is made', topic.status === 200 && typeof topic.json?.id === 'string', topic.text);
   for (const name of names) {
-    const created = await call(d, 'POST', '/v1/agendas', { item: ITEMS[name] });
+    const created = await call(d, 'POST', '/v1/agendas', { item: { ...ITEMS[name], topic: topicId } });
     check(`new: item ${name} is made`, created.status === 200 && typeof created.json?.id === 'string', created.text);
     if (typeof created.json?.id === 'string') made.set(name, created.json.id as string);
   }
@@ -325,7 +334,7 @@ try {
 
   d = await boot(OLD);
   console.log(`# old build ${OLD} on the same home`);
-  const listed = await call(d, 'GET', '/v1/agendas?topic=A1');
+  const listed = await call(d, 'GET', `/v1/agendas?topic=${topicId}`);
   check(
     'old: lists the agendas',
     listed.status === 200 && (listed.json?.agendas?.length ?? 0) === names.length,
@@ -474,7 +483,7 @@ try {
       );
     }
   }
-  const listedAgain = await call(d, 'GET', '/v1/agendas?topic=A1');
+  const listedAgain = await call(d, 'GET', `/v1/agendas?topic=${topicId}`);
   check(
     'new again: lists the agendas',
     listedAgain.status === 200 && (listedAgain.json?.agendas?.length ?? 0) === names.length,
