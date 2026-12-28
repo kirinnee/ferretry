@@ -97,7 +97,7 @@ export interface StatusBurnView {
   readonly sized: boolean;
   /** The logins whose size is not known, drawn by themselves in percent of one week and never weighed into the credits; absent where there are none. */
   readonly apart?: StatusApartView;
-  /** "At this speed a week needs 14 credits; you have 80." Absent where it cannot be said. */
+  /** "In the last 7 full days you used 14 credits; you have 80 a week." Absent where it cannot be said. */
   readonly line?: string;
   /** The words of each bar, oldest first ("Sat 3:15 PM", "Sat 3 PM", "Today"): what a press, a hover or an arrow key says first. */
   readonly quarterLabels: readonly string[];

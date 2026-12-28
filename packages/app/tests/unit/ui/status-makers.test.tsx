@@ -204,13 +204,13 @@ describe('the spending bars of a maker', () => {
       />,
     );
   it('draws the 24 hour bars first with the step switch (15 min, Hour, Day), the total of the row said in words', () => {
-    const markup = drawBurn(burn({ line: 'At this speed a week needs 6 credits; you have 30.' }));
+    const markup = drawBurn(burn({ line: 'In the last 7 full days you used 6 credits; you have 30 a week.' }));
     expect(markup).toContain('data-status-spend');
     expect(markup).toContain('data-status-steps');
     for (const word of ['15 min', 'Hour', 'Day']) expect(markup).toContain(word);
     expect((markup.match(/class="fy-status__bar"/gu) ?? []).length).toBe(24);
     expect(markup).toContain('Last 24 hours: 0.6 credits, 6%');
-    expect(markup).toContain('At this speed a week needs 6 credits; you have 30.');
+    expect(markup).toContain('In the last 7 full days you used 6 credits; you have 30 a week.');
     expect(markup).not.toContain('data-unread');
   });
   it('a maker with no spending view draws no bars', () => {
