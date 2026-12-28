@@ -92,14 +92,25 @@ it('set up with a key of its own in one write, the waiting ferret starts again b
   const before = await text();
   const change = { kind: 'login.half', id: 'ds', half: 'claude' };
   const login = (await ok('GET', '/v1/logins')).logins.find((one: { id: string }) => one.id === 'ds');
-  expect(login.environment.resting).toMatchObject([{ half: 'claude', keys: [KEY], place: 'api.deepseek.com' }]);
+  expect(login.environment.resting).toEqual([SENTENCE]);
+  expect(login.environment.restingParts).toMatchObject([{ half: 'claude', keys: [KEY], place: 'api.deepseek.com' }]);
+  // The Test of the tool that gets none: the sentence, and nothing is sent.
+  expect(await ok('POST', '/v1/logins/ds/test', { half: 'claude', allowInference: true })).toMatchObject({
+    code: 'not_testable',
+    message: SENTENCE,
+    spent: 'nothing',
+  });
 
   // The daemon refuses what would only rest again, whoever asks, and the file stays.
   const own = { address: 'https://api.deepseek.com/anthropic', keys: [KEY] };
-  for (const choice of [{ secret: KEY }, own]) {
+  const refusals = [
+    [{ secret: KEY }, SENTENCE],
+    [own, 'Choose \\"At DeepSeek, with a key of its own\\"'],
+  ] as const;
+  for (const [choice, why] of refusals) {
     const refused = await daemon.call('POST', '/v1/logins/changes', { ...change, choice });
     expect(refused.status).toBeGreaterThanOrEqual(400);
-    expect(refused.text).toContain(SENTENCE);
+    expect(refused.text).toContain(why);
   }
   const save = async (secret: string, key: string) => {
     const staged = await ok('POST', '/v1/logins/changes', { ...change, choice: { secret, fresh: true } });
@@ -137,5 +148,6 @@ it('set up with a key of its own in one write, the waiting ferret starts again b
   expect((await t.holding(OWN_KEY)).filter(file => file.startsWith('fleet/'))).not.toEqual([]);
   const after = (await ok('GET', '/v1/logins')).logins.find((one: { id: string }) => one.id === 'ds');
   expect(after.environment.resting).toBeUndefined();
+  expect(after.environment.restingParts).toBeUndefined();
   expect(after.environment.missingSecrets).toEqual([]);
 });

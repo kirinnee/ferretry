@@ -357,8 +357,10 @@ export const LoginEnvironmentSchema = z.strictObject({
     .strictObject({ id: NonEmptyStringSchema, name: NonEmptyStringSchema, baseUrl: NonEmptyStringSchema.optional() })
     .optional(),
   quotaSource: ProviderQuotaSourceSchema,
-  /** Each tool that gets no key from it (`resting-halves.ts`), with what a press can set up. Absent when every tool does. */
-  resting: z.array(RestingHalfSchema).min(1).readonly().optional(),
+  /** One sentence for each tool that gets no key from it (`resting-halves.ts`). Absent when every tool does. */
+  resting: z.array(NonEmptyStringSchema).min(1).readonly().optional(),
+  /** The same tools, in the same order, with what a press can set up. A computer that cannot do it says none, and the sentences stand alone. */
+  restingParts: z.array(RestingHalfSchema).min(1).readonly().optional(),
   /** Every secret it names that the store does not hold: "needs: GLM_API_KEY". */
   missingSecrets: z.array(NonEmptyStringSchema).readonly(),
   test: LoginTestActSchema,

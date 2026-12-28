@@ -34,7 +34,14 @@ import {
   restingHalfSentence,
   restingHalves,
 } from '../../../contract/resting-halves.ts';
-import { halfPlace, halfSendsSentence, halfSetUp, mayNameNewKey } from '../../../contract/half-setup.ts';
+import { makerName } from '../../../contract/maker-hosts.ts';
+import {
+  halfPlace,
+  halfSendsSentence,
+  halfSetUp,
+  makersAddressSentence,
+  mayNameNewKey,
+} from '../../../contract/half-setup.ts';
 import { presetHalfAddress } from '../presets/half-address.ts';
 import { credentialFromPreset, halvesLeftOut, presetLoginRefusal } from '../presets/login.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
@@ -453,7 +460,10 @@ function setUpHalf(
   if (typeof made === 'string') return refuse(made);
   const next = { ...credential, [half]: made } as Credential;
   const after = restingHalves(next);
-  if (after.includes(half)) refuse(restingHalfSentence(credential, half));
+  if (after.includes(half))
+    refuse(
+      'address' in choice ? makersAddressSentence(makerName(credential.preset)) : restingHalfSentence(credential, half),
+    );
   const lost = after.find(other => !resting.includes(other));
   if (lost !== undefined)
     refuse(

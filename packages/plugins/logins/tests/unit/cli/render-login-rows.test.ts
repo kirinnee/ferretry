@@ -185,9 +185,9 @@ describe('renderLoginRow — a login that gives one of its tools no key', () => 
       test: { available: false, reason: 'No preset.' },
     };
     const sentence = 'Codex gets no key.';
-    should(
-      rowOf({ store: 'environment', environment: { ...environment, resting: [{ sentence }] } }).join('\n'),
-    ).containEql(sentence);
+    should(rowOf({ store: 'environment', environment: { ...environment, resting: [sentence] } }).join('\n')).containEql(
+      sentence,
+    );
     should(rowOf({ store: 'environment', environment }).join('\n')).not.containEql(sentence);
   });
 });

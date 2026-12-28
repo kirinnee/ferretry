@@ -129,6 +129,8 @@ export interface ProviderProbeSubject {
   readonly preset: ProviderPreset | undefined;
   /** Set when `credential` is one tool's part alone (`half-alone.ts`): what it lists is not the login's list. */
   readonly part?: true;
+  /** Why the tool to test gets no key from this login: nothing is asked then, and this sentence is the answer. */
+  readonly noKey?: string;
   /** The login's sign-in has ended (the health level): a list read must not put its key on a request. */
   readonly ended?: boolean;
 }
@@ -152,6 +154,7 @@ export class ProviderProbeService {
       ...(sent ? { latencyMs: Math.max(0, this.parts.clock.monotonicMs() - started) } : {}),
       at: this.parts.clock.now(),
     });
+    if (subject.noKey !== undefined) return result('not_testable', 'nothing', subject.noKey);
     if (subject.credential.store !== 'environment') {
       return result(
         'not_testable',

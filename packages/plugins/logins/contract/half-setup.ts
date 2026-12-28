@@ -121,6 +121,13 @@ export const mayNameNewKey = (login: OpencodeLoginShape, half: AddressedHalf, na
   halfGiven(login, half).keys.includes(name.replace(/_[1-9]\d{0,3}$/u, '')) &&
   /_[1-9]\d{0,3}$/u.test(name);
 
+/** The words of the second choice. */
+export const ownKeyChoice = (maker: string): string => `At ${maker}, with a key of its own`;
+
+/** Why the shared key is not sent to the maker's own address, and what to do here. */
+export const makersAddressSentence = (maker: string): string =>
+  `That is ${maker}'s own address, and this key belongs to another one. Choose "${ownKeyChoice(maker)}".`;
+
 /** What the half sends and where, in the words that stand beside Save and in the change's preview. */
 export const halfSendsSentence = (tool: string, key: string, place: string): string =>
   `${tool} will send ${key} to ${place}. The rest of this login stays as it is.`;

@@ -9,7 +9,16 @@
  */
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
 import { useEffect, useId, useRef, useState } from 'react';
-import { halfSendsSentence, hostOfAddress, type LoginEnvironment, type RestingHalf } from '../../contract/index.ts';
+import {
+  atMakerHost,
+  halfSendsSentence,
+  hostOfAddress,
+  type LoginEnvironment,
+  makersAddressSentence,
+  namedAfterMaker,
+  ownKeyChoice,
+  type RestingHalf,
+} from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { keyTextIssue } from '../lib/secret-slot.ts';
@@ -19,6 +28,8 @@ import { LoginTest } from './login-test.tsx';
 
 /** The select's row for a key that is not saved yet. No secret has such a name. */
 const PASTE = 'paste a new key';
+/** And its row for the keys that are not named after the maker. */
+const OTHER = 'other saved keys';
 
 /** What a save ended with, said until the page is left. */
 type Done = RestingHalf;
@@ -26,6 +37,8 @@ type Done = RestingHalf;
 interface HalfSetupFormProps {
   readonly loginId: string;
   readonly part: RestingHalf;
+  /** The preset the login was made from. */
+  readonly preset: string | undefined;
   /** The secret names the login uses already: none of them is a key of the tool's own. */
   readonly used: ReadonlySet<string>;
   readonly client: LoginsClient;
@@ -34,12 +47,14 @@ interface HalfSetupFormProps {
   readonly onCancel: () => void;
 }
 
-function HalfSetupForm({ loginId, part, used, client, machineName, onDone, onCancel }: HalfSetupFormProps) {
+function HalfSetupForm({ loginId, part, preset, used, client, machineName, onDone, onCancel }: HalfSetupFormProps) {
   const changes = useLoginChanges(client);
   const field = useSecretField(typed => typed.trim().length);
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState('');
-  const [picked, setPicked] = useState('');
+  const [row, setRow] = useState('');
+  const [other, setOther] = useState('');
+  const picked = row === OTHER ? other : row;
   const [held, setHeld] = useState<ReadonlySet<string> | null>(null);
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
@@ -59,9 +74,11 @@ function HalfSetupForm({ loginId, part, used, client, machineName, onDone, onCan
   const base = part.keys[0] ?? 'API_KEY';
   const newName = freeName(base, new Set([...(held ?? []), ...used]));
   const host = /^\s*https?:\/\/[^\s/]/iu.test(address) ? hostOfAddress(address, {}) : undefined;
+  // The shared key does not go to the maker: said as it is typed, and refused by the daemon too.
+  const atMaker = choice === 'address' && atMakerHost(preset, address.trim(), {});
   const sends =
     choice === 'address'
-      ? host === undefined
+      ? host === undefined || atMaker
         ? null
         : halfSendsSentence(part.tool, part.keys.join(' and '), host)
       : picked === ''
@@ -71,6 +88,9 @@ function HalfSetupForm({ loginId, part, used, client, machineName, onDone, onCan
             picked === PASTE ? `the key you paste (saved as ${newName})` : picked,
             part.place,
           );
+  const free = [...(held ?? [])].filter(name => !used.has(name)).toSorted();
+  const others = free.filter(name => !namedAfterMaker(name, preset));
+  const strange = choice === 'key' && others.includes(picked);
   const ready = sends !== null && (choice === 'address' || picked !== PASTE || field.filled);
 
   const save = async (): Promise<void> => {
@@ -122,7 +142,7 @@ function HalfSetupForm({ loginId, part, used, client, machineName, onDone, onCan
         label={`How ${part.tool} gets a key`}
         options={[
           { id: 'address', title: 'Same key, at another address', line: `For a gateway that serves ${part.tool} too.` },
-          { id: 'key', title: `At ${part.maker}, with a key of its own`, line: `Only ${part.tool} uses that key.` },
+          { id: 'key', title: ownKeyChoice(part.maker), line: `Only ${part.tool} uses that key.` },
         ]}
         value={choice}
         onChange={next => {
@@ -157,22 +177,38 @@ function HalfSetupForm({ loginId, part, used, client, machineName, onDone, onCan
             <SelectBox
               id={`${id}-pick`}
               label="Key"
-              value={picked}
+              value={row}
               placeholder="Choose a key"
               disabled={saving || held === null}
               options={[
                 { value: PASTE, label: 'Paste a new key' },
-                ...[...(held ?? [])]
-                  .filter(name => !used.has(name))
-                  .toSorted()
-                  .map(name => ({ value: name, label: name })),
+                ...free.filter(name => !others.includes(name)).map(name => ({ value: name, label: name })),
+                ...(others.length === 0 ? [] : [{ value: OTHER, label: 'Other saved keys' }]),
               ]}
               onChange={next => {
                 changes.clear();
-                setPicked(next);
+                setRow(next);
+                setOther('');
               }}
             />
           </div>
+          {row === OTHER ? (
+            <div className="fy-lg-field text-cell text-fg" data-half-setup-other="">
+              <label htmlFor={`${id}-other`}>Other key</label>
+              <SelectBox
+                id={`${id}-other`}
+                label="Other key"
+                value={other}
+                placeholder="Choose a key"
+                disabled={saving}
+                options={others.map(name => ({ value: name, label: name }))}
+                onChange={next => {
+                  changes.clear();
+                  setOther(next);
+                }}
+              />
+            </div>
+          ) : null}
           {picked === PASTE ? (
             <label htmlFor={`${id}-new`} className="fy-lg-field text-cell text-fg">
               <span>New key</span>
@@ -193,6 +229,17 @@ function HalfSetupForm({ loginId, part, used, client, machineName, onDone, onCan
           {sends}
         </p>
       )}
+      {atMaker ? (
+        <p role="alert" className="m-0 break-words text-cell leading-base text-err" data-half-setup-refused="">
+          {makersAddressSentence(part.maker)}
+        </p>
+      ) : null}
+      {strange ? (
+        <p className="m-0 break-words text-cell leading-base text-warn" data-half-setup-strange="">
+          {picked} is not named after {part.maker}. Save only when it is a key of {part.maker}: {part.place} will get
+          it.
+        </p>
+      ) : null}
       <ChangeApplyPanel
         machineName={machineName}
         authority={changes.authority}
@@ -225,16 +272,24 @@ export function HalfSetups({ loginId, environment, client, online, machineName, 
   const used = new Set(environment.variables.flatMap(variable => (variable.kind === 'secret' ? variable.secrets : [])));
   return (
     <>
-      {environment.resting?.map(part => (
+      {environment.restingParts === undefined
+        ? environment.resting?.map(sentence => (
+            <p key={sentence} className="m-0 text-cell leading-base text-warn" data-login-resting="">
+              {sentence}
+            </p>
+          ))
+        : null}
+      {environment.restingParts?.map(part => (
         <div key={part.half} className="flex min-w-0 flex-col items-start gap-2" data-half-setup={part.half}>
           <p className="m-0 text-cell leading-base text-warn" data-login-resting="">
             {part.sentence}
           </p>
           {open === part.half ? (
-            <div className="w-full">
+            <div className="fy-lg-between w-full">
               <HalfSetupForm
                 loginId={loginId}
                 part={part}
+                preset={environment.preset?.id}
                 used={used}
                 client={client}
                 machineName={machineName}

@@ -4,11 +4,13 @@
  */
 import { describe, expect, test } from 'bun:test';
 import {
+  ADDRESS_VARIABLE,
   type AddressedHalf,
   type HalfChoice,
   LoginChangeSchema,
   type LoginFile,
   LoginFileSchema,
+  namedAfterMaker,
   restingHalves,
   restingParts,
 } from '../../contract/index.ts';
@@ -124,7 +126,9 @@ describe('setting up one tool', () => {
       const file = moved(id);
       const part = partOf(file, half);
       const own = `https://${HOST[id]}/v1`;
-      expect(refused(() => setUp(file, half, { address: own, keys: part.keys }))).toBe(part.sentence);
+      expect(refused(() => setUp(file, half, { address: own, keys: part.keys }))).toBe(
+        `That is ${part.maker}'s own address, and this key belongs to another one. Choose "At ${part.maker}, with a key of its own".`,
+      );
       for (const secret of part.keys) expect(refused(() => setUp(file, half, { secret }))).toBe(part.sentence);
     });
   }
@@ -205,11 +209,28 @@ describe('setting up one tool', () => {
   });
 });
 
+test('a saved key is offered for a maker by its first word, a maker without a word of its own by its name', () => {
+  const named = (preset: string | undefined, ...names: string[]) => names.filter(name => namedAfterMaker(name, preset));
+  const all = [
+    'DEEPSEEK_API_KEY_2',
+    'MOONSHOT_API_KEY',
+    'GITHUB_TOKEN',
+    'OPENAI_API_KEY',
+    'ANTHROPIC_API_KEY',
+    'MY_DEEPSEEK_KEY',
+  ];
+  expect(named('deepseek', ...all)).toEqual(['DEEPSEEK_API_KEY_2']);
+  expect(named('kimi', ...all)).toEqual(['MOONSHOT_API_KEY']);
+  expect(named('openai-api-key', ...all)).toEqual(['OPENAI_API_KEY']);
+  expect(named('anthropic-api-key', ...all)).toEqual(['ANTHROPIC_API_KEY']);
+  expect(named(undefined, ...all)).toEqual([]);
+});
+
 describe('the Test of one tool', () => {
   const planOf = (file: File, half: AddressedHalf) => {
     const preset = presetOf(file.preset);
     const alone = halfAlone(credentialOf(LoginFileSchema.parse(file) as LoginFile), half, preset);
-    if (alone === undefined) throw new Error('no such part');
+    if (alone === undefined || typeof alone === 'string') throw new Error(alone ?? 'no such part');
     return planProviderProbe(preset, alone);
   };
 
@@ -239,11 +260,31 @@ describe('the Test of one tool', () => {
     };
     const set = setUp(JSON.parse(JSON.stringify(flat)), 'copilot', { secret: 'MY_OWN_KEY' as never }).after;
     expect(planOf(set, 'copilot')).toMatchObject({ kind: 'authorized', secretName: 'MY_OWN_KEY', hosts: ['api.z.ai'] });
-    const alone = halfAlone(credentialOf(LoginFileSchema.parse(set)), 'copilot', presetOf('zai-glm'));
-    expect(alone?.env).toMatchObject({ TZ: 'UTC' });
+    const alone = halfAlone(credentialOf(LoginFileSchema.parse(set)), 'copilot', presetOf('zai-glm')) as {
+      env: object;
+    };
+    expect(alone.env).toMatchObject({ TZ: 'UTC' });
     expect(JSON.stringify(alone)).not.toContain('GITHUB_TOKEN');
     expect(JSON.stringify(alone)).not.toContain('gateway.example.com');
     expect(JSON.stringify(alone)).not.toContain('ZAI_API_KEY}');
+  });
+
+  test('an address on top that the tool goes to: nobody is asked at the maker, plain or hidden', () => {
+    const rows = [...FALLEN.map(([id]) => [id, 'claude'] as const), ['zai-glm', 'copilot'] as const];
+    for (const [id, half] of rows)
+      for (const address of [GATEWAY, '${secret:WHERE}']) {
+        const file = made(id);
+        const { [ADDRESS_VARIABLE[half]]: _own, ...env } = file[half].env;
+        const top = { ...file.env, [ADDRESS_VARIABLE[half]]: address };
+        expect(
+          planOf({ ...file, env: top, [half]: { ...file[half], env } }, half),
+          `${id} ${half} ${address}`,
+        ).toMatchObject({
+          code: 'not_testable',
+        });
+        // As it was made it is asked at the maker: the row can tell the two apart.
+        expect(planOf(file, half), `${id} ${half}`).toMatchObject({ kind: 'authorized' });
+      }
   });
 
   test('a login without that part has no Test of it', () => {

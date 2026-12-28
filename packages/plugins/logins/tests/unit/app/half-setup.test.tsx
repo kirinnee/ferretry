@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { LoginEnvironment, RestingHalf } from '../../../contract/index.ts';
+import { type LoginEnvironment, LoginEnvironmentSchema, type RestingHalf } from '../../../contract/index.ts';
 import { HalfSetups } from '../../../app/features/half-setup.tsx';
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
@@ -31,7 +31,7 @@ const environment = (...resting: RestingHalf[]): LoginEnvironment => ({
   preset: { id: 'deepseek', label: 'DeepSeek', docs: 'https://docs.example.test' },
   variables: [{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['DEEPSEEK_API_KEY'], set: true }],
   quotaSource: 'deepseek-balance',
-  ...(resting.length === 0 ? {} : { resting }),
+  ...(resting.length === 0 ? {} : { resting: resting.map(part => part.sentence), restingParts: resting }),
   missingSecrets: [],
   test: { available: true, spends: 'nothing', note: 'Reads your balance.' },
 });
@@ -76,7 +76,7 @@ const page = async (routes: Record<string, unknown> = {}, parts: RestingHalf[] =
   let reloads = 0;
   const client = scripted(
     {
-      [HELD]: held('DEEPSEEK_API_KEY', 'MY_OWN_KEY'),
+      [HELD]: held('DEEPSEEK_API_KEY', 'DEEPSEEK_SECOND', 'GITHUB_TOKEN'),
       [STAGE]: staged,
       [APPLY]: { outcome: 'applied' },
       [TEST]: answered('ok'),
@@ -109,9 +109,9 @@ const page = async (routes: Record<string, unknown> = {}, parts: RestingHalf[] =
     );
     await interact(() => must(card.querySelector('input'), 'the radio').click());
   };
-  const pick = async (label: string) => {
-    await until(() => !at('[role="combobox"]').hasAttribute('disabled'), 'the keys, read');
-    await press('[role="combobox"]');
+  const pick = async (label: string, box = '[role="combobox"]') => {
+    await until(() => !at(box).hasAttribute('disabled'), 'the keys, read');
+    await press(box);
     const row = must(
       [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(each => each.textContent === label),
       label,
@@ -122,6 +122,30 @@ const page = async (routes: Record<string, unknown> = {}, parts: RestingHalf[] =
   const sent = (route: string) => calls.filter(call => call.route === route).map(call => call.body);
   return { c, at, press, words, choose, pick, save, sent, calls, reloads: () => reloads };
 };
+
+describe('a computer of the version before', () => {
+  it('says the sentence of each tool that gets no key, and offers no button it could not follow', async () => {
+    const { restingParts: _parts, ...before } = environment(CODEX, COPILOT);
+    const read = LoginEnvironmentSchema.parse(before);
+    expect(read.resting).toEqual(['Codex gets no key.', 'GitHub Copilot gets no key.']);
+    const view = await mount(
+      <HalfSetups
+        loginId="ds"
+        environment={read}
+        client={scripted({})}
+        online
+        machineName="box"
+        reload={async () => {}}
+      />,
+    );
+    unmount = view.unmount;
+    expect([...view.container.querySelectorAll('[data-login-resting]')].map(line => line.textContent)).toEqual([
+      'Codex gets no key.',
+      'GitHub Copilot gets no key.',
+    ]);
+    expect(view.container.querySelector('button')).toBeNull();
+  });
+});
 
 describe('a tool that gets no key', () => {
   it('has one button each; nothing is chosen before, and Cancel leaves everything as it was', async () => {
@@ -147,6 +171,15 @@ describe('a tool that gets no key', () => {
     await typeInto(p.at<HTMLInputElement>('[data-half-setup-address]'), 'gateway.example.com');
     expect(p.save().disabled).toBe(true);
     await typeInto(p.at<HTMLInputElement>('[data-half-setup-address]'), ' https://gateway.example.com/v1');
+    // The maker's own address: no "will send", what to do instead, and no Save.
+    await typeInto(p.at<HTMLInputElement>('[data-half-setup-address]'), 'https://api.deepseek.com/v1');
+    expect(p.words('[data-half-setup-sends]')).toBeNull();
+    expect(p.words('[data-half-setup-refused]')).toBe(
+      'That is DeepSeek\'s own address, and this key belongs to another one. Choose "At DeepSeek, with a key of its own".',
+    );
+    expect(p.save().disabled).toBe(true);
+    await typeInto(p.at<HTMLInputElement>('[data-half-setup-address]'), 'https://gateway.example.com/v1');
+    expect(p.words('[data-half-setup-refused]')).toBeNull();
     expect(p.words('[data-half-setup-sends]')).toBe(
       'Codex will send DEEPSEEK_API_KEY to gateway.example.com. The rest of this login stays as it is.',
     );
@@ -172,18 +205,47 @@ describe('a tool that gets no key', () => {
     await p.press('[data-half-setup-open]');
     await p.choose('At DeepSeek, with a key of its own');
     expect(p.words('[data-half-setup-sends]')).toBeNull();
-    await p.pick('MY_OWN_KEY');
-    expect(p.words('[data-half-setup-sends]')).toContain('Codex will send MY_OWN_KEY to api.deepseek.com.');
+    await p.pick('DEEPSEEK_SECOND');
+    expect(p.words('[data-half-setup-sends]')).toContain('Codex will send DEEPSEEK_SECOND to api.deepseek.com.');
+    expect(p.words('[data-half-setup-strange]')).toBeNull();
     expect(p.save().disabled).toBe(false);
     await p.press('[role="combobox"]');
     expect([...document.querySelectorAll('[role="option"]')].map(row => row.textContent)).toEqual([
       'Paste a new key',
-      'MY_OWN_KEY',
+      'DEEPSEEK_SECOND',
+      'Other saved keys',
     ]);
     await p.press('[role="combobox"]');
     await p.press('[data-change-submit]');
     await until(() => p.words('[data-login-test-result="ok"]') !== null, 'the Test');
-    expect((p.sent(STAGE)[0] as { choice: unknown }).choice).toEqual({ secret: 'MY_OWN_KEY' });
+    expect((p.sent(STAGE)[0] as { choice: unknown }).choice).toEqual({ secret: 'DEEPSEEK_SECOND' });
+  });
+
+  it('a key named after nobody of them stands behind one line, and the page says once more where it would go', async () => {
+    const p = await page();
+    await p.press('[data-half-setup-open]');
+    await p.choose('At DeepSeek, with a key of its own');
+    await p.pick('Other saved keys');
+    expect(p.save().disabled).toBe(true);
+    expect(p.words('[data-half-setup-sends]')).toBeNull();
+    await p.pick('GITHUB_TOKEN', '[data-half-setup-other] [role="combobox"]');
+    expect(p.words('[data-half-setup-sends]')).toContain('Codex will send GITHUB_TOKEN to api.deepseek.com.');
+    expect(p.words('[data-half-setup-strange]')).toBe(
+      'GITHUB_TOKEN is not named after DeepSeek. Save only when it is a key of DeepSeek: api.deepseek.com will get it.',
+    );
+    await p.press('[data-change-submit]');
+    await until(() => p.sent(STAGE).length > 0, 'the change');
+    expect((p.sent(STAGE)[0] as { choice: unknown }).choice).toEqual({ secret: 'GITHUB_TOKEN' });
+    await unmount?.();
+    // None of that kind saved: no such line.
+    const few = await page({ [HELD]: held('DEEPSEEK_API_KEY') });
+    await few.press('[data-half-setup-open]');
+    await few.choose('At DeepSeek, with a key of its own');
+    await until(() => !few.at('[role="combobox"]').hasAttribute('disabled'), 'the keys, read');
+    await few.press('[role="combobox"]');
+    expect([...document.querySelectorAll('[role="option"]')].map(line => line.textContent)).toEqual([
+      'Paste a new key',
+    ]);
   });
 
   const pasting = async (routes: Record<string, unknown> = {}, key = KEY) => {
@@ -249,7 +311,7 @@ describe('a tool that gets no key', () => {
     });
     await p.press('[data-half-setup-open]');
     await p.choose('At DeepSeek, with a key of its own');
-    await p.pick('MY_OWN_KEY');
+    await p.pick('DEEPSEEK_SECOND');
     await p.press('[data-change-submit]');
     await until(() => p.words('[data-login-test-consent]') !== null, 'the question');
     expect(p.sent(TEST)).toEqual([{ half: 'codex' }]);

@@ -90,7 +90,7 @@ export function credentialEnvironmentView(
             ...(codexProvider.baseUrl === undefined ? {} : { baseUrl: codexProvider.baseUrl }),
           },
         }),
-    ...(resting.length === 0 ? {} : { resting }),
+    ...(resting.length === 0 ? {} : { resting: resting.map(part => part.sentence), restingParts: resting }),
     quotaSource: preset?.quota.source ?? 'transcript-pricing',
     missingSecrets: held === undefined ? [] : named.filter(name => !held.has(name)),
     test: testAct(credential, preset),

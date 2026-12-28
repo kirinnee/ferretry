@@ -1,10 +1,20 @@
 /**
  * One tool's part of a login as a login of its own, for the Test of that part: only what the tool is given, so the Test asks the
- * address of THIS part with the key of this part. Another tool's key and address, also one that stands on top, are not in it. The key
- * stands under the variable the preset's Test names. `undefined` when the login has no such part. Pure.
+ * address of THIS part with the key of this part. Another tool's key and address, also one that stands on top, are not in it;
+ * the address this tool goes to is, wherever it stands and also when it is hidden. The key
+ * stands under the variable the preset's Test names. `undefined` when the login has no such part.
+ *
+ * WHETHER THE TOOL GETS A KEY AT ALL is asked of the WHOLE login first, because a part alone cannot know it: a tool that gets none has no
+ * part to test, and the answer is the sentence that says why. Pure.
  */
 import { secretReference, type SecretName, secretReferencesIn } from '@ferretry/core-vault/contract';
-import { type AddressedHalf, halfGiven } from '../../../contract/resting-halves.ts';
+import {
+  ADDRESS_VARIABLE,
+  type AddressedHalf,
+  halfGiven,
+  restingHalfSentence,
+  restingHalves,
+} from '../../../contract/resting-halves.ts';
 import { holdsAddress } from '../../../contract/maker-hosts.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 import type { Credential } from '../shared/credential.ts';
@@ -14,9 +24,10 @@ export function halfAlone(
   credential: Credential,
   half: AddressedHalf,
   preset: ProviderPreset | undefined,
-): Credential | undefined {
+): Credential | string | undefined {
   const own = credential[half];
   if (own === undefined) return undefined;
+  if (restingHalves(credential).includes(half)) return restingHalfSentence(credential, half);
   const {
     claude: _claude,
     codex: _codex,
@@ -31,6 +42,7 @@ export function halfAlone(
       ([name, value]) =>
         own.env?.[name] !== undefined ||
         given.keyVariables.includes(name) ||
+        (name === ADDRESS_VARIABLE[half] && value === given.address) ||
         (secretReferencesIn(value).length === 0 && !holdsAddress(name, credential.preset)),
     ),
   );

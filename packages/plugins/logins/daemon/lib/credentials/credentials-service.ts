@@ -1015,6 +1015,8 @@ export class FleetCredentialsService {
     const alone = halfAlone(entry.credential, consent.half, preset);
     if (alone === undefined)
       throw new FleetCredentialRefusal('fleet_credential_unavailable', 'This login has no part for that tool.');
+    if (typeof alone === 'string')
+      return await environment.test({ id, credential: entry.credential, preset, part: true, noKey: alone }, consent);
     return await environment.test({ id, credential: alone, preset, part: true }, consent);
   }
 

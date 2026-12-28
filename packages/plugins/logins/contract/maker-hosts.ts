@@ -82,6 +82,17 @@ export function loginAddressHosts(
     .map(address => (address === null ? null : (hostOfAddress(address, plain) ?? null)));
 }
 
+/**
+ * Whether a saved key is named after the maker of this preset (`DEEPSEEK_API_KEY_2`), so a page may offer it for that maker without a
+ * word of warning. A maker with no words of its own in the table is asked by its name. No maker: nothing is.
+ */
+export const namedAfterMaker = (name: string, preset: string | undefined): boolean => {
+  const row = rowOf(preset);
+  if (row === undefined) return false;
+  const words = row.words.length > 0 ? row.words : [(row.maker.split(' ')[0] ?? '').toUpperCase()];
+  return words.includes((name.split('_')[0] ?? '').toUpperCase());
+};
+
 /** How a sentence names the maker of a preset. */
 export const makerName = (preset: string | undefined): string => rowOf(preset)?.maker ?? 'the maker';
 
