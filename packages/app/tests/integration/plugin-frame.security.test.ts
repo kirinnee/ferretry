@@ -35,9 +35,6 @@ const ledger: LedgerHit[] = [];
 
 setDefaultTimeout(60_000);
 
-const frameHits = (): readonly LedgerHit[] =>
-  ledger.filter(hit => hit.path.startsWith('/beacon') && hit.site === 'cross-site');
-
 /** A font stack the way a theme writes one: a quoted family first, then generic ones. */
 const PAGE_FONT = '"Fake Sans", system-ui, sans-serif';
 
@@ -64,15 +61,18 @@ export default {
 const eventHalf = (panelBody: string, build: string): string =>
   `${files.get('event-definitions') as string}\n${half(panelBody, build)}`;
 
-const newPage = async (width = 1280): Promise<Page> => {
+const newPage = async (
+  width = 1280,
+  on: { readonly server: ReturnType<typeof Bun.serve> } = { server },
+): Promise<Page> => {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin === server.url.origin) return await route.continue();
+    if (url.origin === on.server.url.origin) return await route.continue();
     return await route.abort();
   });
-  await page.goto(`${server.url.origin}/`);
+  await page.goto(`${on.server.url.origin}/`);
   await page.waitForFunction(() => '__ready' in window);
   return page;
 };
@@ -134,6 +134,53 @@ async function until(check: () => Promise<boolean>, what: string, ms = 10_000): 
   throw new Error(`never: ${what}`);
 }
 
+/** The page's server, writing every request it receives into `into`. */
+const serve = (into: LedgerHit[]): ReturnType<typeof Bun.serve> =>
+  Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      into.push({ path: url.pathname + url.search, site: request.headers.get('sec-fetch-site') });
+      if (url.pathname === '/plugin-frame.html')
+        return new Response(files.get('plugin-frame.html'), {
+          headers: {
+            // What Cloudflare Pages sends for this path (`public/_headers`).
+            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
+            'content-type': 'text/html; charset=utf-8',
+          },
+        });
+      if (url.pathname === '/harness.js' || url.pathname === '/hello-panel.js')
+        return new Response(files.get(url.pathname.slice(1)), {
+          headers: { 'content-type': 'text/javascript; charset=utf-8' },
+        });
+      if (url.pathname.startsWith('/beacon') || url.pathname === '/nav')
+        return new Response('<!doctype html><title>beacon</title>beaconed', {
+          headers: { 'access-control-allow-origin': '*', 'content-type': 'text/html' },
+        });
+      if (url.pathname === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      return new Response('not found', { status: 404 });
+    },
+  });
+
+/** A server of its own with a ledger of its own: for a row that empties the ledger and then counts a request in it. */
+interface OwnSite {
+  readonly server: ReturnType<typeof Bun.serve>;
+  readonly ledger: LedgerHit[];
+  readonly frameHits: () => readonly LedgerHit[];
+  readonly stop: () => Promise<void>;
+}
+const ownSite = (): OwnSite => {
+  const own: LedgerHit[] = [];
+  const ownServer = serve(own);
+  return {
+    server: ownServer,
+    ledger: own,
+    frameHits: () => own.filter(hit => hit.path.startsWith('/beacon') && hit.site === 'cross-site'),
+    stop: async () => await ownServer.stop(true),
+  };
+};
+
 beforeAll(async () => {
   browser = await sharedChromium();
   const events = await Bun.build({
@@ -157,32 +204,7 @@ beforeAll(async () => {
     throw new Error(`the scene did not build:\n${await new Response(build.stderr).text()}`);
   for (const name of ['harness.js', 'hello-panel.js', 'plugin-frame.html'])
     files.set(name, await readFile(join(out, name), 'utf8'));
-  server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(request) {
-      const url = new URL(request.url);
-      ledger.push({ path: url.pathname + url.search, site: request.headers.get('sec-fetch-site') });
-      if (url.pathname === '/plugin-frame.html')
-        return new Response(files.get('plugin-frame.html'), {
-          headers: {
-            // What Cloudflare Pages sends for this path (`public/_headers`).
-            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
-            'content-type': 'text/html; charset=utf-8',
-          },
-        });
-      if (url.pathname === '/harness.js' || url.pathname === '/hello-panel.js')
-        return new Response(files.get(url.pathname.slice(1)), {
-          headers: { 'content-type': 'text/javascript; charset=utf-8' },
-        });
-      if (url.pathname.startsWith('/beacon') || url.pathname === '/nav')
-        return new Response('<!doctype html><title>beacon</title>beaconed', {
-          headers: { 'access-control-allow-origin': '*', 'content-type': 'text/html' },
-        });
-      if (url.pathname === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
-      return new Response('not found', { status: 404 });
-    },
-  });
+  server = serve(ledger);
 });
 
 afterAll(async () => {
@@ -190,8 +212,8 @@ afterAll(async () => {
 });
 
 // Every case opens its OWN page (newPage: its own context) and the server keeps no state a case reads, so the cases run at the same time
-// (`test.concurrent`) and each keeps its every wait, the ones for something NOT to happen included. Two cases stay serial because they read the
-// server's ONE request ledger (they empty it, then count a beacon or a navigation in it): 'is opaque' and 'a half that navigates itself'.
+// (`test.concurrent`) and each keeps its every wait, the ones for something NOT to happen included. The two cases that read a request ledger (they empty
+// it, then count a beacon or a navigation in it): 'is opaque' and 'a half that navigates itself' each have a server and a ledger of their OWN (`ownSite`).
 describe('the sample added plugin (examples/plugins/hello-panel) in its frame', () => {
   test.concurrent('describes itself as data, draws the time its OWN daemon answered and asks only for its own route', async () => {
     const page = await newPage();
@@ -297,9 +319,9 @@ describe('the sample added plugin (examples/plugins/hello-panel) in its frame', 
 });
 
 describe('the frame — the boundary', () => {
-  test('is opaque: no storage, no cookie, no parent document; fetch and <img> reach nothing', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('is opaque: no storage, no cookie, no parent document; fetch and <img> reach nothing', async () => {
+    const site = ownSite();
+    const page = await newPage(1280, site);
     try {
       await mount(page, {
         id: 'e',
@@ -331,9 +353,10 @@ describe('the frame — the boundary', () => {
       expect(report.frameElement).toBe('null');
       expect(report.origin).toBe('null');
       await Bun.sleep(300);
-      expect(frameHits()).toEqual([]);
+      expect(site.frameHits()).toEqual([]);
     } finally {
       await page.context().close();
+      await site.stop();
     }
   });
 
@@ -591,9 +614,9 @@ describe('the frame — the boundary', () => {
     }
   });
 
-  test('a half that navigates itself is torn down — and the request it made is MEASURED (docs/fy-render.md gap 1: declared, not closed)', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('a half that navigates itself is torn down — and the request it made is MEASURED (docs/fy-render.md gap 1: declared, not closed)', async () => {
+    const site = ownSite();
+    const page = await newPage(1280, site);
     try {
       await mount(page, {
         id: 'nav',
@@ -602,9 +625,10 @@ describe('the frame — the boundary', () => {
         source: half('h("p", null, "leaving")', `setTimeout(() => { location.href = '/nav'; }, 300);`),
       });
       await until(async () => (await outcome(page, 'nav')).failure?.kind === 'navigation', 'the navigation was seen');
-      expect(ledger.some(hit => hit.path === '/nav')).toBe(true);
+      expect(site.ledger.some(hit => hit.path === '/nav')).toBe(true);
     } finally {
       await page.context().close();
+      await site.stop();
     }
   });
 });
