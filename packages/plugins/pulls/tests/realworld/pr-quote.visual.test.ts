@@ -6,7 +6,11 @@ import { describe, expect, it } from 'bun:test';
 import type { Page } from 'playwright-core';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 
-const scene = visualScene({ entry: 'fixtures/pr-page-scene.tsx', from: import.meta.dir, shots: 'PR_QUOTE' });
+const scene = visualScene({
+  entry: '../integration/app/fixtures/pr-page-scene.tsx',
+  from: import.meta.dir,
+  shots: 'PR_QUOTE',
+});
 const draft = (page: Page): Promise<string> => page.locator('textarea[aria-label="Message"]').inputValue();
 
 /** Marks the text of the first element that holds `words`, as a phone's own marking and a finished drag both leave it. */

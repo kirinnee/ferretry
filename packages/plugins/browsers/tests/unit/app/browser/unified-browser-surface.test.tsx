@@ -369,7 +369,6 @@ describe('Quote this page', () => {
     const view = await mount(surface({ dependencies }));
     try {
       await click(named(await openMenu(view.container), 'Real'));
-      await closeMenu(view.container);
       await remote.publish(runningStatus({ url: 'https://example.test/a?code=made-up', title: 'Setup guide' }));
       const menu = await openMenu(view.container);
       await interact(() => named(menu, 'Quote this page').click());

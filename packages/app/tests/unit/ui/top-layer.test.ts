@@ -20,10 +20,10 @@ const browser = (open: boolean | 'unknown', refuse = false) => {
   };
   const layer = document.createElement('div');
   layer.setAttribute('popover', 'manual');
-  layer.matches = () => {
+  layer.matches = ((): boolean => {
     if (open === 'unknown') throw new SyntaxError('no such selector');
     return open;
-  };
+  }) as typeof layer.matches;
   return { layer, shown };
 };
 

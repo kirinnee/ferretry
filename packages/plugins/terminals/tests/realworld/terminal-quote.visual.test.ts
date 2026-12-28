@@ -8,7 +8,7 @@ import type { Page } from 'playwright-core';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
 
 const scene = visualScene({
-  entry: 'fixtures/terminal-quote-scene.tsx',
+  entry: '../integration/app/fixtures/terminal-quote-scene.tsx',
   from: import.meta.dir,
   shots: 'TERMINAL_QUOTE',
 });
