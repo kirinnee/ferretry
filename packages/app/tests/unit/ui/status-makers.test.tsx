@@ -231,9 +231,9 @@ describe('the spending bars of a maker', () => {
     };
     const markup = drawBurn(burn({ apart }));
     expect(markup).toContain('Last 24 hours: 0.6 credits, 6 %');
-    expect(markup).toContain('Last 24 hours, logins apart');
+    expect(markup).toContain('Last 24 hours, size not known');
     expect(markup).toContain('40 % of one week');
-    expect(markup.indexOf('Last 24 hours: ')).toBeLessThan(markup.indexOf('logins apart'));
+    expect(markup.indexOf('Last 24 hours: ')).toBeLessThan(markup.indexOf('size not known'));
   });
   it('only logins of unknown size: no credits row, only the one in percent of one week, and "Nothing" only where nothing was used', () => {
     const apart = (hour: number) => ({
@@ -244,7 +244,10 @@ describe('the spending bars of a maker', () => {
     });
     const used = drawBurn(burn({ sized: false, apart: apart(40) }));
     expect(used).not.toContain('Last 24 hours: 0.6 credits');
-    expect(used).toContain('Last 24 hours, logins apart');
+    // Nothing is counted in credits, so there is nothing to be apart from: the title is plain.
+    expect(used).toContain('Last 24 hours');
+    expect(used).not.toContain('apart');
+    expect(used).not.toContain('size not known');
     expect(used).toContain('40 % of one week');
     expect(used).not.toContain('<b>Nothing</b>');
     expect(drawBurn(burn({ sized: false, apart: apart(0) }))).toContain('<b>Nothing</b>');
@@ -282,7 +285,7 @@ describe('the spending bars of a maker', () => {
     // The logins apart stand in ONE line.
     expect(markup.match(/Size not known/gu)).toHaveLength(1);
   });
-  it('a maker whose logins all have no known size says no total line, only what a credit is and who is apart', () => {
+  it('a maker whose logins all have no known size says no credits at all: no unit, no "counted apart"', () => {
     const markup = drawBurn(undefined, 'claude', {
       back: [],
       unit: '1 credit = a week of Plus',
@@ -293,7 +296,8 @@ describe('the spending bars of a maker', () => {
     expect(markup).toContain('35%');
     expect(markup).not.toContain('credits left');
     expect(markup).not.toContain('Comes back');
-    expect(markup).toContain('1 credit = a week of Plus');
-    expect(markup).toContain('Size not known for ada: counted apart');
+    expect(markup).not.toContain('1 credit');
+    expect(markup).not.toContain('counted apart');
+    expect(markup).not.toContain('data-status-credits');
   });
 });

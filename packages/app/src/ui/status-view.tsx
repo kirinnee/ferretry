@@ -319,7 +319,7 @@ function Burn({ burn }: { readonly burn: StatusBurnView }) {
           hours={burn.apart.hours}
           quarters={burn.apart.quarters}
           step={step}
-          suffix=", logins apart"
+          suffix={burn.sized ? ', size not known' : ''}
           view={burn}
           words={burn.apart.words}
         />
@@ -331,6 +331,8 @@ function Burn({ burn }: { readonly burn: StatusBurnView }) {
 
 /** What a maker has in credits: the left of the total and its percent, when it comes back, what a credit is. */
 function Credits({ credits }: { readonly credits: StatusCreditsView }) {
+  // Nothing of this maker is counted in credits (every login of it is of unknown size): there is no credit to explain and nobody to be apart from.
+  if (credits.counted === 0) return null;
   return (
     <div className="fy-status__credits" data-status-credits="">
       {credits.line === undefined ? null : <p className="fy-status__credits-line">{credits.line}</p>}
