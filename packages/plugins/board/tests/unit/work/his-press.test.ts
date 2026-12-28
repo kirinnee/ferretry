@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { putOnNote, type Task, workSpecOf } from '../../../contract/index.ts';
+import { namedOnNote, putOnNote, type Task, workSpecOf } from '../../../contract/index.ts';
 import {
   agreesToBuild,
   besideWarning,
@@ -348,6 +348,14 @@ describe('which press it is', () => {
     expect(found([press()], [], put(18))).toBe('A2');
     // Only the Board's own line says it.
     expect(found([press()], [], put(19, 'ferret'))).toBe('A2');
+  });
+
+  test('on a topic he named, which another ferret raised, only an item that names the task is a yes', () => {
+    const put = withHistory(task({}, { topic: { ferret: 'f7', id: 'A1' } }), [
+      { seq: 1, at: at(18), type: 'note', text: namedOnNote('#T1'), actor: { kind: 'daemon' } },
+    ] as never);
+    expect(found([press()], [], put)).toBeUndefined();
+    expect(found([press({ names: ['F1'], unchanged: true })], [], put)).toBe('A2');
   });
 
   test('an item that names this task counts beside another task, but only while it stands as he answered it', () => {

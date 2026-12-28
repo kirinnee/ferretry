@@ -7,7 +7,7 @@ import {
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
-import { putOnTopicAt } from '../lib/work/threads.ts';
+import { isOnNamedTopic, putOnTopicAt } from '../lib/work/threads.ts';
 import { agreesToBuild, type HisPress, type SaidBeside, saysBuild } from '../lib/work/his-press.ts';
 
 type Asks = Pick<AsksApiV2, 'find' | 'show' | 'child' | 'readAgenda'>;
@@ -180,7 +180,7 @@ export class OwnerAnswers {
   private async wordsOn(id: Item, task: Task, from?: string): Promise<readonly string[]> {
     const [ask, agenda] = await Promise.all([this.asks.show(id), this.asks.readAgenda?.(id)]);
     const by = ask === undefined ? undefined : aboutBy(task, ask.about, agenda);
-    if (ask === undefined || by === undefined) return [];
+    if (ask === undefined || by === undefined || (by === 'topic' && isOnNamedTopic(task))) return [];
     // What he said on a topic the task was put on later is no word for it.
     const putOn = by === 'topic' ? putOnTopicAt(task) : undefined;
     const since = Math.max(Date.parse(from ?? task.createdAt), putOn === undefined ? 0 : Date.parse(putOn));

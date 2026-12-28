@@ -104,7 +104,10 @@ describe('one open wait on the world per kind, on the typed and the bare write a
     const withKeep = { ...typed, worldBlocks: [...keep.worldBlocks] };
     const freed = run(withKeep, { action: 'unblock' });
     expect(openNonCardBlocks(freed).map(block => block.kind)).toEqual(['access']);
-    expect(() => run(freed, { action: 'unblock' })).toThrow('is not blocked');
+    expect(() => run(freed, { action: 'unblock' })).toThrow(
+      '&F1 is blocked by something else: say which (--kind access)',
+    );
+    expect(() => run(f1(), { action: 'unblock' })).toThrow('&F1 is not blocked');
     const old = run(f1({ blocked: legacy }), { action: 'unblock' });
     expect(old.blocked).toBeNull();
     expect(old.worldBlocks).toBeUndefined();
