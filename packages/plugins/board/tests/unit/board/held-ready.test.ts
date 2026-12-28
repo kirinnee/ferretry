@@ -11,7 +11,7 @@ import {
   isUntouched,
   shown,
 } from '../../../daemon/lib/board/held-ready.ts';
-import { withEvent } from '../../../daemon/lib/board/index.ts';
+import { BoardError, withEvent } from '../../../daemon/lib/board/index.ts';
 import type { TranscriptEvent } from '../../../daemon/lib/board/index.ts';
 import { triage } from '../work/fixtures.ts';
 import { AGENT_ASK, boardTask, NOW } from './support.ts';
@@ -160,6 +160,18 @@ describe('the end of a turn', () => {
     expect(broken.state.warnings.join()).toContain('the conversation is closed');
     expect(broken.state.task.visibility).toBe('public');
     expect(await broken.subject.isPlainAnswer('solo')).toBe(false);
+  });
+
+  it('should warn of a write that fails, but not of a rule of the board, and never fail the end of a turn', async () => {
+    for (const [error, warned] of [
+      [new Error('the disk is full'), 1],
+      [new BoardError('version-conflict', 'somebody wrote it first'), 0],
+    ] as const) {
+      const write = async () => await Promise.reject(error);
+      const { subject, state } = world(first(), [his, read, said], { write });
+      await subject.turnEnded('solo');
+      expect([state.task.visibility, state.warnings.length]).toEqual(['public', warned]);
+    }
   });
 });
 
