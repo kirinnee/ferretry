@@ -69,7 +69,12 @@ export function ReadCount({
 export const COMING_MS = 1_500;
 
 /** Pages are still on their way, and the yes waits for them: said only when it takes longer than a moment. */
-export function PagesComing(): ReactNode {
+export function PagesComing({
+  here = false,
+}: {
+  /** Every page is here; what is still on its way belongs to the one on the screen. */
+  readonly here?: boolean;
+}): ReactNode {
   const [late, setLate] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setLate(true), COMING_MS);
@@ -77,22 +82,27 @@ export function PagesComing(): ReactNode {
   }, []);
   return late ? (
     <p className="fy-board-detail__quiet" data-pages-coming="" role="status">
-      Some pages are still loading. You can approve once they are here.
+      {here
+        ? 'This page is still loading. You can approve once it is here.'
+        : 'Some pages are still loading. You can approve once they are here.'}
     </p>
   ) : null;
 }
 
-/** The pages nobody can open now. They hold the yes. */
+/** The pages, or the pictures of the open one, that nobody can see now. They hold the yes. */
 export function PagesMissing({
   pages,
+  what = 'page',
   onRetry,
 }: {
   readonly pages: readonly NamedPage[];
+  readonly what?: 'page' | 'picture';
   readonly onRetry: () => void;
 }): ReactNode {
   return (
     <p className="fy-board-detail__quiet" data-approve-held="" role="status">
-      The page{pages.length === 1 ? '' : 's'} {namesOf(pages)} could not be read, so you cannot approve yet.{' '}
+      The {what}
+      {pages.length === 1 ? '' : 's'} {namesOf(pages)} could not be read, so you cannot approve yet.{' '}
       <button className="kt-btn" onClick={onRetry} type="button">
         Try again
       </button>

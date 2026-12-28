@@ -125,6 +125,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
           parts.push(text);
           if (own.hold) await new Promise<void>(resolve => waiting.push(resolve));
           if (own.broken.has(text)) throw new Error('the page is damaged');
+          if (text.startsWith('png:')) return { kind: 'picture', type: 'png', base64: btoa(text) };
           return { kind: 'page', text };
         },
         readDesignPage: async (_daemon, _id, page, wanted) => {
@@ -250,6 +251,28 @@ describe('a task’s design', () => {
     expect(seen.at(-1)).toEqual(whole);
     await press(must(button('Approve version 1'), 'the yes'));
     expect(w.approved).toEqual([1]);
+  });
+
+  it('fetches the pictures of the open page alone, and holds the yes for one that could not be read, by its name', async () => {
+    const bed = { path: 'pictures/bed.png', sha: sha('png:bed'), bytes: 4, type: 'png' as const };
+    const later = { path: 'pictures/later.png', sha: sha('png:later'), bytes: 4, type: 'png' as const };
+    const one = '![A bed](pictures/bed.png)';
+    const two = '![Later](pictures/later.png)';
+    const w = world(design(1, { a: one, b: two }, { pictures: [bed, later] }), [one, two, 'png:bed', 'png:later']);
+    w.broken.add('png:bed');
+    await show(w);
+    expect(w.parts.filter(part => part.startsWith('png:'))).toEqual(['png:bed']);
+    const yes = () => must(button('Approve version 1'), 'the yes') as HTMLButtonElement;
+    expect(yes().disabled).toBe(true);
+    expect(find('[data-approve-held]').textContent).toContain('The picture “pictures/bed.png” could not be read');
+    w.broken.clear();
+    await press(must(find('[data-approve-held] button'), 'try again'));
+    await interact(() => find('img').dispatchEvent(new Event('load')));
+    await settle();
+    expect(document.querySelector('[data-approve-held]')).toBeNull();
+    expect(yes().disabled).toBe(false);
+    // The other page was never opened: it holds nothing, and its picture was not asked for.
+    expect(w.parts.filter(part => part.startsWith('png:'))).toEqual(['png:bed', 'png:bed']);
   });
 
   it('announces a newer version and never swaps it in; its pages come only when it is asked for, and its yes a moment later', async () => {
