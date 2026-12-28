@@ -98,7 +98,7 @@ export function stillTrueProblem(
       return 'say which fields still hold, by name (for example --still-true premise,context); never all of them';
     if (!known.has(name) && !name.startsWith('tab:'))
       return `${name} is not a field that can be named: ${COMPARED_FIELDS.join(', ')} or tab:<name>`;
-    if (!unchanged.includes(name)) return notStill(name, binary, sides);
+    if (!unchanged.includes(name)) return notStill(name, sides);
   }
   if (!changed) return undefined;
   const missing = unchanged.filter(name => !listed.includes(name));
