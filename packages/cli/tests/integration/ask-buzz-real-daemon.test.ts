@@ -60,10 +60,12 @@ describe.each([
       `type: choice
 newTopic: Relay
 title: Region
-about: not-needed
-where: not-needed
-need: Pick a region.
-context: The relay carries the calls of the shop. It moves on Friday, and two regions are near the phones that use it.
+overview:
+  - {label: You wanted, text: "Region"}
+now: |
+  The relay carries the calls of the shop. It moves on Friday, and two regions are near the phones that use it.
+
+  Pick a region.
 options: [{label: East}, {label: West}]
 recommended: East
 why: It is nearer.

@@ -9,7 +9,7 @@
  * Every other item (one from before) has no whole read: the daemon says 404, and it is read from its list as it always was.
  */
 import { createHash } from 'node:crypto';
-import { saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
+import { itemWords, saysHeavy, topicReference } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import { type AttentionSection, field, namer } from './agenda-read.ts';
 import { ago, clip, oneLine } from './format.ts';
@@ -49,6 +49,7 @@ const ReplySchema = z.object({
 
 const PageSchema = z.object({
   type: z.string(),
+  overview: z.array(z.object({ label: z.string(), text: z.string() })).optional(),
   need: z.string().optional(),
   leftOut: z.array(z.string()),
   basis: z.string().optional(),
@@ -143,11 +144,12 @@ export interface MaskedWhole {
   readonly type: string;
   readonly idea: boolean;
   readonly title: Masked;
+  /** The short lines over its tabs. */
+  readonly overview: readonly { readonly label: Masked; readonly text: Masked }[];
+  /** The first tab, whole. */
+  readonly now: Masked;
+  /** What it asks: the last paragraph of `now`. */
   readonly need?: Masked;
-  readonly about?: Masked;
-  readonly basis?: Masked;
-  readonly context?: Masked;
-  readonly where?: Masked;
   readonly after: Masked;
   readonly options: readonly MaskedOption[];
   /**
@@ -219,14 +221,31 @@ export async function maskWhole(whole: WholeAgenda, clean: Clean): Promise<Maske
   };
 
   const { agenda, page, action } = whole;
-  const leftOut = new Set(page?.leftOut);
   const picked = action.type === 'choice' ? action : undefined;
-  const need = await maskMaybe(page?.need);
-  const about = await maskMaybe(leftOut.has('about') ? undefined : agenda.premise);
-  const basis = await maskMaybe(page?.basis);
-  // With a page the plain `context` only says its parts again, in one text: they are read from the page itself.
-  const context = await maskMaybe(page === undefined ? agenda.context : page.around);
-  const where = await maskMaybe(leftOut.has('where') ? undefined : agenda.whereWeAre);
+  // Every part is masked whole, and only then put into the words a reader gets: a cut never runs through a secret.
+  const words = itemWords({
+    premise: await mask(agenda.premise),
+    whereWeAre: await mask(agenda.whereWeAre),
+    context: await maskMaybe(agenda.context),
+    page:
+      page === undefined
+        ? undefined
+        : {
+            ...(page.overview === undefined
+              ? {}
+              : {
+                  overview: await all(page.overview, async line => ({
+                    label: await mask(line.label),
+                    text: await mask(line.text),
+                  })),
+                }),
+            need: await maskMaybe(page.need),
+            basis: await maskMaybe(page.basis),
+            around: await maskMaybe(page.around),
+            idea: page.idea,
+            leftOut: page.leftOut,
+          },
+  });
   const recommended = await maskMaybe(picked?.options.find(each => each.id === picked.recommended)?.label);
   const why = await maskMaybe(picked?.why);
   return {
@@ -236,17 +255,15 @@ export async function maskWhole(whole: WholeAgenda, clean: Clean): Promise<Maske
     type: page?.type ?? action.type,
     idea: page?.idea === true,
     title: await mask(agenda.title),
-    ...(need === undefined ? {} : { need }),
-    ...(about === undefined ? {} : { about }),
-    ...(basis === undefined ? {} : { basis }),
-    ...(context === undefined ? {} : { context }),
-    ...(where === undefined ? {} : { where }),
+    overview: words.overview as MaskedWhole['overview'],
+    now: words.now as Masked,
+    ...(words.need === undefined ? {} : { need: words.need as Masked }),
     after: await mask((agenda.rounds.at(-1) as (typeof agenda.rounds)[number]).after),
     options: await all(picked?.options, optionOf),
     heavy: saysHeavy([
       ...(picked?.options ?? []).map(option => option.detail),
       (agenda.rounds.at(-1) as (typeof agenda.rounds)[number]).after,
-      ...[page?.need ?? agenda.premise].filter(question => oneLine(question).length > QUESTION_CUT),
+      ...[words.need ?? words.overview[0]?.text ?? ''].filter(question => oneLine(question).length > QUESTION_CUT),
     ]),
     ...(recommended === undefined ? {} : { recommended }),
     ...(why === undefined ? {} : { why }),
@@ -297,8 +314,8 @@ export const markOf = (item: Pick<MaskedWhole, 'id' | 'version' | 'options' | 'a
     .digest('hex')
     .slice(0, 12);
 
-/** What the item asks: its need, else (an item of a part of the program, which has no page) what it is about. */
-const questionOf = (item: MaskedWhole): Masked | undefined => item.need ?? item.about;
+/** What the item asks: the last paragraph of its first tab, else the first line over its tabs. */
+const questionOf = (item: MaskedWhole): Masked | undefined => item.need ?? item.overview[0]?.text;
 
 export interface WholeContext {
   /** Who raised it, as the connector says it. */
@@ -333,8 +350,7 @@ function overviewOf(item: MaskedWhole, who: WholeContext): string {
     `Waiting since: ${who.waitingSince} (${ago(who.now, who.waitingSince)}).`,
     ...(item.answeredInChat ? [] : ['Only the Ferretry app can answer this one.']),
     ...field('The question', question),
-    ...(question === item.about ? [] : field('What it is about', item.about)),
-    ...field('Based on', item.basis),
+    ...item.overview.filter(line => line.text !== question).flatMap(line => field(line.label, line.text)),
     ...(item.options.length === 0 ? [] : ['Options:']),
     ...item.options.map(option => `- ${option.label}${option.detail === undefined ? '' : ` — ${option.detail}`}`),
     ...(item.recommended === undefined
@@ -390,8 +406,7 @@ export function wholeSections(item: MaskedWhole, who: WholeContext): readonly At
   return [
     ...named('overview', 'Overview', overviewOf(item, who)),
     ...named('replies', 'Replies', repliesOf(item, who.now)),
-    ...named('context', 'Context', item.context ?? ''),
-    ...named('where', 'Where we are now', item.where ?? ''),
+    ...named('now', 'Now', item.now),
     ...own,
   ];
 }

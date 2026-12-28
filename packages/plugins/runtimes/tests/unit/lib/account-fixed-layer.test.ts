@@ -850,7 +850,7 @@ describe('AGENDA_INSTRUCTION', () => {
       'Open: `zz agenda add --file f`, the whole item as one file (`zz agenda guide` shows one).',
     );
     should(text).containEql(
-      'Title ≤40, ask ≤80. Read cold: no ids/paths/jargon; short points, answer first, no headings.',
+      'Title ≤40; `overview` 1–3 lines; `now` ~80 words, its last paragraph the ask. Read cold: no ids/paths/jargon; short points, answer first, no headings.',
     );
     should(text).not.containEql('short status');
     for (const gone of [
@@ -882,7 +882,7 @@ describe('AGENDA_INSTRUCTION', () => {
     // The owner (&C48): "make sure the chat ALWAYS update their asks, their body"; tabs hold any kind, and steps and
     // explainers stay in them.
     // And READ → EDIT (the owner: "we need to read to know what needs to be updated"): every part, the ask's too.
-    // A-29 (the owner on !A404): asks stack on the one item, EVERY open ask stays floated, answered Q&A goes to History.
+    // A-29 (the owner on !A404): asks stack on the one item, EVERY open ask stays in sight, what was answered stands in History.
     should(text).containEql('Ask/answer stack on ONE item.');
     // The owner's rule as 5.0 does it (PR 3179): every update rewrites the WHOLE item through one document.
     should(text).containEql(
@@ -890,12 +890,13 @@ describe('AGENDA_INSTRUCTION', () => {
     );
     // A merge is a close with a reason plus a patch of the target.
     should(text).containEql('Merge: `done <from> --reason "merged into ^A<to>"`, `put <to> --file f`.');
-    // ^A304: the owner's chat words go VERBATIM onto the item, in a tab (there is no `log` verb to copy them).
-    should(text).containEql("Owner's words VERBATIM in tab `Conversation`; chat links it.");
+    // ^A304: the owner's words stand VERBATIM on the item. The program keeps them there itself, with what the ferret answered (the item's History,
+    // 2026-12-28), so no ferret copies the talk into a tab.
+    should(text).containEql('The talk with the owner stands under the item by itself: write no tab for it.');
+    should(text).not.containEql('`Conversation`');
+    should(text).not.containEql('`History`');
     should(text).not.containEql("rewrite all that's stale");
-    should(text).containEql(
-      'Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first.',
-    );
+    should(text).containEql('EVERY open ask stays in `now`.');
     should(text).containEql('Tabs by kind, serial stays one; steps/explainers stay.');
     should(text).not.containEql('(main)');
     should(text).not.containEql('--back');

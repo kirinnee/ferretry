@@ -506,8 +506,8 @@ with the binary's name for `fy`:
 
 ```text
 Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (`fy search`): none fits→open, else closest. `ls`, `show <id>` read them.
-Open: `fy agenda add --file f`, the whole item as one file (`fy agenda guide` shows one). Title ≤40, ask ≤80. Read cold: no ids/paths/jargon; short points, answer first, no headings.
-Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `put` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `put <id> --file f` (stale→show). Merge: `done <from> --reason "merged into ^A<to>"`, `put <to> --file f`. Owner's words VERBATIM in tab `Conversation`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark `done` when nothing's left.
+Open: `fy agenda add --file f`, the whole item as one file (`fy agenda guide` shows one). Title ≤40; `overview` 1–3 lines; `now` ~80 words, its last paragraph the ask. Read cold: no ids/paths/jargon; short points, answer first, no headings.
+Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `put` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `put <id> --file f` (stale→show). Merge: `done <from> --reason "merged into ^A<to>"`, `put <to> --file f`. The talk with the owner stands under the item by itself: write no tab for it. EVERY open ask stays in `now`. Tabs by kind, serial stays one; steps/explainers stay. Only you mark `done` when nothing's left.
 Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `got-it`.
 ```
 

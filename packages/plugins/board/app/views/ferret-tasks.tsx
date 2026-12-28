@@ -30,6 +30,8 @@ interface OpenTask {
   readonly id: string;
   /** Its title once read; until then the tab says the task's number. */
   readonly title?: string;
+  /** The tab of it the last press asked for (`F12/spec`). */
+  readonly openOn?: { readonly tab: string };
 }
 
 const NONE: readonly OpenTask[] = [];
@@ -66,8 +68,15 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
     }, [workspace, open]);
     // Taken once: a task closed by its X stays closed when the panel is drawn anew. The same task asked for again is the same tab.
     usePanelIntent(intent, 'show-task', () => {
-      const id = intent?.target;
-      if (id !== undefined) setOpen(current => (current.some(task => task.id === id) ? current : [...current, { id }]));
+      // `F12/spec`: the task, and the tab of it that is wanted.
+      const [id = '', tab] = intent?.target?.split('/') ?? [];
+      const asked = tab === undefined ? {} : { openOn: { tab } };
+      if (id !== '')
+        setOpen(current =>
+          current.some(task => task.id === id)
+            ? current.map(task => (task.id === id ? { ...task, ...asked } : task))
+            : [...current, { id, ...asked }],
+        );
     });
     useWorkspaceInstanceList(
       PANEL,
@@ -82,11 +91,12 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
       (id: string, title: string): void =>
         setOpen(current =>
           current.some(task => task.id === id && task.title !== title)
-            ? current.map(task => (task.id === id ? { id, title } : task))
+            ? current.map(task => (task.id === id ? { ...task, title } : task))
             : current,
         ),
       [],
     );
+    const opened = useCallback((): void => setOpen(current => current.map(({ openOn: _taken, ...task }) => task)), []);
     return (
       <>
         {/* The list stays drawn behind a task, so it is where it was when the reader comes back to it. */}
@@ -115,6 +125,8 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
             onClose={() => undefined}
             onNavigate={navigateTo}
             onTitle={title => told(shown.id, title)}
+            onOpenedOn={opened}
+            openOn={shown.openOn}
             projectName={projectName}
             store={runtime.store}
             tab
