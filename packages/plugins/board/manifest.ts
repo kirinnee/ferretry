@@ -812,7 +812,7 @@ export default definePlugin({
           },
           {
             flag: '--thread <id>',
-            help: `the open thread on your agenda (${askReference('A12')}) this task carries out; the owner is already asked there, so the task is your own errand`,
+            help: `the open thread on your agenda (${askReference('A12')}) this task carries out (the owner is already asked there, so the task is your own errand), or your topic (T12) it belongs to`,
             withPlugin: 'agenda',
           },
           { flag: '--assignee <who>', help: 'the ferret doing it: a callsign or a session id' },

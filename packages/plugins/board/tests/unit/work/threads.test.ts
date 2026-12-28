@@ -73,13 +73,12 @@ describe('the thread a new task carries out', () => {
     );
   });
 
-  test('a topic is refused BEFORE the task is made: a new task could never be linked to it', async () => {
-    for (const card of [null, { id: 'F9' }]) {
-      const said = await refusal(requireThread(threads(thread({ topic: true, card })), ferret, 'A4'));
-      expect(said).toContain('is a topic');
-      expect(said).toContain('Work block');
-      expect(said).toContain('none is made');
-    }
+  test('a topic the caller raised carries many tasks: the new one is put on it', async () => {
+    const topic = { ferret: 'lead', id: 'A4' };
+    for (const card of [null, { id: 'F9' }])
+      expect(await requireThread(threads(thread({ topic: true, card })), ferret, 'A4')).toEqual({ ref: topic, topic });
+    const others = threads(thread({ topic: true, raisedByFerret: 'other' }));
+    expect(await refusal(requireThread(others, ferret, 'A4'))).toContain('not an ask you raised');
   });
 });
 

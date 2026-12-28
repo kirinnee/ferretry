@@ -63,6 +63,50 @@ describe('settle: one finished check', () => {
     expect(settled.brokenReported).toBe(true);
   });
 
+  test('one thing that happened wakes once: the same answer again, and a number that stays past its limit', () => {
+    const alarm = (fingerprint: string, over: object = {}) => quiet(clock, { exitCode: 1, fingerprint, ...over });
+    const run = (rules: unknown[], observations: readonly (readonly [ReturnType<typeof quiet>, number])[]) => {
+      let stats = emptyStats(at(0));
+      return observations.map(([observation, minute]) => {
+        const settled = settle(input({ spec: spec({ rules }), stats, observation, tick: at(minute * 60_000) }));
+        stats = settled.stats;
+        expect(settled.outcome === 'wake' || settled.wake === undefined).toBe(true);
+        return settled.wake !== undefined;
+      });
+    };
+    const failed = [{ kind: 'exit-nonzero' }];
+    const fine = quiet(clock, { fingerprint: 'fine' });
+    // the same failure twice; another failure; a good run; the first failure again
+    const story = [alarm('a'), alarm('a'), alarm('b'), fine, alarm('a')].map((each, i) => [each, i] as const);
+    expect(run(failed, story)).toEqual([true, false, true, false, true]);
+    // still going on the next day: told once more, then quiet again
+    expect(
+      run(failed, [
+        [alarm('a'), 0],
+        [alarm('a'), 1439],
+        [alarm('a'), 1441],
+        [alarm('a'), 1442],
+      ]),
+    ).toEqual([true, false, true, false]);
+    const slow = (value: number) => alarm(String(value), { value });
+    const limit = [{ kind: 'threshold', op: 'above', limit: 500 }];
+    expect(
+      run(limit, [
+        [slow(820), 0],
+        [slow(831), 1],
+        [slow(100), 2],
+        [slow(900), 3],
+      ]),
+    ).toEqual([true, false, false, true]);
+    // a check that sees again what was told never reads as quiet, and says so in the Log
+    const told = settle(input({ spec: spec({ rules: failed }), observation: alarm('a') }));
+    expect(told.wake).toContain('once a day');
+    const again = settle(
+      input({ spec: spec({ rules: failed }), stats: told.stats, observation: alarm('a'), tick: at(60_000) }),
+    );
+    expect([again.outcome, again.reason.endsWith('(already reported)')]).toEqual(['wake', true]);
+  });
+
   test('the wake line says the time in Pacific time', () => {
     const stats = {
       ...emptyStats(at(0)),

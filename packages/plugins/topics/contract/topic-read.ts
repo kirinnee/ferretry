@@ -43,12 +43,20 @@ export const readTopic = async (client: TopicCall, id: string): Promise<TopicRea
 // ─── the version before the last rewrite ────────────────────────────────────────────────────────────────────────
 
 const DocumentSchema = TopicBodySchema.loose();
+const GoalSchema = z.string().optional();
 const CurrentSchema = z.object({
   etag: z.string(),
+  goal: GoalSchema,
   previous: z.object({ etag: z.string(), at: z.string() }).optional(),
   topic: DocumentSchema,
 });
-const PreviousSchema = z.object({ etag: z.string(), of: z.string(), at: z.string(), topic: DocumentSchema });
+const PreviousSchema = z.object({
+  etag: z.string(),
+  of: z.string(),
+  at: z.string(),
+  goal: GoalSchema,
+  topic: DocumentSchema,
+});
 
 /** The topic's words now and before its last whole write, and which parts differ (Asks' rule): what "What changed" compares. */
 export const topicVersions = (client: TopicCall, id: string) => {
@@ -56,11 +64,11 @@ export const topicVersions = (client: TopicCall, id: string) => {
   return {
     current: async () => {
       const read = CurrentSchema.parse(await client.call(TOPIC_ONE, { params }));
-      return { etag: read.etag, previous: read.previous, document: read.topic };
+      return { etag: read.etag, previous: read.previous, document: { ...read.topic, goal: read.goal } };
     },
     previous: async () => {
       const read = PreviousSchema.parse(await client.call(TOPIC_PREVIOUS, { params }));
-      return { of: read.of, at: read.at, document: read.topic };
+      return { of: read.of, at: read.at, document: { ...read.topic, goal: read.goal } };
     },
     changes: topicChanges,
   };

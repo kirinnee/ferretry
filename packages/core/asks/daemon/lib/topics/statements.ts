@@ -309,7 +309,15 @@ export interface TopicProjection {
   readonly tabs: readonly ProjectedTab[];
   readonly autonomy?: TopicBody['autonomy'];
   readonly pinned: TopicBody['pinned'];
+  /**
+   * Where the GOAL of a topic is kept. A build of before the goal reads a topic strictly and refuses a key it does not know, but it writes the
+   * row's own premise over this one, so a topic with a goal still opens there after a step back.
+   */
+  readonly premise?: { readonly goal: string };
 }
+
+/** The goal a stored document holds. */
+export const storedGoal = (document: Pick<TopicProjection, 'premise'>): string | undefined => document.premise?.goal;
 
 /** The projection an object row holds (none when the item was never written whole as a topic). */
 export const projectionOf = (object: Pick<ObjectDb, 'body_json'> | undefined): TopicProjection => {
