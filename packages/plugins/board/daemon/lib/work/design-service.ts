@@ -270,13 +270,11 @@ export class DesignService {
       if (placed === 'none')
         return `The design waits for the owner’s yes, but no topic could be made for the question: ${by}.`;
       const standing = designStanding(await this.ports.designs.rows(task.id));
-      const first = record.body.content.pages[0];
       await this.ports.asks.raise({
         task,
         topic: placed.topic,
         version: record.version,
         body: record.body,
-        first: first === undefined ? '' : await this.textOf(task.id, first.sha),
         ...(standing?.inForce === undefined ? {} : { inForce: standing.inForce.version }),
       });
       return undefined;
