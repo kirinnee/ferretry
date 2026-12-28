@@ -22,7 +22,6 @@ import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-as
 import { useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
-import { foldGroups, groupsOf } from '../agenda/ask-longer.tsx';
 import { type AnswerBody, askAnswers } from '../../lib/ask-answer.ts';
 import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/ask-find.ts';
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
@@ -142,17 +141,6 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
   const allowed = tabsRead && seen && whole;
   const strong = answers.find(answer => !NO_LABELS.includes(answer.label));
-  /** The options that belong to a group are folded behind the group's one button (the page folds them the same way). */
-  const folded = foldGroups(
-    answers.map(answer => ({
-      key: answer.key,
-      label: answer.label,
-      onPress: () => void press(answer.key, () => give(ask, answer.body(''))),
-    })),
-    groupsOf(ask.options),
-    choice => choice.onPress(),
-    sending,
-  );
   const press = async (key: string, send: () => Promise<unknown>): Promise<void> => {
     if (sending !== null) return;
     setSending(key);
@@ -193,16 +181,7 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
         </p>
       ) : null}
       <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-        {folded.map(choice => {
-          // The long yes of a tool (for whom, then how long) is ONE button that opens in place; what is pressed is still one option's own label.
-          if (choice.custom !== undefined)
-            return (
-              <li className="min-w-0" data-right-question-group="" key={choice.key}>
-                {choice.custom(sending !== null || !allowed)}
-              </li>
-            );
-          const answer = answers.find(each => each.key === choice.key);
-          if (answer === undefined) return null;
+        {answers.map(answer => {
           const gives = NO_LABELS.includes(answer.label);
           const tone = answerTone(right, answer.label);
           return (
