@@ -142,7 +142,8 @@ const wordsOf = (program: string, args: readonly string[]): QuestionWords => {
   const what = `${program} ${args.slice(0, 2).join(' ')}`.trim();
   return {
     noAgenda: `"${what}" needs the person's yes, and there is no agenda here to ask on.`,
-    expired: 'That question expired. Run the command again to ask anew.',
+    expired:
+      'Nobody answered in time, so nothing was allowed and nothing was run. That is not a no: run the command again to ask anew.',
     closed: 'The person closed this question without an answer. Ask them before trying again.',
     notOwner: 'Only the person can allow this.',
     waiting: ask =>
