@@ -199,7 +199,7 @@ async function lookBelow(
     try {
       const folder = await opened();
       spend();
-      const listing = await folder.list(SIGN_IN_READ_LIMIT, budget);
+      const listing = await folder.list(SIGN_IN_READ_LIMIT, budget, 'names');
       if (holdsSignIn(listing.entries.map(entry => entry.name))) return true;
       if (!listing.truncated && listing.omitted !== true) return false;
     } catch (error) {

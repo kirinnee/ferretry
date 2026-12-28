@@ -50,19 +50,17 @@ export function filesRoutes(
   const build =
     deps?.build ??
     (async (path: string, holdSlot: (work: Promise<unknown>) => void, patient: boolean) => {
+      const breathe = () => new Promise<void>(done => void kernel.clock.after(milliseconds(0), done));
       const index = await buildProjectIndex(path, {
         holdSlot,
         limits: patient ? PATIENT_PROJECT_INDEX_LIMITS : DEFAULT_PROJECT_INDEX_LIMITS,
         pins: kernelPins(kernel, kernelBrowser(kernel)),
         git: kernelGit(kernel),
         nowMs: () => kernel.clock.nowMs(),
+        breathe,
         instant: () => new Date(kernel.clock.nowMs()).toISOString() as Instant,
       });
-      await prepareListing(
-        index.files,
-        index.base,
-        () => new Promise<void>(done => void kernel.clock.after(milliseconds(0), done)),
-      );
+      await prepareListing(index.files, index.base, breathe);
       return index;
     });
   const cache = new ProjectIndexCache(build, () => kernel.clock.nowMs());

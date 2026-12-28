@@ -1,6 +1,7 @@
 import type { SessionFileIndexEntry } from '@ferretry/core-ferrets/contract';
 import type { SecretPathBase } from '@ferretry/std';
 import { visibilityOf } from '../folders/fence.ts';
+import { type Breathe, inSlices } from './slices.ts';
 
 /** One index's names split by what the Files list may show: ordinary names, and the ordinary dot-entries behind "Show hidden". */
 interface Split {
@@ -37,13 +38,10 @@ function judge(
 export async function prepareListing(
   files: readonly SessionFileIndexEntry[],
   base: SecretPathBase | undefined,
-  breathe: () => Promise<void>,
+  breathe: Breathe,
 ): Promise<void> {
   const split = { plain: [], withHidden: [] };
-  for (let from = 0; from < files.length; from += NAMES_AT_ONCE) {
-    if (from > 0) await breathe();
-    judge(files, from, from + NAMES_AT_ONCE, base, split);
-  }
+  await inSlices(files.length, NAMES_AT_ONCE, breathe, (from, to) => judge(files, from, to, base, split));
   judged.set(files, split);
 }
 

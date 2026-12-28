@@ -29,6 +29,7 @@ import {
 import type { SecretPathBase } from '@ferretry/std';
 import { isSecretPath } from '../folders/fence.ts';
 import { GitTimedOut, type FolderPins, type PinRefusal } from './pins.ts';
+import { type Breathe, inSlices, sortedInSlices } from './slices.ts';
 
 /**
  * Builds a project's file index (&F6061 U5): every file name in the project folder that Git does not ignore, once, with
@@ -60,6 +61,9 @@ const LOOKS_AT_ONCE = 16;
 
 /** How many repositories the walk indexes together: most of a small one's time is spent waiting for Git and the disk. */
 const REPOSITORIES_AT_ONCE = 4;
+
+/** How many names are judged, sorted or counted before the daemon is given its turn again: a few milliseconds of work. */
+const NAMES_IN_ONE_GO = 1_000;
 
 /** The most folders the walk opens and repositories it indexes. */
 const MAX_PROJECT_FOLDERS = 10_000;
@@ -98,6 +102,8 @@ export interface ProjectIndexDeps {
   readonly nowMs: () => number;
   readonly instant: () => Instant;
   readonly limits?: ProjectIndexLimits;
+  /** Gives the daemon its turn between two slices of a long list of names; a caller with nobody else to answer omits it. */
+  readonly breathe?: Breathe;
   /**
    * Tells the owner of this build's concurrency slot about work that outlives the answer (a read the pins had in flight at
    * the deadline): the slot stays held until it has stopped. The cache passes it; a caller with no slots omits it.
@@ -171,6 +177,7 @@ interface Run {
   readonly base: SecretPathBase | undefined;
 }
 
+const breatheOf = (deps: ProjectIndexDeps): Breathe => deps.breathe ?? (async () => undefined);
 const depthOf = (rel: string): number => (rel === '' ? 0 : rel.split('/').length);
 const join = (parent: string, name: string): string => (parent === '' ? name : `${parent}/${name}`);
 const below = (real: string, rel: string): string => `${real === '/' ? '' : real}/${rel}`;
@@ -333,7 +340,7 @@ async function indexProject(
   // The time ran out before the folder could be held: an empty answer that says so, never a claim that it is not there.
   if (!held.ok && held.reason === 'spent') {
     tally(state.skips, 'truncated', 1);
-    return finish(state, limits, deps.instant());
+    return await finish(state, deps, limits);
   }
   if (!held.ok) throw new ProjectFolderRefused(held.reason as Exclude<PinRefusal, 'spent'>);
   const root = held.root;
@@ -361,7 +368,7 @@ async function indexProject(
   } finally {
     await root.close().catch(() => undefined);
   }
-  return finish(state, limits, deps.instant(), base);
+  return await finish(state, deps, limits, base);
 }
 
 /**
@@ -444,7 +451,10 @@ async function admitted(
   run: Run,
 ): Promise<SessionFileIndexEntry[]> {
   // The ONE name predicate of the Files list (`fence.ts`): a key, a sign-in or a history is never held, so never searched.
-  const named = files.filter(file => !isSecretPath(join(prefix, file.path), run.base));
+  const named: SessionFileIndexEntry[] = [];
+  await inSlices(files.length, NAMES_IN_ONE_GO, breatheOf(run.deps), (from, to) => {
+    for (const file of files.slice(from, to)) if (!isSecretPath(join(prefix, file.path), run.base)) named.push(file);
+  });
   tally(run.state.skips, 'denied', files.length - named.length);
   await run.judge.all(pinned, [...new Set(named.map(file => parentOf(file.path)))]);
   const kept: SessionFileIndexEntry[] = [];
@@ -631,32 +641,46 @@ async function walkFolders(root: HeldRoot, run: Run, repositories: Lanes): Promi
 }
 
 /** Sorts shallow first, applies the one cap, and turns the tally into the summary the app shows. */
-function finish(state: State, limits: ProjectIndexLimits, builtAt: Instant, base?: SecretPathBase): ProjectIndex {
+async function finish(
+  state: State,
+  deps: ProjectIndexDeps,
+  limits: ProjectIndexLimits,
+  base?: SecretPathBase,
+): Promise<ProjectIndex> {
+  const breathe = breatheOf(deps);
   // At most twice the cap is held (`accept`), so this sort is bounded work however many repositories fed it.
-  const sorted = [...state.files].sort((left, right) => compareShallowFirst(left.path, right.path));
+  const sorted = await sortedInSlices(state.files, NAMES_IN_ONE_GO, breathe, (left, right) =>
+    compareShallowFirst(left.path, right.path),
+  );
   tally(state.skips, 'truncated', sorted.length - limits.maxFiles);
   const files = sorted.slice(0, limits.maxFiles);
+  const biggest = await biggestFolders(files, breathe);
   return {
     files,
     ...(base === undefined ? {} : { base }),
     summary: {
-      builtAt,
+      builtAt: deps.instant(),
       indexed: files.length,
       coverage: coverageOf(state.skips),
       skipped: skipRecord(state.skips),
-      biggestFolders: biggestFolders(files),
+      biggestFolders: biggest,
       nestedWorktrees: [...state.worktrees].sort().slice(0, MAX_PROJECT_WORKTREES_NAMED),
     },
   };
 }
 
 /** The top-level folders holding the most indexed files: where a cap bit, in the words a person uses. */
-function biggestFolders(files: readonly SessionFileIndexEntry[]): ProjectFolderCount[] {
+async function biggestFolders(
+  files: readonly SessionFileIndexEntry[],
+  breathe: Breathe,
+): Promise<ProjectFolderCount[]> {
   const counts = new Map<string, number>();
-  for (const file of files) {
-    const at = file.path.indexOf('/');
-    if (at > 0) counts.set(file.path.slice(0, at), (counts.get(file.path.slice(0, at)) ?? 0) + 1);
-  }
+  await inSlices(files.length, NAMES_IN_ONE_GO, breathe, (from, to) => {
+    for (const file of files.slice(from, to)) {
+      const at = file.path.indexOf('/');
+      if (at > 0) counts.set(file.path.slice(0, at), (counts.get(file.path.slice(0, at)) ?? 0) + 1);
+    }
+  });
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
     .slice(0, PROJECT_BIGGEST_FOLDERS)

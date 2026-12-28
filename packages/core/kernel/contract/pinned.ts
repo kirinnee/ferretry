@@ -247,8 +247,11 @@ export interface PinnedTarget {
    * the same thing the entry cap already means: entries exist that this answer does not name. Classifying
    * one child needs its own filesystem calls, so a directory of thousands is the one enumeration long
    * enough to be worth abandoning from the inside rather than after it finishes.
+   *
+   * `detail: 'names'` asks for no more than each entry's name and own kind, both of which the directory itself tells: no
+   * size, no date and nothing about where a link leads. A caller that only looks for a name saves one call per file.
    */
-  list(maxEntries: number, budget?: WorkBudget): Promise<PinnedListing>;
+  list(maxEntries: number, budget?: WorkBudget, detail?: 'names'): Promise<PinnedListing>;
   close(): Promise<void>;
 }
 

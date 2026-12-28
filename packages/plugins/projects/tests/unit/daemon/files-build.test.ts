@@ -82,6 +82,7 @@ interface Setup {
   readonly git?: ProjectIndexDeps['git'];
   readonly nowMs?: () => number;
   readonly limits?: ProjectIndexDeps['limits'];
+  readonly breathe?: () => Promise<void>;
 }
 
 const NOT_A_REPO: ProjectIndexDeps['git'] = {
@@ -113,6 +114,7 @@ const build = (world: Disk, setup: Setup = {}) =>
     git: setup.git ?? NOT_A_REPO,
     nowMs: setup.nowMs ?? (() => 0),
     ...(setup.limits === undefined ? {} : { limits: setup.limits }),
+    ...(setup.breathe === undefined ? {} : { breathe: setup.breathe }),
     instant: () => '2026-11-22T00:00:00.000Z' as Instant,
   } as unknown as ProjectIndexDeps);
 
@@ -566,5 +568,33 @@ describe('the repositories a walk finds are indexed a few at a time', () => {
 
     await expect(failing).rejects.toThrow('the disk is gone');
     expect(atClose).toBe(0);
+  });
+});
+
+describe('a long list gives the daemon its turn', () => {
+  const git = (count: number): ProjectIndexDeps['git'] => ({
+    isInsideWorkTree: async () => true,
+    listFiles: async () => ({ paths: Array.from({ length: count }, (_, at) => `f${String(at)}.ts`), truncated: false }),
+  });
+  const run = async (count: number) => {
+    let turns = 0;
+    const world = disk(Object.fromEntries(Array.from({ length: count }, (_, at) => [`f${String(at)}.ts`, file()])));
+    const breathe = async (): Promise<void> => {
+      turns += 1;
+    };
+    const index = await build(world, { git: git(count), breathe });
+    return { index, turns };
+  };
+
+  test('more than one slice of names is judged, sorted and counted with turns between; the list is whole and in order', async () => {
+    const { index, turns } = await run(2_500);
+
+    expect(paths(index)).toEqual([...paths(index)].sort());
+    expect(index.files).toHaveLength(2_500);
+    expect(turns).toBeGreaterThanOrEqual(6);
+  });
+
+  test('a short list takes no turn', async () => {
+    expect((await run(10)).turns).toBe(0);
   });
 });

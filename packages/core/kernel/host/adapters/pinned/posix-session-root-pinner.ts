@@ -294,7 +294,7 @@ class PosixPinnedTarget implements PinnedTarget {
    * Stopped one dirent past the cap, so the advertised limit bounds real memory and latency instead of
    * slicing a list already materialised in full — which also bounds how long this holds the directory.
    */
-  async list(maxEntries: number, budget?: WorkBudget): Promise<PinnedListing> {
+  async list(maxEntries: number, budget?: WorkBudget, detail?: 'names'): Promise<PinnedListing> {
     return this.directory.enter(this.fd, () => {
       const here = this.directory.here();
       const dir = this.directory.fs.opendir('.');
@@ -320,7 +320,8 @@ class PosixPinnedTarget implements PinnedTarget {
             omitted = true;
             continue;
           }
-          entries.push(this.classify(here, { name: dirent.name, type }));
+          const found = { name: dirent.name, type };
+          entries.push(detail === 'names' ? found : this.classify(here, found));
         }
       } finally {
         dir.closeSync();

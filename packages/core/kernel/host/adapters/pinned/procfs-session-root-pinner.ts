@@ -149,7 +149,7 @@ class ProcfsPinnedTarget implements PinnedTarget {
    * A `readdir` would materialise all million entries of a `node_modules`-scale directory before the
    * slice, which makes the cap decorative and hands a token holder a cheap allocation amplifier.
    */
-  async list(maxEntries: number, budget?: WorkBudget): Promise<PinnedListing> {
+  async list(maxEntries: number, budget?: WorkBudget, detail?: 'names'): Promise<PinnedListing> {
     const own = procPath(this.handle.fd);
     const kept: PinnedDirectoryEntry[] = [];
     let truncated = false;
@@ -172,7 +172,7 @@ class ProcfsPinnedTarget implements PinnedTarget {
           omitted = true;
           continue;
         }
-        kept.push(await this.classify(own, dirent.name, type));
+        kept.push(detail === 'names' ? { name: dirent.name, type } : await this.classify(own, dirent.name, type));
       }
     } finally {
       // Breaking out of `for await` already closes the handle, and a second close then throws — or, in

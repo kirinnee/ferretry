@@ -213,6 +213,25 @@ describe.each(PINNERS)('a file or folder opened through the pin, %s', (_label, p
     });
   });
 
+  test('a listing of names alone names the same entries with their own kinds, and says nothing else about them', async () => {
+    const { root } = await tree('list-names');
+    await withPin(pinner(), root, async pinned => {
+      const directory = await pinned.open('src', { wantDirectory: true });
+      const whole = await directory.list(50);
+      const names = await directory.list(50, undefined, 'names');
+      const cut = await directory.list(2, undefined, 'names');
+      await directory.close();
+      const kinds = (listing: typeof whole) => listing.entries.map(({ name, type }) => ({ name, type }));
+      const byName = (left: { name: string }, right: { name: string }) => (left.name < right.name ? -1 : 1);
+
+      expect([...names.entries].sort(byName)).toEqual(kinds(whole).sort(byName));
+      expect(names.entries).toContainEqual({ name: 'outside-link', type: 'symlink' });
+      expect(names.omitted).toBe(true);
+      expect(cut.entries).toHaveLength(2);
+      expect(cut.truncated).toBe(true);
+    });
+  });
+
   test('a folder of nothing but fifos still stops when the budget runs out, instead of being walked to its end', async () => {
     const { root } = await tree('list-fifos');
     await mkdir(path.join(root, 'pipes'));
