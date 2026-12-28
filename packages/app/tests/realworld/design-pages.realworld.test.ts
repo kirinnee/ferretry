@@ -392,6 +392,7 @@ test('a comment stands at its words, is sent and answered, and a second window w
     LEAD_FERRET,
   );
   expect(answered.status, answered.text.slice(0, 200)).toBe(200);
+  expect((await kept())[0]?.says.map(each => each.by)).toEqual(['owner', 'ferret']);
   // Both windows show the answer. The computer begins to write, and meanwhile the phone writes and keeps its words.
   for (const page of [phone, desk]) {
     await page.goto(at);
