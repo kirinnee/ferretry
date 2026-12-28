@@ -937,9 +937,10 @@ export function AskPage({
     ? 'Secure entry'
     : plainTitle(cardHere && cardTitle !== undefined ? cardTitle : subject.title);
   // A line over the tabs that only says the title again is not drawn: the title is then shown whole.
+  // "My idea" always stands: nothing else says that nobody asked for it.
   // Where the words are not the owner's wish (a program's item, a Request), the line never says so.
   const lines = itemPage?.overview
-    .filter(line => !repeats(line.text, [title]))
+    .filter(line => line.label === 'My idea' || !repeats(line.text, [title]))
     .map(line => (notWanted && line.label === 'You wanted' ? { ...line, label: 'About' } : line));
   const askWords = owned || closedEntry ? undefined : need;
   /**
