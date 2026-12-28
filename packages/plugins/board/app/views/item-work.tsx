@@ -4,6 +4,7 @@
  *
  *  - `spec`: the task's spec as its own page draws it (`spec-document.tsx`), with the Approve of the task page or, when the item's buttons ARE the
  *    approval (`approve: 'host'`), without it.
+ *  - `design`: the pages its Discovery put out, with what it found (`design-document.tsx`), and the same two ways to say yes.
  *  - `plans`, `discovery`, `result`: the same documents the task's page shows.
  *  - `cards`: the task and its children in their lanes, the same mini board a chat block draws (`embed.tsx`), live through `board.changed`.
  *  - A task that is unknown, that this caller cannot read, a board that cannot be read, or a document the task has not got is ONE sentence, never
@@ -17,6 +18,7 @@ import { useBoardTask } from '../hooks/use-board.ts';
 import type { FerretNames } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { TASK_DOCUMENTS, type TaskDocumentKind } from '../lib/task-documents.ts';
+import { DesignDocument } from './design-document.tsx';
 import { TaskEmbed } from './embed.tsx';
 import type { BoardRuntime } from './runtime.ts';
 import { SpecDocument, type SpecSeen } from './spec-document.tsx';
@@ -111,7 +113,11 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
     }, [stamp, id]);
     const words = state.task === null ? noTaskSentence(id, state) : null;
     // An item that shows a spec learns that there is none to show (it then shows the copy it holds); a read that still runs says nothing.
-    const none = slot?.kind === 'spec' && (state.task === null ? words !== null : state.task.work?.spec === undefined);
+    // (A design says so itself, `onDesign`: only its own read knows whether there is one.)
+    const none =
+      state.task === null
+        ? (slot?.kind === 'spec' || slot?.kind === 'design') && words !== null
+        : slot?.kind === 'spec' && state.task.work?.spec === undefined;
     const tell = useRef(slot?.onSpec);
     tell.current = slot?.onSpec;
     useEffect(() => {
@@ -125,7 +131,19 @@ export const itemWork = (runtime: BoardRuntime, useNames: () => FerretNames): Ap
         sentence(id, words)
       );
     if (slot.kind === 'cards') return <CardsTab names={names} runtime={runtime} task={id} />;
-    if (slot.kind === 'design') return sentence(id, missing(id, 'design'));
+    if (slot.kind === 'design')
+      return (
+        <DesignDocument
+          approve={slot.approve ?? 'here'}
+          key={state.task.id}
+          machine={THIS_MACHINE}
+          none={sentence(id, missing(id, 'design'))}
+          onDesign={slot.onSpec}
+          stamp={stamp}
+          store={runtime.store}
+          task={state.task}
+        />
+      );
     if (slot.kind !== 'spec')
       return (
         <TaskDocument

@@ -159,6 +159,7 @@ describe('the Browsers app half draws the surfaces today’s Browser feature had
     ]);
     expect(manifest.ui?.panels?.filter(entry => entry.slot === 'device.settings').map(entry => entry.id)).toEqual([
       'open-links-in',
+      'browser-picture',
     ]);
     expect(built.panels?.browser?.({ subject: undefined } as never)).toBeNull();
     const Chip = must(built.renderers?.['reference:%browser'], 'the reference renderer');

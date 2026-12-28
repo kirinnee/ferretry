@@ -28,6 +28,35 @@ const KINDS = [
   'item-long',
 ] as const;
 
+describe('a yes that can last, one of three items', () => {
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 900],
+  ] as const)
+    it(`shows all four answers at ${width} px without a scroll, No beside Allow once`, () =>
+      scene.open({ width, height, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/d/ws/agenda/zoe/A1?asks=3&cards=gh-while');
+        await page.waitForSelector('[data-answer]', { timeout: 60_000 });
+        await page.waitForSelector('[data-ask-steps]', { timeout: 20_000 });
+        await settled(page, { within: 30_000 });
+        await run.shot(page, `gh-while-${width}`);
+        const seen = await page.evaluate(() => ({
+          answers: [...document.querySelectorAll<HTMLElement>('[data-answer]')].map(each => {
+            const { top, bottom, height: tall } = each.getBoundingClientRect();
+            return { label: each.querySelector('.fy-ask-choice__label')?.textContent ?? '', top, bottom, tall };
+          }),
+          box: document.querySelector('[data-ask-reply]')?.getBoundingClientRect().top ?? 0,
+        }));
+        expect(seen.answers.map(each => each.label)).toEqual(['Allow once', 'No', 'For 1 hour', 'For today']);
+        expect(seen.answers[1]?.top, 'No stands beside Allow once').toBe(seen.answers[0]?.top ?? -1);
+        for (const each of seen.answers) {
+          expect(each.bottom, `${each.label} is above the message box`).toBeLessThanOrEqual(seen.box);
+          expect(each.tall, `${each.label} is a finger high`).toBeGreaterThanOrEqual(width === 390 ? 44 : 32);
+        }
+        expect(run.errors).toEqual([]);
+      }));
+});
+
 describe('the cards of an agenda item', () => {
   for (const scheme of ['dark', 'light'] as const)
     for (const width of [390, 1280])

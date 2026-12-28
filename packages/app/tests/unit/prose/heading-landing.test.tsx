@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { useRef } from 'react';
-import { findHeading, useHeadingLanding } from '../../../../app/features/files/heading-landing.ts';
-import { interact, mount } from '../support/dom.ts';
+import { findHeading, scrollToUpperThird, useHeadingLanding } from '../../../src/prose/heading-landing.ts';
+import { interact, mount } from '../../support/dom.ts';
 
 /**
  * A link to a heading of a Markdown file (`other.md#intro`) lands on it once the document is drawn, once per request, and a heading
@@ -38,6 +38,21 @@ const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 6; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
   });
 };
+
+describe('findHeading, by a heading’s words', () => {
+  it('finds a heading whose id says nothing by its words, in any alphabet, and the nth of several alike', () => {
+    const pane = page('a', 'b', 'c');
+    const [first, second, third] = [...pane.children] as [HTMLElement, HTMLElement, HTMLElement];
+    first.textContent = 'Why before sunrise?';
+    second.textContent = 'Почему так';
+    third.textContent = 'Why  before “sunrise”';
+    expect(findHeading(pane, 'why-before-sunrise')).toBe(first);
+    expect(findHeading(pane, 'Почему так')).toBe(second);
+    expect(findHeading(pane, 'Why before sunrise', 1)).toBe(third);
+    expect(findHeading(pane, 'Why before sunrise', 7)).toBe(first);
+    expect(findHeading(pane, '???')).toBeNull();
+  });
+});
 
 describe('useHeadingLanding', () => {
   const rig = (waitMs = 60) => {
@@ -150,5 +165,22 @@ describe('useHeadingLanding', () => {
     await settle();
     expect(scrolled).toEqual([]);
     await view.unmount();
+  });
+});
+
+describe('scrollToUpperThird', () => {
+  it('parks the target at the pane’s upper third without going negative', () => {
+    const pane = {
+      clientHeight: 300,
+      scrollTop: 40,
+      getBoundingClientRect: () => ({ top: 100 }) as DOMRect,
+    };
+    scrollToUpperThird(pane, { getBoundingClientRect: () => ({ top: 500 }) as DOMRect });
+    // 40 + 500 - 100 = 440, minus a third of 300.
+    expect(pane.scrollTop).toBe(340);
+
+    const atTop = { clientHeight: 300, scrollTop: 0, getBoundingClientRect: () => ({ top: 100 }) as DOMRect };
+    scrollToUpperThird(atTop, { getBoundingClientRect: () => ({ top: 120 }) as DOMRect });
+    expect(atTop.scrollTop).toBe(0);
   });
 });

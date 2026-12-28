@@ -4,7 +4,14 @@
  * reference surface (`./surface-fixture.tsx`); nothing reads a network or a real home.
  */
 import { describe, expect, it } from 'bun:test';
-import { Markdown, projectReferenceProps, type ReferenceProofView, ReferenceSurfaceProvider } from '@ferretry/app';
+import {
+  AddressesStay,
+  Markdown,
+  projectReferenceProps,
+  type ReferenceProofView,
+  type ReferenceSurface,
+  ReferenceSurfaceProvider,
+} from '@ferretry/app';
 import { interact, mount, must } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { DemotingProse } from '../../../../app/hypermedia/demoting-prose.tsx';
@@ -42,6 +49,38 @@ describe('a part in an assistant message', () => {
     expect(container.querySelectorAll('.dh-doc .term').length).toBe(1);
     expect(container.querySelector('.dh-doc .term .term-body[role="log"]')).not.toBeNull();
     await unmount();
+  });
+});
+
+describe('a reference in a text that is approved', () => {
+  const named: ReferenceSurface = {
+    ...fixture().surface,
+    surfaceReferenceResolver: ({ key }) => ({
+      state: 'open',
+      daemonId: 'd1',
+      sessionId: 's-zelda',
+      surface: 'terminal',
+      key,
+      label: 'all the beds',
+    }),
+  };
+  const TEXT = 'Run it in %terminal:live today';
+
+  it('keeps its token where a chat shows the name its proof gave, in both readers', async () => {
+    for (const reader of [<HypermediaProse key="d" text={TEXT} />, <Markdown key="m" {...named} text={TEXT} />]) {
+      const seen = async (child: ReactNode) => {
+        const mounted = await mount(
+          inShell(<ReferenceSurfaceProvider surface={named}>{child}</ReferenceSurfaceProvider>) as never,
+        );
+        await interact(() => Promise.resolve());
+        const link = must(mounted.container.querySelector('a[data-fy-reference]'), 'the reference');
+        const said = [link.textContent, mounted.container.innerHTML.includes('all the beds')];
+        await mounted.unmount();
+        return said;
+      };
+      expect(await seen(reader)).toEqual(['all the beds', true]);
+      expect(await seen(<AddressesStay>{reader}</AddressesStay>)).toEqual(['%terminal:live', false]);
+    }
   });
 });
 

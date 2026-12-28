@@ -384,6 +384,27 @@ describe('fy task show', () => {
     should(log[0]).startWith('ok: &F412  Rename the widget  [feature]');
   });
 
+  it('should end with the line about its design, and with nothing for a task that has none', async () => {
+    // Arrange
+    const { gateway, files, log } = harness();
+    const output = { success: (message: string) => void log.push(`ok: ${message}`), diagnostic: () => undefined };
+    const shown = async (line: string | undefined) => {
+      const designLine = async () => line;
+      await new BoardController({ gateway, output, files, binary: 'fy', ownFerret: undefined, designLine }).show(
+        'F412',
+        {},
+      );
+      return log.at(-1) ?? '';
+    };
+
+    // Act
+    const without = await shown(undefined);
+    const withOne = await shown('design: version 2, approved');
+
+    // Assert
+    should(withOne).equal(`${without}\ndesign: version 2, approved`);
+  });
+
   it('should fetch the children only when the roll-up counts some, and keep only the task’s own', async () => {
     // Arrange
     const { controller, gateway, log } = harness();

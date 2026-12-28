@@ -100,6 +100,8 @@ export function assignedTaskDocument(prompt: string): string {
 export interface DeliveredAttachment {
   readonly path: string;
   readonly mime: string;
+  /** A large file lies once under its first name; this is the name THIS message called it by, when that is another. Said on its line. */
+  readonly named?: string;
 }
 
 /** The line that introduces the delivered files, after a blank line below the person's message. */
@@ -180,7 +182,8 @@ export function parseOpeningAttachments(
 export function messageWithAttachments(message: string, files: readonly DeliveredAttachment[]): string {
   if (files.length === 0) return message;
   const lines = files.map(
-    file => `- ${file.path} (${file.mime})${cannotLookDirectly(file.mime) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
+    file =>
+      `- ${file.path} (${file.mime})${file.named === undefined ? '' : ` — In this message it is ${file.named}`}${cannotLookDirectly(file.mime) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
   );
   return `${message}${ATTACHED_FILES}${lines.join('\n')}`;
 }
@@ -292,8 +295,22 @@ export function fileOfToken<File extends StoredFileName>(
 ): File | undefined {
   const start = digits.replace(/^att_/iu, '').toLowerCase();
   if (!/^[0-9a-f]{8,64}$/u.test(start)) return undefined;
+  // A whole id is the content: it proves the file whatever name the token carries (the name is what is SHOWN: a message may call the
+  // same content by another number than the store's first name). A short start of an id also needs the name, taken without a number's prefix.
+  const whole = start.length === 64;
+  const plain = withoutNumberPrefix(name);
   const fits = list.filter(
-    file => file.id.replace(/^att_/u, '').toLowerCase().startsWith(start) && deliveredFilename(file.filename) === name,
+    file =>
+      file.id.replace(/^att_/u, '').toLowerCase().startsWith(start) &&
+      (whole || withoutNumberPrefix(deliveredFilename(file.filename)) === plain),
   );
   return fits.length === 1 ? fits[0] : undefined;
+}
+
+/** The number a message's file name carries is `picture-2-` / `file-3-` before the name the person's file came with. */
+const NUMBER_PREFIX = /^(?:picture|file)-[1-9]\d{0,2}-(?=.)/u;
+
+/** A stored name without its number's prefix: the name a person knows the file by (`picture-2-shot.png` is `shot.png`). */
+export function withoutNumberPrefix(name: string): string {
+  return name.replace(NUMBER_PREFIX, '');
 }

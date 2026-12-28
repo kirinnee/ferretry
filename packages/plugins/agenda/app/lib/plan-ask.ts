@@ -36,8 +36,17 @@ export type PlanShown =
   | { readonly by: 'panel'; readonly seen: SpecSeen | undefined }
   | { readonly by: 'copy'; readonly newest?: number };
 
-/** The first text the panel names decides: another version than the one asked about is never shown over this item's buttons as if it were it. */
+/**
+ * The first text the panel names decides: another version than the one asked about is never shown over this item's buttons as if it were it.
+ * An item of a DESIGN holds no text of its own, so there is nothing to give way to: the Board's view stays, with its own "Reading" and "Try again",
+ * and the yes waits for the very version there. What it said last still tells of a newer version.
+ */
 export const planShown = (plan: PlanAsk, before: PlanShown, seen: SpecSeen | null): PlanShown => {
+  if (plan.kind === 'design') {
+    if (seen !== null) return { by: 'panel', seen };
+    const last = before.by === 'panel' ? before.seen : undefined;
+    return { by: 'panel', seen: last === undefined ? undefined : { ...last, whole: false } };
+  }
   if (before.by === 'copy') return seen === null ? before : { by: 'copy', newest: seen.newest };
   if (seen === null) return { by: 'copy' };
   if (before.seen === undefined && seen.version !== plan.version) return { by: 'copy', newest: seen.newest };

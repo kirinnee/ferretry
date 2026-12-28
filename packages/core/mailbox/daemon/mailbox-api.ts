@@ -75,7 +75,7 @@ export function sendApi({
         mayGo(request);
         const delivered = await timed(
           'attachmentsMs',
-          async () => await deliverAttachments(ferret, request.attachmentIds, request.message),
+          async () => await deliverAttachments(ferret, request.attachmentIds, request.message, request.attachmentNames),
         );
         const sendId = request.sendId ?? String(kernel.ids.mint('send'));
         counted = sendId;
@@ -232,9 +232,17 @@ export function sendRoutes(
         if (kept !== undefined) return kept;
         // Asked before the text is prepared: a refused send runs no `message.before-send` transform.
         mayGo(request);
-        const delivered = await deliverAttachments(parseSessionId(id), request.attachmentIds, request.message);
+        const delivered = await deliverAttachments(
+          parseSessionId(id),
+          request.attachmentIds,
+          request.message,
+          request.attachmentNames,
+        );
+        // The names this message gave its files were used once, by the copies written just now and the paths in the text: nothing
+        // after the intake (the queue, the send log, a retry) carries them, so the stored lines keep their shape.
+        const { attachmentNames: _names, ...unnamed } = request;
         return await submit(parseSessionId(id), {
-          ...request,
+          ...unnamed,
           message: messageWithAttachments(await prepared(id, request.message), delivered),
         });
       },

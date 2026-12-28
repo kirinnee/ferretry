@@ -1,4 +1,5 @@
 import { RemoteLaunches } from './worker/remote-launches.ts';
+import { PICTURE_WISH_KNOWN_FRAME } from '../contract/wire/picture-wish.ts';
 import { chromeIsHere } from './worker/engine.ts';
 import { ChromeQuestion } from './chrome-question/service.ts';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
@@ -472,6 +473,8 @@ export function buildBrowsers(
         );
         // The daemon is who names this display: the screen learns its id here, and never chooses one.
         downstream.send(JSON.stringify({ viewer: viewer.viewerId } satisfies BrowserStreamHello));
+        // Says the viewer message of "Picture in Browser" is understood; an older screen reads this text as no hello and goes on.
+        downstream.send(PICTURE_WISH_KNOWN_FRAME);
       },
       fromClient: frame => viewer?.fromClient(frame),
       close: () => viewer?.close(),
