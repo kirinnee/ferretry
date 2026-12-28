@@ -749,7 +749,7 @@
 .fy-ask-need__body {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-md);
+  gap: 6px;
   min-width: 0;
 }
 @container (min-width: 640px) {

@@ -723,6 +723,17 @@ const ITEM_FIELDS = [
   },
   { id: 'note', type: 'text', label: 'Anything to add?' },
 ];
+/** The form of Kirin's second picture (27 Dec): three questions, a pick of one, a pick of several and a text; made-up garden words. */
+const FORM_FIELDS = [
+  { id: 'day', type: 'one', label: 'Which day suits you?', options: [{ label: 'Friday' }, { label: 'Saturday' }] },
+  {
+    id: 'carry',
+    type: 'many',
+    label: 'What goes with the cart?',
+    options: [{ label: 'Pots' }, { label: 'Seeds' }, { label: 'Tools' }],
+  },
+  { id: 'note', type: 'text', label: 'Anything the gardener should know?' },
+];
 const ITEM_SECTIONS = [
   { id: 'colour', title: 'The colour', body: 'Pick a colour for the gate. Green fits the hedge; grey fits the fence.' },
   { id: 'note', title: 'A note', body: 'Anything to add before the painter comes on Monday?' },
@@ -742,7 +753,7 @@ const itemRound = (kind: string) => {
       ? { type: 'got-it' }
       : kind === 'item-choice'
         ? choice
-        : { type: 'form', fields: kind === 'item-long' ? ITEM_FIELDS : ITEM_FIELDS.slice(0, 1) };
+        : { type: 'form', fields: kind === 'item-long' ? ITEM_FIELDS : FORM_FIELDS };
   const page =
     kind === 'item-got-it'
       ? {
@@ -753,7 +764,7 @@ const itemRound = (kind: string) => {
       : kind === 'item-choice'
         ? { type: 'choice', need: 'Pick the colour of the new gate.', leftOut: [], tabs: [] }
         : kind === 'item-form'
-          ? { type: 'form', need: 'Tell me the colour of the new gate.', leftOut: [], tabs: [] }
+          ? { type: 'form', need: 'Tell me when the cart goes and what it carries.', leftOut: [], tabs: [] }
           : {
               type: 'long-form',
               need: 'Answer what you like.',
