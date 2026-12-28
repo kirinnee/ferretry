@@ -275,7 +275,8 @@ describe('fy agenda all over the real routes', () => {
           title: 'Three jobs on the frame',
           type: 'todo',
           about: 'The frame needs three jobs.',
-          context: 'The shed in the garden is being built. Its base stands.',
+          context:
+            'The shed in the garden is being built, one part after the other. Its base stands and the frame comes next. It comes up now because the dry weather ends soon.',
           where: 'The base is level.',
           need: 'Tick them as you finish.',
           tabs: 'not-needed',
