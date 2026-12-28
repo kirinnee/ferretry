@@ -1459,7 +1459,7 @@ describe('re-attempting a send under its original id', () => {
     should((refusedOpen as Error).message).match(/accepted and cannot be retried/);
     should((refusedDelivered as Error).message).match(/already delivered/);
     should(refusedEnded).be.instanceof(SendRefused);
-    should((missing as Error).message).match(/has no send nope/);
+    should((missing as Error).message).match(/this ferret has no such message/);
   });
 
   it('refuses a revive-borne send and a session with no live agent, typing nothing', async () => {
@@ -1856,7 +1856,7 @@ describe('cancelling a send', () => {
       /already delivered/u,
     );
     should(((await withdrawn.service.cancel(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
-      /has no send send-1/u,
+      /this ferret has no such message/u,
     );
     should(((await stuck.service.cancel(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
       /could not be cancelled/u,
@@ -1908,7 +1908,7 @@ describe('pressing Enter for a message typed and not sent', () => {
 
     should(await holding.service.submit(ID, 'send-1')).match({ typedNotSent: true });
     should(((await absent.service.submit(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
-      /not sitting in the agent's composer/u,
+      /not in the agent's box any more, so Enter was not pressed/u,
     );
     should(await lost.service.submit(ID, 'send-1')).match({ typedNotSent: true });
   });
@@ -1921,10 +1921,10 @@ describe('pressing Enter for a message typed and not sent', () => {
       /is cancelled; there is nothing to submit/u,
     );
     should(((await withdrawn.service.submit(ID, 'send-9').catch((error: unknown) => error)) as Error).message).match(
-      /has no send send-9/u,
+      /this ferret has no such message/u,
     );
     should(((await withdrawn.service.submit(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
-      /has no send send-1/u,
+      /this ferret has no such message/u,
     );
   });
 });
@@ -2331,7 +2331,7 @@ describe('a pointer of ours left typed in the composer — the owner’s stuck t
     const refused = await built.service.reattempt(ID, 'send-1', { by: 'person' }).catch((error: unknown) => error);
 
     should(refused).be.instanceof(SendRefused);
-    should((refused as Error).message).match(/session .* has no live agent to retype send-1 into; revive it first/);
+    should((refused as Error).message).match(/this ferret has no live agent to type the message into; revive it first/);
     should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
     should(built.terminal.typed).be.empty();
   });
