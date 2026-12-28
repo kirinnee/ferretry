@@ -5,7 +5,7 @@ import type { AnswerInput } from './input.ts';
 /**
  * QUESTIONS WHOSE YES GIVES A RIGHT that cannot be taken back: a merge, a push to the default branch, a GitHub command that stands at Ask me, and a topic's "Keep going on its own" (its
  * lead then merges without asking). Such a yes is taken from a PAIRED DEVICE alone, which is the Ferretry app, on this computer too. `host` is not
- * enough: `fy` with the machine's own access, an approved Claude connector and a ferret that dropped its session key are all `host`. A question is
+ * enough: everything that acts with the machine's own access is `host`, not only the owner's `fy`. A question is
  * known by its stored raiser and raise key, never by its words. THE ONE LIST: a new question of this kind is one line here. It keeps its words
  * (`requireRaiserForRight`), and a yes names the version it was given to (`requireVersionForRight`).
  * A line may say `who: 'owner'`: its yes lets nothing run or merge by itself, so the owner gives it from `fy` too. Everything else holds for it as well.
