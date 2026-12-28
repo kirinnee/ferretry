@@ -50,6 +50,7 @@ import {
   LIMITS_TICK_MS,
   PanePlacementGuard,
   sliceInCommand,
+  outsideSentence,
   runningStrays,
   StrayPanes,
   strayPaneFinding,
@@ -421,11 +422,12 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
 
   // ─── a pane tmux took out of its ferret's group ───────────────────────────────────────────────────────────────────
   const strays = new StrayPanes();
+  const paneProcesses = new ProcPaneProcesses();
   const paneGuard = measured.then(host =>
     host.platform === 'linux' && host.unifiedHierarchy
       ? new PanePlacementGuard({
           placement: new ProcCgroupPlacements(),
-          processes: new ProcPaneProcesses(),
+          processes: paneProcesses,
           commands,
           busAddress: () => busAddressOf(hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES)),
           nonce,
@@ -457,7 +459,10 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
           `the pane of ferret ${await callsign(ferret)} was moved out of its group by tmux; put back in ${outcome.scope}`,
           { ferret },
         );
-        if (outcome.left !== undefined) log.warn(`ferret ${await callsign(ferret)}: ${outcome.left}`, { ferret });
+        if (outcome.left !== undefined) {
+          strays.noteOutside(ferret, outcome.left.programs);
+          log.warn(`ferret ${await callsign(ferret)}: ${outcome.left.line}`, { ferret });
+        }
         return outcome.scope;
       } else strays.clear(ferret);
     } catch {
@@ -504,12 +509,12 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
         {
           view: async mayRead => {
             const view = await (await built).service.view(mayRead);
-            return deps.limits === undefined
-              ? {
-                  ...view,
-                  warnings: [...view.warnings, 'Ferrets does not provide effective limits; using built-in defaults.'],
-                }
-              : view;
+            const outside = await strays.outside(async pid => (await paneProcesses.identity(pid))?.start, mayRead);
+            const warnings = [...view.warnings];
+            for (const each of outside) warnings.push(outsideSentence(await callsign(each.ferret), each.programs));
+            if (deps.limits === undefined)
+              warnings.push('Ferrets does not provide effective limits; using built-in defaults.');
+            return { ...view, warnings };
           },
         },
         deps.ferrets,
