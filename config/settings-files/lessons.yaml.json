@@ -1,0 +1,49 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "agent": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "batchSize": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "intervalMinutes": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "maxFerretsPerRun": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "maxMinersPerRun": {
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991,
+        "type": "integer"
+      },
+      "minSpawnGapMinutes": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "model": {
+        "type": "string"
+      },
+      "passiveDefault": {
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "lessons.yaml",
+  "x-kind": "file"
+}

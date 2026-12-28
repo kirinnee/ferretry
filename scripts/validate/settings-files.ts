@@ -80,9 +80,16 @@ export const judge = (
   now: readonly Declared[],
   changes: readonly Change[],
   proof: Proof,
+  /** The lines the BASE of the change already has: they freed THEIR change and are dead for the next one. */
+  spent: readonly Change[] = [],
 ): readonly string[] => {
   const found: string[] = [];
-  const meant = new Map(changes.map(change => [change.id, change] as const));
+  const used = new Set(spent.map(line => `${line.id}\t${line.now.trim()}`));
+  const meant = new Map(
+    changes
+      .filter(change => !used.has(`${change.id}\t${change.now.trim()}`))
+      .map(change => [change.id, change] as const),
+  );
   const current = new Map(now.map(each => [each.id, each] as const));
   const recorded = new Map(committed.map(each => [each.id, each] as const));
   for (const before of base) {
@@ -91,7 +98,7 @@ export const judge = (
       const line = meant.get(before.id);
       if (line === undefined)
         found.push(
-          `settings file "${before.id}" ${what}: a file a person wrote yesterday is refused with nothing said. Make it wider, or add a line to ${CHANGES} (id, then ONE sentence naming the new way, which the program must print)`,
+          `settings file "${before.id}" ${what}: a file a person wrote yesterday is refused with nothing said. Make it wider, or add a NEW line to ${CHANGES} (id, then ONE sentence naming the new way, which the program must print; a line the base already has freed an earlier change and counts no more)`,
         );
       else if (line.now.trim() === '')
         found.push(`settings file "${before.id}" is in ${CHANGES} with no sentence: say the new way in one sentence`);
@@ -114,7 +121,7 @@ export const judge = (
   }
   const wasThere = new Set(base.map(each => each.id));
   for (const line of changes)
-    if (!wasThere.has(line.id) && !current.has(line.id))
+    if (!wasThere.has(line.id) && !used.has(`${line.id}\t${line.now.trim()}`) && !current.has(line.id))
       found.push(`${CHANGES} names "${line.id}", which was never a settings file: remove the line`);
   for (const after of now) {
     const have = recorded.get(after.id);
@@ -129,17 +136,21 @@ export const judge = (
   return found;
 };
 
-export const readChanges = (root: string): readonly Change[] => {
-  const file = join(root, CHANGES);
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8')
+export const changesOf = (text: string): readonly Change[] =>
+  text
     .split('\n')
     .filter(line => line.trim() !== '' && !line.startsWith('#') && !line.startsWith('id\t'))
     .map(line => {
       const [id, ...now] = line.split('\t');
       return { id: id ?? '', now: now.join('\t') };
     });
-};
+
+export const readChanges = (root: string): readonly Change[] =>
+  existsSync(join(root, CHANGES)) ? changesOf(readFileSync(join(root, CHANGES), 'utf8')) : [];
+
+/** The lines of the base of the change (its tsv); none at the first landing. */
+export const baseChanges = (run: (args: readonly string[]) => string, named: string | undefined): readonly Change[] =>
+  changesOf(run(['show', `${named ?? 'origin/rebuild/5.0-after'}:${CHANGES}`]));
 
 export const readRecords = (root: string): readonly Declared[] => {
   const dir = join(root, RECORDS);
@@ -243,7 +254,7 @@ if (import.meta.main) {
     ]).trim() !== '';
   const findings = [
     ...(against.problem === undefined ? [] : [against.problem]),
-    ...judge(against.rows, readRecords(root), now, readChanges(root), { held: sentenceHeld }),
+    ...judge(against.rows, readRecords(root), now, readChanges(root), { held: sentenceHeld }, baseChanges(run, named)),
   ];
   if (process.argv.includes('--write')) {
     const blocking = findings.filter(

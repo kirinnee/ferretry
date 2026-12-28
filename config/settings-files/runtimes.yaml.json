@@ -1,0 +1,65 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "autoResume": {
+        "type": "boolean"
+      },
+      "browserFirewallFailure": {
+        "enum": ["warn", "refuse"],
+        "type": "string"
+      },
+      "browserPorts": {
+        "anyOf": [
+          {
+            "const": "random",
+            "type": "string"
+          },
+          {
+            "const": "per-user",
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cdp": {
+                "maximum": 65535,
+                "minimum": 1024,
+                "type": "integer"
+              },
+              "relay": {
+                "maximum": 65535,
+                "minimum": 1024,
+                "type": "integer"
+              },
+              "vnc": {
+                "maximum": 65535,
+                "minimum": 1024,
+                "type": "integer"
+              }
+            },
+            "required": ["cdp", "relay", "vnc"],
+            "type": "object"
+          }
+        ]
+      },
+      "defaultRuntime": {
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+        "type": "string"
+      },
+      "withoutRuntime": {
+        "items": {
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "runtimes.yaml",
+  "x-kind": "file"
+}
