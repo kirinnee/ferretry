@@ -586,11 +586,12 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     agenda: {
       title: 'Which colour for the hoses?',
       topic: topic.id,
-      premise: 'The hoses can be green or red.',
+      premise: `The hoses of &${next} can be green or red.`,
       context: '',
       whereWeAre: 'Nothing is bought yet.',
       rounds: [{ action: { type: 'got-it' }, after: 'I buy them.' }],
-      links: { tasks: [next], artifacts: [] },
+      // Its task stands in its words alone, as most ferrets write it.
+      links: { tasks: [], artifacts: [] },
     },
     urgency: 1,
   })) as { id: string };

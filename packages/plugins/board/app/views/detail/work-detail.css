@@ -524,13 +524,13 @@
   gap: var(--gap-sm);
 }
 @container (min-width: 900px) {
-  .fy-work-doc__main:has(> .fy-work-doc__beside) {
+  .fy-work-doc__main[data-beside] {
     display: grid;
     align-items: start;
     grid-template-columns: minmax(0, 1fr) 16rem;
     column-gap: calc(var(--space-unit) * 8);
   }
-  .fy-work-doc__main:has(> .fy-work-doc__beside) > * {
+  .fy-work-doc__main[data-beside] > * {
     grid-column: 1;
   }
   .fy-work-doc__main > .fy-work-doc__beside {
