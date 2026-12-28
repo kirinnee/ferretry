@@ -93,6 +93,7 @@ describe('runtimeModels', () => {
     should(derived.default).equal('glm-5.3');
     should(derived.env).eql({
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.3',
+      ANTHROPIC_DEFAULT_FABLE_MODEL: 'glm-5.3',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-5.3',
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-5.3-flash',
     });
@@ -335,6 +336,8 @@ describe('runtimeModels', () => {
 
     // Assert
     should(derived.env).not.have.property('ANTHROPIC_DEFAULT_OPUS_MODEL');
+    // `fable` follows `opus`: where the person owns the opus slot, the fable one is left as it is today.
+    should(derived.env).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
     should(derived.models.map(entry => entry.available)).eql([false, true]);
     should(derived.default).equal('glm-5.3-flash');
     should(none.default).be.undefined();

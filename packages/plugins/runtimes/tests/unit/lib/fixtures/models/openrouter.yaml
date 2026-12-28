@@ -5,7 +5,8 @@ verified: '2026-10-18'
 unverified:
   - OpenRouter's Codex guide names only ~openai/gpt-sol-latest; whether Astra and Luna have ~latest aliases is not documented.
   - 'Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.'
-  - 'The prices are those of the models the ~latest aliases resolve to today (Opus, Sonnet and Haiku 5.5, GPT-6.1 Sol); OpenRouter may move an alias.'
+  - 'The prices are those of the models the ~latest aliases resolve to today (Opus, Fable 5.2, Sonnet and Haiku 5.5, GPT-6.1 Sol); OpenRouter may move an alias.'
+  - "The Fable (latest) model is OpenRouter's own Fable: its Claude Code guide names ANTHROPIC_DEFAULT_FABLE_MODEL as ~anthropic/claude-fable-latest[1m], and its list (read 2026-12-28) prices it at 8 and 40 dollars a million tokens, twice Opus. No real run was made against it."
   - 'A transcript may name the resolved model (anthropic/claude-opus-5.5) rather than the alias, and that spelling is not priced.'
 customIds: true
 claude:
@@ -30,6 +31,22 @@ claude:
       context: 1000000
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: medium
+    - id: ~anthropic/claude-fable-latest
+      price:
+        provider: anthropic
+        input: 8
+        output: 40
+        cacheRead: 0.2
+        cacheWrite5m: 10
+        cacheWrite1h: 16
+        source: https://openrouter.ai/api/v1/models
+        verified: '2026-12-28'
+      suffix: '[1m]'
+      label: Claude Fable (latest)
+      tier: best
+      context: 1000000
+      efforts: [low, medium, high, xhigh, max]
+      defaultEffort: high
     - id: ~anthropic/claude-sonnet-latest
       price:
         provider: anthropic
