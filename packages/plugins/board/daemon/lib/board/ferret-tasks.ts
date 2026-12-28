@@ -512,7 +512,7 @@ export class FerretTasks {
       const triage =
         held === undefined || card.ask.source !== FIRST_MESSAGE
           ? held
-          : `Only a question or a thank you? Just answer here, there is nothing to triage. Work? Triage it first: ${held}`;
+          : `A thank you, or a question that reading answers? Just answer here, there is nothing to triage. A question you must measure or try out is a Discovery. Discovery or work? Triage it first: ${held}`;
       return {
         card,
         project: placed.project,

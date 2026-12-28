@@ -129,7 +129,7 @@ export const triageFirstSentence = (top: Pick<Task, 'id'>, loops = true): string
   `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\`, then go on.`;
 
 /** What a helper reads instead: a triage is its lead's to write. */
-export const askLeadSentence = (top: Pick<Task, 'id'>): string =>
+const askLeadSentence = (top: Pick<Task, 'id'>): string =>
   `${formatTaskRef(top)} is not triaged yet: ask your lead to triage it. Your own work goes on.`;
 
 /** Why a task is still in New, and what the reader does about it. */
