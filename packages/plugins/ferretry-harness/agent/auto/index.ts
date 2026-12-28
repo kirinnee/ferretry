@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { type AutoMeta, type AutoRule, MAX_AUTO_FOLDERS } from '../../contract/index.ts';
 import { linkedAt, really, reallyNamed } from './adapters/disk.ts';
 import { changesKept, Loss, onlyBuilt } from './adapters/kept.ts';
-import { isThere, Made, newPiece } from './adapters/made.ts';
+import { isThere, landsAt, Made, newPiece, touches } from './adapters/made.ts';
 import { innerWorktree, plainPush, siblingHolding } from './adapters/repository.ts';
 import { type Call, judgeCall } from './lib/call.ts';
 import type { Relied, Verdict } from './lib/judge.ts';
@@ -100,6 +100,19 @@ export function createAuto(options: AutoOptions): AutoLook {
     return false;
   };
 
+  /** Whether nothing would be lost with a thing that is moved: the ferret made it, or git has it. What was only moved stays what it was. */
+  const isOwn = async (
+    at: string,
+    place: Place,
+    makes: ReadonlySet<string>,
+    strays: ReadonlySet<string>,
+  ): Promise<boolean> => {
+    if (touches(at, strays)) return false;
+    if (made.covers(at) || [...makes].some(each => within(at, each))) return true;
+    const root = folderOf(at, place);
+    return root !== undefined && !(await loses(at, true, root, new Set()));
+  };
+
   /** One look with what is known of other worktrees so far; `at` is the path that made it ask. */
   const look = async (call: Call, place: Place, inside: Set<string>): Promise<Verdict> => {
     const verdict = judgeCall(call, place);
@@ -119,6 +132,8 @@ export function createAuto(options: AutoOptions): AutoLook {
     const makes = new Set<string>();
     const takes = new Set<string>();
     const gone = new Set<string>();
+    /** What this command moves that is not the ferret's own, where it lands. */
+    const strays = new Set<string>();
     for (const { path, act, from } of once) {
       if (act === 'stand') {
         // A folder this very command makes is not there yet.
@@ -164,14 +179,16 @@ export function createAuto(options: AutoOptions): AutoLook {
       const shared = at === undefined ? undefined : sharedFolder(at, place);
       const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
-      if (act === 'write' || act === 'link' || act === 'move') {
-        // What was only moved here is this ferret's when it was so before.
+      if (act === 'move') {
+        gone.add(at);
+      } else if (act === 'write' || act === 'link') {
         const moved = from === undefined ? undefined : await reallyNamed(from);
-        const isOwn = moved === undefined || made.covers(moved) || [...makes].some(each => within(moved, each));
-        const first = isOwn ? await newPiece(at, root) : undefined;
-        if (first !== undefined) makes.add(first);
-        if (act === 'move') gone.add(at);
-      } else if (shared !== undefined) takes.add(at);
+        if (moved === undefined || (await isOwn(moved, place, makes, strays))) {
+          const first = await newPiece(at, root);
+          if (first !== undefined) makes.add(first);
+        } else strays.add(await landsAt(moved, at, makes));
+      } else if (touches(at, strays)) return stops(shared === undefined ? 'lose-work' : 'delete-outside');
+      else if (shared !== undefined) takes.add(at);
       else if (![...makes].some(each => within(at, each)))
         if (await loses(at, act === 'remove-all', root, inside)) return stops('lose-work');
     }
@@ -180,7 +197,10 @@ export function createAuto(options: AutoOptions): AutoLook {
       if (!(await made.holds(at, sharedFolder(at, place) as string, makes))) return stops('delete-outside');
     for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
     for (const at of [...gone, ...takes]) made.forget(at);
-    made.add([...makes].filter(at => !gone.has(at) && !takes.has(at)));
+    made.add(
+      [...makes].filter(at => !gone.has(at) && !takes.has(at)),
+      strays,
+    );
     return verdict;
   };
 
