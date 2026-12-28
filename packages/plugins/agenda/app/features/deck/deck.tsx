@@ -222,8 +222,13 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         pass(id, true);
         setUnsure(null);
         setNotice(null);
-        setBar({ kind: 'sent', text: sentLine(sent) });
+        setBar(sent?.sent === 'closed' ? null : { kind: 'sent', text: sentLine(sent) });
         free();
+      },
+      onUndone: id => {
+        setOpened(known => [...known.filter(each => each !== id), ...known.filter(each => each === id)]);
+        pass(id, false);
+        setNotice('It is back. It comes again at the end.');
       },
       onRefused: id => {
         if (lockNow.current?.item === id && lockNow.current.act === 'answer') free();

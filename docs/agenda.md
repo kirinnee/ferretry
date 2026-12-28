@@ -67,7 +67,7 @@ the security log is Settings › machine › Security log, task history is the B
   `lib/row-state.ts`), **and has a menu**: "…" at its end, a right-click or a held finger, the same in the Inbox, in a ferret's list and in the
   list above the message box (`features/agenda/row-menu.tsx`). It offers Open, **Open topic** (without the name) where the row has a topic (the way to a topic from a phone), the one-press answer where the row does not show it already,
   Later or Bring back now, Copy reference, Copy link and Not needed, and only what works for that row (`lib/row-acts.ts`). Nothing is read until
-  something is chosen. A list the device only holds (a locked machine) is read-only and its rows have no menu. Not needed asks once more with the title the item has at that moment, and closes only the version it read.
+  something is chosen. A list the device only holds (a locked machine) is read-only and its rows have no menu. Not needed closes at the press, with the Undo described under "An open ask"; an item that was rewritten since its row was drawn comes back and says so.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
   "All done". While a ferret's own question is in its first minute (it becomes an item only after it) an empty **Needs you** says
   "A ferret just asked something. If it still needs you in a minute, it shows here." instead, and "Checking what needs you…" while that
@@ -133,8 +133,14 @@ the title is shown whole. The same rule leaves out an answer's small print that 
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
   small chip with the topic, which can be taken off for one plain message. Words
   typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
-- **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed asks once more** ("Close it without an answer?") and sends nothing
-  before that second press; a rewrite of the item takes the question away.
+- **`‹ 3 of 8 ›` in the head** goes to the item before and the item after (the owner, 2026-12-27), and so do the left and right arrow keys, never while a person types. The list is the
+  one the item was opened from: that ferret's items from its chat, else the Inbox under the filter the item stands in, over every ferret (`lib/item-steps.ts`). The address is replaced, so Back is still the
+  way out, and typed words stay with their item. Alone in its list an item has none; Answer quickly keeps its own count and arrows. An answer still goes on inside one ferret (`lib/next-item.ts`).
+- **Skip sends nothing** (it is the way back) and leaves the words in the box. **Not needed closes the item at the press** (the owner, 2026-12-27: "not needed == dismissed") and
+  asks nothing first. One line at the top of the page, over the next item, the list or the chat, says "Closed as not needed." with **Undo** for 8 seconds (`lib/not-needed.ts`).
+  Until then the closing waits on this device (`features/outbox/held-answers.ts`): an Undo puts the item, its words and its picks back and the ferret never hears of it. A page that is
+  hidden, left or closed before that sends it at once; what an ended page could not send any more goes with the next one, so it is never lost. Another device loses the item when the
+  machine has it. A closing tells a stopped ferret only once it runs again: it never starts one.
 - **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
@@ -1701,6 +1707,19 @@ the owner never meant to read. One owner action dismisses every open item on the
   the feature; a machine without it is listed as "needs an update", and one that did not answer as "could not be
   reached". The machines are those the Inbox shows rows from.
 
+## Closing the items of a ferret that a person stops
+
+A person who stops a ferret (its Actions menu, a list row's menu, the Stop beside its state) is asked in **one window**. With open items it
+says "Willow has 3 open agenda items. Close them as not needed too?" with **Stop and close them**, **Stop only** and **Cancel**; with none it
+asks only about the stop. A ferret that died, one that another ferret stopped and `fy stop` ask nothing and close nothing.
+
+- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`).
+- **Route:** `POST /v1/agenda/clear-agents` with `{ "ferret": "<id>" }` (and `dryRun`): that one ferret's open items, whatever its mode. A
+  Request, a topic and a task's own ask (the approval of a plan) are neither counted nor closed. Owner only.
+- The ferret is stopped **first**, its items are closed after, each as **dismissed**: a question that would give a right is only closed, never
+  answered. The ferret reads of it only when somebody starts it again. A closing that fails after the stop is said on the page.
+- An older computer refuses the field; a number that cannot be read within 3 seconds counts as none, so the stop is never held up.
+
 ## In the Inbox
 
 The Inbox lists every item waiting on the owner, from every paired machine, grouped by ferret. Each group — and
@@ -1769,7 +1788,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     stay there for Skip and Later (the page keeps drafts on this device); they never travel with a Later.
   - **An answer is only pressed**, on the page, and goes out at once through the page's own path. The item
     leaves on the press, the bar says "Answered: <the answer>" and the next item comes. Refused: the deck says so, and the item comes
-    again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes (its own "close it?" step).
+    again at the end with the reason and the owner's words. The page's own Skip is the same Skip as left; "Not needed" closes at the press, and its Undo brings the item again at the end.
   - **What a swipe does** comes from one small object (`features/deck/deck-actions.ts`: left, right, the default time), so a setting
     can replace it later. The times are one pure function each (`later-times.ts`).
   - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows the pill over the middle of it.

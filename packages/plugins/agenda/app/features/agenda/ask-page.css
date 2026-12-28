@@ -105,6 +105,29 @@
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
+.fy-ask-steps {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+/* On a phone the topic keeps the first line with the X beside it; the way to the other items stands under it, across from the tools. */
+@media (max-width: 559.98px) {
+  .fy-ask-head:has(.fy-ask-steps) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .fy-ask-head:has(.fy-ask-steps) > .fy-ask-page__title {
+    flex: 1 1 calc(100% - 2.75rem - var(--gap-xs));
+  }
+  .fy-ask-head:has(.fy-ask-steps) > .fy-ask-steps {
+    order: 1;
+    flex: 1 0 auto;
+    margin-inline-start: calc(-1 * var(--gap-md));
+  }
+  .fy-ask-head:has(.fy-ask-steps) > .fy-ask-head__tools {
+    order: 2;
+  }
+}
 .fy-ask-head__tools {
   display: flex;
   flex: none;

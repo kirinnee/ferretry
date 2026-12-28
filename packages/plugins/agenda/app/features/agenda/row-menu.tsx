@@ -8,8 +8,8 @@
  * - **Later** and **Bring back** go through the one way an item is put off (`lib/later-act.ts`); an agenda's round is read at the press, and
  *   an agenda that has another title than its row by then is not put off: the owner has not seen it.
  * - A **Request** goes through its own doors (`lib/request-acts.ts`), whatever kind of ask it is: Later, Bring back and, where the machine allows it, Put away.
- * - **Not needed** is asked once more, under the row, with the title the item has NOW: it is read at the press, and closing it names the version
- *   that was read, so an item rewritten since refuses instead of being closed unseen.
+ * - **Not needed** closes at the press, with no question: the row goes, and the page's line holds the Undo (`lib/not-needed.ts`). The item is read
+ *   behind that, and closing it names the version that was read, so one that was rewritten since comes back instead of being closed unseen.
  * - A list this device only HELD (a locked machine) is read-only: its rows have no menu at all, a tap still opens one (owner ruling, 5.0).
  * - What the machine refuses, or nobody knows it took, is said under the row, once: a list whose rows tell the kept refusal themselves
  *   (`rowsTell`, the Inbox) is not told it a second time here.
@@ -27,6 +27,7 @@ import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { readAsk } from '../../lib/ask-find.ts';
 import { laterAct } from '../../lib/later-act.ts';
 import { LATER_CHOICES } from '../../lib/later-times.ts';
+import { postNotNeeded } from '../../lib/not-needed.ts';
 import { laterRequest, putAwayRequest } from '../../lib/request-acts.ts';
 import { rowActs } from '../../lib/row-acts.ts';
 import {
@@ -48,13 +49,14 @@ export interface RowMenuDoor {
   readonly gesture: TabMenuGesture;
   /** The "…" at the row's end. */
   readonly more: ReactNode;
-  /** What stands under the row: the time to pick, "Close it?", or what the machine said. */
+  /** What stands under the row: the time to pick, or what the machine said. */
   readonly below: ReactNode;
 }
 
-type Asking =
-  | { readonly id: string; readonly kind: 'time' }
-  | { readonly id: string; readonly kind: 'close'; readonly title: string; readonly version: number };
+/** The row whose own time for a Later is being picked. */
+interface Asking {
+  readonly id: string;
+}
 
 /** A fitting sign for an entry of the menu (natalie's drawing: topic, clock, link, crossed circle) or none, never a ">". */
 const sign = (Icon: typeof Clock) => <Icon aria-hidden="true" size={17} />;
@@ -152,10 +154,18 @@ export function useRowMenu({
       await runtime.store.refresh(daemon, runtime.client);
       return outcome;
     });
-  const askToClose = (row: AskRow): Promise<void> =>
+  const close = (row: AskRow): Promise<void> =>
     act(row, async () => {
-      const { title, version } = await readAsk(runtime.client, row.id);
-      setAsking({ id: row.id, kind: 'close', title, version });
+      runtime.store.settle(daemon, row.id);
+      try {
+        const { title, version } = await readAsk(runtime.client, row.id);
+        if (title !== row.title) throw new Error('It was rewritten meanwhile. Look at it again first.');
+        await postNotNeeded(runtime, row, notNeededBody({ ...row, version }));
+      } catch (failure) {
+        runtime.store.restore(daemon, row.id, row);
+        await runtime.store.refresh(daemon, runtime.client);
+        throw failure;
+      }
       return undefined;
     });
   const copy = (row: AskRow, text: string, done: string): Promise<void> =>
@@ -202,7 +212,7 @@ export function useRowMenu({
               icon: sign(Clock),
               onSelect: () => {
                 say(row.id, undefined);
-                setAsking({ id: row.id, kind: 'time' });
+                setAsking({ id: row.id });
               },
             },
           ]
@@ -233,10 +243,10 @@ export function useRowMenu({
         ? [
             {
               key: 'not-needed',
-              label: 'Not needed…',
+              label: 'Not needed',
               icon: sign(Ban),
               separatorBefore: true,
-              onSelect: () => void askToClose(row),
+              onSelect: () => void close(row),
             },
           ]
         : []),
@@ -254,28 +264,7 @@ export function useRowMenu({
             {words}
           </p>
         )}
-        {open?.kind === 'time' ? (
-          <OwnTime onCancel={() => setAsking(null)} onPick={time => void later(row, time)} />
-        ) : null}
-        {open?.kind === 'close' ? (
-          // biome-ignore lint/a11y/useSemanticElements: a fieldset draws a frame of its own; this is one question with two buttons
-          <div aria-label="Close it?" className="fy-ask-row__sure" data-row-sure="" role="group">
-            <p className="fy-asks__status">Close “{open.title}” without an answer?</p>
-            <Button
-              data-row-close=""
-              onClick={() =>
-                void act(row, () => runtime.answers.give(daemon, row, notNeededBody({ ...row, version: open.version })))
-              }
-              size="sm"
-              type="button"
-            >
-              Close it
-            </Button>
-            <Button onClick={() => setAsking(null)} size="sm" type="button" variant="quiet">
-              Keep it
-            </Button>
-          </div>
-        ) : null}
+        {open !== null ? <OwnTime onCancel={() => setAsking(null)} onPick={time => void later(row, time)} /> : null}
       </div>
     );
   };
