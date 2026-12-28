@@ -1,0 +1,30 @@
+{
+ "name": "Nix step, one real try on ARM",
+ "on": {
+  "push": {
+   "branches": [
+    "nixstep/real-arm-1"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "walk": {
+   "name": "Nix step, real sudo, real Nix, ARM",
+   "runs-on": "ubuntu-24.04-arm",
+   "timeout-minutes": 40,
+   "env": {
+    "SHA": "949a5b34c21e08c366fe4e8381d66d61bddb6509",
+    "FY_RELAY_DIRECTORY_ORIGIN": "off"
+   },
+   "steps": [
+    {
+     "name": "The walk",
+     "run": "uname -m\ncat > real-walk-arm.ts <<'TS_END'\n// ONE REAL INSTALL of the Nix step: a real sudo that asks for a password, a real Nix, then the programs. Run from the repo root as a user whose sudo asks.\nimport { NIX_INSTALLERS } from './packages/plugins/onboarding/daemon/lib/nix-pin.ts';\nimport { personScriptFor, rootScriptFor } from './packages/plugins/onboarding/daemon/lib/nix-recipes.ts';\n\nconst PASSWORD = process.env.WALK_PW ?? '';\nconst home = process.env.HOME ?? '';\nconst dataHome = `${home}/.local/share/ferretry`;\nconst arm = process.arch === 'arm64';\nconst installer = NIX_INSTALLERS[arm ? 'linux-arm64' : 'linux-x64'];\nsay0(`machine ${process.arch}`);\nlet bad = 0;\nfunction say0(text: string): void {\n  console.log(`WALK ${text}`);\n}\nconst say = say0;\nconst check = (ok: boolean, text: string): void => {\n  say(`${ok ? 'OK ' : 'WRONG'} ${text}`);\n  if (!ok) bad += 1;\n};\nconst run = async (argv: string[], stdin?: string): Promise<{ code: number; out: string }> => {\n  const child = Bun.spawn(argv, { stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin), stdout: 'pipe', stderr: 'pipe', env: process.env });\n  const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);\n  return { code: await child.exited, out: `${out}\\n${err}` };\n};\nconst markers = (out: string): string[] => out.split('\\n').filter(line => line.startsWith('@@'));\n\n// the daemon downloads the installer AS THE PERSON first\nconst file = '/tmp/ferretry-nix-installer';\nconst got = await run(['curl', '-fsSL', '--max-time', '300', '-o', file, installer.url]);\ncheck(got.code === 0, 'the pinned installer was downloaded as the person');\n\n// sudo asks here: no password, no way in\nconst noPass = await run(['sudo', '-n', 'true']);\ncheck(noPass.code !== 0, 'sudo really asks for a password (sudo -n true is refused)');\n\n// PRESS 1: the root run, ONE sudo, the password on its stdin, the argv the daemon uses\nconst script = rootScriptFor({ manager: 'apt', ids: ['tmux', 'git', 'chrome'], nix: true, downloaded: file, installer });\nif (script === undefined) throw new Error('no root script');\nconst one = await run(['sudo', '-k', '-S', '-p', '', '--', '/bin/sh', '-c', script], `${PASSWORD}\\n`);\nsay(`press 1 markers: ${markers(one.out).join(' | ')} (exit ${one.code})`);\ncheck(one.code === 0, 'press 1 (root run) exited 0');\ncheck(markers(one.out).includes('@@nix ready'), 'Nix is ready after press 1');\nsay(`chrome on this machine: ${markers(one.out).filter(m => m.includes('chrome')).join(' | ') || 'no marker'}`);\nconst nix = await run(['sh', '-c', '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; nix --version; ls -d /nix']);\ncheck(nix.code === 0 && nix.out.includes('2.36.1'), `Nix 2.36.1 answers as the person in /nix: ${nix.out.trim().split('\\n').join(' ; ')}`);\n\n// PRESS 2: the person run, no sudo at all, no password\nconst person = personScriptFor(dataHome, ['tmux', 'git']);\nif (person === undefined) throw new Error('no person script');\nconst two = await run(['/bin/sh', '-c', person]);\nsay(`press 2 markers: ${markers(two.out).join(' | ')} (exit ${two.code})`);\ncheck(two.code === 0, 'press 2 (person run) exited 0');\nfor (const id of ['tmux', 'git']) check(markers(two.out).includes(`@@answers ${id}`), `${id} answers from Ferretry's own profile`);\ncheck(markers(two.out).includes('@@built'), 'the profile was built');\nconst where = await run(['sh', '-c', `ls -d ${dataHome}/nix/*/profile/bin/tmux ${dataHome}/nix/*/profile/bin/git`]);\nsay(`folder of the programs: ${where.out.trim().split('\\n').join(' ; ')}`);\nsay(`END bad=${bad}`);\nprocess.exit(bad === 0 ? 0 : 1);\nTS_END\ncat > walk.sh <<'SH_END'\nset -u\nsudo useradd -m -s /bin/bash walker\necho 'walker:made-up-pw-not-real-1' | sudo chpasswd\nprintf 'walker ALL=(ALL) ALL\\nDefaults:walker logfile=/var/log/walk-sudo.log\\nDefaults:walker !syslog\\n' | sudo tee /etc/sudoers.d/walker >/dev/null; sudo chmod 440 /etc/sudoers.d/walker\nsudo env BUN_INSTALL=/opt/bun bash -c 'curl -fsSL https://bun.sh/install | bash' >/dev/null 2>&1; sudo chmod -R a+rX /opt/bun\nsudo -u walker -H bash -c \"cd ~ && git clone -q https://github.com/kirinnee/ferretry.git repo && cd repo && git checkout -q $SHA && git log -1 --format='WALK at %h %s' | cut -c1-90 && /opt/bun/bin/bun install --frozen-lockfile --ignore-scripts 2>&1 | tail -2\"\nsudo -u walker -H bash -c 'cd ~/repo && cat > real-walk.ts' < real-walk-arm.ts\nsudo -u walker -H env WALK_PW='made-up-pw-not-real-1' bash -c 'cd ~/repo && timeout 1500 /opt/bun/bin/bun real-walk.ts'\necho \"WALK EXIT $?\"\nsudo cat /var/log/walk-sudo.log | sed -e 's/^.*: //' | cut -c1-160 | sed -e 's/^/WALK SUDOLOG /'\nsudo grep -c 'COMMAND=' /var/log/walk-sudo.log | sed -e 's/^/WALK SUDO-COMMANDS /'\nSH_END\nbash walk.sh 2>&1 | tee walk.log\n"
+    }
+   ]
+  }
+ }
+}
