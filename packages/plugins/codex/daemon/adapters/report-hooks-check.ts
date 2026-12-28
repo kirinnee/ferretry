@@ -31,6 +31,7 @@ export interface ReportHooksCheckPorts {
  */
 export class HostReportHooksCheck implements ReportHooksCheck {
   #saidOff = false;
+  #saidUntrusted = new Set<string>();
 
   constructor(private readonly ports: ReportHooksCheckPorts) {}
 
@@ -42,11 +43,13 @@ export class HostReportHooksCheck implements ReportHooksCheck {
       const result = await this.#hooksList(binary, overlay);
       if (result === undefined) return undefined;
       const trusted = codexSignalHooksTrusted(result);
-      if (!trusted)
+      const executable = `${binary}:${version}`;
+      if (!trusted && !this.#saidUntrusted.has(executable)) {
+        this.#saidUntrusted.add(executable);
         this.ports.warn(
           `Codex ${version} does not read the approval of Ferretry's own hooks as expected; its ferrets start without them`,
         );
-      else await this.#sayWithoutCurl();
+      } else if (trusted) await this.#sayWithoutCurl();
       return trusted;
     } catch {
       return undefined;

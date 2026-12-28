@@ -145,6 +145,7 @@ describe('asking a Codex whether it trusts exactly our report hooks', () => {
     test(`is a no, said once in the log, for a Codex that ${behaviour === 'trusts-all' ? 'trusts the stranger too' : 'hashes in another way'}`, async () => {
       const w = await world(behaviour);
       expect(await w.check.trusted(w.binary, '0.999.0')).toBe(false);
+      expect(await w.check.trusted(w.binary, '0.999.0')).toBe(false);
       expect(w.warnings).toEqual([
         "Codex 0.999.0 does not read the approval of Ferretry's own hooks as expected; its ferrets start without them",
       ]);
