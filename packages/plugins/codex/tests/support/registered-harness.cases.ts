@@ -113,7 +113,7 @@ export function registeredHarnessCases(): void {
     };
     const entriesOf = (run: RunSpec | undefined) => (run?.command.join(' ') ?? '').split('trusted_hash').length - 1;
 
-    test('the FIRST Codex ferret after a daemon start carries our four hooks: Codex was asked before any launch', async () => {
+    test('the FIRST Codex ferret after a daemon start carries our six hooks: Codex was asked before any launch', async () => {
       const box = fixture();
       box.codexPrints('0.174.0');
       const harness = box.build();
@@ -125,7 +125,7 @@ export function registeredHarnessCases(): void {
       expect(box.catalogChildren).toHaveLength(1);
       expect(box.catalogChildren[0]?.kills).toBe(1);
       expect((await harness.start(box.spec(), box.runner, ENV)).ok).toBe(true);
-      expect(entriesOf(box.commands[0])).toBe(4);
+      expect(entriesOf(box.commands[0])).toBe(6);
       // One question for both: the launch did not ask again.
       expect(box.catalogChildren).toHaveLength(1);
     });
