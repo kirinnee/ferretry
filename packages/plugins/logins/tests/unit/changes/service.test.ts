@@ -24,6 +24,7 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
     etag: async () => 'synthetic-etag',
     presets: async () => [],
     machineName: () => 'this machine',
+    newKeys: { add: async () => 'exists', takeBack: async () => false },
     usedBy: async () => [],
     view: async id =>
       id === 'work'

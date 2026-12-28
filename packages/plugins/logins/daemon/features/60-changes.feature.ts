@@ -1,3 +1,4 @@
+import { SecretNameSchema } from '@ferretry/core-vault/contract';
 import type { LoginId } from '../../contract/index.ts';
 import { LOGINS_CONFIG, LoginChanged, LoginsBudget, LoginsUsedBy } from '../../contract/index.ts';
 import { loginChangesPort } from '../lib/changes/port.ts';
@@ -14,7 +15,7 @@ import { type LoginsFeature, built } from './types.ts';
 export default {
   id: 'changes',
   register: f => {
-    const { kernel, hooks, files, late, uses } = f;
+    const { kernel, needs, hooks, files, late, uses } = f;
     const { clock, config, events, log } = kernel;
     const changes: LoginChangeService = new LoginChangeService({
       files,
@@ -27,6 +28,13 @@ export default {
         const users = hooks.provider(LoginsUsedBy, 'runtimes');
         if (users === 'unavailable') throw new Error('nothing answers which runtimes use a login');
         return await users.of(id);
+      },
+      newKeys: {
+        add: async (name, value) => {
+          if (needs.vault.putNew === undefined) throw new Error('this secret store takes no new key from a login');
+          return await needs.vault.putNew(SecretNameSchema.parse(name), value);
+        },
+        takeBack: async name => (await needs.vault.takeBackNew?.(SecretNameSchema.parse(name))) === true,
       },
       runtimesAfter: async change => {
         const users = hooks.provider(LoginsUsedBy, 'runtimes');
