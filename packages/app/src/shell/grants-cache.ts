@@ -75,7 +75,7 @@ interface Entry {
   state: State;
   reading: boolean;
   again: boolean;
-  /** The state is the remembered one, not yet confirmed by a live answer. */
+  /** What is remembered is not yet confirmed by a live answer: the state is the remembered one, or the machine was never asked. */
   seeded: boolean;
   /** Bumped by every answer set: a read that was sent before a later set is older than it and is dropped. */
   sequence: number;
@@ -229,9 +229,9 @@ export class GrantsCache {
    */
   #set(entry: Entry, state: State, asked = true): void {
     entry.sequence += 1;
-    // A seeded (remembered) state that the live read confirms is already stored: only a CHANGE is written.
+    // A state a live answer gave is already stored: only a CHANGE is written. One that no answer gave is not: the first answer counts.
     if (sameState(entry.state, state) && !entry.seeded) return;
-    entry.seeded = false;
+    entry.seeded = !asked;
     this.#remember?.(entry.daemon, state.kind === 'read' ? state.rows : undefined, asked);
     if (sameState(entry.state, state)) return;
     entry.state = state;
