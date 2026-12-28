@@ -59,7 +59,7 @@ describe('the traps: a wrong "no" is as bad as a wrong "yes"', () => {
       { DATABASE_URL: 'postgres://db.example.com/app' },
       { DATABASE_URL: '${secret:DATABASE_URL}' },
       { JIRA_BASE_URL: 'https://jira.example.com' },
-    ])
+    ] as readonly Record<string, string>[])
       for (const [id, own] of Object.entries(OWN).filter(([maker]) => maker !== 'vercel-ai-gateway')) {
         const env = { ANTHROPIC_BASE_URL: own, [preset(id).keyVariable ?? 'ANTHROPIC_AUTH_TOKEN']: KEY };
         expect(hostOf(asked(id, { ...env, ...other })), id).toBe(hostOf(asked(id, env)) as string);
