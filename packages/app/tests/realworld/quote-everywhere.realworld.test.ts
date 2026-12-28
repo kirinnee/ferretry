@@ -115,9 +115,9 @@ const COPIED = [
   },
   {
     name: 'task',
-    path: '/d/ws/board/F1?',
+    path: '/d/ws/board/F101?',
     words: 'a dropped charge is money',
-    token: '&F1',
+    token: '&F101',
   },
 ] as const;
 

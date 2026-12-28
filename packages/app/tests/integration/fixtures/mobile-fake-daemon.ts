@@ -2305,6 +2305,12 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
   if (task !== null) {
     const found = CARDS.find(entry => entry.id === task[1]);
     if (found !== undefined) return json({ card: found, laneSet });
+    const row = BOARD_ROWS.find(entry => entry.id === task[1]);
+    if (row !== undefined)
+      return json({
+        card: { ...row, premise: 'Customers pay through this queue, so a dropped charge is money chased by hand.' },
+        laneSet,
+      });
     return json({ code: 'not-found', error: 'no such card on the fake board' }, 404);
   }
   const match = FERRET_PATH.exec(request.path);
