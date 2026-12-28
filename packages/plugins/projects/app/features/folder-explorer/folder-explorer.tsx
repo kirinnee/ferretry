@@ -14,7 +14,7 @@
  *   beside it instead of blanking it.
  */
 import { Eye, EyeOff, FolderPlus, LayoutGrid, List, TriangleAlert } from 'lucide-react';
-import { type MutableRefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type MutableRefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, cn, Spinner } from '@ferretry/app/ui';
 import type { FolderEntry, FolderListing } from '../../../contract/index.ts';
 import { BROAD_ROOT_WARNING } from '../../lib/registration-model.ts';
@@ -101,6 +101,20 @@ export function FolderExplorer(props: FolderExplorerProps) {
   // home folder (where everybody starts) must not open with an amber warning before anything was chosen.
   const [warnedPath, setWarnedPath] = useState<string | null>(null);
   const warned = useRef<string | null>(null);
+  // The warning stands at the top of a list that may be scrolled far below it, so it is asked INTO VIEW when it comes; only then does it count as
+  // seen, and only a seen warning lets the second press go on.
+  const broadRef = useRef<HTMLParagraphElement>(null);
+  const seen = useRef<string | null>(null);
+  const bringWarningIntoView = useCallback(() => {
+    const note = broadRef.current;
+    if (note === null) return;
+    note.scrollIntoView?.({ block: 'center' });
+    seen.current = warned.current;
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs when the warning for the open folder appears.
+  useLayoutEffect(() => {
+    if (warnedPath !== null && listing?.path === warnedPath) bringWarningIntoView();
+  }, [warnedPath, listing?.path, bringWarningIntoView]);
   const [committing, setCommitting] = useState(false);
   // The press is held back at once, but the button only shows its wait mark after 300 ms: a fast read changes nothing to the eye.
   const [showWait, setShowWait] = useState(false);
@@ -167,9 +181,16 @@ export function FolderExplorer(props: FolderExplorerProps) {
         // A broad root (the whole home) that is CHOSEN shows its warning and STAYS with it; the next press goes on.
         // (A press on the open folder itself carries no verdict of its own: the listing's is the one that counts.)
         const broadRoot = answer.broad === true || (typed === null && openBroad);
-        if (mode === 'choose' && broadRoot && props.warnBroad !== false && warned.current !== answer.path) {
+        if (
+          mode === 'choose' &&
+          broadRoot &&
+          props.warnBroad !== false &&
+          (warned.current !== answer.path || seen.current !== answer.path)
+        ) {
           warned.current = answer.path;
           setWarnedPath(answer.path);
+          // Asked again: the warning may have been scrolled out of sight since.
+          bringWarningIntoView();
           // A quick second click must not go past the warning that has just opened.
           latchedUntil.current = Date.now() + 700;
           return stale;
@@ -182,7 +203,7 @@ export function FolderExplorer(props: FolderExplorerProps) {
       }
     },
     // biome-ignore lint/correctness/useExhaustiveDependencies: props.warnBroad is read at the press
-    [openPath, openBroad, openSpelled, onResolveTyped, onOpen, loading, props.warnBroad],
+    [openPath, openBroad, openSpelled, onResolveTyped, onOpen, loading, props.warnBroad, bringWarningIntoView],
   );
   const commit = useCallback((): Promise<CommitResult> => run(pending, 'choose'), [run, pending]);
   const go = useCallback(
@@ -320,7 +341,8 @@ export function FolderExplorer(props: FolderExplorerProps) {
       {listing.broad === true && props.warnBroad !== false && warnedPath === listing.path && (
         <p
           className="m-0 flex items-start gap-xs text-meta leading-base text-warn"
-          role="status"
+          ref={broadRef}
+          role="alert"
           data-explorer-broad=""
         >
           <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
