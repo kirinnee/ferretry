@@ -4,8 +4,9 @@
  */
 
 import { X } from 'lucide-react';
-import { type ReactNode, useContext, useState } from 'react';
+import { type ReactNode, useContext, useRef, useState } from 'react';
 import { Button, ItemNumber, type ItemNumberFacts, type ItemNumberKind } from '../../shell.ts';
+import { useHeadOver } from '../../hooks/use-head-over.ts';
 import { DeckHeadContext } from '../deck/deck-head.ts';
 import { AskSteps } from './ask-steps.tsx';
 
@@ -35,8 +36,10 @@ export function AskHead({
   const deck = useContext(DeckHeadContext);
   const [pressed, setPressed] = useState<boolean | null>(null);
   const whole = pressed ?? shownWhole;
+  const head = useRef<HTMLElement>(null);
+  useHeadOver(head);
   return (
-    <header className="fy-ask-head">
+    <header className="fy-ask-head" ref={head}>
       <div className="fy-ask-page__title">
         <h1 className="fy-ask-head__heading">
           <button
