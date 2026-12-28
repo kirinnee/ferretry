@@ -560,6 +560,8 @@ export interface ReferenceResolvers {
 
 export interface RemarkReferencesOptions {
   readonly resolvers?: ReferenceResolvers;
+  /** The text is one that is approved: a token stays the letters it was written with, never a name in their place (see {@link withoutName}). */
+  readonly asWritten?: boolean;
 }
 
 /**
@@ -975,6 +977,16 @@ export function referenceTitle(reference: ResolvedReference): string {
   }
 }
 
+/**
+ * A proved reference without the name its proof gave it. In a text that is approved a name must not stand where the token was written: whoever
+ * named the file, the shell or the page would put words into the sentence a person says yes to.
+ */
+export function withoutName(reference: ResolvedReference): ResolvedReference {
+  if (reference.kind !== 'surface' || reference.label === undefined) return reference;
+  const { label: _name, ...rest } = reference;
+  return rest;
+}
+
 /** What a tombstone SAYS: a file its name (the token carries a digit run of its id), anything else the token as written. */
 export function closedSurfaceText(reference: SurfaceReference, raw: string): string {
   if (reference.surface !== 'attachment') return raw;
@@ -1097,7 +1109,12 @@ function alignSource(source: string, value: string): SourceAlignment {
   return { escaped, limit: Number.POSITIVE_INFINITY };
 }
 
-function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: SourceAlignment): MdNode[] | null {
+function linkifyText(
+  value: string,
+  resolvers: ReferenceResolvers,
+  alignment: SourceAlignment,
+  asWritten: boolean,
+): MdNode[] | null {
   const output: MdNode[] = [];
   let cursor = 0;
   let changed = false;
@@ -1105,7 +1122,8 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
     // An escaped token is prose the author asked for, so it is not a link and not
     // a tombstone either: the reader wrote the bytes on purpose.
     if (match.start >= alignment.limit || alignment.escaped.has(match.start)) continue;
-    const resolved = resolveReference(match.reference, resolvers);
+    const proved = resolveReference(match.reference, resolvers);
+    const resolved = proved !== null && asWritten ? withoutName(proved) : proved;
     // A surface the owner proved GONE is the one case where absence is itself
     // evidence worth painting. It is a `delete` node, so it is inert by
     // construction: there is no href to forge and nothing to click.
@@ -1119,7 +1137,7 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
             title: closedSurfaceTitle(match.reference),
           },
         },
-        children: [{ type: 'text', value: closedSurfaceText(match.reference, match.raw) }],
+        children: [{ type: 'text', value: asWritten ? match.raw : closedSurfaceText(match.reference, match.raw) }],
       });
       cursor = match.end;
       changed = true;
@@ -1161,7 +1179,7 @@ function nodeSource(node: MdNode, source: string | null): string | null {
   return source.slice(start, end);
 }
 
-function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: string | null): void {
+function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: string | null, asWritten: boolean): void {
   if (SKIP_CHILDREN.has(node.type) || !node.children) return;
   const children: MdNode[] = [];
   for (const child of node.children) {
@@ -1170,10 +1188,10 @@ function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: stri
       // No recoverable source is not evidence of an escape: a synthesised node
       // carries no author's backslash to honour.
       const alignment = raw === null ? WHOLE : alignSource(raw, child.value);
-      children.push(...(linkifyText(child.value, resolvers, alignment) ?? [child]));
+      children.push(...(linkifyText(child.value, resolvers, alignment, asWritten) ?? [child]));
       continue;
     }
-    transformNode(child, resolvers, source);
+    transformNode(child, resolvers, source, asWritten);
     children.push(child);
   }
   node.children = children;
@@ -1188,9 +1206,9 @@ function transformNode(node: MdNode, resolvers: ReferenceResolvers, source: stri
  * in the source: see `alignSource`.
  */
 export function remarkReferences(options: RemarkReferencesOptions = {}) {
-  const { resolvers } = options;
+  const { resolvers, asWritten = false } = options;
   return (tree: MdNode, file?: MdFile): void => {
     if (!resolvers) return;
-    transformNode(tree, resolvers, typeof file?.value === 'string' ? file.value : null);
+    transformNode(tree, resolvers, typeof file?.value === 'string' ? file.value : null, asWritten);
   };
 }
