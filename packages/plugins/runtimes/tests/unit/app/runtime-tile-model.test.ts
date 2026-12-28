@@ -4,7 +4,9 @@ import { type AccountPickerOption, accountPickerOptions } from '../../../app/lib
 import {
   blockedReason as reasonAt,
   limitLiftsAt,
+  needsSetup,
   noneCanStartLine,
+  noneCanStartWords,
   OLD_READING,
   foldedWords,
   readingIsOld,
@@ -161,6 +163,33 @@ describe('noneCanStartLine', () => {
   it('says only that none can start when no time is known', () => {
     const none = optionOf(null, { available: false, unavailableReason: 'Claude is not installed' });
     expect(noneCanStartLine([none, optionOf({ authOk: false })], NOW, timeOf)).toBe('No runtime can start now.');
+  });
+});
+
+describe('noneCanStartWords', () => {
+  const signedOut = (wrapper: string) =>
+    optionOf({ authOk: false }, { wrapper, available: false, unavailableReason: 'Needs sign-in' });
+
+  it('on the first day (every runtime waits for a person) says what to do, not only that none can start', () => {
+    expect(noneCanStartWords([signedOut('a'), signedOut('b')], NOW, timeOf)).toBe(
+      'No runtime is ready yet. Sign in to one to start a ferret.',
+    );
+    expect(needsSetup(signedOut('a'))).toBe(true);
+  });
+
+  it('keeps the old line, with the time it is back, when one only waits for its quota', () => {
+    const spent = optionOf(
+      { atLimit: true, authOk: true, retryAt: NOW + 2 * HOUR },
+      { wrapper: 'a', available: false, unavailableReason: 'At its limit' },
+    );
+    expect(needsSetup(spent)).toBe(false);
+    expect(noneCanStartWords([spent, signedOut('b')], NOW, timeOf)).toBe(
+      `No runtime can start now. The first one is back at ${timeOf(NOW + 2 * HOUR)}.`,
+    );
+  });
+
+  it('is the old line for nothing blocked at all (never an empty claim of "sign in")', () => {
+    expect(noneCanStartWords([], NOW, timeOf)).toBe('No runtime can start now.');
   });
 });
 
