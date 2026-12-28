@@ -2,12 +2,13 @@
  * THE WATCH CARD (`ask:loops`, key `loops.watch:<task>:<digest>`): a watch waits for the owner's approval. The card reads the
  * watch LIVE (`GET /v1/watches/:task`), never from the item's words, and shows the WHOLE of what would run: the command or
  * target wrapped and never cut with hidden characters made visible, the folder, how often, the time limit, until when, what
- * wakes it and who is woken. Approve sends the digest of the row that is SHOWN; Reject stops the watch.
+ * wakes it and who is woken. Approve sends the digest of the row that is SHOWN; Not needed stops the watch. When another command stands there
+ * after a read, nothing can be pressed under what was read: the new one is drawn, with its buttons, only after a press asks for it.
  */
 import { Button } from '@ferretry/app/ui';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
-import { type ReactNode, useState } from 'react';
-import { type LoopsAskCard, WATCH_APPROVAL_ON_AGENDA, WatchEndpoints, type WatchRow } from '../../../contract/index.ts';
+import { type ReactNode, useEffect, useState } from 'react';
+import { type LoopsAskCard, WatchEndpoints, type WatchRow } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { useLiveRead } from '../../hooks/use-live-read.ts';
 import { pacific } from '../../views/pacific.ts';
@@ -16,6 +17,8 @@ import {
   folderOf,
   holdsHiddenCharacters,
   limitWords,
+  LOOK_FIRST,
+  messageWords,
   refusalWords,
   TARGET_LABEL,
   wakeLines,
@@ -105,6 +108,7 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
           ))}
         </ul>
       </Fact>
+      <Fact label="Messages">{messageWords(row)}</Fact>
       <Fact label="Woken (name written by the ferret)">
         <VisibleText text={spec.wake} />
       </Fact>
@@ -120,19 +124,25 @@ function WatchBody({
   card,
   row,
   reload,
-  approvalOn,
+  changed,
+  showNew,
+  refusal,
+  setRefusal,
 }: {
   readonly client: Client;
   readonly card: WatchAsk;
   readonly row: WatchRow;
   readonly reload: () => void;
-  /** Whether the card offers Approve and Reject at all (the switch of the agenda approval). */
-  readonly approvalOn: boolean;
+  /** The watch is another one now than the row drawn here: nothing of it may be pressed. */
+  readonly changed: boolean;
+  readonly showNew: () => void;
+  readonly refusal: string | null;
+  readonly setRefusal: (refusal: string | null) => void;
 }): ReactNode {
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
   const settled = settledOf(row);
   const { target, kind } = row.spec.probe;
+  const waiting = settled === undefined;
   // No known folder means no known place for the command to run: the daemon refuses an approval then, so none is offered.
   const unreadableFolder = folderOf(row) === undefined;
 
@@ -152,7 +162,7 @@ function WatchBody({
       else
         await client.call('POST /v1/watches/:task/stop', {
           params: { task: card.task },
-          // Reject names the start he SAW: a card out of date is refused, read again, and its new digest shown, not sent.
+          // Not needed names the start that was SEEN: a card out of date is refused, read again, and its new digest shown, not sent.
           body: { digest: row.digest },
         });
     } catch (failure) {
@@ -187,19 +197,25 @@ function WatchBody({
         </p>
       ) : null}
       <WatchFacts row={row} />
-      {row.digest === card.digest ? null : (
+      {changed ? (
+        <div className="fy-ask-card__actions">
+          <p className="fy-ask-card__line" data-changed-now="" role="status">
+            This watch changed. What is shown is the old one, and nothing of it can be approved.
+          </p>
+          <Button className="fy-ask-card__button" data-show-new="" onClick={showNew} type="button" variant="primary">
+            Show the new one
+          </Button>
+        </div>
+      ) : row.digest === card.digest ? null : (
         <p className="fy-ask-card__line" data-changed="" role="status">
           This watch changed after you were asked. What is shown is what it is now, and what Approve would approve.
         </p>
       )}
-      {settled === undefined && !approvalOn ? (
-        <p className="fy-ask-card__line" data-approval-off="">
-          Approving a watch from the agenda is switched off for now. Only the owner approves it, by typing{' '}
-          <code>{SHOWN_COMMANDS.watchApprove(card.task, row.digest)}</code> himself after reading it with{' '}
-          <code>{SHOWN_COMMANDS.watchShow(card.task)}</code>. Nothing runs until then.
-        </p>
-      ) : settled === undefined ? (
+      {changed ? null : waiting ? (
         <div className="fy-ask-card__actions">
+          <p className="fy-ask-card__line" data-look-first="">
+            {LOOK_FIRST[kind]}
+          </p>
           {unreadableFolder ? null : (
             <Button
               busy={sending === 'approve'}
@@ -216,14 +232,14 @@ function WatchBody({
           )}
           <Button
             busy={sending === 'reject'}
-            busyLabel="Rejecting…"
+            busyLabel="Stopping…"
             className="fy-ask-card__button"
             data-ask-reject=""
             disabled={sending !== null}
             onClick={() => void act('reject')}
             type="button"
           >
-            Reject
+            Not needed
           </Button>
           {unreadableFolder ? (
             <p className="fy-ask-card__line" data-no-approve="">
@@ -236,18 +252,18 @@ function WatchBody({
           <p className="fy-ask-card__line" data-settled={settled} role="status">
             {SETTLED[settled]}
           </p>
-          {settled === 'approvedUnreadable' && approvalOn ? (
+          {settled === 'approvedUnreadable' ? (
             <div className="fy-ask-card__actions">
               <Button
                 busy={sending === 'reject'}
-                busyLabel="Rejecting…"
+                busyLabel="Stopping…"
                 className="fy-ask-card__button"
                 data-ask-reject=""
                 disabled={sending !== null}
                 onClick={() => void act('reject')}
                 type="button"
               >
-                Reject
+                Not needed
               </Button>
             </div>
           ) : null}
@@ -262,19 +278,20 @@ function WatchBody({
   );
 }
 
-export function WatchCard({
-  client,
-  card,
-  approvalOn = WATCH_APPROVAL_ON_AGENDA,
-}: {
-  readonly client: Client;
-  readonly card: WatchAsk;
-  readonly approvalOn?: boolean;
-}): ReactNode {
+export function WatchCard({ client, card }: { readonly client: Client; readonly card: WatchAsk }): ReactNode {
   const { state, reload } = useLiveRead(
     () => endpointsClient(WatchEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
     [client, card.task],
   );
+  // The row the owner reads. A later read replaces it by itself only while it is the same watch (its digest).
+  const [read, setRead] = useState<WatchRow | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const live = state.kind === 'ready' ? state.value : null;
+  const same = live !== null && (read === null || read.digest === live.digest);
+  const drawn = same ? live : read;
+  useEffect(() => {
+    if (same) setRead(live);
+  }, [same, live]);
   if (state.kind === 'reading')
     return (
       <p className="fy-ask-card__line" data-ask-card="watch" data-watch-state="reading" role="status">
@@ -282,5 +299,19 @@ export function WatchCard({
       </p>
     );
   if (state.kind === 'failed') return <WatchUnreadable task={card.task} why={state.why} />;
-  return <WatchBody approvalOn={approvalOn} card={card} client={client} reload={reload} row={state.value} />;
+  return (
+    <WatchBody
+      card={card}
+      changed={!same}
+      client={client}
+      refusal={refusal}
+      reload={reload}
+      row={drawn ?? state.value}
+      setRefusal={setRefusal}
+      showNew={() => {
+        setRefusal(null);
+        setRead(live);
+      }}
+    />
+  );
 }

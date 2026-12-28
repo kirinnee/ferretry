@@ -15,6 +15,7 @@ import {
   type Decision,
   decideWatch,
   dueTick,
+  MAX_WATCH_MESSAGES,
   nextRunAt,
   type Observation,
   recordCheck,
@@ -59,16 +60,35 @@ export interface Settled {
   readonly reason: string;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How a Log line that found something ends, so that the messages of a day can be counted from the lines alone. Only a line that ENDS in {@link TOLD} or
+ * {@link TOLD_HEARD} was a message.
+ */
+export const TOLD = ' (told)';
+/** The lead heard and cured it (`fy watch heard`): the next finding is new ({@link sameThing}), but the message was sent and counts. */
+export const TOLD_HEARD = ' (told, heard)';
+/** Found, and kept without a message: the messages of today are used up. */
+export const HELD = ' (waits in the Log)';
+/** Its message went out as one with a later one: it was none of its own. */
+export const FOLDED = ' (told with a later one)';
 /** The lead must know that silence does not mean it is over, and how to hear of it at once after a cure. */
-const once = (task: string): string =>
+export const once = (task: string): string =>
   `While the checks find only this, you hear of it once a day. Cured? \`${SHOWN_COMMANDS.watchHeard(task)}\`: then you hear at once if it comes back.`;
 const SEEN = ' (already reported)';
-/** The Log line the lead has heard and cured (`fy watch heard`): it is like no finding, so the next one is new ({@link sameThing}). No longer than {@link SEEN}. */
+/** Heard, on a line that was no message. */
 const HEARD = ' (heard)';
-/** The Log line of the last check, once its lead said "I cured it". */
-export const heardReason = (reason: string): string => `${reason.replace(SEEN, '').replace(HEARD, '')}${HEARD}`;
-const reasonOf = ({ reason }: Decision): string => `${reason.code}: ${reason.detail}`.slice(0, 300 - SEEN.length);
+const without = (reason: string, ends: readonly string[]): string => {
+  const end = ends.find(each => reason.endsWith(each));
+  return end === undefined ? reason : reason.slice(0, -end.length);
+};
+/** The Log line of the last check, once its lead said "I cured it". A message stays a message: hearing it never gives another one. */
+export const heardReason = (reason: string): string => {
+  if (reason.endsWith(TOLD_HEARD) || reason.endsWith(HEARD) || reason.endsWith(HELD)) return reason;
+  const quietly = [SEEN, FOLDED].some(end => reason.endsWith(end));
+  return `${without(reason, [SEEN, FOLDED, TOLD])}${quietly ? HEARD : TOLD_HEARD}`;
+};
+const reasonOf = ({ reason }: Decision): string => `${reason.code}: ${reason.detail}`.slice(0, 300 - FOLDED.length);
 
 /**
  * Whether this check only sees again what the check before already told: that one woke the lead too (no quiet run stands between them) for the same rules,
@@ -87,7 +107,7 @@ const sameThing = (
   }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick' | 'owed' | 'last'>,
   decision: Decision,
 ): boolean => {
-  if (owed === true || last?.replace(SEEN, '') !== reasonOf(decision)) return false;
+  if (owed === true || last === undefined || without(last, [SEEN, FOLDED, TOLD]) !== reasonOf(decision)) return false;
   if (decision.reason.code !== 'rule-hit' || stats.checks === 0 || stats.quietRun > 0 || stats.failuresInARow > 0)
     return false;
   const day = (at: Instant): number => Math.floor((epochMs(at) - epochMs(stats.startedAt)) / DAY_MS);
@@ -106,6 +126,8 @@ export interface SettleInput {
   readonly brokenAfter: number;
   /** A wake of this watch still waits to be sent. */
   readonly owed?: boolean;
+  /** The messages this watch sent in the 24 hours before this check. */
+  readonly told: number;
   /** What the Log says of the check before: the rules that hit then are read from it. */
   readonly last?: string | undefined;
   readonly format: TimeFormatter;
@@ -121,11 +143,13 @@ export const settle = (input: SettleInput): Settled => {
   const decision = decideWatch(spec, observation, stats, input.verdicts?.api, input.verdicts?.model, brokenAfter);
   const broken = decision.reason.code === 'probe-broken';
   const repeat = (broken && input.brokenReported) || sameThing(input, decision);
-  const stillBroken = observation.status === 'ok' ? false : input.brokenReported || broken;
   const outcome = decision.outcome;
+  // The messages of a day are used up: it is kept in the Log, and a broken probe counts as not said yet.
+  const held = outcome === 'wake' && !repeat && input.told >= MAX_WATCH_MESSAGES;
+  const stillBroken = observation.status === 'ok' ? false : input.brokenReported || (broken && !held);
   const told = wakeLine(stats, observation, decision, input.format);
   const line =
-    outcome !== 'wake' || repeat
+    outcome !== 'wake' || repeat || held
       ? undefined
       : decision.reason.code === 'rule-hit'
         ? `${told} ${once(input.task)}`
@@ -137,6 +161,6 @@ export const settle = (input: SettleInput): Settled => {
     outcome,
     wake: line,
     brokenReported: stillBroken,
-    reason: `${reasonOf(decision)}${repeat ? SEEN : ''}`,
+    reason: `${reasonOf(decision)}${outcome !== 'wake' ? '' : repeat ? SEEN : held ? HELD : TOLD}`,
   };
 };
