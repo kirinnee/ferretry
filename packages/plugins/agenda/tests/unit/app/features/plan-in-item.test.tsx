@@ -133,6 +133,7 @@ const open = async (
     const { raiseKey: _key, ...listed } = item;
     world.daemon.pages[''] = page([row(10, listed as never)]);
     world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
+    world.daemon.agendas.A10 = roundOf(options.tabs ?? COPY, { id: 'A10' });
   }
   if (options.links !== undefined)
     Object.assign((world.daemon.agendas.A9 as { agenda: Record<string, unknown> }).agenda, {
@@ -359,6 +360,31 @@ describe('the plan in its item', () => {
       await settle();
       expect(seen(root).split('Before you say yes:')).toHaveLength(2);
       await mounted?.unmount();
+    }
+  });
+
+  it('opens at its top, where what to look at stands: on coming back to its tab and with a new version; a re-read and any other tab move nothing', async () => {
+    for (const options of [{}, { panel: false }, { key: 'board.design:F12:v4', tabs: [] }] as const) {
+      const { root, tabs, tell, goOn } = await open({ ...options, next: true });
+      const sheet = (): HTMLElement => root.querySelector<HTMLElement>('.fy-ask-sheet') as HTMLElement;
+      const plan = tabs().find(each => each.startsWith('> '));
+      expect(plan).not.toBe('> Overview');
+      const own = root.querySelector('[data-item-tab][aria-selected="true"]')?.getAttribute('data-item-tab');
+      sheet().scrollTop = 700;
+      await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
+      expect(sheet().scrollTop).toBe(700);
+      await click(root, '[data-item-tab="item:overview"]');
+      await settle();
+      expect(sheet().scrollTop).toBe(700);
+      await click(root, `[data-item-tab="${own}"]`);
+      await settle();
+      expect(tabs()).toContain(plan as string);
+      expect(sheet().scrollTop).toBe(0);
+      sheet().scrollTop = 700;
+      await goOn('A10');
+      expect(sheet().scrollTop).toBe(0);
+      await mounted?.unmount();
+      mounted = null;
     }
   });
 
@@ -661,7 +687,7 @@ describe('the documents of the task an item is about', () => {
   it('stand in an item that names its task only in its words; one that is not there has no tab and no error', async () => {
     const words = { tasks: [], artifacts: [] };
     const named = await open({ over: OWN, documents: ALL.slice(3), tabs: [COST], links: words, premise: 'For &F12.' });
-    expect(named.tabs()).toEqual(['> Cost', 'Spec', 'Plans']);
+    expect(named.tabs()).toEqual(['> Overview', 'Cost', 'Spec', 'Plans', 'More']);
     // A name in a sentence is no yes: the spec is only read here, and the item that asks is one press away.
     await click(named.root, '[data-item-tab="work:F12:spec"]');
     await settle();
@@ -669,7 +695,8 @@ describe('the documents of the task an item is about', () => {
     expect(named.given.at(-1)?.onActions).toBeUndefined();
     expect(named.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('waits for your yes');
     await named.hear(null);
-    expect(named.tabs()).toEqual([]);
+    expect(named.tabs()).toEqual(['> Overview', 'Cost', 'More']);
+    await click(named.root, `[data-item-tab="${COST.id}"]`);
     expect(named.root.textContent).toContain('Two pots of paint.');
     expect(named.root.querySelector('[role="alert"]')).toBeNull();
   });
