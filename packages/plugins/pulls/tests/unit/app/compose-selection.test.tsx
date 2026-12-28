@@ -160,3 +160,102 @@ describe('selecting diff lines', () => {
     await mounted.unmount();
   });
 });
+
+/** The lines as the app draws them in one column: each says its number on both sides, and its sign stands before its words. */
+describe('where a quote of a change says its words are', () => {
+  const line = (path: string, kind: 'context' | 'add' | 'del', was: number | undefined, now: number | undefined) => (
+    <div
+      data-diff-line={kind}
+      data-diff-now={now}
+      data-diff-number={now ?? was}
+      data-diff-path={path}
+      data-diff-side={now === undefined ? 'left' : 'right'}
+      data-diff-was={was}
+      key={`${path}${String(was)}/${String(now)}`}
+    >
+      <span aria-hidden="true">{kind === 'add' ? '+' : ' '}</span>
+      <span data-text={`${path}:${String(was ?? '')}/${String(now ?? '')}`}>{`${kind} ${String(now ?? was)}`}</span>
+    </div>
+  );
+  const change = (
+    <DiffSelectionScope>
+      <div>
+        {line('src/a.ts', 'context', 10, 20)}
+        {line('src/a.ts', 'del', 11, undefined)}
+        {line('src/a.ts', 'del', 12, undefined)}
+        {line('src/a.ts', 'add', undefined, 21)}
+        {line('src/a.ts', 'add', undefined, 22)}
+        {line('src/a.ts', 'context', 13, 23)}
+        {line('src/b.ts', 'context', 1, 1)}
+        <div
+          data-diff-line="context"
+          data-diff-now="7"
+          data-diff-number="5"
+          data-diff-path="src/c.ts"
+          data-diff-side="left"
+        >
+          <span data-text="half">the old half</span>
+        </div>
+      </div>
+    </DiffSelectionScope>
+  );
+  const quoted = async (mark: (at: (name: string) => Node) => void): Promise<string> => {
+    const mounted = await mount(frame(change));
+    mark(name => textOf(mounted.container, `[data-text="${name}"]`));
+    await settleUntil(() => actions(mounted, 'diff') !== null, 'the diff actions', interact);
+    const quote = must(actions(mounted, 'diff')?.querySelector('button'), 'Quote');
+    await interact(() => (quote as HTMLButtonElement).click());
+    const { value } = must(mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]'), 'box');
+    await mounted.unmount();
+    return value.split('\n')[0] ?? '';
+  };
+  const marks: readonly (readonly [string, (at: (name: string) => Node) => void, string])[] = [
+    [
+      'over a removed line and the new ones: the new lines',
+      at => select(at('src/a.ts:12/'), at('src/a.ts:/22')),
+      '> `src/a.ts:21-22`',
+    ],
+    [
+      'from an unchanged line over the whole change: the new lines',
+      at => select(at('src/a.ts:10/20'), at('src/a.ts:/21')),
+      '> `src/a.ts:20-21`',
+    ],
+    [
+      'over an unchanged line and removed ones: the old side has them all',
+      at => select(at('src/a.ts:10/20'), at('src/a.ts:12/')),
+      '> `src/a.ts:10-12 (old side)`',
+    ],
+    [
+      'on into the next file: the lines of the first',
+      at => select(at('src/a.ts:/22'), at('src/b.ts:1/1')),
+      '> `src/a.ts:22-23`',
+    ],
+    [
+      'three clicks on a line end at the start of the next one: that line alone',
+      at => select(at('src/a.ts:/21'), at('src/a.ts:/22'), 0),
+      '> `src/a.ts:21`',
+    ],
+    [
+      'three clicks that end behind the sign of the next line: the same',
+      at => select(at('src/a.ts:/21'), must(at('src/a.ts:/22').parentElement?.parentElement, 'the next line'), 1),
+      '> `src/a.ts:21`',
+    ],
+    ['an unchanged line on the old half: its new number', at => select(at('half'), at('half')), '> `src/c.ts:7`'],
+  ];
+  for (const [name, mark, head] of marks) it(name, async () => expect(await quoted(mark)).toBe(head));
+
+  it('a mark that begins behind the last letter of a line does not name that line', async () => {
+    expect(
+      await quoted(at => {
+        const from = at('src/a.ts:/21');
+        const range = document.createRange();
+        range.setStart(from, (from.textContent ?? '').length);
+        range.setEnd(at('src/a.ts:/22'), 4);
+        const selection = must(window.getSelection(), 'a selection');
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+      }),
+    ).toBe('> `src/a.ts:22`');
+  });
+});
