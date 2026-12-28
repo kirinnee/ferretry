@@ -39,13 +39,17 @@ function PageBack({
   );
 }
 
-/** The first line of a page stays while the page scrolls: a link can lead far down, and the way back is still there. */
-const STAYS = 'sticky top-0 z-10 flex items-center justify-between gap-md bg-bg py-1';
+/**
+ * The first line of a page stays while the page scrolls: a link can lead far down, and the way back is still there. What scrolls must have no
+ * room above it (`pt-0`), or the page shows through there, and it must not stand in a grid (its row would hold it).
+ */
+export const STAYS = 'sticky top-0 z-10 bg-bg py-1';
+const BAR = `${STAYS} flex items-center justify-between gap-md`;
 
-/** The first line of a whole page: Back, and what the page puts at its end. Put it BEFORE the page's grid, not in it (a grid row holds it). */
+/** The first line of a whole page: Back, and what the page puts at its end. */
 export function PageBar({ children, ...way }: Parameters<typeof PageBack>[0] & { readonly children?: ReactNode }) {
   return (
-    <div className={`mx-auto w-full max-w-4xl ${STAYS}`}>
+    <div className={`mx-auto w-full max-w-4xl ${BAR}`}>
       <PageBack {...way} />
       {children}
     </div>
@@ -55,7 +59,7 @@ export function PageBar({ children, ...way }: Parameters<typeof PageBack>[0] & {
 /** The first line of a page beside a chat: Back, and the whole page. */
 export function SideBar({ side, children }: { readonly side: SideWay; readonly children?: ReactNode }) {
   return (
-    <div className={STAYS}>
+    <div className={BAR}>
       <button className={quiet} data-pull-back="list" onClick={side.onBack} type="button">
         <ArrowLeft aria-hidden="true" size={14} /> Back
       </button>
