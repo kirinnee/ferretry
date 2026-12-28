@@ -23,8 +23,13 @@ const info = (patch: Partial<ProjectInfo> = {}): ProjectInfo =>
     ...patch,
   }) as ProjectInfo;
 
-async function boot(github: FakeGithub, project: ProjectInfo | undefined = info()) {
+async function boot(
+  github: FakeGithub,
+  project: ProjectInfo | undefined = info(),
+  more: Pick<Parameters<typeof testHost>[0], 'redaction'> = {},
+) {
   return await testHost({
+    ...more,
     plugins: [daemon],
     gate: new StandInAdmission(() => ownerStanding()),
     clock: fixedClock(NOW),
@@ -70,6 +75,59 @@ function passing(github: FakeGithub) {
     ],
   });
 }
+
+describe('the names of a run’s steps', () => {
+  /** A step without a name is called by its command, and a command can hold a value this machine keeps secret. */
+  const named = (github: FakeGithub, name: string) =>
+    seedCi(github, {
+      pr: 7,
+      runs: [ghRun({ id: 100 })],
+      jobs: {
+        100: [ghJob({ id: 1001, name: 'build', start: 10, end: 70, steps: [ghStep(1, { name, start: 10, end: 70 })] })],
+      },
+    });
+  const paths = [`${runsPath}?pr=7`, `${runsPath}/100`];
+
+  test('leave as marks from the list and from the one run', async () => {
+    const github = new FakeGithub();
+    named(github, 'Run pump --key hunter2-value');
+    const host = await boot(github, info(), {
+      redaction: {
+        read: async fn =>
+          await fn({ text: (text: string) => text.replaceAll('hunter2-value', '[secret:PUMP]') } as never),
+      },
+    });
+    for (const path of paths) {
+      const answer = await host.request('GET', path, { as: owner() });
+      expect(answer.status).toBe(200);
+      const body = String(answer.body);
+      expect(body).not.toContain('hunter2-value');
+      expect(body).toContain('Run pump --key [secret:PUMP]');
+    }
+  });
+
+  test('a mark longer than what it hides still fits the answer, and a masker that fails refuses both reads', async () => {
+    const github = new FakeGithub();
+    named(github, `Run ${'k'.repeat(400)}`);
+    const long = await boot(github, info(), {
+      redaction: { read: async fn => await fn({ text: (text: string) => text.replaceAll('k', '[mark]') } as never) },
+    });
+    const run = CiRunSchema.parse((await long.request('GET', `${runsPath}/100`, { as: owner() })).json());
+    expect(run.jobs[0]?.steps[0]?.name).toHaveLength(500);
+    const shut = await boot(github, info(), {
+      redaction: {
+        read: async () => {
+          throw new Error('the vault is shut');
+        },
+      },
+    });
+    for (const path of paths) {
+      const answer = await shut.request('GET', path, { as: owner() });
+      expect(answer.status).toBeGreaterThanOrEqual(500);
+      expect(String(answer.body)).not.toContain('kkk');
+    }
+  });
+});
 
 describe('GET …/runs', () => {
   test('a pull request’s runs: Actions runs with jobs and steps, then other CI as one bar; newest first; contract-valid', async () => {
