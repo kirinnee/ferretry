@@ -10,7 +10,7 @@ import { isArchived } from '../archive/archive-model.ts';
 import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { ProjectMore } from './project-more.tsx';
 
-/** The longest name (in letters) that still stands whole on a 390 px phone beside "Start a ferret" ("atomi" and "Orchard" were cut there). */
+/** The longest name (in letters) that still stands whole on a 390 px phone beside "Start a ferret" (a five-letter name and a seven-letter one were cut there). */
 export const PHONE_LONG_START_NAME = 4;
 
 /**
@@ -101,7 +101,7 @@ export function ProjectHeader({
           type="button"
           onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
         >
-          {/* A phone: the NAME comes first ("Orchard" stood as "Or…" beside "Start a ferret"); only a very short name leaves room for the long words, else "Start"; the whole words stay the button's own (aria-label). */}
+          {/* A phone: the NAME comes first (a seven-letter name stood as "Fe…" beside "Start a ferret"); only a very short name leaves room for the long words, else "Start"; the whole words stay the button's own (aria-label). */}
           <span aria-hidden="true" className="sm:hidden">
             {project.name.length <= PHONE_LONG_START_NAME ? 'Start a ferret' : 'Start'}
           </span>
