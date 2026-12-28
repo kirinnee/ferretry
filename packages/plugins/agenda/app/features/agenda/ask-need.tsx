@@ -17,6 +17,8 @@ export interface AskChoice {
   /** What picking it means, under its label. */
   readonly detail?: string | undefined;
   readonly recommended?: boolean;
+  /** `danger`: this press cannot be taken back; `calm`: the harmless answer beside it. */
+  readonly tone?: 'danger' | 'calm' | undefined;
   readonly onPress: () => void;
 }
 
@@ -237,7 +239,13 @@ export function AskNeed({
                     disabled={disabled || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)}
                     onClick={choice.onPress}
                     type="button"
-                    variant={choices.length === 1 && choice.label === 'Got it' ? 'primary' : 'secondary'}
+                    variant={
+                      choice.tone === 'danger'
+                        ? 'destructive'
+                        : choices.length === 1 && choice.label === 'Got it'
+                          ? 'primary'
+                          : 'secondary'
+                    }
                   >
                     <span className="fy-ask-choice__words">
                       <span className="fy-ask-choice__top">

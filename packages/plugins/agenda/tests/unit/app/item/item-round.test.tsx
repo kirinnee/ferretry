@@ -11,6 +11,7 @@ import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -26,6 +27,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // A page that opens right after an answer takes no press and no focus for half a second: no row may leave that to the next one.
+  answeredNotice.clear();
 });
 
 const STEPS = [
@@ -63,9 +66,15 @@ const agendaOf = (page: unknown, action: unknown = STEPS_FORM) => ({
 });
 const open = async (
   agenda: unknown,
-  extra: { readonly deck?: AskDeckSeam; readonly onBack?: () => void; readonly title?: string } = {},
+  extra: {
+    readonly deck?: AskDeckSeam;
+    readonly onBack?: () => void;
+    readonly title?: string;
+    readonly routes?: NonNullable<ReturnType<typeof askWorld>['daemon']['routes']>;
+  } = {},
 ) => {
   const world = askWorld();
+  if (extra.routes !== undefined) world.daemon.routes = extra.routes;
   world.daemon.asks.A9 = full(9, {
     type: 'agenda',
     from: undefined,
@@ -674,5 +683,35 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
     flushKept();
     expect(left).toBe(1);
     expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('photos');
+  });
+});
+
+describe('Escape beside the list of pages under a group tab, on the real item page', () => {
+  const pages = [
+    { id: 'plan', title: 'Plan', type: 'status', body: 'The plan.' },
+    { id: 'costs', title: 'Plan / Costs', type: 'summary', body: 'Forty a night.' },
+    { id: 'dates', title: 'Plan / Dates', type: 'summary', body: 'First boat 3 June.' },
+    // A page outside the group: a topic whose pages all lie in one group draws them flat, with no list to press.
+    { id: 'other', title: 'Other', type: 'summary', body: 'Elsewhere.' },
+  ];
+  const press = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+
+  it('the first Escape closes only the list and puts the focus on the tab; the second one closes the item', async () => {
+    const backs: number[] = [];
+    const topic = topicRead({ topic: { ...topicRead().topic, tabs: pages } });
+    const { root } = await open(agendaOf(todoPage()), {
+      onBack: () => void backs.push(1),
+      routes: { 'GET /v1/topics/:id': () => topic },
+    });
+    await spin();
+    await click(root, '[data-item-tab="topic:plan"]');
+    await spin();
+    expect(root.querySelector('[data-pagelist]')).not.toBeNull();
+    await interact(() => void root.querySelector('[data-pagelist-page]')?.dispatchEvent(press()));
+    expect(root.querySelector('[data-pagelist]')).toBeNull();
+    expect(backs).toEqual([]);
+    expect(document.activeElement?.getAttribute('data-item-tab')).toBe('topic:plan');
+    await interact(() => void document.activeElement?.dispatchEvent(press()));
+    expect(backs).toEqual([1]);
   });
 });

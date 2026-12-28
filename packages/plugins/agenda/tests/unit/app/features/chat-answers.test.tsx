@@ -1,0 +1,512 @@
+/**
+ * THE ANSWERS ON THE CHAT'S MESSAGE BOX: while exactly ONE item of this ferret needs the owner and it takes one to three plain
+ * answers, they stand on the box with the question over them, and one press answers without opening the item. Made-up words.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { type ComposerQuoteTarget, registerComposerQuoteTarget } from '@ferretry/app';
+import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
+import { PageCoveredProvider } from '@ferretry/app/testing/router';
+import type { PanelProps } from '@ferretry/kernel/manifest';
+import type { AskFull, AskRow } from '../../../../contract/index.ts';
+import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
+import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
+import { createAgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
+import { daemonFerretScope } from '../../../../app/shell.ts';
+import { createAgendaLinePanel } from '../../../../app/views/agenda-line-panel.tsx';
+import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
+import {
+  AGENDA_SCREENS,
+  type AgendaTable,
+  click,
+  goTo,
+  here,
+  mountShell,
+  spin,
+  tableOf,
+} from '../../../support/app/agenda-mount.tsx';
+import { NO_RETRY_TIMERS } from '../../../support/app/outbox-no-retry.ts';
+
+ensureDom();
+
+const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const FERRET = 'ferret-1';
+let clock: ManualClock;
+let mounted: Mounted | null = null;
+let release: (() => void) | undefined;
+beforeEach(() => {
+  clock = installManualClock();
+  goTo('/');
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  release?.();
+  release = undefined;
+  globalThis.localStorage.clear();
+  clock.restore();
+});
+
+type Over = Partial<AskFull> & { raiser?: string };
+/** "Tonight or Monday?", as the ferret asked it. */
+const question = (n = 1, over: Over = {}): AskFull =>
+  full(n, {
+    type: 'choice',
+    title: 'Tonight or Monday?',
+    from: FERRET,
+    raiser: FERRET,
+    options: [{ label: 'Tonight' }, { label: 'Monday' }],
+    version: 4,
+    ...over,
+  });
+const listed = ({ id, type, title, from, raisedBy, waiting }: AskFull): AskRow =>
+  row(Number(id.slice(1)), { type, title, from, raisedBy, waiting });
+
+/** An agenda item in its round. */
+const roundOf = (over: Record<string, unknown> = {}, action: Record<string, unknown> = {}) => {
+  const asked = {
+    type: 'choice',
+    options: [
+      { id: 'tonight', label: 'Tonight' },
+      { id: 'monday', label: 'Monday' },
+    ],
+    recommended: 'monday',
+    ...action,
+  };
+  return {
+    id: 'A1',
+    etag: 'etag-1',
+    state: 'open',
+    waiting: 'owner',
+    topic: 'A7',
+    agenda: {
+      premise: 'p',
+      context: '',
+      whereWeAre: '',
+      links: { tasks: [], artifacts: [] },
+      rounds: [{ action: asked }],
+    },
+    action: asked,
+    ...over,
+  };
+};
+
+interface World {
+  readonly table: AgendaTable;
+  readonly sent: { readonly route: string; readonly body: unknown }[];
+  readonly say: (index: number, refusal?: { status: number; code: string; message: string }) => Promise<void>;
+  readonly list: (...asks: AskFull[]) => void;
+}
+/** A machine whose answer to a press waits until the row gives it. */
+const worldOf = (asks: readonly AskFull[], next: string | null = null): World => {
+  const world = askWorld({ '': page(asks.map(listed), next) });
+  for (const each of asks) world.daemon.asks[each.id] = each;
+  const table = tableOf(world, DAEMON);
+  const waits: ((refusal?: { status: number; code: string; message: string }) => void)[] = [];
+  const sent: { route: string; body: unknown }[] = [];
+  const call = table.runtime.client.call;
+  table.runtime.client.call = (async (route: string, init: { body?: unknown } = {}) => {
+    if (!route.startsWith('POST ')) return await call.call(table.runtime.client, route as never, init as never);
+    sent.push({ route, body: init.body });
+    return await new Promise((resolve, reject) =>
+      waits.push(refusal =>
+        refusal === undefined ? resolve({ ok: true }) : reject(Object.assign(new Error(refusal.message), refusal)),
+      ),
+    );
+  }) as never;
+  return {
+    table,
+    sent,
+    say: async (index, refusal) => {
+      await interact(() => waits[index]?.(refusal));
+      await spin();
+    },
+    list: (...rows) => {
+      world.daemon.pages[''] = page(rows.map(listed));
+      for (const each of rows) world.daemon.asks[each.id] = each;
+      world.changed();
+    },
+  };
+};
+
+/** The chat's foot as Conversation draws it: the panel, the answers' place, the box and its row. `item`: the box of an opened item, which keeps no such place. */
+const draw = async (
+  { table }: Pick<World, 'table'>,
+  { covered = false, item = false }: { covered?: boolean; item?: boolean } = {},
+): Promise<HTMLElement> => {
+  const Panel = createAgendaLinePanel(table.runtime);
+  mounted = await mountShell(
+    <PageCoveredProvider value={covered}>
+      <div className="fy-chat-input">
+        <Panel {...({ subject: FERRET } as unknown as PanelProps)} />
+        {item ? null : <div data-dock-place="chat-answers" />}
+        <textarea aria-label="Message" />
+        <span data-dock-place="agenda" />
+      </div>
+    </PageCoveredProvider>,
+    AGENDA_SCREENS,
+  );
+  await spin();
+  return mounted.container;
+};
+/** The chat's own box, as Conversation publishes it: every way into it is counted. */
+const boxOf = (state: { draft: string; more?: boolean }) => {
+  const touched: string[] = [];
+  const target: ComposerQuoteTarget = {
+    ...daemonFerretScope({ daemonId: DAEMON }, FERRET),
+    draft: () => state.draft,
+    holdsMore: () => state.more === true,
+    extras: () => {
+      touched.push('extras');
+      return { wait: 'A file is still on its way.' };
+    },
+    clearExtras: () => void touched.push('clearExtras'),
+    replaceDraft: () => void touched.push('replaceDraft'),
+  };
+  release = registerComposerQuoteTarget(target);
+  return touched;
+};
+
+const strip = (root: ParentNode) => root.querySelector('[data-chat-answers]');
+const labels = (root: ParentNode) =>
+  [...root.querySelectorAll('[data-chat-answers] .fy-dock-answer__label')].map(each => each.textContent);
+const refusedWords = (root: ParentNode) => root.querySelector('[data-chat-answers-refused] span')?.textContent;
+const answer = (key: string) => `[data-answer="${key}"]`;
+const CLOSED = { status: 409, code: 'closed', message: 'Answered on another device.' };
+const CHANGED = { status: 409, code: 'ask_changed', message: 'It changed.' };
+
+describe('the answers on the chat’s box', () => {
+  it('stand there with the question over them, and one press sends that answer alone, under the version it was drawn from', async () => {
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    expect(root.querySelector('[data-dock-place="chat-answers"] [data-chat-answers]')).not.toBeNull();
+    expect(strip(root)?.querySelector('.fy-chat-answers__title')?.textContent).toBe('Tonight or Monday?');
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
+    await click(root, answer('choice-0'));
+    expect(world.sent).toEqual([
+      {
+        route: 'POST /v1/ferrets/:ferretId/agenda',
+        body: {
+          action: 'resolve',
+          id: 'A1',
+          askVersion: 4,
+          response: { kind: 'multiple-choice', choice: 'Tonight' },
+        },
+      },
+    ]);
+    expect(strip(root), 'gone at the press').toBeNull();
+    world.list();
+    await world.say(0);
+    expect(strip(root)).toBeNull();
+    expect(refusedWords(root)).toBeUndefined();
+    expect(here(), 'nothing was opened').toBe('/');
+  });
+
+  it('answer an agenda item under the etag of the round that was drawn, with the ferret’s pick marked', async () => {
+    const world = worldOf([question(1, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas.A1 = roundOf();
+    const root = await draw(world);
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
+    expect(root.querySelector(answer('monday'))?.hasAttribute('data-recommended')).toBe(true);
+    await click(root, answer('tonight'));
+    expect(world.sent).toEqual([
+      {
+        route: 'POST /v1/agendas/:id/answer',
+        body: { etag: 'etag-1', reply: { type: 'choice', choice: 'tonight' } },
+      },
+    ]);
+  });
+
+  it('open the item from the question’s line, and answer nothing by it', async () => {
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    const line = root.querySelector<HTMLElement>('[data-chat-answers-open]');
+    expect(line?.textContent).toBe('Tonight or Monday?, open it');
+    await click(root, '[data-chat-answers-open]');
+    expect(here()).toMatch(/\/agenda\/ferret-1\/A1(\?|$)/u);
+    expect(world.sent).toEqual([]);
+  });
+
+  it('say "Details" on the question’s line when an answer’s meaning is written in the item, and only then', async () => {
+    const plain = await draw(worldOf([question()]));
+    expect(plain.querySelector('[data-chat-answers-details]')).toBeNull();
+    await mounted?.unmount();
+    const told = question(1, {
+      options: [{ label: 'Tonight' }, { label: 'Monday', description: 'The old lamps burn one day longer.' }],
+    });
+    const root = await draw(worldOf([told]));
+    expect(root.querySelector('[data-chat-answers-open] [data-chat-answers-details]')?.textContent).toBe('Details');
+    expect(root.querySelector('[data-chat-answers-open]')?.textContent, 'its spoken name').toBe(
+      'Tonight or Monday? Details, open it',
+    );
+    await mounted?.unmount();
+    const world = worldOf([question(1, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas.A1 = roundOf(
+      {},
+      { options: [{ id: 'tonight', label: 'Tonight', detail: 'The invented lamps are off.' }] },
+    );
+    expect((await draw(world)).querySelector('[data-chat-answers-details]')).not.toBeNull();
+  });
+
+  it('are not drawn in the box of an opened item', async () => {
+    const root = await draw(worldOf([question()]), { item: true });
+    expect(strip(root)).toBeNull();
+  });
+});
+
+describe('no answers in the chat', () => {
+  const never: readonly (readonly [string, AskFull, unknown?])[] = [
+    ['a permission', question(1, { type: 'permission', options: undefined })],
+    ['a merge', question(1, { type: 'yesno', raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'merge-press:1' })],
+    ['a GitHub command', question(1, { raisedBy: 'daemon', raiser: 'git-accounts', raiseKey: 'gh-ask:1' })],
+    ['"Keep going on its own"', question(1, { raisedBy: 'daemon', raiser: 'board', raiseKey: 'board.autonomy:F1' })],
+    // The right alone decides here: everything else about these two is a ferret's own plain question.
+    ['the right to merge, by Asks’ own list', question(1, { raiser: 'git-accounts', raiseKey: 'merge-press:1' })],
+    ['the right to go on alone, by Asks’ own list', question(1, { raiser: 'board', raiseKey: 'board.autonomy:F1' })],
+    ['any other question of a part of the program', question(1, { raisedBy: 'daemon', raiser: 'warden' })],
+    ['a Request', question(1, { request: 'own' })],
+    ['a password', question(1, { type: 'input', options: undefined })],
+    ['a form', question(1, { type: 'form', options: undefined })],
+    ['an answer in words', question(1, { type: 'reply', options: undefined })],
+    ['a review whose No needs words', question(1, { type: 'review', options: undefined })],
+    ['four choices', question(1, { options: ['a', 'b', 'c', 'd'].map(label => ({ label })) })],
+    [
+      'an answer whose detail says that it deletes something',
+      question(1, { options: [{ label: 'Tonight', description: 'The old folder is deleted.' }, { label: 'Monday' }] }),
+    ],
+    ['a form round', question(1, { type: 'agenda' }), roundOf({ action: { type: 'form', fields: [] } })],
+    [
+      'a round with four choices',
+      question(1, { type: 'agenda' }),
+      roundOf({}, { options: ['a', 'b', 'c', 'd'].map(id => ({ id, label: id })) }),
+    ],
+    [
+      'a yes with a word to type',
+      question(1, { type: 'agenda' }),
+      roundOf({ request: { yes: [], match: { yes: 'tonight', text: 'delete' } } }),
+    ],
+    ['a to-do', question(1, { type: 'agenda' }), roundOf({ page: { type: 'todo' }, action: { type: 'got-it' } })],
+    ['a round that is being taken', question(1, { type: 'agenda' }), roundOf({ answering: true })],
+    ['a round that could not be read', question(1, { type: 'agenda' })],
+    ['an item closed meanwhile', question(1, { state: 'answered' })],
+  ];
+  for (const [name, ask, round] of never)
+    it(`for ${name}`, async () => {
+      const world = worldOf([ask]);
+      if (round !== undefined) world.table.world.daemon.agendas.A1 = round;
+      // The list still says that it waits: what the item itself says decides.
+      if (ask.state !== 'open') world.table.world.daemon.pages[''] = page([row(1, { type: 'choice' })]);
+      const root = await draw(world);
+      expect(strip(root)).toBeNull();
+      expect(root.querySelector('[data-answer]')).toBeNull();
+    });
+
+  it('for two waiting items; one that rests beside it does not count', async () => {
+    const world = worldOf([question(1), question(2)]);
+    const root = await draw(world);
+    expect(strip(root)).toBeNull();
+    world.list(question(1), question(2, { waiting: 'snoozed' }));
+    await spin();
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
+  });
+
+  it('any more when a second item arrives, so nobody answers the wrong one', async () => {
+    const world = worldOf([question(1)]);
+    const root = await draw(world);
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
+    world.list(question(1), question(2));
+    await spin();
+    expect(strip(root)).toBeNull();
+  });
+
+  it('for a list that is cut short, which does not know that this is the only one', async () => {
+    const world = worldOf([question()], 'more');
+    world.table.world.daemon.pages.more = page([], 'more');
+    expect(strip(await draw(world))).toBeNull();
+  });
+});
+
+describe('one press, one answer', () => {
+  it('a double press sends one', async () => {
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    const button = root.querySelector<HTMLElement>(answer('choice-0'));
+    const other = root.querySelector<HTMLElement>(answer('choice-1'));
+    await interact(() => {
+      button?.click();
+      button?.click();
+      other?.click();
+    });
+    await spin();
+    expect(world.sent).toHaveLength(1);
+  });
+
+  it('answered on another device first: the machine says so, and the line stays though the item is gone, until it is closed', async () => {
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-0'));
+    world.list();
+    await world.say(0, CLOSED);
+    expect(strip(root)).toBeNull();
+    expect(refusedWords(root)).toBe('Your answer to “Tonight or Monday?” was not taken. Answered on another device.');
+    await click(root, '[data-chat-answers-refused] button');
+    expect(refusedWords(root)).toBeUndefined();
+    expect(world.sent, 'nothing was sent again').toHaveLength(1);
+  });
+
+  it('changed meanwhile: the new answers stand there with the reason, take no touch at first, and nothing is sent by itself', async () => {
+    const world = worldOf([question(1, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas.A1 = roundOf();
+    const root = await draw(world);
+    await click(root, answer('tonight'));
+    world.table.world.daemon.agendas.A1 = roundOf(
+      { etag: 'etag-2' },
+      { options: [{ id: 'friday', label: 'Friday' }], recommended: undefined },
+    );
+    await world.say(0, CHANGED);
+    expect(labels(root)).toEqual(['Friday']);
+    expect(refusedWords(root)).toContain('did not count: this changed in the meantime');
+    expect(root.querySelector('[data-fresh]')?.hasAttribute('inert')).toBe(true);
+    await interact(() => clock.advance(550));
+    expect(root.querySelector('[data-fresh]')).toBeNull();
+    expect(world.sent).toHaveLength(1);
+    await click(root, answer('friday'));
+    expect(world.sent[1]?.body).toEqual({ etag: 'etag-2', reply: { type: 'choice', choice: 'friday' } });
+    expect(refusedWords(root), 'the next press takes the old reason away').toBeUndefined();
+  });
+
+  it('refused: the buttons are back, and it says why', async () => {
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-1'));
+    await world.say(0, { status: 403, code: 'forbidden', message: 'This device may not answer.' });
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
+    expect(root.querySelector<HTMLButtonElement>(answer('choice-0'))?.disabled).toBe(false);
+    expect(refusedWords(root)).toBe('Your answer to “Tonight or Monday?” was not taken. This device may not answer.');
+  });
+
+  it('refused while an item stands over the chat: the reason waits until the chat is seen again', async () => {
+    const world = worldOf([question()]);
+    const { answers } = world.table.runtime;
+    const posted = await answers.post(DAEMON as never, question(), {
+      route: 'act',
+      body: { action: 'dismiss', id: 'A1' },
+    } as never);
+    posted.outcome.catch(() => undefined);
+    const root = await draw(world, { covered: true });
+    await world.say(0, { status: 403, code: 'forbidden', message: 'This device may not answer.' });
+    expect(refusedWords(root)).toBeUndefined();
+    expect(answers.refusalOf(DAEMON as never, 'A1'), 'kept for the screen on top').toBeDefined();
+    await mounted?.unmount();
+    const seen = await draw(world);
+    expect(refusedWords(seen)).toContain('This device may not answer.');
+    expect(answers.refusalOf(DAEMON as never, 'A1')).toBeUndefined();
+  });
+});
+
+describe('a device that keeps nothing', () => {
+  const forgetful = (asks: readonly AskFull[]): World => {
+    const world = worldOf(asks);
+    const { runtime, store } = world.table;
+    const answers = new AgendaAnswers(
+      store,
+      () => runtime.client,
+      () => undefined,
+      { backend: new MemoryAgendaOutboxBackend(false), locks: null, ...NO_RETRY_TIMERS },
+    );
+    const again = createAgendaRuntime(runtime.client, store, answers, {
+      now: () => Date.now(),
+      schedule: () => () => undefined,
+    });
+    return { ...world, table: { ...world.table, runtime: again } };
+  };
+
+  it('keeps the buttons, busy, until the machine has the answer', async () => {
+    const world = forgetful([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-0'));
+    expect(root.querySelector<HTMLButtonElement>(answer('choice-1'))?.disabled).toBe(true);
+    await click(root, answer('choice-1'));
+    expect(world.sent).toHaveLength(1);
+    world.list();
+    await world.say(0);
+    expect(strip(root)).toBeNull();
+    expect(refusedWords(root)).toBeUndefined();
+  });
+
+  it('gives them back with the reason when it was refused, and says so when nobody knows', async () => {
+    const world = forgetful([question()]);
+    const root = await draw(world);
+    await click(root, answer('choice-0'));
+    await world.say(0, { status: 403, code: 'forbidden', message: 'This device may not answer.' });
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
+    expect(refusedWords(root)).toContain('This device may not answer.');
+    await click(root, answer('choice-0'));
+    await world.say(1, { status: 409, code: 'outcome_unknown', message: 'unknown' });
+    expect(refusedWords(root)).toBe(
+      'Not sure your answer to “Tonight or Monday?” arrived. Look at it before you try again.',
+    );
+  });
+});
+
+describe('what stands in the box', () => {
+  it('stays there: the words do not go with the answer, and nothing touches the box', async () => {
+    const state = { draft: 'and buy bread' };
+    const touched = boxOf(state);
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    expect(root.querySelector('[data-box-stays="words"]')?.textContent).toBe('What you typed stays in the box.');
+    await click(root, answer('choice-0'));
+    expect(JSON.stringify(world.sent)).not.toContain('bread');
+    await world.say(0);
+    expect(state.draft).toBe('and buy bread');
+    expect(touched).toEqual([]);
+  });
+
+  it('a file that is still on its way holds nothing back and is not taken along', async () => {
+    const touched = boxOf({ draft: '', more: true });
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    expect(root.querySelector('[data-box-stays="more"]')?.textContent).toBe('What is in the box stays there.');
+    await click(root, answer('choice-0'));
+    expect(world.sent).toHaveLength(1);
+    expect(Object.keys(world.sent[0]?.body as object).sort()).toEqual(['action', 'askVersion', 'id', 'response']);
+    expect(touched).toEqual([]);
+  });
+
+  it('is said as soon as something is typed, and no more when the box is empty again', async () => {
+    const state = { draft: '' };
+    boxOf(state);
+    const root = await draw(worldOf([question()]));
+    const field = root.querySelector('textarea') as HTMLTextAreaElement;
+    expect(root.querySelector('[data-box-stays]')).toBeNull();
+    state.draft = 'a';
+    await interact(() => {
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      clock.advance(1);
+    });
+    expect(root.querySelector('[data-box-stays="words"]')).not.toBeNull();
+    // Emptied by the send, without a key: the field is measured anew.
+    state.draft = '';
+    await interact(() => {
+      field.style.height = '40px';
+    });
+    await spin();
+    expect(root.querySelector('[data-box-stays]')).toBeNull();
+  });
+
+  it('keeps the caret: a press on an answer takes no focus from it, and no key in the box answers', async () => {
+    const world = worldOf([question()]);
+    const root = await draw(world);
+    const field = root.querySelector('textarea') as HTMLTextAreaElement;
+    field.focus();
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    await interact(() => root.querySelector(answer('choice-0'))?.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(true);
+    for (const key of ['Enter', '1', 't', ' '])
+      await interact(() => field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    await interact(() =>
+      root.querySelector(answer('choice-0'))?.dispatchEvent(new Event('touchmove', { bubbles: true })),
+    );
+    expect(world.sent).toEqual([]);
+  });
+});
