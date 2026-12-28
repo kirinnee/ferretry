@@ -3,6 +3,7 @@ import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserCapture, CaptureFrameEvent } from './capture/index.ts';
 import { AckPacer } from './ack-pacer.ts';
 import { CastRearm } from './cast-rearm.ts';
+import { zz } from './zzlog.ts';
 import { SharpSettle, type SharpSettlePorts } from './sharp-settle.ts';
 
 interface Viewport {
@@ -128,6 +129,7 @@ export class Screencasts {
           !sharp && typeof event?.metadata?.deviceWidth === 'number' ? event.metadata.deviceWidth : current.width;
         const height =
           !sharp && typeof event?.metadata?.deviceHeight === 'number' ? event.metadata.deviceHeight : current.height;
+        zz(`SEND sharp=${String(sharp)} len=${String(pixels.length)}`);
         this.ports.send({
           type: 'screencast-frame',
           pageId: id,
@@ -138,7 +140,10 @@ export class Screencasts {
         });
         this.rearm.settled(id);
       },
-      withheld: () => this.rearm.withheld(page, id, epoch ?? 0),
+      withheld: () => {
+        zz('WITHHELD');
+        this.rearm.withheld(page, id, epoch ?? 0);
+      },
       timers: this.ports.timers,
     });
     const acks = new AckPacer({
@@ -148,6 +153,9 @@ export class Screencasts {
       castMs: () => this.paces.get(id) ?? 0,
     });
     const listener = (event: CaptureFrameEvent) => {
+      zz(
+        `ARRIVE alive=${String(alive())} sid=${String(event.sessionId)} len=${String(typeof event.data === 'string' ? event.data.length : -1)}`,
+      );
       if (!alive()) return;
       // Acknowledged once, when the cast's pace allows: no Chrome ID survives in a held event or reaches a viewer.
       if (typeof event.sessionId === 'number') acks.arrived(event.sessionId);

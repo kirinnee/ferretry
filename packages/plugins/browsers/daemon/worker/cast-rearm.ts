@@ -1,4 +1,5 @@
 import type { Page } from 'playwright-core';
+import { zz } from './zzlog.ts';
 
 /** Withheld frames in a row, per page, before the worker stops asking for another: a page that never clears is not retried for ever. */
 const MAX_CAST_REARMS = 8;
@@ -71,6 +72,7 @@ export class CastRearm {
   /** A frame of this cast was withheld, or the cast that was to replace it could not be started. */
   withheld(page: Page, id: string, epoch: number): void {
     // A frame of a cast already stopped or replaced: whatever replaced it reports its own frames.
+    zz(`REARM.withheld epoch=${String(epoch)} now=${String(this.ports.epoch(id))}`);
     if (this.ports.epoch(id) !== epoch) return;
     const asks = this.asksFor(id, epoch);
     if (asks.timer !== undefined) return;
@@ -86,6 +88,7 @@ export class CastRearm {
         void this.ports
           .queue(id, async () => {
             if (this.asks.get(id) !== asks || this.ports.epoch(id) !== asks.epoch || page.isClosed()) return;
+            zz('RESTART');
             asks.restarting = true;
             try {
               await this.ports.restart(page, id);
