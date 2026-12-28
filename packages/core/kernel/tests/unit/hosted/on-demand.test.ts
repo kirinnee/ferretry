@@ -144,6 +144,8 @@ describe('a hosted process that runs only while it is used', () => {
     r.booted.start();
     await r.call('echo');
     const late = r.call('slow');
+    // The call is on its way before the clock moves.
+    await settle();
     await r.pass(BUS_LIMITS.maxDeadlineMs);
     expect(await late).toMatchObject({ ok: false, error: { code: 'timeout' } });
     await r.pass(idleMs - 1_000);
