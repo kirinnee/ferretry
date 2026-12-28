@@ -118,6 +118,7 @@ export function createAuto(options: AutoOptions): AutoLook {
     if (once.length > MAX_PATHS) return stops('unread');
     const makes = new Set<string>();
     const takes = new Set<string>();
+    const gone = new Set<string>();
     for (const { path, act, from } of once) {
       if (act === 'stand') {
         // A folder this very command makes is not there yet.
@@ -164,8 +165,12 @@ export function createAuto(options: AutoOptions): AutoLook {
       const root = at === undefined ? undefined : (shared ?? folderOf(at, place));
       if (at === undefined || root === undefined) continue;
       if (act === 'write' || act === 'link' || act === 'move') {
-        const first = await newPiece(at, root);
+        // What was only moved here is this ferret's when it was so before.
+        const moved = from === undefined ? undefined : await reallyNamed(from);
+        const isOwn = moved === undefined || made.covers(moved) || [...makes].some(each => within(moved, each));
+        const first = isOwn ? await newPiece(at, root) : undefined;
         if (first !== undefined) makes.add(first);
+        if (act === 'move') gone.add(at);
       } else if (shared !== undefined) takes.add(at);
       else if (![...makes].some(each => within(at, each)))
         if (await loses(at, act === 'remove-all', root, inside)) return stops('lose-work');
@@ -174,8 +179,8 @@ export function createAuto(options: AutoOptions): AutoLook {
     for (const at of takes)
       if (!(await made.holds(at, sharedFolder(at, place) as string, makes))) return stops('delete-outside');
     for (const push of verdict.pushes) if (!(await plainPush(push))) return stops('publish');
-    made.add(makes);
-    for (const at of takes) made.forget(at);
+    for (const at of [...gone, ...takes]) made.forget(at);
+    made.add([...makes].filter(at => !gone.has(at) && !takes.has(at)));
     return verdict;
   };
 

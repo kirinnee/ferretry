@@ -65,7 +65,7 @@ export interface Push {
 /** A path as the shell would open it, its `..` still in it, and what is done there. */
 export interface Relied {
   readonly path: string;
-  /** The name it is carried from (`plain`). */
+  /** The name it is carried from (`plain`), or moved from (`write`). */
   readonly from?: string;
   /**
    * `move`: the name goes to another place. `stood` and `plain`: see {@link Asked}. `stand`: the folder must be there, for a delete behind it names no folder. `changed`: every change git has not kept in this work tree would be
@@ -469,13 +469,18 @@ export class Judge {
     return arg.text.startsWith('/') ? arg.text : `${this.scope.cwd ?? ''}/${arg.text}`;
   }
 
-  writes(file: Arg): void {
+  /** `from`: it is not made here, only moved from there. */
+  writes(file: Arg, from?: Arg): void {
     const at = this.path(file);
     if (at === undefined) return;
     const rule = writing(at, this.place);
     if (rule !== undefined) this.stop(rule, OUTSIDE.has(rule) ? at : undefined);
     this.looksAt(file);
-    this.relies.push({ path: this.opened(file), act: 'write' });
+    this.relies.push({
+      path: this.opened(file),
+      act: 'write',
+      ...(from === undefined ? {} : { from: this.opened(from) }),
+    });
   }
 
   /** The name is taken from its place: never the ferret's own folder, for another could then stand there. */
@@ -489,8 +494,8 @@ export class Judge {
   }
 
   /** The file is written from its beginning: what stood in a key file or a database is gone. */
-  replaces(file: Arg): void {
-    this.writes(file);
+  replaces(file: Arg, from?: Arg): void {
+    this.writes(file, from);
     if (isPrecious(file.text) && this.path(file) !== undefined)
       this.relies.push({ path: this.opened(file), act: 'over' });
   }

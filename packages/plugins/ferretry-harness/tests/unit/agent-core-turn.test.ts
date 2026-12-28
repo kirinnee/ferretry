@@ -163,6 +163,30 @@ describe('prompt → tool → answer', () => {
     );
   });
 
+  it('keeps one look for all turns of a session, from the moment it opens', async () => {
+    const opened: string[] = [];
+    const w = open(
+      world({
+        model: fakeModel([
+          callTool('read', { filePath: 'a' }),
+          say('one'),
+          callTool('read', { filePath: 'b' }),
+          say('two'),
+        ]),
+        tools: fakeTools([spec('read', 'read')], async () => ({ ok: true, text: 'done' })),
+        autoFor: session => {
+          opened.push(session.cwd);
+          return async () => ({ goes: true, folders: [] });
+        },
+      }),
+    );
+    const sid = await start(w);
+    should(opened).eql(['/work']);
+    await prompt(w, sid, 'one');
+    await prompt(w, sid, 'two');
+    should(opened).eql(['/work']);
+  });
+
   it('tells the model why, where the request could only be denied, and only the no otherwise', async () => {
     const no = 'the person did not allow this tool call';
     const cases: readonly (readonly [unknown, string])[] = [

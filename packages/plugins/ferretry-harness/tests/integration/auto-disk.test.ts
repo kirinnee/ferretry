@@ -165,6 +165,19 @@ describe('the folder for things thrown away', () => {
     should(await session()(`rm ${scratch}/kept.log`)).equal('delete-outside');
   });
 
+  it('does not take for its own what it only moved, and forgets the name it moved away', async () => {
+    others('left.log');
+    const bash = session();
+    should(await bash(`mv ${scratch}/left.log ${scratch}/moved.log`)).equal('goes');
+    should(await bash(`rm ${scratch}/moved.log`)).equal('delete-outside');
+    should(await bash(`echo a > ${scratch}/one.log`)).equal('goes');
+    should(await bash(`mv ${scratch}/one.log ${scratch}/two.log && rm ${scratch}/two.log`)).equal('goes');
+    should(await bash(`echo a > ${scratch}/three.log && mv ${scratch}/three.log ${scratch}/four.log`)).equal('goes');
+    should(await bash(`rm ${scratch}/four.log`)).equal('goes');
+    others('one.log');
+    should(await bash(`rm ${scratch}/one.log`)).equal('delete-outside');
+  });
+
   it('lets go what is not there, and a pattern only when all it stands for is its own', async () => {
     others('b-theirs');
     const bash = session();

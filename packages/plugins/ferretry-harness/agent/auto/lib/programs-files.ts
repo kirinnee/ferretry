@@ -25,11 +25,15 @@ export const copies: Check = run => {
     long(run, '--archive', '--recursive', '--no-dereference', '--preserve');
   for (const to of into.length > 0 ? into : paths.slice(-1)) {
     if (makesLinks) run.judge.links(to);
-    else run.judge.replaces(to);
+    else if (run.name !== 'mv') run.judge.replaces(to);
+    else for (const from of sources) run.judge.replaces(to, from);
     // Into a folder it keeps its name there.
     for (const from of sources) {
       if (isPrecious(from.text))
-        run.judge.replaces({ ...to, text: `${to.text}/${from.text.slice(from.text.lastIndexOf('/') + 1)}` });
+        run.judge.replaces(
+          { ...to, text: `${to.text}/${from.text.slice(from.text.lastIndexOf('/') + 1)}` },
+          run.name === 'mv' ? from : undefined,
+        );
       if (keepsLinks) run.judge.carries(to, from);
     }
   }
