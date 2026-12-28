@@ -101,7 +101,7 @@ export type FerretState = z.infer<typeof FerretStateSchema>;
 export const FerretRoleSchema = z.enum(['lead', 'helper']);
 export type FerretRole = z.infer<typeof FerretRoleSchema>;
 
-/** The longest harness sentence a `start_failed` cause keeps (`explained`). */
+/** The longest sentence a `start_failed` cause keeps (`explained`); a longer one is cut. */
 export const START_EXPLAINED_MAX = 300;
 
 /**
@@ -110,9 +110,9 @@ export const START_EXPLAINED_MAX = 300;
  * are an end somebody decided or a launch that never ran: `stopped` (anyone stopped it), `completed` (it said
  * `signal done`), `start_failed` (it never started, or a launch failed) and `clean_exit` (exit 0).
  *
- * `start_failed.explained` is the harness's own fixed sentence for a start that failed at its first turn
- * (`Harness.startFailure`), kept so a plugin that hears the ferret stop can say why. Only that sentence is ever kept,
- * never what the pane showed, and only when it fits {@link START_EXPLAINED_MAX}.
+ * `start_failed.explained` is why it did not start: the harness's own fixed sentence (`Harness.startFailure`) when it knew the
+ * screen, else the sentence whoever asked for the start was answered. Never what the pane showed. A record written before every
+ * start kept its sentence has none.
  *
  * `terminal_gone.explained` is the runner's own sentence for a turn it PROVED a daemon restart cut off (`Runner.interruption`):
  * the ferret's state, its readout and the journal all say that turn was not finished, instead of an unexplained exit.

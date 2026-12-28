@@ -1,4 +1,4 @@
-import { PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
+import { FerretEndCauseSchema, PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -550,7 +550,7 @@ describe('GAP(deliver) settleStartup: a pane that dies while its harness is stil
     expect(w.registry.get(IDS[0] as never)?.cause).toEqual({ kind: 'start_failed', explained: SENTENCE });
   });
 
-  test('GAP(deliver) settleStartup no sentence, an unreadable screen or a sentence longer than the cause allows leaves a plain start_failed', async () => {
+  test('GAP(deliver) settleStartup no sentence, an unreadable screen or a sentence longer than the cause allows: the record keeps what the start was answered, cut to fit', async () => {
     const exited = "the ferret's pane exited while its harness was still starting";
     const tooLong = 'x'.repeat(START_EXPLAINED_MAX + 1);
     for (const [prepare, why] of [
@@ -574,7 +574,14 @@ describe('GAP(deliver) settleStartup: a pane that dies while its harness is stil
 
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.reason).toBe(`${why}${NEVER_RAN}`);
-      expect(w.registry.get(IDS[0] as never)?.cause).toEqual({ kind: 'start_failed' });
+      const answered = `${why}${NEVER_RAN}`;
+      const cause = w.registry.get(IDS[0] as never)?.cause;
+      expect(cause).toEqual({
+        kind: 'start_failed',
+        explained: answered.length <= START_EXPLAINED_MAX ? answered : `${answered.slice(0, START_EXPLAINED_MAX - 1)}…`,
+      });
+      expect(FerretEndCauseSchema.safeParse(cause).success).toBe(true);
+      expect(JSON.stringify(cause)).not.toContain('FIXTURE_SECRET');
     }
   });
 

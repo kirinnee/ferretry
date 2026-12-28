@@ -1142,6 +1142,18 @@ describe('the issue line', () => {
     expect(page.root.findByType(Composer).props.placeholder).toBeUndefined();
   });
 
+  test('a ferret that could not start says why over its empty chat; one that moved away, or simply stopped, does not', async () => {
+    const stopped = ferretView('shared', { state: { status: 'stopped' } });
+    const said = (page: ReturnType<typeof render>) => page.root.findAllByProps({ 'data-not-started': '' }).map(textOf);
+    const session = { ...stopped, notStarted: { why: 'the shed is locked' } };
+    const failed = draw({ session });
+    await runAsync(async () => undefined);
+    expect(said(failed)).toEqual(['It did not start.The shed is locked.']);
+    expect(said(draw({ session: stopped }))).toEqual([]);
+    const movedTo = { daemonId: 'beta', ferretId: 'f2', machine: 'Beta' };
+    expect(said(draw({ session: { ...session, movedTo } }))).toEqual([]);
+  });
+
   test('leaves the composer on, with no such note, for a ferret that was read', () => {
     const page = draw();
     expect(page.root.findByType(Composer).props.disabled).toBe(false);
