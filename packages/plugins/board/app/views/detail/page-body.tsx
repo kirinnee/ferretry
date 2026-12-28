@@ -47,12 +47,15 @@ function Source({
   return (
     <div className="fy-page-source" data-source={open ? 'open' : asked ? 'asked' : 'folded'}>
       {open ? (
-        <p className="fy-page-source__name">{linesOf(lines)}</p>
+        <p className="fy-page-source__name" data-not-words="">
+          {linesOf(lines)}
+        </p>
       ) : (
         <button
           aria-controls={shown ? id : undefined}
           aria-expanded={shown}
           className="fy-page-source__name"
+          data-not-words=""
           onClick={() => setAsked(!asked)}
           type="button"
         >

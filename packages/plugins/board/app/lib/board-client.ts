@@ -43,6 +43,14 @@ import {
   boardErr,
   boardOk,
   type DesignPart,
+  type DesignComment,
+  DesignCommentAnswerSchema,
+  type DesignCommentRequest,
+  DesignCommentsAnswerSchema,
+  type DesignCommentsSent,
+  DesignCommentsSentSchema,
+  type DesignCommentWritten,
+  type DesignUnsent,
   DesignPartSchema,
   DesignStateAnswerSchema,
   type DesignView,
@@ -165,6 +173,14 @@ export interface BoardPort {
     id: TaskId,
     version: number,
   ): Promise<BoardResult<DesignWriteAnswer, BoardWriteError>>;
+  /** The comments on a task's design; `null` where the machine keeps none (a Ferretry from before comments). */
+  designComments(daemon: DaemonConnection, id: TaskId): Promise<readonly DesignComment[] | null>;
+  /** One thing the owner does with a comment ({@link CommentAct}); the refusal comes back as a value. */
+  commentDesign(
+    daemon: DaemonConnection,
+    id: TaskId,
+    act: CommentAct,
+  ): Promise<BoardResult<CommentDone, BoardWriteError>>;
   /** Says that the reader had the end of this text of this page on the screen. */
   readDesignPage(daemon: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void>;
   /** Opens a task the owner writes, on the machine that will hold it. */
@@ -173,6 +189,52 @@ export interface BoardPort {
     request: TaskCreateRequestInput,
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
 }
+
+/** What the owner does with the comments of a design. */
+export type CommentAct =
+  | { readonly kind: 'say'; readonly comment: DesignCommentRequest }
+  /**
+   * Writes back, or says it anew while it is not sent. `unsent` is what waits unsent AS THIS WINDOW SHOWED IT, `null` when it showed none: where
+   * something else waits by now, nothing is changed and the answer says so (`refused`).
+   */
+  | { readonly kind: 'write'; readonly number: number; readonly words: string; readonly unsent: DesignUnsent | null }
+  /** Takes away what is not sent yet, when it still is what this window showed. */
+  | { readonly kind: 'drop'; readonly number: number; readonly unsent: DesignUnsent }
+  | { readonly kind: 'settle'; readonly number: number }
+  /** Everything that waits, as one message. */
+  | { readonly kind: 'send' };
+export type CommentDone =
+  | ({ readonly kind: 'comment' } & DesignCommentWritten)
+  | ({ readonly kind: 'sent' } & DesignCommentsSent);
+
+const commentCall = (
+  act: CommentAct,
+): { readonly route: string; readonly params: Readonly<Record<string, string>>; readonly body: object } => {
+  switch (act.kind) {
+    case 'say':
+      return { route: 'POST /v1/board/tasks/:taskId/design/comments', params: {}, body: act.comment };
+    case 'send':
+      return { route: 'POST /v1/board/tasks/:taskId/design/comments/send', params: {}, body: {} };
+    case 'write':
+      return {
+        route: 'POST /v1/board/tasks/:taskId/design/comments/:number/write',
+        params: { number: String(act.number) },
+        body: { words: act.words, unsent: act.unsent },
+      };
+    case 'drop':
+      return {
+        route: 'POST /v1/board/tasks/:taskId/design/comments/:number/drop',
+        params: { number: String(act.number) },
+        body: { unsent: act.unsent },
+      };
+    case 'settle':
+      return {
+        route: 'POST /v1/board/tasks/:taskId/design/comments/:number/settle',
+        params: { number: String(act.number) },
+        body: {},
+      };
+  }
+};
 
 /** What the generated client throws for an answer that was not a success: a status, the sentence and the code. */
 const refusalOf = (reason: unknown): { readonly status: number; readonly message: string; readonly code?: string } => {
@@ -425,6 +487,33 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       writeError,
       'the daemon answered with a design this app cannot read',
     ),
+  designComments: async (_daemon, id) => {
+    const answer = await read<unknown>(
+      client,
+      'GET /v1/board/tasks/:taskId/design/comments',
+      { params: { taskId: id } },
+      true,
+    );
+    return answer === null ? null : readable(DesignCommentsAnswerSchema.safeParse(answer), 'comments').comments;
+  },
+  commentDesign: async (_daemon, id, act) => {
+    const { route, params, body } = commentCall(act);
+    return await write(
+      client,
+      route,
+      { params: { taskId: id, ...params }, body, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
+      answer => {
+        if (act.kind === 'send') {
+          const sent = DesignCommentsSentSchema.safeParse(answer);
+          return sent.success ? { kind: 'sent' as const, ...sent.data } : undefined;
+        }
+        const one = DesignCommentAnswerSchema.safeParse(answer);
+        return one.success ? { kind: 'comment' as const, ...one.data } : undefined;
+      },
+      writeError,
+      'the daemon answered with a comment this app cannot read',
+    );
+  },
   readDesignPage: async (_daemon, id, page, sha) => {
     await client.call('POST /v1/board/tasks/:taskId/design/read', { params: { taskId: id }, body: { page, sha } });
   },

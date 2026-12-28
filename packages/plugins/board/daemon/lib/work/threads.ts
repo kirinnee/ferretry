@@ -4,8 +4,7 @@
  *
  * "One thread, one task" holds for an ordinary thread: an open item on the caller's own agenda, raised by the caller, neither a gate nor a
  * notice, linked to no task yet, and it becomes the new task's own. A TOPIC is one thread of MANY top-level tasks and nothing is linked on
- * it at all, because a task belongs to a topic by its own `work.topic`, not by a link kept on the ask: a new task does not carry that
- * Work block yet, so naming a topic is refused BEFORE the task is made (it would otherwise be made and then fail to link, every time).
+ * it: the new task carries the topic itself (`task.topic`), and its Work block is put on it at triage.
  */
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { type AskRef, type TaskRef, formatTaskRef } from '../../../contract/index.ts';
@@ -39,17 +38,13 @@ export const requireThread = async (
   if (item.gate || item.notice) {
     throw new BoardError('invalid', `${ref} is not a thread: a gate ask or a notice carries no task`);
   }
-  if (item.topic === true) {
-    throw new BoardError(
-      'invalid',
-      `${ref} is a topic: a task joins a topic through its Work block, which a new task does not carry yet, so none is made. Make the task, then put it on the topic once it is a Work task`,
-    );
-  }
+  const claimed: AskRef = { ferret: caller.ferret, id: named };
+  if (item.topic === true) return { ref: claimed, topic: claimed };
   if (item.card !== null) {
     throw new BoardError('invalid', `${ref} is already linked to ${formatTaskRef(item.card)}: one thread, one task`);
   }
   return {
-    ref: { ferret: caller.ferret, id: named },
+    ref: claimed,
     ...(item.topicId === undefined ? {} : { topic: { ferret: caller.ferret, id: item.topicId } }),
   };
 };

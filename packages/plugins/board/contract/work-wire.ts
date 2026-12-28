@@ -13,7 +13,7 @@ import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
-import { TriageRecordSchema } from './work/triage.ts';
+import { TriageRecordSchema, TriageRiskSchema } from './work/triage.ts';
 import { RoundTripKeySchema, TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
@@ -124,9 +124,42 @@ export type WorkMilestones = z.infer<typeof WorkMilestonesSchema>;
 export const WorkProofSchema = z.strictObject({ via: z.enum(['watch', 'stage-run']), since: BoardInstantSchema });
 export type WorkProof = z.infer<typeof WorkProofSchema>;
 
-/** Why a task a triage route made exists: the kind of route and the task it was made for. */
-export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
+/** The most letters of the one line that says what a next task of a Discovery changes. */
+export const MAX_NEXT_CHANGE = 300;
+
+/**
+ * Where a task comes from. `mitigation` and `scoping`: a triage route made it for the task `of`, which waits for it. `part`: a sub-task that was triaged
+ * with `of`, by its lead. `discovery`: a next task of the Discovery `of`, with the one line that says what it changes and the risk the wish's triage named;
+ * neither of the last two holds anything.
+ */
+export const WorkOriginSchema = z.strictObject({
+  kind: z.enum(['mitigation', 'scoping', 'part', 'discovery']),
+  of: WorkCardIdSchema,
+  change: z.string().min(1).max(MAX_NEXT_CHANGE).optional(),
+  risk: TriageRiskSchema.optional(),
+});
 export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
+
+/** The most letters of an answer: it is read whole on the page of every task that came out of the Discovery. */
+export const MAX_ANSWER_LENGTH = 12_000;
+/** The most next tasks of one Discovery, and the most Discoveries made for one task on its way. */
+export const MAX_NEXT_TASKS = 20;
+export const MAX_ASKED_DISCOVERIES = 8;
+/** The most answers kept beside the one a person said yes to. */
+const MAX_LATER_ANSWERS = 5;
+
+const AnswerTextSchema = z.string().trim().min(1).max(MAX_ANSWER_LENGTH);
+/** One answer (Markdown), when it was written and who wrote it: `owner`, or the ferret. */
+const AnswerShape = { text: AnswerTextSchema, at: BoardInstantSchema, by: FerretRefSchema } as const;
+/**
+ * What a Discovery found. A better text takes the place of the one before (which stays in the history), but not when a person's yes to its design ended the
+ * Discovery: then the first text stands and what came after it is in `later`, oldest first.
+ */
+export const WorkAnswerSchema = z.strictObject({
+  ...AnswerShape,
+  later: z.array(z.strictObject(AnswerShape)).max(MAX_LATER_ANSWERS).optional(),
+});
+export type WorkAnswer = z.infer<typeof WorkAnswerSchema>;
 
 /** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, or stop what a failed task still holds. */
 export const WorkIntentKindSchema = z.enum(['start', 'continue', 'lead', 'stop']);
@@ -197,6 +230,12 @@ export const WorkBlockSchema = z
      * Absent when triage made nothing; written afresh by each triage.
      */
     made: z.array(WorkCardIdSchema).max(4).optional(),
+    /** On a Discovery: what it found. Every task that came out of it reads it from here, never a copy. */
+    answer: WorkAnswerSchema.optional(),
+    /** On a Discovery: the tasks that came out of it, in order, whatever became of them. Each names it as its `origin`; none is held by it. */
+    next: z.array(WorkCardIdSchema).max(MAX_NEXT_TASKS).optional(),
+    /** The Discoveries made for this task while it was under way (`fy task unknown`); it waits for each through its `dependsOn`. */
+    asks: z.array(WorkCardIdSchema).max(MAX_ASKED_DISCOVERIES).optional(),
     deadline: BoardInstantSchema.optional(),
     /**
      * The agenda item this task belongs to. Stored on a TOP-LEVEL task only: a child reads its top task's (`effectiveTopic`),
@@ -254,6 +293,11 @@ export const WorkBlockSchema = z
       });
   });
 export type WorkBlock = z.infer<typeof WorkBlockSchema>;
+
+/** The Discoveries whose answer a task stands on: the one it came out of, then the ones made for it on its way. What "From discovery" shows. */
+export const discoveriesOf = (work: Pick<WorkBlock, 'origin' | 'asks'>): readonly string[] => [
+  ...new Set([...(work.origin?.kind === 'discovery' ? [work.origin.of] : []), ...(work.asks ?? [])]),
+];
 
 /** The text a topic is indexed under (the `topic` column): `<ferret>/<ask id>`, the ask's own key. */
 export const topicKey = (topic: { readonly ferret: string; readonly id: string }): string =>

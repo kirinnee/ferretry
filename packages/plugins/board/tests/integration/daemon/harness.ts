@@ -3,7 +3,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
-import type { BoardApi } from '../../../contract/index.ts';
+import type { BoardApi, Task, TaskId, TriageRecord } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
@@ -232,6 +232,41 @@ export const makeTask = async (host: Awaited<ReturnType<typeof boot>>['host'], e
   const made = await host.request('POST', '/v1/board/tasks', { body: { ...NEW_TASK, ...extra }, headers: as('owner') });
   if (made.status !== 200) throw new Error(`creating a card was refused (${String(made.status)}): ${made.body}`);
   return made.json<{ task: { id: string; title: string; laneId: string } }>().task;
+};
+
+/**
+ * A task as a build of before triaged it: with something unknown that blocks it, and still a make task. A triage refuses that now (it is a Discovery
+ * first), but such tasks stand on real boards and go on as they are. `scoping`: the child that was made for it, which it waits for.
+ */
+export const triagedBefore = async (
+  store: Awaited<ReturnType<typeof boot>>['store'],
+  id: string,
+  record: TriageRecord,
+  { stage = 'discovery', scoping }: { readonly stage?: 'triage' | 'discovery'; readonly scoping?: string } = {},
+): Promise<void> => {
+  const change = async (of: string, next: (task: Task) => Partial<Task>): Promise<void> => {
+    await store.write(of as TaskId, async current => ({
+      task: { ...(current as Task), ...next(current as Task) },
+      result: undefined,
+    }));
+  };
+  await change(id, task => ({
+    work: {
+      ...task.work,
+      kind: record.kind,
+      stage,
+      triage: record,
+      discovery: { outcome: null, assumptions: record.assumptions.map(each => ({ ...each, status: 'open' as const })) },
+      ...(scoping === undefined ? {} : { made: [scoping as TaskId] }),
+    },
+    ...(scoping === undefined
+      ? {}
+      : { dependsOn: [{ task: { id: scoping as TaskId }, until: 'done-after' as const, since: task.createdAt }] }),
+  }));
+  if (scoping !== undefined)
+    await change(scoping, task => ({
+      work: { ...task.work, kind: 'find-out', origin: { kind: 'scoping', of: id as TaskId } },
+    }));
 };
 
 export const NEW_TASK = {

@@ -16,6 +16,7 @@ const root = join(import.meta.dir, '..', '..', '..');
 /** The parts about the owner and the work: what the limit below counts. The other texts (jobs, sign-ins …) are their own. */
 const WORK_PARTS = [
   'asks',
+  'work',
   'agenda',
   'agenda-topics',
   'topics',
@@ -30,9 +31,10 @@ const WORK_PARTS = [
 ];
 /**
  * What all of them together were on 25 Dec 2026, before the texts were cut by plugin (10,118), and 932 for two things the owner asked for on
- * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. A new rule folds an old one first.
+ * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. How work goes (27 Dec 2026) folded
+ * into that, but for 500: a ferret decides what the owner's feedback changes, and says when a job is hard to undo, and an answer stands where it was asked. A new rule folds an old one first.
  */
-const LIMIT = 11_050;
+const LIMIT = 11_550;
 
 const WITHOUT_TOPICS = [
   { on: ['agenda', 'board', 'loops'] },
@@ -48,11 +50,11 @@ const COMBINATIONS: readonly { readonly on: readonly string[] }[] = WITHOUT_TOPI
 ]);
 const SWITCHED = ['agenda', 'board', 'loops', 'topics'] as const;
 
-/** Words that belong to one plugin; none may stand in a text while it is off. */
+/** Words that belong to one plugin (a Watch, with its capital, is a type of task: Board's; the watch that runs is Loops'); none may stand in a text while it is off. */
 const WORDS: Readonly<Record<(typeof SWITCHED)[number], RegExp>> = {
   agenda: /\bagenda\b|\b(?:an|the|its|open|one) items?\b|got-it/iu,
   board: /\btasks?\b|&F<n>|\bfy board\b|\btriage\b|\bspec\b/iu,
-  loops: /\bloops?\b|\brounds\b|\bwatch(?:es)?\b(?!-style)|\bfy (?:round|watch|loop)\b/iu,
+  loops: /\b[Ll]oops?\b|\b[Rr]ounds\b|\b[Aa] watch\b|\bwatches\b|\bfy (?:round|watch|loop)\b/u,
   topics: /\btopics?\b|\bnewTopic\b/iu,
 };
 
@@ -61,13 +63,13 @@ describe('the texts a lead ferret reads', async () => {
   const textOf = (plugin: string, path: string): string =>
     readFileSync(join(model.ws.byId(plugin)?.dir ?? '', path), 'utf8');
   // In the order they start (`fyd` gives the texts in that order), which is not the order of their names.
-  const partsWith = (on: readonly string[], background = false) => {
+  const partsWith = (on: readonly string[], background = false, reader: 'lead' | 'helper' = 'lead') => {
     const { order, manifests } = buildGraph(
       model.loaded.filter(({ id }) => !(SWITCHED as readonly string[]).includes(id) || on.includes(id)),
     );
     const started = (order ?? []).flatMap(id => manifests.get(id) ?? []);
     return buildSnapshot(started, [], textOf).instructions.filter(
-      ({ when }) => when.role !== 'helper' && (when.background ?? background) === background,
+      ({ when }) => [undefined, 'any', reader].includes(when.role) && (when.background ?? background) === background,
     );
   };
 
@@ -100,6 +102,15 @@ describe('the texts a lead ferret reads', async () => {
     // Every other text says "ask the owner": a ferret has read where before that. Asks starts before every plugin, the Agenda does not.
     test(`${name}: where the owner reads is the first text of all`, () => {
       expect(partsWith(on)[0]?.id).toBe(on.includes('agenda') ? 'agenda' : 'asks');
+    });
+
+    // Every ferret reads it, a helper too, the board on or off.
+    test(`${name}: how work goes is the first text about work, once, for a lead, in the background and for a helper`, () => {
+      const heads = (parts: readonly { readonly text: string }[]) =>
+        parts.flatMap(({ text }, at) => (text.startsWith('## How work goes here\n') ? [at] : []));
+      expect(heads(partsWith(on))).toEqual([1]);
+      expect(heads(partsWith(on, true))).toHaveLength(1);
+      expect(heads(partsWith(on, false, 'helper'))).toEqual([0]);
     });
 
     test(`${name}: exactly one text says where the owner reads`, () => {

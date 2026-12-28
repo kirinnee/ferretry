@@ -244,7 +244,7 @@ describe('no yes that counts: refused from every stage, and the nearest true one
       }
   });
 
-  test('tiny, a mitigation, a find-out that has its answer, one a ferret made and nobody triaged', async () => {
+  test('tiny, a mitigation, a find-out that has its answer', async () => {
     const goes = async (work: Partial<WorkBlock>, to: CardStage) => {
       const w = world({ stage: 'triage', ...work });
       await w.say(to);
@@ -257,7 +257,6 @@ describe('no yes that counts: refused from every stage, and the nearest true one
       'work',
     );
     await goes({ kind: 'find-out', triage: triage({ kind: 'find-out' }) }, 'done');
-    expect((await goes({ triage: undefined }, 'work')).work.triage?.quick).toBe(true);
   });
 
   test('a mitigation that cannot be undone keeps its plan, a find-out does not begin without one', async () => {
@@ -281,10 +280,10 @@ describe('no yes that counts: refused from every stage, and the nearest true one
     expect(await w.no('done')).toContain('fy task triage F1');
   });
 
-  test('a task a ferret made about one of the four is not begun as a tiny one', async () => {
+  test('a task a ferret made that nobody triaged keeps the no too, whatever it is about', async () => {
     const w = world({ stage: 'triage', triage: undefined }, { title: 'Delete the old accounts' });
-    expect(await w.no('work')).toContain('always gets a plan first');
-    expect(await w.no('done')).toContain('always gets a plan first');
+    expect(await w.no('work')).toContain('fy task triage F1');
+    expect(await w.no('done')).toContain('fy task triage F1');
   });
 });
 
