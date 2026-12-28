@@ -98,6 +98,10 @@
   flex-wrap: wrap;
   gap: var(--gap-sm);
 }
+/* A line of words among the buttons stands on a row of its own. */
+.fy-ask-card__actions > .fy-ask-card__line {
+  flex-basis: 100%;
+}
 .fy-ask-card__button {
   min-height: var(--control-h);
 }
