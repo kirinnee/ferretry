@@ -6,8 +6,8 @@
  * a real step.
  */
 
-/** Words before the verb that only lead to it. */
-const LEADS = String.raw`(?:(?:please|first|then|now|go|open|to|into|and|your|the|agenda|item|\^A[1-9][0-9]*|[,:])[\s,:]*)*`;
+/** Words before the verb that only lead to it. The signs between two of them stand in ONE place of the pattern, or a row of them is tried in every split. */
+const LEADS = String.raw`(?:(?:please|first|then|now|go|open|to|into|and|your|the|agenda|item|\^A[1-9][0-9]*)[\s,:]*)*`;
 const SAYS_YES = new RegExp(
   `^[^\\p{L}^]*${LEADS}(?:approve|accept|confirm|sign off|say yes|give (?:it )?(?:your|a|the) yes)(?!\\p{L})`,
   'iu',

@@ -10,6 +10,7 @@ describe('a step that only sends the owner to another approval', () => {
     'Open ^A9 and say yes',
     '**Approve** the plan in the agenda',
     'First, accept the agenda item of the shed',
+    ': , Please: open your agenda :: , and approve the plan',
   ])('is one: %s', words => expect(isPointerStep(words)).toBe(true));
 
   test.each([
