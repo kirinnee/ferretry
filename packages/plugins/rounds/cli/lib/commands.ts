@@ -5,13 +5,13 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
-import {
-  type LoopEditRequest,
-  type LoopNewRequest,
-  LoopsEndpoints,
-  type LoopTightenRequest,
-  type LoopWriteAnswer,
-} from '../../contract/index.ts';
+import type {
+  LoopEditRequest,
+  LoopNewRequest,
+  LoopTightenRequest,
+  LoopWriteAnswer,
+} from '@ferretry/plugin-loops/contract';
+import { LoopsEndpoints } from '../../contract/index.ts';
 import { renderHalt, renderList, renderSettings, renderShow, renderWrite } from './render.ts';
 
 const OK = 0;

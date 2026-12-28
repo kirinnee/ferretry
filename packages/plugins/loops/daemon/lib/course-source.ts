@@ -1,6 +1,6 @@
 /**
  * What Loops says of a task's course (hook `board.course`, declared by Board): the live ferrets of its rounds, from the roles the runner
- * recorded and not yet seen ended, kept to the board's ONE roster snapshot; the tasks a watch runs on; and the tasks a loop has really taken
+ * recorded and not yet seen ended, kept to the board's ONE roster snapshot; and the tasks a loop has really taken
  * (its run is active): such a task is the loop's to finish. A task no loop took is held by nothing here.
  */
 import type { CourseHold, TaskCourse } from '@ferretry/plugin-board/contract';
@@ -12,11 +12,8 @@ const loopHasIt = (task: string): string =>
 
 export const courseSource = (
   rounds: Pick<RoundStore, 'unendedRoles'>,
-  /** The tasks whose watch is active, one that waits for the owner's yes too; it throws when they cannot be read. */
-  watched: () => Promise<readonly string[]>,
   runs: { get(task: string): Promise<RoundRunRow | undefined> },
 ): TaskCourse => ({
-  open: watched,
   holds: async tasks => {
     const held = new Map<string, CourseHold>();
     for (const { task } of tasks) {
