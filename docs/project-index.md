@@ -1,8 +1,9 @@
 # Project file index
 
 A project's **file index** is a list of the file names inside a registered project folder that Git does not ignore. It is
-found once on the daemon, kept in memory and **searched on the daemon**, so a phone over a relay is sent the top matches
-and never the list. This page is the contract for what it lists, what it leaves out, how big it can get, when it
+found once and **searched on the machine**, so a phone over a relay is sent the top matches and never the list. The list is
+made, kept in memory and searched in a process of its own beside the daemon (`fyd work`, [process bus](process-bus.md#what-the-work-host-does));
+the daemon decides who may ask and looks at every name again before it is shown. This page is the contract for what it lists, what it leaves out, how big it can get, when it
 refreshes, who may read it, and what it cannot promise. The code is `packages/plugins/projects/daemon/features/files/`;
 the wire shapes are `packages/plugins/projects/contract/files.ts`. Where this page and the code differ, fix the page.
 
@@ -16,7 +17,7 @@ Four routes, all `filesystem.use`, `caller: person`, `noStore`, guard `secrets`,
 
 | Route                                                    | Does                                                                                    |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `GET /v1/projects/:id/files?q=<text>&limit=<1..200, 50>` | The best matches, `total` matched, `rebuilding`, and the `index` summary                |
+| `GET /v1/projects/:id/files?q=<text>&limit=<1..200, 50>` | The best matches, `total`, `more`, `rebuilding`, `reduced`, and the `index` summary     |
 | `GET /v1/projects/:id/files/status`                      | The summary alone, for a badge; never waits for a build                                 |
 | `POST /v1/projects/:id/files/rescan`                     | Starts a rebuild (or joins the one running) and answers at once with `rebuilding: true` |
 | `GET /v1/projects/:id/files/content?path=<relative>`     | One file's content, read by a person through Ferrets' own file read (masked, read only) |
@@ -24,6 +25,15 @@ Four routes, all `filesystem.use`, `caller: person`, `noStore`, guard `secrets`,
 `q` is validated like every file search and matched as a case-folded substring over the name and the path; a name that
 contains the text ranks above a path that only does, and within a rank the order is shallow first. No `q` lists the top of
 the index. An unknown parameter is `400 unknown_parameter`; a bad `limit` is `400 invalid_limit`.
+
+**Every name is looked at again.** Whoever listed a name, the daemon judges it on the disk as it is at the request, through a folder it
+holds itself: every folder on the way by the shared folder policy, the name by the secret-name list, and that it still is a plain file. The
+largest folders and the nested worktrees of the summary pass the same look. A name that does not pass is left out and not mentioned. If the look
+runs out of its 5 s the answer is `503 index_busy`, never a shorter list. `total` counts what is shown; `more: true` says that more matched.
+Only with no `q` and `more` is `total` the size of the whole list, which nobody judged again, so the app says "about".
+
+**While the list process does not answer** the daemon makes a small list itself (20,000 files, 15 s, never patient). If that is partial the answer
+carries `reduced: true` and the page says why. An answer that breaks the agreed shape is thrown away whole and treated the same.
 
 `/files/content` takes only `path` (relative; an empty, absolute, `.`/`..`, control-character or backslash path is `400 invalid_path`).
 A ferret's token is refused (`403 person_only`). Before a file is opened the place is admitted as for the index, the project
@@ -54,13 +64,13 @@ Reading below the home stays `filesystem.use`.
 A registered folder that now resolves somewhere else than it was registered (a link was repointed) is no longer the
 project: what was indexed is forgotten and the answer is `404 project_folder_unavailable`.
 
-| Answer                           | Means                                                                               |
-| -------------------------------- | ----------------------------------------------------------------------------------- |
-| `403 project_folder_private`     | The project folder is a key store or a secret-named folder, or holds a sign-in file |
-| `404 project_folder_unavailable` | Nothing verified is there, it is in a skipped tree, or it moved                     |
-| `403` step-up / grant refusal    | Outside the home without `filesystem.configure` (the refusal names the demand)      |
-| `503 folder_gate_unavailable`    | The daemon could not decide the gate; nothing outside the home is read on a guess   |
-| `503 index_busy`                 | Every project held in memory is building; try again shortly                         |
+| Answer                           | Means                                                                                |
+| -------------------------------- | ------------------------------------------------------------------------------------ |
+| `403 project_folder_private`     | The project folder is a key store or a secret-named folder, or holds a sign-in file  |
+| `404 project_folder_unavailable` | Nothing verified is there, it is in a skipped tree, or it moved                      |
+| `403` step-up / grant refusal    | Outside the home without `filesystem.configure` (the refusal names the demand)       |
+| `503 folder_gate_unavailable`    | The daemon could not decide the gate; nothing outside the home is read on a guess    |
+| `503 index_busy`                 | The list, or the look at its names, needs longer than one request; try again shortly |
 
 ## What is listed
 
@@ -149,15 +159,25 @@ sends it gets `403 home_folder_person_only`). The app says "This is your whole h
 
 ## The cap, and what "partial" means
 
-| Bound                                      | Value      |
-| ------------------------------------------ | ---------- |
-| Files kept per project (owner decision D2) | **50,000** |
-| Candidate names looked at, whole project   | 100,000    |
-| Folders opened (non-repository walk)       | 4,000      |
-| Walk depth below the project folder        | 5          |
-| Names read per folder (walk)               | 5,000      |
-| Git output per repository                  | 8 MiB      |
-| Scan budget per build                      | 15 s       |
+| Bound                                      | Value       |
+| ------------------------------------------ | ----------- |
+| Files kept per project (owner decision D2) | **100,000** |
+| Candidate names looked at, whole project   | 200,000     |
+| Folders opened (non-repository walk)       | 10,000      |
+| Walk depth below the project folder        | 5           |
+| Names read per folder (walk)               | 5,000       |
+| Git output per repository                  | 8 MiB       |
+| Scan budget of a build a reader waits for  | 15 s        |
+| Scan budget of every later build           | 60 s        |
+
+**Two budgets.** The first read of a project waits for its build on an open connection, so that build has 15 s. If the time
+ran out, what it found is answered with `rebuilding: true` and a build with 60 s starts at once behind it (once; the page
+asks `status` and reads again when it is over). Every build behind an index already held has 60 s, because nobody waits for it.
+
+**Each folder is opened once.** Every folder of a Git list is judged by the shared folder policy (a sign-in file closes it).
+The look opens the folder through the held root and reads its names and its device from that one descriptor, 16 folders at a
+time, and four probes prove the names Git listed, and the walk indexes four repositories at a time. Until 2026-12-27 each look went by path (about 13 ms a folder on a busy
+machine), so a large folder ran out of its 15 s long before its end. A folder with more names than one look reads (5,000), or with an entry the listing leaves out (a pipe, a socket, an entry whose kind the disk does not tell), is still asked by path for the known markers.
 
 The 15 s is a **scan budget**, not a hard stop on the work: when it runs out the build answers what it has and counts the
 rest `truncated`, but a read already in flight at that moment may still be running, and **it keeps the build's slot until
@@ -197,12 +217,13 @@ budget every editor shares. Instead:
 5. **Rescan** (the button) starts a rebuild now.
 
 One build per project runs at a time and a second request joins it. At most **2 builds run at once** across projects
-and the rest queue; at most **16 projects** are held, and if all are building another gets `503 index_busy`. Marking a
+and the rest queue; at most **16 projects** and **400,000 names** are held (the oldest idle list goes first), and if all are building another gets
+`503 index_busy`. The list process ends after ten minutes without a question, and the lists with it: the next read builds again. Marking a
 project that is not held does nothing (a quiet project is never kept in memory by a ferret's activity). A rebuild the
 privacy policy now refuses **discards** the old index; one that merely failed keeps it.
 
 **Memory only.** The index is not written to `state/`: a list of every file name on disk is one more place names could
-leak from (backups, copies), and a rebuild of a 14,000-file project is well under a second.
+leak from (backups, copies), and a rebuild of an ordinary project takes a second or so.
 
 ## The app (written from the plan; U7 is still being built)
 
@@ -218,9 +239,10 @@ for the current project. It calls the routes above and keeps nothing; nothing in
   warning before registering, and `filesystem.configure` on registering, are the only mitigations. A root **outside** the
   home (`/`, `/home`) is not this gap: the file routes refuse a use-only device at the outside-home gate.
 - **G3 A snapshot, not live.** There is no timer: an index is refreshed only by a read after 30 s, a ferret's turn end, a
-  re-registration or Rescan, so a returned name can be older than 30 s plus one build, and longer while a rebuild queues
-  or fails; a deleted file can show until the rebuild.
-  Opening it then goes through the ferret file routes, which re-check.
+  re-registration or Rescan, so a list can be older than 30 s plus one build, and longer while a rebuild queues
+  or fails. A deleted file is not shown all the same (the look finds it gone); a NEW file can be missing until the rebuild.
+- **G12 A page can look complete after many refusals.** The list process sends up to 250 names for a page of 200; if the daemon refuses 50 or more
+  of them, `more` can be missing. It needs a list badly out of date, and the next rebuild cures it.
 - **G4 Same race as the folder explorer.** A local process racing renames can move a folder between a check and its
   read. It already has the disk; nothing is added for it.
 - **G5 Only Git's ignore rules.** `.ignore` and `.rgignore` are not honoured.
