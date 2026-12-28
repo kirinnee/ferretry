@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
+import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { NUMBER_CARD_DELAY_MS, NumberCard } from '../../../src/ui/number-card.tsx';
 
-const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
+const wait = async (ms: number): Promise<void> => clock.advance(ms);
 const card = () => document.querySelector('[data-number-card-popover]');
 const facts = { kind: 'task', stands: 'In progress', needsYou: true } as const;
 
@@ -14,7 +19,10 @@ const setFinger = (on: boolean): void => {
   });
 };
 
-afterEach(() => setFinger(false));
+afterEach(() => {
+  clock.restore();
+  setFinger(false);
+});
 
 describe('the card on a number', () => {
   test('a pointer at rest opens it after the delay; leaving closes it; a pass over it opens nothing', async () => {
