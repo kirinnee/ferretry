@@ -133,6 +133,8 @@ export type WorkPorts = Pick<
   /** Says a line in the history of a task that waited on one that went back: by the board, as a note. Absent: nobody says it. */
   readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly warn?: (message: string) => void;
+  /** Refuses a ferret's move past a design that waits for the owner or was never agreed (`design-rules.ts`). Absent: no designs here. */
+  readonly designGo?: (task: Task, to: CardStage, said: boolean) => Promise<void>;
   /** Says a line in a task's history (a loop decision turned round): by the board, as a note. */
   readonly loopNote?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** What the owner wrote beside a "Build it" that may be about this task (`besideWarning`), from `since` on. Absent: nobody looks. A read that fails throws. */
@@ -326,6 +328,7 @@ export class WorkService {
                 now,
                 await waitingOn(held, this.ports),
               );
+          if (promotion !== null) await this.ports.designGo?.(held, 'work', false);
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
@@ -751,6 +754,7 @@ export class WorkService {
           const now = this.ports.clock.now();
           const fannedInto = await this.fannedInto(held, request);
           const leave = onHisWord !== undefined && claimedGo(held, request.stage, request.reason) !== undefined;
+          if (caller.kind !== 'owner') await this.ports.designGo?.(held, request.stage, leave);
           let decided: Omit<Correction, 'notes'> & { readonly notes?: readonly string[] };
           if (ferret && !(request.stage === held.work.stage && request.discovery !== undefined))
             decided = await this.correction(held, request, now, leave);
@@ -1011,6 +1015,19 @@ export class WorkService {
       if (twin === undefined) throw error;
       return { twin: this.repeated(twin.answer) };
     }
+  }
+
+  /** Why the task could not leave its Discovery now, if nothing but that were left to say; `undefined`: it could. */
+  async discoveryHolds(task: Task): Promise<string | undefined> {
+    if (task.work.stage !== 'discovery') return undefined;
+    const decided = stagedWork(
+      task,
+      { stage: 'spec', discovery: { settle: [], add: [], outcome: { outcome: 'clear' } } },
+      this.ports.clock.now(),
+      await waitingOn(task, this.ports),
+      await this.holdsOn(task),
+    );
+    return decided.ok ? undefined : decided.error.message;
   }
 
   /** Why a move of `task` to built would be refused with a passed review too; `undefined` when only the review is missing. */

@@ -10,6 +10,8 @@
  * - STILL the owner's, whatever the idea: a crossed bound, a step with no undo, a hard-to-undo risk tag, a NEW decision.
  * - A reversible MITIGATION of an emergency (E2's recorded mitigation origin) runs on whatever the idea and the topic say: only
  *   what is hard to undo (a step with no undo, a data / money / hard-to-undo tag), a new decision or a crossed bound is still his.
+ * - A DESIGN (what a Discovery can put out) is asked about by the same rules as a make spec, whatever the kind of its task: its new decisions are read on
+ *   all of its pages. A task without a design is asked nothing about one.
  * - A plan has no yes of its own: it follows its spec's answer (only a crossed bound, a runtime stop, is still his).
  *
  * WHY reasons come back: "the owner has to approve this" is only useful when it says which rule fired.
@@ -37,7 +39,7 @@ export type Autonomy = z.infer<typeof AutonomySchema>;
 export const ApprovalInputSchema = z.strictObject({
   kind: WorkKindSchema,
   /** What is being approved. */
-  subject: z.enum(['spec', 'plan']),
+  subject: z.enum(['spec', 'plan', 'design']),
   idea: IdeaSchema,
   /** The topic's word. Absent on the topic reads as `ask`: the caller passes what the topic holds. */
   autonomy: AutonomySchema,
@@ -138,7 +140,9 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
         },
       ],
     };
-  if (input.kind === 'make' && input.tinyWithLoop === true)
+  // A design is asked about like a spec, but for the two paths that let a SPEC run on: its own yes is not a question's bound, nor a tiny plan's loop.
+  const design = input.subject === 'design';
+  if (!design && input.kind === 'make' && input.tinyWithLoop === true)
     return {
       approver: 'none',
       reasons: [
@@ -148,7 +152,7 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
         },
       ],
     };
-  if (input.kind === 'find-out') {
+  if (!design && input.kind === 'find-out') {
     return input.boundStated
       ? {
           approver: 'none',
