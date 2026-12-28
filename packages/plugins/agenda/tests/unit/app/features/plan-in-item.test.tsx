@@ -287,6 +287,26 @@ describe('the plan in its item', () => {
     expect(short.root.querySelector('[data-plan-pages]')).toBeNull();
   });
 
+  it('says on another tab that the plan comes first while Approve waits for it, and opens it', async () => {
+    const tabs = [...COPY, { id: 'cost', title: 'Cost', body: 'Two pots of paint.' }];
+    const { root, yes, tell } = await open({ says: 'nothing', tabs });
+    expect(yes()?.disabled).toBe(true);
+    expect(root.querySelector('[data-plan-first]')).toBeNull();
+    await click(root, '[data-item-tab="cost"]');
+    await settle();
+    expect(root.querySelector('[data-plan-first]')?.textContent).toContain('Open the plan first');
+    await click(root, '[data-plan-open]');
+    await settle();
+    expect(root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(root.querySelector('[data-plan-first]')).toBeNull();
+    // Once it was read, no other tab says it any more.
+    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true });
+    await click(root, '[data-item-tab="cost"]');
+    await settle();
+    expect(yes()?.disabled).toBe(false);
+    expect(root.querySelector('[data-plan-first]')).toBeNull();
+  });
+
   it('names a link in a plan by its address, whatever its page is called; a ferret’s own item may say the name', async () => {
     const tabs = [{ id: 'plan', title: 'Plan', body: `Merge ${OURS} first.` }];
     const plan = await open({ panel: false, tabs, over: { from: 'f1' } });

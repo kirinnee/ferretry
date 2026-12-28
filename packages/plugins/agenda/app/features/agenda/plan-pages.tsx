@@ -5,6 +5,18 @@
 
 import { Button } from '../../shell.ts';
 
+/** Approve waits for a text that is on another tab: said where the person is, with the way to it. */
+export function PlanFirst({ onOpen }: { readonly onOpen: () => void }) {
+  return (
+    <div className="fy-ask-page__line fy-plan-newer" data-plan-first="" role="status">
+      <span>Open the plan first, then you can approve it.</span>
+      <Button data-plan-open="" onClick={onOpen} size="sm" type="button">
+        Open the plan
+      </Button>
+    </div>
+  );
+}
+
 export function PlanPages({
   pages,
   read,

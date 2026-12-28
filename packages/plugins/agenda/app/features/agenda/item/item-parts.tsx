@@ -40,7 +40,7 @@ import {
 } from '../../../shell.ts';
 import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
-import { PlanPages } from '../plan-pages.tsx';
+import { PlanFirst, PlanPages } from '../plan-pages.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
@@ -358,6 +358,17 @@ export function ItemParts({
       setListed(how === 'press' ? group.name.toLowerCase() : undefined);
     } else setListed(undefined);
   };
+  // The yes is held for a text on another tab than the one that is open.
+  const planTab = byPanel ?? copies[0];
+  const planFirst =
+    plan !== undefined &&
+    !plan.canApprove &&
+    plan.newer === undefined &&
+    read.state === 'open' &&
+    planTab !== undefined &&
+    tab !== undefined &&
+    tab !== byPanel &&
+    !copies.includes(tab);
   if (tabs.length === 0 && !topicComing) return <>{children}</>;
   return (
     <>
@@ -432,6 +443,7 @@ export function ItemParts({
           ) : (
             <WorkTab daemon={daemon} read={read} tab={tab} />
           )}
+          {planFirst ? <PlanFirst onOpen={() => pick(planTab.id)} /> : null}
         </div>
       </div>
     </>
