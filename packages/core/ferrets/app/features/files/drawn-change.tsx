@@ -127,7 +127,7 @@ export const DrawnChange = ({
         <PictureSides after={path} before={path} read={read} split={beside} />
       ) : (
         <div className={beside ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}>
-          {(beside ? (['old', 'new'] as const) : (['new', 'old'] as const)).map(side => (
+          {(['old', 'new'] as const).map(side => (
             <MarkdownSide
               key={side}
               label={side === 'old' ? 'Before' : 'After'}

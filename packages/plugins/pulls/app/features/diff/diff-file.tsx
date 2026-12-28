@@ -155,9 +155,20 @@ export function DiffFile({
       setShowLarge(true);
     }
   }
-  // On a phone the path takes the header's first row and its numbers and tick the second, the same in every card.
+  // On a phone the numbers stand right under the path, in the same button, so the two lines share one touch target's height.
   const wide = useWide();
   const title = file.previousPath === undefined ? file.path : `${file.previousPath} → ${file.path}`;
+  const numbers = (
+    <>
+      <span className="text-meta text-faint">{STATUS_WORD[file.status]}</span>
+      {file.additions === 0 && file.deletions === 0 ? null : (
+        <>
+          <span className="text-meta tabular-nums text-ok">+{file.additions}</span>
+          <span className="text-meta tabular-nums text-err">−{file.deletions}</span>
+        </>
+      )}
+    </>
+  );
   return (
     <section
       aria-label={file.path}
@@ -173,7 +184,7 @@ export function DiffFile({
           onClick={() => setOpen(value => !value)}
           // Inline: the shell gives every button a touch-target minimum width that a utility class does not beat. A path asks
           // for room to wrap after a slash before the file's numbers take the line, and breaks inside a name only as a last resort.
-          style={{ minWidth: '12rem', overflowWrap: 'anywhere', ...(wide ? {} : { flexBasis: '100%' }) }}
+          style={{ minWidth: '12rem', overflowWrap: 'anywhere' }}
           title={title}
           type="button"
         >
@@ -183,14 +194,13 @@ export function DiffFile({
           <bdi>
             <BreakablePath text={title} />
           </bdi>
+          {wide ? null : (
+            <span className="flex gap-sm font-ui" data-diff-numbers="">
+              {numbers}
+            </span>
+          )}
         </button>
-        <span className="text-meta text-faint">{STATUS_WORD[file.status]}</span>
-        {file.additions === 0 && file.deletions === 0 ? null : (
-          <>
-            <span className="text-meta tabular-nums text-ok">+{file.additions}</span>
-            <span className="text-meta tabular-nums text-err">−{file.deletions}</span>
-          </>
-        )}
+        {wide ? numbers : null}
         <label className="flex cursor-pointer items-center gap-1 text-meta text-muted">
           <input
             checked={viewed}

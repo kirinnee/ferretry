@@ -571,7 +571,7 @@ describe('the Files tab', () => {
         [...root.querySelectorAll('[data-drawn-change] img')].map(
           each => `${each.getAttribute('alt')} ${each.getAttribute('width')}`,
         ),
-      ).toEqual(['After: logo.png 20', 'Before: logo.png 10']);
+      ).toEqual(['Before: logo.png 10', 'After: logo.png 20']);
       await click(root, 'Back to the file list');
       await settle();
 

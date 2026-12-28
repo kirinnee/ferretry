@@ -178,7 +178,8 @@ describe('Markdown in the Files tab', () => {
     await unmount();
   });
 
-  it('where there is no room for two the versions stack, the new one first', async () => {
+  it('where there is no room for two the versions stack, Before first as beside each other, and the numbers of a file stand right under its name', async () => {
+    viewport(390);
     const { container, unmount } = await mount(view(fakeClient(TEXTS)));
     await ready(container);
     await resizeTo(390);
@@ -186,7 +187,12 @@ describe('Markdown in the Files tab', () => {
     const guide = card(container, 'docs/guide.md');
     await settleUntil(() => guide.querySelector('[data-rendered-diff]') !== null, 'the rendered diff', interact);
     expect(guide.querySelector('[data-rendered-diff]')?.getAttribute('data-rendered-diff')).toBe('stacked');
-    expect(sidesOf(guide)).toEqual(['new', 'old']);
+    expect(sidesOf(guide)).toEqual(['old', 'new']);
+    const name = must(guide.querySelector<HTMLElement>('header > button'), 'the name of the file');
+    expect(name.querySelector('[data-diff-numbers]')?.textContent).toStartWith('Modified');
+    await interact(() => viewport(1280));
+    expect(guide.querySelector('[data-diff-numbers]'), 'in the line of the name where there is room').toBeNull();
+    expect(guide.querySelector('header')?.textContent).toContain('Modified');
     await unmount();
   });
 
@@ -464,14 +470,14 @@ describe('a file of a pull request is drawn like its comments', () => {
 });
 
 describe('RenderedDiff, the seam', () => {
-  it('takes only the two texts and a width: split from 560 px, stacked with the new first below, one side alone when the other is absent', async () => {
+  it('takes only the two texts and a width: split from 560 px, stacked below, Before first in both, one side alone when the other is absent', async () => {
     const wide = await mount(<RenderedDiff newText="after" oldText="before" width={560} />);
     expect(wide.container.querySelector('[data-rendered-diff]')?.getAttribute('data-rendered-diff')).toBe('split');
     expect(sidesOf(wide.container)).toEqual(['old', 'new']);
     await wide.unmount();
     const narrow = await mount(<RenderedDiff newText="after" oldText="before" width={559} />);
     expect(narrow.container.querySelector('[data-rendered-diff]')?.getAttribute('data-rendered-diff')).toBe('stacked');
-    expect(sidesOf(narrow.container)).toEqual(['new', 'old']);
+    expect(sidesOf(narrow.container)).toEqual(['old', 'new']);
     await narrow.unmount();
     const added = await mount(<RenderedDiff newText="after" oldText={undefined} width={1400} />);
     expect(sidesOf(added.container)).toEqual(['new']);

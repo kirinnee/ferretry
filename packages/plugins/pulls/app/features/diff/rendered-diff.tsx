@@ -31,14 +31,13 @@ export function RenderedDiff({
   const after = newText === undefined ? null : <Side label="After" name="new" text={newText} />;
   // The same width as every other diff: below it the two sides stack.
   const split = width >= SPLIT_FROM && before !== null && after !== null;
-  // Stacked, the new text comes first: it is what the reader came to see.
   return (
     <div
       className={split ? 'grid grid-cols-2 divide-x divide-border-soft' : 'grid divide-y divide-border-soft'}
       data-rendered-diff={split ? 'split' : 'stacked'}
     >
-      {split ? before : after}
-      {split ? after : before}
+      {before}
+      {after}
     </div>
   );
 }
