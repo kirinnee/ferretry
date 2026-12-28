@@ -65,7 +65,7 @@ export function AskSection({
   const ownIdea = wanted && (idea || NOT_ASKED.test(text));
   const words = wanted ? text.replace(ASKED, '') : text;
   const shut = allows ? false : shutAsked;
-  // THE TOP CARDS ARE SHORT (owner, 27 Dec 2026): a part with a name shows two lines at 1280 and three at 390; more opens with "More", nothing is cut without it.
+  // THE TOP CARDS ARE SHORT: a part with a name shows two lines at 1280 and three at 390; more opens with "More", nothing is cut without it.
   // A part that ALLOWS something is never folded.
   // Only words that can run past the lines (about 110 characters, or a break) are folded: a short card never has a More.
   const top =
@@ -147,6 +147,7 @@ export function AskSection({
       aria-label={name}
       className="fy-ask-part"
       data-ask-part={part}
+      data-program={program ? '' : undefined}
       {...(segment === undefined ? {} : { 'data-seg': segment.id })}
     >
       {inside ? (

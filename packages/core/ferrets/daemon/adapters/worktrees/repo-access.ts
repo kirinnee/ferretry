@@ -114,6 +114,25 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
       throw error;
     }
   };
+  /**
+   * Whether `file` is the `.git` file of a linked checkout, read under the same authorization and through the same held walk. It says
+   * what the words of that one file are and nothing of the place they point to, which is neither opened nor looked for.
+   */
+  const isLinkedCheckout = async (file: string, authorize?: RepoPathCheck): Promise<boolean> => {
+    if (path.basename(file) !== '.git') return false;
+    try {
+      await authorize?.(file);
+      const { pin, held } = await hold(path.dirname(file), authorize);
+      try {
+        // A submodule's file points into `modules/` of a Git directory, whatever its own folder is called: it is a repository of its own.
+        return /^gitdir: (?!.*\.git\/(?:.*\/)?modules\/).*\/worktrees\/[^/]+$/u.test((await text(held, '.git')) ?? '');
+      } finally {
+        await pin.close();
+      }
+    } catch {
+      return false;
+    }
+  };
   return {
     commonDirectory: async folder => {
       try {
@@ -146,8 +165,15 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
       }
     },
     repository: async (folder, authorize) => {
+      // Only a caller whose last question of right was answered yes is told what the file is; one refused is never asked about again.
+      let allowed = false;
+      const asked: RepoPathCheck = async target => {
+        allowed = false;
+        await authorize?.(target);
+        allowed = true;
+      };
       try {
-        const { pin, held } = await hold(folder, authorize);
+        const { pin, held } = await hold(folder, asked);
         try {
           // A real common directory cannot redirect Git to a second common directory.
           if ((await text(held, 'commondir')) !== undefined) throw refused();
@@ -163,6 +189,8 @@ export function createRepoWorktreeAccess(route: Route): RepoWorktreeAccess {
           throw error;
         }
       } catch {
+        if (allowed && (await isLinkedCheckout(folder, asked)))
+          throw new WorktreeError('linked_checkout', 'this is a linked checkout; its repository lists it');
         throw refused();
       }
     },

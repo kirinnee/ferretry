@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { NeedSentBack, needRepeatsTitle } from '../../../../daemon/lib/topics/need-title.ts';
 
-/** Point of Kirin's 3:52 PM order, number 4: an ask equal or nearly equal to the title is no ask. Made-up words. */
+/** An ask equal or nearly equal to the title is no ask. Made-up words. */
 describe('an ask that only says the title again', () => {
   const TITLE = 'Pick the colour of the new gate';
   test('equal, a start of it, or nearly the same words repeat it', () => {

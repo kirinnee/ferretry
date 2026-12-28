@@ -709,8 +709,8 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
   action: CARD_SPEC_ACTION,
 });
 /**
- * `?cards=item-got-it|item-choice|item-form|item-long`: an item a FERRET wrote with a type (it carries a `page`), as the item page draws it: the four kinds Kirin looked at
- * on 27 Dec 2026 ("the what i need from you is wrong"). A got-it whose need is left to the page (no words of its own) is the one of his picture; made-up garden words.
+ * `?cards=item-got-it|item-choice|item-form|item-long`: an item a FERRET wrote with a type (it carries a `page`), as the item page draws it: the four kinds of the small cards.
+ * A got-it whose need is left to the page (no words of its own) draws no need card; made-up garden words.
  */
 const ITEM_KINDS = ['item-got-it', 'item-choice', 'item-form', 'item-long'] as const;
 const isItemKind = (kind: string): boolean => (ITEM_KINDS as readonly string[]).includes(kind);
@@ -723,7 +723,7 @@ const ITEM_FIELDS = [
   },
   { id: 'note', type: 'text', label: 'Anything to add?' },
 ];
-/** The form of Kirin's second picture (27 Dec): three questions, a pick of one, a pick of several and a text; made-up garden words. */
+/** A form of three questions: a pick of one, a pick of several and a text; made-up garden words. */
 const FORM_FIELDS = [
   { id: 'day', type: 'one', label: 'Which day suits you?', options: [{ label: 'Friday' }, { label: 'Saturday' }] },
   {
@@ -797,8 +797,35 @@ const itemRound = (kind: string) => {
     page,
   };
 };
+/** `?cards=tonight|tonight-long|tonight-refused`: the ferret asks "Tonight or Monday?", for the answers on the chat's own message box. */
+let tonightAnswered = false;
+const tonightRoutes = (): Record<string, (request: TransportRequest) => unknown> => ({
+  'GET /v1/agenda/asks/A1': () => ({
+    ...CARD_ASK,
+    title: 'Shall the invented greenhouse be moved tonight or on Monday?',
+    recommendation: 'Monday — nobody waits for it.',
+    options:
+      CARD_KIND === 'tonight-long'
+        ? [
+            { label: 'Tonight, while nobody is there and the invented lamps are still off' },
+            { label: 'Monday', description: 'The invented lamps burn one night longer.' },
+            { label: 'Not at all: leave the greenhouse where it stands until the spring' },
+          ]
+        : [{ label: 'Tonight' }, { label: 'Monday' }],
+  }),
+  // Without this route the machine refuses the answer.
+  ...(CARD_KIND === 'tonight-refused'
+    ? {}
+    : {
+        'POST /v1/ferrets/zoe/agenda': () => {
+          tonightAnswered = true;
+          return { ok: true };
+        },
+      }),
+});
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return {};
+  if (CARD_KIND.startsWith('tonight')) return tonightRoutes();
   const ask: Record<string, unknown> =
     CARD_KIND === 'permission' || CARD_KIND === 'closed-permission'
       ? {
@@ -2319,7 +2346,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/agenda/asks': (request: TransportRequest) => ({
     v: 1,
     entity: 'ask',
-    rows: request.query?.cursor === undefined ? ASK_ROWS : [],
+    rows: request.query?.cursor === undefined && !tonightAnswered ? ASK_ROWS : [],
     next: null,
     version: 1,
     indexedAt: ago(1),

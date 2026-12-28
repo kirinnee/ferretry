@@ -4,7 +4,7 @@ import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
-/** Kirin's 3:52 PM order, number 4: an ask that only says the title comes back once; the second time it goes through without that part. */
+/** An ask that only says the title comes back once; the second time it goes through without that part. */
 const NOW = () => new Date().toISOString();
 let rig: AsksRig;
 let topics: TopicsService;

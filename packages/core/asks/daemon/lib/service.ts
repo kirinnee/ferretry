@@ -77,6 +77,8 @@ import {
   requireOwner,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
+  requireRaiserForRight,
+  requireVersionForRight,
   WARDEN_RAISER,
   doneStepsOf,
   deliveryText,
@@ -195,6 +197,12 @@ const targetOf = (row: AskDb): AskTarget => ({
   ferret: row.from_ferret ?? undefined,
   ownerOnly: row.raiser === WARDEN_RAISER,
 });
+
+/** Who may write an item's words: the owner or its raiser, and of a question for a right its raiser alone. */
+const requireWriter = (by: string, row: AskDb): void => {
+  requireOwnerOrRaiser(by, row.raiser);
+  requireRaiserForRight(by, { raiser: row.raiser, raiseKey: row.raise_key });
+};
 
 const answerIdOf = (by: string, requestId: string): AnswerId =>
   `an_${createHash('sha256').update(`${by}\u0000${requestId}`).digest('hex').slice(0, 24)}` as AnswerId;
@@ -757,7 +765,7 @@ export class AsksService {
     const by = actorOf(caller, meta.by, 'patch');
     let changed = false;
     await this.#act(by, requestId, 'patch', ref, document, {
-      authorize: row => requireOwnerOrRaiser(by, row.raiser),
+      authorize: row => requireWriter(by, row),
       decide: async row => {
         if (row.state !== 'open')
           throw new AskRefusedError(
@@ -915,7 +923,7 @@ export class AsksService {
     const by = meta.by;
     let finished = false;
     await this.#act(by, requestId, 'finish', ref, text, {
-      authorize: row => requireOwnerOrRaiser(by, row.raiser),
+      authorize: row => requireWriter(by, row),
       decide: async row => {
         if (row.kind === 'input' || row.kind === 'permission')
           throw new AskRefusedError(
@@ -1364,7 +1372,9 @@ export class AsksService {
     if (answer.version !== undefined && answer.version !== row.version)
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
     // BOTH answer doors end here: a yes that gives a right is a paired device's alone (right-questions.ts).
-    requireDeviceForRight(by, { raiser: row.raiser, raiseKey: row.raise_key }, answer);
+    const question = { raiser: row.raiser, raiseKey: row.raise_key };
+    requireDeviceForRight(by, question, answer);
+    requireVersionForRight(question, answer);
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
     const given: PendingAnswer = {
       answerId: options.answerId ?? answerIdOf(by, requestId),

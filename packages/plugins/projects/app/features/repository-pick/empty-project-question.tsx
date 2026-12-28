@@ -67,9 +67,9 @@ export function EmptyProjectQuestion({
   }, [client, project.id]);
   if (!looked)
     return (
-      <div className="grid gap-xs" data-project-question="looking">
-        {/* The loader below says nothing for its first 300 ms and keeps its label for readers only: the sentence stands from the start. */}
-        <p className="m-0 text-meta text-muted" data-project-looking="" role="status">
+      <div className="grid gap-xs [&_.fy-loading__label]:sr-only" data-project-question="looking">
+        {/* The sentence stands from the start; the loader below draws only the ring (its label is for readers), so the words never stand twice. */}
+        <p className="m-0 text-meta text-muted" data-project-looking="">
           {LOOKING_WORDS}
         </p>
         <StepWait active label={LOOKING_WORDS} />
