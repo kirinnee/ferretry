@@ -99,9 +99,7 @@ describe('a card shows no owner buttons', () => {
           now={NOW}
           onClose={() => undefined}
           onNavigate={() => undefined}
-          phone
           projectName={id => id}
-          siblings={[]}
           store={store}
           taskId={card.id}
         />,

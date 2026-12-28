@@ -28,7 +28,7 @@ import {
 } from '../../lib/voice-chat/live-settings.ts';
 import type { SpeakerVoice } from '../../lib/voice-chat/ports.ts';
 import type { ReadAloudController } from '../../lib/voice-chat/read-aloud.ts';
-import { voiceNote } from '../../lib/voice-chat/voice-choice.ts';
+import { MAX_SPEECH_RATE, voiceNote } from '../../lib/voice-chat/voice-choice.ts';
 import { Button, ChoiceCards, SelectBox, SettingGroup, SettingRow, SettingSwitch } from '../../shell-voice.ts';
 import './voice-settings.css';
 import { VoicePicker } from './voice-picker.tsx';
@@ -48,6 +48,8 @@ const READ_ALOUD_PRIVACY_NOTE =
 
 const PREVIEW_SENTENCE = 'This is how a reply will sound.';
 const PREVIEW_KEY = 'preview:voice-settings';
+/** Above this some device voices stop getting faster, and a browser does not say which. */
+const SURE_RATE = 2;
 
 /** The voices, again a few times: a browser lists them only after it has loaded them. */
 function useSpeakerVoices(controller: ReadAloudController): readonly SpeakerVoice[] {
@@ -236,7 +238,7 @@ function Supported({
         </SettingRow>
 
         <SettingRow
-          name="Speed"
+          name="This device's voice"
           hint="Slower to faster"
           wide
           control={labelId => (
@@ -246,7 +248,7 @@ function Supported({
                 id="auto-read-rate"
                 type="range"
                 min={0.8}
-                max={2}
+                max={MAX_SPEECH_RATE}
                 step={0.1}
                 value={settings.rate}
                 aria-valuetext={`${rateText} normal speed`}
@@ -258,7 +260,15 @@ function Supported({
               </output>
             </div>
           )}
-        />
+        >
+          {settings.rate > SURE_RATE ? (
+            <div className="fy-vs-body">
+              <p className="fy-vs-note" role="status" data-voice-rate-depends="">
+                Not every voice can go this fast. One that cannot stays at its own top speed.
+              </p>
+            </div>
+          ) : null}
+        </SettingRow>
 
         <SettingRow
           name="Longest reading"

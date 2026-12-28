@@ -32,7 +32,7 @@ export function engineAnswer(view: VoiceEngineView, call: CallContext): VoiceEng
 /** The reply voice view as it was before `detail`. */
 export function replyAnswer(view: ReplyVoiceView, call: CallContext): ReplyVoiceView {
   if (wantsDetail(call)) return view;
-  const { runtime, failure, ...rest } = view;
+  const { runtime, failure, keepsUpTo: _keepsUpTo, ...rest } = view;
   return {
     ...rest,
     ...(runtime === undefined ? {} : { runtime: plainRuntime(runtime) }),

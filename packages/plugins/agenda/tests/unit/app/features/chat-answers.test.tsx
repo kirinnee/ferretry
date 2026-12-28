@@ -136,11 +136,14 @@ const draw = async (
   const Panel = createAgendaLinePanel(table.runtime);
   mounted = await mountShell(
     <PageCoveredProvider value={covered}>
-      <div className="fy-chat-input">
-        <Panel {...({ subject: FERRET } as unknown as PanelProps)} />
-        {item ? null : <div data-dock-place="chat-answers" />}
-        <textarea aria-label="Message" />
-        <span data-dock-place="agenda" />
+      <div>
+        <div data-beside="" />
+        <div className="fy-chat-input">
+          <Panel {...({ subject: FERRET } as unknown as PanelProps)} />
+          {item ? null : <div data-dock-place="chat-answers" />}
+          <textarea aria-label="Message" />
+          <span data-dock-place="agenda" />
+        </div>
       </div>
     </PageCoveredProvider>,
     AGENDA_SCREENS,
@@ -245,6 +248,78 @@ describe('the answers on the chat’s box', () => {
       { options: [{ id: 'tonight', label: 'Tonight', detail: 'The invented lamps are off.' }] },
     );
     expect((await draw(world)).querySelector('[data-chat-answers-details]')).not.toBeNull();
+  });
+
+  it('fold away while the box and they do not both fit, and come back, new again, when they do', async () => {
+    const RealObserver = globalThis.ResizeObserver;
+    const heights: Record<string, number> = { chat: 480, foot: 460, part: 200, content: 200, beside: 0 };
+    const kind = (each: Element): string =>
+      each.classList.contains('fy-chat-input')
+        ? 'foot'
+        : each.classList.contains('fy-chat-answers__part')
+          ? 'part'
+          : each.classList.contains('fy-chat-answers__content')
+            ? 'content'
+            : each.querySelector('.fy-chat-input') === null
+              ? 'beside'
+              : 'chat';
+    const measured = ['offsetHeight', 'clientHeight'] as const;
+    const real = measured.map(name => Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
+    for (const name of measured)
+      Object.defineProperty(HTMLElement.prototype, name, {
+        configurable: true,
+        get(this: HTMLElement) {
+          return heights[kind(this)] ?? 0;
+        },
+      });
+    const watching = new Set<() => void>();
+    globalThis.ResizeObserver = class {
+      readonly #tell: () => void;
+      constructor(tell: () => void) {
+        this.#tell = tell;
+      }
+      observe(): void {
+        watching.add(this.#tell);
+      }
+      unobserve(): void {}
+      disconnect(): void {
+        watching.delete(this.#tell);
+      }
+    } as unknown as typeof ResizeObserver;
+    const now = async (next: Record<string, number>): Promise<void> => {
+      Object.assign(heights, next);
+      await interact(() => {
+        for (const tell of [...watching]) tell();
+      });
+    };
+    try {
+      const world = worldOf([question()]);
+      const root = await draw(world);
+      const folded = () => root.querySelector('.fy-chat-answers__part')?.hasAttribute('data-folded');
+      const line = () => root.querySelector('[data-chat-answers-open]')?.textContent;
+      expect(folded(), '460 of 480 px').toBe(false);
+      await now({ foot: 540 });
+      expect(folded(), 'a file came into the box').toBe(true);
+      expect(line()).toBe('Tonight or Monday? Answer, open it');
+      await now({ foot: 340, part: 0 });
+      expect(folded(), 'folded, the foot is lower, and they would still not fit').toBe(true);
+      await now({ foot: 280 });
+      expect(folded(), '280 and their 200 are exactly the screen').toBe(false);
+      expect(line()).toBe('Tonight or Monday?, open it');
+      expect(root.querySelector('[data-chat-answers] [data-fresh]'), 'too new to touch').not.toBeNull();
+      await now({ foot: 480, part: 200, beside: 40 });
+      expect(folded(), 'a bar beside the foot takes its share').toBe(true);
+      expect(world.sent).toEqual([]);
+    } finally {
+      await mounted?.unmount();
+      mounted = null;
+      globalThis.ResizeObserver = RealObserver;
+      for (const [index, name] of measured.entries()) {
+        const was = real[index];
+        if (was === undefined) Reflect.deleteProperty(HTMLElement.prototype, name);
+        else Object.defineProperty(HTMLElement.prototype, name, was);
+      }
+    }
   });
 
   it('are not drawn in the box of an opened item', async () => {
