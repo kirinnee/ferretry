@@ -89,9 +89,31 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 };
 
 beforeAll(async () => {
-  browser = await sharedChromium();
-  const fixture = await fyRenderIntegrationFixture();
-  const headers = await readFile(resolve(packageRoot, '../../../../../app/public/_headers'), 'utf8');
+  // The seven preparations need nothing of each other: Chrome, the fy-render fixture, the page policy, the two worker chunks, the split
+  // build (a child process) and Durian's css start together, so the file waits for the slowest of them and not for their sum.
+  directory = await mkdtemp(join(tmpdir(), 'ferretry-hypermedia-parts-'));
+  const [chromium, fixture, headers, worker, slowWorker, built, durian] = await Promise.all([
+    sharedChromium(),
+    fyRenderIntegrationFixture(),
+    readFile(resolve(packageRoot, '../../../../../app/public/_headers'), 'utf8'),
+    buildWorkerChunk(resolve(packageRoot, '../../../app/hypermedia/durian-worker.ts')),
+    buildWorkerChunk(resolve(packageRoot, 'fixtures/slow-durian-worker.ts')),
+    spawnJson<{ chunks: string[]; inputs: string[] }>([
+      resolve(packageRoot, 'fixtures/hypermedia-split-build.ts'),
+      '--out',
+      directory,
+      '--entry',
+      resolve(packageRoot, 'fixtures/hypermedia-parts-scene.tsx'),
+      // The app's own start-up module, run before the scene's first schema (see the split build's `--first`).
+      '--first',
+      resolve(packageRoot, '../../../../../app/src/security/zod-jitless.ts'),
+    ]),
+    durianCss(),
+  ]);
+  browser = chromium;
+  workerCode = worker;
+  slowWorkerCode = slowWorker;
+  bundleInputs = built.inputs;
   const policy =
     headers
       .split('\n')
@@ -100,21 +122,7 @@ beforeAll(async () => {
       .slice('Content-Security-Policy:'.length)
       .trim() ?? '';
   if (!policy.includes("require-trusted-types-for 'script'")) throw new Error('the real policy lost Trusted Types');
-  workerCode = await buildWorkerChunk(resolve(packageRoot, '../../../app/hypermedia/durian-worker.ts'));
-  slowWorkerCode = await buildWorkerChunk(resolve(packageRoot, 'fixtures/slow-durian-worker.ts'));
-  directory = await mkdtemp(join(tmpdir(), 'ferretry-hypermedia-parts-'));
-  const built = await spawnJson<{ chunks: string[]; inputs: string[] }>([
-    resolve(packageRoot, 'fixtures/hypermedia-split-build.ts'),
-    '--out',
-    directory,
-    '--entry',
-    resolve(packageRoot, 'fixtures/hypermedia-parts-scene.tsx'),
-    // The app's own start-up module, run before the scene's first schema (see the split build's `--first`).
-    '--first',
-    resolve(packageRoot, '../../../../../app/src/security/zod-jitless.ts'),
-  ]);
-  bundleInputs = built.inputs;
-  const css = `${fixture.appCss}\n${await durianCss()}\n${SCENE_CSS}`;
+  const css = `${fixture.appCss}\n${durian}\n${SCENE_CSS}`;
   for (const kind of ['format', 'hostile'])
     for (const file of (await readdir(join(durianRoot, 'fixtures', kind))).sort())
       FIXTURES.push({ name: `${kind}/${file}`, file: join(durianRoot, 'fixtures', kind, file) });
