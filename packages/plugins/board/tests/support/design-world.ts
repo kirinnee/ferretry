@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { DesignContent, DesignRead, DesignView, Task, TaskId } from '../../contract/index.ts';
+import type { DesignComment, DesignContent, DesignRead, DesignView, Task, TaskId } from '../../contract/index.ts';
 import type { BoardCaller } from '../../daemon/lib/board/index.ts';
 import type {
+  CommentChange,
   DesignChange,
+  DesignHeard,
   DesignClose,
   DesignItem,
   DesignRecord,
@@ -12,6 +14,7 @@ import type {
   DesignTold,
   HeldPart,
 } from '../../daemon/lib/work/design-ports.ts';
+import { DesignComments } from '../../daemon/lib/work/design-comments.ts';
 import { DesignService } from '../../daemon/lib/work/design-service.ts';
 import { workWorld } from './work.ts';
 
@@ -115,6 +118,25 @@ class MemoryDesigns implements DesignStore {
     if (part === undefined) throw new Error(`no part ${sha}`);
     return part.data;
   }
+  readonly noted = new Map<string, readonly DesignComment[]>();
+  async comments(task: TaskId): Promise<readonly DesignComment[]> {
+    this.look();
+    return this.noted.get(task) ?? [];
+  }
+  async putComments(
+    task: TaskId,
+    changes: readonly CommentChange[],
+    _at: string,
+    request?: DesignRequest,
+  ): Promise<void> {
+    const kept = (this.noted.get(task) ?? []).filter(each => !changes.some(change => change.number === each.number));
+    const put = changes.flatMap(change => change.comment ?? []);
+    this.noted.set(
+      task,
+      [...kept, ...put].toSorted((one, other) => one.number - other.number),
+    );
+    if (request !== undefined) this.requests.set(`${request.caller} ${request.id}`, changes[0]?.number ?? 0);
+  }
   readonly read = new Map<string, DesignRead>();
   async reads(task: TaskId): Promise<readonly DesignRead[]> {
     this.look();
@@ -129,7 +151,10 @@ class MemoryDesigns implements DesignStore {
 }
 
 /** The design service over the board's in-memory world, wired to the stage moves and the spec as the daemon wires it. */
-export const designWorld = (tasks: readonly Task[], options: Parameters<typeof workWorld>[1] = {}) => {
+export const designWorld = (
+  tasks: readonly Task[],
+  options: Parameters<typeof workWorld>[1] & { readonly picturesShown?: true } = {},
+) => {
   const designs = new MemoryDesigns();
   const world = workWorld(tasks, {
     ...options,
@@ -145,7 +170,25 @@ export const designWorld = (tasks: readonly Task[], options: Parameters<typeof w
   const open = (version: number): boolean =>
     items.some(item => item.version === version) && !closed.some(each => each.version === version);
   let minted = 0;
+  /** What the task's ferret heard; a test sets how the line came out. */
+  const heard: { how: DesignHeard } = { how: 'told' };
+  const tell = async (event: DesignTold): Promise<DesignHeard> => {
+    if (fail.told !== undefined) throw fail.told;
+    told.push(event);
+    return heard.how;
+  };
+  const comments = new DesignComments({
+    work: world.workPorts,
+    host: world.board,
+    designs,
+    told: tell,
+    mint: () => {
+      minted += 1;
+      return `comment-${String(minted)}`;
+    },
+  });
   const service: DesignService = new DesignService({
+    comments,
     work: world.workPorts,
     host: world.board,
     designs,
@@ -191,11 +234,9 @@ export const designWorld = (tasks: readonly Task[], options: Parameters<typeof w
       );
     },
     holds: async task => await world.work.discoveryHolds(task),
-    told: async event => {
-      if (fail.told !== undefined) throw fail.told;
-      told.push(event);
-    },
+    told: tell,
     warn: message => void warned.push(message),
+    ...(options.picturesShown === undefined ? {} : { picturesShown: options.picturesShown }),
     mint: () => {
       minted += 1;
       return `mint-${String(minted)}`;
@@ -238,5 +279,5 @@ export const designWorld = (tasks: readonly Task[], options: Parameters<typeof w
     if (found === null) throw new Error(`no design of ${id}`);
     return found;
   };
-  return { ...world, designs, service, items, closed, told, warned, fail, send, hand, task, view };
+  return { ...world, designs, service, comments, heard, items, closed, told, warned, fail, send, hand, task, view };
 };

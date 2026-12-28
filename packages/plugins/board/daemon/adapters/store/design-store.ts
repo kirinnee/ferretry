@@ -8,7 +8,12 @@ import { createHash } from 'node:crypto';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { type DbResult, requestDigest, SELF_CALLER, type Statement } from '@ferretry/kernel/worker-db';
 import {
+  type DesignComment,
   type DesignRead,
+  DESIGN_LIMITS,
+  DesignCommentStateSchema,
+  MAX_DESIGN_COMMENTS,
+  StoredDesignCommentSchema,
   DesignApproverSchema,
   DesignPictureTypeSchema,
   DesignStateSchema,
@@ -18,6 +23,7 @@ import { DesignPartsState, StoredDesignSchema } from '../../../contract/designs-
 import { BOARD_UNAVAILABLE_MESSAGE, BoardUnavailableError } from '../../lib/board/errors.ts';
 import type { SerialRun } from '../../lib/projects/serial.ts';
 import type {
+  CommentChange,
   DesignChange,
   DesignRecord,
   DesignRequest,
@@ -34,13 +40,28 @@ const VERSIONS_READ = 500;
 const READS_READ = 1000;
 /** How many shas one statement names. */
 const IN_CHUNK = 100;
+/** What one read of comments asks for at most, well under what a read may answer; a comment that is larger by itself is read alone. */
+const COMMENTS_READ_BYTES = 256 * 1024;
 const PARTS = 'board:design-parts';
+/** What a task may have sent that no version names: three of the largest versions. The oldest beyond it go at once, the rest after a day. */
+const LOOSE_BYTES = 3 * DESIGN_LIMITS.versionBytes;
+const LOOSE_PARTS = 3 * (DESIGN_LIMITS.pages + DESIGN_LIMITS.pictures);
+
+interface LoosePart {
+  readonly task: string;
+  readonly sha: string;
+  readonly at: string;
+}
 
 interface Row {
   readonly version: number;
   readonly state: string;
   readonly approver: string | null;
   readonly at: string;
+}
+interface CommentSize {
+  readonly number: number;
+  readonly size: number;
 }
 interface PartRow {
   readonly sha: string;
@@ -181,6 +202,63 @@ export class SqliteDesignStore implements DesignStore {
     );
   }
 
+  async comments(task: TaskId): Promise<readonly DesignComment[]> {
+    // First how large each one is in an answer, then their words in reads that no answer is too small for.
+    const sizes = this.unwrap(
+      await this.ports.db.page<CommentSize>(
+        `SELECT number, length(CAST(json_quote(body) AS BLOB)) AS size FROM design_comments WHERE task = ? ORDER BY number LIMIT ${String(MAX_DESIGN_COMMENTS)}`,
+        [task],
+      ),
+    );
+    const rows: { readonly number: number; readonly state: string; readonly body: string }[] = [];
+    for (const numbers of commentReads(sizes))
+      rows.push(
+        ...this.unwrap(
+          await this.ports.db.read<(typeof rows)[number]>(
+            `SELECT number, state, body FROM design_comments WHERE task = ? AND number IN (${numbers.map(() => '?').join(', ')}) ORDER BY number`,
+            [task, ...numbers],
+          ),
+        ),
+      );
+    return rows.map(({ number, state, body }) => {
+      const stored = StoredDesignCommentSchema.safeParse(parsed(body));
+      const known = DesignCommentStateSchema.safeParse(state);
+      if (!stored.success || !known.success)
+        throw unreadable(`comment ${String(number)} on the design of ${task} is not what this build can read`);
+      return { number, ...stored.data, state: known.data };
+    });
+  }
+
+  async putComments(
+    task: TaskId,
+    changes: readonly CommentChange[],
+    at: string,
+    request?: DesignRequest,
+  ): Promise<void> {
+    this.unwrap(
+      await this.ports.db.mutate({
+        request:
+          request === undefined
+            ? this.own(`comments:${task}`)
+            : {
+                caller: request.caller,
+                requestId: request.id,
+                digest: requestDigest(request.asked),
+                result: String(changes[0]?.number ?? 0),
+              },
+        statements: changes.map(({ number, comment }) => {
+          if (comment === undefined)
+            return { sql: 'DELETE FROM design_comments WHERE task = ? AND number = ?', params: [task, number] };
+          const { number: _number, state, ...body } = comment;
+          return {
+            sql: 'INSERT INTO design_comments (task, number, state, at, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT (task, number) DO UPDATE SET state = excluded.state, at = excluded.at, body = excluded.body',
+            params: [task, number, state, at, JSON.stringify(body)],
+          };
+        }),
+      }),
+    );
+  }
+
   async held(task: TaskId, shas: readonly string[]): Promise<readonly HeldPart[]> {
     const found: HeldPart[] = [];
     for (const chunk of chunks([...new Set(shas)])) {
@@ -214,6 +292,17 @@ export class SqliteDesignStore implements DesignStore {
           ],
         }),
       );
+      await this.forget(
+        this.unwrap(
+          await this.ports.db.page<LoosePart>(
+            `SELECT task, sha, at FROM (
+               SELECT task, sha, at, SUM(bytes) OVER newest AS size, ROW_NUMBER() OVER newest AS place
+               FROM design_parts WHERE task = ? AND version IS NULL WINDOW newest AS (ORDER BY at DESC, sha))
+             WHERE size > ? OR place > ? LIMIT ${String(IN_CHUNK)}`,
+            [task, LOOSE_BYTES, LOOSE_PARTS],
+          ),
+        ),
+      );
     });
   }
 
@@ -235,32 +324,38 @@ export class SqliteDesignStore implements DesignStore {
   async clearLoose(before: string): Promise<void> {
     await this.ports.serial.run(PARTS, async () => {
       const loose = this.unwrap(
-        await this.ports.db.page<{ readonly task: string; readonly sha: string }>(
-          `SELECT task, sha FROM design_parts WHERE version IS NULL AND at < ? ORDER BY at LIMIT ${String(IN_CHUNK)}`,
+        await this.ports.db.page<LoosePart>(
+          `SELECT task, sha, at FROM design_parts WHERE version IS NULL AND at < ? ORDER BY at LIMIT ${String(IN_CHUNK)}`,
           [before],
         ),
       );
-      for (const { task, sha } of loose) {
-        const wrote = this.unwrap(
-          await this.ports.db.mutate({
-            request: this.own(`clear:${task}`),
-            statements: [
-              {
-                sql: 'DELETE FROM design_parts WHERE task = ? AND sha = ? AND version IS NULL AND at < ?',
-                params: [task, sha, before],
-              },
-            ],
-          }),
-        );
-        if (wrote.statements[0]?.changes !== 1) continue;
-        const others = this.unwrap(
-          await this.ports.db.read<{ readonly task: string }>('SELECT task FROM design_parts WHERE sha = ? LIMIT 1', [
-            sha,
-          ]),
-        );
-        if (others.length === 0) await this.ports.state.remove(DesignPartsState, sha);
-      }
+      await this.forget(loose);
     });
+  }
+
+  /** Takes away parts no version names, and their files when no other task has them. Only in the turn of the parts. */
+  private async forget(loose: readonly LoosePart[]): Promise<void> {
+    for (const { task, sha, at } of loose) {
+      const wrote = this.unwrap(
+        await this.ports.db.mutate({
+          request: this.own(`clear:${task}`),
+          statements: [
+            {
+              // Named or sent again since: it stays.
+              sql: 'DELETE FROM design_parts WHERE task = ? AND sha = ? AND version IS NULL AND at = ?',
+              params: [task, sha, at],
+            },
+          ],
+        }),
+      );
+      if (wrote.statements[0]?.changes !== 1) continue;
+      const others = this.unwrap(
+        await this.ports.db.read<{ readonly task: string }>('SELECT task FROM design_parts WHERE sha = ? LIMIT 1', [
+          sha,
+        ]),
+      );
+      if (others.length === 0) await this.ports.state.remove(DesignPartsState, sha);
+    }
   }
 
   private async bytesOf(sha: string): Promise<Uint8Array> {
@@ -296,6 +391,23 @@ const parsed = (text: string): unknown => {
 
 const chunks = (shas: readonly string[]): readonly (readonly string[])[] =>
   Array.from({ length: Math.ceil(shas.length / IN_CHUNK) }, (_, at) => shas.slice(at * IN_CHUNK, (at + 1) * IN_CHUNK));
+
+/** The numbers of the comments, in groups that one read can answer. */
+const commentReads = (sizes: readonly CommentSize[]): readonly (readonly number[])[] => {
+  const reads: number[][] = [];
+  let room = 0;
+  for (const { number, size } of sizes) {
+    const last = reads.at(-1);
+    if (last === undefined || size > room || last.length >= IN_CHUNK) {
+      reads.push([number]);
+      room = COMMENTS_READ_BYTES - size;
+    } else {
+      last.push(number);
+      room -= size;
+    }
+  }
+  return reads;
+};
 
 /** One version from one state to another, or nothing at all when it is not in that state any more. */
 /** The body keeps what is said with a change: the owner's words, and since when a version counts. */

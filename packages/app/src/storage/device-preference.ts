@@ -16,6 +16,8 @@ export interface DevicePreference<T extends string> {
   readonly write: (value: T) => void;
   /** The live value, with the default for static rendering. */
   readonly use: () => T;
+  /** Calls `onChange` when the value changes in this tab or another; the returned function stops it. For code that is not a component. */
+  readonly subscribe: (onChange: () => void) => () => void;
 }
 
 /** Browser privacy settings may make even accessing localStorage throw. */
@@ -80,5 +82,5 @@ export const devicePreference = <T extends string>(
     };
   };
   const use = (): T => useSyncExternalStore(subscribe, read, () => fallback);
-  return { key, fallback, parse, read, write, use };
+  return { key, fallback, parse, read, write, use, subscribe };
 };

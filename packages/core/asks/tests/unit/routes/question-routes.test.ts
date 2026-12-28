@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import type { AskId, FerretQuestions, OpenQuestions } from '../../../contract/v2/index.ts';
 import { agendaAll } from '../../../cli/lib/all.ts';
-import { type QuestionReads, questionRoutes } from '../../../daemon/lib/routes/question-routes.ts';
+import { isTextElsewhere, type QuestionReads, questionRoutes } from '../../../daemon/lib/routes/question-routes.ts';
 import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const halves: { close(): Promise<void> }[] = [];
@@ -173,6 +173,45 @@ describe('GET /v1/questions', () => {
     };
     expect(await count(ownerStanding(), {})).toBe(1);
     expect(await count(ferretStanding('f1' as never), { ferret: 'f1' })).toBe(0);
+  });
+
+  it('says the text of a design is elsewhere, worked out from its raiser and its key, and of nothing else', async () => {
+    expect(isTextElsewhere('board', 'board.design:F12:v3')).toBe(true);
+    expect(isTextElsewhere('board', 'board.spec:F12:v3')).toBe(false);
+    // A key that could not be read is no guess for a yes: closed.
+    expect(isTextElsewhere('board', undefined)).toBe(true);
+    expect(isTextElsewhere(undefined, undefined)).toBe(false);
+    expect(isTextElsewhere('f1', 'board.design:F12:v3')).toBe(false);
+    expect(isTextElsewhere(undefined, 'board.design:F12:v3')).toBe(false);
+    const read = (action: object, lead?: string) => ({
+      id: 'A2',
+      state: 'open',
+      ...(lead === undefined ? {} : { lead }),
+      action,
+      agenda: { title: 'the design', links: { tasks: ['F12'], artifacts: [] } },
+    });
+    const ask = async (key: string | 'throws', action: object, lead?: string) => {
+      const reads = {
+        find: async () => ({ rows: [{ id: 'A2', at: '2026-12-25T12:00:00.000Z', raiser: 'board' }], next: null }),
+        show: async () => {
+          if (key === 'throws') throw new Error('the machine is busy');
+          return { raiseKey: key };
+        },
+        readAgenda: async () => read(action, lead),
+        ferretsOf: async () => ['f1'],
+      } as unknown as QuestionReads;
+      const request = { query: new Map<string, string[]>() };
+      const answer = await questionRoutes(reads)['GET /v1/questions']({ request, ...ownerStanding() } as never);
+      return (JSON.parse(answer.body) as OpenQuestions).questions[0]?.textElsewhere;
+    };
+    const choice = { type: 'choice', options: [{ id: 'approve', label: 'Approve' }] };
+    expect(await ask('board.design:F12:v3', choice)).toBe(true);
+    expect(await ask('board.spec:F12:v3', choice)).toBeUndefined();
+    expect(await ask('board.design:F12:v3', { type: 'got-it' })).toBeUndefined();
+    expect(await ask('board.design:F12:v3', choice, 'f1')).toBeUndefined();
+    // The read of the item fails while the question was read: no press on a guess.
+    expect(await ask('throws', choice)).toBe(true);
+    expect(await ask('throws', { type: 'got-it' })).toBeUndefined();
   });
 
   it('finds a ferret\u2019s own question by its tasks, even when more than a hundred others wait on the owner before it', async () => {

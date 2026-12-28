@@ -30,13 +30,11 @@ export const outboxSender = (
 ): OutboxSender => ({
   send: async (ferretId, input, requestId) => await api.send(ferretId, input, requestId),
   upload: async (ferretId, file: OutboxFile) =>
-    (
-      await uploadAttachment(client, daemonFerretScope(connection, ferretId), {
-        name: file.name,
-        type: file.type,
-        arrayBuffer: async () => await file.blob.arrayBuffer(),
-      })
-    ).id,
+    await uploadAttachment(client, daemonFerretScope(connection, ferretId), {
+      name: file.name,
+      type: file.type,
+      arrayBuffer: async () => await file.blob.arrayBuffer(),
+    }).then(view => ({ id: view.id, filename: view.filename })),
 });
 
 export interface OutboxWatchEnvironment {

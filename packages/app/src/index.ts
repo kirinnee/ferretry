@@ -424,6 +424,7 @@ export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './refer
 export {
   AddressesShown,
   AddressesStay,
+  useAddressesStay,
   type LinkPlace,
   LinkPlaceProvider,
   type OwnPage,

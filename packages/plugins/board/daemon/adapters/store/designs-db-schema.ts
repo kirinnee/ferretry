@@ -7,8 +7,7 @@
  * - `design_parts`: which task may name and read which part. `version` is the first version of the task that named it: `NULL` is sent and named by none
  *   yet, so it is given to nobody and is cleared after a day.
  * - `design_reads`: the owner read this page of this task to its end, and which text it was then.
- * - `design_comments`: what the owner wrote beside the words of a page, numbered in each task. No row is written yet: the table is here from the first
- *   file on, because a build that does not know a table refuses the whole file, so one added later would take the designs away from a step back.
+ * - `design_comments`: what the owner wrote beside the words of a page, numbered in each task. `body` is the rest as JSON.
  */
 export const DESIGNS_DB_SCHEMA: readonly string[] = [
   `CREATE TABLE designs (

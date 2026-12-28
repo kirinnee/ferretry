@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { FerretRecordSchema } from '../../../../core/ferrets/contract/ids.ts';
 import { FerretTokensSchema } from '../../../../core/ferrets/contract/state.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
+import { DAEMON_RUNTIME_TUNING } from '../../../src/lib/daemon/runtime-tuning.ts';
 
 /**
  * A REAL 5.0 daemon for a CLI test: the production `fyd` (every real plugin, the real route spine, grants and Asks engine)
@@ -183,7 +184,9 @@ export async function bootRealDaemon(
       // Restartable: a background job of a shell that exits, so the daemon is reparented and reaped by init, not by us.
       cmd: options.restartable === true ? ['sh', '-c', '"$0" &', wrapper] : fyd,
       cwd: ROOT,
-      env: { ...base, ...launch.env, FY_PORT: '0' },
+      // The engine options `fy` starts every real daemon with, from their one place: memory, pauses and times measured here
+      // are those of a real daemon. Only the daemon gets them, as in life: not `fy`, not what a ferret runs.
+      env: { ...base, ...DAEMON_RUNTIME_TUNING, ...launch.env, FY_PORT: '0' },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',

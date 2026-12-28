@@ -19,7 +19,7 @@
 }
 
 /* THE THREE RINGS (app/src/compose/rings.tsx): 16px, stroke 2.4, track --border-strong, arc --accent, amber from 70 %, red from 90 %.
-   Big screen: ring, word, number ("5 h 34%"). Phone: ring and the short word (5h, wk, ctx). */
+   Big screen: ring, word, number ("5h 34%"). Phone: ring and the short word (5h, 1w, ctx). */
 .fy-rings {
   align-items: center;
   display: inline-flex;
@@ -77,7 +77,7 @@
   display: inline;
 }
 /* UNDER 380 PX OF ROW (the row's container, `fy-composer-actions` in chat.css; never the window): the ring alone, 16 px in a 28 px key, three of them 84 px
-   instead of 148. Colour and arc say it, a press opens the sheet with the numbers, and the spoken name keeps "5 h 12%". Gaps are 4 px, so the finger
+   instead of 148. Colour and arc say it, a press opens the sheet with the numbers, and the spoken name keeps "5h 12%". Gaps are 4 px, so the finger
    areas (key + 4 px) touch and never lie over each other. */
 @container fy-composer-actions (max-width: 379.98px) {
   .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring {

@@ -20,6 +20,7 @@ import {
   PanelSlot,
   useSlotHasPanels,
   type ReferenceSurface,
+  quotedFirstWords,
   registerComposerQuoteTarget,
   shiftedComposerEnterAction,
   useLocationShareHost,
@@ -63,6 +64,17 @@ import { type DaemonDraftStore, documentDraftStore } from './drafts.ts';
 import { OccupiedComposerNotice } from './occupied-composer-notice.tsx';
 import { draftResolved, draftStuckLine, occupiedDraftOf } from './occupied-draft.ts';
 import { type PendingAttachment, PendingAttachmentStrip } from './pending-attachments.tsx';
+import {
+  insertMark,
+  markFromHash,
+  markOf,
+  type NumberKind,
+  labelOf,
+  numberFiles,
+  numberOfName,
+  plainName,
+  withoutMarksOf,
+} from './picture-numbers.ts';
 import {
   canSubmitComposer,
   carrierDelivery,
@@ -371,35 +383,47 @@ function ComposerReferenceStrip({
       className="m-0 mb-1 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0"
       data-composer-reference-strip=""
     >
-      {references.map(reference => (
-        <div
-          className="inline-flex min-h-[44px] max-w-full items-center gap-1 rounded-badge border border-border-soft bg-surface-2 py-px pl-2 pr-px text-2xs"
-          data-composer-reference={reference.raw}
-          key={`${reference.start}:${reference.raw}`}
-        >
-          {/* A div, not a span: the shared renderer emits block content, and a
+      {references.map(reference => {
+        const words = quotedFirstWords(draft, reference.start, reference.end);
+        return (
+          <div
+            className="inline-flex min-h-[44px] max-w-full items-center gap-1 rounded-badge border border-border-soft bg-surface-2 py-px pl-2 pr-px text-2xs"
+            data-composer-reference={reference.raw}
+            key={`${reference.start}:${reference.raw}`}
+          >
+            {/* A div, not a span: the shared renderer emits block content, and a
               paragraph inside an inline element is markup the browser repairs
               by moving it somewhere the reader did not put it. */}
-          <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
-            <Markdown text={reference.raw} {...surface} />
+            <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
+              <Markdown text={reference.raw} {...surface} />
+            </div>
+            {/* Two quotes of one thing carry the same reference: their first words tell which is which. Short on a phone, so two chips share a row. */}
+            {words === '' ? null : (
+              <span
+                className="min-w-[6ch] max-w-[12ch] truncate text-muted sm:max-w-[28ch]"
+                data-composer-reference-words=""
+              >
+                {words}
+              </span>
+            )}
+            <button
+              aria-label={`Remove ${reference.raw}${words === '' ? '' : ` (${words})`} from this message`}
+              // A REAL 44px box, not an overflowing pseudo-element. The first
+              // version expanded the hit area with `-inset-[11px]`, which reached
+              // 11px into the neighbouring chip: two adjacent removals then
+              // shared a strip of pixels, and which one a thumb got was decided by
+              // paint order rather than by aim. The glyph stays 22px; the box that
+              // owns the touch is its own.
+              className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-badge text-base text-faint hover:bg-surface hover:text-fg"
+              onClick={() => onRemove(reference.start, reference.end)}
+              title={`Remove ${reference.raw}`}
+              type="button"
+            >
+              ×
+            </button>
           </div>
-          <button
-            aria-label={`Remove ${reference.raw} from this message`}
-            // A REAL 44px box, not an overflowing pseudo-element. The first
-            // version expanded the hit area with `-inset-[11px]`, which reached
-            // 11px into the neighbouring chip: two adjacent removals then
-            // shared a strip of pixels, and which one a thumb got was decided by
-            // paint order rather than by aim. The glyph stays 22px; the box that
-            // owns the touch is its own.
-            className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-badge text-base text-faint hover:bg-surface hover:text-fg"
-            onClick={() => onRemove(reference.start, reference.end)}
-            title={`Remove ${reference.raw}`}
-            type="button"
-          >
-            ×
-          </button>
-        </div>
-      ))}
+        );
+      })}
     </fieldset>
   );
 }
@@ -441,7 +465,7 @@ export function attachmentHoldNotice(
   failed: readonly PendingAttachment[],
 ): { readonly failed: boolean; readonly text: string } | null {
   if (failed.length > 0) {
-    const which = failed.length === 1 ? (failed[0]?.file.name ?? 'A file') : `${failed.length} files`;
+    const which = failed.length === 1 ? plainName(failed[0]?.file.name ?? 'A file') : `${failed.length} files`;
     const them = failed.length === 1 ? 'it' : 'them';
     return {
       failed: true,
@@ -538,12 +562,22 @@ export function Composer({
           total += file.size;
         }
       }
-      attachments.add(taken);
+      attachments.add(
+        numberFiles(
+          taken,
+          sharedItems.entries.map(entry => entry.file.name),
+        ),
+      );
       if (refused !== undefined) setError({ text: refused, outage: false });
       return;
     }
     const room = Math.max(0, (detached?.maxAttachments ?? Number.POSITIVE_INFINITY) - attachments.entries.length);
-    attachments.add(files.slice(0, room));
+    attachments.add(
+      numberFiles(
+        files.slice(0, room),
+        sharedItems.entries.map(entry => entry.file.name),
+      ),
+    );
   };
   const filesTold = useRef(detached?.onFiles);
   filesTold.current = detached?.onFiles;
@@ -553,7 +587,7 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: told when the held files change, by what names them
   useEffect(() => {
     filesTold.current?.(
-      attachments.entries.map(entry => ({ name: entry.file.name, size: entry.size ?? entry.file.size })),
+      attachments.entries.map(entry => ({ name: plainName(entry.file.name), size: entry.size ?? entry.file.size })),
     );
     // Only while nothing is still being taken in: a file on its way has its bytes held but no id on the shelf yet.
     if (!attachments.uploading) heldTold.current?.(attachments.readyIds);
@@ -739,7 +773,28 @@ export function Composer({
   useLateWords(scope, draft, setDraft, shared.contact);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
-  const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation });
+  // The same picture added again: ONE picture has ONE chip and ONE number in a message, so the new one is dropped, its number is put in the
+  // words where the caret is, and the box says so.
+  const alreadyHere = useRef<(name: string) => void>(() => undefined);
+  const onAlready = useCallback((name: string) => alreadyHere.current(name), []);
+  const onMoved = useCallback(
+    (change: { readonly name: string; readonly from: number; readonly to: number }) =>
+      // Another device's file held its number first. The words are not touched (a mark may be another device's): the box says what changed.
+      setMoved(`${change.name} is now number ${change.to} (it was ${change.from}): check the marks you wrote for it.`),
+    [],
+  );
+  const sharedItems = useSharedComposerItems({
+    client,
+    scope,
+    shared,
+    attachments,
+    location,
+    setLocation,
+    onAlready,
+    onMoved,
+  });
+  const [already, setAlready] = useState<string | null>(null);
+  const [moved, setMoved] = useState<string | null>(null);
   const keyboardOpen = useKeyboardOpen();
   const inputModality = useInputModality();
   const bareEnterAction = composerEnterAction(
@@ -922,6 +977,7 @@ export function Composer({
 
   // Every device's files, not only this one's: a send names what every screen shows.
   const attachmentIds = sharedItems.attachmentIds;
+  const attachmentNames = sharedItems.attachmentNames;
   const attachmentHold = attachmentHoldNotice(attachments.uploading, attachments.failed);
   // Files alone are a message: the send still carries a sentence, because the route requires one and
   // the agent should be told why a list of paths arrived.
@@ -1001,10 +1057,12 @@ export function Composer({
       {
         message,
         attachmentIds,
+        // The names this message gives its files (the numbers a person wrote), when the store knows a file by another.
+        ...(attachmentNames === undefined ? {} : { attachmentNames }),
         // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
         uploaded: sharedItems.entries.flatMap(entry =>
           entry.view !== undefined && attachmentIds.includes(entry.view.id)
-            ? [{ id: entry.view.id, name: entry.view.filename, type: entry.view.mime }]
+            ? [{ id: entry.view.id, name: entry.file.name, type: entry.view.mime }]
             : [],
         ),
         // Files that waited for the connection: the outbox uploads them before it sends.
@@ -1151,6 +1209,72 @@ export function Composer({
       unconfirmedLock.current = false;
     }
   };
+
+  /** The numbers the files in the box carry now (those of another of the owner's devices included). */
+  const heldNumbers = (): readonly { readonly kind: NumberKind; readonly number: number }[] =>
+    sharedItems.entries.flatMap(entry => {
+      const held = numberOfName(entry.file.name);
+      return held === undefined ? [] : [held];
+    });
+  /** Puts the mark of a numbered file into the words where the caret is, and keeps the caret after it. */
+  const putMark = (kind: NumberKind, number: number, quietly = false): void => {
+    const input = inputRef.current;
+    // The newest words, not the ones of the last drawing: two marks in one moment both stay.
+    const text = draftRef.current;
+    const end = input?.selectionEnd ?? text.length;
+    // A mark that comes by itself (a picture added again, when its upload ends) goes AFTER a selection and replaces nothing.
+    const start = quietly ? end : (input?.selectionStart ?? text.length);
+    const done = insertMark(text, start, end, markOf(kind, number));
+    draftRef.current = done.text;
+    pendingSelection.current = { value: done.text, start: done.caret, end: done.caret };
+    setDraft(done.text);
+    draftChange.current?.(done.text);
+    // Nor does it open the keyboard: the box takes the focus only for a press the person made.
+    if (!quietly || document.activeElement === input) input?.focus();
+  };
+  alreadyHere.current = name => {
+    const held = numberOfName(name);
+    if (held === undefined) return;
+    putMark(held.kind, held.number, true);
+    setAlready(labelOf(held.kind, held.number));
+  };
+  // A file taken out takes its number with it, and the other numbers stay: its marks in the words turn into plain words, and the box says
+  // so. Only HERE, where the person takes one out: never from a look at the list (it is empty for a moment when a chat is opened).
+  const [takenOut, setTakenOut] = useState<readonly string[]>([]);
+  const takeOut = (entry: PendingAttachment): void => {
+    sharedItems.remove(entry);
+    const held = numberOfName(entry.file.name);
+    if (held === undefined) return;
+    const stillHeld = sharedItems.entries.some(
+      other => other.localId !== entry.localId && numberOfName(other.file.name)?.number === held.number,
+    );
+    if (stillHeld) return;
+    const next = withoutMarksOf(draftRef.current, held.kind, held.number);
+    if (next === draftRef.current) return;
+    setDraft(next);
+    draftChange.current?.(next);
+    setTakenOut(current =>
+      current.includes(labelOf(held.kind, held.number)) ? current : [...current, labelOf(held.kind, held.number)],
+    );
+  };
+  // The notes belong to the words and the chat they were about: an emptied box (a send) or another chat has none.
+  const chatKey = `${daemon.daemonId}/${ferretId}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the chat is the trigger
+  useEffect(() => {
+    setAlready(null);
+    setMoved(null);
+    setTakenOut([]);
+  }, [chatKey]);
+  useEffect(() => {
+    if (draft === '') {
+      setAlready(null);
+      setMoved(null);
+    }
+  }, [draft]);
+  // The note belongs to the words it was about: an emptied box (a send) has none.
+  useEffect(() => {
+    if (draft === '' && takenOut.length > 0) setTakenOut([]);
+  }, [draft, takenOut]);
 
   const insertNewline = (): void => {
     const input = inputRef.current;
@@ -1344,6 +1468,15 @@ export function Composer({
   const fieldEvents = {
     onChange: (event: { readonly currentTarget: ComposerFieldSelection & { readonly value: string } }) => {
       const input = event.currentTarget;
+      // `#2` followed by a space is the mark of picture 2 (when the box holds a file with that number).
+      const marked = markFromHash(input.value, input.selectionStart, heldNumbers());
+      if (marked !== undefined) {
+        pendingSelection.current = { value: marked.text, start: marked.caret, end: marked.caret };
+        setDraft(marked.text);
+        draftChange.current?.(marked.text);
+        autocomplete.syncSelection({ start: marked.caret, end: marked.caret });
+        return;
+      }
       setDraft(input.value);
       // The host hears a typed change IN the event, so its update and this box's are ONE draw: told from the effect below, every key drew twice
       // and a chain of such draws at a machine's typing speed ended in React error 185. The effect still tells every other change (a restore).
@@ -1566,9 +1699,29 @@ export function Composer({
             if (entry.objectUrl) setViewing(entry.localId);
             else sharedItems.open(entry, openLocalFile);
           }}
-          onRemove={sharedItems.remove}
+          onMark={entry => {
+            const held = numberOfName(entry.file.name);
+            if (held !== undefined) putMark(held.kind, held.number);
+          }}
+          onRemove={takeOut}
           onRetry={attachments.retry}
         />
+      )}
+      {moved === null ? null : (
+        <p className="fy-composer-note" data-composer-moved="" role="status">
+          {moved}
+        </p>
+      )}
+      {already === null ? null : (
+        <p className="fy-composer-note" data-composer-already="" role="status">
+          Already here as {already}; its number is in your words.
+        </p>
+      )}
+      {takenOut.length === 0 || draft === '' ? null : (
+        <p className="fy-composer-gone" data-composer-taken-out="" role="status">
+          {takenOut.join(', ')} {takenOut.length === 1 ? 'was' : 'were'} taken out: its marks in your words now read
+          “(taken out)”.
+        </p>
       )}
       {viewerAt < 0 ? null : (
         <LazyImageViewer

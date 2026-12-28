@@ -92,6 +92,7 @@ import { useReferenceSurface } from '../references/reference-surface.tsx';
 import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-share.ts';
 import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
+import { useAddressesStay } from '../links/own-pages.tsx';
 import { TextLink } from '../ui/external-link.tsx';
 import { fenceLanguage, useHighlight } from './highlight.ts';
 import { CodeCopy } from './code-copy.tsx';
@@ -501,6 +502,7 @@ export const Markdown = memo(function Markdown({
 }: MarkdownProps) {
   // Moves only when an answer to one of THIS text's tokens does, so the proofs below are read again for it alone.
   useReferenceAnswers(referenceAnswers, text);
+  const asWritten = useAddressesStay();
   const screenHref = useScreenHref();
   const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
     screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
@@ -671,7 +673,11 @@ export const Markdown = memo(function Markdown({
           // remarkTableLabels stamps each body cell with its column header as
           // `data-label`, which the mobile stacked-card layout prints. It must run
           // after remark-gfm has produced the table nodes.
-          remarkPlugins={[remarkGfm, remarkTableLabels, [remarkReferences, { resolvers: transformResolvers }]]}
+          remarkPlugins={[
+            remarkGfm,
+            remarkTableLabels,
+            [remarkReferences, { resolvers: transformResolvers, asWritten }],
+          ]}
         >
           {text}
         </ReactMarkdown>

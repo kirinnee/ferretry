@@ -18,6 +18,7 @@ import { ClientProjectHistoryGateway, ProjectHistoryCommand } from './lib/projec
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
 import { NodeDesignDisk } from './adapters/design-disk.ts';
+import { ClientDesignCommentGateway, DesignCommentController } from './lib/design-comment-commands.ts';
 import { ClientDesignGateway, DesignController } from './lib/design-commands.ts';
 import { ClientSpecGateway, SpecController } from './lib/spec-commands.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
@@ -68,6 +69,11 @@ export default implementCli(manifest, {
       gateway: new ClientDesignGateway(client),
       output,
       disk: new NodeDesignDisk(),
+      binary: BINARY,
+    });
+    const comments = new DesignCommentController({
+      gateway: new ClientDesignCommentGateway(client),
+      output,
       binary: BINARY,
     });
     const board = new BoardController({
@@ -263,6 +269,13 @@ export default implementCli(manifest, {
             get: text(invocation, 'get'),
             version: text(invocation, 'version'),
             withdraw: text(invocation, 'withdraw'),
+            json: json(invocation),
+          });
+        }),
+        'task comments': verb(async invocation => {
+          await comments.comments(first(invocation), invocation.args[1], {
+            answer: text(invocation, 'answer'),
+            all: on(invocation, 'all'),
             json: json(invocation),
           });
         }),

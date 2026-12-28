@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, TaskId, TriageRecord, WorkBlock, WorkStageRequest } from '../../../contract/index.ts';
-import { requiredSections, triageDepth, workSpecOf } from '../../../contract/index.ts';
+import { NO_PICTURES_YET, requiredSections, triageDepth, workSpecOf } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { designWorld, PNG, shaOf } from '../../support/design-world.ts';
@@ -407,6 +407,19 @@ describe('the owner says "Change it"', () => {
     expect(design).toMatchObject({ version: 2, state: 'waits', approver: 'owner' });
     expect(design.reasons[0]?.code).toBe('design-unsettled');
   });
+  test('an older answer that comes again, when the next version waits: that one still waits, and the story says nothing twice', async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD);
+    world.fail.told = new Error('later');
+    await expect(world.service.change(F1, 1, 'less water', OWNER, 'a1')).rejects.toThrow('later');
+    delete world.fail.told;
+    await world.hand(F1, { ...PAGES, rain: '# Rain\n\nLess.\n' }, LEAD);
+    const before = world.task(F1);
+    await world.service.change(F1, 1, 'less water', OWNER, 'a1');
+    expect(world.told.at(-1)).toMatchObject({ verb: 'change', version: 1 });
+    expect(world.task(F1)).toEqual(before);
+    expect(before.worldBlocks?.filter(block => block.freedAt === undefined)).toHaveLength(1);
+  });
   test('the same answer again writes nothing twice', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);
@@ -589,8 +602,35 @@ describe('pages and pictures', () => {
     expect((await world.service.missing(F2, [sha], LEAD)).missing).toEqual([sha]);
     expect((await world.service.missing(F1, [sha, shaOf('x')], LEAD)).missing).toEqual([shaOf('x')]);
   });
-  test('a picture is what its bytes say', async () => {
+  test('one with a picture is refused, as a file and in a page, with every place; nothing of it is kept', async () => {
     const world = designWorld([inDiscovery()]);
+    await world.service.keepPart(
+      F1,
+      shaOf(PNG),
+      { kind: 'picture', base64: Buffer.from(PNG).toString('base64') },
+      LEAD,
+    );
+    const pictures = [{ path: 'pictures/bed.png', sha: shaOf(PNG), bytes: PNG.byteLength, type: 'png' as const }];
+    const file = { content: { ...(await world.send(F1, PAGES, LEAD)), pictures } };
+    expect((await refusal(world.service.hand(F1, file, LEAD))).message).toBe(
+      `${NO_PICTURES_YET} It is here: pictures/bed.png`,
+    );
+    const shows = { start: '# A\n\n![bed](pictures/bed.png)\n', rain: '# B\n<img src="x.svg">\n![y][ref]\n' };
+    for (const more of [{}, { draft: true as const }]) {
+      const no = await refusal(world.hand(F1, shows, LEAD, more));
+      expect([no.code, no.message]).toEqual([
+        'invalid',
+        `${NO_PICTURES_YET} It is here: start, line 3; rain, line 2; rain, line 3`,
+      ]);
+    }
+    const many = await refusal(world.hand(F1, { start: `# A\n${'![x](y)\n'.repeat(12)}` }, LEAD));
+    expect(many.message).toEndWith('start, line 11 and 2 more');
+    expect(await world.service.view(F1, OWNER)).toBeNull();
+    await world.hand(F1, { start: '# A\n\n```mermaid\ngraph TD\n```\n`![x](y)`\n' }, LEAD);
+    expect((await world.service.view(F1, OWNER))?.version).toBe(1);
+  });
+  test('a picture is what its bytes say', async () => {
+    const world = designWorld([inDiscovery()], { picturesShown: true });
     const send = async (bytes: Uint8Array | string) =>
       await world.service.keepPart(
         F1,

@@ -1391,7 +1391,8 @@ A Discovery **can** end with a design, never must. It is written when the owner 
 Nothing demands it: no size, no rule and no check. Without one a Discovery ends as it always did, whatever the size of the task, with no Design
 tab and no extra yes.
 
-A **design** says how something shall be and why, on up to 100 pages in groups, with pictures (`contract/work/design.ts`). A **spec** is one precise page. The design
+A **design** says how something shall be and why, on up to 100 pages in groups (`contract/work/design.ts`). **It has no pictures yet**: `fy`
+and the route refuse a design with one, because the app does not draw them (`contract/work/design-pictures.ts`); a mermaid block stands there as its source. A **spec** is one precise page. The design
 comes first, the spec is written from it and names the pages it stands on (`&C12/rain`).
 
 | Act                         | CLI                                                           | Route                                                  |
@@ -1403,6 +1404,7 @@ comes first, the spec is written from it and names the pages it stands on (`&C12
 | take it back                | `fy task design C12 --withdraw "why"`                         | `POST /v1/board/tasks/:taskId/design/withdraw`         |
 | one page or picture         | none                                                          | `GET`, `PUT /v1/board/tasks/:taskId/design/parts/:sha` |
 | the owner read a page       | none, the app                                                 | `POST /v1/board/tasks/:taskId/design/read`             |
+| the owner's comments        | `fy task comments C12`, `--answer 3 "what you did"`           | `GET`, `POST /v1/board/tasks/:taskId/design/comments…` |
 | which parts to send         | none                                                          | `POST /v1/board/tasks/:taskId/design/missing`          |
 
 The folder holds one `<name>.md` for each page (its first line is `# Its title`), `pages.yaml` (order and groups, may be left out) and `pictures/`:
@@ -1425,6 +1427,11 @@ pages:
 - **Taking it back** frees the Discovery, but not from the owner: the spec then always asks them, and its item says that the design was taken back and why. A find-out is not done without them.
 - **A later version of an approved design** is a proposal: the approved one counts until the yes, the task keeps its stage and nobody stops. A spec written before it that names a page which changed
   since (`&C12/rain`) is said to stand on an older design, on its page and in `fy task show`. That holds nothing up.
+- **Comments.** The owner writes on marked words of a page, or on a whole page. All of it goes to the task's ferret together, with one press or with Approve or Change it, as one
+  message. The ferret reads them with `fy task comments C12` and answers each: `fy task comments C12 --answer 3 "twice a day in summer now"`. Only the owner settles one; their
+  Approve settles those that were answered, and a page that is gone takes its own with it. A comment is no agenda item: it is what the ferret has to do. One comment holds up to
+  100 messages or 256 KB, a design up to 500 comments or 4 MB (`DESIGN_COMMENT_LIMITS`): past that a write is refused with a sentence, and everything there is still read.
+  Two open windows do not know of each other's drafts: a write or a drop names the unsent words its window shows, and where others stand nothing is changed and both are shown.
 - **Where it is kept.** `state/board/designs.sqlite` and one file for each page and picture under `state/board/designs/`, named by its sha-256 (`contract/designs-db.ts`). Not in
   `board.sqlite`: an older Ferretry refuses a database with a table it does not know. Stepping back to one leaves the designs where they are, unseen. A page or a picture is given
   only to a reader of a task whose version names it, always as JSON.

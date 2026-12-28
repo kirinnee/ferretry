@@ -140,16 +140,22 @@ export const everHandedOver = (task: Pick<Task, 'history'>): boolean =>
 const FREED_BY = 'design-approval';
 const isDesignBlock = (block: NonCardBlock): boolean => block.kind === 'decision' && block.freedBy === FREED_BY;
 
-/** The task with no open block for its design: the yes came, or the owner asked for changes, or it was taken back. */
-export const freeDesignBlock = (task: Task, now: string): Task =>
-  (task.worldBlocks ?? []).some(block => isDesignBlock(block) && block.freedAt === undefined)
-    ? {
-        ...task,
-        worldBlocks: task.worldBlocks?.map(block =>
-          isDesignBlock(block) && block.freedAt === undefined ? { ...block, freedAt: now } : block,
-        ),
-      }
+const waitsFor = (task: Task, version: number): string =>
+  `the owner’s yes to design version ${String(version)} (${designEntry(task.id, version)})`;
+
+/**
+ * The task with no open block for its design: the yes came, or the owner asked for changes, or it was taken back. `version`: only the block of that
+ * one, so an older answer that comes again leaves the version that waits now alone.
+ */
+export const freeDesignBlock = (task: Task, now: string, version?: number): Task => {
+  const isOpen = (block: NonCardBlock): boolean =>
+    isDesignBlock(block) &&
+    block.freedAt === undefined &&
+    (version === undefined || block.note === waitsFor(task, version));
+  return (task.worldBlocks ?? []).some(isOpen)
+    ? { ...task, worldBlocks: task.worldBlocks?.map(block => (isOpen(block) ? { ...block, freedAt: now } : block)) }
     : task;
+};
 
 /** The task with "the owner's yes to this version of the design is awaited" as its one open block about a design. */
 export const withDesignBlock = (task: Task, version: number, now: string): Task => ({
@@ -161,7 +167,7 @@ export const withDesignBlock = (task: Task, version: number, now: string): Task 
       on: null,
       freedBy: FREED_BY,
       since: now,
-      note: `the owner’s yes to design version ${String(version)} (${designEntry(task.id, version)})`,
+      note: waitsFor(task, version),
     },
   ],
 });

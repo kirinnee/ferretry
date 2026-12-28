@@ -34,6 +34,7 @@ import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
+import { designCommentRoutes } from './routes/design-comments.ts';
 import { designRoutes } from './routes/designs.ts';
 import { DESIGNS_DB_WORKER_URL } from './design-wiring.ts';
 import { findRoutes } from './routes/find.ts';
@@ -359,6 +360,7 @@ export default implementDaemon(manifest, {
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
         ...workRoutes(workSubsystem(world.work, world.spec)),
         ...designRoutes(world.designs),
+        ...designCommentRoutes(world.designComments),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
