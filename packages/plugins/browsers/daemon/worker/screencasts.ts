@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { CDPSession, Page } from 'playwright-core';
 import type { BrowserCapture, CaptureFrameEvent } from './capture/index.ts';
@@ -5,6 +6,11 @@ import { AckPacer } from './ack-pacer.ts';
 import { CastRearm } from './cast-rearm.ts';
 import { SharpSettle, type SharpSettlePorts } from './sharp-settle.ts';
 
+const pmLog = (line: string): void => {
+  try {
+    appendFileSync('/tmp/ackpacer.log', `${line}\n`);
+  } catch {}
+};
 interface Viewport {
   readonly width: number;
   readonly height: number;
@@ -135,9 +141,13 @@ export class Screencasts {
           height: Math.max(1, Math.round(height)),
           ...(sharp && current.scale !== undefined ? { scale: current.scale } : {}),
         });
+        pmLog(`output sharp=${String(sharp)} t=${Math.round(this.ports.now())}`);
         this.rearm.settled(id);
       },
-      withheld: () => this.rearm.withheld(page, id, epoch ?? 0),
+      withheld: () => {
+        pmLog(`withheld t=${Math.round(this.ports.now())}`);
+        this.rearm.withheld(page, id, epoch ?? 0);
+      },
       timers: this.ports.timers,
     });
     const acks = new AckPacer({
