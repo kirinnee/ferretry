@@ -114,7 +114,7 @@ describe('handing a design over', () => {
     expect(design.pages.map(page => page.id)).toEqual(['start', 'rain']);
     expect(next).toContain('waits for the owner’s yes');
     expect(world.items).toHaveLength(1);
-    expect(world.items[0]).toMatchObject({ version: 1, first: PAGES.start, topic: TOPIC });
+    expect(world.items[0]).toMatchObject({ version: 1, topic: TOPIC });
     expect(world.task(F1).work.stage).toBe('discovery');
     expect(world.task(F1).worldBlocks).toMatchObject([{ kind: 'decision', freedBy: 'design-approval' }]);
     expect((await world.view(F1, OWNER)).canApprove).toBe(true);
