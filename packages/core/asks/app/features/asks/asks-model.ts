@@ -104,7 +104,8 @@ export const answerBody = (item: AgendaItem, response: AgendaResponse | undefine
   action: 'resolve',
   id: item.id,
   ...(response === undefined ? {} : { response }),
-  ...(item.askVersion === undefined ? {} : { askVersion: item.askVersion }),
+  // The machine leaves the version out of an item nobody changed yet: that is version 1.
+  askVersion: item.askVersion ?? 1,
 });
 
 export const choiceResponse = (option: AgendaAskOption): AgendaResponse => ({

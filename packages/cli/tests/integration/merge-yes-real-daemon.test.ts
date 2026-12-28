@@ -78,6 +78,7 @@ const pressed = (id: string, choice: 'Yes' | 'No', note?: string) => ({
   action: 'resolve',
   id,
   response: { kind: 'multiple-choice', choice },
+  askVersion: 1,
   ...(note === undefined ? {} : { note }),
 });
 const press = async (id: string, choice: 'Yes' | 'No', note?: string): Promise<void> => {
