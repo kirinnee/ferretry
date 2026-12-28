@@ -15,7 +15,7 @@ import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTopicTree } from '../hooks/use-topic-tree.ts';
 import { ferretNamer } from '../lib/board-present.ts';
-import { navigateTo } from '../lib/navigate.ts';
+import { navigateTo, openedBeside } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
 import { laneGroups, topicHealth, type TopicRow } from '../lib/topic-lanes.ts';
 import type { TopicHealthSlotProps } from '../../contract/topic-slots.ts';
@@ -78,7 +78,10 @@ export const topicTasks = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     const state = useTopicTree(runtime, ask);
     // The shell router moves the page; with none mounted (a harness) the address is pushed and the router told, as the embed does.
     const router = useOptionalRouter();
-    const onNavigate = useCallback((to: string) => (router === null ? navigateTo(to) : router.navigate(to)), [router]);
+    const onNavigate = useCallback(
+      (to: string) => (router === null ? navigateTo(to) : openedBeside(to) || router.navigate(to)),
+      [router],
+    );
     const [callsigns, setCallsigns] = useState<ReadonlyMap<string, string>>(new Map());
     useEffect(() => {
       let live = true;

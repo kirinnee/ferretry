@@ -25,7 +25,7 @@ import {
 } from './ferret-workspace-model.ts';
 import { useSidePanelRequests } from './side-panel-request.ts';
 import { SideTabRow } from './side-tab-row.tsx';
-import { usePanelReveal } from './panel-reveal.ts';
+import { ownTabOf, usePanelReveal } from './panel-reveal.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { sideColumnId } from './side-pane-toggle.tsx';
 import { sideExpand, useSideExpand } from './side-expand.ts';
@@ -253,9 +253,13 @@ function FerretWorkspaceBody({
     shown: open ? activeTab : undefined,
     onShow: useCallback(
       (panel, request) => {
-        reveal(panel.id);
-        if (request.target !== undefined && !isStandingPanel(panel))
-          store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) reveal(panel.id);
+        else {
+          store.select(own);
+          sidePaneOpen.set(true);
+          setWanted(panel.id);
+        }
         ask(request);
       },
       [reveal, ask, store],
@@ -384,9 +388,9 @@ function PhoneWorkspace({
     shown: active === CHAT_TAB ? undefined : active,
     onShow: useCallback(
       (panel, request) => {
-        showPanel(panel.id);
-        if (request.target !== undefined && !isStandingPanel(panel))
-          store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) showPanel(panel.id);
+        else store.select(own);
         ask(request);
       },
       [showPanel, ask, store],

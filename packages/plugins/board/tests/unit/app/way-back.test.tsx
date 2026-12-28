@@ -38,7 +38,8 @@ const reload = async (): Promise<void> => {
   view = await mount(<WayBackScene />);
 };
 const q = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector);
-const link = () => q('a[href$="/F1"]');
+/** The task's link: its own page, or (on a wide Board) its ferret's chat with the task beside it. */
+const link = () => q('a[href$="/F1"], a[href$="?task=F1"]');
 const until = async (ready: () => boolean, what: string): Promise<void> =>
   await settleUntil(
     ready,
@@ -64,7 +65,7 @@ for (const size of [390, 1280]) {
     beforeEach(() => setWidth(size));
 
     for (const [name, path] of [
-      ['a project’s Board tab', PROJECT_PAGE],
+      ...(size === 390 ? ([['a project’s Board tab', PROJECT_PAGE]] as const) : []),
       ['a topic', '/d/garden/topic/A7'],
       ['a text that names it', TALK],
     ] as const)
@@ -108,27 +109,27 @@ for (const size of [390, 1280]) {
     });
 
     it('two presses before the step has landed are one step', async () => {
-      await start(TALK);
-      await view?.unmount();
       await start(PROJECT_PAGE);
+      await view?.unmount();
+      await start(TALK);
       await open();
       await interact(() => {
         const out = button();
         out.click();
         out.click();
       });
-      await standsOn(PROJECT_PAGE);
+      await standsOn(TALK);
       // The same page may be left the same way again.
       await open();
       await press();
-      await standsOn(PROJECT_PAGE);
+      await standsOn(TALK);
     });
   });
 }
 
 it('a card opened from a card goes back to that one, then to the page the first was opened from', async () => {
   setWidth(1280);
-  await start(PROJECT_PAGE);
+  await start(TALK);
   await open();
   await until(() => q('[data-kind="children"] button') !== null, 'the child in the first card');
   await interact(() => must(q('[data-kind="children"] button'), 'the child').click());
@@ -136,18 +137,27 @@ it('a card opened from a card goes back to that one, then to the page the first 
   await press();
   await until(() => q('.fy-board-detail__id')?.textContent === '&F1', 'the first card');
   await press();
-  await standsOn(PROJECT_PAGE);
+  await standsOn(TALK);
 });
 
-it('says Back on a phone, and on a wide window the X beside the Board says it closes the task', async () => {
-  for (const [size, words, name] of [
-    [390, 'Back', 'Back'],
-    [1280, '', 'Close the task'],
-  ] as const) {
+it('from a wide Board a card opens beside its ferret’s chat, and Back brings the Board', async () => {
+  setWidth(1280);
+  await start(PROJECT_PAGE);
+  await until(() => q('a[href$="task=F1"]') !== null, 'the card on the Board');
+  await interact(() => must(q('a[href$="task=F1"]'), 'the card').click());
+  await until(() => q('[data-scene-page="chat"]') !== null, 'the chat');
+  expect(window.location.pathname + window.location.search).toBe(`${CHAT}?task=F1`);
+  await back();
+  await until(() => q('a[href$="task=F1"]') !== null, 'the Board again');
+  expect(window.location.pathname).toBe(PROJECT_PAGE);
+});
+
+it('says Back at every width: a card is never a sheet with an X over the page', async () => {
+  for (const size of [390, 1280]) {
     setWidth(size);
-    await start(PROJECT_PAGE);
+    await start(TALK);
     await open();
-    expect([button().textContent, button().getAttribute('aria-label')]).toEqual([words, name]);
+    expect([button().textContent, button().getAttribute('aria-label')]).toEqual(['Back', 'Back']);
     await view?.unmount();
   }
 });

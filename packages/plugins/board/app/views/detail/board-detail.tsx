@@ -1,5 +1,5 @@
 /**
- * THE TASK DETAIL (`/d/<id>/board/<taskId>`): one task in full, over the Board — READ-ONLY.
+ * THE TASK PAGE (`/d/<id>/task/<taskId>`): one task in full — READ-ONLY.
  *
  * One flowing page, in the manner of a task page: a header (id, title, the summary line, the lane as plain text,
  * who and where), then the task read top to bottom as an agenda task reads — the status, then premise and context
@@ -8,9 +8,9 @@
  * The one hand control is the owner's yes on a spec that waits for it (Work tasks: `work-sections.tsx`). The owner has NO other hand controls here: no lane menu, no Done, no Not good, no Reopen, no dependency form, no
  * comment box, no reparent or drop. The board runs itself and the owner answers where a task asks, in the agenda;
  * a ferret is spoken to in its own chat ("Open chat"). The only buttons are reading aids: Open chat, Copy link,
- * and links to the agenda items, sub-cards and sessions. A side drawer on a wide screen and a full-screen page on
- * a phone; either way the address names the task, so Back leaves it and a link opens it. The task is read through
- * the board store (one source of truth with the Board behind it) and an ask opens in its ferret's chat as the same
+ * and links to the agenda items, sub-cards and sessions. Beside a chat it is a TAB of the side column (the
+ * tab's own X closes it); everywhere else a page of its own with Back, whose address opens it from a link. It never lies over another page.
+ * The task is read through the board store (one source of truth with the Board) and an ask opens in its ferret's chat as the same
  * item view every `!A5` opens — it is answered there, never here. This file composes; the facts are
  * `board-detail.ts` and the sections draw them.
  */
@@ -25,11 +25,12 @@ import {
 import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { Loading } from '@ferretry/app/ui';
-import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
-import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
+import { ArrowLeft, Link, MessageSquare } from 'lucide-react';
+import { Component, type ErrorInfo, type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type BoardMachine, useBoardTask } from '../../hooks/use-board.ts';
+import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, kindLabel, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
-import type { RunningOnMachine } from '../../lib/board-model.ts';
+import { runningOn } from '../../lib/board-model.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
@@ -37,7 +38,7 @@ import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useSpecState } from '../../hooks/use-spec-state.ts';
 import { specView, triageView } from '../../lib/work-detail.ts';
 import { WorkSections } from './work-sections.tsx';
-import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
+import { agendaAskPath, ferretPath, taskPagePath } from '../../lib/paths.ts';
 import { taskProse, termedProse } from '../prose.tsx';
 import { TaskReferences } from '../task-references.tsx';
 import { Situation } from './situation.tsx';
@@ -46,7 +47,6 @@ import {
   AsksList,
   AskSection,
   Avatar,
-  type ChildLine,
   ChildrenList,
   DependsLine,
   DetailSection,
@@ -83,25 +83,19 @@ export interface BoardDetailProps {
   readonly names: FerretNames;
   readonly now: number;
   readonly projectName: (projectId: string) => string;
-  /** The tasks the Board already has, for sub-cards and the release each machine is on. */
-  readonly siblings: readonly {
-    readonly task: TaskView;
-    readonly laneName: string;
-    readonly runningOn: readonly RunningOnMachine[];
-  }[];
-  /** A phone shows the task as a page of its own; a wide screen as a drawer beside the Board. */
-  readonly phone: boolean;
-  /** The task on a page of its own (a link opened it): it sits in the shell's main column instead of over the whole window. */
-  readonly inline?: boolean;
+  /** Drawn as a tab beside a chat: no Back of its own (the tab has its X) and the height of the column. */
+  readonly tab?: boolean;
+  /** Told the task's title once it is read, and when it changes. */
+  readonly onTitle?: (title: string) => void;
   readonly onClose: () => void;
   readonly onNavigate: (to: string) => void;
 }
 
 /**
- * ONE TASK THAT CANNOT BE DRAWN STAYS IN ITS DRAWER. Without this, a throw anywhere in a task reached the
+ * ONE TASK THAT CANNOT BE DRAWN STAYS IN ITS PLACE. Without this, a throw anywhere in a task reached the
  * pane's boundary and replaced the whole Board with "reload to recover" — which a reload could not fix, since
  * the same task throws again — and the error itself was only in a console a phone does not show
- * (2026-10-30). Here the drawer keeps its bar (Close still works), the Board stays usable behind it, and the
+ * (2026-10-30). Here the page keeps its bar (Back still works), a tab its X, and the
  * error's own message is on screen, so the reader can say what failed. A different task starts clean.
  */
 class TaskErrorBoundary extends Component<
@@ -136,51 +130,50 @@ class TaskErrorBoundary extends Component<
 }
 
 export function BoardDetail(props: BoardDetailProps) {
-  const { phone, inline = false, onClose, taskId, machine } = props;
-  const known = useMemo(() => props.siblings.map(sibling => sibling.task), [props.siblings]);
+  const { tab = false, onClose, taskId, machine } = props;
   const ref = parseTaskRef(taskId);
   const label = ref.ok ? formatTaskRef(ref.value) : taskId;
   return (
-    <div className="fy-board-detail__scrim" data-mode={inline ? 'inline' : phone ? 'page' : 'drawer'}>
-      {inline ? null : <div aria-hidden="true" className="fy-board-detail__backdrop" onClick={onClose} />}
-      <aside
-        aria-label={`Task ${label}`}
-        className="fy-board-detail"
-        data-mode={phone ? 'page' : 'drawer'}
-        onKeyDown={event => {
-          if (event.key === 'Escape') onClose();
-        }}
-      >
+    <article
+      aria-label={`Task ${label}`}
+      className="fy-board-detail"
+      data-mode={tab ? 'tab' : 'page'}
+      {...(tab
+        ? {}
+        : {
+            onKeyDown: (event: KeyboardEvent) => {
+              if (event.key === 'Escape') onClose();
+            },
+          })}
+    >
+      {tab ? null : (
         <div className="fy-board-detail__bar">
-          <button
-            aria-label={phone ? 'Back' : 'Close the task'}
-            className="fy-board-detail__close"
-            onClick={onClose}
-            type="button"
-          >
-            {phone ? <ArrowLeft aria-hidden="true" size={14} /> : <X aria-hidden="true" size={14} />}
-            {phone ? 'Back' : null}
+          <button aria-label="Back" className="fy-board-detail__close" onClick={onClose} type="button">
+            <ArrowLeft aria-hidden="true" size={14} />
+            Back
           </button>
         </div>
+      )}
         {ref.ok ? (
           <TaskErrorBoundary key={`${String(machine.connection.daemonId)}/${label}`} label={label}>
-            <LoadedTask {...props} id={ref.value.id} known={known} />
+            <LoadedTask {...props} id={ref.value.id} />
           </TaskErrorBoundary>
         ) : (
           <p className="fy-board-detail__empty" role="status">
             {machine.name} has no task {label}.
           </p>
         )}
-      </aside>
-    </div>
+    </article>
   );
 }
 
-function LoadedTask(
-  props: BoardDetailProps & { readonly id: TaskId; readonly known: readonly { readonly id: string }[] },
-) {
-  const { store, machine, id, known, onNavigate } = props;
+function LoadedTask(props: BoardDetailProps & { readonly id: TaskId }) {
+  const { store, machine, id, onNavigate, onTitle } = props;
   const state = useBoardTask(store, machine.connection, id);
+  const title = state.task?.title;
+  useEffect(() => {
+    if (title !== undefined) onTitle?.(title);
+  }, [title, onTitle]);
   const label = formatTaskRef({ id });
   if (state.missing) {
     return (
@@ -198,7 +191,6 @@ function LoadedTask(
         ferret={state.task.assignee ?? state.task.owner ?? undefined}
         onNavigate={onNavigate}
         store={store}
-        tasks={known}
       >
         <DetailBody {...props} task={state.task} />
       </TaskReferences>
@@ -220,7 +212,6 @@ function DetailBody({
   names: liveNames,
   now,
   projectName,
-  siblings,
   onNavigate,
 }: BoardDetailProps & { readonly task: TaskView }) {
   const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
@@ -231,15 +222,8 @@ function DetailBody({
     store.projectsState(machine.connection.daemonId).projects?.find(project => project.id === task.projectId)
       ?.repoOrder ?? NO_ORDER;
   const recipient = task.assignee ?? task.owner;
-  const here = siblings.find(boardTask => boardTask.task.id === task.id);
-  const children: readonly ChildLine[] = useMemo(
-    () =>
-      siblings
-        .filter(boardTask => boardTask.task.parent !== null && boardTask.task.parent.id === task.id)
-        .map(boardTask => ({ task: boardTask.task, laneName: boardTask.laneName })),
-    [siblings, task.id],
-  );
-  const open = (id: string): void => onNavigate(`${boardPath(machine.connection.daemonId)}/${encodeURIComponent(id)}`);
+  const { children, version } = useTaskFamily(store, machine, task.id);
+  const open = (id: string): void => onNavigate(taskPagePath(id));
   const marked = useMemo(() => taskTexts(task), [task]);
   // The task's glossary reaches every text of it as Durian host inlines; nothing is marked on the page afterwards.
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
@@ -258,10 +242,11 @@ function DetailBody({
   const copyLink = (): void => {
     const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
     if (clipboard === undefined) {
-      setNotice('This browser cannot copy; the address bar has the link.');
+      setNotice('This browser cannot copy the link.');
       return;
     }
-    void clipboard.writeText(window.location.href).then(
+    // The task's own page: beside a chat the address bar names the chat.
+    void clipboard.writeText(new URL(taskPagePath(task.id), window.location.href).href).then(
       () => setNotice('Link copied.'),
       () => setNotice('The link could not be copied.'),
     );
@@ -393,7 +378,7 @@ function DetailBody({
 
       {hasLinks(task) ? (
         <DetailSection id="links" title="Links">
-          <LinksSection repoOrder={repoOrder} runningOn={here?.runningOn ?? []} task={task} />
+          <LinksSection repoOrder={repoOrder} runningOn={runningOn(task.shippedIn, [{ daemonId: machine.connection.daemonId, machine: machine.name, version }])} task={task} />
         </DetailSection>
       ) : null}
 
