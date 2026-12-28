@@ -252,6 +252,53 @@ describe('parts', () => {
     expect((await readdir(world.folder)).toSorted()).toEqual([shared, fresh].toSorted());
     expect((await world.store.part(C2, shared))?.part.bytes).toBe(6);
   });
+  test('a task cannot fill the disk with what no version names: the oldest go, and only its own', async () => {
+    const world = await rig();
+    const large = async (task: TaskId, text: string, at: string): Promise<string> => {
+      const sha = shaOf(text);
+      await world.store.keep(task, { sha, bytes: 30 * 1024 * 1024, kind: 'page' }, bytes(text), at);
+      return sha;
+    };
+    const other = await large(C2, 'other', AT);
+    const named = await large(C1, 'named', AT);
+    await world.store.add(C1, record(1, ['named']), [], request('r1'));
+    const old = await large(C1, 'old', AT);
+    const second = await large(C1, 'second', LATER);
+    expect(await world.store.held(C1, [old, second])).toHaveLength(2);
+    const third = await large(C1, 'third', '2026-12-28T12:00:00.000Z');
+    expect((await world.store.held(C1, [named, old, second, third])).map(part => part.sha).toSorted()).toEqual(
+      [named, second, third].toSorted(),
+    );
+    expect(await world.store.held(C2, [other])).toHaveLength(1);
+    expect((await readdir(world.folder)).toSorted()).toEqual([other, named, second, third].toSorted());
+  });
+});
+
+test('comments are there after a restart, by their number; one that was taken away is gone', async () => {
+  const world = await rig();
+  const comment = (number: number, state: 'draft' | 'open') => ({
+    number,
+    page: 'rain',
+    sha: shaOf('one'),
+    version: 1,
+    quote: 'once "a" day',
+    nth: 1,
+    says: [{ by: 'owner' as const, words: 'twice', at: AT, sent: state === 'open' }],
+    state,
+  });
+  const asked = { page: 'rain' };
+  await world.store.putComments(C1, [{ number: 1, comment: comment(1, 'draft') }], AT, {
+    caller: 'owner',
+    id: 'c1',
+    asked,
+  });
+  await world.store.putComments(C1, [{ number: 2, comment: comment(2, 'draft') }], AT);
+  await world.store.putComments(C1, [{ number: 1, comment: comment(1, 'open') }, { number: 2 }], LATER);
+  await open.pop()?.close();
+  const again = await rig(world.home);
+  expect(await again.store.comments(C1)).toEqual([comment(1, 'open')]);
+  expect(await again.store.comments(C2)).toEqual([]);
+  expect(await again.store.madeBy({ caller: 'owner', id: 'c1', asked })).toBe(1);
 });
 
 test('what the owner read last of each page is there after a restart, for that task alone', async () => {
