@@ -109,3 +109,14 @@ export function PagesMissing({
     </p>
   );
 }
+
+/** Pictures of the open page that no app can draw. They hold the yes, and asking again changes nothing: only their ferret can mend them. */
+export function PicturesBroken({ paths }: { readonly paths: readonly string[] }): ReactNode {
+  const one = paths.length === 1;
+  return (
+    <p className="fy-board-detail__quiet" data-approve-held="" role="status">
+      The picture{one ? '' : 's'} {namesOf(paths.map(path => ({ id: path, title: path })))} cannot be drawn, so you
+      cannot approve yet. Its ferret has to hand the design over again with {one ? 'a good one' : 'good ones'}.
+    </p>
+  );
+}

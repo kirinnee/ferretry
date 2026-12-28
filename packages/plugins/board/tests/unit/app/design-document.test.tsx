@@ -311,6 +311,31 @@ describe('a task’s design', () => {
     expect(seen.at(-1)?.whole).toBe(true);
   });
 
+  it('has no yes for a page with a picture that cannot be drawn, and names it', async () => {
+    const bed = { path: 'pictures/bed.png', sha: sha('png:bed'), bytes: 4, type: 'png' as const };
+    const page = '![A bed](pictures/bed.png)';
+    const seen: (SpecSeen | null)[] = [];
+    const w = world(design(1, { a: page }, { pictures: [bed] }), [page, 'png:bed']);
+    // The page of these tests says "load" by itself: here the picture never comes that far.
+    const event = HTMLImageElement.prototype.dispatchEvent;
+    HTMLImageElement.prototype.dispatchEvent = function (each) {
+      return each.type === 'load' ? true : event.call(this, each);
+    };
+    try {
+      await show(w, { onDesign: each => seen.push(each) });
+      await interact(() => find('img').dispatchEvent(new Event('error')));
+      await settle();
+    } finally {
+      HTMLImageElement.prototype.dispatchEvent = event;
+    }
+    await stoodStill();
+    expect(find('[data-approve-held]').textContent).toBe(
+      'The picture “pictures/bed.png” cannot be drawn, so you cannot approve yet. Its ferret has to hand the design over again with a good one.',
+    );
+    expect((must(button('Approve version 1'), 'the yes') as HTMLButtonElement).disabled).toBe(true);
+    expect(seen.at(-1)?.whole).toBe(false);
+  });
+
   it('announces a newer version and never swaps it in; its pages come only when it is asked for, and its yes a moment later', async () => {
     const w = world(design(3, { a: 'old words', b: 'same' }), ['old words', 'same', 'new words']);
     const seen: (SpecSeen | null)[] = [];

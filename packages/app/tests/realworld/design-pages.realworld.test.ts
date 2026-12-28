@@ -114,7 +114,8 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
       })),
       pictures: [
         ...pictures.map((bytes, index) => ({
-          path: `pictures/bed-${index + 1}.png`,
+          // The first page has the plan, the others one of these each: a picture no page shows would be refused.
+          path: `pictures/bed-${index + 2}.png`,
           sha: shaOf(bytes),
           bytes: bytes.byteLength,
           type: 'png',
@@ -211,7 +212,7 @@ beforeAll(async () => {
   await call('POST', `/v1/board/tasks/${task}/stage`, { stage: 'discovery' });
   await send(
     texts,
-    Array.from({ length: PICTURES }, () => picture()),
+    Array.from({ length: PICTURES - 1 }, () => picture()),
   );
 });
 afterAll(async () => {

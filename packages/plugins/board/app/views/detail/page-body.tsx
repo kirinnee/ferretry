@@ -1,5 +1,5 @@
 /**
- * ONE PAGE OF A DESIGN AS IT IS DRAWN (`lib/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
+ * ONE PAGE OF A DESIGN AS IT IS DRAWN (`contract/work/page-parts.ts` says what is a drawing or a picture): its text letter for letter, looked at once it stands
  * there; a drawing by the narrow door of a page (`illustrations`), with its source under it; a picture of this version as an `<img>` and nothing else.
  *
  * WHILE THE VERSION WAITS FOR A YES EVERY SOURCE STANDS OPEN. A drawing can hold what it does not show, and the ferret that builds reads the source. So
@@ -8,15 +8,16 @@
 import { type LiveOnPage, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { type DesignPicture, letterForLetter, longerThanAny } from '../../../contract/index.ts';
+import { type DesignPicture, letterForLetter, longerThanAny, pageParts } from '../../../contract/index.ts';
 import type { PagePictures, PictureRead } from '../../hooks/use-page-pictures.ts';
-import { pageParts } from '../../lib/page-parts.ts';
 import { svgHoldsWords } from '../../lib/svg-words.ts';
 
 export interface PageStands {
   readonly whole: boolean;
   /** The pictures of this page that could not be read, by their paths. */
   readonly missing: readonly string[];
+  /** The pictures of this page that were read and are no pictures: only their ferret can mend that. */
+  readonly broken: readonly string[];
 }
 
 type Told = (stands: boolean) => void;
@@ -93,6 +94,7 @@ function Picture({
   waits,
   docKey,
   onStands,
+  onBroken,
 }: {
   readonly picture: DesignPicture;
   readonly words: string;
@@ -100,6 +102,8 @@ function Picture({
   readonly waits: boolean;
   readonly docKey: string;
   readonly onStands: Told;
+  /** It is no picture a page can draw, and nothing else shows what it holds. */
+  readonly onBroken: Told;
 }): ReactNode {
   const place = useRef<HTMLElement>(null);
   const read = pictures.read(picture.sha);
@@ -111,19 +115,26 @@ function Picture({
   }, [here, want, picture.sha]);
   const [drawn, setDrawn] = useState<'no' | 'yes' | 'never'>('no');
   const file = useMemo(() => svgText(read), [read]);
-  const open = useMemo(() => waits && file !== undefined && svgHoldsWords(file), [waits, file]);
+  // An SVG file that cannot be drawn is read as its text instead.
+  const open = useMemo(
+    () => waits && file !== undefined && (drawn === 'never' || svgHoldsWords(file)),
+    [waits, file, drawn],
+  );
   const source = useMemo(() => {
     if (file === undefined) return undefined;
     const mark = longerThanAny(file);
     return { written: letterForLetter(`${mark}\n${file}\n${mark}`), lines: file.trimEnd().split(/\r\n|\r|\n/u).length };
   }, [file]);
   const [sourced, setSourced] = useState(false);
-  const stands = drawn !== 'no' && (!open || sourced);
-  const tell = useRef(onStands);
-  tell.current = onStands;
+  // Nobody says yes to a picture they did not see: it is drawn, or its whole text stands there.
+  const stands = open ? sourced && drawn !== 'no' : drawn === 'yes';
+  const broken = drawn === 'never' && file === undefined;
+  const tell = useRef({ onStands, onBroken });
+  tell.current = { onStands, onBroken };
   useEffect(() => {
-    tell.current(stands);
-  }, [stands]);
+    tell.current.onStands(stands);
+    tell.current.onBroken(broken);
+  }, [stands, broken]);
   return (
     <figure className="fy-page-picture" data-page-picture={picture.path} ref={place}>
       {read === undefined ? (
@@ -167,6 +178,17 @@ function Picture({
   );
 }
 
+const marked =
+  (part: number, is: boolean) =>
+  (before: ReadonlySet<number>): ReadonlySet<number> => {
+    if (before.has(part) === is) return before;
+    const after = new Set(before);
+    if (is) after.add(part);
+    else after.delete(part);
+    return after;
+  };
+const linesIn = (text: string): readonly string[] => (text === '' ? [] : text.split('\n'));
+
 export function PageBody({
   markdown,
   live,
@@ -190,17 +212,9 @@ export function PageBody({
     [markdown, live, pictures.pictures],
   );
   const [standing, setStanding] = useState<ReadonlySet<number>>(new Set());
-  const told = useCallback(
-    (part: number, stands: boolean): void =>
-      setStanding(before => {
-        if (before.has(part) === stands) return before;
-        const after = new Set(before);
-        if (stands) after.add(part);
-        else after.delete(part);
-        return after;
-      }),
-    [],
-  );
+  const [undrawn, setUndrawn] = useState<ReadonlySet<number>>(new Set());
+  const told = useCallback((part: number, stands: boolean): void => setStanding(marked(part, stands)), []);
+  const toldBroken = useCallback((part: number, broken: boolean): void => setUndrawn(marked(part, broken)), []);
   const whole = parts.every((part, at) => standing.has(at) || (part.kind === 'drawing' && !waits));
   const missing = parts
     .flatMap(part => {
@@ -209,11 +223,14 @@ export function PageBody({
       return read !== undefined && 'why' in read ? [part.picture.path] : [];
     })
     .join('\n');
+  const broken = parts
+    .flatMap((part, at) => (part.kind === 'picture' && undrawn.has(at) ? [part.picture.path] : []))
+    .join('\n');
   const tell = useRef(onStands);
   tell.current = onStands;
   useEffect(() => {
-    tell.current({ whole, missing: missing === '' ? [] : missing.split('\n') });
-  }, [whole, missing]);
+    tell.current({ whole, missing: linesIn(missing), broken: linesIn(broken) });
+  }, [whole, missing, broken]);
   return parts.map((part, at) => {
     const key = at === 0 ? docKey : `${docKey}#${String(at)}`;
     const onPart: Told = stands => told(at, stands);
@@ -222,6 +239,7 @@ export function PageBody({
         <Picture
           docKey={key}
           key={key}
+          onBroken={broken => toldBroken(at, broken)}
           onStands={onPart}
           picture={part.picture}
           pictures={pictures}
