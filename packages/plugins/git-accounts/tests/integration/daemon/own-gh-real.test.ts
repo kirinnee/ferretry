@@ -218,7 +218,7 @@ describe('Ferretry’s own gh on the real disk', () => {
     expect(w.asked).toHaveLength(4);
     w.serve(archive);
     await w.clock.advance(GH_PAUSES_MS[1]);
-    for (let turn = 0; turn < 500 && (await own.state()).state !== 'here'; turn += 1) await Bun.sleep(5);
+    for (let turn = 0; turn < 500 && own.words() !== undefined; turn += 1) await Bun.sleep(5);
     expect(await own.state()).toEqual({ state: 'here' });
     expect(own.words()).toBeUndefined();
   });

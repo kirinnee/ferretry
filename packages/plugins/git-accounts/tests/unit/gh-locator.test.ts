@@ -73,7 +73,7 @@ describe('which gh runs with a token', () => {
         bindProgram: async named => testClient(`/nix/store/setup/bin/${named.split('/').at(-1)}`),
       })();
     expect((await at('/home/synthetic/.ferretry')).program).toBe('/nix/store/setup/bin/gh');
-    await expect(at(undefined)).rejects.toThrow('no gh program was found');
+    await expect(at(undefined)).rejects.toThrow('no git program was found');
   });
 
   test('gh --jq takes a jq of the Nix store once the kernel has bound it, and refuses one it has not', async () => {
@@ -242,14 +242,14 @@ describe('which gh runs with a token', () => {
     expect(asked[0]?.directories).toContain('/usr/bin');
   });
 
-  test('no gh anywhere refuses in a sentence', async () => {
-    await expect(locator('/usr/bin', []).run()).rejects.toThrow('no gh program was found outside');
+  test('neither gh nor git anywhere: git’s own sentence, and ours is not even asked for', async () => {
+    await expect(locator('/usr/bin', []).run()).rejects.toThrow('no git program was found outside');
   });
 
-  test('a gh the kernel found inside the state home (by the fallback to the whole PATH) is refused', async () => {
+  test('a gh the kernel found inside the state home (by the fallback to the whole PATH) is not taken, nor is a git there', async () => {
     const { run, checked } = locator(`${HOME}/shims:/usr/bin`, [`${HOME}/shims`], inHome);
     await expect(run()).rejects.toThrow("inside Ferretry's own folders");
-    expect(checked.at(-1)).toBe(`${HOME}/shims/gh`);
+    expect(checked).toContain(`${HOME}/shims/gh`);
   });
 
   test('a fence that cannot be built is a refusal, not a guess, and the error is always an ApiError', async () => {

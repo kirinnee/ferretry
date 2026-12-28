@@ -40,7 +40,8 @@ test('R1: a linked pane uses the user-owned ~/.local/bin client beside its runni
       { executable: daemon, client: 'fy', daemon: 'fyd' },
     ),
   );
-  expect(await run.parts()).toHaveLength(2);
+  // The pane gets the shim (this made-up computer has no gh, so a sentence about that may stand beside it).
+  expect((await run.parts()).filter(part => part.kind === 'pane-env')).toHaveLength(1);
   const result = Bun.spawnSync([join(run.folder.path, 'shims/gh'), 'pr', 'list'], {
     env: { HOME: home, PATH: '/absent' },
   });
