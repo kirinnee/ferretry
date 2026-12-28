@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import type { BoardCaller } from '../../../daemon/lib/board/index.ts';
 import { askedAt, FIRST_MESSAGE, type HisMessage } from '../../../daemon/lib/board/held-ready.ts';
+import { taskTitleFor } from '../../../daemon/lib/board/task-title.ts';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
 import { AGENT_ASK, boardTask, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
@@ -63,6 +64,25 @@ describe('a plain question that turns into work', () => {
     expect(task.ask.text).toBe('On which day do we water the garden?\n\nGood. Then move it to Tuesday.');
     expect(askedAt(task)).toBe(at);
     expect(task.work.stage).toBe('work');
+  });
+
+  it.each([
+    [
+      'takes the name its triage gives when nobody named it',
+      taskTitleFor(first().ask.text, 'Task'),
+      'Water on Tuesday',
+    ],
+    ['keeps the name somebody chose', 'The garden plan', 'The garden plan'],
+  ])('%s, also after a later message made it work', async (_case, title, expected) => {
+    const world = workWorld([first({ title })]);
+
+    await reading(world, async () => [{ text: 'Good. Then move it to Tuesday.', at: NOW }]).triage(
+      F1,
+      { triage: TINY, title: 'Water on Tuesday' },
+      LEAD,
+    );
+
+    expect(stored(world, F1).title).toBe(expected);
   });
 
   it.each([[new Error('the talk is locked')], ['the talk is locked']])(
