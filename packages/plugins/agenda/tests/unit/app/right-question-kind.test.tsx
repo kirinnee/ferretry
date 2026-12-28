@@ -114,6 +114,27 @@ describe('which questions the kind lists', () => {
     expect(cards.find(card => card.ask === 'A3')?.version).toBe('4');
   });
 
+  it('lists a question that was open BEFORE the update (no request mark, only its raiser and its key), and not a ferret’s own copy of the key', async () => {
+    const oldMerge = row(11, {
+      raiser: 'git-accounts',
+      raiseKey: 'merge-press:abc:1',
+      title: 'build-bot wants to merge acme/web#9',
+    });
+    const oldTool = row(12, {
+      raiser: 'tools',
+      raiseKey: 'tools.need:f1:kubectl',
+      type: 'permission',
+      title: 'build-bot wants kubectl',
+    });
+    const copy = row(13, {
+      raiser: 'ferret-1',
+      raiseKey: 'merge-press:abc:1',
+      title: 'A ferret wrote this key itself',
+    });
+    const kind = rightQuestionKind('made-up', scripted([oldMerge, oldTool, copy]).client as never, fleetIn({}));
+    expect((await kind.list()).map(card => card.ask).sort()).toEqual(['A11', 'A12']);
+  });
+
   it('lists nothing while no such question waits', async () => {
     const kind = rightQuestionKind('made-up', scripted([SIGNED_OUT, COPIED]).client as never, fleetIn({}));
     expect(await kind.list()).toEqual([]);
