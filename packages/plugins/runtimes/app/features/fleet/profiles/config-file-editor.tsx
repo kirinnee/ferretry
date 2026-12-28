@@ -100,6 +100,8 @@ type SaveState =
   | { readonly status: 'pending'; readonly pending: Pick<ConfigPending, 'path' | 'etag' | 'changes'> }
   | { readonly status: 'invalid'; readonly issues: readonly ConfigIssue[]; readonly sentence: string }
   | { readonly status: 'conflict' }
+  /** The answer came while the person had typed on after the save: their words stay, the newer file is the base. */
+  | { readonly status: 'kept' }
   | { readonly status: 'failed'; readonly sentence: string };
 
 /** A save's result as the editor's next state. */
@@ -142,6 +144,8 @@ export function ConfigFileEditor({
   const [save, setSave] = useState<SaveState>({ status: 'idle' });
   const [reads, setReads] = useState(0);
   const written = useRef(false);
+  /** The text the last save sent: what the held edit is, to tell words typed after it from it. */
+  const savedText = useRef<string | undefined>(undefined);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` is the Reload trigger
   useEffect(() => {
@@ -189,6 +193,7 @@ export function ConfigFileEditor({
 
   const submit = (): void => {
     setSave({ status: 'saving' });
+    savedText.current = draft;
     writeConfigFile(client, path, draft, etag).then(
       result => {
         written.current = true;
@@ -205,8 +210,13 @@ export function ConfigFileEditor({
     readConfigFile(client, path).then(
       file => {
         setLoad({ status: 'ready', file });
-        setDraft(file.text);
         setEtag(file.etag);
+        // Words typed after the save are never thrown away by an answer: they stay, on top of the newer file.
+        if (savedText.current !== undefined && draft !== savedText.current) {
+          setSave({ status: 'kept' });
+          return;
+        }
+        setDraft(file.text);
         // Said only when what is in effect is the text that was saved; after a No it is the older one and nothing was applied.
         if (file.text === draft) {
           setSave({ status: 'applied' });
@@ -301,6 +311,11 @@ export function ConfigFileEditor({
                     Reload
                   </Button>
                 </div>
+              ) : null}
+              {save.status === 'kept' ? (
+                <p role="status" className="m-0 text-ui leading-base text-muted" data-config-save="kept">
+                  The file changed; yours is still here.
+                </p>
               ) : null}
               {save.status === 'failed' ? (
                 <p role="alert" className="m-0 text-ui leading-base text-err" data-config-save="failed">

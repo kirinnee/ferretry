@@ -172,6 +172,19 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     expect(events.changed).toBe(1);
   });
 
+  it('keeps the words typed after the save when the answer comes, and says the file changed', async () => {
+    const { events, root } = await editor(held);
+    await click(root, '[data-config-submit]');
+    await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
+    await type(root, '[data-config-editor-text]', `${TEXT}  - mine\n`);
+    await interact(() => publishHeldFiles('rt-m', new Map()));
+    await settle();
+    expect((root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value).toBe(`${TEXT}  - mine\n`);
+    expect(text(root, '[data-config-save="kept"]')).toBe('The file changed; yours is still here.');
+    expect(root.querySelector('[data-config-save="applied"]')).toBeNull();
+    expect(events.changed).toBe(1);
+  });
+
   it('keeps the line while the file still waits: a typed letter or a sheet opened again does not hide it', async () => {
     const { root } = await editor(held);
     await interact(() => publishHeldFiles('rt-m', new Map([[PATH, 'A3']])));
