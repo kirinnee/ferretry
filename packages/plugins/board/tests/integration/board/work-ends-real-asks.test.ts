@@ -7,7 +7,7 @@ import { type AsksApiV2, markOf } from '@ferretry/core-asks/contract/v2';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import { type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
-import { asksOwnerAbout } from '../../../daemon/job-result-wiring.ts';
+import { askedAbout } from '../../../daemon/job-result-wiring.ts';
 import { WorkEnds } from '../../../daemon/lib/work/work-ends.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -132,7 +132,7 @@ const world = (id: string) => {
     get: async () => state.task,
     standing: async () => ({ kind: 'no-loop' }),
     waiting: async () => [],
-    asksOwner: asksOwnerAbout(view),
+    asked: askedAbout(view),
     write: async (_id: TaskId, next) => {
       state.task = next(state.task) ?? state.task;
     },

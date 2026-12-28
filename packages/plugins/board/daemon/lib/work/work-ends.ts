@@ -75,8 +75,8 @@ export interface WorkEndsPorts {
   readonly get: (id: TaskId) => Promise<Task | undefined>;
   readonly standing: (task: Task) => Promise<ReviewStanding>;
   readonly waiting: (task: Task) => Promise<readonly Waiting[]>;
-  /** Whether an open item about it wants an answer; who cannot say throws, and it stays. */
-  readonly asksOwner: (id: TaskId) => Promise<boolean>;
+  /** The tasks an open question names, in one read; who cannot say throws, and every one stays. */
+  readonly asked: () => Promise<ReadonlySet<TaskId>>;
   /** One write of the Board itself: `next` is asked of the task as it is stored then; `null` writes nothing. */
   readonly write: (id: TaskId, next: (task: Task) => Task | null) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -94,21 +94,24 @@ export class WorkEnds {
       const built = (await this.ports.tasks()).filter(worthReading);
       const open = new Set(built.map(task => task.id));
       for (const id of this.stays.keys()) if (!open.has(id)) this.stays.delete(id);
+      // One read for the whole look, and none where nothing gets that far.
+      let read: ReturnType<WorkEndsPorts['asked']> | undefined;
+      const asked = () => (read ??= this.ports.asked());
       for (const listed of built) {
         const as = `${String(taskRevision(listed))} ${JSON.stringify(prHistory(listed))}`;
         if (this.stays.get(listed.id) === as) continue;
-        await this.look(listed.id, as).catch((error: unknown) => this.say(listed.id, error));
+        await this.look(listed.id, as, asked).catch((error: unknown) => this.say(listed.id, error));
       }
     } catch (error) {
       this.say('the built tasks', error);
     }
   }
 
-  private async look(id: TaskId, as: string): Promise<void> {
+  private async look(id: TaskId, as: string, asked: WorkEndsPorts['asked']): Promise<void> {
     const task = await this.ports.get(id);
     if (task === undefined) return;
     if (!mayEnd(task)) return void this.stays.set(id, as);
-    if (!looked(await this.ports.standing(task)) || (await this.ports.asksOwner(id))) return;
+    if (!looked(await this.ports.standing(task)) || (await asked()).has(id)) return;
     const waiting = await this.ports.waiting(task);
     await this.ports.write(id, held => ended(held, { now: this.ports.now(), actor: { kind: 'daemon' } }, waiting));
   }

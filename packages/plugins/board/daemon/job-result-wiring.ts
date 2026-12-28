@@ -102,13 +102,12 @@ export const ownItems =
   };
 
 /**
- * Whether an open question names the task: an item that links it or a request about it, as the Board's own "Needs you" reads them. EVERY one
- * counts, also one he put on Later or wrote back on; a plain Got it is no question. A read that fails throws: the task then stays where it is.
+ * The tasks an open question names: by an item's links or its tabs, or by a request about it, as the Board's own "Needs you" reads them. EVERY
+ * question counts, also one he put on Later or wrote back on; a plain Got it is none. A read that fails throws: the tasks then stay where they are.
  */
-export const asksOwnerAbout =
-  (asks: ConstructorParameters<typeof AsksTaskAskReader>[0]) =>
-  async (task: TaskId): Promise<boolean> =>
-    (await new AsksTaskAskReader(asks).mentioned()).some(question => question.cardId === task);
+export const askedAbout =
+  (asks: ConstructorParameters<typeof AsksTaskAskReader>[0]) => async (): Promise<ReadonlySet<TaskId>> =>
+    new Set((await new AsksTaskAskReader(asks).mentioned()).map(question => question.cardId));
 
 export function resultWiring(needs: ResultNeeds) {
   const holderOf = (task: Task): string => task.assignee ?? task.owner;
