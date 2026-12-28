@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesignComment, TaskView } from '../../contract/index.ts';
-import type { CommentAct, CommentDone } from '../lib/board-client.ts';
+import { BOARD_UNSURE_MESSAGE } from '../../contract/unsure.ts';
+import type { BoardWriteError, CommentAct, CommentDone } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { STILL_SAVING, useStillSaving } from './use-still-saving.ts';
@@ -64,8 +65,9 @@ export const useDesignComments = (
       const answer = await store.commentDesign(machine, task.id, wanted);
       setBusy(false);
       if (!answer.ok) {
-        setSaid(answer.error.message);
-        return { kind: 'failed', why: answer.error.message };
+        const why = refusalWords(answer.error, wanted.kind);
+        setSaid(why);
+        return { kind: 'failed', why };
       }
       const done = answer.value;
       // What the machine holds now is on the screen before anybody is told: the reader sees both texts, or what became of the other one.
@@ -81,6 +83,22 @@ export const useDesignComments = (
     [store, machine, task.id, read],
   );
   return { comments, said: still ? STILL_SAVING : said, busy, act };
+};
+
+/**
+ * What is said when the machine did not take a comment. A write that got no answer is "not sure" and says so (it may be saved). For a new comment, a
+ * write-back and a take-away, which are ONE write after reads, a refusal means nothing was written: the person is told that nothing was saved and that
+ * the words are kept in their box. A settle and a send do something before the step that can fail (the comment is settled before its line is written on
+ * the task; the ferret is told before the comment is marked sent), so after a refusal nobody can say that nothing was done: they keep the machine's
+ * word that it is not sure.
+ */
+const refusalWords = (error: BoardWriteError, act: CommentAct['kind'] = 'say'): string => {
+  if (error.message === BOARD_UNSURE_MESSAGE || error.status !== 503) return error.message;
+  if (act === 'settle' || act === 'send') return 'It is not sure whether this was done. Look before you press again.';
+  // A take-away has no box: nothing of the person's is kept anywhere to be told about.
+  return act === 'drop'
+    ? `Nothing was saved: ${error.message}`
+    : `Nothing was saved, and your words are kept here: ${error.message}`;
 };
 
 const sentWords = (done: CommentDone): string | null => (done.kind === 'sent' ? (done.next ?? null) : null);

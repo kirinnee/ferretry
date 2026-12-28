@@ -130,6 +130,8 @@ export interface AskNeedProps {
   readonly owned?: ReactNode;
   /** What follows the answer ("Then: ..."): small and quiet, right under the answers. */
   readonly after?: string | undefined;
+  /** What a yes does, in one line right above the buttons: only where it deletes, costs money or goes public (`saysHeavy`). */
+  readonly yes?: string | undefined;
   /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
   readonly titled?: boolean;
   /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
@@ -238,6 +240,7 @@ export function AskNeed({
   whyLabel = 'Why:',
   owned,
   after,
+  yes,
   confirm,
   note,
   titled = true,
@@ -294,6 +297,11 @@ export function AskNeed({
     <>
       {owned}
       {choicesCard ? null : choicesList}
+      {yes === undefined || choices.length === 0 ? null : (
+        <p className="fy-ask-need__yes" data-ask-yes="">
+          {yes}
+        </p>
+      )}
       {choices.length === 0 || asWords ? null : (
         <AskChoices
           choices={choices}
