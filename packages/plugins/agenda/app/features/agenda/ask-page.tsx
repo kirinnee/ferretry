@@ -33,7 +33,12 @@ import {
 } from 'react';
 import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
 import { flushSync } from 'react-dom';
-import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
+import {
+  AGENDA_CONVERSATION_SLOT,
+  AGENDA_ITEM_WORK_SLOT,
+  type AgendaConversationSlotProps,
+  type AskRow,
+} from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
@@ -115,6 +120,8 @@ import {
   roundWords,
   useAgendaRound,
 } from './agenda-round.tsx';
+import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
+import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
@@ -125,6 +132,7 @@ import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
 import { YourAnswer } from './your-answer.tsx';
+import { PlanNewer, PlanUnseen } from './plan-newer.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
@@ -156,6 +164,8 @@ export interface AskPageProps {
    * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
    */
   readonly ofRequest?: { readonly leave: () => void; readonly label: string } | undefined;
+  /** Goes to another item in place of this one: the one for the newer version of a plan that was rewritten. */
+  readonly onItem?: ((row: AskRow) => void) | undefined;
   /** An old link, or the search, named a TOPIC: it is no item, so the page goes to where topics are read. Without it the topic's words stand here. */
   readonly onTopic?: ((topic: { readonly id: string; readonly from?: string | undefined }) => void) | undefined;
 }
@@ -526,6 +536,16 @@ export function AskPage({
     // A card another plugin draws answers by its own route and waits for it; from then on it goes the way of every answer.
     (onAnswering?.() ?? onBack)();
   }, [shown, deck, onBack, onAnswering, composer, drawsComposer, usable, giving, here]);
+  /** The item is the yes to a plan: its text stands in the first tab, and Approve is that yes. */
+  const planPage = round.kind === 'ready' ? itemPageOf(round.round) : undefined;
+  const planOn = usePlanAsk(
+    runtime,
+    id,
+    // An item with no page of its own has no tabs: it says the plan in its own words, as it always did.
+    planPage === undefined ? undefined : shown,
+    planPage?.tabs.some(isPlanCopy) === true,
+    useSlotHasUsablePanels(daemon, AGENDA_ITEM_WORK_SLOT),
+  );
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),
@@ -852,7 +872,9 @@ export function AskPage({
               if (confirmTyped.trim() === match.text) void choose(readyRound, { ...reply, match: match.text });
             } else if (reply.type !== 'later') void choose(readyRound, reply);
             else void choose(readyRound, { type: 'later', until: usualLater(new Date()).toISOString() });
-          })
+          }).map(choice =>
+            planOn?.canApprove === false && choice.key === PLAN_YES ? { ...choice, held: true } : choice,
+          )
       : inWords !== undefined && !ownBox
         ? []
         : answers.map(answer => ({
@@ -1502,6 +1524,10 @@ export function AskPage({
         </div>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts" inert={still}>
+            {planOn?.newer === undefined ? null : (
+              <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
+            )}
+            {open && planOn?.unseen === true && planOn.newer === undefined ? <PlanUnseen plan={planOn.plan} /> : null}
             {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
             {subject.type === 'topic' || subject.type === 'agenda' ? (
               <WhatChanged
@@ -1657,7 +1683,12 @@ export function AskPage({
               </div>
             )}
             {readyRound === undefined ? null : (
-              <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
+              <ItemRound
+                onRefresh={() => setRoundTurn(turn => turn + 1)}
+                plan={planOn}
+                read={readyRound}
+                runtime={runtime}
+              >
                 <AgendaRoundRest
                   answers={answersNode}
                   daemon={daemon}

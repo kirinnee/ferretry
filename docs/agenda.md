@@ -1123,8 +1123,17 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
   under 45 characters. Every part is said every time. `not-needed` exists only in the file: the plain version never holds an empty part.
 - **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
   `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
-  plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` is reserved for
-  drawing a `from-work` tab (props `{item, task, kind, stamp}`); nobody fills it yet.
+  plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The Board draws them
+  in the slot `agenda.item-work` (props `{item, task, kind, stamp, approve?, onSpec?}`).
+- **The yes to a plan is given in its item.** The Board raises one item for one version of a plan (raise key `board.spec:F12:v4`; a design:
+  `board.design:F12:v2`). The whole text stands as the item's **first tab**, drawn by the Board in that slot with `approve: 'host'` (no button of its
+  own), and **Approve**, **Change it** and **Not now** of the item are the answer of the task: one press, no second item. Where the Board's view
+  shows another version, or none, the item's own copy (its tabs `plan`, `plan-2`, …) stands instead: always the version asked about. Approve can be
+  pressed only while that text can be read here and no newer version is known; the machine takes the yes for the version in the key alone, so one
+  that comes too late is refused. The page of an item whose plan was rewritten says so and leads to the item of the new version.
+- **A step that only sends the owner to another approval is given back.** "Approve the plan on your agenda, then tick this" or "Go and approve ^A12"
+  as a step of a to-do, or as the need of a Got it, is refused (`400`) with one sentence (`pointer-step.ts`): the Approve of that other item is the
+  approval, and the ferret waits for its answer there.
 - **The topic's pages stand beside every item by themselves.** An item on a topic shows each page of that topic as a tab after its own, named by
   the ferret or not; one the ferret names with `from-topic` stands where it was put, and never twice. An item on no topic, a topic with no pages,
   one that cannot be read, and Topics switched off add nothing: no empty tab and no line. A topic's tab carries the topic's mark, and its page ends in

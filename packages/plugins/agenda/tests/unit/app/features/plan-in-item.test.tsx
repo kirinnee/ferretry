@@ -1,0 +1,221 @@
+/**
+ * THE YES TO A PLAN, IN ITS ITEM: the whole plan stands as the first tab (drawn by the Board, else the item's own copy of the very version asked
+ * about), and Approve on the item is the approval. A plan that was rewritten meanwhile cannot be approved, and the page leads to the new text.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, RouterProvider, ShellContext } from '@ferretry/app/testing';
+import { useEffect } from 'react';
+import { type AgendaItemWorkSlotProps, isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import type { AskRow } from '../../../../contract/index.ts';
+import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
+import { click, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
+
+ensureDom();
+parkLongWaits();
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  globalThis.localStorage.clear();
+});
+
+const OPTIONS = [
+  { id: 'approve', label: 'Approve' },
+  { id: 'change', label: 'Change it' },
+  { id: 'not-now', label: 'Not now' },
+];
+const ACTION = { type: 'choice', options: OPTIONS, recommended: 'approve', why: 'It is what you want.' };
+const COPY = [
+  { id: 'plan', title: 'Plan', body: 'Paint the shed green.' },
+  { id: 'plan-2', title: 'Plan, part 2', body: 'Then the fence.' },
+];
+const roundOf = (tabs: unknown[], over: Record<string, unknown> = {}) => ({
+  id: 'A9',
+  etag: 'etag-1',
+  state: 'open',
+  waiting: 'owner',
+  agenda: {
+    title: 'Approve the plan: The shed',
+    premise: 'The plan for the shed.',
+    context: '',
+    whereWeAre: 'It waits.',
+    links: { tasks: ['F12'], artifacts: [] },
+    rounds: [{ action: ACTION, after: 'Work starts.' }],
+  },
+  action: ACTION,
+  page: {
+    v: 1,
+    type: 'choice',
+    need: 'Say whether this is what you want.',
+    leftOut: [],
+    tabs,
+    ticks: { round: 1, done: {} },
+  },
+  ...over,
+});
+
+const open = async (
+  options: {
+    readonly says?: SpecSeen | null | 'nothing';
+    readonly panel?: boolean;
+    readonly tabs?: unknown[];
+    readonly closed?: boolean;
+    readonly next?: boolean;
+    readonly key?: string;
+  } = {},
+) => {
+  const world = askWorld();
+  const item = {
+    type: 'agenda',
+    from: undefined,
+    about: { kind: 'machine' },
+    raisedBy: 'daemon',
+    raiser: 'board',
+    raiseKey: options.key ?? 'board.spec:F12:v4',
+  } as const;
+  world.daemon.asks.A9 = full(9, {
+    ...item,
+    ...(options.closed === true ? { state: 'dismissed', closeReason: 'superseded' } : {}),
+  } as never);
+  world.daemon.agendas.A9 = roundOf(
+    options.tabs ?? COPY,
+    options.closed === true ? { state: 'dismissed', closedAs: 'superseded' } : {},
+  );
+  if (options.next === true) {
+    world.daemon.pages[''] = page([row(10, { ...item, raiseKey: undefined } as never)]);
+    world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
+  }
+  const table = tableOf(world);
+  const given: AgendaItemWorkSlotProps[] = [];
+  let tell: ((seen: SpecSeen | null) => void) | undefined;
+  const Panel = (props: Record<string, unknown>) => {
+    const slot = isAgendaItemWorkSlotProps(props) ? props : undefined;
+    if (slot !== undefined) {
+      given.push(slot);
+      tell = slot.onSpec;
+    }
+    const { says = { task: 'F12', version: 4, newest: 4, canApprove: true } } = options;
+    // biome-ignore lint/correctness/useExhaustiveDependencies: it says what it shows once, as it opens
+    useEffect(() => {
+      if (says !== 'nothing') slot?.onSpec?.(says);
+    }, []);
+    return <p data-board-view="">The Board’s view</p>;
+  };
+  const shell = {
+    runtime: {
+      surfaces: [],
+      appHook: (): unknown => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      pluginOff: () => false,
+      waiting: () => false,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+      half: () => ({ kind: 'ready', panels: { 'item-work': Panel } }),
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: {
+      named: () => undefined,
+      panels: (slot: string) =>
+        slot === 'agenda.item-work' && options.panel !== false ? [{ plugin: 'board', id: 'item-work', order: 1 }] : [],
+    },
+  } as never;
+  const went: AskRow[] = [];
+  mounted = await mount(
+    <ShellContext.Provider value={shell}>
+      <RouterProvider>
+        <AskPage ask="A9" onBack={() => {}} onItem={each => went.push(each)} runtime={table.runtime} />
+      </RouterProvider>
+    </ShellContext.Provider>,
+  );
+  await spin(20);
+  const root = mounted.container;
+  return {
+    root,
+    given,
+    went,
+    tell: async (seen: SpecSeen | null) => {
+      await interact(() => tell?.(seen));
+      await spin(20);
+    },
+    yes: () => root.querySelector<HTMLButtonElement>('[data-answer="approve"]'),
+    change: () => root.querySelector<HTMLButtonElement>('[data-answer="change"]'),
+    answers: () => world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer'),
+  };
+};
+
+describe('the plan in its item', () => {
+  it('is drawn whole by the Board in the first tab, with no button of its own, and one press on Approve is the yes', async () => {
+    const { root, given, yes, answers } = await open();
+    expect(root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(root.textContent).not.toContain('Then the fence.');
+    expect(given[0]).toMatchObject({ item: 'A9', task: 'F12', kind: 'spec', approve: 'host' });
+    expect(yes()?.disabled).toBe(false);
+    await click(root, '[data-answer="approve"]');
+    expect(answers()).toHaveLength(1);
+    expect(answers()[0]?.body).toMatchObject({ choice: 'approve' });
+  });
+
+  it('holds the yes until the text is on the screen; Change it is free all the while', async () => {
+    const { yes, change, tell } = await open({ says: 'nothing' });
+    expect(yes()?.disabled).toBe(true);
+    expect(change()?.disabled).toBe(false);
+    await tell({ task: 'F12', version: 4, newest: 4, canApprove: true });
+    expect(yes()?.disabled).toBe(false);
+  });
+
+  it('shows the item’s own copy, whole, where the Board draws nothing or cannot show it', async () => {
+    for (const options of [{ panel: false }, { says: null }] as const) {
+      const { root, yes } = await open(options);
+      expect(root.querySelector('[data-board-view]')).toBeNull();
+      expect(root.textContent).toContain('Paint the shed green.');
+      await click(root, '[data-item-tab="plan-2"]');
+      expect(root.textContent).toContain('Then the fence.');
+      expect(yes()?.disabled).toBe(false);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  it('a newer version takes the yes away and leads to its own item', async () => {
+    const { root, yes, tell, went } = await open({ next: true });
+    expect(root.querySelector('[data-plan-newer]')).toBeNull();
+    await tell({ task: 'F12', version: 4, newest: 5, canApprove: false });
+    expect(yes()?.disabled).toBe(true);
+    expect(root.querySelector('[data-plan-newer]')?.textContent).toContain('This plan was rewritten');
+    expect(root.querySelector('[data-plan-open-newer]')?.textContent).toBe('Read version 5');
+    await click(root, '[data-plan-open-newer]');
+    expect(went.map(each => String(each.id))).toEqual(['A10']);
+  });
+
+  it('an item that was closed for a newer version leads there too, and has nothing to press', async () => {
+    const { root, yes } = await open({ closed: true, next: true });
+    expect(yes()).toBeNull();
+    expect(root.querySelector('[data-plan-open-newer]')?.textContent).toBe('Read version 5');
+  });
+
+  it('a design with no copy and no view cannot be approved unread, and says so', async () => {
+    const { root, yes, change } = await open({ key: 'board.design:F12:v2', tabs: [], says: null });
+    expect(yes()?.disabled).toBe(true);
+    expect(change()?.disabled).toBe(false);
+    expect(root.querySelector('[data-plan-unseen]')?.textContent).toContain('The design can’t be shown here');
+  });
+
+  it('a design is asked of the Board by its own kind, in the first tab', async () => {
+    const { root, given, yes } = await open({
+      key: 'board.design:F12:v2',
+      tabs: [],
+      says: { task: 'F12', version: 2, newest: 2, canApprove: true },
+    });
+    expect(given[0]?.kind).toBe('design');
+    expect(root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(yes()?.disabled).toBe(false);
+  });
+});

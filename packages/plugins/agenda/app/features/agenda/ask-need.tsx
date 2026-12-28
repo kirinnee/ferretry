@@ -16,6 +16,8 @@ export interface AskChoice {
   /** What picking it means, under its label. */
   readonly detail?: string | undefined;
   readonly recommended?: boolean;
+  /** This one alone cannot be pressed now (a plan's yes while its text is not on the screen). */
+  readonly held?: boolean;
   readonly onPress: () => void;
 }
 
@@ -220,7 +222,7 @@ export function AskNeed({
                     autoCorrect="off"
                     data-ask-confirm-word=""
                     data-warn-confirm=""
-                    disabled={disabled}
+                    disabled={disabled || choice.held === true}
                     id={confirmField}
                     maxLength={200}
                     onChange={event => confirm.onTyped(event.target.value)}
@@ -237,7 +239,11 @@ export function AskNeed({
                 data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
                 data-recommended={choice.recommended === true ? '' : undefined}
                 data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
-                disabled={disabled || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)}
+                disabled={
+                  disabled ||
+                  choice.held === true ||
+                  (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)
+                }
                 onClick={choice.onPress}
                 type="button"
                 variant={choices.length === 1 && choice.label === 'Got it' ? 'primary' : 'secondary'}
