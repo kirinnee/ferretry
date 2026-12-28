@@ -83,15 +83,30 @@ export class AntigravityUsageReader {
   private last: AntigravityLeft['last'];
   /** The newest try: when it ended and, where it brought no numbers, why. */
   private tried: { readonly at: number; readonly reason?: string } | undefined;
+  /** Which sign-in the numbers are of: a look that began under an earlier one keeps nothing. */
+  private account = 0;
 
   constructor(private readonly deps: AntigravityUsageDeps) {}
 
   read(): Promise<AntigravityUsage> {
     if (this.kept !== undefined && this.kept.until > this.deps.nowMs()) return Promise.resolve(this.kept.answer);
-    this.running ??= this.look().finally(() => {
-      this.running = undefined;
-    });
+    if (this.running === undefined) {
+      const look = this.look().finally(() => {
+        // Only its own place: after `forget` a newer look may stand there.
+        if (this.running === look) this.running = undefined;
+      });
+      this.running = look;
+    }
     return this.running;
+  }
+
+  /** A new sign-in ended well: the numbers and the reason so far may be another account's, so nothing of them is said again. */
+  forget(): void {
+    this.account += 1;
+    this.kept = undefined;
+    this.last = undefined;
+    this.tried = undefined;
+    this.running = undefined;
   }
 
   /** What a list may say at once: it starts nothing. */
@@ -117,7 +132,10 @@ export class AntigravityUsageReader {
   }
 
   private async look(): Promise<AntigravityUsage> {
+    const account = this.account;
     const answer = await this.ask();
+    // Somebody signed in while agy was asked: whose numbers these are nobody can say. Who waits for them gets the new look's.
+    if (account !== this.account) return await this.read();
     const at = this.deps.nowMs();
     this.tried = { at, ...(answer.state === 'read' ? {} : { reason: answer.reason }) };
     if (answer.state === 'read') this.last = { at, groups: answer.groups };
