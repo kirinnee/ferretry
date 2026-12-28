@@ -51,7 +51,7 @@ export const requireThread = async (
 };
 
 /**
- * From when on what the owner said on the task's topic is about this task too, when it was put there at its triage. What he said there before was about
+ * From when on what the owner said on the task's topic is about this task too, when it was put there at its triage or by a move. What he said there before was about
  * something else, so only an item that NAMES the task counts from before. `undefined`: it was made on its topic. A fact of the task, never read off its story.
  */
 export const putOnTopicAt = (task: Pick<Task, 'facts'>): string | undefined => factsOf(task).topicAt;
