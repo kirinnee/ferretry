@@ -217,15 +217,37 @@ export const declaredNow = async (root: string): Promise<readonly Declared[]> =>
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 };
 
-if (import.meta.main) {
-  const root = resolve(import.meta.dir, '..', '..');
-  const run = (args: readonly string[]): string => {
+/** git in `root`; an answer that fails is the empty text. */
+export const gitIn =
+  (root: string) =>
+  (args: readonly string[]): string => {
     try {
       return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 });
     } catch {
       return '';
     }
   };
+
+/** Is this sentence typed in the program's own sources (never a test, a doc or generated code)? */
+export const sentenceHeldIn =
+  (run: (args: readonly string[]) => string) =>
+  (sentence: string): boolean =>
+    run([
+      'grep',
+      '-F',
+      '-l',
+      '-e',
+      sentence,
+      '--',
+      'packages',
+      ':(exclude)**/tests/**',
+      ':(exclude)**/*.test.*',
+      ':(exclude)**/generated/**',
+    ]).trim() !== '';
+
+if (import.meta.main) {
+  const root = resolve(import.meta.dir, '..', '..');
+  const run = gitIn(root);
   const now = await declaredNow(root);
   if (process.argv.includes('--count')) {
     const calls = run(['grep', '-c', 'defineConfig(', '--', 'packages', ':(exclude)**/tests/**'])
@@ -239,19 +261,7 @@ if (import.meta.main) {
   const named =
     process.env.FY_CHECK_BASE === undefined || process.env.FY_CHECK_BASE === '' ? undefined : process.env.FY_CHECK_BASE;
   const against = baseRecords(run, named);
-  const sentenceHeld = (sentence: string): boolean =>
-    run([
-      'grep',
-      '-F',
-      '-l',
-      '-e',
-      sentence,
-      '--',
-      'packages',
-      ':(exclude)**/tests/**',
-      ':(exclude)**/*.test.*',
-      ':(exclude)**/generated/**',
-    ]).trim() !== '';
+  const sentenceHeld = sentenceHeldIn(run);
   const findings = [
     ...(against.problem === undefined ? [] : [against.problem]),
     ...judge(against.rows, readRecords(root), now, readChanges(root), { held: sentenceHeld }, baseChanges(run, named)),

@@ -24,7 +24,7 @@
  *
  * What this does NOT see, said openly: the flags of a verb that checks them against a table of its own (access, accounts, agenda,
  * most of asks, browsers, vault: `option-guard.ts` SELF_VALIDATING), which stand in no manifest and so not in the list: a flag taken
- * from `fy pair` goes unseen (cure: those flags into the manifests, with class B, in 24); and a word that stays and MEANS something else (a flag kept with a new sense), an argument that
+ * from `fy pair` goes unseen (the cure, planned for round 24: those flags into the manifests); and a word that stays and MEANS something else (a flag kept with a new sense), an argument that
  * becomes needed, a value of a flag that is no longer taken, what `fy` prints for `--json`; and "some source holds the sentence" is
  * no proof that the refusal PRINTS it, so each piece still needs its own row that types the old word and reads the answer.
  */

@@ -7,11 +7,13 @@ import {
   CHANGES,
   type Declared,
   declaredNow,
+  gitIn,
   judge,
   parseRecord,
   readChanges,
   readRecords,
   recordText,
+  sentenceHeldIn,
 } from './settings-files.ts';
 
 const root = resolve(import.meta.dir, '..', '..');
@@ -135,8 +137,19 @@ describe('the program, against the committed records', () => {
   test('every settings file the manifests declare has its record and none is narrower than the base; the count is the 64 of the landed 22 or more', async () => {
     const now = await declaredNow(root);
     expect(now.length).toBeGreaterThanOrEqual(64);
-    const records = readRecords(root);
-    const found = judge(records, records, now, readChanges(root), holds());
+    // The BASE of the change, never the branch's own records: a record deleted with its settings file must stay red.
+    const git = gitIn(root);
+    const named = process.env.FY_CHECK_BASE || undefined;
+    const against = baseRecords(git, named);
+    expect(against.problem).toBeUndefined();
+    const found = judge(
+      against.rows,
+      readRecords(root),
+      now,
+      readChanges(root),
+      { held: sentenceHeldIn(git) },
+      baseChanges(git, named),
+    );
     expect(found).toEqual([]);
     expect(CHANGES).toBe('config/settings-changes.tsv');
   });
