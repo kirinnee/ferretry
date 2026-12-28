@@ -162,6 +162,10 @@ describe('the empty project question while the folder is looked at', () => {
       />,
     );
     expect(mounted.container.querySelector('[data-project-looking]')?.textContent).toBe('Looking for repositories…');
+    // The sentence stands once: the loader under it keeps its label for readers only (a visible copy stood beside it after 300 ms).
+    expect(mounted.container.querySelector('[data-project-question="looking"]')?.className).toContain(
+      '[&_.fy-loading__label]:sr-only',
+    );
     await mounted.unmount();
   });
 });
