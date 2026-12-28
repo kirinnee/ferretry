@@ -235,7 +235,7 @@ export const CLAUDE_PLAN_SIZES: Readonly<Record<string, number>> = { pro: 1, max
  */
 const CODEX_PRO_NAMES: Readonly<Record<string, string>> = { prolite: 'Pro 100', pro: 'Pro 200', promax: 'Pro 500' };
 /** The plan as a person reads it: a Claude plan word capitalised; a Codex word by Codex's own name for it. */
-export const planNameOf = (kindId: string, planType: string): string => {
+const planNameOf = (kindId: string, planType: string): string => {
   const word = planType.toLowerCase();
   const named = kindId === 'chatgpt' && Object.hasOwn(CODEX_PRO_NAMES, word) ? CODEX_PRO_NAMES[word] : undefined;
   return named ?? `${planType.charAt(0).toUpperCase()}${planType.slice(1)}`;
