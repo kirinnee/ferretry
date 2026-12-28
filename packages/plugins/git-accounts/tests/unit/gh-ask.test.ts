@@ -30,19 +30,7 @@ describe('a yes lets exactly the command through that was shown, once', () => {
     ],
     [
       ['workflow', 'run', 'release.yml', '-f', 'kind=full', '-f', 'dry=no'],
-      [
-        'workflow',
-        'run',
-        '-R',
-        'acme/app',
-        'release.yml',
-        '-f',
-        'kind=full',
-        '-f',
-        'dry=no',
-        '--ref',
-        'refs/heads/main',
-      ],
+      ['workflow', 'run', '-R', 'acme/app', 'release.yml', '-f', 'kind=full', '-f', 'dry=no', '--ref', 'main'],
     ],
     [
       ['workflow', 'enable', 'release.yml'],
@@ -66,6 +54,11 @@ describe('a yes lets exactly the command through that was shown, once', () => {
     ],
     [
       ['label', 'delete', 'bug', '--yes'],
+      ['label', 'delete', '-R', 'acme/app', 'bug', '--yes'],
+    ],
+    // `gh` deletes no label without it: it is added, shown and sent.
+    [
+      ['label', 'delete', 'bug'],
       ['label', 'delete', '-R', 'acme/app', 'bug', '--yes'],
     ],
     [
@@ -404,8 +397,12 @@ describe('who is not asked', () => {
       [...RELEASE, '-n', 'other'],
       ['variable', 'set', 'REGION'],
       ['variable', 'set', 'NO/NAME', '--body', 'x'],
+      ['label', 'delete', 'bug', '--yes=false'],
     ])
       expect(await w.gh(argv), argv.join(' ')).toHaveProperty('refused');
+    expect(await w.gh(['variable', 'set', 'REGION', '--body', ''])).toEqual({
+      refused: 'An empty value cannot be asked for. Give a value, or delete the variable.',
+    });
     expect(w.store.asks.size + w.sent.length).toBe(0);
   });
 
@@ -584,7 +581,7 @@ describe('what the person sees', () => {
     expect(w.store.asks.size).toBe(0);
   });
 
-  test('a branch or tag that can mean two things is refused; else its full name is shown and sent', async () => {
+  test('a branch or tag that can mean two things is refused; else its full name is shown and its short one sent', async () => {
     const w = world();
     // A branch that is really called "heads/main" stands beside "main".
     w.github['/repos/acme/app/commits/heads/heads/main'] = { sha: NEXT };
@@ -600,14 +597,22 @@ describe('what the person sees', () => {
       expect(await w.gh(['release', 'create', 'v2', '--notes', 'x', '--target', ref]), ref).toHaveProperty('refused');
     }
     expect(w.store.asks.size).toBe(0);
-    for (const [ref, sent] of [
-      ['next', 'refs/heads/next'],
-      ['v1', 'refs/tags/v1'],
-      ['refs/heads/heads/main', 'refs/heads/heads/main'],
+    // By its short name GitHub might take "main" for it, or the tag for the branch.
+    w.github['/repos/acme/app/commits/heads/v1'] = { sha: NEXT };
+    for (const ref of ['refs/heads/heads/main', 'refs/tags/v1', 'refs/heads/v1'])
+      expect(await w.gh(['workflow', 'run', 'release.yml', '--ref', ref]), ref).toEqual({
+        refused: expect.stringContaining('can mean two things here'),
+      });
+    expect(w.store.asks.size).toBe(0);
+    w.github['/repos/acme/app/commits/heads/v1'] = undefined;
+    for (const [ref, full, sent] of [
+      ['next', 'refs/heads/next', 'next'],
+      ['refs/heads/next', 'refs/heads/next', 'next'],
+      ['v1', 'refs/tags/v1', 'v1'],
     ] as const) {
       const argv = ['workflow', 'run', 'release.yml', '--ref', ref];
       await w.gh(argv);
-      expect(w.last()?.why, ref).toContain(`- Runs on \`${sent}\`, now at commit`);
+      expect(w.last()?.why, ref).toContain(`- Runs on \`${full}\`, now at commit`);
       await w.answer(w.last()?.id as string, ALLOW);
       await w.gh(argv);
       expect(w.sent.at(-1), ref).toEqual(['workflow', 'run', '-R', 'acme/app', 'release.yml', '--ref', sent]);
@@ -634,11 +639,16 @@ describe('what the person sees', () => {
     expect(same.last()?.why).not.toContain('another version');
   });
 
-  test('a variable that is new, one made empty, a value too long to repeat, a label with no description', async () => {
+  test('a workflow that starts says first what it may do', async () => {
     const w = world();
-    await w.gh(['variable', 'set', 'NEW', '--body', '']);
+    await w.gh(['workflow', 'run', 'release.yml']);
+    expect(w.last()?.why).toStartWith('**It runs at once. What it publishes or costs cannot be taken back.**\n\n');
+  });
+
+  test('a variable that is new, a value too long to repeat, a label with no description', async () => {
+    const w = world();
+    await w.gh(['variable', 'set', 'NEW', '--body', 'x']);
     expect(w.last()?.why).toContain('- New variable: `NEW`');
-    expect(w.last()?.why).toContain('- It becomes empty');
     w.github['/repos/acme/app/actions/variables/REGION'] = { value: 'x'.repeat(500), updated_at: 'then' };
     await w.gh(['variable', 'delete', 'REGION']);
     expect(w.last()?.why).toContain('(its first 120 signs)');
