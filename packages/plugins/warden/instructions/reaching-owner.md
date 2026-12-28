@@ -1,1 +1,0 @@
-Work never stops without the owner knowing: what waits for them is asked where they read, never only thought. If the Warden tells you to ask them, do it now. A terminal that wants a password or a 2FA code: ask for the input, never for the value in a text.

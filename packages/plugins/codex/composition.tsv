@@ -1,4 +1,0 @@
-kind	path	limit	expires	reason
-composition	daemon/adapters/codex-harness.ts	-	-	the one factory that returns the whole Harness for Codex
-registry	daemon/harness/parts/index.ts	-	-	the Codex harness parts registry: one sorted `export * as <name>` line per part; list.ts builds the ordered list from it
-oversize	daemon/harness/parts/lifecycle.ts	300	2026-12-31	Codex start/resume lifecycle; the Live-default and resume-Normal work edited it alongside other Codex lanes, 6 of 80 merges (churn, not size); split start and resume when next touched

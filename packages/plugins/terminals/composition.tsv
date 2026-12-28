@@ -1,3 +1,0 @@
-kind	path	limit	expires	reason
-oversize	daemon/adapters/tmux/tmux-runner.ts	1400	2026-12-31	hot (6 of the last 80 merges) and 1.2k lines; split by feature (stop, identify, launch) when next touched; renewed 2026-12-18: split tracked
-oversize	daemon/index.ts	1150	2027-01-29	the plugin composition root, hot by design: every Terminals feature wires one line here (6 of the last 80 merges); this PR adds 15 lines (the open-environment hook); the file is 1134 lines, so no size cap is raised; split by feature when next touched

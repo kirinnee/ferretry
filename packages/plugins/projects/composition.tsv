@@ -1,5 +1,0 @@
-kind	path	limit	expires	reason
-oversize	app/views/project-detail.tsx	189	2026-12-31	churn, not size: the file is edited by 6+ of the last 80 merges, so any PR touching it trips the rule even after the split by feature; it is now only the composition of header, notices, strip and tabs (189 lines); drop the row when the window has moved on
-oversize	app/views/projects-hub.tsx	480	2026-12-31	churn, not size: edited by 6 of the last 80 merges; this change adds one word (relative) that ends 389 px of empty scrolling; split list, search and header by feature when next touched
-oversize	daemon/index.ts	200	2026-12-31	the projects daemon wiring; every route a feature adds is registered here (churn, not size); move route wiring into per-feature registration files when next touched
-oversize	daemon/lib/registry.ts	700	2027-01-31	the project registry: every project rule is checked inside its one serial update; split the move and add clash rules into their own files when next touched

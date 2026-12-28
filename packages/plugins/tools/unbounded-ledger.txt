@@ -1,5 +1,0 @@
-# packages/plugins/tools: the unbounded reads and unmarked write routes this package may keep, exact both ways.
-# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
-
-1 packages/plugins/tools/daemon/adapters/state-package-files.ts::walk  # the folder of tools a person added by hand (a handful); each name is checked before it is read
-2 packages/plugins/tools/daemon/adapters/state-package-list.ts::walk  # the search state folder holds one package list (writing a pin drops the others), so listing it is one name

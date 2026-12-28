@@ -1,4 +1,0 @@
-kind	path	limit	expires	reason
-oversize	daemon/index.ts	250	2027-01-31	hot (6 of the last 80 merges) while the registry lane lands the tools page, updates and bundles; split by feature when that lane ends
-oversize	daemon/routes.ts	205	2027-01-31	hot (6 of the last 80 merges) while the registry lane lands the tools page, updates and bundles; split by feature when that lane ends
-oversize	manifest.ts	402	2027-01-31	hot (6 of the last 80 merges) while the registry lane lands the tools page, updates and bundles; split by feature when that lane ends

@@ -1,6 +1,0 @@
-{"id":"f1","type":"user.message","timestamp":"2026-12-20T09:00:06.000Z","data":{"content":"List the demo folder."}}
-{"id":"f2","type":"assistant.message","timestamp":"2026-12-20T09:00:07.000Z","data":{"content":"I will list it.","toolRequests":[{"toolCallId":"call_demo_a","name":"bash","arguments":{"command":"ls demo"}}]}}
-{"id":"f3","type":"tool.execution_start","timestamp":"2026-12-20T09:00:08.000Z","data":{"toolCallId":"call_demo_a","toolName":"bash"}}
-{"id":"f4","type":"tool.execution_complete","timestamp":"2026-12-20T09:00:09.000Z","data":{"toolCallId":"call_demo_a","toolName":"bash","success":true,"result":{"content":"one.txt two.txt"}}}
-{"id":"f5","type":"assistant.usage","timestamp":"2026-12-20T09:00:10.000Z","data":{"model":"demo-model","inputTokens":1600,"outputTokens":20}}
-{"id":"f6","type":"assistant.message","timestamp":"2026-12-20T09:00:11.000Z","data":{"content":"Two files."}}

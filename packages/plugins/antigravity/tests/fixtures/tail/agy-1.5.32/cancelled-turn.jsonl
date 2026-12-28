@@ -1,5 +1,0 @@
-{"dir":"out","message":{"jsonrpc":"2.0","id":11,"method":"session/prompt","params":{"sessionId":"s-1","prompt":[{"type":"text","text":"Count to a million"}]}}}
-{"dir":"in","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"1, 2, "}}}}}
-{"dir":"in","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"3"}}}}}
-{"dir":"out","message":{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s-1"}}}
-{"dir":"in","message":{"jsonrpc":"2.0","id":11,"result":{"stopReason":"cancelled"}}}

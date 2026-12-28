@@ -1,6 +1,0 @@
-{
-  "version": "0.170.0",
-  "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.170.0-linux-x64.tgz",
-  "sha256": "67c4bccce8e6c3a2b9ae0e586750e0efac7e0b8cd85e6b4734ad474317d2cc32",
-  "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex"
-}
