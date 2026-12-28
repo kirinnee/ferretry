@@ -515,12 +515,16 @@ describe('the other documents of a task', () => {
   it('tells of the Discovery a task came from, whose answer and design are read there and never copied', async () => {
     const pot = specTask(
       { id: 'F2' },
-      { stage: 'spec', spec: { version: 1, bytes: 5, markdown: 'A pot' }, origin: { kind: 'discovery', of: 'F1' } },
+      {
+        stage: 'spec',
+        spec: { version: 1, bytes: 5, markdown: 'A pot' },
+        origin: { kind: 'discovery', of: 'F1', change: 'The pot gets a lid.' },
+      },
     );
     const heard: unknown[] = [];
     const onDocuments = (has: unknown) => heard.push(has);
     await show(world([kettle, pot]), { task: 'F2', kind: 'documents', onDocuments });
-    const found = { kind: 'discovery', name: 'From discovery', task: 'F1' };
+    const found = { kind: 'from-discovery', name: 'From discovery' };
     const spec = { kind: 'spec', name: 'Spec' };
     expect(heard).toEqual([[found, spec]]);
     await view?.unmount();
@@ -534,8 +538,13 @@ describe('the other documents of a task', () => {
     await show(world([pot]), { task: 'F2', kind: 'documents', onDocuments });
     expect(heard).toEqual([[found, spec]]);
     await view?.unmount();
-    const gone = await show(world([pot]), { task: 'F1', kind: 'discovery' });
-    expect(gone.textContent).toContain('&F1 is not on this machine');
+    const gone = await show(world([pot]), { task: 'F2', kind: 'from-discovery' });
+    expect(gone.textContent).toContain('It is not on this machine');
+    await view?.unmount();
+    const there = await show(world([kettle, pot]), { task: 'F2', kind: 'from-discovery' });
+    // What the task changes is what decides whether it needs a yes: it stands over the answer.
+    expect(there.textContent).toStartWith('What it changes: The pot gets a lid.');
+    expect(there.textContent).toContain('water is there');
   });
 
   it('is one sentence where the task has no such document', async () => {

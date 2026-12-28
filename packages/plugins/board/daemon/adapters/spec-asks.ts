@@ -45,7 +45,7 @@ const AFTER = ':after-';
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
 
-/** What the title takes of the task's own: "Approve the plan: " is 18 of the 50. */
+/** What the title takes of the task's own: "Approve the spec: " is 18 of the 50. */
 const APPROVAL_TITLE_TASK = 32;
 /** What the topic's question takes of the topic's name. */
 const AUTONOMY_TOPIC = 80;

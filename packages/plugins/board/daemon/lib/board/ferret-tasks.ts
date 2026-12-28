@@ -199,7 +199,7 @@ export const taskTitle = (name: string | undefined, brief: string): string =>
 /**
  * The title a task is BORN with when a session starts with no task of its own named: the title the ferret was started with (`--name`),
  * else what the brief says, else "New work". A ferret's name (what the start event carries as `name`) is its callsign, never a title: the
- * owner reads a title as the work, and a callsign told him nothing about it ("Approve the plan: Maelee"). The lead names the task properly later.
+ * owner reads a title as the work, and a callsign told him nothing about it ("Approve the spec: Maelee"). The lead names the task properly later.
  */
 export const bornTitle = (brief: string, title?: string): string =>
   (title === undefined ? null : deriveTaskTitle(title)) ?? deriveTaskTitle(brief) ?? NEW_WORK_TITLE;

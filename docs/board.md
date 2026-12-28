@@ -1238,7 +1238,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   - The answer to a plan that is taken at once (`fy task spec`, or a lead's `fy task approve`) names the step after it when a loop was decided and one can run: "Now start the rounds of &F12 and build
     nothing yourself: fy round start F12 …", the words the owner's yes gives a lead (`nextStep`, `daemon/spec-wiring.ts`). Nothing is said when the Board starts the task itself, the merge builds it, or no rounds can run.
     A `fy task loop` whose answer was written ends well (exit 0) also when the plan has to be written again; the same `next` line says so.
-  - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the plan: <title>"). The daemon takes it only while the title is still
+  - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the spec: <title>"). The daemon takes it only while the title is still
     the one it cut from the wish (`isBornTitle`), inside the triage's own write; a title somebody set stays and the answer says so in one line. No `--title` changes nothing.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
     made counts wherever it sits now).
@@ -1571,7 +1571,7 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`). It is never raised again, whatever state its agenda stands in
   (open, answered, closed without a pick), and never once the topic has a word. The rule is `topic-word-rule.ts`. A task a session starts
   with is born titled by the ferret's own title (`--name`), else the brief's own words, else "New work" (never the ferret's callsign), and
-  its plan is asked as "Approve the plan: <title>" (while the title is still "New work", the first words of the plan's goal).
+  its plan is asked as "Approve the spec: <title>" (while the title is still "New work", the first words of the plan's goal).
   The item shows the plan of exactly the version the yes is for: its first screen says the goals under "Done when" (five, then how many more), which decisions are new in the words of the plan (three, then how many more; a row that says `owner:` or `rule:` at its FRONT is only counted, and it still asks: only a mark at the end counts for who says yes),
   and what is hard to undo; the tab Plan holds every word of it (over more than one tab when it is long).
   **What is approved is shown whole**: every text with a yes beside it (that tab, the plan on the task's page and in an item, a design's page) goes through ONE function

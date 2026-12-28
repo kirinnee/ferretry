@@ -124,7 +124,7 @@ export interface ItemPartsProps {
   readonly topicComing?: boolean | undefined;
   /**
    * The item's own tabs may DRAW a diagram, a chart or an inline picture. Only an item a ferret raised for itself says so: in an item of the
-   * program ("Approve the plan") the tab's words are what the person says yes to, so a code block stands there as the code it is.
+   * program ("Approve the spec") the tab's words are what the person says yes to, so a code block stands there as the code it is.
    */
   readonly illustrations?: boolean | undefined;
 }
@@ -133,6 +133,7 @@ export interface ItemPartsProps {
 const fromTopic = (page: string): ItemTab => ({ kind: 'topic', id: `topic:${page}`, topicTab: page });
 
 const WORK_NAMES: Readonly<Record<WorkShown, string>> = {
+  'from-discovery': 'From discovery',
   discovery: 'Discovery',
   design: 'Design',
   spec: 'Spec',
@@ -403,7 +404,10 @@ export function ItemParts({
       ? { ...DOCUMENT[plan.plan.kind], ...(copies[0] === undefined ? {} : { id: copies[0].id }) }
       : undefined;
   const asked = byPanel === undefined ? copies : [byPanel];
-  const others = written.filter(each => !copies.includes(each));
+  // The item's list of a design's pages is for the plain version: where the design itself stands, its own list says the same.
+  const pageList = (each: ItemTab): boolean =>
+    byPanel !== undefined && plan?.plan.kind === 'design' && each.kind === 'own' && each.id === 'pages';
+  const others = written.filter(each => !copies.includes(each) && !pageList(each));
   const ofTask = task === undefined ? [] : documentTabs(task, documents, others);
   // The document the yes is for stands among the others of its task, in the order they were written; a ferret's own tabs stand before them, for they are
   // about the question.

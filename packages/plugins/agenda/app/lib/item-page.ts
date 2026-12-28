@@ -9,7 +9,8 @@
  */
 
 import { z } from 'zod';
-import { TASK_DOCUMENTS, type TaskDocumentNamed } from '../../contract/slots.ts';
+import { ITEM_WORK_SHOWN } from '@ferretry/core-asks/contract/v2';
+import type { TaskDocument, TaskDocumentNamed } from '../../contract/slots.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
 import type { AgendaRound, AgendaRoundReply } from './agenda-round.ts';
 
@@ -45,10 +46,10 @@ const PageSchema = z.object({
     .optional(),
 });
 
-/** What of a task a tab can show. */
-const WORK_SHOWN = [...TASK_DOCUMENTS, 'result', 'cards'] as const;
-export type WorkShown = (typeof WORK_SHOWN)[number];
-const isWorkShown = (word: string): word is WorkShown => (WORK_SHOWN as readonly string[]).includes(word);
+/** What of a task a tab can show. The words a ferret may name are its item's own contract (`ITEM_WORK_SHOWN`). */
+export type WorkShown = TaskDocument | 'result' | 'cards';
+const isWorkShown = (word: string): word is (typeof ITEM_WORK_SHOWN)[number] =>
+  (ITEM_WORK_SHOWN as readonly string[]).includes(word);
 
 /** One tab of an item, by what it shows. */
 export type ItemTab =
