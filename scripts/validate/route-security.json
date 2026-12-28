@@ -503,6 +503,22 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/kiro/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/layouts/:layoutId",
       "minimum": "operator",
       "caller": "person",
@@ -3698,6 +3714,38 @@
       "caller": "any",
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/kiro/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/kiro/sign-in/look",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
     },
     {
       "table": "route",
@@ -9624,6 +9672,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/kiro/sign-in",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/layouts",
       "minimum": "operator",
       "caller": "person",
@@ -13378,6 +13442,22 @@
       "guard": "none",
       "demand": {
         "capability": "secrets",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
+      "key": "PUT /v1/kiro/sign-in/use",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
         "axis": "configure"
       }
     },
