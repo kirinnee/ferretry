@@ -1324,7 +1324,6 @@ unit	0.0	packages/core/gate/tests/unit/daemon/inventory-surfaces.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/launch-roots-caller.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-access.test.ts
 unit	0.1	packages/core/gate/tests/unit/daemon/policy/config-access-minute.test.ts
-unit	0.5	packages/core/gate/tests/unit/daemon/policy/step-up-claims-walk.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-judge.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-routes-wiring.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-write-proof-bound.test.ts
@@ -6788,6 +6787,7 @@ int	0.0	packages/core/ferrets/tests/integration/tail/transcript-files.test.ts
 int	0.9	packages/core/ferrets/tests/integration/transcript-bytes-disk.test.ts
 int	1.1	packages/core/gate/tests/integration/daemon/agent-control-field-save.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/audit-failures-and-config-writer.test.ts
+int	0.5	packages/core/gate/tests/integration/daemon/step-up-claims-walk.test.ts
 int	0.9	packages/core/gate/tests/integration/daemon/budget-field-save.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/device-grants-in-turn.test.ts
 int	0.0	packages/core/gate/tests/integration/daemon/devices-gate.test.ts

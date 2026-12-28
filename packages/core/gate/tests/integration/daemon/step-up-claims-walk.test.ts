@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { STEP_UP_ACTS, stepUpRidesMinute } from '../../../../contract/index.ts';
+import { STEP_UP_ACTS, stepUpRidesMinute } from '../../../contract/index.ts';
 
 /**
  * THE WALK OVER EVERY ROUTE THAT TAKES A PROOF (owner order 2026-12-28, point 170): each claim in the source names the act it
  * claims, and that act either rides the minute or stands on the always-ask list; there is no unnamed claim (an unnamed claim is
  * seen by no list), unless it says outright that it is the person's own press (`minute: true`).
  */
-const root = new URL('../../../../../../../', import.meta.url).pathname;
+const root = new URL('../../../../../../', import.meta.url).pathname;
 const files = (): string[] => {
   const listed = Bun.spawnSync(['git', 'ls-files', '-z', '--', 'packages/**/*.ts', 'packages/**/*.tsx'], { cwd: root });
   return new TextDecoder()
