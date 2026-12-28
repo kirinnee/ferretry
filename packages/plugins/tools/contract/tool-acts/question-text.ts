@@ -40,7 +40,7 @@ const DEED: Readonly<Record<ActKind, string>> = {
 const TITLE_CHARS = 60;
 
 /** Tabs a question may hold beyond the command (Asks takes 6). */
-const FILE_TABS = 3;
+const FILE_TABS = 5;
 /** The files that get a line of their own in the question; the rest are counted. */
 const FILE_LINES = 5;
 
@@ -86,11 +86,12 @@ export function raiseOf(facts: QuestionFacts): RaiseInput {
     // A text that ends in a line break has no further empty line: the count is of real lines.
     const all = split.length > 1 && split[split.length - 1] === '' ? split.slice(0, -1) : split;
     const bytes = new TextEncoder().encode(file.text).length;
+    // ONE name for the line that names the tab and for the tab itself (a long file name is cut once, the same way).
+    const tabName = clip(`Show all ${all.length} lines of ${file.name}`, 40);
     fileLines.push(
-      `- ${code(clip(file.name, 60))}: ${all.length} lines, ${bytes} bytes, whole under the tab “Show all ${all.length} lines of ${clip(file.name, 20)}”. A yes counts for this content only.`,
+      `- ${code(clip(file.name, 60))}: ${all.length} lines, ${bytes} bytes, whole under the tab “${tabName}”. A yes counts for this content only.`,
     );
-    if (tabs.length <= FILE_TABS)
-      tabs.push({ name: clip(`Show all ${all.length} lines of ${file.name}`, 40), body: block(file.text) });
+    if (tabs.length <= FILE_TABS) tabs.push({ name: tabName, body: block(file.text) });
   }
   if (facts.files.length > FILE_LINES)
     fileLines.push(

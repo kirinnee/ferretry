@@ -72,6 +72,20 @@ describe('the words of the question', () => {
     expect(raise.tabs?.map(tab => tab.name)).toContain('Show all 2 lines of a.yaml');
   });
 
+  test('five files and the command are six tabs: every file line that names a tab has that tab, by its exact name', () => {
+    const files = ['a', 'b', 'c', 'd', 'e'].map(letter => ({
+      name: `${letter}-a-quite-long-file-name-for-a-yaml-file.yaml`,
+      bound: true,
+      text: `one-${letter}\ntwo\n`,
+    }));
+    const raise = raiseOf(facts({ longer: undefined, files }));
+    const names = raise.tabs?.map(tab => tab.name) ?? [];
+    expect(names).toHaveLength(6);
+    const named = [...raise.why.matchAll(/under the tab “([^”]+)”/gu)].map(match => match[1]);
+    expect(named).toHaveLength(5);
+    for (const name of named) expect(names).toContain(name);
+  });
+
   test('where it acts could not be read: the question says so', () => {
     expect(raiseOf(facts({ target: undefined, longer: undefined })).why).toContain('could not be read');
   });
