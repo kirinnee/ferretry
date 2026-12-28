@@ -123,6 +123,21 @@ describe('a send as the owner’s words', () => {
     ).toEqual(sent('and paint the fence', 1));
   });
 
+  test('of a form and of a ticked list only the words beside them count: the names of the fields are a ferret’s', () => {
+    const fields = [{ type: 'text', id: 'colour', label: 'Delete the old rows, which colour' }] as never;
+    const filled = { effect: 'done', values: { colour: 'red' } } as const;
+    expect(send(deliveryText('^A5', TITLE, filled, 'host', fields), 'deliver:f1', false).byOwner).toBe(false);
+    const withWords = { ...filled, text: 'and paint the fence' };
+    expect(send(deliveryText('^A5', TITLE, withWords, 'host', fields), 'deliver:f2', false).text).toBe(
+      'and paint the fence',
+    );
+    const steps = { done: ['Look at the page'], open: ['Delete the old rows'] };
+    const ticked = deliveryText('^A5', TITLE, { effect: 'done' }, 'host', undefined, steps);
+    expect(send(ticked, 'deliver:f3', false).byOwner).toBe(false);
+    const gotIt = deliveryText('^A5', TITLE, { effect: 'done', text: 'thanks, and paint the fence' }, 'host');
+    expect(send(gotIt, 'deliver:f4', false).text).toBe('thanks, and paint the fence');
+  });
+
   test('a lead that answers for its helper, a ferret and a notice are never the owner', () => {
     const lead = deliveryText('^A5', TITLE, { effect: 'clarify', text: 'build it' }, 'ferret:lead');
     expect(send(lead, 'deliver:a4', false).byOwner).toBe(false);

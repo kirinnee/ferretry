@@ -2145,7 +2145,7 @@
         "capability": "fleet"
       },
       "guard": {
-        "none": "takes one word and answers Ferretry’s own sentence, never any of the ferret’s text"
+        "none": "takes one word and answers Ferretry’s own sentence and the titles of the ferret’s own tasks, never a message"
       },
       "key": "POST /v1/ferrets/hook-ask",
       "method": "POST",

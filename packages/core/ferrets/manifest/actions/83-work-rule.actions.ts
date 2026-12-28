@@ -12,7 +12,9 @@ export default fragment({
       audit: {
         skip: 'a harness hook asks for a sentence about its own ferret, rate-limited per ferret, and records nothing',
       },
-      guard: { none: 'takes one word and answers Ferretry’s own sentence, never any of the ferret’s text' },
+      guard: {
+        none: 'takes one word and answers Ferretry’s own sentence and the titles of the ferret’s own tasks, never a message',
+      },
       naturallyIdempotent: 'a read: it changes nothing, and a repeat answers how things stand then',
     }),
   ],
