@@ -77,6 +77,12 @@
   margin: 0;
   font: inherit;
 }
+/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so the number is left out of the HEAD there (the item's number stands in its list rows). */
+@media (max-width: 559.98px) {
+  .fy-ask-page__title > :not(.fy-ask-head__heading) {
+    display: none;
+  }
+}
 .fy-ask-head__title {
   display: block;
   width: auto;
