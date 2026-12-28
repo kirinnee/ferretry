@@ -90,8 +90,36 @@ async function openWorld(): Promise<World> {
   }
   return { context, client, workers, target, source, targetId, close };
 }
+/**
+ * At most THREE worlds stand at once: each is a whole Chrome (a persistent profile and its renderers, measured about 1.4 GB of resident
+ * memory each), and six of them together took 8 GB, more than a small CI machine has. Three keep the file near its slowest row
+ * and cost about 4 GB at the worst moment.
+ */
+const WORLDS_AT_ONCE = 3;
+let standing = 0;
+const waiting: (() => void)[] = [];
+async function takeAPlace(): Promise<void> {
+  if (standing < WORLDS_AT_ONCE) {
+    standing += 1;
+    return;
+  }
+  await new Promise<void>(resolve => waiting.push(resolve));
+}
+function giveBackAPlace(): void {
+  const next = waiting.shift();
+  if (next === undefined) standing -= 1;
+  else next();
+}
 /** A row's world, closed when the row ends however it ends. */
 async function inAWorld(row: (world: World) => Promise<void>): Promise<void> {
+  await takeAPlace();
+  try {
+    await inAPlacedWorld(row);
+  } finally {
+    giveBackAPlace();
+  }
+}
+async function inAPlacedWorld(row: (world: World) => Promise<void>): Promise<void> {
   const world = await openWorld();
   try {
     await row(world);
