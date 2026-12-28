@@ -19,9 +19,22 @@ export interface MachinePressure {
   readonly daemonRssBytes: number;
 }
 
+/** A disk in bytes: free and total from one snapshot. */
+export interface DiskSpace {
+  readonly freeBytes: number;
+  readonly totalBytes: number;
+}
+
+/** What a disk that holds new starts has free, and how much of it has to be free before they go on. */
+export interface MachineDiskHold {
+  readonly freeBytes: number;
+  readonly wantBytes: number;
+}
+
 /**
  * The shared decision, updated at most once a second. Missing CPU/memory sheds optional work; a known nearly-full
- * disk can still hold starts. CPU/memory recovery releases their holds immediately; disk holds below 5% and releases at 6%.
+ * disk can still hold starts. CPU/memory recovery releases their holds immediately; the disk
+ * holds while BOTH under 5 % and under 20 GB of it are free, and releases at 6 % or 24 GB.
  */
 export interface MachineHold {
   /** CPU/memory is still unreadable while a separate known disk opinion holds starts. Keep its missing-reading notice open. */
@@ -36,6 +49,8 @@ export interface MachineHold {
    */
   readonly cpuOnly?: true;
   readonly reason: 'healthy' | 'delay' | 'memory' | 'daemon-memory' | 'load' | 'disk' | 'unknown';
+  /** While the disk holds starts, whichever reason wins: the numbers a sentence about it says. */
+  readonly disk?: MachineDiskHold;
 }
 
 /**
@@ -44,7 +59,7 @@ export interface MachineHold {
  * Numbers only, read from the guard's own last sample, never guessed.
  */
 export interface MachineStrain {
-  /** Free share (0..1) of the disk while its start hold stands (below 5%, released at 6%). */
+  /** Free share (0..1) of the disk while its start hold stands. */
   readonly disk?: number;
   /** Free share (0..1) of the machine's available memory while it is under its line. */
   readonly memory?: number;

@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import type { KernelPorts, MachinePressure } from '../../../contract/ports.ts';
+import type { DiskSpace, KernelPorts, MachinePressure } from '../../../contract/ports.ts';
 import { armMachineLoadGuard } from '../../../host/machine-load-guard.ts';
 import { withStalls } from '../../../host/machine-loop.ts';
+import { GB } from '../../support/disk-space.ts';
 
-function rig(read?: () => MachinePressure) {
+function rig(read?: () => MachinePressure, disk?: () => Promise<DiskSpace | undefined>) {
   let at = 0;
   let observer: ((lag: number) => void) | undefined;
   const logs: unknown[] = [];
@@ -28,7 +29,7 @@ function rig(read?: () => MachinePressure) {
     error: () => undefined,
   };
   return {
-    arm: () => armMachineLoadGuard(loop, read, () => at, log),
+    arm: () => armMachineLoadGuard(loop, read, () => at, log, disk),
     tick: (now: number, lag: number) => {
       at = now;
       observer?.(lag);
@@ -57,6 +58,24 @@ test('sampling reads once per second, keeps the worst lag, and releases its obse
   guard.stop();
   host.tick(4_000, 10_000);
   expect(reads).toBe(4);
+});
+
+test('a full disk is logged with what is free and what it waits for, as flat fields', async () => {
+  const host = rig(
+    () => ({ loadPerCpu: 0, freeMemoryRatio: 0.5, daemonRssBytes: 1 }),
+    async () => ({ freeBytes: 19 * GB, totalBytes: 1900 * GB }),
+  );
+  const guard = host.arm();
+  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  host.tick(1_000, 0);
+  expect(host.logs.at(-1)).toEqual({
+    name: 'kernel.machine_pressure',
+    detail: {
+      ...{ shedOptional: true, holdStarts: true, reason: 'disk' },
+      ...{ diskFreeBytes: 19 * GB, diskWantBytes: 24 * GB },
+    },
+  });
+  guard.stop();
 });
 
 test('a failed metrics read holds work and a later successful sample clears it', () => {
