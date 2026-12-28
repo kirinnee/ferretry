@@ -73,6 +73,7 @@ import {
   HeldLinesFileSchema,
   TaskWorkStarted,
 } from './contract/index.ts';
+import { DEFAULT_ON } from './contract/default-on-file.ts';
 import { LOOPS } from './contract/loops-file.ts';
 import { REVIEWS } from './contract/reviews-file.ts';
 
@@ -1329,6 +1330,7 @@ export default definePlugin({
     state: [
       CARDS,
       BOARDS,
+      DEFAULT_ON,
       SWEEP,
       HELD_LINES,
       ANSWERS,
