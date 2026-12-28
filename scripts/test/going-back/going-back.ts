@@ -38,6 +38,7 @@ const home = join(root, 'fy-home');
 const userHome = join(root, 'user-home');
 await mkdir(userHome, { recursive: true });
 for (const path of ['config', 'state/ferrets/lead1']) await mkdir(join(home, path), { recursive: true });
+await writeFile(join(home, 'config/plugins.yaml'), 'work: on\n');
 await writeFile(join(home, 'home.json'), JSON.stringify({ format: 1, createdBy: 'going-back', createdAt: STAMP }));
 const token = `fys_${randomBytes(32).toString('base64url')}`;
 
