@@ -1,0 +1,54 @@
+# Novita's models for Claude Code. Prices are its own list prices, read on its pages.
+label: Novita
+docs: https://docs.novita.ai/guides/llm-recommended
+verified: '2026-12-26'
+unverified:
+  - "Novita's list states a cache-write price only for Kimi K3.1 Pro (2.00); for the others a written token is charged as input."
+  - 'No page read states a price step for a very long prompt or an end day for a price.'
+  - 'moonshotai/kimi-k3.1-pro is also the way OpenRouter writes that model; its price is the same at every maker that lists it today, so it keeps it.'
+claude:
+  tiers:
+    opus: moonshotai/kimi-k3.1-pro
+    sonnet: moonshotai/kimi-k3.1-pro
+    haiku: zai-org/glm-5.3-flash
+    subagent: zai-org/glm-5.3-flash
+  models:
+    - id: moonshotai/kimi-k3.1-pro
+      price:
+        provider: moonshot
+        input: 2
+        output: 10
+        cacheRead: 0.2
+        cacheWrite: 2
+        source: https://api.novita.ai/openai/v1/models
+        verified: '2026-12-26'
+      label: Kimi K3.1 Pro
+      tier: best
+      context: 1048576
+      reasoning: true
+      default: true
+    - id: zai-org/glm-5.4
+      noPrice: Makers sell this model under the same name at different prices, so no one price is taken for it.
+      label: GLM-5.4
+      tier: best
+      context: 1048576
+      reasoning: true
+    - id: deepseek/deepseek-v4.1-flash-1214
+      noPrice: Another maker (OpenRouter) writes this name the same way, so a price read on Novita's list is not taken for it.
+      label: DeepSeek V4.1 Flash 1214
+      tier: balanced
+      context: 1048576
+      reasoning: true
+    - id: zai-org/glm-5.3-flash
+      price:
+        provider: zai
+        input: 0.15
+        output: 0.5
+        cacheRead: 0.03
+        cacheWrite: 0.15
+        source: https://api.novita.ai/openai/v1/models
+        verified: '2026-12-26'
+      label: GLM-5.3-Flash
+      tier: fast
+      context: 1048576
+      reasoning: true
