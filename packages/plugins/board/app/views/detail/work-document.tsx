@@ -13,7 +13,7 @@ import { type ReactNode, type Ref, useState } from 'react';
 import { formatTaskRef } from '../../../contract/index.ts';
 import { Prose } from './board-detail-sections.tsx';
 
-export interface WorkDocumentPage {
+interface WorkDocumentPage {
   readonly id: string;
   readonly title: string;
   /** Pages with the same group stand together under its name in the list. */
