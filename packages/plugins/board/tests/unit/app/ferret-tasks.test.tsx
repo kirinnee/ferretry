@@ -3,7 +3,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import { WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
+import { RouterProvider, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { FunctionComponent } from 'react';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
@@ -124,6 +124,28 @@ describe('a task opened beside the chat', () => {
     scroll(0);
     await interact(() => store.select(PANEL));
     expect(column.scrollTop).toBe(300);
+  });
+
+  it('keeps "Show private" for Back from a task’s own page, and starts without it on a new visit', async () => {
+    const tick = (): HTMLInputElement =>
+      must(document.querySelector<HTMLInputElement>('[data-board-side-bar] input[type="checkbox"]'), 'Show private');
+    const visit = async (): Promise<void> => {
+      await view?.unmount();
+      view = await mount(
+        <RouterProvider>
+          <Tasks subject="ferret-1" />
+        </RouterProvider>,
+      );
+      await until(() => document.querySelector('[data-board-side-bar] input[type="checkbox"]') !== null, 'the bar');
+    };
+    await visit();
+    expect(tick().checked).toBe(false);
+    await interact(() => tick().click());
+    await visit();
+    expect(tick().checked).toBe(true);
+    window.history.pushState(null, '', window.location.href);
+    await visit();
+    expect(tick().checked).toBe(false);
   });
 
   it('stays closed when the panel is drawn anew while the last request still stands', async () => {
