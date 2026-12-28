@@ -3,7 +3,7 @@ import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index
 import type { WholeSpend } from '../analytics/spend-fold.ts';
 import { costOfFolds } from './figures.ts';
 import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
-import type { FerretFold } from './fold-state.ts';
+import { allTurnedAway, type FerretFold } from './fold-state.ts';
 
 /**
  * THE LIMITS OF SESSION SPEND. A list can ask for 300+ sessions whose transcripts are hundreds of MB, so the answer never
@@ -60,6 +60,8 @@ interface Entry {
   readonly toEnd?: boolean;
   /** The fold is a tool's usage report (its prompts are not counted: the fold opens one turn for the whole report). */
   readonly toolReport?: boolean;
+  /** Read whole, and every request was turned away before a model ran (`TurnedAway`): it cost nothing. */
+  readonly turnedAway?: true;
   /** The read paused at a record that is not whole (a last line still being written, or too large): what came before is counted. */
   readonly paused?: boolean;
 }
@@ -196,7 +198,12 @@ export class SessionSpendReader {
           model: undefined,
         };
       if (entry.spend.status !== 'partial')
-        return { spend: entry.spend, model: entry.model, ...(entry.toolReport === true ? { toolReport: true } : {}) };
+        return {
+          spend: entry.spend,
+          model: entry.model,
+          ...(entry.toolReport === true ? { toolReport: true } : {}),
+          ...(entry.turnedAway === true ? { turnedAway: true } : {}),
+        };
       // Read to its end, though a floor: no more bites make it exact.
       if (entry.toEnd === true)
         return {
@@ -360,6 +367,7 @@ export class SessionSpendReader {
       checkedAt,
       recheckMs,
       ...(this.deps.toolReport?.(session) === true ? { toolReport: true } : {}),
+      ...(whole && fold.totals.calls === 0 && allTurnedAway(fold.turnedAway) ? { turnedAway: true as const } : {}),
       ...(read.stalled === true && fold.offset > 0 ? { paused: true } : {}),
       // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
       toEnd:

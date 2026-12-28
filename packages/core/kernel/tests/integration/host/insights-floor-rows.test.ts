@@ -377,11 +377,12 @@ const said = (key: string, at: number, model: string, u: Used, part = 0, extra: 
   },
   ...extra,
 });
-const limitNotice = (n: number) => ({
+const failed = (n: number, error: string) => ({
   ...said(`limit${String(n)}`, START + 900_000 + n, '<synthetic>', [0, 0, 0, 0, 0]),
   isApiErrorMessage: true,
-  error: 'rate_limit',
+  error,
 });
+const limitNotice = (n: number) => failed(n, 'rate_limit');
 const unsplit = (key: string, at: number) => {
   const line = said(key, at, PRICED, ONCE);
   const { cache_creation: _split, ...usage } = line.message.usage;
@@ -413,6 +414,18 @@ const HAND: readonly (readonly [string, readonly object[], object])[] = [
     [said('d', START, PRICED, ONCE), said('e', START + 500, NO_PRICE, ONCE)],
     { usd: byHand(ONCE), atLeast: true, tok: 2 * added(ONCE) },
   ],
+  [
+    'only answers of a login that failed: 0 dollars, and known',
+    [failed(1, 'authentication_failed')],
+    { usd: 0, tok: 0 },
+  ],
+  [
+    'a login that failed, and then it went on',
+    [failed(1, 'authentication_failed'), human(7), said('d', START, PRICED, ONCE)],
+    { usd: byHand(ONCE), tok: added(ONCE) },
+  ],
+  ['an answer that failed at the server, perhaps in its middle: unknown', [failed(1, 'server_error')], { usd: null }],
+  ['a question nobody answered: unknown', [], { usd: null }],
   [
     'a priced model and a limit notice',
     [said('d', START, PRICED, ONCE), limitNotice(1)],
