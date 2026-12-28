@@ -52,18 +52,18 @@ export const fetchLogins = async (client: UsageClient): Promise<LoginList> =>
 export const fetchBurn = async (client: UsageClient): Promise<LoginBurn> =>
   LoginBurnSchema.parse(await client.call('GET /v1/logins/burn'));
 
-/** A used amount of credits in words: "0.5 credits, 6 %" of the maker's total where it has one; never finer than what was read. */
+/** A used amount of credits in words: "0.5 credits, 6%" of the maker's total where it has one; never finer than what was read. */
 export const usedWords = (credits: number, total: number | undefined): string => {
   const amount = creditText(credits);
   const words = amount === '0' ? '<0.01 credits' : `${amount} credit${amount === '1' ? '' : 's'}`;
   if (total === undefined || total <= 0) return words;
   const percent = (credits / total) * 100;
-  return `${words}, ${percent > 0 && percent < 1 ? '<1' : String(Math.round(percent))} %`;
+  return `${words}, ${percent > 0 && percent < 1 ? '<1' : String(Math.round(percent))}%`;
 };
 
 /** A used amount of a login of unknown size, in words: percent of ONE week of its own, never finer than what was read. */
 const apartWords = (percent: number): string =>
-  percent > 0 && percent < 1 ? '<1 % of one week' : `${String(Math.round(percent))} % of one week`;
+  percent > 0 && percent < 1 ? '<1% of one week' : `${String(Math.round(percent))}% of one week`;
 
 /** What the logins of unknown size used, in percent of one week of each, by the viewer's quarter hours, hours and days. */
 function apartOf(rises: LoginBurn['makers'][number]['apart'], now: number, zone?: string): StatusApartView {

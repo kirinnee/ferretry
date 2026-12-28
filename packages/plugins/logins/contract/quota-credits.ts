@@ -29,7 +29,7 @@ export const creditText = (value: number): string => {
   return String(rounded);
 };
 
-/** "Tue 9:00 AM +7.0 (9 %)": when a refresh comes and how much it gives back, in credits and in percent of the total. */
+/** "Tue 9:00 AM +7.0 (9%)": when a refresh comes and how much it gives back, in credits and in percent of the total. */
 export interface CreditsBack {
   readonly at: number;
   readonly words: string;
@@ -87,7 +87,7 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
       .sort(([a], [b]) => a - b)
       .map(([at, credits]) => ({
         at,
-        words: `${quotaWhen(at, now, zone, 'short')} +${creditText(credits)} (${String(Math.round((credits / total) * 100))} %)`,
+        words: `${quotaWhen(at, now, zone, 'short')} +${creditText(credits)} (${String(Math.round((credits / total) * 100))}%)`,
       }));
     const percent = total === 0 ? undefined : Math.round((left / total) * 100);
     const first = back[0];

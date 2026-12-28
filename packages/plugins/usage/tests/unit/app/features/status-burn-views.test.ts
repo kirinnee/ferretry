@@ -69,9 +69,9 @@ describe('burnViews', () => {
   });
   it('says a used amount in credits and in percent of the total, never finer than was read', () => {
     const view = views([maker()]).get('claude');
-    expect(view?.words(1.4)).toBe('1.4 credits, 7 %');
-    expect(view?.words(1)).toBe('1 credit, 5 %');
-    expect(view?.words(0.004)).toBe('<0.01 credits, <1 %');
+    expect(view?.words(1.4)).toBe('1.4 credits, 7%');
+    expect(view?.words(1)).toBe('1 credit, 5%');
+    expect(view?.words(0.004)).toBe('<0.01 credits, <1%');
     expect(usedWords(2, undefined)).toBe('2 credits');
     expect(usedWords(2, 0)).toBe('2 credits');
   });
@@ -112,8 +112,8 @@ describe('burnViews', () => {
     const apartView = views([maker({ unknownSize: ['x'], apart: [{ at: NOW - HOUR / 2, points: 40 }] })]).get('claude');
     expect(apartView?.sized).toBe(true);
     expect(apartView?.apart?.hours.at(-1)).toBe(40);
-    expect(apartView?.apart?.words(40)).toBe('40 % of one week');
-    expect(apartView?.apart?.words(0.4)).toBe('<1 % of one week');
+    expect(apartView?.apart?.words(40)).toBe('40% of one week');
+    expect(apartView?.apart?.words(0.4)).toBe('<1% of one week');
     // Only logins of unknown size: no credits are drawn at all, and what was used is still there, never "nothing".
     const only = views([
       maker({ sized: [], held: 0, unknownSize: ['x'], apart: [{ at: NOW - HOUR / 2, points: 40 }] }),
@@ -156,7 +156,7 @@ describe('creditViews', () => {
     const view = creditViews([
       {
         ...claudeCredits,
-        back: [{ at: NOW + HOUR, words: 'Sun 1:30 PM +4 (20 %)' }],
+        back: [{ at: NOW + HOUR, words: 'Sun 1:30 PM +4 (20%)' }],
         notKnown: [{ id: 'a', name: 'a' }],
       },
     ]).get('claude');
@@ -164,7 +164,7 @@ describe('creditViews', () => {
       line: '16 of 20 credits left',
       percent: 80,
       becomes: 'Sun 1:30 PM: 80% becomes 100%',
-      back: ['Sun 1:30 PM +4 (20 %)'],
+      back: ['Sun 1:30 PM +4 (20%)'],
       unit: '1 credit = a week of Pro',
       notKnown: 'Size not known for a: counted apart',
       counted: 2,
