@@ -166,7 +166,7 @@ describe('WorkController.triage', () => {
 
     should(gateway.triages).eql([]);
     should(gateway.news[0]).containEql({ title: 'Slow Pages', ask: 'why is it slow? fix it', topic: 'T3' });
-    should(gateway.news[0]?.triage).containEql({ kind: 'find-out', size: 'small' });
+    should(gateway.news[0]?.triage).containEql({ kind: 'discovery', size: 'small' });
     should(Object.keys(gateway.news[1] ?? {})).eql(['triage']);
     should(output.lines[0]).startWith('&F7 is a Discovery and at work');
   });

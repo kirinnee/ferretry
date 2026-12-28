@@ -9,6 +9,7 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
 import { requiredSections, triageDepth, type Task, type TriageRecord } from '../../../contract/index.ts';
+import { bornTitle } from '../../../daemon/lib/board/ferret-tasks.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -163,7 +164,7 @@ export const world = async () => {
   /** A ferret with the task the Board made for its owner's first message before 28 Dec 2026: none is made now, and those stand on real boards. */
   const startedBefore = async (ferret: string, brief: string): Promise<string> => {
     await started(ferret, { by: 'owner', brief });
-    const id = await wish(brief.slice(0, 40), brief, {
+    const id = await wish(bornTitle(brief), brief, {
       assignee: ferret,
       ask: { text: brief, source: 'owner (first message)' },
     });
