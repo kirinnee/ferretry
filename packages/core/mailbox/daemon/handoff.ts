@@ -1,6 +1,6 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { handoffView, type TrustedHandoffAttachment } from '../contract/lib/send/handoff.ts';
-import { deliveredFilename, readHandoffDocument } from '../contract/turn-handoff.ts';
+import { readHandoffDocument } from '../contract/turn-handoff.ts';
 import { tryParseSessionId, type AttachmentSource, type SendLedger, type SessionHandoff } from '../contract/index.ts';
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 
@@ -26,33 +26,30 @@ export function handoffReader(ferrets: FerretsApi, ledger: SendLedger, source: A
     const record = records.find(row => (turn === undefined ? row.sendId === queued : row.turn === Number(turn)));
     const attachments: TrustedHandoffAttachment[] = [];
     const { files } = readHandoffDocument(found.text, TURN_PROTOCOL_REMINDER);
-    // Each file as THIS message named it: the same picture sent under two numbers is two files of one folder.
-    const sent = new Map<string, readonly [string, string]>();
-    (record?.attachmentIds ?? []).forEach((id, at) => {
-      const named = record?.attachmentNames?.[at] ?? '';
-      sent.set(`${id}\0${named}`, [id, named]);
-    });
-    for (const [attachmentId, named] of sent.values()) {
+    // A file is proven by its id (from the ledger's row) and its place: the last part of a path the text lists is the name this message
+    // gave it, and it counts only when the ferret's own folder holds exactly that path for that id. The same picture sent under two
+    // numbers is two listed paths of one id. Words in a message prove nothing by themselves.
+    const ids = [...new Set(record?.attachmentIds ?? [])];
+    const taken = new Set<string>();
+    for (const attachmentId of ids) {
       // IDs and filenames come from delivery/store metadata, never from parsing a footer in the person's words.
       const metadata = await source?.lookup(ferret, attachmentId).catch(() => undefined);
       if (metadata === undefined || metadata.id !== attachmentId) continue;
-      // A file above 32 MiB lies once under its first name; every other file was written under the name the send gave it.
-      const filename = deliveredFilename(metadata.large === true || named === '' ? metadata.filename : named);
-      const path = await turns?.attachmentFile?.(attachmentId, filename).catch(() => undefined);
-      if (path === undefined || !files.some(file => file.path === path)) continue;
-      // Read and verify original bytes only for a scope-proved copy that will actually receive an id.
-      // A file above 32 MiB lies once in the ferret's own folder: it is shown by its note, never read back whole.
-      const stored =
-        metadata.large === true
-          ? { attachment: metadata }
-          : await source?.download(ferret, attachmentId).catch(() => undefined);
-      if (
-        stored === undefined ||
-        stored.attachment.id !== attachmentId ||
-        (named === '' && deliveredFilename(stored.attachment.filename) !== filename)
-      )
-        continue;
-      attachments.push({ path, attachmentId, filename, mime: stored.attachment.mime });
+      for (const file of files) {
+        if (taken.has(file.path)) continue;
+        const filename = file.path.slice(file.path.lastIndexOf('/') + 1);
+        const path = await turns?.attachmentFile?.(attachmentId, filename).catch(() => undefined);
+        if (path === undefined || path !== file.path) continue;
+        // Read and verify original bytes only for a scope-proved copy that will actually receive an id.
+        // A file above 32 MiB lies once in the ferret's own folder: it is shown by its note, never read back whole.
+        const stored =
+          metadata.large === true
+            ? { attachment: metadata }
+            : await source?.download(ferret, attachmentId).catch(() => undefined);
+        if (stored === undefined || stored.attachment.id !== attachmentId) continue;
+        taken.add(path);
+        attachments.push({ path, attachmentId, filename, mime: stored.attachment.mime });
+      }
     }
     return handoffView(name, found.text, { reminder: TURN_PROTOCOL_REMINDER, attachments }, found.by);
   };
