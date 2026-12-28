@@ -64,6 +64,8 @@ export function useItemActs(
   const [refused, setRefused] = useState<Readonly<Record<string, string>>>({});
   const [noted, setNoted] = useState<ReadonlySet<string>>(new Set());
   const [read, setRead] = useState<ReadonlySet<string>>(new Set());
+  const shown = useRef(seen);
+  shown.current = seen;
   const giving = useRef(false);
   const live = useRef(true);
   useEffect(() => {
@@ -74,8 +76,9 @@ export function useItemActs(
   }, []);
 
   const standsOf = (act: ItemAct): ActState['stands'] => {
-    const stands = actStands(act, seen[keyOf(act)]);
-    return stands === 'press' && !read.has(keyOf(act)) ? 'end' : stands;
+    const key = keyOf(act);
+    const stands = actStands(act, seen[key]);
+    return stands === 'press' && !read.has(key) && seen[key]?.read !== true ? 'end' : stands;
   };
   /** The acts whose whole text stood here, since a moment ago. */
   const armed = acts.each
@@ -98,6 +101,7 @@ export function useItemActs(
         (before?.version === now.version &&
           before.newest === now.newest &&
           before.whole === now.whole &&
+          before.read === now.read &&
           before.canApprove === now.canApprove)
       )
         return held;
@@ -112,6 +116,7 @@ export function useItemActs(
 
   const onEnd = useCallback((act: ItemAct) => {
     const key = keyOf(act);
+    shown.current[key]?.onEnd?.();
     setRead(held => (held.has(key) ? held : new Set([...held, key])));
   }, []);
 

@@ -18,7 +18,7 @@ import { type BoardResult, stopsBesideApprove, type TaskView, type WorkSpecRespo
 import { useSpecState } from '../hooks/use-spec-state.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
-import { browserKeeper, noteRead, type ReadNote, type SpecRead } from '../lib/item-work-read.ts';
+import { browserKeeper, noteEnd, noteRead, type ReadNote, type SpecRead } from '../lib/item-work-read.ts';
 import { useHostPlace } from '../hooks/use-host-place.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { diffSections } from '../lib/spec-sections.ts';
@@ -54,9 +54,12 @@ function SpecText({
           First time you read it on this device.
         </p>
       ) : before === null ? (
-        <p className="fy-item-work__changes" data-again="">
-          You read this version here before.
-        </p>
+        // Opened is not read: nothing is said of a text whose end was never in sight.
+        note.kind === 'again' && note.end === true ? (
+          <p className="fy-item-work__changes" data-again="">
+            You read this version here before.
+          </p>
+        ) : null
       ) : (
         <p className="fy-item-work__changes" data-since={before.version}>
           {note.kind === 'again'
@@ -108,6 +111,10 @@ export interface SpecSeen {
   readonly canApprove: boolean;
   /** Whether every sign of that version stands on the page (`ShownWhole`): a yes waits for it. */
   readonly whole: boolean;
+  /** This device had the end of that very text in sight, here or on another page. */
+  readonly read?: boolean | undefined;
+  /** For a host that watches the end itself: says that it came into sight. */
+  readonly onEnd?: (() => void) | undefined;
   /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
   readonly asks?: string | undefined;
 }
@@ -187,10 +194,9 @@ export function SpecDocument({
   const shownText = shown?.markdown;
   useEffect(() => {
     if (shownVersion === undefined || shownText === undefined || shownText === '') return;
-    setNoted({
-      version: shownVersion,
-      note: noteRead(browserKeeper(), daemon, task.id, { version: shownVersion, markdown: shownText }),
-    });
+    const note = noteRead(browserKeeper(), daemon, task.id, { version: shownVersion, markdown: shownText });
+    setNoted({ version: shownVersion, note });
+    if (note.kind === 'again' && note.end === true) setRead(shownVersion);
   }, [daemon, task.id, shownVersion, shownText]);
   const view = useMemo(() => specView(task, stateOf, now), [task, stateOf, now]);
   const version = shown?.version;
@@ -200,19 +206,31 @@ export function SpecDocument({
   // Only the version on screen can be said yes to, and only while it is also the version the board holds.
   const canApprove = !newer && view?.canApprove === true && view.version === version && settled;
   const here = who === 'here' && canApprove;
-  useEndSeen(
-    end,
-    here && whole ? `${task.id}:${String(version)}` : undefined,
-    version === undefined ? undefined : () => setRead(version),
-    foot,
-  );
+  const onEnd = (): void => {
+    if (shown === null) return;
+    noteEnd(browserKeeper(), daemon, task.id, shown);
+    setRead(shown.version);
+  };
+  useEndSeen(end, here && whole ? `${task.id}:${String(version)}` : undefined, onEnd, foot);
   const asks = stateOf?.agenda;
   const seen = useRef(onSpec);
   seen.current = onSpec;
+  const wasRead = version !== undefined && read === version;
+  const ended = useRef(onEnd);
+  ended.current = onEnd;
   useEffect(() => {
     if (written && version !== undefined && newest !== undefined)
-      seen.current?.({ task: task.id, version, newest, canApprove, whole, asks });
-  }, [task.id, version, newest, canApprove, written, whole, asks]);
+      seen.current?.({
+        task: task.id,
+        version,
+        newest,
+        canApprove,
+        whole,
+        read: wasRead,
+        onEnd: () => ended.current(),
+        asks,
+      });
+  }, [task.id, version, newest, canApprove, written, whole, wasRead, asks]);
   const hostPlace = useHostPlace(onActions);
   if (spec === undefined || shown === null || view === null) return null;
   // The press names the task AND the version of the text that is drawn; a refusal reads the task and the yes again.

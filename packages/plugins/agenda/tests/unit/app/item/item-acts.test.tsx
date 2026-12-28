@@ -311,6 +311,26 @@ describe('one act: the bottom button', () => {
     await page.ripen();
     expect([yes()?.textContent, yes()?.disabled, sheet.scrollTop]).toEqual(['Read to the end first', true, 0]);
   });
+  it('a text read to its end before asks for no second reading, and the first reading is told to the board', async () => {
+    far = true;
+    const before = await open(['F1'], [act('F1')], { says: { read: true } });
+    await click(before.root, '[data-answer="act:read"]');
+    await before.ripen();
+    const yes = before.find('[data-answer="act:yes"]');
+    expect([yes?.textContent, yes?.disabled]).toEqual(['Approve the spec', false]);
+    await mounted?.unmount();
+    const ends: string[] = [];
+    const now = await open(['F1'], [act('F1')], { says: { read: false, onEnd: () => void ends.push('end') } });
+    await click(now.root, '[data-answer="act:read"]');
+    await now.ripen();
+    expect([now.find('[data-answer="act:yes"]')?.textContent, ends.length]).toEqual(['Read to the end first', 0]);
+    await interact(() => {
+      far = false;
+      for (const tell of [...watched]) tell();
+    });
+    await now.ripen();
+    expect([now.find('[data-answer="act:yes"]')?.textContent, ends.length]).toEqual(['Approve the spec', 1]);
+  });
   it('the Board has not heard yet which question asks: the yes stands here all the same, and nothing leads away', async () => {
     const page = await open(['F1'], [act('F1')], { says: { asks: undefined } });
     await click(page.root, '[data-answer="act:read"]');
