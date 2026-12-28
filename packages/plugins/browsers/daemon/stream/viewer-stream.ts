@@ -9,7 +9,7 @@ import type { FrameClock, FrameTimer } from './contracts.ts';
 import { type PictureLayout, pictureLayoutOf } from '../../contract/wire/picture-layout.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
 import { type BrowserKeyInput, keyIdentity, keyReleaseSequence, normalizeBrowserInput } from './input.ts';
-import { PicturePace, pictureWishOfMessage } from './picture-pace.ts';
+import { HELD_BEHIND_MS, PicturePace, pictureWishOfMessage } from './picture-pace.ts';
 import {
   type BrowserViewerHost,
   VIEWER_CLOSE_INTERNAL,
@@ -96,6 +96,8 @@ export class BrowserViewerStream {
   /** This viewer's own pace (the person's choice of picture for this device): never another viewer's. */
   private readonly pace = new PicturePace();
   private lastSentAt?: number;
+  /** When the picture now waiting first found the transport still holding bytes. */
+  private heldSince?: number;
   private readonly maxInputMessageBytes: number;
   private readonly maxQueuedInputBytes: number;
   private readonly maxBufferedBytes: number;
@@ -184,6 +186,7 @@ export class BrowserViewerStream {
     }
     // The one message that is not input: this device's choice of picture (`{"picture":"smooth"}`), taken at once.
     const wish = pictureWishOfMessage(bytes);
+    if (wish === 'dropped') return;
     if (wish !== undefined) {
       this.pace.set(wish);
       this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, this.pace.castMs(this.clock.now()));
@@ -326,16 +329,21 @@ export class BrowserViewerStream {
     if (!this.mayLeave()) return;
     // This viewer's own pace: a picture that comes too soon waits (the newest replaces it, as ever) and nobody else is held.
     const now = this.clock.now();
-    const wait = this.lastSentAt === undefined ? 0 : this.lastSentAt + this.pace.intervalMs(now) - now;
-    if (wait > 0) {
+    const interval = this.pace.intervalMs(now);
+    const wait = this.lastSentAt === undefined ? 0 : this.lastSentAt + interval - now;
+    // One that is less than a quarter of the interval early goes at once: the cast's own tick is a millisecond short of a whole interval.
+    if (wait > interval / 4) {
       this.scheduleRecovery(wait);
       return;
     }
     if ((this.downstream.bufferedBytes?.() ?? 0) > this.maxBufferedBytes) {
-      this.pace.behind(now);
+      // Held bytes only WAIT, as ever. A way that cannot take the picture for HELD_BEHIND_MS is the one that is behind: a short hold is the ordinary way.
+      this.heldSince ??= now;
+      if (now - this.heldSince >= HELD_BEHIND_MS) this.pace.behind(now);
       this.scheduleRecovery();
       return;
     }
+    this.heldSince = undefined;
     const envelope = this.pendingFrame;
     const stamp = this.pendingStamp;
     this.pendingFrame = undefined;

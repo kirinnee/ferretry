@@ -26,11 +26,14 @@ describe('pictureWishOfMessage', () => {
     expect(pictureWishOfMessage(bytes('{"picture":"sharp","fps":12.6}'))?.fps).toBe(13);
   });
   it('is not a wish when it names no known mode, is not JSON, is null or is long (every input is longer)', () => {
-    expect(pictureWishOfMessage(bytes('{"picture":"turbo","fps":30}'))).toBeUndefined();
     expect(pictureWishOfMessage(bytes('{"fps":30}'))).toBeUndefined();
     expect(pictureWishOfMessage(bytes('not json'))).toBeUndefined();
     expect(pictureWishOfMessage(bytes('null'))).toBeUndefined();
     expect(pictureWishOfMessage(bytes(`{"picture":"smooth","fps":30,"pad":"${'x'.repeat(60)}"}`))).toBeUndefined();
+  });
+  it('drops a short message with a picture key and no known wish, without calling it input', () => {
+    expect(pictureWishOfMessage(bytes('{"picture":"turbo","fps":30}'))).toBe('dropped');
+    expect(pictureWishOfMessage(bytes('{"picture":7}'))).toBe('dropped');
   });
   it('knows the four modes', () => {
     expect(['automatic', 'sharp', 'smooth', 'save'].every(isPictureMode)).toBe(true);

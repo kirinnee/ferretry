@@ -19,6 +19,8 @@ export const MAX_PICTURES_A_SECOND = 30;
 export const ORDINARY_PICTURE_MS = 66;
 /** Milliseconds between two pictures of a viewer that fell behind: 5 a second. */
 export const SLOW_PICTURE_MS = 200;
+/** A picture that has waited this long for the way (bytes still held) puts its viewer behind. A shorter wait is the ordinary way and costs nothing. */
+export const HELD_BEHIND_MS = 200;
 /** How long the way must have been quiet before a viewer that fell behind goes back to its pace. */
 export const BEHIND_HOLD_MS = 2_000;
 
@@ -28,8 +30,11 @@ export interface PictureWish {
   readonly fps: number;
 }
 
-/** The words of a client message that sets the wish, e.g. `{"picture":"smooth","fps":30}`; anything else is not one. */
-export const pictureWishOfMessage = (bytes: Uint8Array): PictureWish | undefined => {
+/**
+ * The words of a client message that sets the wish, e.g. `{"picture":"smooth","fps":30}`; anything else is not one. A short message that
+ * HAS a `picture` key but no known wish (a mode of a newer app) is `'dropped'`: it is not input, and it does not end the stream.
+ */
+export const pictureWishOfMessage = (bytes: Uint8Array): PictureWish | 'dropped' | undefined => {
   // Pointer and key messages are longer than this and are never parsed twice.
   if (bytes.byteLength > 64) return undefined;
   let value: { readonly picture?: unknown; readonly fps?: unknown } | null;
@@ -38,7 +43,8 @@ export const pictureWishOfMessage = (bytes: Uint8Array): PictureWish | undefined
   } catch {
     return undefined;
   }
-  if (value === null || typeof value !== 'object' || !isPictureMode(value.picture)) return undefined;
+  if (value === null || typeof value !== 'object' || !('picture' in value)) return undefined;
+  if (!isPictureMode(value.picture)) return 'dropped';
   const asked = typeof value.fps === 'number' && Number.isFinite(value.fps) ? Math.round(value.fps) : 15;
   return {
     mode: value.picture,

@@ -236,7 +236,7 @@ describe('browser viewer stream — the picture a device asks for', () => {
     should(downstream.sent.length).be.above(count);
   });
 
-  it('should ignore a choice with an unknown mode, and treat it as input that names no page (nothing happens)', async () => {
+  it('should drop a choice with an unknown mode: no input, and the stream stays open', async () => {
     // Arrange
     const { host, stream } = await connect();
 
@@ -246,6 +246,52 @@ describe('browser viewer stream — the picture a device asks for', () => {
 
     // Assert
     should(host.dispatched).have.length(0);
+    should(stream.finished).equal(false);
+  });
+
+  it('should NOT call a viewer behind for bytes held 80 ms after each picture: more than 10 a second still go', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    let lastSend = -1_000;
+    const send = downstream.send.bind(downstream);
+    downstream.send = (chunk, permit) => {
+      lastSend = clock.now();
+      return send(chunk, permit);
+    };
+
+    // Act: a new picture every 16 ms for a second, the transport holding bytes for 80 ms after each one
+    for (let step = 0; step < 63; step += 1) {
+      downstream.buffered = clock.now() - lastSend < 80 ? 1_000 : 0;
+      host.onFrame?.(frame({ dataBase64: btoa(`picture-${step}`) }));
+      clock.advance(16);
+    }
+
+    // Assert
+    should(downstream.sent.length).be.aboveOrEqual(10);
+  });
+
+  it('should call a viewer behind when a picture waited 200 ms or more for the way: then 5 a second at most', async () => {
+    // Arrange
+    const { host, downstream, clock, stream } = await connect();
+    stream.fromClient('{"picture":"smooth","fps":30}');
+    let lastSend = -1_000;
+    const send = downstream.send.bind(downstream);
+    downstream.send = (chunk, permit) => {
+      lastSend = clock.now();
+      return send(chunk, permit);
+    };
+
+    // Act: the transport holds bytes for 500 ms after each picture
+    for (let step = 0; step < 125; step += 1) {
+      downstream.buffered = clock.now() - lastSend < 500 ? 1_000 : 0;
+      host.onFrame?.(frame({ dataBase64: btoa(`picture-${step}`) }));
+      clock.advance(16);
+    }
+
+    // Assert: about two seconds went by; the way, not the pace, is what limits it
+    should(downstream.sent.length).be.belowOrEqual(5);
+    should(downstream.sent.length).be.aboveOrEqual(2);
   });
 });
 

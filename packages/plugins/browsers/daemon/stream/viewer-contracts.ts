@@ -49,8 +49,6 @@ export interface BrowserViewerHost {
    * the screen says it was painting when the person acted: input meant for any other page is dropped, never redirected. `layout` is
    * the size of the picture a pointer input was made over: one that is not the page's size now is dropped, never moved.
    */
-  /** This display's wish for the page's own picture pace, in milliseconds between two pictures (what its "Picture in Browser" choice asks for). */
-  pictureMode?(sessionId: string, viewerId: string, castMs: number): void;
   dispatchHumanInput(
     sessionId: string,
     input: BrowserInputEvent,
@@ -58,6 +56,8 @@ export interface BrowserViewerHost {
     page?: string,
     layout?: PictureLayout,
   ): Promise<void>;
+  /** This display's wish for the page's own picture pace, in milliseconds between two pictures (what its "Picture in Browser" choice asks for). */
+  pictureMode?(sessionId: string, viewerId: string, castMs: number): void;
 }
 
 /**
