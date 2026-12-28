@@ -124,7 +124,14 @@ export class Screencasts {
       guarded: () => capture.paintsOwnPixels(page),
       scale: () => this.ports.viewport(id).scale ?? 1,
       spacing: () => this.paces.get(id) ?? 0,
-      native: async event => await capture.frame(page, String(event.data), event.metadata?.timestamp, event.receivedAt),
+      native: async event => {
+        try {
+          return await capture.frame(page, String(event.data), event.metadata?.timestamp, event.receivedAt);
+        } catch (error) {
+          pmLog(`ERR ${String((error as Error).message).slice(0, 140)}`);
+          throw error;
+        }
+      },
       take: async () => await capture.sharpFrame(page),
       send: (pixels, sharp, event) => {
         const current = this.ports.viewport(id);
