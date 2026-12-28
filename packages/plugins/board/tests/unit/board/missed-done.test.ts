@@ -340,6 +340,27 @@ describe('the look of a start', () => {
     expect(w.log).toEqual(['info the Board made up 2 dones it had missed']);
   });
 
+  test('words that cannot be read are asked for again, and the next ferret does not wait for them', async () => {
+    let calls = 0;
+    const orla = taskOf(story(CREATED, ['09:00', nova, { type: 'assigned', from: 'lead', to: 'orla' }]), {
+      assignee: 'orla',
+    });
+    const w = world(
+      {
+        words: async ferret => {
+          calls += 1;
+          if (calls === 1) throw new Error('the file is locked');
+          return `${ferret} built it`;
+        },
+      },
+      { orla },
+    );
+    w.finishes.set('orla', { ferret: 'orla', at: FINISH });
+    await w.subject.look();
+    expect(w.told.map(each => each.words)).toEqual(['orla built it', 'nova built it']);
+    expect(w.slept).toEqual([1_000]);
+  });
+
   test('a board that stays away is said once, by name and reason', async () => {
     const w = world({ signalled: async () => ({ unavailable: 'the disk is full' }) });
     await w.subject.look();
