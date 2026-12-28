@@ -104,7 +104,11 @@ describe('what Agenda provides to the shell', () => {
 
   test('offers the deep-link and filter device views, the watch and outbox background views, the Needs you panel and the mute setting', () => {
     expect(Object.keys(provides.device ?? {}).sort()).toEqual(['deep-link', 'notification-filter']);
-    expect(Object.keys(provides.background ?? {}).sort()).toEqual(['notification-watch', 'outbox-host']);
+    expect(Object.keys(provides.background ?? {}).sort()).toEqual([
+      'notification-watch',
+      'outbox-host',
+      'right-questions',
+    ]);
     expect(Object.keys(provides.navPanels ?? {})).toEqual(['needs-you']);
     expect(Object.keys(provides.deviceSettings ?? {})).toEqual(['notification-mute']);
     expect(provides.fragments).toEqual([{ form: 'keyed', key: 'agenda' }]);

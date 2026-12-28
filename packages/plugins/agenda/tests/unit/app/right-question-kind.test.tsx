@@ -192,3 +192,144 @@ describe('the card', () => {
     expect(refreshed).toBe(1);
   });
 });
+
+/** Gives the boxes of the card a size, so that a text longer than its box can be scrolled in a test; the page has no layout of its own here. */
+function withBoxSizes<T>(run: () => Promise<T>): Promise<T> {
+  const proto = HTMLElement.prototype;
+  const had = ['scrollHeight', 'clientHeight'].map(name => Object.getOwnPropertyDescriptor(proto, name));
+  Object.defineProperty(proto, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.hasAttribute('data-right-question-box') ? 600 : 0;
+    },
+  });
+  Object.defineProperty(proto, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.hasAttribute('data-right-question-box') ? 100 : 0;
+    },
+  });
+  return run().finally(() => {
+    ['scrollHeight', 'clientHeight'].forEach((name, index) => {
+      const old = had[index];
+      if (old === undefined) Reflect.deleteProperty(proto, name);
+      else Object.defineProperty(proto, name, old);
+    });
+  });
+}
+
+const never = () => undefined;
+const allowing = (container: Element) =>
+  [...container.querySelectorAll<HTMLButtonElement>('[data-right-question-answer]')].filter(
+    button => button.getAttribute('data-right-question-answer') !== 'No',
+  );
+
+describe('what is allowed is shown whole before it can be allowed', () => {
+  const long = { name: 'Exact command', body: Array.from({ length: 60 }, (_, n) => `gh api line ${n}`).join('\n') };
+
+  it('a text longer than its box keeps every button that allows off until its end was in sight; No is never off', async () => {
+    await withBoxSizes(async () => {
+      mounted = await mount(
+        <RightQuestionCard
+          ask={WHOLE.A4 as AskFull}
+          give={async () => 'sent'}
+          onDone={never}
+          onRefresh={never}
+          tabs={[long]}
+        />,
+      );
+      const box = mounted.container.querySelector<HTMLElement>('[data-right-question-box]') as HTMLElement;
+      expect(mounted.container.querySelector('[data-right-question-gate]')?.textContent).toBe('Read to the end first');
+      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+      expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+        false,
+      );
+      // The tab that holds the command stands open inside the box, not folded.
+      expect(
+        mounted.container.querySelector('[data-right-question-box] [data-right-question-tab="Exact command"]'),
+      ).not.toBeNull();
+      // Scrolled part of the way: still not seen.
+      await interact(() => {
+        Object.defineProperty(box, 'scrollTop', { configurable: true, value: 200 });
+        box.dispatchEvent(new Event('scroll'));
+      });
+      expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+      // To the end: the buttons that allow come alive and the line is gone.
+      await interact(() => {
+        Object.defineProperty(box, 'scrollTop', { configurable: true, value: 500 });
+        box.dispatchEvent(new Event('scroll'));
+      });
+      expect(allowing(mounted.container).every(button => !button.disabled)).toBe(true);
+      expect(mounted.container.querySelector('[data-right-question-gate]')).toBeNull();
+    });
+  });
+
+  it('a text that was not read leaves no yes to press, says so, and Try again reads the list again', async () => {
+    let refreshed = 0;
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A4 as AskFull}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={() => (refreshed += 1)}
+        tabs={[]}
+        tabsRead={false}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-right-question-unread]')?.textContent).toContain(
+      'The whole text could not be read. Try again.',
+    );
+    expect(allowing(mounted.container).every(button => button.disabled)).toBe(true);
+    expect(mounted.container.querySelector<HTMLButtonElement>('[data-right-question-answer="No"]')?.disabled).toBe(
+      false,
+    );
+    await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-right-question-retry]')?.click());
+    expect(refreshed).toBe(1);
+  });
+
+  it('the list says a failed tab read: the card is a different card from the one with its tabs', async () => {
+    const calls = scripted([GH]);
+    const failing = {
+      call: async (route: string, init?: { params?: Record<string, string> }) => {
+        if (route === 'GET /v1/agenda/asks/:ask/:child') throw new Error('no tabs now');
+        return calls.client.call(route, init);
+      },
+    };
+    const cards = await rightQuestionKind('made-up', failing as never, fleetIn({})).list();
+    expect(cards.map(card => card.version)).toEqual(['2-unread']);
+  });
+});
+
+describe('how a yes is drawn', () => {
+  const card = async (raiseKey: string) => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={{ ...(WHOLE.A4 as AskFull), raiseKey }}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    return mounted.container;
+  };
+
+  it('a command that cannot be taken back is drawn as a danger and its no as calm', async () => {
+    const view = await card('gh-ask:final:ab12:1');
+    expect(
+      view.querySelector('[data-right-question-answer="Allow once"]')?.getAttribute('data-right-question-tone'),
+    ).toBe('danger');
+    expect(view.querySelector('[data-right-question-answer="No"]')?.getAttribute('data-right-question-tone')).toBe(
+      'calm',
+    );
+    expect(view.querySelector('[data-right-question-strong]')).toBeNull();
+  });
+
+  it('only the shortest yes is the strong one: not "For 1 hour", and not the no', async () => {
+    const view = await card('gh-ask:ab12:1');
+    const strong = [...view.querySelectorAll('[data-right-question-strong]')].map(each =>
+      each.getAttribute('data-right-question-answer'),
+    );
+    expect(strong).toEqual(['Allow once']);
+  });
+});

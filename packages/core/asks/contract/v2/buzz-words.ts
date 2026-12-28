@@ -1,7 +1,7 @@
 import { type AgendaId, AGENDA_PUSH_TITLE_LENGTH, isMachineAgendaId } from '../snapshot/agenda.ts';
 import { clipAtWord } from '../snapshot/agenda-task.ts';
 import { agendaNotificationPath, ASK_LINK_PARAMETER, requestNotificationPath } from '../snapshot/notification-paths.ts';
-import { isRightQuestion } from './request-rows.ts';
+import { isRightQuestionRow } from './request-rows.ts';
 /** The most a buzz's body says: a lock screen shows a line, not a paragraph. */
 export const AGENDA_PUSH_BODY_LENGTH = 120;
 
@@ -42,7 +42,7 @@ export const isRequestAsk = (ask: {
   ask.type === 'input' ||
   (ask.raiseKey !== undefined && REQUEST_KEY_PREFIXES.some(p => ask.raiseKey?.startsWith(p))) ||
   // Every yes is a Request (28 Dec 2026): a merge, a push, a GitHub command and a tool a ferret asks for say what every Request says.
-  isRightQuestion(ask);
+  isRightQuestionRow(ask);
 
 /** Latin look-alikes an agent could spell the reserved alert title with, folded to the letter they mimic. */
 const CONFUSABLE_LETTERS: Readonly<Record<string, string>> = {

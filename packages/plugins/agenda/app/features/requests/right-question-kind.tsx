@@ -4,21 +4,22 @@
  * Requests window with its own buttons, not only as a line of the Agenda.
  *
  * It registers NO answer check and raises nothing. The question stays what it was: asked once, under its own key (the identity of exactly what
- * a yes lets through), with its one end. This kind only READS the open Requests of the named raisers (`isRightQuestion`: by raiser and key,
+ * a yes lets through), with its one end. This kind only READS the open Requests of the named raisers (`isRightQuestionRow`: by raiser and key,
  * never by a word inside the raise) and DRAWS each with the buttons the question carries, the whole text, and how far each button reaches.
  * A press goes out the way every answer of this device goes: the same answer door, under the version this card SHOWED, so a question that has
  * been rewritten or has ended is refused and says so, and the daemon takes a yes that gives a right from a paired device alone.
  */
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
-import { AsksChangedV2, isRightQuestion } from '@ferretry/core-asks/contract/v2';
-import { useMemo, useState } from 'react';
+import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import { type AgendaFleet, fleetIn } from '../../lib/agenda-fleet.ts';
 import { type AnswerBody, askAnswers } from '../../lib/ask-answer.ts';
 import { ME_REQUESTS_QUERY, readAsk, readAskPage, readAskTabs } from '../../lib/ask-find.ts';
 import { type AskTabText, plainTitle } from '../../lib/ask-view.ts';
 import { daemonId } from '../../lib/machine.ts';
+import { yesWords } from '../../lib/yes-end.ts';
 
 /** After a code and the grants, before the held settings: a ferret is held up by it. */
 const RIGHT_RANK = 0.6;
@@ -34,29 +35,82 @@ const refusedWords = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that answer.';
 
 /** How the card sends one answer: the fleet's, so the outbox and the lists of this device keep one account of it. */
-export interface GiveAnswer {
-  (ask: AskFull, body: AnswerBody): Promise<unknown>;
-}
+export type GiveAnswer = (ask: AskFull, body: AnswerBody) => Promise<unknown>;
 
 interface CardProps {
   readonly ask: AskFull;
   readonly tabs: readonly AskTabText[];
+  /** False: the tabs could not be read, and the question's whole text stands in them (a long command): nothing can be allowed over it. */
+  readonly tabsRead?: boolean;
   readonly give: GiveAnswer;
   readonly onDone: () => void;
   readonly onRefresh: () => void;
 }
 
-/** The text of the question, whole: what the daemon wrote, and every tab it holds (a long command stands whole under its tab). */
-function Words({ ask, tabs }: { readonly ask: AskFull; readonly tabs: readonly AskTabText[] }) {
+/** What stands in place of the buttons that allow while the whole text is not in hand. */
+export const READ_FIRST_WORDS = 'Read to the end first';
+export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
+
+/** A tab that only tells more about the question stays folded; every other tab holds what is allowed and stands open, inside the text. */
+const isMoreTab = (tab: AskTabText): boolean => /^more\b/iu.test(tab.name.trim());
+
+/** Whether the end of a scrolling box is in sight (a box that does not overflow has its end in sight at once). */
+export const endInSight = (box: {
+  readonly scrollHeight: number;
+  readonly scrollTop: number;
+  readonly clientHeight: number;
+}): boolean => box.scrollHeight - box.scrollTop - box.clientHeight <= 2;
+
+/** Whether the person has seen the end of the box this ref is put on: it stays seen. The yes waits for it. */
+function useEndInSight(): { readonly ref: (node: HTMLElement | null) => void; readonly seen: boolean } {
+  const [seen, setSeen] = useState(false);
+  const node = useRef<HTMLElement | null>(null);
+  const look = useCallback((): void => {
+    if (node.current !== null && endInSight(node.current)) setSeen(true);
+  }, []);
+  const ref = useCallback(
+    (next: HTMLElement | null): void => {
+      node.current?.removeEventListener('scroll', look);
+      node.current = next;
+      next?.addEventListener('scroll', look, { passive: true });
+      look();
+    },
+    [look],
+  );
+  return { ref, seen };
+}
+
+/** One question's text, whole, in ONE box that scrolls: what the daemon wrote, then every tab that holds what is allowed. */
+function Words({
+  ask,
+  tabs,
+  boxRef,
+}: {
+  readonly ask: AskFull;
+  readonly tabs: readonly AskTabText[];
+  readonly boxRef: (node: HTMLElement | null) => void;
+}) {
+  const own = tabs.filter(tab => !isMoreTab(tab));
+  const more = tabs.filter(isMoreTab);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-right-question-text="">
-      <p className="m-0 max-h-64 min-w-0 overflow-y-auto whitespace-pre-wrap break-words text-ui text-fg">{ask.why}</p>
-      {tabs.map(tab => (
-        <details className="min-w-0" data-right-question-tab={tab.name} key={tab.name} open={tabs.length === 1}>
+      <div
+        className="flex max-h-[40vh] min-w-0 flex-col gap-2 overflow-y-auto"
+        data-right-question-box=""
+        ref={boxRef as (node: HTMLDivElement | null) => void}
+      >
+        <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-ui text-fg">{ask.why}</p>
+        {own.map(tab => (
+          <section className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
+            <h4 className="m-0 text-cell text-muted">{tab.name}</h4>
+            <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words text-cell text-fg-soft">{tab.body}</pre>
+          </section>
+        ))}
+      </div>
+      {more.map(tab => (
+        <details className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
           <summary className="cursor-pointer text-cell text-muted">{tab.name}</summary>
-          <pre className="m-0 mt-1 max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-words text-cell text-fg-soft">
-            {tab.body}
-          </pre>
+          <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words text-cell text-fg-soft">{tab.body}</pre>
         </details>
       ))}
     </div>
@@ -64,11 +118,17 @@ function Words({ ask, tabs }: { readonly ask: AskFull; readonly tabs: readonly A
 }
 
 /** One right question: its words, then each button the question carries with what that button reaches. */
-export function RightQuestionCard({ ask, tabs, give, onDone, onRefresh }: CardProps) {
+export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, onRefresh }: CardProps) {
   const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { ref, seen } = useEndInSight();
+  const now = useRef(Date.now()).current;
   const answers = askAnswers(ask);
-  const reach = (label: string): string | undefined => ask.options?.find(option => option.label === label)?.description;
+  const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
+  const details = new Map((ask.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
+  /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
+  const allowed = tabsRead && seen;
+  const strong = answers.find(answer => !NO_LABELS.includes(answer.label));
   const press = async (key: string, send: () => Promise<unknown>): Promise<void> => {
     if (sending !== null) return;
     setSending(key);
@@ -86,32 +146,53 @@ export function RightQuestionCard({ ask, tabs, give, onDone, onRefresh }: CardPr
   };
   return (
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
-      <Words ask={ask} tabs={tabs} />
+      <Words ask={ask} boxRef={ref} tabs={tabs} />
+      {tabsRead ? null : (
+        <div className="flex min-w-0 flex-wrap items-center gap-2" data-right-question-unread="">
+          <p className="m-0 min-w-0 break-words text-ui text-err" role="alert">
+            {TEXT_UNREAD_WORDS}
+          </p>
+          <Button data-right-question-retry="" onClick={onRefresh} type="button" variant="secondary">
+            Try again
+          </Button>
+        </div>
+      )}
+      {tabsRead && !seen ? (
+        <p className="m-0 min-w-0 text-cell text-muted" data-right-question-gate="">
+          {READ_FIRST_WORDS}
+        </p>
+      ) : null}
       <ul aria-label="Your answers" className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
-        {answers.map(answer => (
-          <li className="min-w-0" key={answer.key}>
-            <Button
-              busy={sending === answer.key}
-              busyLabel="Sending…"
-              className="min-h-[44px] w-full justify-start text-left"
-              data-right-question-answer={answer.label}
-              disabled={sending !== null}
-              onClick={() => void press(answer.key, () => give(ask, answer.body('')))}
-              type="button"
-              variant={NO_LABELS.includes(answer.label) ? 'outline' : 'primary'}
-            >
-              {answer.label}
-            </Button>
-            {reach(answer.label) === undefined ? null : (
-              <p
-                className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
-                data-right-question-reach=""
+        {answers.map(answer => {
+          const gives = NO_LABELS.includes(answer.label);
+          const tone = answerTone(right, answer.label);
+          return (
+            <li className="min-w-0" key={answer.key}>
+              <Button
+                busy={sending === answer.key}
+                busyLabel="Sending…"
+                className="min-h-[44px] w-full justify-start text-left"
+                data-right-question-answer={answer.label}
+                data-right-question-strong={answer === strong && tone !== 'danger' ? '' : undefined}
+                data-right-question-tone={tone}
+                disabled={sending !== null || (!gives && !allowed)}
+                onClick={() => void press(answer.key, () => give(ask, answer.body('')))}
+                type="button"
+                variant={tone === 'danger' ? 'destructive' : answer === strong ? 'primary' : 'secondary'}
               >
-                {reach(answer.label)}
-              </p>
-            )}
-          </li>
-        ))}
+                {answer.label}
+              </Button>
+              {details.get(answer.label) === undefined ? null : (
+                <p
+                  className="m-0 mt-1 min-w-0 break-words text-cell leading-base text-muted"
+                  data-right-question-reach=""
+                >
+                  {details.get(answer.label)}
+                </p>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {notice === null ? null : (
         <p className="m-0 min-w-0 break-words text-ui text-err" data-right-question-notice="" role="alert">
@@ -132,16 +213,19 @@ export function rightQuestionKind(
   return {
     list: async () => {
       const { page } = await readAskPage(client, ME_REQUESTS_QUERY);
-      const rows = page.rows.filter(row => row.waiting === 'owner' && isRightQuestion(row)).slice(0, MOST_CARDS);
+      const rows = page.rows.filter(row => row.waiting === 'owner' && isRightQuestionRow(row)).slice(0, MOST_CARDS);
       const read = await Promise.allSettled(
         rows.map(async row => ({
           ask: await readAsk(client, row.id),
-          tabs: await readAskTabs(client, row.id).catch((): readonly AskTabText[] => []),
+          ...(await readAskTabs(client, row.id).then(
+            (tabs): { readonly tabs: readonly AskTabText[]; readonly tabsRead: boolean } => ({ tabs, tabsRead: true }),
+            (): { readonly tabs: readonly AskTabText[]; readonly tabsRead: boolean } => ({ tabs: [], tabsRead: false }),
+          )),
         })),
       );
       return read.flatMap((each): RequestCard[] => {
         if (each.status !== 'fulfilled' || each.value.ask.state !== 'open') return [];
-        const { ask, tabs } = each.value;
+        const { ask, tabs, tabsRead } = each.value;
         return [
           {
             key: ask.id,
@@ -150,10 +234,17 @@ export function rightQuestionKind(
             rank: RIGHT_RANK,
             raisedAt: ask.at,
             // The version of the words this card shows: a rewritten question is a new card, and its half second of dead buttons starts again.
-            version: String(ask.version),
+            version: `${String(ask.version)}${tabsRead ? '' : '-unread'}`,
             title: plainTitle(ask.title),
             render: hooks => (
-              <RightQuestionCard ask={ask} give={give} onDone={hooks.onDone} onRefresh={hooks.onRefresh} tabs={tabs} />
+              <RightQuestionCard
+                ask={ask}
+                give={give}
+                onDone={hooks.onDone}
+                onRefresh={hooks.onRefresh}
+                tabs={tabs}
+                tabsRead={tabsRead}
+              />
             ),
           },
         ];
