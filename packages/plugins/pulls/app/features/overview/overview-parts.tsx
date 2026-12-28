@@ -15,7 +15,7 @@ import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { projectPagePath } from '../../lib/paths.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
-import { agoLabel } from '../list/model.ts';
+import { agoLabel, EMPTY_WORDS, emptyReason } from '../list/model.ts';
 import { CI_STATUS } from '../list/pull-row.tsx';
 import { LINK_ACCOUNT_WORDS, LOCAL_ONLY_WORDS, unwatched } from '../list/local-repos.ts';
 import { CUT_BY_BYTES_WORDS, readSoFar } from '../list/read-so-far.ts';
@@ -64,7 +64,12 @@ function useProjectView(client: PullsClient, project: string, speaks: boolean) {
   const view = reading.overview.projects.find(each => each.project === project);
   return view === undefined
     ? ({ sentence: <p className="m-0 text-meta text-muted">This daemon does not list this project yet.</p> } as const)
-    : ({ view, stale: reading.stale, local: reading.projects.get(project)?.local ?? [] } as const);
+    : ({
+        view,
+        stale: reading.stale,
+        local: reading.projects.get(project)?.local ?? [],
+        noRepo: reading.projects.get(project)?.noRepo === true,
+      } as const);
 }
 
 /** The quiet word at a heading's right: no line under it, and its press area is wider than the 24 px heading without pushing the block. */
@@ -474,6 +479,19 @@ export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate,
   const read = useProjectView(client, project, false);
   const now = useNow(nowMs);
   if ('sentence' in read) return <>{read.sentence}</>;
+  // Nothing was read from GitHub (no account, watch stopped, first read pending): "No open PRs" would be untrue. The Repositories part
+  // above already says why when it lists the project's own repositories; with none, the part says the reason itself.
+  if (read.view.repos.length === 0) {
+    if (read.local.length > 0) return null;
+    const reason = emptyReason(read.view, [], 'all', read.noRepo);
+    return reason === undefined ? null : (
+      <Part id="open-prs" title="Open PRs">
+        <p className="m-0 text-meta text-muted" data-overview-open-prs-empty={reason} role="status">
+          {EMPTY_WORDS[reason]}
+        </p>
+      </Part>
+    );
+  }
   const all = openPullsOf(read.view);
   const names = read.view.repos.map(repo => repo.repo);
   const single = read.view.repos.length === 1;
