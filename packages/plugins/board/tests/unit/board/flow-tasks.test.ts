@@ -65,7 +65,7 @@ const build = (card: Task, tell?: FerretTasksPorts['tell']) => {
         void told.push({ ferret, message, key, options })),
   } as FerretTasksPorts);
   focus.focused.set('child', { id: 'F2' });
-  return { subject, ports, warnings, told };
+  return { subject, ports, warnings, told, focus };
 };
 
 const stored = (ports: ServiceWorld): Task => ports.store.cards.get('F2') as Task;
@@ -108,10 +108,26 @@ describe('a Discovery that a ferret says it is through with', () => {
   });
 
   it('should not take the words of a ferret that does not hold it as the answer: it stays open and its holder is not told', async () => {
-    const { subject, ports, told } = build(discovery({ assignee: 'another' }));
+    const { subject, ports, told, warnings } = build(discovery({ assignee: 'another' }));
 
     await subject.signalled('child', 'It is the cache.');
 
+    should(warnings).have.length(1);
+    should(warnings[0]).containEql("could not record child's done on its task: only the owner");
+    should(stored(ports).history.map(event => event.type)).not.containEql('note');
+    should(stored(ports).work.stage).equal('work');
+    should(stored(ports).work.answer).be.undefined();
+    should(told).be.empty();
+  });
+
+  it('should tell nobody when the lead that owns it says a plain done while its helper still holds it: the helper will answer', async () => {
+    const { subject, ports, told, warnings, focus } = build(discovery());
+    focus.focused.set('lead', { id: 'F2' });
+
+    await subject.signalled('lead', undefined);
+
+    should(warnings).be.empty();
+    should(stored(ports).history.map(event => event.type)).containEql('note');
     should(stored(ports).work.stage).equal('work');
     should(stored(ports).work.answer).be.undefined();
     should(told).be.empty();
