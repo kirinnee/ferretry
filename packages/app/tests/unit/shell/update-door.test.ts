@@ -114,6 +114,24 @@ describe('one press on a machine that is behind', () => {
     expect(world.pressed).toBe(2);
   });
 
+  test('after a way back the machine names a cut-off update that is none; a page that did not follow one says nothing of it', async () => {
+    // The copy was made in the middle of the update, so it holds the note of that update and no report of its end.
+    const { store, world, look } = page(door({ last: { ok: false, ended: 'the press before the way back' } }));
+    await settle();
+    expect(store.view().phase).toBe('open');
+    expect(updateNowWords(store.view())).not.toContain('did not work');
+    await look(30_000);
+    expect(store.view().phase).toBe('open');
+    // The next press is judged by its own end.
+    await store.press();
+    world.answer = door({ last: { ok: false, ended: 'the press before the way back' } });
+    await look();
+    expect(store.view().phase).toBe('updating');
+    world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
+    await look();
+    expect(store.view().phase).toBe('done');
+  });
+
   test('a page loaded in the middle of an update follows it', async () => {
     const { store } = page(door({ running: true }));
     await settle();
