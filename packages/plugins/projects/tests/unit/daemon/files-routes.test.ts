@@ -14,16 +14,28 @@ import {
   filesRoute as readOver,
   filesStatusRoute as statusOver,
 } from '../../../daemon/features/files/routes.ts';
+import type { ProjectLists } from '../../../daemon/features/files/beside.ts';
+import type { LookAtNames } from '../../../daemon/features/files/look.ts';
+import type { ProjectRegistry } from '../../../daemon/lib/registry.ts';
+import { EVERYTHING, listsOver } from './files-lists-support.ts';
 import { fakeMachine, registryOver } from './support.ts';
+
+/** The routes of one daemon share one `ProjectLists`; the tests hand a cache around. */
+const shared = new WeakMap<ProjectIndexCache, ProjectLists>();
+const listsOf = (cache: ProjectIndexCache): ProjectLists => {
+  const lists = shared.get(cache) ?? listsOver(cache);
+  shared.set(cache, lists);
+  return lists;
+};
 
 /** The fake machine's home is `/work`, so its project `/work/alpha` is INSIDE it: the outside-home gate is never asked. */
 const IN_HOME: FilePlace = { home: async () => '/work', resolve: async path => path.replace(/(?<=.)\/+$/u, '') };
-const filesRoute = (...args: [Parameters<typeof readOver>[0], Parameters<typeof readOver>[1], FilePlace?]) =>
-  readOver(args[0], args[1], args[2] ?? IN_HOME);
-const filesStatusRoute = (...args: [Parameters<typeof readOver>[0], Parameters<typeof readOver>[1], FilePlace?]) =>
-  statusOver(args[0], args[1], args[2] ?? IN_HOME);
-const filesRescanRoute = (...args: [Parameters<typeof readOver>[0], Parameters<typeof readOver>[1], FilePlace?]) =>
-  rescanOver(args[0], args[1], args[2] ?? IN_HOME);
+const filesRoute = (registry: ProjectRegistry, cache: ProjectIndexCache, place = IN_HOME, look = EVERYTHING) =>
+  readOver(registry, listsOf(cache), place, look);
+const filesStatusRoute = (registry: ProjectRegistry, cache: ProjectIndexCache, place = IN_HOME, look = EVERYTHING) =>
+  statusOver(registry, listsOf(cache), place, look);
+const filesRescanRoute = (registry: ProjectRegistry, cache: ProjectIndexCache, place = IN_HOME, look = EVERYTHING) =>
+  rescanOver(registry, listsOf(cache), place, look);
 
 type Decision = { allowed: boolean; refusal: string; steppedUp?: boolean };
 const callWith = (
@@ -118,6 +130,81 @@ describe('GET /v1/projects/:id/files', () => {
 
     expect(none.files).toHaveLength(3);
     expect(blank).toEqual(none);
+  });
+
+  test('a search counts only what the daemon let through: a private name somebody types is "nothing", never "0 of 1"', async () => {
+    const { registry, cache, id } = await setup();
+    const withoutReadme: LookAtNames = async (project, named) => {
+      const paths = named.paths.filter(path => path !== 'README.md');
+      return await EVERYTHING(project, { ...named, paths });
+    };
+    const ask = async (query: Record<string, string>) =>
+      ProjectFilesAnswerSchema.parse(
+        answer(await filesRoute(registry, cache, IN_HOME, withoutReadme)(callWith({ id }, query))).json,
+      );
+
+    const typed = await ask({ q: 'README.md' });
+    expect({ files: typed.files, total: typed.total, more: typed.more }).toEqual({
+      files: [],
+      total: 0,
+      more: undefined,
+    });
+    // Two match, one is private: with room for one, nothing says that there was another.
+    const narrow = await ask({ q: 'readme', limit: '1' });
+    expect({ files: narrow.files, total: narrow.total, more: narrow.more }).toEqual({
+      files: [entry('src/readme.ts')],
+      total: 1,
+      more: undefined,
+    });
+  });
+
+  test('a full page says that there are more, with no number for a search and about how many for the whole project', async () => {
+    const { registry, cache, id } = await setup();
+    const ask = async (query: Record<string, string>) =>
+      ProjectFilesAnswerSchema.parse(answer(await filesRoute(registry, cache)(callWith({ id }, query))).json);
+
+    expect(await ask({ q: 'readme', limit: '1' })).toMatchObject({ total: 1, more: true });
+    expect(await ask({ limit: '2' })).toMatchObject({ total: 3, more: true });
+    expect((await ask({ limit: '3' })).more).toBeUndefined();
+  });
+
+  test('a refused name does not make a full page look like all there is', async () => {
+    const paths = Array.from({ length: 230 }, (_, at) => `f${String(at).padStart(3, '0')}.ts`);
+    const { registry, cache, id } = await setup(async () => ({ ...READY, files: paths.map(entry) }));
+    const look: LookAtNames = async (project, named) =>
+      await EVERYTHING(project, { ...named, paths: named.paths.filter(path => path !== 'f003.ts') });
+
+    const got = ProjectFilesAnswerSchema.parse(
+      answer(await filesRoute(registry, cache, IN_HOME, look)(callWith({ id }, { q: 'f', limit: '200' }))).json,
+    );
+    expect(got.files).toHaveLength(200);
+    expect(got.more).toBe(true);
+  });
+
+  test('the largest folders and the worktrees are names too: one the daemon refuses is left out without a word', async () => {
+    const { registry, cache, id } = await setup(async () => ({
+      ...READY,
+      summary: {
+        ...READY.summary,
+        biggestFolders: [
+          { folder: 'secret-place', files: 9 },
+          { folder: 'src', files: 2 },
+        ],
+        nestedWorktrees: ['secret-place/tree', 'trees/a'],
+      },
+    }));
+    const look: LookAtNames = async (project, named) => {
+      const all = await EVERYTHING(project, named);
+      return { ...all, folders: new Set([...all.folders].filter(folder => !folder.startsWith('secret-place'))) };
+    };
+
+    for (const route of [filesRoute, filesStatusRoute, filesRescanRoute]) {
+      const got = answer(await route(registry, cache, IN_HOME, look)(callWith({ id })));
+      const { index } = got.json as { index?: { biggestFolders: unknown; nestedWorktrees: unknown } };
+      expect(index?.biggestFolders).toEqual([{ folder: 'src', files: 2 }]);
+      expect(index?.nestedWorktrees).toEqual(['trees/a']);
+      expect(JSON.stringify(got.json)).not.toContain('secret-place');
+    }
   });
 
   test('refuses what it cannot read: an unknown parameter, a bad limit, a control character, a bad or unknown project', async () => {

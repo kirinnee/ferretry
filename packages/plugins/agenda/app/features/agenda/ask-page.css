@@ -352,6 +352,12 @@
   align-items: baseline;
   column-gap: var(--gap-sm);
 }
+/* The command of such a question begins with a short line ("gh pr comment"): Copy stands beside it and needs no line of its own. */
+@media (hover: none), (max-width: 767.98px) {
+  .fy-ask-sheet[data-lasting] .fy-code > pre::before {
+    height: 8px;
+  }
+}
 /* The word a risky yes needs, right above its button. */
 .fy-ask-confirm {
   display: flex;

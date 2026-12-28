@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ApiError, type FetchPort } from '@ferretry/kernel/contract';
 import { FetchGithubHttp } from '../../../daemon/adapters/github-http.ts';
+import { breathe } from '../../support/breathe.ts';
 
 const TOKEN = 'ghu_FAKE_TOKEN_FOR_THE_TEST_0123456789';
 const R = '[redacted]';
@@ -57,7 +58,7 @@ const loopback: FetchPort = {
     return await fetch(`http://127.0.0.1:${server.port}${target.pathname}${target.search}`, { ...init, headers });
   },
 };
-const http = new FetchGithubHttp(loopback);
+const http = new FetchGithubHttp(loopback, breathe);
 /** What `api.github.com` itself answered, as the reader reported it (emptied by `world`). */
 const reported: number[] = [];
 const world = (next: Record<string, () => Response | Promise<Response>>) => {

@@ -24,7 +24,7 @@ export const projectPageRoutes = (project: {
     unreadable: [],
     truncated: false,
   },
-  [BOARD_SWITCH]: { projectId: project.id, on: false, setBy: 'default', setAt: null },
+  [BOARD_SWITCH]: { projectId: project.id, on: true, setBy: 'default', setAt: null },
   [WORKTREES]: { worktrees: [], managedRoot: '/home/fake/.ferretry-worktrees' },
   [LIST]: (call: { readonly query?: Readonly<Record<string, string>> }) => listAnswer(call.query?.commonDir ?? '', []),
 });
