@@ -17,6 +17,7 @@ export * from './files.ts';
 export * from './poke.ts';
 export * from './job-log.ts';
 export * from './merge.ts';
+export * from './merge-card.ts';
 export * from './repo-facts.ts';
 export * from './app-hooks.ts';
 export * from './ferret-project.ts';

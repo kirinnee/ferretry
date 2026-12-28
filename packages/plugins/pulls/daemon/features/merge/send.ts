@@ -1,7 +1,7 @@
 /**
  * The one write a merge is: `PUT .../pulls/N/merge` through Git accounts' seam, pinned to the head commit the person saw.
- * No token (the seam places it), no GitHub text passed on (a status and a few phrases are READ to choose our own
- * sentence), no retry: a call that may have reached GitHub answers `unknown`, never "did not merge".
+ * No token (the seam places it); GitHub's text is only READ to choose our own sentence, except on a merge card, which has no page around it and
+ * says GitHub's own reason whole, as a quote ({@link cardRefusalOf}); no retry: a call that may have reached GitHub answers `unknown`, never "did not merge".
  */
 import type { GitAccountId, GitAccountsApi, MergeMethod } from '@ferretry/plugin-git-accounts/contract';
 import { MERGE_CODES, PULLS_CODES } from '../../../contract/index.ts';
@@ -19,7 +19,10 @@ const refuse = (status: number, code: string, message: string): Refused => ({
   refusal: { status, code, message },
 });
 
-/** GitHub's own words, read only to pick one of ours. */
+/** GitHub's reason is a sentence or two; more of it is not a reason. */
+const REASON_CHARS = 400;
+
+/** GitHub's own words. */
 const messageOf = (body: unknown): string =>
   typeof (body as { message?: unknown } | null)?.message === 'string' ? (body as { message: string }).message : '';
 
@@ -67,10 +70,22 @@ export function refusalOf(status: number, body: unknown): Refused {
   }
 }
 
+/** What a merge card says of the same answer: which account it was, and GitHub's own reason. */
+export function cardRefusalOf(status: number, body: unknown, login: string): Refused {
+  const ours = refusalOf(status, body);
+  const { code } = ours.refusal;
+  if (code === PULLS_CODES.paused) return ours;
+  const said = messageOf(body).replaceAll(/\s+/gu, ' ').trim().slice(0, REASON_CHARS);
+  const reason = said === '' ? ours.refusal.message : `GitHub says: “${said}”`;
+  return refuse(ours.refusal.status, code, `GitHub did not let @${login} merge it. ${reason}`);
+}
+
 export async function sendMerge(
   accounts: Pick<GitAccountsApi, 'mergePull'>,
   target: { readonly account: GitAccountId; readonly owner: string; readonly name: string; readonly number: number },
   request: { readonly method: MergeMethod; readonly sha: string },
+  /** Pressed on a card, as this login. */
+  cardAs?: string,
 ): Promise<Sent> {
   const answer = await accounts.mergePull(target.account, {
     owner: target.owner,
@@ -87,5 +102,7 @@ export async function sendMerge(
     return { kind: 'done', value: sha === undefined ? {} : { sha } };
   }
   if (answer.status >= 200 && answer.status < 300) return { kind: 'unknown' };
-  return refusalOf(answer.status, answer.body);
+  return cardAs === undefined
+    ? refusalOf(answer.status, answer.body)
+    : cardRefusalOf(answer.status, answer.body, cardAs);
 }

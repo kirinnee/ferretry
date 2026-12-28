@@ -4632,6 +4632,16 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/pulls/:project/:repo/:number/merge-card",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "filesystem",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/pulls/:project/:repo/:number/merge-state",
       "minimum": "operator",
       "caller": "person",

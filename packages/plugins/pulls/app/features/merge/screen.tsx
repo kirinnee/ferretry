@@ -1,0 +1,259 @@
+/**
+ * (The file is named `screen.tsx` so the package's knip entry pattern for lazily loaded views covers it.)
+ * ONE MERGE CARD, LIVE: `%merge:octo/demo#7` alone in a paragraph of a ferret's own words (which texts and which paragraphs is the reader's to
+ * say: Conversation's `with-merge-cards.ts`), and the question a ferret's `gh pr merge` asks (the agenda mounts the same card). It is read when it comes near the screen, again when the daemon says the project's pull requests
+ * changed, and on a slow beat while it is open and in sight.
+ *
+ *  - WHAT IS PRESSED IS WHAT WAS SEEN. A new head, another branch or another way of merging under a button that could be pressed takes the
+ *    button away until "Show the new version"; the daemon compares all three once more at the press.
+ *  - NO PRESS BY CHANCE. The button does nothing for half a second after the card came, became ready or moved on the screen (a chat grows while
+ *    it is read), and a press on one card stops them all for that long: two cards under one finger are one merge at most.
+ *  - ONLY THE PROJECT THE TEXT STANDS IN, read and merged as that project's account; any other repository is one sentence.
+ */
+import { type LinkPlace, useLinkPlace, useRead, useViewPlace, whileVisible } from '@ferretry/app';
+import { useNear } from '@ferretry/app/ui';
+import type { AppComponent, RendererProps } from '@ferretry/kernel/manifest';
+import { type MouseEvent, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { z } from 'zod';
+import { type MergeCard, PullsChanged } from '../../../contract/index.ts';
+import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
+import { pageOfThing } from '../../lib/open-thing.ts';
+import { projectReposOf, repoKey } from '../../lib/project-repos.ts';
+import { type CardPress, MergeCardView } from './merge-card-view.tsx';
+import { type MergePhase, useMerge } from './use-merge.ts';
+
+/** How long the button does nothing after the card came, became ready or moved, and after any press on a card. */
+export const SETTLE_MS = 500;
+/** How often a card that can be pressed looks whether it has moved. */
+const LOOK_MS = 100;
+/** A card that is open and in sight is read again this often; the daemon's own word comes first. */
+const BEAT_MS = 45_000;
+/** Less than this is no move: a pixel of rounding, a font arriving. */
+const MOVED_PX = 4;
+
+export const NOT_THIS_PROJECT = 'It is not a pull request of this project, so it cannot be merged from here.';
+const NO_PROJECT = 'Ferretry could not read which project this is, so it cannot be merged from here.';
+const NOT_READ_NOW = 'Ferretry could not read it again just now.';
+
+const Named = z.object({ repo: z.string(), number: z.number().int().positive() });
+
+/** Says whether the card can speak for the merge here: `false` when it could not be read or is not this project's, so another way must stand. */
+type OnStands = (stands: boolean) => void;
+const standsOf = (value: unknown): OnStands | undefined => {
+  const given = (value as { readonly onStands?: unknown } | null)?.onStands;
+  return typeof given === 'function' ? (given as OnStands) : undefined;
+};
+function useSaidStands(onStands: OnStands | undefined, stands: boolean | undefined): void {
+  useEffect(() => {
+    if (stands !== undefined) onStands?.(stands);
+  }, [onStands, stands]);
+}
+
+/** When any card was last pressed: one finger, one merge. */
+let lastPress = Number.NEGATIVE_INFINITY;
+
+/** What a press would merge: another one of these is another merge. */
+const whatOf = (card: MergeCard): string => JSON.stringify([card.headSha, card.baseRef, card.method, card.account.id]);
+
+/** Whether a press may count now: the card has stood still, as it is, for {@link SETTLE_MS}. */
+function useStoodStill(box: RefObject<HTMLElement | null>, ready: boolean, what: string | undefined): () => boolean {
+  const since = useRef(Number.POSITIVE_INFINITY);
+  const at = useRef<number | undefined>(undefined);
+  const look = useCallback((): void => {
+    const top = box.current?.getBoundingClientRect().top;
+    if (top === undefined) return;
+    if (at.current === undefined || Math.abs(top - at.current) > MOVED_PX) since.current = performance.now();
+    at.current = top;
+  }, [box]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another thing to merge under the same button starts the time anew, though it is read nowhere inside.
+  useEffect(() => {
+    if (!ready) return undefined;
+    at.current = undefined;
+    look();
+    const every = setInterval(look, LOOK_MS);
+    return () => clearInterval(every);
+  }, [ready, what, look]);
+  return useCallback(() => {
+    look();
+    const now = performance.now();
+    return now - since.current >= SETTLE_MS && now - lastPress >= SETTLE_MS;
+  }, [look]);
+}
+
+const pressOf = (phase: MergePhase): CardPress =>
+  phase.status === 'sending' || phase.status === 'unknown'
+    ? { status: phase.status }
+    : phase.status === 'failed'
+      ? phase
+      : { status: 'idle' };
+
+function OpenCard({
+  client,
+  address,
+  daemon,
+  ferret,
+  onStands,
+  refused,
+}: {
+  readonly refused: boolean;
+  readonly client: PullsClient;
+  readonly address: PullAddress;
+  readonly daemon: string | undefined;
+  readonly ferret: string | undefined;
+  readonly onStands: OnStands | undefined;
+}) {
+  const api = pullsApi(client);
+  const { project, owner, name, number } = address;
+  const { value, error, refresh } = useRead(
+    call => api.card({ params: pullParams({ project, owner, name, number }), quiet: true, ...call }),
+    [api, project, owner, name, number],
+    { every: card => (card === undefined || card.state === 'open' ? BEAT_MS : undefined), onReturn: true },
+  );
+  useEffect(() => {
+    const changed = whileVisible(() => void refresh());
+    return client.subscribe?.(PullsChanged, change => {
+      if (change.project === project && (change.numbers === undefined || change.numbers.includes(number))) changed();
+    });
+  }, [client, refresh, project, number]);
+
+  useSaidStands(
+    onStands,
+    value === undefined
+      ? error === undefined
+        ? undefined
+        : false
+      : value.stand !== 'queue' && value.stand !== 'switched-off',
+  );
+
+  const box = useRef<HTMLDivElement | null>(null);
+  const { phase, mergeCard, clear } = useMerge(client, address, value?.account, {
+    onChanged: () => void refresh(),
+    onAccountChanged: () => void refresh(),
+  });
+  // What stood under the button when it could last be pressed; it stays until the reader looks again.
+  const [seen, setSeen] = useState<string | undefined>(undefined);
+  const what = value === undefined ? undefined : whatOf(value);
+  const ready = value?.stand === 'ready';
+  useEffect(() => {
+    if (ready) setSeen(current => current ?? what);
+  }, [ready, what]);
+  const moved = seen !== undefined && what !== undefined && seen !== what && value?.state === 'open';
+  const still = useStoodStill(box, ready && !moved, what);
+
+  if (value === undefined)
+    return (
+      <p className="m-0 text-meta text-muted" ref={box} role="status">
+        {owner}/{name} #{number}
+        {error === undefined ? '' : `: ${reasonOf(error)}`}
+      </p>
+    );
+  const page =
+    daemon === undefined
+      ? undefined
+      : pageOfThing(daemon, { kind: 'pull', project, owner, name, number, tab: 'files' });
+  const merged = phase.status === 'merged' && value.state === 'open';
+  const card: MergeCard = merged
+    ? { ...value, state: 'merged', stand: 'merged' }
+    : error !== undefined && value.state === 'open'
+      ? { ...value, stand: 'not-known-yet', words: NOT_READ_NOW }
+      : value;
+  const lookAgain = (): void => {
+    clear();
+    // Looked at from now on: what comes after this is another change.
+    setSeen(ready ? what : undefined);
+    void refresh();
+  };
+  return (
+    <div ref={box}>
+      <MergeCardView
+        card={card}
+        onLookAgain={lookAgain}
+        onMerge={() => {
+          if (!still()) return;
+          lastPress = performance.now();
+          void mergeCard(value.method, value.headSha, {
+            baseRef: value.baseRef,
+            ...(ferret === undefined ? {} : { ferret }),
+          });
+        }}
+        onOpen={(event: MouseEvent<HTMLAnchorElement>) => {
+          if (page?.here() === true) event.preventDefault();
+        }}
+        refused={refused}
+        press={moved && phase.status !== 'sending' ? { status: 'moved' } : pressOf(phase)}
+        to={page?.to}
+      />
+    </div>
+  );
+}
+
+function PlacedCard({
+  client,
+  place,
+  repo,
+  number,
+  onStands,
+}: {
+  readonly client: PullsClient;
+  readonly place: LinkPlace;
+  readonly repo: string;
+  readonly number: number;
+  readonly onStands: OnStands | undefined;
+}) {
+  const view = useViewPlace();
+  const daemon = view?.daemon;
+  // Only what the daemon has refused this device hides the button; the route decides again at the press.
+  const refused = view?.authority('secrets', 'configure').kind === 'refused';
+  const places = projectReposOf(client);
+  const placeId = JSON.stringify(place);
+  const subscribe = useCallback(
+    (listener: () => void) => places.watch(JSON.parse(placeId) as LinkPlace, listener),
+    [places, placeId],
+  );
+  const version = useSyncExternalStore(subscribe, () => places.known(place).version);
+  const { answer } = places.known(place);
+  const [owner = '', name = ''] = repo.split('/');
+  const held = answer?.repos.get(repoKey({ owner, name }));
+  const none = answer === undefined || held === undefined;
+  useSaidStands(onStands, none && version > 0 ? false : undefined);
+  if (none)
+    return (
+      <p className="m-0 text-meta text-muted" data-merge-card-none="" role="status">
+        {repo} #{number}
+        {version === 0 ? '' : `: ${answer === undefined ? NO_PROJECT : NOT_THIS_PROJECT}`}
+      </p>
+    );
+  return (
+    <OpenCard
+      address={{ project: answer.project, owner: held.owner, name: held.name, number }}
+      client={client}
+      daemon={daemon}
+      ferret={'ferret' in place ? place.ferret : undefined}
+      onStands={onStands}
+      refused={refused}
+    />
+  );
+}
+
+/** `reference:%merge`: what Conversation mounts for the token. The value is the repository and the number, and nothing a ferret worded. */
+export const createMergeCard = (client: PullsClient): AppComponent<RendererProps> =>
+  function MergeCardRenderer({ value }: RendererProps) {
+    const place = useLinkPlace();
+    const box = useRef<HTMLDivElement | null>(null);
+    const near = useNear(box);
+    const named = Named.safeParse(value);
+    useSaidStands(standsOf(value), place === null ? false : undefined);
+    if (!named.success) return null;
+    const { repo, number } = named.data;
+    return (
+      <div data-merge-card-of={`${repo}#${number}`} ref={box}>
+        {place === null || !near ? (
+          <p className="m-0 text-meta text-muted">
+            {repo} #{number}
+          </p>
+        ) : (
+          <PlacedCard client={client} number={number} onStands={standsOf(value)} place={place} repo={repo} />
+        )}
+      </div>
+    );
+  };

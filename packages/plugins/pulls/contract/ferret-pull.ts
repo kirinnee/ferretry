@@ -110,6 +110,10 @@ export const PR_FLOW_INSTRUCTION = [
   'A push or `gh` refusal that names the repository or account means this folder is the wrong repository or account: stop and say so.',
 ].join('\n');
 
+/** One line more where the project lets a ferret ask for a merge (Ask me, or On): the card the person merges on. On Never it is not said. */
+export const MERGE_CARD_INSTRUCTION =
+  'A pull request that is ready: put `%merge:<owner>/<repo>#<number>` alone in a paragraph of your message or your agenda item. The person merges on that card and you are told; ask nothing beside it.';
+
 /** The route's declaration (the manifest files it; a manifest imports contracts only). A ferret asks about ITSELF. */
 export const FERRET_PULL_ROUTE_OPTIONS = {
   minimum: 'operator',

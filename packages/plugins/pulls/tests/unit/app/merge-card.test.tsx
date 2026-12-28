@@ -1,0 +1,343 @@
+/** The merge card in the page: what a person sees at each stand, and that a press by chance, or on something that has changed, merges nothing. */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { type Authority, LinkPlaceProvider } from '@ferretry/app';
+import {
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+  settleUntil,
+  WithViewPlace,
+} from '@ferretry/app/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
+import { createMergeCard, NOT_THIS_PROJECT, SETTLE_MS } from '../../../app/features/merge/screen.tsx';
+import { MOVED_WORDS, NOT_THIS_DEVICE, UNREVIEWED_WORDS } from '../../../app/features/merge/merge-card-view.tsx';
+import type { ReactNode } from 'react';
+import type { PullsClient } from '../../../app/lib/client.ts';
+import { CARD_WORDS, type MergeCard } from '../../../contract/index.ts';
+
+const PROJECT = '11111111-1111-4111-8111-111111111111';
+const HEAD = 'b'.repeat(40);
+const card = (over: Partial<MergeCard> = {}): MergeCard => ({
+  repo: { provider: 'github', owner: 'octo', name: 'demo' },
+  number: 7,
+  title: 'Sort the baskets',
+  author: { login: 'alice-fake' },
+  state: 'open',
+  headRef: 'feat/baskets',
+  baseRef: 'main',
+  headSha: HEAD,
+  changedFiles: 6,
+  additions: 214,
+  deletions: 38,
+  checks: { total: 14, failed: 0, waiting: 0 },
+  method: 'squash',
+  account: { id: 'github-4242', login: 'me-fake' } as MergeCard['account'],
+  stand: 'ready',
+  fetchedAt: '2026-12-28T12:00:00.000Z',
+  ...over,
+});
+
+interface Sent {
+  readonly body: Record<string, unknown>;
+  readonly route: string;
+}
+
+let clock: ManualClock | undefined;
+let putBack: (() => void) | undefined;
+const mounts: Mounted[] = [];
+afterEach(async () => {
+  for (const each of mounts.splice(0)) await each.unmount();
+  clock?.restore();
+  clock = undefined;
+  putBack?.();
+  putBack = undefined;
+});
+
+/** A daemon with one card, on a clock the test moves. */
+async function open(
+  first: MergeCard,
+  options: {
+    merge?: () => unknown;
+    repo?: string;
+    copies?: number;
+    onStands?: (stands: boolean) => void;
+    authority?: Authority;
+  } = {},
+) {
+  // Nothing can be watched, so every card is near the screen.
+  putBack = rememberOwn(globalThis, 'IntersectionObserver');
+  Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: undefined });
+  clock = installManualClock();
+  const now = { card: first, changed: (_: unknown): void => {} };
+  const sent: Sent[] = [];
+  const client: PullsClient = {
+    call: (async (route: string, init?: { body?: Record<string, unknown> }) => {
+      if (route.endsWith('/merge-card')) return now.card;
+      if (route.endsWith('/merge')) {
+        sent.push({ route, body: init?.body ?? {} });
+        return options.merge?.() ?? { kind: 'merged', replayed: false };
+      }
+      return {
+        outcome: 'project',
+        project: PROJECT,
+        name: 'harbor',
+        watch: true,
+        repos: [{ repo: { provider: 'github', owner: 'octo', name: 'demo' }, ci: 'not-read', word: 'Not read yet' }],
+        elsewhere: [],
+      };
+    }) as PullsClient['call'],
+    subscribe: ((event: { name?: string }, listener: (payload: unknown) => void) => {
+      if (event.name === 'pulls.changed') now.changed = listener;
+      return () => undefined;
+    }) as unknown as NonNullable<PullsClient['subscribe']>,
+  };
+  const Card = createMergeCard(client) as unknown as (props: { readonly value: unknown }) => ReactNode;
+  const value = {
+    repo: options.repo ?? 'octo/demo',
+    number: 7,
+    ...(options.onStands === undefined ? {} : { onStands: options.onStands }),
+  };
+  const cards = (
+    <LinkPlaceProvider ferret="ferret-1">
+      {['a', 'b'].slice(0, options.copies ?? 1).map(each => (
+        <Card key={each} value={value} />
+      ))}
+    </LinkPlaceProvider>
+  );
+  const { authority } = options;
+  const mounted = await mount(
+    authority === undefined ? (
+      cards
+    ) : (
+      <WithViewPlace
+        place={{
+          daemon: 'd1',
+          machine: 'harbor',
+          online: true,
+          authority: (capability, axis) =>
+            capability === 'secrets' && axis === 'configure' ? authority : { kind: 'open' },
+          authorityOf: () => ({ kind: 'open' }),
+          press: async act => await act(),
+        }}
+      >
+        {cards}
+      </WithViewPlace>
+    ),
+  );
+  mounts.push(mounted);
+  const root = mounted.container;
+  const shows = (text: string) =>
+    settleUntil(
+      () => root.textContent?.includes(text) === true,
+      () => `"${text}" in: ${root.textContent}`,
+      interact,
+    );
+  const button = (label: string, at = 0) =>
+    must(
+      [...root.querySelectorAll('button')].filter(each => each.textContent?.trim() === label)[at],
+      `the button ${label}`,
+    );
+  const still = async (milliseconds = SETTLE_MS + 100) => await interact(() => clock?.advance(milliseconds));
+  return {
+    now,
+    sent,
+    root,
+    shows,
+    button,
+    still,
+    press: async (label: string, at = 0) => await interact(() => button(label, at).click()),
+  };
+}
+
+describe('a merge card', () => {
+  it('says what merges, into what, how and as whom, and merges it with one press', async () => {
+    const w = await open(card());
+    await w.shows('Sort the baskets');
+    for (const words of [
+      'octo/demo #7',
+      'feat/baskets',
+      'into',
+      'main',
+      '@alice-fake',
+      '6 files',
+      '+214',
+      '−38',
+      'All 14 checks passed',
+    ])
+      expect(w.root.textContent).toContain(words);
+    expect(w.root.textContent).toContain('Squashed into one commit, as @me-fake on GitHub.');
+    await w.still();
+    await w.press('Merge');
+    await w.shows(CARD_WORDS.merged);
+    expect(w.sent.map(each => each.body)).toEqual([
+      {
+        method: 'squash',
+        sha: HEAD,
+        account: { id: 'github-4242', login: 'me-fake' },
+        card: { baseRef: 'main', ferret: 'ferret-1' },
+      },
+    ]);
+    expect([...w.root.querySelectorAll('button')].map(each => each.textContent)).toEqual([]);
+  });
+
+  it('does nothing for half a second after it was drawn', async () => {
+    const w = await open(card());
+    await w.shows('Merge');
+    await w.press('Merge');
+    await w.still(SETTLE_MS - 100);
+    await w.press('Merge');
+    expect(w.sent).toEqual([]);
+    await w.still(200);
+    await w.press('Merge');
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it('does nothing for half a second after it has moved on the screen', async () => {
+    const w = await open(card());
+    await w.shows('Merge');
+    await w.still();
+    const box = must(w.root.querySelector('[data-merge-card]')?.parentElement, 'the card');
+    box.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
+    await w.press('Merge');
+    expect(w.sent).toEqual([]);
+    await w.still();
+    await w.press('Merge');
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it('two cards under one finger are one merge at most', async () => {
+    const w = await open(card(), { copies: 2, merge: () => new Promise(() => undefined) });
+    await settleUntil(() => w.root.querySelectorAll('[data-merge-card-button]').length === 2, 'two cards', interact);
+    await w.still();
+    await interact(() => {
+      for (const each of w.root.querySelectorAll<HTMLButtonElement>('[data-merge-card-button]')) each.click();
+    });
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it.each<readonly [string, Partial<MergeCard>]>([
+    ['a new push', { headSha: 'c'.repeat(40) }],
+    ['another branch to go into', { baseRef: 'release' }],
+    ['another way of merging', { method: 'merge' }],
+  ])('%s takes the button away until the person has looked', async (_name, over) => {
+    const w = await open(card());
+    await w.shows('Merge');
+    await w.still();
+    w.now.card = card(over);
+    await interact(() => w.now.changed({ project: PROJECT, numbers: [7] }));
+    await w.shows(MOVED_WORDS);
+    expect([...w.root.querySelectorAll('button')].map(each => each.textContent)).toEqual(['Show the new version']);
+    await w.press('Show the new version');
+    await w.shows('Merge');
+    await w.press('Merge');
+    expect(w.sent).toEqual([]);
+    await w.still();
+    await w.press('Merge');
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it('a device that may not merge has no Merge and one line that says so; one that only has to confirm has it', async () => {
+    const limited = await open(card(), { authority: { kind: 'refused', refusal: 'device-not-granted' } });
+    await limited.shows(NOT_THIS_DEVICE);
+    expect(limited.root.textContent).toContain('Sort the baskets');
+    expect([...limited.root.querySelectorAll('button')]).toEqual([]);
+    clock?.restore();
+    putBack?.();
+    const confirms = await open(card(), { authority: { kind: 'step-up' } });
+    await confirms.shows('Squashed into one commit, as @me-fake on GitHub.');
+    expect(confirms.button('Merge').disabled).toBe(false);
+    expect(confirms.root.textContent).not.toContain(NOT_THIS_DEVICE);
+  });
+
+  it('a second push after "Show the new version" takes the button away again', async () => {
+    const w = await open(card());
+    await w.shows('Merge');
+    for (const head of ['c', 'd']) {
+      w.now.card = card({ headSha: head.repeat(40) });
+      await interact(() => w.now.changed({ project: PROJECT, numbers: [7] }));
+      await w.shows(MOVED_WORDS);
+      await w.press('Show the new version');
+      await w.shows('Merge');
+    }
+  });
+
+  it.each<readonly [string, Partial<MergeCard>, string]>([
+    ['checks that run', { stand: 'checks-running', checks: { total: 14, failed: 0, waiting: 3 } }, 'Checks running'],
+    ['checks that failed', { stand: 'checks-failed', checks: { total: 14, failed: 2, waiting: 0 } }, 'Checks failed'],
+    ['conflicts', { stand: 'conflicts' }, 'Conflicts'],
+  ])('%s are said on the button, which merges nothing', async (_name, over, label) => {
+    const w = await open(card(over));
+    await w.shows(label);
+    await w.still();
+    expect(w.button(label).disabled).toBe(true);
+    await w.press(label);
+    expect(w.sent).toEqual([]);
+  });
+
+  it('with the switch on Never there is no Merge, only where to change it', async () => {
+    const w = await open(card({ stand: 'switched-off' }));
+    await w.shows(CARD_WORDS['switched-off']);
+    expect(w.root.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('no checks are said as none, and a fork and an unfinished review are said, with the plain button', async () => {
+    const w = await open(card({ checks: { total: 0, failed: 0, waiting: 0 }, fork: 'mallory-fake', unreviewed: true }));
+    await w.shows('No checks ran');
+    expect(w.root.textContent).toContain('From a fork of @mallory-fake');
+    expect(w.root.textContent).toContain(UNREVIEWED_WORDS);
+    expect(w.button('Merge').className).not.toContain('primary');
+  });
+
+  it('a refusal stands whole, with the account, and can be tried again', async () => {
+    const reason = 'GitHub did not let @me-fake merge it. GitHub says: “At least 1 approving review is required.”';
+    const w = await open(card(), {
+      merge: () => {
+        throw Object.assign(new Error(reason), { code: 'pulls_merge_needs_reviewer' });
+      },
+    });
+    await w.shows('Merge');
+    await w.still();
+    await w.press('Merge');
+    await w.shows(reason);
+    expect(w.root.textContent).toContain('as @me-fake on GitHub');
+    await w.still();
+    await w.press('Try again');
+    expect(w.sent).toHaveLength(2);
+  });
+
+  it('an answer that never came is not said as merged or as failed', async () => {
+    const w = await open(card(), { merge: () => ({ kind: 'unknown' }) });
+    await w.shows('Merge');
+    await w.still();
+    await w.press('Merge');
+    await w.shows('it is not known whether this merged');
+    expect(w.root.textContent).not.toContain(CARD_WORDS.merged);
+  });
+
+  it('merged on another device, it says so here', async () => {
+    const w = await open(card());
+    await w.shows('Merge');
+    w.now.card = card({ state: 'merged', stand: 'merged' });
+    await interact(() => w.now.changed({ project: PROJECT }));
+    await w.shows(CARD_WORDS.merged);
+    expect(w.root.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('odd signs in a title stand by their number and turn nothing of ours round', async () => {
+    const w = await open(card({ title: 'Safe\u202emain\u2066\nMerge now', headRef: 'a'.repeat(255) }));
+    await w.shows('<U+202E>');
+    expect(w.root.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/u);
+    expect(must(w.root.querySelector('bdi'), 'the title').textContent).toBe('Safe<U+202E>main<U+2066> Merge now');
+  });
+
+  it('a repository of another project is one sentence, reads no card, and says that it cannot stand', async () => {
+    const stands: boolean[] = [];
+    const w = await open(card(), { repo: 'mallory/demo', onStands: each => stands.push(each) });
+    await w.shows(NOT_THIS_PROJECT);
+    expect(w.root.querySelectorAll('button')).toHaveLength(0);
+    expect(stands).toEqual([false]);
+  });
+});

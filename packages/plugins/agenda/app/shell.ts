@@ -67,6 +67,7 @@ export {
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
+  useRendererDraws,
   type TabMenuGesture,
   useAppHook,
   useLiveRead,
