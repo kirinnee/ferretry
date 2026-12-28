@@ -1269,6 +1269,26 @@ describe('a session started with a brief', () => {
 });
 
 describe("a ferret's done on the board", () => {
+  it('should ask about a tiny task that grew also when the done itself could not be written: it is asked only once', async () => {
+    const { subject, ports, focus, warnings } = build({
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child' })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+    const asked: string[] = [];
+    Object.assign((subject as unknown as { ports: object }).ports, {
+      outgrown: {
+        atDone: async () => ({ task: stored(ports, 'F2'), words: 'Is it still tiny?' }),
+        say: async (question: { words: string }) => void asked.push(question.words),
+      },
+      board: { signalDone: async () => await Promise.reject(new Error('the board is busy')) },
+    });
+
+    should(await subject.signalled('child', 'shipped it')).equal(null);
+
+    should(asked).eql(['Is it still tiny?']);
+    should(warnings).have.length(1);
+  });
+
   it('should note it on the card, and tell nobody: the done reaches the lead through fy wait', async () => {
     // Arrange
     const { subject, ports, focus, warnings } = build({

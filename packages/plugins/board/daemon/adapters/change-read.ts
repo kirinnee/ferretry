@@ -11,6 +11,10 @@ const LOG_ENTRIES = 400;
 const MAX_COMMITS = 50;
 /** The most uncommitted files whose time is looked at. */
 const MAX_UNCOMMITTED = 200;
+/** The most NEW uncommitted files whose lines are counted, one git child each; the ones after them count as files with no lines. */
+const MAX_NEW_COUNTED = 20;
+/** How every size is read. */
+const SIZES = ['--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'] as const;
 
 const NUL = '\0';
 
@@ -95,12 +99,13 @@ class NotNow extends Error {}
 export class GitChangeRead {
   constructor(private readonly spawn: Pick<KernelPorts['spawn'], 'run'>) {}
 
-  /** The change in `folder` since `since` (an instant). `files` reaches the ferret's own folder, to look at the time of an edit. */
+  /** The change in `folder` since `since` (an instant). `files` reaches the ferret's own folder, to look at the time of an edit. `counted`: with the lines of what is not committed. */
   async read(
     folder: string,
     since: string,
     linked: readonly string[],
     files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    counted = false,
   ): Promise<RealChange> {
     const git = async (args: readonly string[]): Promise<string | undefined> => await this.git(folder, args);
     const start = Math.floor(Date.parse(since) / 1000);
@@ -116,8 +121,9 @@ export class GitChangeRead {
         return { kind: 'unread', lacks: 'log', why: 'the folder is not a working copy' };
       const prefix = ((await git(['rev-parse', '--show-prefix'])) ?? '').replace(/\n$/u, '');
       const uncommitted = await this.editedSince(git, files, prefix, start);
-      if ((await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) === undefined)
-        return { kind: 'read', commits: [], files: [], uncommitted, others: [] };
+      const begun = (await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) !== undefined;
+      const loose = counted ? await this.looseSizes(folder, prefix, uncommitted, begun, files, start) : {};
+      if (!begun) return { kind: 'read', commits: [], files: [], uncommitted, ...loose, others: [] };
       const log = parseLog(
         (await git([
           ...['log', '-g', `-n${String(LOG_ENTRIES)}`, '--date=unix'],
@@ -146,6 +152,10 @@ export class GitChangeRead {
         commits,
         files: await this.sizes(git, commits),
         uncommitted,
+        ...loose,
+        ...(loose.gone === undefined
+          ? {}
+          : { gone: [...(await this.deletedBy(git, commits, files, prefix)), ...loose.gone] }),
         others: named.length === 0 ? [] : own.filter(sha => !named.includes(sha)),
       };
     } catch (error) {
@@ -198,16 +208,78 @@ export class GitChangeRead {
     const [first] = commits;
     const last = commits.at(-1);
     if (first === undefined || last === undefined) return [];
-    const options = ['--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'];
     const between = (await git(['rev-list', '--reverse', `${first}^..${last}`, '--']))?.trim().split('\n') ?? [];
     if (between.length === commits.length && between.every(sha => commits.includes(sha))) {
-      const whole = await git(['diff', ...options, `${first}^`, last, '--']);
+      const whole = await git(['diff', ...SIZES, `${first}^`, last, '--']);
       if (whole !== undefined) return parseNumstat(whole);
     }
     const lists: (readonly ChangedFile[])[] = [];
-    for (const sha of commits)
-      lists.push(parseNumstat((await git(['show', '--format=', ...options, sha, '--'])) ?? ''));
+    for (const sha of commits) lists.push(parseNumstat((await git(['show', '--format=', ...SIZES, sha, '--'])) ?? ''));
     return together(lists);
+  }
+
+  /** The lines of the files that are in no commit: what git knows against the last commit, a new one against nothing. */
+  private async looseSizes(
+    folder: string,
+    prefix: string,
+    uncommitted: readonly string[],
+    begun: boolean,
+    files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    start: number,
+  ): Promise<{ readonly loose?: readonly ChangedFile[]; readonly gone?: readonly string[] }> {
+    const wanted = uncommitted.filter(path => !path.endsWith('/'));
+    const text = begun ? await this.git(folder, ['diff', ...SIZES, 'HEAD', '--']) : '';
+    if (text === undefined) throw new NotNow('git could not count what is not committed');
+    const seen = parseNumstat(text);
+    const known = seen.filter(file => wanted.includes(file.path));
+    const others = seen.filter(file => !wanted.includes(file.path) && file.path.startsWith(prefix));
+    const gone: ChangedFile[] = [];
+    for (const file of others.slice(0, MAX_UNCOMMITTED))
+      if (await this.deletedSince(files, file.path.slice(prefix.length), start)) gone.push(file);
+    const fresh = wanted.filter(path => !known.some(file => file.path === path));
+    const news: ChangedFile[] = [];
+    for (const [at, path] of fresh.entries()) {
+      // Two files that differ are exit 1, which is the answer here.
+      const own =
+        at < MAX_NEW_COUNTED
+          ? await this.run(folder, ['diff', '--no-index', ...SIZES, '--', '/dev/null', path.slice(prefix.length)])
+          : undefined;
+      news.push({ path, lines: own === undefined ? 0 : (parseNumstat(own.stdout)[0]?.lines ?? 0) });
+    }
+    return { loose: [...known, ...gone, ...news], gone: gone.map(file => file.path) };
+  }
+
+  /** The files these commits deleted whole and nobody put back. A renamed one is not deleted. */
+  private async deletedBy(
+    git: (args: readonly string[]) => Promise<string | undefined>,
+    commits: readonly string[],
+    files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    prefix: string,
+  ): Promise<readonly string[]> {
+    if (commits.length === 0) return [];
+    const said = await git(['show', '--format=', '--name-only', '-z', '-M', '--diff-filter=D', ...commits, '--']);
+    const gone: string[] = [];
+    for (const path of new Set((said ?? '').split(NUL).map(each => each.replace(/^\n+/u, '')))) {
+      if (path === '' || !path.startsWith(prefix)) continue;
+      const at = files.resolve(path.slice(prefix.length));
+      if (!at.ok || (await files.lstat(at.value).catch(() => undefined)) === undefined) gone.push(path);
+    }
+    return gone;
+  }
+
+  /** A deleted file has no time of its own: its folder has, for that changed when the file went. A folder that is gone too counts. */
+  private async deletedSince(
+    files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    path: string,
+    start: number,
+  ): Promise<boolean> {
+    const leafOf = async (each: string) => {
+      const at = files.resolve(each);
+      return at.ok ? await files.lstat(at.value).catch(() => undefined) : undefined;
+    };
+    if ((await leafOf(path)) !== undefined) return false;
+    const folder = await leafOf(path.split('/').slice(0, -1).join('/') || '.');
+    return folder === undefined || Math.floor(Date.parse(folder.modified as string) / 1000) >= start;
   }
 
   /** The files that are in no commit and were written since `start`; one outside the ferret's own folder has no time to look at. */
