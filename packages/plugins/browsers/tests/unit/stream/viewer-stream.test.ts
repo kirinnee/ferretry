@@ -73,7 +73,7 @@ class FakeDownstream implements ViewerDownstream {
   buffered = 0;
   throwOnSend = false;
 
-  send(envelope: string | Uint8Array): number | void {
+  send(envelope: string | Uint8Array, _permit?: () => boolean): number | void {
     if (this.throwOnSend) throw new Error('socket is gone');
     if (typeof envelope === 'string') this.texts.push({ text: envelope, after: this.sent.length });
     else this.sent.push(envelope);
@@ -99,6 +99,8 @@ class FakeHost implements BrowserViewerHost {
   onFrame?: (frame: BrowserScreencastFrame) => void;
   onTerminal?: (signal: ViewerTerminalSignal) => void;
   onPictureStopped?: (pageId: string) => void;
+  /** Set by a row that wants to hear the pace the cast should keep. */
+  pictureMode?: (sessionId: string, viewerId: string, castMs: number) => void;
   /** Emitted during the attach round trip, before the stream object exists. */
   early?: {
     readonly frame?: BrowserScreencastFrame;
