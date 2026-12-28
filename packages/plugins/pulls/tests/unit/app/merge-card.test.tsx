@@ -175,6 +175,11 @@ async function open(
   };
 }
 
+/** Puts the Merge button there on the screen; nothing else moves. */
+const moveTo = (w: { readonly root: HTMLElement }, to: { readonly left: number; readonly top: number }): void => {
+  must(w.root.querySelector('[data-merge-card-button]'), 'Merge').getBoundingClientRect = () => to as DOMRect;
+};
+
 describe('a merge card', () => {
   it('says what merges, into what, how and as whom, and merges it with one press', async () => {
     const w = await open(card());
@@ -222,8 +227,8 @@ describe('a merge card', () => {
     const w = await open(card());
     await w.shows('Merge');
     await w.still();
-    const box = must(w.root.querySelector('[data-merge-card]')?.parentElement, 'the card');
-    box.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
+    // The button alone moves, as when a line comes inside the box: the box stays where it is.
+    moveTo(w, { left: 0, top: 300 });
     await w.press('Merge');
     expect(w.sent).toEqual([]);
     // The press is not kept and not repeated, and it says so.
@@ -233,6 +238,22 @@ describe('a merge card', () => {
     await w.press('Merge');
     expect(w.sent).toHaveLength(1);
     expect(w.root.textContent).not.toContain(TOO_SOON_WORDS);
+  });
+
+  it('many small moves are one move, to the side too, and a pixel or two is none', async () => {
+    const w = await open(card());
+    await w.shows('Merge');
+    await w.still();
+    for (const left of [3, 6]) {
+      moveTo(w, { left, top: 0 });
+      await w.still(100);
+    }
+    await w.press('Merge');
+    expect(w.sent).toEqual([]);
+    await w.still();
+    moveTo(w, { left: 6, top: 2 });
+    await w.press('Merge');
+    expect(w.sent).toHaveLength(1);
   });
 
   it('the line about a press that came too soon goes by itself, and the line it stood for comes back', async () => {
@@ -385,7 +406,7 @@ describe('a merge card', () => {
       expect(w.acts.at(-1)?.note).toBe(TOO_SOON_WORDS);
       await w.still();
       const box = must(w.root.querySelector('[data-merge-card]')?.parentElement, 'the card');
-      box.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
+      box.getBoundingClientRect = () => ({ left: 0, top: 300 }) as DOMRect;
       await w.press();
       expect(w.sent.map(each => each.body.sha)).toEqual([HEAD]);
       await w.shows(CARD_WORDS.merged);

@@ -93,13 +93,18 @@ function useStoodStill(
   placed: boolean,
 ): () => boolean {
   const since = useRef(Number.POSITIVE_INFINITY);
-  const at = useRef<number | undefined>(undefined);
+  const at = useRef<{ readonly left: number; readonly top: number } | undefined>(undefined);
   const look = useCallback((): void => {
-    const top = box.current?.getBoundingClientRect().top;
-    if (top === undefined) return;
-    if (at.current === undefined || (!placed && Math.abs(top - at.current) > MOVED_PX))
-      since.current = performance.now();
-    at.current = top;
+    const shown = box.current;
+    if (shown === null) return;
+    // The button itself: a line that comes inside the box moves it, and the box stays where it is.
+    const { left, top } = (shown.querySelector('[data-merge-card-button]') ?? shown).getBoundingClientRect();
+    const was = at.current;
+    if (was !== undefined && (placed || (Math.abs(top - was.top) <= MOVED_PX && Math.abs(left - was.left) <= MOVED_PX)))
+      return;
+    // Kept from here on, so many small moves are one move.
+    since.current = performance.now();
+    at.current = { left, top };
   }, [box, placed]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another thing to merge under the same button starts the time anew, though it is read nowhere inside.
   useEffect(() => {
