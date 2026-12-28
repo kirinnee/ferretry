@@ -190,12 +190,16 @@ describe('changing a login from its page', () => {
   });
 
   it('says a held change is held for the owner, and names what it loosens', async () => {
-    const view = await openPage({
-      [LIST]: loginList(login()),
-      [GRANTS]: OPEN,
-      [STAGE]: staged({ kind: 'login.signout', id: 'claude-you' }),
-      [APPLY]: { outcome: 'held', sentences: ['raises the budget', 'widens a model'] },
-    });
+    const calls: Call[] = [];
+    const view = await openPage(
+      {
+        [LIST]: loginList(login()),
+        [GRANTS]: OPEN,
+        [STAGE]: staged({ kind: 'login.signout', id: 'claude-you' }),
+        [APPLY]: { outcome: 'held', sentences: ['raises the budget', 'widens a model'] },
+      },
+      calls,
+    );
     await click(view.container.querySelector('[data-login-sign-out-ask]'), 'Sign out…');
     await click(view.container.querySelector('[data-login-sign-out] [data-change-submit]'), 'Sign out');
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the hold');
@@ -207,6 +211,11 @@ describe('changing a login from its page', () => {
     expect(view.container.textContent).not.toMatch(/Settings › |config confirm/u);
     await click(view.container.querySelector('[data-held-decide-button]'), 'Decide');
     expect(requestOpens.take('sign-ins-machine')).toBe('A3');
+    // Allowed: the sentence about waiting ends and the logins are read again.
+    const reads = calls.filter(call => call.route === LIST).length;
+    await interact(() => publishHeldFiles('sign-ins-machine', new Map()));
+    await until(() => calls.filter(call => call.route === LIST).length > reads, 'the list read again');
+    expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
     await interact(() => publishHeldFiles('sign-ins-machine', undefined));
     await view.unmount();
   });

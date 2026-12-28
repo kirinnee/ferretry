@@ -10,7 +10,7 @@
  */
 import { daemonOfClient } from '@ferretry/app';
 import { type ChangeAuthority, useChangeAuthority } from '@ferretry/app/ui';
-import { useCallback, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   type LoginChange,
   type LoginChangeOutcome,
@@ -57,8 +57,11 @@ type StageResult =
   | { readonly kind: 'staged'; readonly staged: LoginChangeView }
   | Extract<ChangeResult, { kind: 'refused' }>;
 
-const heldSentence = (sentences: readonly string[]): string =>
-  `Not in effect yet, it waits for your OK: ${sentences.join('; ')}.`;
+const HELD_START = 'Not in effect yet, it waits for your OK: ';
+const heldSentence = (sentences: readonly string[]): string => `${HELD_START}${sentences.join('; ')}.`;
+
+/** Goes up each time something that waited in the logins' files is answered: a sentence about waiting then ends. */
+export const LoginAnswers = createContext(0);
 
 /** An add cannot open a login that is still held. Existing editors need the held outcome to wipe typed fields. */
 function changeResult(staged: LoginChangeView, outcome: LoginChangeOutcome): ChangeResult {
@@ -108,6 +111,9 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
   const authority = useChangeAuthority(client);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const answers = useContext(LoginAnswers);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `answers` is the moment, not a value the effect reads
+  useEffect(() => setRefusal(now => (now?.startsWith(HELD_START) === true ? null : now)), [answers]);
 
   const run = useCallback(
     async <R extends ChangeResult | StageResult>(

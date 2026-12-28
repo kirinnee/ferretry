@@ -119,9 +119,11 @@ function LimitsCard({ view }: { readonly view: LimitsPanelView }) {
         </div>
       )}
       <p className="m-0 px-1 text-meta leading-base text-muted">
-        To change a limit, edit <code className="font-mono text-fg">{view.file}</code> in Settings › Files. A change
-        that tightens a limit applies at once; one that raises a limit, or switches limits off, waits for your OK first.
-        Ferrets already running keep the limits they started with.
+        To change a limit, edit <code className="font-mono text-fg">{view.file}</code> in Settings › Files.
+      </p>
+      <p className="m-0 px-1 text-meta leading-base text-muted">
+        A change that tightens a limit applies at once; one that raises a limit, or switches limits off, waits for your
+        OK first. Ferrets already running keep the limits they started with.
       </p>
     </section>
   );
