@@ -46,6 +46,7 @@ import {
   newTask,
   requireLocalTask,
   requireStanding,
+  withEvent,
 } from './task-actions.ts';
 import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
 import { doneWithWords } from '../work/answer-rules.ts';
@@ -59,7 +60,7 @@ import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
-import { BoardIndex, taskCategory } from './graph.ts';
+import { BoardIndex, restCategory, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { requireLicence } from './licence.ts';
 import { decideAskedBy } from './origin.ts';
@@ -423,7 +424,7 @@ export class BoardService {
             }
             await refuseArchived(this.ports.archived, current.projectId);
             const context = await this.context(current, caller);
-            const lead = returnLead(current, taskCategory(current), fresh, this.schedulerOwns());
+            const lead = returnLead(current, restCategory(current), fresh, this.schedulerOwns());
             if (lead !== plan.lead) return { task: null, result: null };
             const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
             return { task, result: task };
@@ -654,6 +655,35 @@ export class BoardService {
       await this.settlePending(follow);
       return assigned;
     });
+  }
+
+  /**
+   * The ferret that owns the task was seen working on it (`work/work-begins.ts`): it is on it from now. `still` is asked of the task this write holds, so a hand
+   * that was faster wins and nothing is written.
+   */
+  async beginWork(id: TaskId, ferret: string, still: (task: Task) => boolean): Promise<void> {
+    await this.byItself(id, current => {
+      if (!still(current)) return null;
+      const context = { now: this.ports.clock.now(), actor: { kind: 'daemon' } as const };
+      const assigned = withEvent(current, { type: 'assigned', from: current.assignee, to: ferret }, context);
+      return { ...assigned, assignee: ferret };
+    });
+  }
+
+  /** One act of the Board itself on one task: `next` gets the task this write holds; `null` writes nothing. */
+  async byItself(id: TaskId, next: (task: Task) => Task | null): Promise<void> {
+    const written = await this.write<Task | null>(
+      id,
+      async current => {
+        const stepped = current === undefined ? null : next(current);
+        if (stepped === null) return { task: null, result: null };
+        const task = requireValidTask(stepped);
+        return { task, result: task };
+      },
+      undefined,
+      { archived: 'maintain' },
+    );
+    if (written !== null) await this.afterWrite({ kind: 'daemon' }, written, [written.projectId]);
   }
 
   private async focusOn(task: Task, session: string): Promise<Task> {

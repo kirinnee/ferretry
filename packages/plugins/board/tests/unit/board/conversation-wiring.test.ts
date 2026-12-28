@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { KICK_WINDOW_MS } from '../../../daemon/lib/work/kick-gate.ts';
 import { as, boot } from '../../integration/daemon/harness.ts';
+import { triage } from '../work/fixtures.ts';
 
 /**
  * Board -> Conversation (optional `uses`, lead decision D2 #12): with Conversation on, what Board owes a ferret is typed
@@ -52,7 +54,7 @@ describe('a ferret that started, changed or STOPPED wakes the planner soon (a fr
 });
 
 describe('ferret.started makes the started ferret’s card (today’s SessionCards)', () => {
-  test('a ferret started with a brief on a board that is on gets its card: the brief its ask, the ferret its holder', async () => {
+  test('a helper started with a brief under a triaged task of its lead gets its card, and the owner’s own start none', async () => {
     const world = await boot();
     await world.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') });
 
@@ -64,10 +66,29 @@ describe('ferret.started makes the started ferret’s card (today’s SessionCar
       by: 'owner',
       brief: 'Make the badge green',
     });
+    const stored = async () => (await world.store.many(['F1', 'F2'] as never)).map(task => task.ask.text);
+    expect(await stored()).toEqual([]);
 
-    const board = await world.host.request('GET', '/v1/board', { headers: as('owner') });
-    const tasks = board.json<{ tasks: { title: string; ask?: { text: string } | null }[] }>().tasks;
-    expect(tasks.some(task => task.ask?.text === 'Make the badge green')).toBe(true);
+    const lead = await world.host.request('POST', '/v1/board/tasks', {
+      body: {
+        kind: 'feature',
+        title: 'Green Badge',
+        assignee: 'f1',
+        ask: { text: 'Make it green', source: 'session:f1' },
+      },
+      headers: as('ferret:f1'),
+    });
+    const { id } = lead.json<{ task: { id: string } }>().task;
+    await world.host.request('POST', `/v1/board/tasks/${id}/triage`, {
+      body: { triage: triage({ size: 'tiny' }) },
+      headers: as('ferret:f1'),
+    });
+    world.ferrets.add({ id: ferretId('h1'), parent: ferretId('f1') });
+    await world.observe('ferret.started', {
+      ...{ ferret: 'h1', name: 'h1', role: 'helper', folder: '/work', by: 'ferret', parent: 'f1' },
+      brief: 'Make the badge green',
+    });
+    expect(await stored()).toEqual(['Make it green', 'Make the badge green']);
   });
 
   test('a start the board made itself, or a daemon worker, gets no second card', async () => {

@@ -9,6 +9,7 @@ import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
 import { requiredSections, triageDepth, type Task, type TriageRecord } from '../../../contract/index.ts';
+import { bornTitle } from '../../../daemon/lib/board/ferret-tasks.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -160,6 +161,24 @@ export const world = async () => {
     });
     await base.host.settle();
   };
+  /** A ferret with the task the Board made for its owner's first message before 28 Dec 2026: none is made now, and those stand on real boards. */
+  const startedBefore = async (ferret: string, brief: string): Promise<string> => {
+    await started(ferret, { by: 'owner', brief });
+    const id = await wish(bornTitle(brief), brief, {
+      assignee: ferret,
+      ask: { text: brief, source: 'owner (first message)' },
+    });
+    okay(await send(`ferret:${ferret}`, `/${id}`, { action: 'focus' }));
+    const made = await get(id);
+    // As it was stored: nothing in its story but that it was made, and on no topic.
+    const { topic: _none, ...work } = (made as Stored).work;
+    await base.store.write(
+      id as never,
+      async current =>
+        ({ task: { ...(current as Stored), work, visibilitySource: 'default' } as never, result: undefined }) as never,
+    );
+    return id;
+  };
   /** Every task that is stored, whoever may see it. */
   const everything = async (): Promise<readonly Stored[]> => {
     const ids = ['F', 'C', 'B', 'I'].flatMap(kind => Array.from({ length: 40 }, (_, at) => `${kind}${String(at + 1)}`));
@@ -179,7 +198,23 @@ export const world = async () => {
   };
   return {
     ...base,
-    ...{ talk, send, get, flow, change, wish, own, triages, stage, answers, discovery, admits, started, everything },
+    ...{
+      talk,
+      send,
+      get,
+      flow,
+      change,
+      wish,
+      own,
+      triages,
+      stage,
+      answers,
+      discovery,
+      admits,
+      started,
+      startedBefore,
+      everything,
+    },
     ...{ heldBy, heard, view, done },
   };
 };

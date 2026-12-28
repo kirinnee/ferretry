@@ -198,6 +198,8 @@ export async function world(
   masker?: Redaction,
   /** Held agents: the pipes and journals the runner holds its agents with (see `held-pipes.ts`); absent, every agent is a child. */
   held?: AcpDeps['held'],
+  /** The word of whoever keeps a ferret's work: absent, nothing is said and nothing is held. */
+  rule?: AcpDeps['rule'],
 ): Promise<World> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-acp-'));
   const lines: string[] = [];
@@ -258,6 +260,7 @@ export async function world(
     audit: (event: { readonly requestId: string }) => void audited.push(event.requestId),
     ...(place === undefined ? {} : { place }),
     ...(held === undefined ? {} : { held }),
+    ...(rule === undefined ? {} : { rule }),
   };
   const runner = new AcpRunner(deps);
   runner.trust(TRUSTED);

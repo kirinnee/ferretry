@@ -165,9 +165,9 @@ describe('a tiny task before it counts as done', () => {
     const answer = await w.post('triage', { triage: triage({ size: 'medium' }) });
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.body)).toMatchObject({ grew: true, route: 'spec' });
-    expect(await w.stage()).toBe('triage');
+    expect(await w.stage()).toBe('spec');
     await w.done();
-    expect(await w.stage()).toBe('triage');
+    expect(await w.stage()).toBe('spec');
   });
 
   test('the turn that made it large ends with no done: its ferret is asked then, once', async () => {

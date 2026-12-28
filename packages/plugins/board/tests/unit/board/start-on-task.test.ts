@@ -14,6 +14,8 @@ import {
   type StartOnTaskPorts,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, OTHER_PROJECT, PROJECT } from './support.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
+import { triage } from '../work/fixtures.ts';
 
 const ID = 'F1' as TaskId;
 const OWNER = { kind: 'owner' } as const;
@@ -206,6 +208,42 @@ describe('starting a ferret on a card', () => {
     // Assert
     should(held).eql({ card: 'F1', ferret: 'lead', started: false });
     should(free.started).be.true();
+  });
+
+  it('should start one on a task that is only triaged, though its lead is alive: nobody has begun it', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    const { ports, started, alive } = world({ owner: 'lead', assignee: null, work });
+    alive.set('lead', null);
+
+    should(await startOnTask(ports, ID, OWNER)).eql({ card: 'F1', ferret: 'new-1', started: true });
+    should(started).have.length(1);
+  });
+
+  it('should start none on a triaged task a live ferret is on, nor on one whose plan its live lead has written', async () => {
+    const work = { kind: 'make', stage: 'spec', triage: triage() } as const;
+    const taken = world({ owner: 'lead', assignee: 'mara', work });
+    taken.alive.set('lead', null);
+    taken.alive.set('mara', null);
+    const planned = world({ owner: 'lead', assignee: null, work: { ...work, spec: APPROVED_SPEC } });
+    planned.alive.set('lead', null);
+
+    should(await startOnTask(taken.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'mara', started: false });
+    should(await startOnTask(planned.ports, ID, OWNER)).eql({ card: 'F1', ferret: 'lead', started: false });
+  });
+
+  it('should say in the brief where a task that nothing moves yet stands: in Triage, or at its spec with no plan', async () => {
+    const heldIn = async () => 'It needs its spec and a yes.';
+    const owed = world({ work: { kind: 'make', stage: 'spec', triage: triage() } }, { heldIn });
+    const untriaged = world({}, { heldIn });
+
+    await startOnTask(owed.ports, ID, OWNER);
+    await startOnTask(untriaged.ports, ID, OWNER);
+
+    should(owed.started[0]?.prompt).containEql(
+      'it stands at its spec, its plan is not written and nothing moves it yet. It needs its spec and a yes.',
+    );
+    should(owed.started[0]?.prompt).not.containEql('stays in Triage');
+    should(untriaged.started[0]?.prompt).containEql('it stays in Triage and nothing moves it yet. It needs');
   });
 
   it('should answer a card some other live ferret has as its focus with that ferret', async () => {

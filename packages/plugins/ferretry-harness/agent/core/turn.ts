@@ -8,7 +8,7 @@
  */
 import { withoutPictures } from './handoff.ts';
 import { historyBody } from './history-diff.ts';
-import { allowed, needsAsk, titleOf } from './permission.ts';
+import { allowed, needsAsk, refusedByRule, titleOf } from './permission.ts';
 import { boundInput } from './updates.ts';
 import type { ToolCall } from './conversation.ts';
 import type { EventBody } from './events.ts';
@@ -425,7 +425,8 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
       signal,
     );
     if (answer === 'cancelled' || signal.aborted) return finish(false, TOOL_CANCELLED);
-    if (answer.error !== undefined || !allowed(answer.result)) return finish(false, REJECTED);
+    if (answer.error !== undefined || !allowed(answer.result))
+      return finish(false, (answer.error === undefined ? refusedByRule(answer.result) : undefined) ?? REJECTED);
   }
   // From here on the tool may have an effect: this line is on disk before it runs.
   log.emit({ kind: 'tool-start', id: call.id }, true);

@@ -130,7 +130,8 @@ describe('2. nothing else is refused', () => {
     expect(await w.admits({ by: 'owner' })).toEqual({ allow: true });
     await w.started('n1', { by: 'owner', brief: 'Look why the water is late' });
     expect(w.ferrets.stops).toEqual([]);
-    expect((await w.heldBy('n1')).map(task => task.work.stage)).toEqual(['triage']);
+    // The first message may be a question: the ferret makes the task of what is work (`fy task triage --new`).
+    expect(await w.heldBy('n1')).toEqual([]);
     await w.host.stop();
   });
 });
@@ -189,7 +190,7 @@ describe('a plain question makes no task anybody sees', () => {
     const w = await world();
     for (const [at, [name, events, seen]] of TURNS.entries()) {
       const ferret = `n${String(at + 1)}`;
-      await w.started(ferret, { by: 'owner', brief: events[0].text });
+      await w.startedBefore(ferret, events[0].text);
       const [mine, ...more] = await w.heldBy(ferret);
       expect({ name, made: mine !== undefined, more }).toEqual({ name, made: true, more: [] });
       await w.host.clock.advance(1_000);
@@ -216,8 +217,7 @@ describe('a plain question makes no task anybody sees', () => {
       await w.talk.send(ferretId('n1'), { kind: 'owner' }, { message });
       await w.host.clock.advance(1_000);
     };
-    await w.started('n1', { by: 'owner', brief: question });
-    const id = (await w.heldBy('n1'))[0]?.id ?? '';
+    const id = await w.startedBefore('n1', question);
     await writes(second);
     const timestamp = w.host.clock.now();
     const events = [said(question), reads, replies, said(second), reads, replies];

@@ -7849,6 +7849,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/board/triage",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/browser/identities/:identity/stop",
       "minimum": "operator",
       "caller": "person",
@@ -9346,6 +9362,22 @@
         "capability": "fleet",
         "axis": "configure",
         "promptsAsUse": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/hook-ask",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
       }
     },
     {

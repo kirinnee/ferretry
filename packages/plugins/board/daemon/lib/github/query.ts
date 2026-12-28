@@ -169,7 +169,7 @@ export const checksOf = (rollup: string | null): PrChecks => {
 };
 
 /** One PR node, or `null` when it does not parse or claims a merge it cannot name. */
-const polledPr = (node: unknown, repo: string): PolledPr | null => {
+const polledPr = (node: unknown, repo: string, defaultBranch: string | undefined): PolledPr | null => {
   const parsed = PrNodeSchema.safeParse(node);
   if (!parsed.success) return null;
   const pr = parsed.data;
@@ -197,7 +197,12 @@ const polledPr = (node: unknown, repo: string): PolledPr | null => {
       ...(checksSha === undefined ? {} : { checksSha }),
       createdAt: pr.createdAt ?? null,
       headRef: pr.headRefName,
-      ...(pr.baseRefName === null || pr.baseRefName === undefined ? {} : { baseRef: pr.baseRefName }),
+      ...(pr.baseRefName === null || pr.baseRefName === undefined
+        ? {}
+        : {
+            baseRef: pr.baseRefName,
+            ...(defaultBranch === undefined ? {} : { intoDefault: pr.baseRefName === defaultBranch }),
+          }),
       ...(changes === undefined ? {} : { changes }),
       ...(head === undefined ? {} : { headSha: head }),
       mergedAt: merged ? pr.mergedAt : null,
@@ -233,19 +238,19 @@ export const parseRepositoryAnswer = (stdout: string, poll: RepositoryPoll): Rep
   const answer = AnswerSchema.safeParse(json);
   const repository = answer.success ? answer.data.data?.repository : null;
   if (repository === null || repository === undefined) return null;
-  const defaultBranch = z.object({ name: z.string() }).safeParse(repository.defaultBranchRef);
+  const defaultBranch = z.object({ name: z.string() }).safeParse(repository.defaultBranchRef).data?.name;
   const prs = new Map<number, PolledPr>();
   for (const number of poll.numbers) {
-    const pr = polledPr(repository[`p${number}`], poll.repo);
+    const pr = polledPr(repository[`p${number}`], poll.repo, defaultBranch);
     if (pr !== null && pr.number === number) prs.set(number, pr);
   }
   const branches = new Map<string, readonly PolledPr[]>();
   [...new Set(poll.branches)].slice(0, MAX_BRANCHES_PER_QUERY).forEach((branch, index) => {
-    if (defaultBranch.success && defaultBranch.data.name === branch) return;
+    if (defaultBranch === branch) return;
     const nodes = z.object({ nodes: z.array(z.unknown()) }).safeParse(repository[`b${index}`]);
     if (!nodes.success) return;
     const found = nodes.data.nodes
-      .map(node => polledPr(node, poll.repo))
+      .map(node => polledPr(node, poll.repo, defaultBranch))
       .filter((pr): pr is PolledPr => pr !== null && pr.headRefName === branch);
     branches.set(branch, found);
   });

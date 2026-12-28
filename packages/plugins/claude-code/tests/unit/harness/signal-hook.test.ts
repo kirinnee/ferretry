@@ -3,6 +3,7 @@ import { FERRET_SIGNAL_KINDS } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { homeText } from '../../../daemon/lib/harness/launch.ts';
+import { taskAskCommand } from '@ferretry/core-ferrets/contract';
 import {
   CLAUDE_CALL_RECORD_EVENT,
   CLAUDE_CALL_RECORD_TIMEOUT_SECONDS,
@@ -35,7 +36,7 @@ describe('the Claude report hooks in the fixed layer', () => {
       should(Object.keys(overlay.hooks).toSorted()).eql([
         'Notification',
         'PreCompact',
-        ...(mode === 'auto' ? ['PreToolUse'] : []),
+        'PreToolUse',
         'SessionStart',
         'Stop',
         'UserPromptSubmit',
@@ -64,7 +65,7 @@ describe('the Claude report hooks in the fixed layer', () => {
         undefined,
         undefined,
       ]);
-      should(commands('UserPromptSubmit')).eql([claudeConversationCommand()]);
+      should(commands('UserPromptSubmit')).eql([claudeConversationCommand(), taskAskCommand('prompt')]);
       // The one hook that does nothing, on Bash only, with its own short limit: so a real Claude writes the call into its file. Never in bypass mode.
       should(overlay.hooks[CLAUDE_CALL_RECORD_EVENT]).eql(
         mode === 'auto'
@@ -79,8 +80,9 @@ describe('the Claude report hooks in the fixed layer', () => {
                   },
                 ],
               },
+              ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
             ]
-          : undefined,
+          : CLAUDE_SIGNAL_HOOKS.PreToolUse,
       );
       should(CLAUDE_CALL_RECORD_TIMEOUT_SECONDS).be.belowOrEqual(2);
       // Never in the fingerprinted settings entry, which is what a ferret's own folder reads.
@@ -122,6 +124,15 @@ describe('the Claude report hooks in the fixed layer', () => {
     should(merged.PreCompact).have.length(2);
     should(merged.Other).eql([{ other: true }]);
     should(merged.Stop).have.length(1);
+  });
+
+  it('keeps the person’s shell hook before the call record and task look in an askable launch', () => {
+    const own = { matcher: 'Bash', hooks: [{ type: 'command', command: 'printf person' }] };
+    should(withSignalHooks({ PreToolUse: [own] }, true).PreToolUse).eql([
+      own,
+      { matcher: 'Bash', hooks: [{ type: 'command', command: claudeCallRecordCommand(), timeout: 2 }] },
+      ...CLAUDE_SIGNAL_HOOKS.PreToolUse,
+    ]);
   });
 });
 
