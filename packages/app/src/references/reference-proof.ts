@@ -24,6 +24,8 @@
  *     key was named (`listed-proof.ts`). `open` opens the tab.
  *   - `browser` .... per ferret: the live pages (Browsers); the same shape. A kind has ONE owner: `%terminal:` and `%browser:`
  *     are two kinds because Terminals and Browsers are two plugins, and a name with two providers is nobody.
+ *   - `pull` ....... per ferret: the repositories of the project the text stands in, one read however many are named (Pulls). The key is the
+ *     whole token behind `%pull:`, so its file and lines come along. `here` opens its tab beside the chat, href = its page.
  *
  * FAIL CLOSED. No provider (not installed, paused on that machine, two plugins giving the name, nothing read yet) leaves the
  * kind without a resolver and the token plain text. `prove` answering `undefined` is "cannot say", never "no".
@@ -43,6 +45,7 @@ export const REFERENCE_PROOF_KINDS = [
   'terminal',
   'browser',
   'attachment',
+  'pull',
 ] as const;
 export type ReferenceProofKind = (typeof REFERENCE_PROOF_KINDS)[number];
 
