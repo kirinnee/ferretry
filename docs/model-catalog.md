@@ -253,8 +253,7 @@ check a read of the catalogs used to start). `fy login models refresh` checks no
 no inference.
 
 **Precedence.** `config/models/<id>.yaml` > the published catalog > the built-in one, per id.
-`fy login models list` shows which is in effect for each, and `fy login models list --login <id>` the one a login
-reads.
+`fy login models list` shows which is in effect for each model, and the one a login reads is the one it shows.
 
 **Switches.** `FY_MODEL_CATALOG=off` follows no published catalog; `FY_MODEL_CATALOG_ORIGIN=<origin>`
 reads it from another origin (a self-hosted app built from this repository). Every test tier runs with
