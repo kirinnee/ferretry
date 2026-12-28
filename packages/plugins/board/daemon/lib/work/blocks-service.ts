@@ -161,7 +161,7 @@ export const requireEventPossible = (target: Task, until: string, freedBy: strin
   if (kind === undefined || kind === 'make' || (freedBy === undefined && isStoredUntil(until))) return;
   const event = freedEventOf(until, freedBy);
   if (event !== 'built' && event !== 'proven') return;
-  const article = kind === 'act' ? 'an act' : 'a find-out';
+  const article = kind === 'act' ? 'an act' : 'a Discovery';
   throw new BoardError('invalid', `${ref(target)} is ${article}: it will never be ${event}`);
 };
 
