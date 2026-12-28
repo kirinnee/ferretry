@@ -148,6 +148,29 @@ export class WatchStore {
   }
 
   /** Watches that are active (approved or waiting): what the cap counts. */
+  /** How many ACTIVE watches this lead started by itself, without a yes (`approved_by = 'self'`): a ferret may hold {@link SELF_START_LIMIT} of them. */
+  async countSelf(lead: string): Promise<number> {
+    const rows = unwrap(
+      await this.db.read<unknown>(
+        "SELECT count(*) AS n FROM watches WHERE state = 'active' AND approved_by = 'self' AND lead = ? LIMIT 1",
+        [lead],
+      ),
+    );
+    return CountSchema.parse(rows[0]).n;
+  }
+
+  /** The messages the watches this lead started alone sent since `sinceMs`, all of them together: the day's ten are the ferret's, not each watch's. */
+  async toldBySelf(lead: string, sinceMs: number): Promise<number> {
+    const rows = unwrap(
+      await this.db.read<unknown>(
+        `SELECT count(*) AS n FROM checks WHERE tick_at > ? AND ${WAS_TOLD}
+           AND task IN (SELECT task FROM watches WHERE lead = ? AND approved_by = 'self') LIMIT 1`,
+        [sinceMs, lead],
+      ),
+    );
+    return CountSchema.parse(rows[0]).n;
+  }
+
   async countActive(): Promise<number> {
     const rows = unwrap(
       await this.db.read<unknown>("SELECT count(*) AS n FROM watches WHERE state = 'active' LIMIT 1"),
@@ -182,8 +205,10 @@ export class WatchStore {
       { op: 'start', ...watch },
       [
         {
-          sql: `DELETE FROM checks WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
-          params: [watch.task, watch.task],
+          // A watch the lead starts for itself keeps what its last day told: stop and start again must not begin a day of ten messages anew.
+          sql: `DELETE FROM checks WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')
+                  AND NOT (? = 1 AND tick_at > ? AND ${WAS_TOLD})`,
+          params: [watch.task, watch.task, watch.approvedBy === 'self' ? 1 : 0, watch.startedAt - DAY_MS],
         },
         {
           sql: `DELETE FROM unsent_wakes WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
@@ -245,6 +270,28 @@ export class WatchStore {
       task,
     );
     return answer === 'stale' ? 'stale' : 'approved';
+  }
+
+  /**
+   * Takes back a yes the watch gave ITSELF (`approved_by = 'self'`), only while it is still this start of it: the watch waits, and the owner is
+   * asked once, as for any watch that was never approved. A yes the OWNER gave is never taken back here. `stale`: nothing was withdrawn.
+   */
+  async withdraw(task: string, generation: number): Promise<'withdrawn' | 'stale'> {
+    const answer = await this.stamped(
+      SELF_CALLER,
+      `withdraw:${task}:${String(generation)}`,
+      { op: 'withdraw', task, generation },
+      [
+        {
+          sql: `UPDATE watches SET approved_digest = NULL, approved_by = NULL
+                  WHERE task = ? AND state = 'active' AND generation = ? AND approved_by = 'self'`,
+          params: [task, generation],
+          expectChanges: 1,
+        },
+      ],
+      task,
+    );
+    return answer === 'stale' ? 'stale' : 'withdrawn';
   }
 
   /**

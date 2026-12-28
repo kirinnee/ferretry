@@ -53,6 +53,13 @@ export interface TimerDeps {
   /** Whether the lead ferret still exists. */
   readonly leadStanding: (lead: FerretId) => Promise<LeadStanding>;
   /**
+   * Whether the lead's SESSION lives (not whether it is in a turn): a watch it started alone is for the ferret that waits, so a ferret a person stopped, or
+   * that ended, ends it and is never woken (a wake would start it again, and cost money). `unknown`: the records cannot be read now.
+   */
+  readonly leadAlive: (lead: FerretId) => Promise<'alive' | 'ended' | 'unknown'>;
+  /** The lead's own mode NOW: `free` runs any command unasked with no sandbox. Read before every check of a watch it started alone. */
+  readonly leadMode: (lead: FerretId) => Promise<'free' | 'ask'>;
+  /**
    * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
    * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
    */
@@ -120,7 +127,7 @@ export class WatchTimer {
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
         // The grid has no tick left, but a window ends when it PASSES: until then the watch idles, and a stop still counts as one.
-        const facts = endFacts(row.spec, now, row.stats);
+        const facts = endFacts(row.spec, now, row.stats, row.approvedBy === 'self');
         if (facts === undefined) continue;
         await this.deps.store.finish(row.task, row, 'ended', row.stats, {
           facts,
@@ -183,6 +190,7 @@ export class WatchTimer {
       startedAt: row.startedAt,
       generation: row.generation,
       approvedDigest: row.approvedDigest,
+      approvedBy: row.approvedBy,
     });
   }
 
@@ -238,6 +246,8 @@ export class WatchTimer {
         }
       }
       if (await this.deps.topicClosed(newest.task)) continue;
+      // A watch the lead started alone never wakes a lead that is stopped or ended: the wake stays owed, and a lead that lives again hears it.
+      if (row.approvedBy === 'self' && (await this.deps.leadAlive(newest.lead as FerretId)) !== 'alive') continue;
       const earlier = same.length - 1;
       const text = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier)}`;
       const ticks = same.map(wake => wake.tickAt);
@@ -339,6 +349,12 @@ export class WatchTimer {
     const row = await this.deps.store.get(approved.task);
     if (row === undefined) return false;
     const now = this.approvedNow(row);
+    if (
+      row.approvedBy === 'self' &&
+      ((await this.deps.leadAlive(row.lead as FerretId)) !== 'alive' ||
+        (await this.deps.leadMode(row.lead as FerretId).catch(() => 'ask' as const)) !== 'free')
+    )
+      return false;
     return (
       now !== undefined &&
       now.generation === approved.generation &&
@@ -359,15 +375,46 @@ export class WatchTimer {
       // watch task) and nobody is messaged.
       const now = this.deps.clock.now();
       const stopped = stopWatch(row.stats, now);
-      const facts = endFacts(row.spec, now, stopped);
+      const facts = endFacts(row.spec, now, stopped, row.approvedBy === 'self');
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now };
       await this.deps.store.finish(row.task, row, 'stopped', stopped, end);
       return false;
     }
+    // A watch the lead started ALONE is looked at again before every check (point 176): the ferret must be alive, its mode must still run any command
+    // unasked, and its folder must be the one the start was bound to. Else it goes on under NOTHING of the old rule: ended with its ferret, or the yes is
+    // taken back and the owner is asked once.
+    if (row.approvedBy === 'self' && !(await this.stillAlone(row))) return false;
     // An unreadable folder is neither the approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
     if (approved === undefined || approved.folder === undefined) return false;
     return !(await this.deps.topicClosed(row.task));
+  }
+
+  /**
+   * The rule of a watch started alone, asked of the row as it stands now: `true` only while its ferret lives, its mode runs any command unasked and its
+   * folder is the approved one. A ferret that ended ends the watch (no message, no wake); a mode or place that changed takes the self-given yes back, so the
+   * owner's card is raised once. What cannot be read changes nothing (it fails closed for THIS check only).
+   */
+  private async stillAlone(row: WatchRecord): Promise<boolean> {
+    const alive = await this.deps.leadAlive(row.lead as FerretId);
+    if (alive === 'unknown') return false;
+    if (alive === 'ended') {
+      const now = this.deps.clock.now();
+      const stopped = stopWatch(row.stats, now);
+      this.deps.warn('a watch ended with its ferret', { task: row.task });
+      await this.deps.store.finish(row.task, row, 'stopped', stopped, undefined);
+      return false;
+    }
+    const folder = this.deps.folderOf(row.lead as FerretId);
+    if (folder === undefined) return false;
+    const mode = await this.deps.leadMode(row.lead as FerretId).catch(() => 'ask' as const);
+    if (mode === 'free' && this.approvedNow(row) !== undefined) return true;
+    this.deps.warn(
+      'a watch started alone is asked about now: its ferret no longer runs anything unasked, or its place moved',
+      { task: row.task },
+    );
+    await this.deps.store.withdraw(row.task, row.generation);
+    return false;
   }
 
   /** `undefined`: the check was not recorded (aborted, not approved, spent without counting, lost a race). `done`: the Board said the task is done when the wake was decided. */
@@ -380,6 +427,7 @@ export class WatchTimer {
     // approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
     if (approved === undefined || approved.folder === undefined) return undefined;
+    if (row.approvedBy === 'self' && (await this.deps.leadAlive(row.lead as FerretId)) !== 'alive') return undefined;
     const run = await this.deps.runner.run(approved, control.signal);
     if (control.signal.aborted) return undefined;
     const finishedMs = epochMs(run.observation.at);
@@ -400,7 +448,13 @@ export class WatchTimer {
       verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
-      told: (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
+      told:
+        row.approvedBy === 'self'
+          ? Math.max(
+              (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
+              await this.deps.store.toldBySelf(row.lead, epochMs(tick) - DAY_MS),
+            )
+          : (await this.deps.store.messages(row.task, epochMs(tick) - DAY_MS)).told,
       owed: await this.deps.store.owes(row.task, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS),
       last: (await this.deps.store.recent(row.task, 1))[0]?.reason,
       format: pacificTime,
@@ -416,6 +470,8 @@ export class WatchTimer {
       if (taskAtSend === 'stopped') return undefined;
       done = taskAtSend === 'done';
       if (control.signal.aborted) return undefined;
+      // A ferret that ended or was stopped while the probe ran is NOT woken: a message would start it again.
+      if (row.approvedBy === 'self' && (await this.deps.leadAlive(row.lead as FerretId)) !== 'alive') return undefined;
       const sendId = wakeSendId(row.task, tick);
       const message =
         wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');

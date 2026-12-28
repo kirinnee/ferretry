@@ -214,6 +214,9 @@ export class ProbeRunner {
     const handle = this.deps.spawn.start(program, args, {
       cwd: folder.value,
       sealed: true,
+      // A check the ferret chose alone gets the one harmless mark (its own id, no key): `fy` in it then says the credential is missing and sends nothing,
+      // instead of taking itself for the person at the machine.
+      ...(approved.alone ? { env: { FY_SESSION_ID: lead } } : {}),
       forFerret: lead,
       // The child leads its own group: a kill reaches what it started, so a timed-out probe leaves nothing behind.
       ownGroup: true,
