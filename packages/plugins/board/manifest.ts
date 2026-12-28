@@ -1385,7 +1385,8 @@ export default definePlugin({
   // Board off (the `work` switch) a ferret is told nothing of tasks. The roles are exclusive, so one id serves both.
   instructions: [
     // Tasks only: no word of a loop, an item or a topic; a text about two is given only where both run.
-    { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
+    // How work goes stands right behind where the owner reads (the agenda's 0): the first words about work, for a lead and for a helper.
+    { id: 'board', text: 'instructions/board.md', when: { role: 'lead' }, order: 1 },
     {
       id: 'tasks-agenda',
       text: 'instructions/tasks-agenda.md',
@@ -1393,7 +1394,7 @@ export default definePlugin({
     },
     { id: 'tasks-chat', text: 'instructions/tasks-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead', withPlugin: 'topics' } },
-    { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
+    { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' }, order: 1 },
   ],
   doctor: ['board-store'],
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
