@@ -2,13 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted, must } from '@ferretry/app/testing';
 import { BrowserPicturePanel } from '../../../app/features/settings/browser-picture-panel.tsx';
-import { pictureChoice } from '../../../app/lib/picture-choice.ts';
+import { PICTURE_CHOICE_WORDS, PICTURE_CHOICES, pictureChoice } from '../../../app/lib/picture-choice.ts';
 
 ensureDom();
 
 let mounted: Mounted | undefined;
 beforeEach(() => {
   localStorage.clear();
+  pictureChoice.write('automatic');
 });
 afterEach(async () => {
   await mounted?.unmount();
@@ -28,19 +29,19 @@ describe('the Picture in Browser row', () => {
       'Save data',
     ]);
     expect(group.querySelector<HTMLInputElement>('input[value="automatic"]')?.checked).toBe(true);
-    const notes = must(mounted.container.querySelector('[data-browser-picture-notes]'), 'the lines');
-    expect(notes.querySelectorAll('li')).toHaveLength(3);
-    expect(notes.textContent).toContain('5 pictures a second');
+    expect(mounted.container.textContent).toContain('Changes at once on an open page');
   });
 
   it('keeps the choice on this device', async () => {
+    pictureChoice.write('automatic');
     mounted = await mount(<BrowserPicturePanel />);
     await interact(() => mounted?.container.querySelector<HTMLInputElement>('input[value="save"]')?.click());
     expect(pictureChoice.read()).toBe('save');
   });
 
   it('takes Automatic for a stored value that is not a choice any more', () => {
-    localStorage.setItem(pictureChoice.key, 'smooth');
-    expect(pictureChoice.read()).toBe('automatic');
+    expect(pictureChoice.parse('smooth')).toBe('automatic');
+    expect(pictureChoice.parse(null)).toBe('automatic');
+    expect(PICTURE_CHOICES.map(id => PICTURE_CHOICE_WORDS[id].line.length > 0)).toEqual([true, true, true]);
   });
 });
