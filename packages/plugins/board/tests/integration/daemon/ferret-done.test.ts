@@ -861,6 +861,15 @@ describe('a missed done leaves the task alone', () => {
     await untouched(async w => void (await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: 'lead' })));
   });
 
+  test('its lead took it back since and gave it to the same ferret again: a new round', async () => {
+    await untouched(async w => {
+      const give = async (to: string) => await w.post(`/v1/board/tasks/${w.id}`, { action: 'assign', assignee: to });
+      await give('lead');
+      await w.clock.advance(SECOND);
+      await give('helper');
+    });
+  });
+
   test('it finished more than 24 hours ago, and nobody knows when the daemon last ran', async () => {
     await untouched(async w => await w.clock.advance(25 * HOUR));
   });
