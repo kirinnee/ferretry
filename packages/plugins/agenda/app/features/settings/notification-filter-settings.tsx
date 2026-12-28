@@ -35,7 +35,7 @@ const TILE: Readonly<Record<NotificationCategory, { readonly icon: ReactNode; re
   failed: { icon: <CircleAlert {...ICON_PROPS} />, line: 'A ferret failed or stalled' },
   'new-device': { icon: <Smartphone {...ICON_PROPS} />, line: 'Another browser was paired' },
   'prs-ci': { icon: <GitPullRequest {...ICON_PROPS} />, line: 'CI, reviews and PR changes' },
-  requests: { icon: <KeyRound {...ICON_PROPS} />, line: 'A ferret needs your yes' },
+  requests: { icon: <KeyRound {...ICON_PROPS} />, line: 'A ferret needs your approval' },
 };
 
 export interface NotificationFilterSettingsViewProps {

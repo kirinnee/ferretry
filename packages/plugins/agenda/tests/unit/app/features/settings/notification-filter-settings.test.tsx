@@ -43,7 +43,7 @@ describe('NotificationFilterSettingsView', () => {
     const { renderer } = view();
     const lines = renderer.root.findAllByType('span').flatMap(span => span.children);
     expect(lines).toContain('A plan, a question or a result waits');
-    expect(lines).toContain('A ferret needs your yes');
+    expect(lines).toContain('A ferret needs your approval');
     expect(lines).toContain('Requests');
   });
 

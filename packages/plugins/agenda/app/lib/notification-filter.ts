@@ -93,7 +93,7 @@ export const NOTIFICATION_CATEGORY_COPY: Record<
   'prs-ci': { label: 'PRs & CI', description: 'CI failed, a review was asked of you, or a PR of yours changed.' },
   requests: {
     label: 'Requests',
-    description: 'A ferret needs your yes: a code, a sign-in, a command or a setting.',
+    description: 'A ferret needs your approval: a code, a sign-in, a command or a setting.',
   },
 };
 

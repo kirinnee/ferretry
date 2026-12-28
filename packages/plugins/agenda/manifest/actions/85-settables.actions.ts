@@ -49,7 +49,7 @@ export default manifestFragment({
       kind('failed', 'Notice: a ferret failed', ['failed', 'failure', 'stalled', 'error']),
       kind('new-device', 'Notice: a new device paired', ['device', 'paired', 'pairing']),
       kind('prs', 'Notice: pull requests and CI', ['pr', 'prs', 'ci', 'pull', 'review', 'reviews']),
-      kind('requests', 'Notice: a ferret needs your yes', [
+      kind('requests', 'Notice: a ferret needs your approval', [
         'request',
         'requests',
         'yes',

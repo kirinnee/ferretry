@@ -89,7 +89,7 @@ describe('the Requests switch (point 180)', () => {
   it('both switches say what IS, and no switch speaks of a next update', () => {
     expect(NOTIFICATION_CATEGORY_COPY.requests.label).toBe('Requests');
     expect(NOTIFICATION_CATEGORY_COPY.requests.description).toBe(
-      'A ferret needs your yes: a code, a sign-in, a command or a setting.',
+      'A ferret needs your approval: a code, a sign-in, a command or a setting.',
     );
     expect(NOTIFICATION_CATEGORY_COPY['needs-you'].description).toBe('A plan, a question or a result waits for you.');
     for (const category of NOTIFICATION_CATEGORIES)

@@ -55,7 +55,7 @@ closed one, so it has its own message: the first one no longer leads to a button
 the Agenda off nothing takes the line off another device once it is answered.
 
 Every one of these carries the key `agenda`, so a device with **Needs you** switched off shows none of their words, only its one quiet line (a
-push that shows nothing costs the subscription). A Request carries the key `request`, which **Needs you** does not hide: it has its own switch, **Requests** ("A ferret needs your yes: a code, a sign-in, a command or a setting."), ON for everybody on every device and off only by an own press. Switching Requests off writes `request` into the same version-2 filter document (no new kind, no new document; an old worker reads it as any kind); quiet hours and a muted machine hide it too.
+push that shows nothing costs the subscription). A Request carries the key `request`, which **Needs you** does not hide: it has its own switch, **Requests** ("A ferret needs your approval: a code, a sign-in, a command or a setting."), ON for everybody on every device and off only by an own press. Switching Requests off writes `request` into the same version-2 filter document (no new kind, no new document; an old worker reads it as any kind); quiet hours and a muted machine hide it too.
 
 An input always counts as inside the window (row 2), so it pushes once the moment it is raised, unless it is
 **quiet** (below). An
@@ -143,7 +143,7 @@ Read at start; a change needs a restart.
   the same for every Request: the title "A ferret needs your approval" and a fixed body, "Tap to open it in
   Ferretry." (`REQUEST_PUSH_TITLE`, `REQUEST_PUSH_BODY`). **No ferret, account, site or number reaches a lock
   screen**, and there are no action buttons: the owner's only acts there are tap and swipe away. The detail is in
-  the Requests modal a tap opens. This is the owner's ruling of 17 Dec 2026; it **reverses !A171**, which put the
+  the Requests modal a tap opens. **The "number" the ruling keeps off the lock screen is the sign-in's own number (the code a person types), not how many Requests wait**: with two or more open Requests of a machine the worker's ONE stack line says how many ("<machine> · N requests wait", below), and it says nothing else; the Requests switch says "A ferret needs your approval", the lock screen's own words. This is the owner's ruling of 17 Dec 2026; it **reverses !A171**, which put the
   number first on the lock screen. A Request is told apart by what raised it: an `input` ask, or one raised under
   the Vault's `vault.input:` or Accounts' `accounts.` key (`isRequestAsk`). A stop whose first waiting item is a
   Request makes the same plain push, title and body, never "<ferret> is stopped" or the Request's own words; every other stop
