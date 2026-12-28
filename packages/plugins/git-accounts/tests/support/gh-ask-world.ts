@@ -28,7 +28,8 @@ export const MAIN = 'a'.repeat(40);
 export const NEXT = 'b'.repeat(40);
 /** What the stub agenda's own clock starts at. */
 const AGENDA_START = '2026-12-08T12:00:00.000Z';
-export const ALLOW = { effect: 'choose', choice: 'Allow once' } as const;
+/** As the app sends it: with the version of the words it was given to. */
+export const ALLOW = { effect: 'choose', choice: 'Allow once', version: 1 } as const;
 export const NO = { effect: 'choose', choice: 'No' } as const;
 
 const FILE = '/repos/acme/app/contents/.github/workflows/release.yml';
@@ -50,6 +51,7 @@ const github = (): Record<string, unknown> => ({
     published_at: '2026-12-01T00:00:00Z',
     assets: [{ id: 71, name: 'app.zip', size: 1234, updated_at: '2026-12-01T00:00:00Z' }],
   },
+  '/repos/acme/app/releases?per_page=100&page=1': [{ id: 7, tag_name: 'v1', draft: false }],
   '/repos/acme/app/actions/workflows/release.yml': {
     id: 9,
     name: 'Release',

@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ANSWER_IN_APP, MERGE_QUESTION_KEY, READ_FIRST, WORDS_STAY } from '../../../../contract/v2/index.ts';
+import {
+  ANSWER_IN_APP,
+  GH_FINAL_QUESTION_KEY,
+  GH_QUESTION_KEY,
+  MERGE_QUESTION_KEY,
+  READ_FIRST,
+  WORDS_STAY,
+} from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -252,6 +259,14 @@ describe('a question for a right keeps its words', () => {
 
   const QUESTIONS = [
     ['a merge or a push', mergeQuestion, plain, 'git-accounts', 'Yes'],
+    ['a GitHub command', () => mergeQuestion('git-accounts', GH_QUESTION_KEY), plain, 'git-accounts', 'Yes'],
+    [
+      'one nobody can take back',
+      () => mergeQuestion('git-accounts', GH_FINAL_QUESTION_KEY),
+      plain,
+      'git-accounts',
+      'Yes',
+    ],
     ['keep going on its own', topicQuestion, agenda, 'board', 'own'],
   ] as const;
   for (const [name, ask, ways, raiser, yes] of QUESTIONS) {

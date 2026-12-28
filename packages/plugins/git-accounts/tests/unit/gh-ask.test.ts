@@ -30,7 +30,19 @@ describe('a yes lets exactly the command through that was shown, once', () => {
     ],
     [
       ['workflow', 'run', 'release.yml', '-f', 'kind=full', '-f', 'dry=no'],
-      ['workflow', 'run', '-R', 'acme/app', 'release.yml', '-f', 'kind=full', '-f', 'dry=no', '--ref', 'main'],
+      [
+        'workflow',
+        'run',
+        '-R',
+        'acme/app',
+        'release.yml',
+        '-f',
+        'kind=full',
+        '-f',
+        'dry=no',
+        '--ref',
+        'refs/heads/main',
+      ],
     ],
     [
       ['workflow', 'enable', 'release.yml'],
@@ -136,8 +148,9 @@ describe('a yes lets exactly the command through that was shown, once', () => {
     const w = world();
     await Promise.all([w.gh(RELEASE), w.gh(RELEASE, 'maple')]);
     const asks = [...w.store.asks.values()].map(each => each.full);
-    expect(asks.map(each => each.about.ref).sort()).toEqual(['maple', 'willow']);
-    await w.answer(asks.find(each => each.about.ref === 'maple')?.id as string, ALLOW);
+    const ofFerret = (name: string) => asks.filter(({ about }) => about.kind === 'ferret' && about.ref === name);
+    expect(['maple', 'willow'].map(name => ofFerret(name).length)).toEqual([1, 1]);
+    await w.answer(ofFerret('maple')[0]?.id as string, ALLOW);
     const [willow, maple] = await Promise.all([w.gh(RELEASE), w.gh(RELEASE, 'maple')]);
     expect(willow).toEqual({ refused: expect.stringContaining('Still waiting') });
     expect(maple).toMatchObject({ exitCode: 0 });
@@ -494,7 +507,8 @@ describe('what the person sees', () => {
     expect(w.last()?.why).toContain('which stands at commit');
     expect(w.last()?.why).toContain('GitHub writes the notes itself');
     expect(w.last()?.why).toContain('who may see this private repository');
-    expect(w.last()?.why).not.toContain('--target');
+    // Should the tag go in the moment of the send, GitHub makes it at the shown commit and nowhere else.
+    expect(w.last()?.why).toContain(`--target ${MAIN}`);
     await w.gh(['release', 'create', 'v2', '--notes', 'x', '--target=next', '--draft']);
     expect(w.last()?.why).toContain(`--target=${NEXT}`);
     expect(w.last()?.why).toContain('A draft: only who may write here sees it');
@@ -512,6 +526,92 @@ describe('what the person sees', () => {
     w.github['/repos/acme/app/commits/tags/v1.2'] = { sha: NEXT };
     await w.gh(['release', 'edit', 'v1', '--tag', 'v1.2']);
     expect(w.last()?.why).toContain(`- Tag: \`v1.2\`, which stands at commit \`${NEXT}\``);
+    expect(w.last()?.why).toContain(`--target ${NEXT}`);
+  });
+
+  test('a release that is made a draft again is hidden, and the question says so first; any other change says who sees it', async () => {
+    const w = world();
+    await w.gh(['release', 'edit', 'v1', '--draft']);
+    expect(w.last()?.why).toStartWith('**It is hidden: only who may write here sees it.**\n\n');
+    for (const argv of [
+      ['release', 'edit', 'v1', '--draft=false'],
+      ['release', 'edit', 'v1', '--title', 'x'],
+    ]) {
+      await w.gh(argv);
+      expect(w.last()?.why, argv.join(' ')).toStartWith('**Seen by everybody.**\n\n');
+    }
+  });
+
+  const LIST = '/repos/acme/app/releases?per_page=100&page=';
+  const CHANGES = [
+    ['release', 'edit', 'v1', '--title', 'x'],
+    ['release', 'delete', 'v1'],
+    ['release', 'delete-asset', 'v1', 'app.zip'],
+  ];
+  const full = Array.from({ length: 100 }, (_each, id) => ({ id, tag_name: `v0.${id}`, draft: id % 2 === 0 }));
+
+  test('a draft with the same tag, also on a later page: nobody can say which release is meant, so nobody is asked', async () => {
+    const w = world();
+    w.github[`${LIST}1`] = full;
+    w.github[`${LIST}2`] = [{ id: 8, tag_name: 'v1', draft: true }];
+    for (const argv of CHANGES)
+      expect(await w.gh(argv), argv.join(' ')).toEqual({
+        refused: expect.stringContaining('A draft release has the tag "v1" too'),
+      });
+    w.github[`${LIST}2`] = [{ id: 7, tag_name: 'v1', draft: false }];
+    expect(await w.gh(CHANGES[1] as string[])).toEqual({ refused: expect.stringContaining('Still waiting') });
+  });
+
+  test('a draft made after the yes: the command is not sent', async () => {
+    const w = world();
+    await w.gh(['release', 'delete', 'v1']);
+    await w.answer(w.last()?.id as string, ALLOW);
+    w.github[`${LIST}1`] = [{ id: 8, tag_name: 'v1', draft: true }];
+    expect(await w.gh(['release', 'delete', 'v1'])).toEqual({
+      refused: expect.stringContaining('A draft release has'),
+    });
+    expect(w.sent).toEqual([]);
+  });
+
+  test('a list of releases that is not read, or has no end, is no question', async () => {
+    const w = world();
+    w.github[`${LIST}1`] = {};
+    expect(await w.gh(['release', 'delete', 'v1'])).toEqual({
+      refused: expect.stringContaining('could not read on GitHub'),
+    });
+    for (let page = 1; page <= 10; page++) w.github[`${LIST}${page}`] = full;
+    expect(await w.gh(['release', 'delete', 'v1'])).toEqual({ refused: expect.stringContaining('too many releases') });
+    expect(w.store.asks.size).toBe(0);
+  });
+
+  test('a branch or tag that can mean two things is refused; else its full name is shown and sent', async () => {
+    const w = world();
+    // A branch that is really called "heads/main" stands beside "main".
+    w.github['/repos/acme/app/commits/heads/heads/main'] = { sha: NEXT };
+    for (const [ref, words] of [
+      ['heads/main', 'can mean two things'],
+      ['tags/v1', 'can mean two things'],
+      ['refs/pull/4/head', 'Name a branch or a tag.'],
+      ['refs/heads/', 'Name a branch or a tag.'],
+    ] as const) {
+      expect(await w.gh(['workflow', 'run', 'release.yml', '--ref', ref]), ref).toEqual({
+        refused: expect.stringContaining(words),
+      });
+      expect(await w.gh(['release', 'create', 'v2', '--notes', 'x', '--target', ref]), ref).toHaveProperty('refused');
+    }
+    expect(w.store.asks.size).toBe(0);
+    for (const [ref, sent] of [
+      ['next', 'refs/heads/next'],
+      ['v1', 'refs/tags/v1'],
+      ['refs/heads/heads/main', 'refs/heads/heads/main'],
+    ] as const) {
+      const argv = ['workflow', 'run', 'release.yml', '--ref', ref];
+      await w.gh(argv);
+      expect(w.last()?.why, ref).toContain(`- Runs on \`${sent}\`, now at commit`);
+      await w.answer(w.last()?.id as string, ALLOW);
+      await w.gh(argv);
+      expect(w.sent.at(-1), ref).toEqual(['workflow', 'run', '-R', 'acme/app', 'release.yml', '--ref', sent]);
+    }
   });
 
   test('a text that looks like a flag is never taken for it: the real target is the one that is pinned', async () => {

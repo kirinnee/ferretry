@@ -24,6 +24,8 @@ export type Planned = Plan | { readonly refused: string };
 /** One GET as the account, under `/repos/OWNER/REPO`. */
 export type ReadRepository = (path: string) => Promise<{ readonly status: number; readonly body: unknown }>;
 
+/** The most pages of a hundred releases that are looked through for a draft. */
+const RELEASE_PAGES = 10;
 const UNREADABLE =
   'Ferretry could not read on GitHub what this command would change, so the person was not asked. Try again in a moment.';
 const GONE = { first: 'This cannot be undone.', final: true } as const;
@@ -53,6 +55,17 @@ class Reader {
     return refuse(UNREADABLE);
   }
 
+  /** Whether a draft release has this tag. `gh` takes a draft and a published release of one tag for the same, so the shown one might not be meant. */
+  async draftOf(tag: string): Promise<boolean> {
+    for (let page = 1; page <= RELEASE_PAGES; page++) {
+      const answer = await this.get(`/releases?per_page=100&page=${page}`);
+      if (answer.status !== 200 || !Array.isArray(answer.body)) return refuse(UNREADABLE);
+      if (answer.body.some(each => json(each)['draft'] === true && json(each)['tag_name'] === tag)) return true;
+      if (answer.body.length < 100) return false;
+    }
+    return refuse('This repository has too many releases to look for a draft with the same tag, so nobody was asked.');
+  }
+
   async commit(ref: string): Promise<string | undefined> {
     const found = await this.find(`/commits/${enc(ref)}`);
     if (found === undefined) return undefined;
@@ -67,18 +80,27 @@ class Reader {
     return { branch, seenBy: visibility === 'public' ? 'everybody' : `who may see this ${visibility} repository` };
   }
 
-  /** The commit a `--target` or `--ref` names. */
-  async named(name: string): Promise<string> {
-    const plain = name.replace(/^refs\//u, '');
-    if (SHA.test(plain))
-      return (await this.commit(plain)) ?? refuse(`GitHub has no commit ${plain} in this repository.`);
-    if (/^(?:heads|tags)\//u.test(plain))
-      return (await this.commit(plain)) ?? refuse(`GitHub has no ${name} in this repository.`);
-    const branch = await this.commit(`heads/${plain}`);
-    const tag = await this.commit(`tags/${plain}`);
+  /** The commit a `--target` or `--ref` names, and that name written so that it can mean nothing else. */
+  async named(name: string): Promise<{ readonly sha: string; readonly ref: string }> {
+    if (SHA.test(name)) {
+      const sha = (await this.commit(name)) ?? refuse(`GitHub has no commit ${name} in this repository.`);
+      return { sha, ref: name };
+    }
+    // A branch may itself be called "heads/main": without "refs/" in front nobody can say which one is meant.
+    if (/^(?:heads|tags)\//u.test(name))
+      return refuse(`"${name}" can mean two things. Write refs/${name}, or the full name with refs/ in front.`);
+    if (name.startsWith('refs/')) {
+      if (!/^refs\/(?:heads|tags)\/./u.test(name)) return refuse('Name a branch or a tag.');
+      const sha =
+        (await this.commit(name.slice('refs/'.length))) ?? refuse(`GitHub has no ${name} in this repository.`);
+      return { sha, ref: name };
+    }
+    const branch = await this.commit(`heads/${name}`);
+    const tag = await this.commit(`tags/${name}`);
     if (branch !== undefined && tag !== undefined)
-      return refuse(`"${plain}" is a branch and a tag here. Write refs/heads/${plain} or refs/tags/${plain}.`);
-    return branch ?? tag ?? refuse(`GitHub has no branch or tag "${plain}" in this repository.`);
+      return refuse(`"${name}" is a branch and a tag here. Write refs/heads/${name} or refs/tags/${name}.`);
+    const sha = branch ?? tag ?? refuse(`GitHub has no branch or tag "${name}" in this repository.`);
+    return { sha, ref: `refs/${branch === undefined ? 'tags' : 'heads'}/${name}` };
   }
 }
 
@@ -142,12 +164,12 @@ function withFlag({ argv, at: placeOf }: Taken, flag: string, value: string): re
     : [...argv.slice(0, at), argv[at] as string, value, ...argv.slice(at + 2)];
 }
 
-/** Where a tag stands, or would be made. GitHub ignores the target of a tag that exists, so then the tag's own commit is what counts. */
+/** Where a tag stands, or would be made. GitHub ignores the target of a tag that exists; its own commit is sent all the same, should it go meanwhile. */
 async function tagPlan(tag: string, target: string, github: Reader) {
   const there = await github.commit(`tags/${tag}`);
   if (there !== undefined)
     return { sha: there, there: true, line: `- Tag: ${code(tag)}, which stands at commit ${code(there)}` };
-  const sha = await github.named(target);
+  const { sha } = await github.named(target);
   const from = SHA.test(target) ? '' : ` (${code(target)})`;
   return { sha, there: false, line: `- New tag: ${code(tag)} at commit ${code(sha)}${from}` };
 }
@@ -158,6 +180,10 @@ async function release(tag: string, github: Reader) {
     (await github.find(`/releases/tags/${enc(tag)}`)) ??
     refuse(
       `GitHub has no published release with the tag "${tag}" here (a draft is not found by its tag), so nobody was asked.`,
+    );
+  if (await github.draftOf(tag))
+    return refuse(
+      `A draft release has the tag "${tag}" too, so nobody can say which one the command would change. Give the draft another tag first.`,
     );
   const assets = many(found['assets']).map(json);
   return {
@@ -198,11 +224,9 @@ const PLANS: Readonly<Record<string, Make>> = {
   'workflow run': async (command, github) => {
     const [name = ''] = command.words;
     const { branch } = await github.repository();
-    const ref = command.value('--ref') ?? branch;
     const flow = await workflow(name, github);
-    const sha = await github.named(ref);
-    if (SHA.test(ref.replace(/^refs\//u, '')))
-      return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
+    const { sha, ref } = await github.named(command.value('--ref') ?? branch);
+    if (SHA.test(ref)) return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
     const versions = await Promise.all(
       [sha, branch].map(async at =>
         text((await github.find(`/contents/${enc(flow.path)}?ref=${encodeURIComponent(at)}`))?.['sha']),
@@ -242,7 +266,7 @@ const PLANS: Readonly<Record<string, Make>> = {
     const { branch, seenBy } = await github.repository();
     const at = await tagPlan(tag, command.value('--target') ?? branch, github);
     return {
-      argv: at.there ? command.argv : withFlag(command, '--target', at.sha),
+      argv: withFlag(command, '--target', at.sha),
       deed: `make release ${tag}`,
       ...(command.has('--draft')
         ? { first: 'A draft: only who may write here sees it.' }
@@ -261,12 +285,12 @@ const PLANS: Readonly<Record<string, Make>> = {
     const target = command.value('--target');
     const next = command.value('--tag');
     const moved = next === undefined || next === tag ? undefined : await tagPlan(next, target ?? now.target, github);
-    const sha = target === undefined ? undefined : await github.named(target);
-    const pinned = moved === undefined ? sha : moved.there ? undefined : moved.sha;
+    const sha = target === undefined ? undefined : (await github.named(target)).sha;
+    const pinned = moved === undefined ? sha : moved.sha;
     return {
       argv: pinned === undefined ? command.argv : withFlag(command, '--target', pinned),
       deed: `change release ${tag}`,
-      first: `Seen by ${seenBy}.`,
+      first: command.has('--draft') ? 'It is hidden: only who may write here sees it.' : `Seen by ${seenBy}.`,
       facts: [now.line, ...(moved === undefined ? [] : [moved.line])],
       seen: [now.seen, moved?.sha ?? null, sha ?? null, seenBy],
     };
