@@ -30,6 +30,8 @@ import { stripFraming } from './message-framing.ts';
 import { readOwnMessageFiles, showsStoredPicture } from './own-message-files.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { OutboxFile } from '../composer/send-outbox.ts';
+import { NumberPill } from '../composer/number-pill.tsx';
+import { plainName } from '../composer/picture-numbers.ts';
 
 /** The one line that says why a message travelled as a file. */
 export const TURN_FILE_EXPLANATION =
@@ -260,7 +262,8 @@ export function HandoffFiles({
           {named.map(file => (
             <li className="fy-handoff-chip" key={`${file.filename}\u0000${file.mime}`} title={file.mime}>
               <FileText aria-hidden="true" size={14} />
-              <span>{file.filename}</span>
+              <NumberPill filename={file.filename} />
+              <span>{plainName(file.filename)}</span>
             </li>
           ))}
         </ul>
@@ -318,7 +321,8 @@ function HandoffDraftBody({ draft }: { readonly draft: HandoffDraft }) {
             return (
               <li className="fy-handoff-chip" key={`${file.path}\u0000${file.mime}`} title={file.mime}>
                 <FileText aria-hidden="true" size={14} />
-                <span>{filename}</span>
+                <NumberPill filename={filename} />
+                <span>{plainName(filename)}</span>
               </li>
             );
           })}

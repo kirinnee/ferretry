@@ -15,6 +15,8 @@ export interface UnwiredSend {
    */
   readonly origin: LaunchOrigin;
   readonly attachmentIds?: readonly string[] | undefined;
+  /** The name each attached file goes by in THIS message, in the order of `attachmentIds` (the number a person wrote: `picture-4-lamp.jpg`). Absent: each file's stored name. */
+  readonly attachmentNames?: readonly string[] | undefined;
   readonly label?: unknown;
   readonly now?: boolean | undefined;
   readonly replyExpected?: boolean | undefined;
