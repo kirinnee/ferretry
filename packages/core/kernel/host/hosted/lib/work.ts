@@ -7,6 +7,7 @@ import type { OwnerDeclaration } from './grants.ts';
 import { hostedKindForWord } from './kinds.ts';
 import type { HostedAdapters } from './mount.ts';
 import { OnDemandHost } from './on-demand.ts';
+import { encodePlaces, READING_ENVIRONMENT, type ReadingPlaces } from './reading.ts';
 import type { HostedRegistry } from './registry.ts';
 import { HostedSupervisor } from './supervisor.ts';
 
@@ -32,6 +33,8 @@ export function mountWork(options: {
   readonly owner: PluginId;
   readonly declaration: () => OwnerDeclaration;
   readonly registry: HostedRegistry;
+  /** The places it judges folders by; absent, it reads none. */
+  readonly places?: ReadingPlaces;
   readonly warn: (sentence: string) => void;
 }): MountedWork | undefined {
   const kind = hostedKindForWord('work');
@@ -43,7 +46,12 @@ export function mountWork(options: {
     build: options.adapters.build,
     clock: options.clock,
     spawn: options.adapters.spawn,
-    planFor: options.adapters.planner(kind, {}),
+    planFor: options.adapters.planner(
+      kind,
+      options.places === undefined
+        ? {}
+        : { ...options.adapters.tools, [READING_ENVIRONMENT]: encodePlaces(options.places) },
+    ),
     declaration: options.declaration,
     onState: state => {
       const why = supervisor.status().lastExit?.sentence ?? '';

@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { BusRequestId, HostedProgramFactory } from '../../../contract/bus/index.ts';
+import { TREE_GIT_READS } from '../../../contract/index.ts';
 import type { Manifest } from '../../../manifest/types.ts';
 import { hostedAtBoot } from '../../../host/hosted/lib/boot.ts';
 import { runHostedChild } from '../../../host/hosted/lib/child.ts';
 import { type HostedKind, hostedKindForWord } from '../../../host/hosted/lib/kinds.ts';
 import { HOSTED_ENVIRONMENT, planLaunch } from '../../../host/hosted/lib/launch.ts';
+import { decodePlaces, READING_ENVIRONMENT } from '../../../host/hosted/lib/reading.ts';
 import type { DrivenClock } from '../../../testing/clock.ts';
 import { BUILD, clockAt, FakeSpawn, settle, type Started } from './rig.ts';
 
@@ -29,7 +31,11 @@ function program(slow: Promise<void>): HostedProgramFactory {
   } as unknown as HostedProgramFactory;
 }
 
-function rig(behave?: (started: Started, clock: DrivenClock) => void, serving: () => boolean = () => true) {
+function rig(
+  behave?: (started: Started, clock: DrivenClock) => void,
+  serving: () => boolean = () => true,
+  permissions?: Manifest['permissions'],
+) {
   const clock = clockAt();
   let finish!: () => void;
   const slow = new Promise<void>(resolve => (finish = resolve));
@@ -59,14 +65,16 @@ function rig(behave?: (started: Started, clock: DrivenClock) => void, serving: (
         }),
       build: BUILD,
       transcriptRoots: [],
+      tools: { XDG_CONFIG_HOME: '/home/me/.config' },
       makeFolder: async () => undefined,
     },
-    [{ id: 'projects', tail: { entry: 'tail/hosted.ts', hosts: 'work' } } as Manifest],
+    [{ id: 'projects', tail: { entry: 'tail/hosted.ts', hosts: 'work' }, permissions } as Manifest],
     '/home/x',
     clock,
     { warn: sentence => warned.push(sentence) },
     { read: async <T>(fn: (scope: never) => T | Promise<T>) => await fn({} as never) },
     serving,
+    { ownerHome: '/home/me', worktrees: '/home/x-worktrees', privateFiles: ['state/a/b'] },
   );
   const peer = booted.registry.portFor('projects' as never).peer('work');
   if (peer === undefined) throw new Error('the owner got no peer');
@@ -166,6 +174,37 @@ describe('a hosted process that runs only while it is used', () => {
     await settle();
     await r.clock.advance(startMs);
     expect(await answer).toMatchObject({ ok: false, error: { code: 'closed' } });
+  }, 10_000);
+
+  test('it is told the places to judge folders by only when its owner may read them itself, and never on the command line', async () => {
+    const reading: Manifest['permissions'] = { roots: ['imports'], spawn: ['git'], readOnlySpawn: TREE_GIT_READS };
+    const told = async (permissions?: Manifest['permissions']) => {
+      const r = rig(undefined, undefined, permissions);
+      r.booted.start();
+      await r.call('echo');
+      expect(r.spawn.starts[0]?.plan.argv).toEqual(['/fyd', 'work']);
+      return r.spawn.starts[0]?.plan.env;
+    };
+
+    const env = await told(reading);
+    expect(decodePlaces(env?.[READING_ENVIRONMENT])).toEqual({
+      plugin: 'projects',
+      home: '/home/x',
+      ownerHome: '/home/me',
+      worktrees: '/home/x-worktrees',
+      privateFiles: ['state/a/b'],
+    });
+    expect(env?.XDG_CONFIG_HOME).toBe('/home/me/.config');
+    for (const less of [
+      undefined,
+      { ...reading, roots: [] },
+      { ...reading, spawn: [] },
+      { ...reading, readOnlySpawn: TREE_GIT_READS.slice(1) },
+    ]) {
+      const without = await told(less);
+      expect(without?.[READING_ENVIRONMENT]).toBeUndefined();
+      expect(without?.XDG_CONFIG_HOME).toBeUndefined();
+    }
   }, 10_000);
 
   test('nobody starts it before the boot is over, after the daemon stops, or while its owner does not serve', async () => {

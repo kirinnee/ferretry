@@ -78,7 +78,7 @@ const WORK: HostedKind = {
   cpuWeight: 50,
   heartbeat: { heartbeatMs: BUS_LIMITS.heartbeatMs, missedBeats: BUS_LIMITS.missedBeats },
   lanes: { default: 8, stop: 4 },
-  onDemand: { idleMs: 3 * 60_000, startMs: 5_000 },
+  onDemand: { idleMs: 10 * 60_000, startMs: 5_000 },
 };
 
 export const HOSTED_KINDS: readonly HostedKind[] = Object.freeze([TAILS, WORK]);

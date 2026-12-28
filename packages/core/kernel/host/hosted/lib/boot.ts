@@ -5,6 +5,7 @@ import type { Clock } from '../../../contract/ports/clock.ts';
 import type { DoctorLine } from '../../host.ts';
 import type { OwnerDeclaration } from './grants.ts';
 import { type HostedAdapters, mountTails, type MountedTails, TAILS_DOWN } from './mount.ts';
+import { mayRead, type ReadingPlaces } from './reading.ts';
 import { HostedRegistry } from './registry.ts';
 import { mountWork } from './work.ts';
 
@@ -46,6 +47,8 @@ export function hostedAtBoot(
   redaction: Pick<Redaction, 'read'>,
   /** Whether a plugin is serving NOW (accepted into the graph and running): a plugin that is off, refused or left out owns nothing. */
   serving: (plugin: string) => boolean = () => true,
+  /** Where the folders of this machine are that a hosted process must judge as the daemon does. */
+  places?: Omit<ReadingPlaces, 'plugin' | 'home'>,
 ): HostedAtBoot {
   const options = { adapters, manifests, home, clock, warn: (sentence: string) => log.warn(sentence) };
   const registry = new HostedRegistry();
@@ -82,6 +85,9 @@ export function hostedAtBoot(
           declaration: () => declarationOf(worker),
           registry,
           warn: options.warn,
+          ...(places === undefined || !mayRead(worker)
+            ? {}
+            : { places: { ...places, plugin: worker.id, home: options.home } }),
         });
   let booted = false;
   let running = false;
