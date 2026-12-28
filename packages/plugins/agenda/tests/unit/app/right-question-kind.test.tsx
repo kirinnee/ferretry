@@ -118,23 +118,23 @@ describe('which questions the kind lists', () => {
     const oldMerge = row(11, {
       raiser: 'git-accounts',
       request: 'own',
-      raiseKey: 'merge-press:abc:1',
       title: 'build-bot wants to merge acme/web#9',
     });
     const oldTool = row(12, {
       raiser: 'tools',
       request: 'own',
-      raiseKey: 'tools.need:f1:kubectl',
       type: 'permission',
       title: 'build-bot wants kubectl',
     });
     const copy = row(13, {
       raiser: 'ferret-1',
-      raiseKey: 'merge-press:abc:1',
       title: 'A ferret wrote this key itself',
     });
     // Each is read whole when listed, as an ask of the previous build would be.
-    for (const each of [oldMerge, oldTool, copy]) WHOLE[each.id] = { ...each, why: 'Made-up words.', version: 1 };
+    // (a list row carries no raise key: the daemon marks the row, the whole read holds the key)
+    const keys = { A11: 'merge-press:abc:1', A12: 'tools.need:f1:kubectl', A13: 'merge-press:abc:1' } as const;
+    for (const each of [oldMerge, oldTool, copy])
+      WHOLE[each.id] = { ...each, why: 'Made-up words.', version: 1, raiseKey: keys[each.id as keyof typeof keys] };
     const kind = rightQuestionKind('made-up', scripted([oldMerge, oldTool, copy]).client as never, fleetIn({}));
     expect((await kind.list()).map(card => card.ask).sort()).toEqual(['A11', 'A12']);
   });
