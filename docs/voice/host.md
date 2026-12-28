@@ -108,18 +108,20 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   named (`provider` = `cpu:<path>`), so the speech and the reply worker write `engine-settings` beside the library at every load
   (`daemon/worker/resting-threads.ts`: `session.intra_op.allow_spinning=0`, the same for `inter_op`) and name it; where it cannot be written the engine runs as it
   comes, and it is never named without being there (sherpa-onnx ends the process over a settings file it cannot open). And hearing takes **half the processors on
-  Intel and AMD** (`nativeThreads`: two of them are mostly one core), one fewer than all on ARM, four at most. Before (three threads that spin) and after, on GitHub's
-  4-processor computers, median of three runs on ARM, one run on each other chip; ten seconds of speech at the speed of speech, with the interim words every 1.2 s:
+  Intel and AMD** (`nativeThreads`: two of them are mostly one core), one fewer than all on ARM, four at most. Before (three threads that spin) and after,
+  through the voice host on GitHub's 4-processor computers (`tests/realworld/threads-rest.realworld.test.ts`, medians of three to nine runs a chip); ten seconds of
+  speech at the speed of speech, with the interim words every 1.2 s:
 
   | Chip             | Hearing: CPU seconds | Last word to words | Speaking: CPU for 1 s of speech | First sound of six words |
   | ---------------- | -------------------- | ------------------ | ------------------------------- | ------------------------ |
-  | Intel (2 cores)  | 18.4 → 7.4           | 1.05 → 0.84 s      | 1.72 → 1.28 s                   | 0.94 → 0.90 s            |
-  | AMD (2 cores)    | 15.7 → 6.5           | 0.85 → 0.72 s      | 1.69 → 1.46 s                   | 0.94 → 0.90 s            |
-  | AMD, a newer one | 8.3 → 3.4            | 0.42 → 0.38 s      | 0.82 → 0.67 s                   | 0.45 → 0.45 s            |
-  | ARM (4 cores)    | 7.5 → 5.2            | 0.45 → 0.47 s      | 1.83 → 1.67 s                   | 1.01 → 1.03 s            |
+  | Intel Xeon 6975P | 37.9 → 6.5           | 0.98 → 0.71 s      | 1.33 → 0.95 s                   | 0.64 → 0.64 s            |
+  | Intel Xeon 8573C | 44.2 → 7.6           | 1.53 → 0.86 s      | not measured                    | not measured             |
+  | AMD EPYC 7763    | 19.5 → 8.2           | 1.17 → 0.92 s      | 2.13 → 1.66 s                   | 1.14 → 1.09 s            |
+  | ARM (4 cores)    | 7.4 → 5.1            | 0.45 → 0.45 s      | 1.88 → 1.72 s                   | 1.01 → 1.03 s            |
 
-  The words heard were the same. On another Intel chip (Xeon 6975P) the three spinning threads took 27 to 28 CPU seconds for the same ten seconds. Not measured: a Mac, a
-  virtual machine on one, two processors at the speed of speech.
+  The words heard are the same: 60 made-up sentences kept as sound and written down by both, three times each on six computers, 0 different. (Two sayings of
+  one sentence are never the same sound, so words are compared over kept sound only.) Not measured: a Mac, a virtual machine on one, two processors at the speed
+  of speech.
 
 - **The newer fields of the engine and reply voice views are asked for.** `runtime.detail`, `failure.detail` (the raw reasons, behind the (i)) and `choice.options[].measured` are in an answer only when the request carries `?detail=1`, on EVERY route that answers with the view (read, install, cancel, remove: `daemon/lib/engine/old-page.ts`). The schemas are strict, so a page opened before an update would refuse an answer with a field it does not know, and Talk would say the machine cannot be reached until a reload. A new page asking of a daemon that does not know the flag just gets no such field (they are optional). `tests/unit/daemon/old-page-answers.test.ts` parses every unflagged answer with the schemas as they were (`tests/support/base-voice-schemas.ts`).
 - **Install** (`POST /v1/voice/engine/install`, answers 202; Settings › Voice › Voice mode) downloads seven pinned

@@ -1,9 +1,11 @@
 // Realworld: loads the real native library and models (already installed by the other realworld tests) and reads what the host really spends.
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
 import type { ReplyThread, SpeechThread } from '../../daemon/lib/engine/ports.ts';
+import { replyNativeThreads } from '../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../daemon/lib/reply/engine.ts';
 import { DiskFiles, liveHosts, nativeFor, nativeHost } from './disk-files.ts';
 
@@ -51,7 +53,8 @@ describe.skipIf(!ASKED)('the waiting threads of the native engines', () => {
       ...shared,
       files: files.reply,
       start: () => nativeHost('reply') as ReplyThread,
-      native,
+      // Speaking has its own number of threads, as in the daemon.
+      native: { ...native, threads: () => replyNativeThreads(availableParallelism()) },
     });
     const speech = new SpeechEngine({
       ...shared,
