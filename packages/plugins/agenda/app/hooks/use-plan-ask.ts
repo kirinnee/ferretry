@@ -15,7 +15,7 @@ export interface PlanOnPage {
   readonly plan: PlanAsk;
   readonly shown: PlanShown;
   readonly onSeen: (seen: SpecSeen | null) => void;
-  /** Told whether the item's own copy stood on the page whole, every page of it. */
+  /** Told whether the item's own copy stands on the page whole. */
   readonly onCopy: (whole: boolean) => void;
   readonly canApprove: boolean;
   /** The text the yes is for can be read nowhere on this page. */

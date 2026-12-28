@@ -55,7 +55,7 @@ export const isPlanCopy = (tab: ItemTab): boolean =>
   tab.kind === 'own' && /^(?:plan|spec|design)(?:-[0-9]+)?$/u.test(tab.id);
 
 /**
- * Whether the yes can be pressed: the text it is for stands on the screen whole (`copyStands`: every page of the item's own copy did), and it is still the one that waits. The machine asks the second again, for
+ * Whether the yes can be pressed: the text it is for stands on the screen whole (`copyStands`: the item's own copy does), and it is still the one that waits. The machine asks the second again, for
  * the version in the item's key, so a yes that comes too late is refused there.
  */
 export const planCanBeApproved = (plan: PlanAsk, shown: PlanShown, copyStands: boolean): boolean =>
