@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, noteClientDaemon } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createSignInPanel } from '../../../app/features/sign-in/sign-in-panel.tsx';
 
 ensureDom();
@@ -26,6 +26,8 @@ const step = {
   act: () => undefined,
   busy: () => undefined,
 } as unknown as StepHost;
+
+const props = { step } as unknown as PanelProps;
 
 const settle = (): Promise<void> =>
   interact(async () => {
@@ -52,7 +54,7 @@ describe('the sign-in panel of the setup', () => {
     } as unknown as PluginClient;
     noteClientDaemon(client, 'd1');
     const Panel = createSignInPanel(client);
-    view = await mount(<Panel step={step} {...({} as never)} />);
+    view = await mount(<Panel {...props} />);
     await settle();
     // A keys-only tool opens its row on one quiet press, "Add a key"; the keys panel is what that press shows.
     await interact(() => view?.container.querySelector<HTMLElement>('[data-sign-in-way="key"]')?.click());
