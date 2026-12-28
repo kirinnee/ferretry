@@ -677,12 +677,21 @@ describe('the design on the page of its task', () => {
     return tabsOf(view.container);
   };
 
-  it('stands in the place of Discovery, whose answers are its first page; the title is said once', async () => {
+  it('stands in the place of Discovery and opens on its first page, with what was found before it; the title is said once', async () => {
     const w = world(design(1, { a: 'the pages' }), ['the pages']);
     const { there, open } = await page(w, {});
     expect(open).toBe('design');
     expect(there).not.toContain('discovery');
+    expect(find('.fy-work-doc').dataset.docPage).toBe('a');
+    expect([...document.querySelectorAll<HTMLElement>('nav [data-page]')].map(each => each.dataset.page)).toEqual([
+      FOUND_PAGE,
+      'a',
+    ]);
+    await press(find('[data-step="Previous"]'));
     expect(find('.fy-work-doc').dataset.docPage).toBe(FOUND_PAGE);
+    expect(find('.fy-work-doc__text').textContent).toContain('How it ended');
+    await press(find('.fy-work-doc__back'));
+    expect(find('.fy-work-doc').dataset.docPage).toBe('a');
     expect(document.querySelector('.fy-work-doc__title')).toBeNull();
     expect(find('.fy-work-state').textContent).toBe('version 1 waits for your yes');
   });
