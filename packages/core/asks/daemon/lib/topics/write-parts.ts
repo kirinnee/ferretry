@@ -253,7 +253,7 @@ export async function replacedOf(
       const result = { etag: next, changed: true };
       const at = clock.now();
       const statements = [
-        ...rewriteObject({ id: row.id, version: row.version, write, reopen, turn, at }),
+        ...rewriteObject({ id: row.id, version: row.version, write, reopen, turn, at, by }),
         ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
       ];
       let done = await store.commit({

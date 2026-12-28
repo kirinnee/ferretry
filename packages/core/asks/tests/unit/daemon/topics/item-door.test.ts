@@ -2,6 +2,7 @@
  * The one door (plan number 4): an item is written through `POST /v1/agendas {item}` and `PUT /v1/agendas/:id {item, etag}`, projected to
  * the plain agenda the build before this one reads, and carries its `page` beside it. His ticks are his: owner only, no version, no turn.
  */
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { AgendaBodySchema } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
@@ -61,23 +62,24 @@ const makeTopic = async (title = 'Garden shed') =>
     await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, title }, newItem: { reason: 'fixture' } }),
   ) as { id: string };
 
-const todo = (topic: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title: 'Three jobs on the frame',
-  type: 'todo',
-  about: 'The frame needs three jobs.',
-  context: 'The shed in the garden is being built. Its base stands, the frame comes next.',
-  where: 'The base is level.',
-  need: 'Tick them as you finish.',
-  tabs: 'not-needed',
-  steps: [
-    { id: 'level', text: 'Check the base' },
-    { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' },
-    { id: 'paint', text: 'Paint the boards' },
-  ],
-  after: 'Then the roof is ordered.',
-  ...over,
-});
+const todo = (topic: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title: 'Three jobs on the frame',
+    type: 'todo',
+    about: 'The frame needs three jobs.',
+    context: 'The shed in the garden is being built. Its base stands, the frame comes next.',
+    where: 'The base is level.',
+    need: 'Tick them as you finish.',
+    tabs: 'not-needed',
+    steps: [
+      { id: 'level', text: 'Check the base' },
+      { id: 'brace', text: 'Fit the braces', detail: 'Corner ones first.' },
+      { id: 'paint', text: 'Paint the boards' },
+    ],
+    after: 'Then the roof is ordered.',
+    ...over,
+  });
 const makeItem = async (topic: string, item: object = todo(topic), who: Who = agentIn(LEAD)) => {
   const made = await send('POST', '/v1/agendas', who, { item });
   expect([made.status, made.status === 200 ? '' : made.body]).toEqual([200, '']);
@@ -797,20 +799,21 @@ describe('the sentences follow the door that was used (read 3)', () => {
 });
 
 describe('read 3, the two parts meeting', () => {
-  const yesNo = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
-    topic,
-    title,
-    type: 'choice',
-    about: `${title} is on the list.`,
-    where: 'Nothing is done.',
-    need: 'Pick one.',
-    tabs: 'not-needed',
-    options: [{ label: 'Yes' }, { label: 'No' }],
-    recommended: 'Yes',
-    why: 'It is the plan.',
-    after: 'Then the next job.',
-    ...over,
-  });
+  const yesNo = (topic: string, title: string, over: Record<string, unknown> = {}) =>
+    itemFile({
+      topic,
+      title,
+      type: 'choice',
+      about: `${title} is on the list.`,
+      where: 'Nothing is done.',
+      need: 'Pick one.',
+      tabs: 'not-needed',
+      options: [{ label: 'Yes' }, { label: 'No' }],
+      recommended: 'Yes',
+      why: 'It is the plan.',
+      after: 'Then the next job.',
+      ...over,
+    });
 
   test('another question with the same Yes / No after an answer is a new question; the same question is not', async () => {
     const topic = await makeTopic('Paint questions');

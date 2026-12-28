@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import cli from '../../../cli/index.ts';
@@ -166,20 +167,22 @@ describe('ticks as a comment', () => {
 });
 
 describe('fy agenda show --yaml of an item', () => {
-  const item = ItemDocumentSchema.parse({
-    topic: 'A12',
-    title: 'Three jobs on the frame',
-    type: 'todo',
-    about: 'The frame needs three jobs.',
-    where: 'The base is level.',
-    need: 'Tick them as you finish.',
-    tabs: 'not-needed',
-    steps: [
-      { id: 'level', text: 'Check the base' },
-      { id: 'brace', text: 'Fit the braces' },
-    ],
-    after: 'Then the roof.',
-  });
+  const item = ItemDocumentSchema.parse(
+    itemFile({
+      topic: 'A12',
+      title: 'Three jobs on the frame',
+      type: 'todo',
+      about: 'The frame needs three jobs.',
+      where: 'The base is level.',
+      need: 'Tick them as you finish.',
+      tabs: 'not-needed',
+      steps: [
+        { id: 'level', text: 'Check the base' },
+        { id: 'brace', text: 'Fit the braces' },
+      ],
+      after: 'Then the roof.',
+    }),
+  );
   const projection = projectItem(item, { topic: 'A12', tabTitles: {} });
   const AT = '2026-12-23T12:00:00.000Z';
   const read = {

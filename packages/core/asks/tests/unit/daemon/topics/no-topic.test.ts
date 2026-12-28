@@ -2,6 +2,7 @@
  * An item with no topic (step 4 of the untangling): while the Topics plugin is off an item is on none, stored under its OWN id. Every row
  * here says what must hold when topics are switched between two writes: nothing is made twice, nothing is refused, no link is lost.
  */
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { AskRefusedError } from '../../../../contract/v2/index.ts';
 import { planObject, type ObjectDb } from '../../../../daemon/lib/topics/statements.ts';
@@ -50,20 +51,21 @@ const topicCount = async (): Promise<number> =>
     )[0] as { n: number }
   ).n;
 
-const item = (over: Record<string, unknown> = {}) => ({
-  title: 'Three jobs on the frame',
-  type: 'todo',
-  about: 'The frame needs three jobs.',
-  where: 'The base is level.',
-  need: 'Tick them as you finish.',
-  tabs: 'not-needed',
-  steps: [
-    { id: 'level', text: 'Check the base' },
-    { id: 'brace', text: 'Fit the braces' },
-  ],
-  after: 'Then the roof is ordered.',
-  ...over,
-});
+const item = (over: Record<string, unknown> = {}) =>
+  itemFile({
+    title: 'Three jobs on the frame',
+    type: 'todo',
+    about: 'The frame needs three jobs.',
+    where: 'The base is level.',
+    need: 'Tick them as you finish.',
+    tabs: 'not-needed',
+    steps: [
+      { id: 'level', text: 'Check the base' },
+      { id: 'brace', text: 'Fit the braces' },
+    ],
+    after: 'Then the roof is ordered.',
+    ...over,
+  });
 const plain = (over: Record<string, unknown> = {}) => ({
   title: 'The roof is on',
   premise: 'The shed has a roof.',

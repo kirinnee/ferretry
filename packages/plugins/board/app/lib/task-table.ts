@@ -16,7 +16,7 @@ import { taskAsker } from './board-human.ts';
 import { browserStorage, type FoldStorage } from './board-list-folds.ts';
 import type { BoardModel } from './board-model.ts';
 import { type BoardListRow, listRows } from './board-view.ts';
-import { STAGE_LABEL } from './board-work-lanes.ts';
+import { categoryOfWorkLane, STAGE_LABEL } from './board-work-lanes.ts';
 import { goesOnWords } from './discovery-links.ts';
 
 export const NEEDS_YOU = 'Needs you';
@@ -38,13 +38,17 @@ const ORDER: readonly WorkLaneId[] = [
 /** Every status a line can be filtered by: all of them, always, so that a choice is never missing because nothing of it was read. */
 export const TABLE_STATUSES: readonly string[] = [NEEDS_YOU, ...ORDER.map(workLaneName)];
 
-export interface TableRow {
-  readonly row: BoardListRow;
+/** What a line says of a task beside its name. */
+export interface TaskSaid {
   readonly kind: WorkKind;
   /** What the Status filter compares. */
   readonly status: string;
   /** What stands on the line: the status, but among the finished ones where the work goes on, and one that ended without being built. */
   readonly words: string;
+}
+
+export interface TableRow extends TaskSaid {
+  readonly row: BoardListRow;
 }
 
 /**
@@ -56,23 +60,25 @@ const askedByMe = (task: TaskView): boolean => task.parent === null && taskAsker
  * An open question on it waits for the owner (the daemon's own badge). A task in Proving asks nobody for anything: its proof is a watch or a stage
  * run that goes by itself.
  */
-const needsYou = ({ card: { task }, category }: BoardListRow): boolean =>
-  task.dropped === null && category !== 'closed' && task.badges.includes('needs-you');
+const needsYou = (task: TaskView): boolean =>
+  task.dropped === null && categoryOfWorkLane(task.lane) !== 'closed' && task.badges.includes('needs-you');
 
 /** A Discovery that is looked at says Doing: its lane has the name of its type. */
-const laneOf = ({ card, laneId }: BoardListRow): string =>
-  laneId === 'discovery' && card.task.work.kind === 'find-out' ? 'doing' : laneId;
+const laneOf = (task: TaskView): WorkLaneId =>
+  task.lane === 'discovery' && task.work.kind === 'find-out' ? 'doing' : task.lane;
 
 /** "Failed", "Superseded": how a task ended that was not built, written as the other statuses are. */
 const ended = (stage: CardStage): string => STAGE_LABEL[stage].replace(/^./u, first => first.toUpperCase());
 
-const tableRow = (row: BoardListRow): TableRow => {
-  const { task } = row.card;
+/** THE ONE RULE for the type and the status of a task on a line: the Table's, and a task's line anywhere else. */
+export const taskSaid = (task: TaskView): TaskSaid => {
   const { kind, stage } = task.work;
-  if (needsYou(row)) return { row, kind, status: NEEDS_YOU, words: NEEDS_YOU };
-  const status = workLaneName(laneOf(row));
-  return { row, kind, status, words: UNBUILT_ENDS.has(stage) ? ended(stage) : (goesOnWords(task) ?? status) };
+  if (needsYou(task)) return { kind, status: NEEDS_YOU, words: NEEDS_YOU };
+  const status = workLaneName(laneOf(task));
+  return { kind, status, words: UNBUILT_ENDS.has(stage) ? ended(stage) : (goesOnWords(task) ?? status) };
 };
+
+const tableRow = (row: BoardListRow): TableRow => ({ row, ...taskSaid(row.card.task) });
 
 export interface TableChoices {
   /** "Asked by me", or all. */
@@ -82,8 +88,7 @@ export interface TableChoices {
 }
 const NO_CHOICES: TableChoices = { mine: true, kind: null, status: null };
 
-const rank = ({ status, row }: TableRow): number =>
-  status === NEEDS_YOU ? -1 : ORDER.indexOf(laneOf(row) as WorkLaneId);
+const rank = ({ status, row }: TableRow): number => (status === NEEDS_YOU ? -1 : ORDER.indexOf(laneOf(row.card.task)));
 
 const touchedAt = ({ row }: TableRow): string => row.card.task.lastTouchedAt ?? row.card.task.createdAt;
 

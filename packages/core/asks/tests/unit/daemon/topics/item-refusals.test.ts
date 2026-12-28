@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -58,17 +59,18 @@ function safe(text: string): unknown {
 const topicOf = async (who: object, title: string, tabs: unknown[] = []) =>
   (jsonBody(await send('POST', '/v1/topics', who, { topic: { title, premise: 'P', tabs } })) as { id: string }).id;
 
-const item = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title,
-  type: 'got-it',
-  about: 'Why it matters.',
-  where: 'Where it stands.',
-  need: 'Press Got it.',
-  tabs: 'not-needed',
-  after: 'It will be done.',
-  ...over,
-});
+const item = (topic: string, title: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title,
+    type: 'got-it',
+    about: 'Why it matters.',
+    where: 'Where it stands.',
+    need: 'Press Got it.',
+    tabs: 'not-needed',
+    after: 'It will be done.',
+    ...over,
+  });
 const raise = async (who: object, body: Record<string, unknown>) => {
   const made = await send('POST', '/v1/agendas', who, { item: body });
   expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);
