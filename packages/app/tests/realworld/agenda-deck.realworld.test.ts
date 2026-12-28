@@ -177,6 +177,20 @@ const BODY = '[data-deck] .fy-ask-sheet h2:visible';
 
 const sleep = (ms: number) => page.waitForTimeout(ms);
 
+/**
+ * A BARE CHAT of a ferret with something waiting opens that ferret's first item by itself (173b). The rows below press the way a finger does,
+ * so they first SEE it open, then leave it with Escape: the chat shows, and stays the chat (it does not open a second time).
+ */
+const leaveTheItemThatOpened = async (): Promise<void> => {
+  const item = page.locator('[data-ask-page]').first();
+  await item.waitFor({ timeout: 15_000 });
+  await page.keyboard.press('Escape');
+  await item.waitFor({ state: 'hidden', timeout: 15_000 });
+  await sleep(3_500);
+  expect(await item.isVisible().catch(() => false), 'it does not open again').toBe(false);
+  expect(new URL(page.url()).pathname, 'the chat of the ferret').toMatch(/\/ferrets\/[^/]+\/chat$/u);
+};
+
 /** Closes the first-run banners ("Connected", "Notifications are off") so a picture shows the deck, not them. */
 const closeBanners = async (): Promise<void> => {
   // The machine-name card shows the server host name: it is closed with "Not now" before any picture.
@@ -1057,6 +1071,7 @@ test('An item over the chat stands over the chat column only; its unsent words s
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
   await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
   await sleep(1_500);
+  await leaveTheItemThatOpened();
   await closeBanners();
   await page.locator('[aria-controls^="fy-ferret-side"]').first().click();
   await page.locator('.fy-ferret-side').first().waitFor({ timeout: 30_000 });
@@ -1145,6 +1160,7 @@ test('On a phone an item opened over the chat covers the whole page and is modal
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`);
   await page.locator('[data-composer-send]').first().waitFor({ timeout: 90_000 });
   await sleep(1_500);
+  await leaveTheItemThatOpened();
   await closeBanners();
   await page.locator('.fy-agenda-number').first().click();
   // With ONE open item of this ferret the number opens that item at once; with more it opens the list first and the row opens it.
