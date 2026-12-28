@@ -28,6 +28,7 @@ import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
+import { OlderDesign } from './detail/older-design.tsx';
 import { WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
@@ -304,6 +305,7 @@ function DesignReading({
         }
         before={place.before}
         headRef={line}
+        note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}
         page={place.page}
         onEnd={onEnd}

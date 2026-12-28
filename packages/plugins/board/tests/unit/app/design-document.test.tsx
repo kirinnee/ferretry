@@ -27,6 +27,7 @@ import {
   FOUND_PAGE,
   otherVersion,
 } from '../../../app/views/design-document.tsx';
+import { olderDesignWords } from '../../../app/views/detail/older-design.tsx';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { itemWork } from '../../../app/views/item-work.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from '../../../app/views/spec-document.tsx';
@@ -297,6 +298,16 @@ describe('a task’s design', () => {
     expect([...w.parts].sort()).toEqual(texts);
   });
 
+  it('says that the spec stands on an older design, by the names of the pages, and holds nothing up', async () => {
+    const older = { version: 1, pages: ['rain', 'tank'] };
+    await show(world(design(3, { rain: 'a', dry: 'b' }, { specOnOlder: older }), ['a', 'b']));
+    expect(find('[data-spec-on-older]').textContent).toBe(
+      'The spec stands on design version 1. Changed since: Page rain, tank.',
+    );
+    expect(button('Approve version 3')).toBeDefined();
+    expect(olderDesignWords(design(3, { rain: 'a' }))).toBeNull();
+  });
+
   it('holds the yes while one of its pages could not be read, wherever the reader is, and says which', async () => {
     const seen: (SpecSeen | null)[] = [];
     const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
@@ -536,6 +547,17 @@ describe('the design on the page of its task', () => {
     expect(find('.fy-work-doc').dataset.docPage).toBe(FOUND_PAGE);
     expect(document.querySelector('.fy-work-doc__title')).toBeNull();
     expect(find('.fy-work-state').textContent).toBe('version 1 waits for your yes');
+  });
+
+  it('says on the Spec too when the spec stands on an older design', async () => {
+    const w = world(design(2, { a: 'the pages' }, { specOnOlder: { version: 1, pages: ['a'] } }), ['the pages']);
+    const { there } = await page(w, {});
+    expect(there).toContain('spec');
+    await openTab(must(view, 'a view').container, 'spec');
+    await settle();
+    expect(find('[data-section="spec"] [data-spec-on-older="1"]').textContent).toBe(
+      'The spec stands on design version 1. Changed since: Page a.',
+    );
   });
 
   it('is not there for a task without one, however large: Discovery stands as it did', async () => {

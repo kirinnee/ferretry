@@ -25,6 +25,7 @@ import { firstTab, TASK_TABS, type TaskTabKey } from '../../lib/task-tabs.ts';
 import { triageView } from '../../lib/work-detail.ts';
 import { BoardIcon } from '../board-icons.tsx';
 import { DesignDocument } from '../design-document.tsx';
+import { OlderDesign } from './older-design.tsx';
 import { taskProse, termedProse } from '../prose.tsx';
 import { SpecDocument } from '../spec-document.tsx';
 import { documentText, WrittenDocument } from '../task-document.tsx';
@@ -265,6 +266,7 @@ export function TaskPage({
     ),
     spec: () => (
       <div data-section="spec">
+        {design.kind === 'here' ? <OlderDesign design={design.design} /> : null}
         <SpecDocument
           after={view => <SpecVersions view={view} />}
           key={task.id}
