@@ -33,6 +33,8 @@ export interface ChildPorts {
   readonly environment?: Readonly<Record<string, string>>;
   /** The worker threads this process may start, handed to the program. */
   readonly workers?: NonNullable<HostedProgramContext['workers']>;
+  /** Reading folders with the daemon's fence, handed to the program. */
+  readonly reading?: NonNullable<HostedProgramContext['reading']>;
 }
 
 /**
@@ -68,6 +70,7 @@ export async function runHostedChild(ports: ChildPorts): Promise<number> {
     halves: ports.halves ?? [],
     environment: ports.environment ?? {},
     ...(ports.workers === undefined ? {} : { workers: ports.workers }),
+    ...(ports.reading === undefined ? {} : { reading: ports.reading }),
   };
   const built = ports.program === undefined ? undefined : await ports.program.build(context);
   if (built !== undefined && 'refused' in built) {

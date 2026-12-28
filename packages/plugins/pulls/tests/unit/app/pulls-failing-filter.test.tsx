@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { ScreenHrefProvider, useRouter } from '@ferretry/app';
-import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { ProjectChecksSource } from '../../../app/features/list/project-ci.tsx';
 import type { ChecksReading } from '../../../app/features/list/project-ci-model.ts';
@@ -9,6 +9,9 @@ import { PullsList } from '../../../app/features/list/pulls-list.tsx';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
 import type { WatchOverview } from '../../../contract/index.ts';
 import { NOW, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
+
+// These rows need a page's window; alone, no other file has made one yet.
+ensureDom();
 
 /**
  * THE RED COUNT OPENS THE RED PRs (PJ-4 round 2, reviews a4/b3) and THE LIST'S SCOPE IS THE ADDRESS'S (a5). The fixture is the

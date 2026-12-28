@@ -1,10 +1,11 @@
-import { Button, Loading } from '@ferretry/app/ui';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import type { ContentSide, PullFile, RepoRef } from '../../../contract/index.ts';
+import { isPicturePath } from '@ferretry/std';
+import { Button, DiffViewBar, type LineExtras, Loading, useDiffView, useSplitRoom } from '@ferretry/app/ui';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ContentSide, isMarkdownPath, type PullFile, type RepoRef } from '../../../contract/index.ts';
 import { DiffFile, type Reach } from './diff-file.tsx';
-import type { LineExtras } from './diff-rows.tsx';
 import { FileTree } from './file-tree.tsx';
 import { type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
+import { readOnce } from './read-once.ts';
 import { usePullFiles } from './use-pull-files.ts';
 import { useViewedTicks } from './use-viewed.ts';
 import { useWide } from './use-wide.ts';
@@ -33,8 +34,8 @@ export interface PullFilesViewProps {
 }
 
 /**
- * The Files tab of a pull request: a filterable tree of the changed files and their diffs, one column below 1024 px and
- * split from there. The PR page (E4) mounts it; nothing here knows the page it sits in.
+ * The Files tab of a pull request: a filterable tree of the changed files (beside them from 1024 px) and their diffs, read the way this
+ * device reads every diff, in two halves only where the cards have the width for it. The PR page (E4) mounts it; nothing here knows the page it sits in.
  */
 export function PullFilesView({
   client,
@@ -48,7 +49,8 @@ export function PullFilesView({
 }: PullFilesViewProps) {
   const { state, reload } = usePullFiles(client, project, repo, number, refresh);
   const wide = useWide();
-  const [unified, setUnified] = useState(false);
+  const { split: wanted } = useDiffView();
+  const { box, room } = useSplitRoom(wide);
   const files = state.status === 'ready' ? state.answer.files : [];
   const ticks = useViewedTicks(`${daemon}.${project}.${repo.owner}.${repo.name}.${number}`);
   const [limit, setLimit] = useState(FILES_PER_PAGE);
@@ -80,15 +82,19 @@ export function PullFilesView({
     [files],
   );
   const [treeOpen, setTreeOpen] = useState(false);
-  // A Markdown file's text at the PR's base or head commit, through the daemon (the account's token never reaches the app).
+  const drawable = useMemo(() => files.some(file => isMarkdownPath(file.path) || isPicturePath(file.path)), [files]);
+  // A file that can be drawn, at the PR's base or head commit, through the daemon (the account's token never reaches the app).
   // It changes with `refresh`, so a rendered file follows a push the way the diff does.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` is the trigger; the callback does not read it
-  const contentOf = useCallback(
-    async (side: ContentSide, path: string) =>
-      await pullsApi(client).content({
-        params: pullParams({ project, owner: repo.owner, name: repo.name, number }),
-        query: { side, path },
-      }),
+  const contentOf = useMemo(
+    () =>
+      readOnce(
+        async (side: ContentSide, path: string) =>
+          await pullsApi(client).content({
+            params: pullParams({ project, owner: repo.owner, name: repo.name, number }),
+            query: { side, path },
+          }),
+      ),
     [client, project, repo.owner, repo.name, number, refresh],
   );
 
@@ -109,7 +115,7 @@ export function PullFilesView({
       </p>
     );
 
-  const split = wide && !unified;
+  const split = room && wanted;
   const viewed = (file: PullFile): boolean => ticks.isViewed(file);
   // The cards in list order; each run of folded files between them is one line, and the first run has the button.
   const cards: ReactNode[] = [];
@@ -163,12 +169,9 @@ export function PullFilesView({
         <span aria-live="polite">
           {files.filter(viewed).length} of {files.length} viewed
         </span>
+        <DiffViewBar drawable={drawable} room={room} />
         <span className="flex items-center gap-xs">
-          {wide ? (
-            <Button aria-pressed={unified} onClick={() => setUnified(value => !value)} size="sm">
-              {unified ? 'Split view' : 'Unified view'}
-            </Button>
-          ) : (
+          {wide ? null : (
             <Button aria-expanded={treeOpen} onClick={() => setTreeOpen(value => !value)} size="sm">
               {treeOpen ? 'Hide file list' : 'File list'}
             </Button>
@@ -201,7 +204,9 @@ export function PullFilesView({
             />
           </div>
         ) : null}
-        <div className="grid min-w-0 gap-sm">{cards}</div>
+        <div className="grid min-w-0 gap-sm" ref={box}>
+          {cards}
+        </div>
       </div>
     </div>
   );

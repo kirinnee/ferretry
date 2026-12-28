@@ -27,7 +27,8 @@ export const headingWords = (text: string): string => text.toLowerCase().replace
 
 /**
  * The heading a request names, or null: by its slug (what the link wrote; the exact case first, any case second), else by its words
- * (a search result knows a heading by them). `nth` picks among headings of the same words, the first one is 0.
+ * (a search result knows a heading by them). `nth` picks among headings of the same words, the first one is 0. A page drawn in parts gives each
+ * part its own slugs, so `why-1`, the second "Why" of a text, is then found by its words and its number.
  */
 export const findHeading = (pane: ParentNode, id: string, nth?: number): Element | null => {
   const lower = id.toLowerCase();
@@ -40,8 +41,15 @@ export const findHeading = (pane: ParentNode, id: string, nth?: number): Element
     if (loose === null && own.toLowerCase() === lower) loose = heading;
     if (words !== '' && headingWords(heading.textContent ?? '') === words) same.push(heading);
   }
-  return nth === undefined ? (loose ?? same[0] ?? null) : (same[nth] ?? same[0] ?? null);
+  if (nth !== undefined) return same[nth] ?? same[0] ?? null;
+  const [, first, number] = /^(.+)-([1-9]\d{0,3})$/u.exec(id) ?? [];
+  return loose ?? same[0] ?? (first === undefined ? null : theNumbered(pane, headingWords(first), Number(number)));
 };
+const theNumbered = (pane: ParentNode, words: string, nth: number): Element | null =>
+  words === ''
+    ? null
+    : ([...pane.querySelectorAll(HEADINGS)].filter(each => headingWords(each.textContent ?? '') === words)[nth] ??
+      null);
 
 /** What is landed on: a heading's slug or its words, and which one of several with the same words. */
 export interface HeadingRequest {

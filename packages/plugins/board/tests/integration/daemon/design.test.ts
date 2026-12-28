@@ -6,7 +6,7 @@ import {
   DESIGN_PART_BODY_BYTES,
   type DesignCommentWritten,
   type DesignView,
-  NO_PICTURES_YET,
+  PICTURE_ALONE,
   type TriageRecord,
 } from '../../../contract/index.ts';
 import { DesignPartsState } from '../../../contract/designs-db.ts';
@@ -192,26 +192,29 @@ describe('a design over the wire', () => {
     const other = await inDiscovery(world);
     const base64 = Buffer.from(PNG).toString('base64');
     expect((await send(world, id, { kind: 'picture', base64 }, PNG)).status).toBe(200);
-    await send(world, id, { kind: 'page', text: START }, START);
+    const shows = '# A\n\n![the bed](bed.png)\n';
+    for (const text of [START, shows]) await send(world, id, { kind: 'page', text }, text);
     const sha = shaOf(PNG);
     expect((await world.host.request('GET', at(id, `/parts/${sha}`), owner)).status).toBe(404);
-    const content = {
-      pages: [page('start', START)],
-      pictures: [{ path: 'bed.png', sha, bytes: PNG.byteLength, type: 'png' }],
-    };
-    // The app draws no pictures yet: the route refuses them as fy does, and no version names the picture.
-    const refused = await world.host.request('PUT', at(id), { body: { content, draft: true }, ...owner });
-    expect([refused.status, refused.body.includes(NO_PICTURES_YET)]).toEqual([400, true]);
+    const pictures = [{ path: 'bed.png', sha, bytes: PNG.byteLength, type: 'png' }];
+    const give = async (text: string) =>
+      await world.host.request('PUT', at(id), {
+        body: { content: { pages: [page('start', text)], pictures }, draft: true },
+        ...owner,
+      });
+    // The route refuses a picture nobody would see as fy does, and no version names it then.
+    const refused = await give(START);
+    expect([refused.status, refused.body.includes(PICTURE_ALONE)]).toEqual([400, true]);
     expect((await hand(world, id, { start: '# A\n![x](https://example.com/x.png)\n' })).status).toBe(400);
     expect(await view(world, id)).toBeNull();
     expect((await world.host.request('GET', at(id, `/parts/${sha}`), owner)).status).toBe(404);
-    const words = shaOf(START);
-    expect((await hand(world, id, { start: START }, { draft: true })).status).toBe(200);
-    expect((await world.host.request('GET', at(id, `/parts/${words}`), owner)).json()).toEqual({
-      kind: 'page',
-      text: START,
+    expect((await give(shows)).status).toBe(200);
+    expect((await world.host.request('GET', at(id, `/parts/${sha}`), owner)).json()).toEqual({
+      kind: 'picture',
+      type: 'png',
+      base64,
     });
-    expect((await world.host.request('GET', at(other, `/parts/${words}`), owner)).status).toBe(404);
+    expect((await world.host.request('GET', at(other, `/parts/${sha}`), owner)).status).toBe(404);
     expect((await world.host.request('GET', at(id, '/parts/nonsense'), owner)).status).toBe(400);
     expect((await world.host.request('GET', at(id), { ...owner, query: { version: '0' } })).status).toBe(400);
     expect((await world.host.request('GET', at(id), { ...owner, query: { version: '9' } })).status).toBe(404);

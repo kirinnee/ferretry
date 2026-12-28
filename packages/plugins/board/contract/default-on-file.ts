@@ -15,5 +15,6 @@ export const DEFAULT_ON = defineState({
   store: 'json',
   format: 1,
   schema: DefaultOnFileSchema,
+  maxBytes: 4_096,
   onDamaged: { narrower: 'a damaged file counts as "since this start", so a ferret that already runs is told nothing' },
 });

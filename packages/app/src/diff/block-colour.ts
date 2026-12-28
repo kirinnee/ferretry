@@ -7,8 +7,8 @@
  * PURE over the app's highlighter: markup in, markup out. The only markup this ever holds is what that highlighter
  * made (its `span` tags around text it escaped), so what it returns is as safe as one line of it would be.
  */
-import type { Highlight } from '@ferretry/app';
-import type { DiffHunk, DiffLine } from '../../../contract/diff-hunks.ts';
+import type { Highlight } from '../prose/highlight.ts';
+import type { DiffHunk, DiffLine } from './diff-hunks.ts';
 
 /** The highlighter's tags are `span`s and nothing else; text between them is escaped. A newline ends a line. */
 const TOKEN = /<span[^>]*>|<\/span>|\n|[^<\n]+|</gu;

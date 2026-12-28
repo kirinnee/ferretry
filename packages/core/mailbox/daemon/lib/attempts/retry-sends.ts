@@ -63,7 +63,7 @@ export class RetrySends {
       const existing = this.child(rows, await this.deps.queue.list(ferret), sendId);
       if (existing !== undefined) return existing;
       if (!(source.fate === 'timed_out' && source.retryable === true) && (!force || source.fate !== 'unaccounted'))
-        throw new SendRefused(`send ${sendId} may still have landed; send it again anyway to retry it`);
+        throw new SendRefused('this message may still have landed; send it again anyway to retry it');
       const admitted = await this.deps.admit(ferret, sendId);
       if (
         admitted.sendId !== sendId ||

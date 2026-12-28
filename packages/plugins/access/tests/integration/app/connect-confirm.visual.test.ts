@@ -45,7 +45,7 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-it('connect, then confirm: both draw, Confirm asks for no name, nothing throws or scrolls sideways', async () => {
+it.concurrent('connect, then confirm: both draw, Confirm asks for no name, nothing throws or scrolls sideways', async () => {
   const context = await (await sharedChromium()).newContext({
     viewport: { width: 390, height: 800 },
     deviceScaleFactor: 2,
@@ -93,7 +93,7 @@ it('connect, then confirm: both draw, Confirm asks for no name, nothing throws o
 /** The fixed fake pairing link (the scene's code and fingerprint are made up; never a real one). */
 const FAKE_LINK = `https://ferretry.example/pair#v1;url=http%3A%2F%2F127.0.0.1%3A40245;code=ABCD-EFGH;fp=fy_daemon_${'a'.repeat(43)}`;
 
-it('a second press on Continue does not press Connect: the warning stays on screen and nothing is sent (taps, clicks, Enter twice)', async () => {
+it.concurrent('a second press on Continue does not press Connect: the warning stays on screen and nothing is sent (taps, clicks, Enter twice)', async () => {
   const origin = server?.url.origin ?? '';
   const look = 'style=studio&palette=studio&motion=reduced&mode=light';
   const cases: readonly {

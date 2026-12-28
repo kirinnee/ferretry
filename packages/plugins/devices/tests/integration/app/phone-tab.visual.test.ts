@@ -121,7 +121,7 @@ const greyAndEmpty = async (variant: Variant): Promise<void> => {
 
 describe('the phone tab', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: the phone is at its own shape, centred, with its machine under the title`, async () => {
+    it.concurrent(`${variant.name}: the phone is at its own shape, centred, with its machine under the title`, async () => {
       const { tab, close } = await open(variant, 'kind=android');
       try {
         await tab.waitForSelector('[data-phone-glass] img');
@@ -150,7 +150,7 @@ describe('the phone tab', () => {
       }
     });
 
-    it(`${variant.name}: ${variant.phone ? 'the controls fold into one ⋯ menu' : 'the controls sit in one row'}, Take over frees them`, async () => {
+    it.concurrent(`${variant.name}: ${variant.phone ? 'the controls fold into one ⋯ menu' : 'the controls sit in one row'}, Take over frees them`, async () => {
       const { tab, close } = await open(variant, 'kind=android');
       try {
         const row = tab.locator('[data-phone-toolbar]');
@@ -189,7 +189,7 @@ describe('the phone tab', () => {
       await greyAndEmpty(variant);
     });
 
-    it(`${variant.name}: an iPhone has Home, Side button, Rotate, Shake and a Watch its Crown and side button`, async () => {
+    it.concurrent(`${variant.name}: an iPhone has Home, Side button, Rotate, Shake and a Watch its Crown and side button`, async () => {
       const ios = await open(variant, 'kind=ios&holder=person');
       try {
         if (variant.phone) await ios.tab.getByRole('button', { name: 'Phone controls' }).click();
@@ -216,7 +216,7 @@ describe('the phone tab', () => {
       }
     });
 
-    it(`${variant.name}: no device grant and a dropped stream each say why, in a sentence`, async () => {
+    it.concurrent(`${variant.name}: no device grant and a dropped stream each say why, in a sentence`, async () => {
       const refused = await open(variant, 'refused=1', '[data-phones-state]');
       try {
         expect(await refused.tab.locator('body').textContent()).toContain('"device" grant');

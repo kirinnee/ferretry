@@ -3,6 +3,7 @@ import { bunWorkers } from '../adapters/process.ts';
 import { PLUGIN_CHILD_FLAG, runPluginChild } from '../plugin-child.ts';
 import { stdioLink } from '../../bus/index.ts';
 import type { GeneratedHosted } from '../generated-registry.ts';
+import { readingPorts } from './adapters/reading.ts';
 import { runHostedChild } from './lib/child.ts';
 import { runRealTailsConsent } from '../link/adapters/tails-consent-real.ts';
 import { runRealTailsLink } from '../link/adapters/tails-link-real.ts';
@@ -10,6 +11,7 @@ import { CONSENT_WORDS } from '../link/lib/tails-consent.ts';
 import { hostedKindForWord } from './lib/kinds.ts';
 import { HOSTED_ENVIRONMENT } from './lib/launch.ts';
 import { programEnvironment, programFor } from './lib/program.ts';
+import { decodePlaces, READING_NAME } from './lib/reading.ts';
 
 /**
  * `fyd tails` and `fyd work`: THE DAEMON'S OWN EXECUTABLE, RUN AS A HOSTED PROCESS. The daemon starts it (in a slice, on
@@ -21,10 +23,13 @@ async function runHostedWord(word: string | undefined): Promise<number> {
   // A LITERAL path, like the one `fyd` boots from: the compiled binary bundles only an import it can read. Only a hosted word gets here.
   const registry = (await import('../../src/generated/hosted.ts')) as unknown as GeneratedHosted;
   const program = programFor(registry.hostedPrograms, word);
+  const { [READING_NAME]: named, ...environment } = programEnvironment(process.env);
+  const places = decodePlaces(named);
   const code = await runHostedChild({
     ...(program === undefined ? {} : { program }),
+    ...(places === undefined ? {} : { reading: readingPorts(places, process.env) }),
     halves: registry.tailHalves,
-    environment: programEnvironment(process.env),
+    environment,
     workers: bunWorkers(),
     identity: process.env[HOSTED_ENVIRONMENT],
     link: stdioLink(process.stdin, process.stdout),
