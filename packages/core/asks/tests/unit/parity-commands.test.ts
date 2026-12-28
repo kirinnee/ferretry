@@ -58,7 +58,8 @@ describe('the verbs Agenda owns for the items on a board', () => {
     const t = run({ env: { FY_SESSION_ID: 'f1' } });
     await expect(t.verb('agenda add', ['Which relay?'], { title: 'Relay choice' })).resolves.toBe(2);
     expect(t.err.join('')).toContain('title: "Relay choice"');
-    expect(t.calls).toEqual([]);
+    // Read only: which topics the ferret has open.
+    expect(t.calls.map(call => call.route)).toEqual(['GET /v1/agendas']);
   });
 
   test('V-0032 fy agenda answer is gone: it says to put the answer in the rewritten item', async () => {

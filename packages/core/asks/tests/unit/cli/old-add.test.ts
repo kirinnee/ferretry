@@ -316,6 +316,16 @@ describe('fy agenda add with the flags it had before', () => {
       expect(ItemCreateSchema.safeParse({ item: { ...said.item, ...picked } }).error).toBeUndefined();
     });
 
+  test('a word that only stands as letters inside another one is not there; free words beside a title and an ask are facts; --json takes no word', () => {
+    expect(JSON.stringify(answered('Bring the party in', '--step', 'Open it', '-q', 'art').item.tabs)).toContain(
+      'Question: art',
+    );
+    expect(answered('It is the second try', '-t', 'Release', '--ask', 'Say if it goes out').item.context).toBe(
+      'It is the second try.',
+    );
+    expect(answered('--json', 'Which?', '-t', 'Badge').item.need).toBe('Which?');
+  });
+
   test('a long ask is never sent cut: the item waits for a short one, also one that only tells', () => {
     for (const [kind, field] of [
       ['reply', 'need'],
@@ -335,6 +345,19 @@ describe('fy agenda add with the flags it had before', () => {
     );
     expect(answered('Which?', '--new').command).toContain(`--reason '${FILL_IN}why it is different'`);
     expect(answered('--', '--json', 'is', 'what?').item.need).toBe('--json is what?');
+  });
+
+  test('it goes on a topic of its own title; one of that title that is open already is named instead of a second', () => {
+    const typed = ['Which colour?', '-t', 'Colour of the badge', '--new', '--reason', 'another one', ...BRIEF];
+    expect(answered(...typed).item).toMatchObject({ newTopic: 'Colour of the badge', title: 'Colour of the badge' });
+    const open = [
+      { id: 'A7', title: 'Colour of the badges' },
+      { id: 'A9', title: 'Colour of  the Badge' },
+    ];
+    const lines = oldAddRefusal(typed, open).split('\n');
+    expect(lines).toContain('topic: "T9"');
+    expect(lines.filter(line => line.startsWith('newTopic:'))).toEqual([]);
+    expect(oldAddRefusal(typed, open.slice(0, 1))).toContain('newTopic: "Colour of the badge"');
   });
 
   test('a file named in any spelling is the new form', () => {

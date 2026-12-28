@@ -10,6 +10,7 @@ import {
   MAX_PART,
   MAX_TITLE,
   NOT_NEEDED,
+  topicReference,
 } from '@ferretry/core-asks/contract/v2';
 import { MAX_AGENDA_FIELDS, MAX_AGENDA_QUESTION_LENGTH } from '@ferretry/core-asks/contract';
 
@@ -270,8 +271,14 @@ function leftOver(typed: Typed, item: Item): readonly (readonly [name: string, t
 
 const wordsIn = (text: string): number => (text === '' ? 0 : text.split(/\s+/u).length);
 
+/** An open topic of the ferret that typed. */
+export interface OpenTopic {
+  readonly id: string;
+  readonly title: string;
+}
+
 /** The old words as the item a ferret writes now; a part nobody typed says {@link FILL_IN}. */
-function itemOf(typed: Typed): Item {
+function itemOf(typed: Typed, topics: readonly OpenTopic[]): Item {
   const words = typed.words.join(' ').trim();
   const asks = [...valuesOf(typed, 'summary').slice(-1), ...valuesOf(typed, 'ask').slice(-1)];
   const said = asks.at(-1) ?? words;
@@ -287,11 +294,14 @@ function itemOf(typed: Typed): Item {
   const short = facts !== '' && facts.length <= MAX_PART && wordsIn(facts) + wordsIn(ask) <= 80;
   const task = taskOf(typed);
   const asked = ask === '' || ask.length > MAX_PART;
+  const named = title === '' ? fill('what this is about') : clip(title, MAX_TITLE);
+  const open = topics.find(topic => oneLine(topic.title).toLowerCase() === named.toLowerCase());
   const item = {
     type: shape.type,
-    // While topics are on an item names one; while they are off this is taken and left out.
-    newTopic: 'Small questions',
-    title: title === '' ? fill('what this is about') : clip(title, MAX_TITLE),
+    // While topics are on an item names one (while they are off this is taken and left out): under its own title, as before, and never a
+    // second topic of a title the ferret has open already.
+    ...(open === undefined ? { newTopic: named } : { topic: topicReference(open.id).slice(1) }),
+    title: named,
     about: NOT_NEEDED,
     where: tells ? (asked ? fill('what they should know, short') : ask) : NOT_NEEDED,
     need: tells ? 'Press Got it.' : asked ? fill('the one thing they do now') : ask,
@@ -356,11 +366,11 @@ function homelessOf(typed: Typed): readonly string[] {
 }
 
 /** The refusal of `fy agenda add` without the file: the whole new command, with what was typed already in it. */
-export function oldAddRefusal(raw: readonly string[]): string {
+export function oldAddRefusal(raw: readonly string[], topics: readonly OpenTopic[] = []): string {
   const typed = typedOf(raw);
   const reason = typed.flags.get('reason')?.at(-1);
   const distinct = typed.flags.has('new') ? ` --new --reason ${shellWord(reason ?? fill('why it is different'))}` : '';
-  const item = itemOf(typed);
+  const item = itemOf(typed, topics);
   const lines = Object.entries(item).map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
   const homeless = homelessOf(typed);
   return [

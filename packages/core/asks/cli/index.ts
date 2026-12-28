@@ -1,6 +1,7 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
+import { z } from 'zod';
 import manifest from '../manifest.ts';
 import { AskIdSchema, MAX_OBJECT_FILE_BYTES, stripAskReferenceSigil } from '../contract/v2/index.ts';
 import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
@@ -8,7 +9,7 @@ import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
 import { rawOf, readVerb } from './lib/verb-flags.ts';
-import { namesFile, oldAddRefusal } from './lib/old-add.ts';
+import { namesFile, oldAddRefusal, type OpenTopic } from './lib/old-add.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
 import { WRITING_GUIDE } from './lib/guide.ts';
@@ -17,6 +18,10 @@ import { AgendaDocController } from './lib/agenda-doc.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+
+const OwnTopicsSchema = z.object({
+  topics: z.array(z.object({ id: z.string(), topic: z.object({ title: z.string() }) })).default([]),
+});
 
 /**
  * Asks' CLI half: every `fy agenda` item verb (`add`, `put`, `show`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
@@ -74,6 +79,16 @@ export default implementCli(manifest, {
     const gone = (sentence: string): number => {
       refused(sentence);
       return 2;
+    };
+    /** The ferret's own open topics, so the new command names the one that stands already; none when they cannot be read (the refusal comes anyway). */
+    const openTopics = async (): Promise<readonly OpenTopic[]> => {
+      if (ferret === undefined) return [];
+      try {
+        const own = OwnTopicsSchema.parse(await client.call('GET /v1/agendas', { query: { ferret } }));
+        return own.topics.map(({ id, topic }) => ({ id, title: topic.title }));
+      } catch {
+        return [];
+      }
     };
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
       const read = readVerb('put', invocation);
@@ -164,7 +179,7 @@ export default implementCli(manifest, {
         'agenda add': async invocation => {
           // One form for every item: a file. The flags it had before are answered with the whole new command, and nothing is written.
           const raw = rawOf(invocation);
-          if (!namesFile(raw)) return gone(oldAddRefusal(raw));
+          if (!namesFile(raw)) return gone(oldAddRefusal(raw, await openTopics()));
           const read = readVerb('add', invocation);
           if (!read.ok) return refused(read.message);
           const { file, newItem, reason, json } = read.flags;

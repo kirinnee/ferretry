@@ -63,6 +63,13 @@ describe('fy agenda: an unknown sub-verb after flags is refused, a known one is 
     expect(made.code, made.err).toBe(0);
     for (const run of ['ran-a', 'ran-b']) should(existsSync(join(daemon.home, run))).be.false();
     const id = /item (A\d+) created/u.exec(made.out)?.[1] ?? '';
+    // The next old line of that title names the topic that stands now, so the owner never gets a second one of the same name.
+    const again = await daemon.fy('f1', [
+      ...['agenda', 'add', 'Is Friday still right?', '--title', 'Region of the relay', '--new', '--reason', 'the day'],
+    ]);
+    should(again.code).equal(2);
+    should(again.err).match(/^topic: "T\d+"$/mu);
+    should(again.err).not.containEql('newTopic');
     const shown = await daemon.fy('f1', ['agenda', 'show', id, '--yaml']);
     should(shown.out).containEql('title: Region of the relay');
     should(shown.out).containEql('Choose a region for the relay?');
