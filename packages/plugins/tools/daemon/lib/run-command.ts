@@ -91,7 +91,7 @@ export async function runToolCommand(
   if (why !== undefined) return refused(why);
   if (install.signIn === 'needed')
     return refused(
-      `${label} waits for sign-in. Do not raise an agenda item for it: ask the person with the secret_request tool (one card of secret rows, each in the scope project: the value goes straight to the Vault under that name and you never see it) for the secrets of this install. Their names come from the install (${secretNames(install.secrets) || 'it names none: tell the person it waits for sign-in'}), never from you. Or install it again with --skip-sign-in.`,
+      `${label} waits for sign-in. Do not raise an agenda item for it: ask the person with the secret_request tool (one card of secret rows, each in the scope project: the value goes straight to the Vault under that name and you never see it) for the secrets of this install. Their names come from the install (${secretNames(install.secrets) || 'it names none: tell the person it waits for sign-in'}), never from you. Not yet: storing them does not end the wait, because nothing turns this install to signed in except installing it again (the person does that, or with --skip-sign-in).`,
     );
 
   if (

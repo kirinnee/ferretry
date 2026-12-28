@@ -342,6 +342,7 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
     });
     const said = refusedWith(await runToolCommand(named.deps, command()));
     expect(said).toContain('secret_request');
+    expect(said).toContain('installing it again');
     expect(said).toContain('ARGO_TOKEN');
     expect(said).not.toContain('${secret:');
     expect(named.spawned).toEqual([]);
