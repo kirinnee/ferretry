@@ -303,6 +303,25 @@ describe('ProviderQuotaService — in which order', () => {
     should(spend.asked[0]).deepEqual([['glm'], Date.parse('2026-10-01T00:00:00.000Z')]);
   });
 
+  it('should say a quota is read from an undocumented source only when it was read from an endpoint', async () => {
+    // Arrange (GLM's preset is marked unverified)
+    const read = harness([GLM], new ScriptedAuthorizer(() => ({ kind: 'completion', payload: ZAI_QUOTA })));
+    const counted = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => ({ kind: 'status', status: 401 })),
+      new FixedSpend({ usdMicros: 3_250_000, sessions: 3, unpriced: 0 }),
+    );
+    const nothing = harness([GLM], new ScriptedAuthorizer(() => ({ kind: 'unreachable' })), new FixedSpend(undefined));
+
+    // Act
+    await Promise.all([read, counted, nothing].map(async entry => await entry.service.watch()));
+
+    // Assert
+    should(read.service.peek('glm')).containDeep({ via: 'endpoint', unverified: true });
+    should(counted.service.peek('glm')).containDeep({ via: 'transcript', unverified: false });
+    should(nothing.service.peek('glm')).containDeep({ via: 'unknown', unverified: false });
+  });
+
   it('should keep the last endpoint reading through a blip, and fall back when there never was one', async () => {
     // Arrange
     let outcome: AuthorizedOutcome = { kind: 'completion', payload: ZAI_QUOTA };
