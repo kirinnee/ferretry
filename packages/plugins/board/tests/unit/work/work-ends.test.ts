@@ -165,6 +165,24 @@ describe('it stays at built', () => {
     expect(never.stage()).toBe('built');
   });
 
+  it('by the pull requests of the plan that stands: one of an older plan neither ends the task nor holds it', async () => {
+    const second = { spec: workSpecOf({ version: 2, markdown: PLAN }) };
+    const old = world(built({ work: second, prs: [pr({ specVersion: 1 })] }));
+    await old.ends.tick();
+    expect(old.stage()).toBe('built');
+    const left = pr({
+      number: 2,
+      url: 'https://github.com/o/r/pull/2',
+      state: 'open',
+      mergedAt: null,
+      mergeSha: null,
+      specVersion: 1,
+    });
+    const now = world(built({ work: second, prs: [left, pr({ specVersion: 2 })] }));
+    await now.ends.tick();
+    expect(now.stage()).toBe('done');
+  });
+
   it('and is read again only once it changed', async () => {
     let reads = 0;
     const w = world(built({ plan: `${PLAN}\n\n## Proven check\n\nWatch it` }), {
