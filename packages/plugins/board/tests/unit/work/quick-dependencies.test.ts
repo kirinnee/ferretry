@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { CardActionRequestSchema, PrLinkSchema, type PrLink, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/service.ts';
+import { withEvent } from '../../../daemon/lib/board/task-actions.ts';
 import { waitingOn } from '../../../daemon/lib/work/dependencies.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
 import { mayFreeRecordedDone, quickDoneAwaiting } from '../../../daemon/lib/work/recorded-done.ts';
 import { quickFinish, quickRecordDone, quickStart, quickStartRefusal } from '../../../daemon/lib/work/quick-path.ts';
+import { SLOT_WAIT_PREFIX } from '../../../daemon/lib/work/slot-wait.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { AGENT_ASK, boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, world } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
@@ -136,6 +138,32 @@ describe('a quick done is recorded while a dependency or a PR holds it, and fini
 
     expect(outcome?.task.work.stage).toBe('done');
     expect(outcome?.task.work.doneSignalledAt).toBeUndefined();
+  });
+
+  it('should end the wait for a slot with the done, and never write a second time what an older Board only noted', async () => {
+    const waiting: Task = { ...working(), work: { ...working().work, stage: 'stalled', resumeTo: 'work' } };
+    const full = withEvent(waiting, { type: 'note', text: `${SLOT_WAIT_PREFIX}full` }, daemon);
+    const noted = withEvent(
+      full,
+      { type: 'note', text: 'done: my part' },
+      { now: NOW, actor: { kind: 'ferret', name: 'child', ferret: 'child' } },
+    );
+    const notes = (task: Task | undefined) =>
+      task?.history.flatMap(event => (event.type === 'note' && event.text.startsWith('done') ? [event.text] : []));
+    for (const [task, still] of [
+      [full, undefined],
+      [full, () => true],
+      [noted, () => true],
+    ] as const) {
+      const ports = world({ focus: focused(), store: new MemoryBoardStore([built(), task]) });
+      await new BoardService(ports).signalDone('child', 'my part', false, still);
+      const after = await ports.store.get('F2');
+      expect([after?.work.stage, after?.work.resumeTo, notes(after)]).toEqual(['done', undefined, ['done: my part']]);
+    }
+    // Heard live, it is a done of its own: it is written, whatever stood there.
+    const live = world({ focus: focused(), store: new MemoryBoardStore([built(), noted]) });
+    await new BoardService(live).signalDone('child', 'my part');
+    expect(notes(await live.store.get('F2'))).toEqual(['done: my part', 'done: my part']);
   });
 
   it('should record a done on a built card whose dependency was added after the build', async () => {
