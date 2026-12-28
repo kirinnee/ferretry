@@ -578,6 +578,29 @@ describe('Loops’ cards on the page', () => {
     expect(drawn.at(-1)).toMatchObject({ raiseKey: 'loops.held:F12:g1:3', ferret: '' });
   });
 
+  it('says what a watch is for BEFORE what is asked, whole; a stopped loop keeps its context to its card, and a closed item its place', async () => {
+    const words = 'It is for the task “The oak stands”. What for, in the ferret’s words: “It fell twice.”';
+    const watch = {
+      raiseKey: `loops.watch:F12:${'a'.repeat(64)}`,
+      why: 'A ferret asks to run a check.',
+      context: words,
+    };
+    const parts = (root: ParentNode) =>
+      [...root.querySelectorAll('[data-ask-part="background"], [data-ask-part="about"]')].map(each => [
+        each.getAttribute('data-ask-part'),
+        each.textContent?.includes(words),
+      ]);
+    const open = await drawLoops(loopsAsk(watch));
+    expect(parts(open.root)).toEqual([
+      ['background', true],
+      ['about', false],
+    ]);
+    expect(open.root.querySelector('[data-ask-more-words]')).toBeNull();
+    await mounted?.unmount();
+    const held = await drawLoops(loopsAsk({ why: watch.why, context: words }));
+    expect(parts(held.root).map(([part]) => part)).toEqual(['about']);
+  });
+
   it('with the renderer hidden or missing, the stored words and commands stay on the page, and the generic buttons cannot answer', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = loopsAsk({

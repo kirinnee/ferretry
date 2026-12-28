@@ -1347,8 +1347,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **A watch tells one thing once, and once a day while it goes on.** The wake names the way to say "I cured it, tell me again": `fy watch heard F12`
   (`POST /v1/watches/:task/heard`), for the lead it wakes or the owner. It forgets what was told and nothing else: no check is made, and the command, the approval and
   the end of the watch stay. The next check that finds something is heard at once, while messages are left today.
-- **A watch asks for its yes on the agenda, and speaks at most 10 times in 24 hours.** A watch that waits raises one item to the owner: the whole command, address or
-  file, the folder, how often, what wakes it and until when, then Approve and Not needed (which stops that watch). Approve is bound to the digest that was shown: when another
+- **A watch asks for its yes on the agenda, and speaks at most 10 times in 24 hours.** A watch that waits raises one item to the owner: first which
+  task and what for, in its ferret's own words and marked as such, then the whole command, address or file, how often, when it speaks and until when (the folder and the
+  rest under "More about this watch"), then Approve and Not needed (which stops that watch). Approve is bound to the digest that was shown: when another
   command takes its place while the item is open, Approve goes, and the new one is drawn only after a press asks for it. The item closes by itself when the watch is
   approved by the typed line (`fy watch approve`), is stopped or ends. Only a person's own device with the right to it approves (`mayApprove`).
   The limit is what makes an easy yes safe: a broken probe counts, `fy watch heard` gives no new messages, and only a new start, which asks again, begins at none. What

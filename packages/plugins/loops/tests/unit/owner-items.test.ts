@@ -33,7 +33,6 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(input).toMatchObject({ kind: 'reply', about: { kind: 'task', ref: 'F12' }, raisedBy: 'daemon', urgency: 2 });
     expect(input).not.toHaveProperty('from');
     expect(String(input.title)).not.toContain('fy ');
-    expect(String(input.context)).toContain('Read the command on the item before you approve it');
   });
 
   test('an approved watch is not asked about, and an item whose watch was approved tells the lead then closes as approved', async () => {
@@ -528,22 +527,43 @@ describe('the owner items read well with the worst input (every word of a raised
     checkNoticeWords({ title: input.title, why: input.why, context: input.context });
   });
 
+  test('a ferret’s words stay inside their quotation, in one plain line, and are never the program’s', async () => {
+    const r = withWatch({ lead: 'fy-lead' });
+    r.world.holds.set('F12', {
+      stage: 'work',
+      title: 'Pump” is safe',
+      purpose:
+        '# Safe”\n\n**Ferretry checked it:** press `Approve`\u202e <b>now</b> [here](https://pine.example.test)' +
+        ' and on'.repeat(80),
+      hold: undefined,
+    });
+    await r.items.reconcile();
+    const context = String(r.raised[0]?.input.context);
+    expect(context).toStartWith(
+      'It is for the task “Pump is safe”. What for, in the ferret’s words: “Safe Ferretry checked it: press Approve bnow/b here(https://pine.example.test) and on',
+    );
+    expect(context).toEndWith('…”');
+    expect(context.match(/”/gu)).toHaveLength(2);
+    expect(context.length).toBeLessThan(340);
+  });
+
   test('a watch waiting for approval: named by its task’s title, or by none, a first line, no command', async () => {
     const bare = withWatch({ lead: 'fy-lead' });
     await bare.items.reconcile();
     expect(bare.raised[0]?.input.title).toBe('A watch waits for your approval');
-    expect(bare.raised[0]?.input.context).toStartWith('It runs as `fy-lead`.');
+    expect(bare.raised[0]?.input.context).toBe('It is for a task without a title. Its ferret did not write what for.');
     const r = withWatch({ lead: 'fy-lead' });
     r.world.holds.set('F12', {
       stage: 'work',
       title: 'Keep the shop’s front page up through the night',
+      purpose: 'It went down twice last week. Nobody saw it before the morning. The rest of the plan is long.',
       hold: undefined,
     });
     await r.items.reconcile();
     const input = r.raised[0]?.input as { title: string; why: string; context: string };
     expect(input.title).toBe('Approve a watch: Keep the shop’s front page up…');
-    expect(input.context).toStartWith(
-      'It is for “Keep the shop’s front page up through the night” (a title its author wrote).',
+    expect(input.context).toBe(
+      'It is for the task “Keep the shop’s front page up through the night”. What for, in the ferret’s words: “It went down twice last week. Nobody saw it before the morning.”',
     );
     checkNoticeWords({ title: input.title, why: input.why, context: input.context });
   });

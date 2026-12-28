@@ -403,9 +403,12 @@ export class WatchStore {
     );
   }
 
-  /** Whether a wake of this watch still waits to be sent. */
-  async owes(task: string): Promise<boolean> {
-    const rows = await this.db.page<{ task: string }>('SELECT task FROM unsent_wakes WHERE task = ? LIMIT 1', [task]);
+  /** Whether a wake of this watch still waits to be sent: one older than `notBeforeMs` never is ({@link unsent}). */
+  async owes(task: string, notBeforeMs: number): Promise<boolean> {
+    const rows = await this.db.page<{ task: string }>(
+      'SELECT task FROM unsent_wakes WHERE task = ? AND tick_at >= ? LIMIT 1',
+      [task, notBeforeMs],
+    );
     return unwrap(rows).length > 0;
   }
 

@@ -97,35 +97,51 @@ function WatchFacts({ row }: { readonly row: WatchRow }): ReactNode {
   const wakes = wakeLines(spec);
   const messages = messageWords(row);
   return (
-    <dl className="fy-ask-card__facts">
-      <Fact label="Started">{pacific(row.stats.startedAt)} Pacific</Fact>
-      <Fact label="Folder">
-        {folder === undefined ? 'Not readable: the lead’s folder cannot be read now.' : <VisibleText text={folder} />}
-      </Fact>
-      <Fact label="How often">{everyWords(spec.everySec)}</Fact>
-      <Fact label="Time limit">Each check runs {limitWords(spec.probe.timeoutSec)}.</Fact>
-      <Fact label="Until">{until === undefined ? 'No end: it runs until stopped.' : `${pacific(until)} Pacific`}</Fact>
-      <Fact label="Wakes when">
-        <ul className="fy-ask-card__list">
-          {wakes.map(line => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </Fact>
-      {messages === undefined ? null : <Fact label="Messages">{messages}</Fact>}
-      <Fact label="Woken (name written by the ferret)">
-        <VisibleText text={spec.wake} />
-      </Fact>
-      <Fact label="Lead">
-        <VisibleText text={row.lead} />
-      </Fact>
-    </dl>
+    <>
+      <dl className="fy-ask-card__facts">
+        <Fact label="How often">{everyWords(spec.everySec)}</Fact>
+        <Fact label="Speaks when">
+          <ul className="fy-ask-card__list">
+            {wakes.map(line => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Fact>
+        <Fact label="Until">
+          {until === undefined ? 'No end: it runs until stopped.' : `${pacific(until)} Pacific`}
+        </Fact>
+        {messages === undefined ? null : <Fact label="Messages">{messages}</Fact>}
+      </dl>
+      <details className="fy-ask-card__more" data-watch-more="">
+        <summary>More about this watch</summary>
+        <dl className="fy-ask-card__facts">
+          <Fact label="Folder">
+            {folder === undefined ? (
+              'Not readable: the lead’s folder cannot be read now.'
+            ) : (
+              <VisibleText text={folder} />
+            )}
+          </Fact>
+          <Fact label="Time limit">Each check runs {limitWords(spec.probe.timeoutSec)}.</Fact>
+          <Fact label="Started">{pacific(row.stats.startedAt)} Pacific</Fact>
+          <Fact label="Woken (name written by the ferret)">
+            <VisibleText text={spec.wake} />
+          </Fact>
+          {spec.wake.replace(/^:/u, '') === row.lead ? null : (
+            <Fact label="Lead">
+              <VisibleText text={row.lead} />
+            </Fact>
+          )}
+        </dl>
+      </details>
+    </>
   );
 }
 
 function WatchBody({
   client,
   card,
+  name,
   row,
   reload,
   changed,
@@ -135,6 +151,8 @@ function WatchBody({
 }: {
   readonly client: Client;
   readonly card: WatchAsk;
+  /** "the watch “<title of its task>”", or "this watch". */
+  readonly name: string;
   readonly row: WatchRow;
   readonly reload: () => void;
   /** The watch is another one now than the row drawn here: nothing of it may be pressed. */
@@ -186,7 +204,7 @@ function WatchBody({
       data-watch-state={settled ?? 'waiting'}
     >
       <h3 className="fy-ask-card__title">
-        {settled === undefined ? `Approve a watch on ${card.task}?` : `The watch on ${card.task}`}
+        <VisibleText text={waiting ? `Approve ${name}` : `T${name.slice(1)}`} />
       </h3>
       <p className="fy-ask-card__line">
         Once approved, it runs this on this machine every time it is due, with no further ask.
@@ -282,7 +300,15 @@ function WatchBody({
   );
 }
 
-export function WatchCard({ client, card }: { readonly client: Client; readonly card: WatchAsk }): ReactNode {
+export function WatchCard({
+  client,
+  card,
+  name,
+}: {
+  readonly client: Client;
+  readonly card: WatchAsk;
+  readonly name: string;
+}): ReactNode {
   const { state, reload } = useLiveRead(
     () => endpointsClient(WatchEndpoints, client).watch({ params: { task: card.task }, quiet: true }),
     [client, card.task],
@@ -317,6 +343,7 @@ export function WatchCard({ client, card }: { readonly client: Client; readonly 
   return (
     <WatchBody
       card={card}
+      name={name}
       changed={!same}
       client={client}
       refusal={refusal}
