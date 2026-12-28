@@ -954,7 +954,7 @@ export function AskPage({
   // A notice asks nothing, unless it carries words of what to do ("Sign in again on Settings, then press Got it"): then those words are its ask.
   const asks = readWhole && subject.type !== 'topic' && (subject.type !== 'notice' || need !== undefined);
   // The card below shows the pull request, so beside it stands who asks and how far a yes goes; Git accounts' own words stay whole under Details.
-  const besideCard = mergeQuestion.tells ? mergeWordsBeside(subject.title, shown?.why) : undefined;
+  const besideCard = mergeQuestion.tells ? mergeWordsBeside(subject.title, shown?.why, mergeQuestion.stand) : undefined;
   const once = saidOnce(
     title,
     readyRound !== undefined

@@ -78,7 +78,7 @@ async function open(
     merge?: () => unknown;
     repo?: string;
     copies?: number;
-    onStands?: (stands: boolean, tells: boolean) => void;
+    onStands?: (stands: boolean, tells: boolean, stand: string | undefined) => void;
     onAct?: (act: Act | undefined) => void;
     authority?: Authority;
   } = {},
@@ -353,15 +353,18 @@ describe('a merge card', () => {
   });
 
   it('says that it shows the pull request only while GitHub answers', async () => {
-    const told: boolean[] = [];
-    const w = await open(card({ stand: 'checks-running' }), { onStands: (_, tells) => told.push(tells) });
+    const told: (readonly [boolean, string | undefined])[] = [];
+    const w = await open(card({ stand: 'checks-running' }), { onStands: (_, ...rest) => told.push(rest) });
     await w.shows('Sort the baskets');
-    expect(told).toEqual([true]);
+    expect(told).toEqual([[true, 'checks-running']]);
     w.now.answers = Promise.reject(new Error('no answer'));
     w.now.answers.catch(() => undefined);
     await interact(() => w.now.changed({ project: PROJECT }));
     await w.shows('could not read it again');
-    expect(told).toEqual([true, false]);
+    expect(told).toEqual([
+      [true, 'checks-running'],
+      [false, undefined],
+    ]);
   });
 
   describe('on a page that draws the button itself', () => {

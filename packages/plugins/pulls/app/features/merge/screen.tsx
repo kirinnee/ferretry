@@ -15,7 +15,7 @@ import { useNear } from '@ferretry/app/ui';
 import type { AppComponent, RendererProps } from '@ferretry/kernel/manifest';
 import { type MouseEvent, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import { type MergeCard, PullsChanged } from '../../../contract/index.ts';
+import { type CardStand, type MergeCard, PullsChanged } from '../../../contract/index.ts';
 import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
 import { pageOfThing } from '../../lib/open-thing.ts';
 import { projectReposOf, repoKey } from '../../lib/project-repos.ts';
@@ -40,8 +40,9 @@ const Named = z.object({ repo: z.string(), number: z.number().int().positive() }
 /**
  * `stands`: the box offers the merge, or says it is done; `false` whenever it does not, for whatever reason, so another way must stand.
  * `tells`: it shows the pull request, read from GitHub, so nobody has to say it again.
+ * `stand`: what it says of the merge, so words beside it can say what another way of saying yes does then.
  */
-type OnStands = (stands: boolean, tells: boolean) => void;
+type OnStands = (stands: boolean, tells: boolean, stand: CardStand | undefined) => void;
 /** The box's one act, for a page that draws the button itself. A press while it is held does nothing. */
 interface GivenAct {
   readonly label: string;
@@ -60,10 +61,15 @@ const standsOf = (value: unknown): OnStands | undefined => {
   const given = (value as { readonly onStands?: unknown } | null)?.onStands;
   return typeof given === 'function' ? (given as OnStands) : undefined;
 };
-function useSaidStands(onStands: OnStands | undefined, stands: boolean | undefined, tells = false): void {
+function useSaidStands(
+  onStands: OnStands | undefined,
+  stands: boolean | undefined,
+  tells = false,
+  stand?: CardStand | undefined,
+): void {
   useEffect(() => {
-    if (stands !== undefined) onStands?.(stands, tells);
-  }, [onStands, stands, tells]);
+    if (stands !== undefined) onStands?.(stands, tells, stand);
+  }, [onStands, stands, tells, stand]);
 }
 
 /** How long the line about a press that did not count stands. */
@@ -154,6 +160,7 @@ function OpenCard({
       ? undefined
       : value?.stand === 'merged' || (value?.stand === 'ready' && error === undefined && !refused),
     value !== undefined && error === undefined,
+    error === undefined ? value?.stand : undefined,
   );
 
   const box = useRef<HTMLDivElement | null>(null);

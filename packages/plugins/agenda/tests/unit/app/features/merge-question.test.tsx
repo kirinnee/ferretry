@@ -46,7 +46,7 @@ const WHY = [
 interface Drawn {
   readonly repo: string;
   readonly number: number;
-  readonly onStands: (stands: boolean, tells?: boolean) => void;
+  readonly onStands: (stands: boolean, tells?: boolean, stand?: string) => void;
 }
 
 const shellWithCard = (drawn: Drawn[], blocked = false) =>
@@ -138,6 +138,15 @@ describe('the question of a waiting merge', () => {
     expect(facts()?.firstElementChild?.textContent?.trim()).toBe(
       'Zoe wants to merge this. Only this one merge goes through.',
     );
+    // The checks still run: what a Yes does then stands beside it, and goes when they are through.
+    await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
+    expect(facts()?.firstElementChild?.textContent).toContain(
+      'Yes does not wait for the checks: it merges now, unless GitHub requires them.',
+    );
+    await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-failed'));
+    expect(facts()?.firstElementChild?.textContent).toContain('unless GitHub requires the failed check.');
+    await interact(() => drawn.at(-1)?.onStands(true, true, 'ready'));
+    expect(facts()?.firstElementChild?.textContent).not.toContain('Yes ');
     const details = root.querySelector<HTMLDetailsElement>('[data-ask-merge-details]');
     expect(details?.open).toBe(false);
     for (const line of ['Sort the baskets', 'octo/demo#7', 'ferret-1']) expect(details?.textContent).toContain(line);

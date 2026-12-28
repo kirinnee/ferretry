@@ -19,6 +19,15 @@ export const YES_SETTLE_MS = 500;
 /** The line Git accounts writes of the pull request (`merge-consent/resolver.ts`, `askOf`). A title stands in quotes on lines of its own. */
 const PULL_LINE = /^- Pull request: ([^\s/]+\/[^\s#]+)#([1-9][0-9]{0,8})$/mu;
 
+/**
+ * What a Yes does while the card says this of the checks. It is sent at once: never kept until they are green (`--auto`), never past what GitHub
+ * requires (`--admin`); `gh-runner.ts` refuses both.
+ */
+const YES_AND_CHECKS: ReadonlyMap<string, string> = new Map([
+  ['checks-running', 'Yes does not wait for the checks: it merges now, unless GitHub requires them.'],
+  ['checks-failed', 'Yes merges now all the same, unless GitHub requires the failed check.'],
+]);
+
 /** The title Git accounts writes (`askOf`): who asks stands before these words. */
 const WHO_ASKS = /^(\S.{0,79}?) wants to merge /u;
 
@@ -26,12 +35,18 @@ const WHO_ASKS = /^(\S.{0,79}?) wants to merge /u;
 export function mergeWordsBeside(
   title: string | undefined,
   why: string | undefined,
+  stand?: string | undefined,
 ): { readonly line: string; readonly details: string } | undefined {
   const who = WHO_ASKS.exec(title ?? '')?.[1];
   const list = why?.indexOf('\n- ') ?? -1;
   return who === undefined || why === undefined || list < 0
     ? undefined
-    : { line: `${who} wants to merge this. Only this one merge goes through.`, details: why.slice(list + 1) };
+    : {
+        line: [`${who} wants to merge this. Only this one merge goes through.`, YES_AND_CHECKS.get(stand ?? '')]
+          .filter(Boolean)
+          .join(' '),
+        details: why.slice(list + 1),
+      };
 }
 
 export interface MergeQuestion {
@@ -60,6 +75,8 @@ export function useMergeQuestion(
   readonly yesWaits: boolean;
   /** The card shows the pull request, read from GitHub: the page does not say it all again. */
   readonly tells: boolean;
+  /** What the card says of the merge (`checks-running`, …). */
+  readonly stand?: string | undefined;
 } {
   const asked = open ? mergeQuestionOf(ask) : undefined;
   const repo = asked?.repo;
@@ -68,15 +85,15 @@ export function useMergeQuestion(
   const of = ask?.id;
   // Each of one question: another one starts anew.
   const [offered, setOffered] = useState<string>();
-  const [told, setTold] = useState<string>();
+  const [told, setTold] = useState<{ readonly of: string | undefined; readonly stand: string | undefined }>();
   const [yes, setYes] = useState<{ readonly of: string | undefined; readonly settled: boolean }>();
   const bringYes = useCallback(() => setYes(now => (now?.of === of ? now : { of, settled: false })), [of]);
   const value = useMemo(
     () => ({
       repo,
       number,
-      onStands: (stands: boolean, tells?: boolean) => {
-        setTold(tells === true ? of : undefined);
+      onStands: (stands: boolean, tells?: boolean, stand?: string) => {
+        setTold(tells === true ? { of, stand } : undefined);
         if (stands) setOffered(of);
         else bringYes();
       },
@@ -102,6 +119,7 @@ export function useMergeQuestion(
     card: <RendererView daemon={daemon} key={of} rendererKey={CARD_RENDERER} value={value} />,
     holdsYes: !stands,
     yesWaits,
-    tells: told !== undefined && told === of,
+    tells: told !== undefined && told.of === of,
+    stand: told?.of === of ? told?.stand : undefined,
   };
 }
