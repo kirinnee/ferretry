@@ -117,12 +117,18 @@ async function boot(store: StubAsksV2Store, again = false) {
       asksStandIn(store),
       toolsDaemon,
     ],
-    adapters: realAdapters(home, () => {}, { binary: 'fy', sealedEnv: { PATH: `${bin}:/usr/bin:/bin`, HOME: root } }),
+    adapters: realAdapters(home, entry => void logs.push(entry), {
+      binary: 'fy',
+      sealedEnv: { PATH: `${bin}:/usr/bin:/bin`, HOME: root },
+    }),
   });
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
   hosts.push(outcome.host);
   return outcome.host;
 }
+
+/** What the host's log sink was given (a red row prints the last of it). */
+const logs: unknown[] = [];
 
 /** Who the request is from: the owner at the machine, a ferret's own token, or a paired device that holds the fleet to use and nothing else. */
 const callerStanding = (caller: string | null) =>
@@ -169,7 +175,10 @@ const boot2 = async (store: StubAsksV2Store) => await boot(store, true);
 const kubectl = async (host: RunningHost, ...argv: string[]) => {
   const answered = await call(host, 'POST', '/v1/tools/run', 'ferret', { tool: 'kubectl', argv, cwd: project.path });
   // A route that did not answer 200 is told whole here, so a red row says why.
-  if (answered.status !== 200) throw new Error(`HTTP ${String(answered.status)}: ${JSON.stringify(answered.json)}`);
+  if (answered.status !== 200)
+    throw new Error(
+      `HTTP ${String(answered.status)}: ${JSON.stringify(answered.json)} ${JSON.stringify(logs.slice(-6)).slice(0, 1500)}`,
+    );
   // A refusal is shown as the output too, so a row that expected a run says why it did not get one.
   return answered.json?.refused === undefined
     ? answered.json

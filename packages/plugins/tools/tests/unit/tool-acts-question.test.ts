@@ -109,7 +109,7 @@ describe('the words of the question', () => {
       const raise = raiseOf(facts({ longer: undefined, files }));
       const names = (raise.tabs ?? []).map(tab => tab.name);
       expect(new Set(names).size).toBe(names.length);
-      expect(names.every(name => name.length <= 40)).toBe(true);
+      expect(names.every(name => name.length <= 32)).toBe(true);
       const parsed = RaiseInputSchema.safeParse(raise);
       expect(parsed.success, JSON.stringify(parsed.success ? [] : parsed.error.issues).slice(0, 600)).toBe(true);
       for (const [at, file] of files.entries()) {

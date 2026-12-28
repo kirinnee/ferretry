@@ -53,11 +53,11 @@ function middle(text: string, room: number): string {
   return `${text.slice(0, head)}…${text.slice(-(room - 1 - head))}`;
 }
 
-/** A tab's name for file number `n`: unique by its number (two files may begin alike), the file's own name kept, at most 40 characters. */
+/** A tab's name for file number `n`: unique by its number (two files may begin alike), the file's own name kept, at most 32 characters (the most Asks takes for a tab's name). */
 function fileTab(n: number, name: string, tail: string): string {
   const front = `${String(n)}. `;
   const back = `, ${tail}`;
-  return `${front}${middle(name, 40 - front.length - back.length)}${back}`;
+  return `${front}${middle(name, 32 - front.length - back.length)}${back}`;
 }
 
 /** The cluster's address and the namespace, each whole. */
