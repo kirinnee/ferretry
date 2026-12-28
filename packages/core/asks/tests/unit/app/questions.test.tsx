@@ -68,6 +68,7 @@ const board = async (topics = true) => {
     action: AgendaAction,
     more: Partial<AgendaRaise> = {},
     context = 'The whole plan, word for word.\n\n- One.\n- Two.\n- Three.\n- Four.\n- Five.',
+    key?: string,
   ) => {
     n += 1;
     return await must(asks.raiseAgenda, 'agendas')(
@@ -84,7 +85,7 @@ const board = async (topics = true) => {
         urgency: 1,
         ...more,
       },
-      { requestId: `r${n}`, raiseKey: `board.test:${n}` },
+      { requestId: `r${n}`, raiseKey: key ?? `board.test:${n}` },
     );
   };
   return { ...w, asks, ask };
@@ -295,11 +296,74 @@ describe('what a task asks, with Agenda off', () => {
         : await call(route, { ...init, query: { task: 'F12' } })) as typeof call;
     const root = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
     const foot = must(root.querySelector('[data-question-foot]'), 'the foot');
-    expect([...foot.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(['Change']);
+    // The core cannot tell which press is the yes: NO press, no box for words, only the sentence and the way.
+    expect(foot.querySelectorAll('button')).toHaveLength(0);
+    expect(root.querySelector('textarea')).toBeNull();
     expect(root.querySelector('details'), 'the text is not folded').toBeNull();
     expect(root.textContent).toContain('Five.');
     expect(must(root.querySelector('[data-question-no-yes]'), 'the sentence').textContent).toContain('no yes here');
     expect(root.textContent).toContain('About &F12');
+  });
+
+  it('an item whose harmless press is the recommended one gets no press at all in the chat, and both on the task page', async () => {
+    const w = await board();
+    const REVIEW: AgendaAction = {
+      type: 'choice',
+      options: [
+        { id: 'accept', label: 'Accept without a review' },
+        { id: 'leave', label: 'Leave it open' },
+      ],
+      recommended: 'leave',
+      why: 'Leave it open unless you looked.',
+    };
+    await w.ask('Built, not reviewed', 'F12', REVIEW);
+    const { call } = w.client;
+    w.client.call = (async (route, init) =>
+      route !== 'GET /v1/questions'
+        ? await call(route, init)
+        : await call(route, { ...init, query: { task: 'F12' } })) as typeof call;
+    const chat = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
+    expect(chat.querySelectorAll('[data-question] button')).toHaveLength(0);
+    expect(chat.querySelector('[data-question-no-yes]')).not.toBeNull();
+    await mounted?.unmount();
+    const page = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect([...page.querySelectorAll('button')].map(each => each.textContent?.trim())).toEqual(
+      expect.arrayContaining(['Accept without a review', 'Leave it open']),
+    );
+  });
+
+  it('a design: its item holds only the list of its pages, so the card offers no press and says where they are read', async () => {
+    const w = await board();
+    const DESIGN: AgendaAction = {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve' },
+        { id: 'change', label: 'Change it' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+      recommended: 'approve',
+      why: 'Approve only if it is how it shall be.',
+    };
+    const id = await w.ask(
+      'Approve the design: the shop',
+      'F12',
+      DESIGN,
+      {},
+      '## Its pages\n\nVersion 3, 40 pages. Your yes is for this version. This is only the list.',
+      'board.design:F12:v3',
+    );
+    const read = (await w.client.call('GET /v1/questions', { query: {} })) as unknown as OpenQuestions;
+    expect(read.questions.map(each => [each.read.id, each.textElsewhere])).toEqual([[id, true]]);
+    for (const view of [
+      <WaitingScreen client={w.client} daemon="alpha" key="waiting" />,
+      <TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" key="task" />,
+    ]) {
+      const root = await draw(view);
+      expect(root.textContent).toContain('This is only the list.');
+      expect(root.querySelectorAll('[data-question] button'), 'no press at all').toHaveLength(0);
+      expect(must(root.querySelector('[data-question-no-yes]'), 'the way').textContent).toContain('Design tab');
+      await mounted?.unmount();
+    }
   });
 
   it('on the page of its task the same plan stands open whole beside its yes', async () => {

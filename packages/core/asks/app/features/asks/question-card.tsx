@@ -5,7 +5,7 @@
  * open, and in the chat's small scrolling view, where it cannot be seen whole beside the answers, the yes is not offered: the way to the task is. A choice takes the owner's words with it, and a risky yes counts only with
  * its word typed. It holds no copy: the list reads again after an answer and the card goes with it.
  */
-import { WorkProse } from '@ferretry/app';
+import { ShownWhole, WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
 import { ferretSaysOf, type OpenQuestion } from '../../../contract/v2/index.ts';
@@ -65,10 +65,15 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
   const isToRead = action.type === 'got-it';
   // The owner DECIDES about a task (a choice about a task, from no ferret): the text of the plan is what the yes is for, so it stands open.
   const decides = action.type === 'choice' && agenda.links.tasks.length > 0 && question.read.lead === undefined;
-  // Where it cannot be read whole beside the answers (the chat's small scrolling view) the yes is not offered there.
-  const yesHeld = decides && pinned && !isShort(rest) && action.type === 'choice' ? action.recommended : undefined;
+  // ONE RULE: where the text a yes is for does not stand whole beside the answers, the card offers NO press (the core cannot tell which press is the yes): only the sentence and the way.
+  const elsewhere = decides && question.textElsewhere === true;
+  const tooLong = decides && pinned && !isShort(rest);
+  const held = elsewhere || tooLong;
+  // The text is looked at once it stands there (`ShownWhole`): a press waits for it.
+  const [shown, setShown] = useState(false);
   // What a ferret said of its task's result is what the owner must read BEFORE a press: never behind "Read all of it".
   const isResultOfTask = agenda.links.tasks.length > 0 && ferretSaysOf(rest) !== undefined;
+  const reading = decides && rest !== '' && !isResultOfTask && !shown;
 
   const send = (key: string, reply: QuestionReply): void => {
     setBusy(key);
@@ -132,7 +137,11 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
         />
       )}
-      {rest === '' || isResultOfTask ? null : isToRead || decides || isShort(rest) ? (
+      {rest === '' || isResultOfTask ? null : decides ? (
+        <ShownWhole onShown={setShown} written={rest}>
+          <WorkProse docKey={`question:${id}:rest`} text={rest} />
+        </ShownWhole>
+      ) : isToRead || isShort(rest) ? (
         <WorkProse docKey={`question:${id}:rest`} text={rest} />
       ) : (
         <details className="min-w-0">
@@ -142,15 +151,14 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           <WorkProse docKey={`question:${id}:rest`} text={rest} />
         </details>
       )}
-      {yesHeld === undefined ? null : (
+      {!held ? null : (
         <p className={LINE} data-question-no-yes="">
-          This text is too long to read whole in this small view, so there is no yes here.{' '}
-          {onTask || agenda.links.tasks.length === 0
-            ? 'Open the task’s own page to read it and say yes there.'
-            : 'Open the task to read it and say yes there.'}
+          {elsewhere
+            ? 'Its pages are read in the Design tab of the task, not here, so there is no yes here. Open the task and its Design tab to read them and say yes there.'
+            : 'This text is too long to read whole in this small view, so there is no yes here. Open the task to read it and say yes there.'}
         </p>
       )}
-      {pinned && action.type === 'choice'
+      {pinned && !held && action.type === 'choice'
         ? action.options.map(option =>
             option.detail === undefined ? null : (
               <p className={LINE} key={option.id}>
@@ -163,7 +171,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
         {cost === '' ? null : <WorkProse docKey={`question:${id}:cost`} text={cost} />}
         {answering === true ? (
           <p className={LINE}>Your answer is being put in place.</p>
-        ) : action.type === 'choice' ? (
+        ) : held ? null : action.type === 'choice' ? (
           <>
             {match === undefined ? null : (
               <label htmlFor={`${headingId}-word`} className="flex min-w-0 flex-col gap-1 text-cell text-fg-soft">
@@ -183,24 +191,22 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
               aria-label="Your options"
               className={`m-0 flex min-w-0 list-none gap-2 p-0 ${pinned ? 'flex-wrap' : 'flex-col'}`}
             >
-              {action.options
-                .filter(option => option.id !== yesHeld)
-                .map(option => (
-                  <li className="min-w-0" key={option.id}>
-                    <Button
-                      busy={busy === option.id}
-                      className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
-                      data-warn-confirm={match?.yes === option.id ? '' : undefined}
-                      disabled={busy !== null || (match?.yes === option.id && typed.trim() !== match.text)}
-                      onClick={() => pick(option.id)}
-                      type="button"
-                      variant={option.id === action.recommended ? 'primary' : 'outline'}
-                    >
-                      {option.label}
-                    </Button>
-                    {pinned || option.detail === undefined ? null : <p className={`${LINE} mt-1`}>{option.detail}</p>}
-                  </li>
-                ))}
+              {action.options.map(option => (
+                <li className="min-w-0" key={option.id}>
+                  <Button
+                    busy={busy === option.id}
+                    className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
+                    data-warn-confirm={match?.yes === option.id ? '' : undefined}
+                    disabled={busy !== null || reading || (match?.yes === option.id && typed.trim() !== match.text)}
+                    onClick={() => pick(option.id)}
+                    type="button"
+                    variant={option.id === action.recommended ? 'primary' : 'outline'}
+                  >
+                    {option.label}
+                  </Button>
+                  {pinned || option.detail === undefined ? null : <p className={`${LINE} mt-1`}>{option.detail}</p>}
+                </li>
+              ))}
             </ul>
             {pinned ? null : wordsBox}
           </>
