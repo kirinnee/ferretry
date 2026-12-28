@@ -823,14 +823,12 @@ export function AskPage({
     answers.map(answer => answer.label),
   );
   const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
-  /** A yes that lasts from the press says its end as of now, not as of the question. */
-  const endOf = (label: string): string | undefined => {
+  /** A yes that lasts from the press says its end as of now, not as of the question, before what it opens. */
+  const detailOf = ({ label, description }: { readonly label: string; readonly description?: string | undefined }) => {
     const end = answerEnd(right, label, now);
-    return end === undefined ? undefined : `Until ${viewerClock(end)}`;
+    return end === undefined ? description : [`Until ${viewerClock(end)}.`, description].filter(Boolean).join(' ');
   };
-  const details = new Map(
-    (shown?.options ?? []).map(option => [option.label, endOf(option.label) ?? option.description]),
-  );
+  const details = new Map((shown?.options ?? []).map(option => [option.label, detailOf(option)]));
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
   /** Typed words answer this item (the owner, 2026-12-25: a reply lets it sleep); they are its answer, not a message about it. */
   const wordsAnswer = open && readyRound !== undefined && takesWords(subject.raisedBy, readyRound);

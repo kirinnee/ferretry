@@ -136,9 +136,18 @@ describe('allowed for now', () => {
       world([line(), line({ ask: 'A13', ferret: 'f-2', name: 'birch' })]).client as never,
     );
     const root = await open(<Panel subject="f-2" />);
-    expect(linesOf(root)).toEqual([expect.stringMatching(/^GitHub: Labels, pin and lock in acme\/app/u)]);
+    expect(linesOf(root)).toEqual([
+      expect.stringMatching(/^GitHub allowed in acme\/app until \d+:\d\d [AP]MTake back$/u),
+    ]);
     expect(root.textContent).not.toContain('Allowed for now');
     expect((await open(<Panel />)).textContent).toBe('');
+    // On an item's page the box answers that item, so the line is not there.
+    expect((await open(<Panel subject="f-2" {...{ item: 'A9' }} />)).textContent).toBe('');
+    const Both = createLeavesPanel(world([line(), line({ ask: 'A13', row: 'work' })]).client as never);
+    expect(linesOf(await open(<Both subject="f-1" />)).map(each => each?.split(' in ')[0])).toEqual([
+      'Labels, pin and lock allowed',
+      'Pull requests, issues and CI allowed',
+    ]);
   });
 
   it('the GitHub page draws them above its rows', async () => {

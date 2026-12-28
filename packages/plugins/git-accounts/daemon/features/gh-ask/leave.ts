@@ -3,7 +3,13 @@
  * or until midnight. The leave is the person's answer itself, read from the agenda at every command: what is on disk only says which question
  * to look at, so a file somebody writes opens nothing.
  */
-import { GH_FOR_HOUR, GH_HOUR_MS, GH_LEAVE_QUESTION_KEY, GH_QUESTION_KEY } from '@ferretry/core-asks/contract/v2';
+import {
+  GH_FOR_HOUR,
+  GH_HOUR_MS,
+  GH_LEAVE_QUESTION_KEY,
+  GH_QUESTION_KEY,
+  MAX_OPTION_DETAIL,
+} from '@ferretry/core-asks/contract/v2';
 import { ASKING_ROWS, GH_ROWS, type GhLeave, type GhRow } from '../../../contract/index.ts';
 import { hashOf } from './book.ts';
 import { Reader, type ReadRepository, take } from './reader.ts';
@@ -41,8 +47,12 @@ const LEAVABLE: Readonly<Record<string, readonly string[]>> = {
   // `gh pr update-branch`, as the daemon rewrote it.
   'api -X': [],
 };
-const EVERY_TIME: Readonly<Partial<Record<GhRow, string>>> = {
-  work: ' Approving, asking for changes, another base, deleting a branch and running again are asked each time.',
+/** What is asked each time all the same: the short words under the button, and the whole list behind "More about this". */
+const EVERY_TIME: Readonly<Partial<Record<GhRow, { readonly short: string; readonly whole: string }>>> = {
+  work: {
+    short: ' Never approving, another base, deleting a branch.',
+    whole: ' Approving, asking for changes, another base, deleting a branch and running again are asked each time.',
+  },
 };
 
 /** What a long yes to this command would open; `undefined`: it is asked every time. Who can see the repository is read now. */
@@ -79,8 +89,19 @@ export const endOf = (choice: string | undefined, at: number, midnight: (ms: num
 export const longButtons = (now: number, midnight: (ms: number) => number): readonly string[] =>
   midnight(now) - now > GH_HOUR_MS ? [FOR_HOUR, FOR_TODAY] : [FOR_HOUR];
 
-/** What the long buttons open, in the daemon's own words. */
-export const leaveLines = (leave: GhLeave, buttons: readonly string[], repo: string): readonly string[] => [
-  `**${buttons.join(' or ')}** also lets through what this ferret does later in “${GH_ROWS[leave.row].name}” in ${repo}, without asking.${EVERY_TIME[leave.row] ?? ''}`,
-  ...(leave.seenBy === 'everybody' ? ['**Everybody can read what it writes at once, before you do.**'] : []),
+const READ_BY_ALL = ' Everybody can read what it writes at once, before you do.';
+
+/** How far a long yes goes, whole, under the button itself. A repository too long to stand here stands right above, in what is sent. */
+export function leaveScope({ row, seenBy }: GhLeave, repo: string): string {
+  const said = (where: string): string =>
+    `Also what comes later in ${GH_ROWS[row].name} in ${where}.${EVERY_TIME[row]?.short ?? ''}${seenBy === 'everybody' ? READ_BY_ALL : ''}`;
+  const whole = said(repo);
+  return whole.length <= MAX_OPTION_DETAIL ? whole : said('this repository');
+}
+
+/** What the long buttons open, for who wants to read more. */
+export const leaveLines = ({ row }: GhLeave, buttons: readonly string[], repo: string): readonly string[] => [
+  `- **${buttons.join('** or **')}** also lets through what this ferret does later in “${GH_ROWS[row].name}” in ${repo}, without asking.${EVERY_TIME[row]?.whole ?? ''}`,
+  ...(buttons.includes(FOR_TODAY) ? ['- **For today** ends at the next midnight of this computer.'] : []),
+  '- You can take it back at any time: Settings, GitHub.',
 ];

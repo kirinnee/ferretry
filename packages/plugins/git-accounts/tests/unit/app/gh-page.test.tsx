@@ -74,12 +74,18 @@ describe('the page', () => {
 
   it('says what Ask me means now, and that it is for Ferretry’s own gh', async () => {
     const root = await open(world());
-    expect(root.textContent).toContain('comes to you as one question');
+    // Two short lines; the rest opens.
+    const how = root.querySelector('[data-testid="gh-acts-how"]') as HTMLDetailsElement;
+    expect(how.open).toBe(false);
+    expect(how.previousElementSibling?.textContent).toBe(
+      'What ferrets may do with Ferretry’s own gh.“Ask me” sends you a question first.',
+    );
+    expect(how.textContent).toContain('Allow once lets that one command through');
     expect(root.textContent).toContain('Everyday commands can also be allowed for an hour or for today');
     expect(root.textContent).toContain('What has no question yet is refused, and the ferret is told to ask you');
     expect(root.textContent).not.toContain('no question reaches you yet');
     expect(root.textContent).toContain('is not stopped by them');
-    expect(root.textContent).toContain('Making it looser asks for your passkey');
+    expect(root.textContent).toContain('Making a row looser asks for your passkey');
   });
 
   it('says that On works only through gh api for a secret, and offers no choice where nothing a ferret does is allowed yet', async () => {

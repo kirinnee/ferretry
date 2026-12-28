@@ -310,7 +310,7 @@ describe('the composer under an open ask', () => {
       ...CHOICE,
       options: [
         { label: 'Allow once' },
-        { label: 'For 1 hour', description: 'Until one hour after you press' },
+        { label: 'For 1 hour', description: 'Also what comes later.' },
         { label: 'For today', description: 'Until 12:00 AM PST, this computer’s midnight' },
         { label: 'No' },
       ],
@@ -320,7 +320,7 @@ describe('the composer under an open ask', () => {
     const drawn = async (raiseKey: string) => {
       const from = Date.now();
       const { root } = await open({ ...ask, raiseKey } as never);
-      const ends = [from, Date.now()].map(at => `Until ${viewerClock(at + 3_600_000)}`);
+      const ends = [from, Date.now()].map(at => `Until ${viewerClock(at + 3_600_000)}. Also what comes later.`);
       const said = [...root.querySelectorAll<HTMLElement>('[data-answer]')].map(each => each.textContent ?? '');
       release?.();
       await mounted?.unmount();
@@ -331,7 +331,7 @@ describe('the composer under an open ask', () => {
     expect(said).toHaveLength(4);
     expect(ends.some(end => said[1]?.includes(end))).toBe(true);
     expect(said[2]).toContain('Until 12:00 AM PST, this computer’s midnight');
-    expect((await drawn('gh-ask:1')).said[1]).toContain('Until one hour after you press');
+    expect((await drawn('gh-ask:1')).said[1]).toBe('For 1 hourAlso what comes later.');
   });
 
   it('marks a further tab of a program’s question, whose long lines then break instead of running out of sight; a ferret’s own tab is not marked', async () => {

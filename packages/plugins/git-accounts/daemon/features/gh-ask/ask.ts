@@ -36,7 +36,17 @@ import { zonedWords } from '@ferretry/std';
 import { commandFlags } from '../../lib/gh-flags.ts';
 import type { OwnerQuestions, QuestionBook, QuestionKind, QuestionWords } from '../owner-question/owner-question.ts';
 import { type AskBook, type Entry, hashOf } from './book.ts';
-import { endOf, FOR_HOUR, FOR_TODAY, leaveFor, leaveKey, leaveLines, leaveMark, longButtons } from './leave.ts';
+import {
+  endOf,
+  FOR_HOUR,
+  FOR_TODAY,
+  leaveFor,
+  leaveKey,
+  leaveLines,
+  leaveMark,
+  leaveScope,
+  longButtons,
+} from './leave.ts';
 import type { AskPasses } from './passes.ts';
 import { type Plan, planOf } from './plan.ts';
 import { type ReadRepository, Refused, UNREADABLE } from './reader.ts';
@@ -101,13 +111,14 @@ export interface GhAskDeps {
 }
 
 const TITLE_CHARS = 50;
-const LINE_CHARS = 160;
 const TAB = 'Exact command';
+const MORE = 'More about this';
 const CHANGED =
   'What this command would change is not what the person was shown any more, so their yes does not count for it. Run the same command again: it asks them anew.';
 const USED =
   "The person's yes was already used, or could not be written down. Run the same command again: it asks them anew.";
 const NOT_WRITTEN = 'it could not be written down. Try again.';
+const NO_AGENDA = 'the agenda is off or still starting. Try again.';
 const ENDED =
   'The time the person allowed this for is over, or it was taken back. Run the same command again: it asks them anew.';
 const NUMBER = /^\^?(A[1-9][0-9]*)$/u;
@@ -297,9 +308,14 @@ export class GhAsk {
     const standing = await this.#stands(ferret, entry);
     if (standing === undefined) await this.#close(entry.ask, 'withdrawn');
     else await this.#log(ferret, entry.ask);
-    if ((await this.deps.book.change(ferret, all => all.filter(each => each.ask !== entry.ask))) === undefined)
-      return false;
-    if (standing === undefined) return true;
+    let first = false;
+    const written = await this.deps.book.change(ferret, all => {
+      first = all.some(each => each.ask === entry.ask);
+      return all.filter(each => each.ask !== entry.ask);
+    });
+    if (written === undefined) return false;
+    // Two presses at once: the one that took it out says so.
+    if (standing === undefined || !first) return true;
     const now = this.deps.nowMs();
     for (const [ask, until] of this.#back) if (until <= now) this.#back.delete(ask);
     this.#back.set(entry.ask, standing.until);
@@ -321,6 +337,8 @@ export class GhAsk {
 
   /** The person takes one back: the ferret is told, so that it does not wonder why it is asked again. Gives why it could not. */
   async takeBack(ask: string, actor: AuditActor): Promise<string | undefined> {
+    // Without the agenda nobody can say what stands, and it stands again when the agenda is back.
+    if (this.deps.asks() === undefined) return NO_AGENDA;
     for (const [ferret, entry] of await this.#lasting()) {
       if (entry.ask !== ask) continue;
       // An open question is answered on its page, not here.
@@ -389,11 +407,11 @@ export class GhAsk {
     if (row?.state === 'open') await asks?.close(row.id, { reason }, { requestId: `gh-ask-${reason}:${row.id}` });
   }
 
-  /** What stands under a long button: right whenever it is pressed, for a question can wait for hours. */
-  #until(label: string): string | undefined {
-    if (label === FOR_HOUR) return 'Until one hour after you press';
+  /** What stands under a long button: right whenever it is pressed, for a question can wait for hours. The page puts the end of the hour before it. */
+  #opens(label: string, leave: GhLeave, repo: string): string | undefined {
+    if (label === FOR_HOUR) return leaveScope(leave, repo);
     return label === FOR_TODAY
-      ? `Until ${zonedWords(this.deps.midnight(this.deps.nowMs()), zoneHere()).replace(/^\w+ /u, '')}, this computer’s midnight`
+      ? `The same, until ${zonedWords(this.deps.midnight(this.deps.nowMs()), zoneHere()).replace(/^\w+ /u, '')}`
       : undefined;
   }
 
@@ -478,14 +496,13 @@ export class GhAsk {
     const long = leave === undefined ? [] : longButtons(this.deps.nowMs(), this.deps.midnight);
     const facts = [
       ...(plan.first === undefined ? [] : [`**${plan.first}**\n`]),
-      clipAtWord(
-        `Allow once lets only this one command through, within ${GH_YES_MINUTES} minutes. “No” lets nothing through.`,
-        LINE_CHARS,
-      ),
-      ...(leave === undefined ? [] : ['', ...leaveLines(leave, long, code(repo)), '']),
-      `- Repository: ${code(repo)}`,
-      `- As the account: ${code(`@${account.login}`)}`,
       ...plan.facts,
+      `- In ${code(repo)}, as ${code(`@${account.login}`)}`,
+    ].join('\n');
+    // What nobody needs before the press stands behind its own name, under the buttons.
+    const more = [
+      `- **Allow once** lets only this one command through, within ${GH_YES_MINUTES} minutes. **No** lets nothing through.`,
+      ...(leave === undefined ? [] : leaveLines(leave, long, code(repo))),
       `- Ferret: ${code(command.ferret)}`,
       `- Stands at Ask me: ${row}`,
     ].join('\n');
@@ -495,9 +512,9 @@ export class GhAsk {
       kind: 'choice',
       title: clipAtWord(`${who} wants to ${plan.deed}`, TITLE_CHARS),
       why: inside ? whole : `${facts}\n- **The command is long. It stands whole under “${TAB}”.**`,
-      ...(inside ? {} : { tabs: [{ name: TAB, body: text }] }),
+      tabs: [...(inside ? [] : [{ name: TAB, body: text }]), { name: MORE, body: more }],
       options: ['Allow once', ...long, 'No'].map(label => {
-        const description = this.#until(label);
+        const description = leave === undefined ? undefined : this.#opens(label, leave, repo);
         return description === undefined ? { label } : { label, description };
       }),
       urgency: 2,

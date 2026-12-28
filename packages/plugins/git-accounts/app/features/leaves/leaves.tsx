@@ -5,7 +5,7 @@
  * It is read when it opens and after the machine's asks changed (a yes is one), and a line goes by itself when its time is over. A read that fails
  * draws nothing and claims nothing: the question and the security log stay the record.
  */
-import { useAction, useRead, viewerClock } from '@ferretry/app';
+import { cn, useAction, useRead, viewerClock } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
@@ -18,6 +18,9 @@ import type { GitAccountsClient } from '../../shell.tsx';
 const AGAIN_MS = 5_000;
 
 type LeavesClient = GitAccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
+
+/** The viewer's own clock without its zone: the line has no room for it, and the time is hours away at the most. */
+const hourOf = (until: string): string => viewerClock(Date.parse(until)).replace(/ \S+$/u, '');
 
 export interface LeavesProps {
   readonly client: LeavesClient;
@@ -79,24 +82,40 @@ export function Leaves({ client, ferret }: LeavesProps) {
       ) : null}
       {lines.map(line => (
         <div
-          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-border px-3 py-2"
+          className={cn(
+            'flex items-center justify-between gap-x-3 gap-y-2 rounded-md border border-border px-3',
+            ferret === undefined ? 'flex-wrap py-2' : 'py-1',
+          )}
           data-gh-leave={line.ask}
           key={line.ask}
         >
-          <p className="m-0 min-w-0 flex-1 basis-48 text-cell leading-base text-muted">
-            <span className="text-fg">
-              {ferret === undefined ? `${line.name ?? 'A ferret'}: ` : 'GitHub: '}
-              {GH_ROWS[line.row].name}
-            </span>{' '}
-            in <span className="mono break-words">{line.repo}</span>, without asking, until{' '}
-            {viewerClock(Date.parse(line.until))}
-          </p>
+          {ferret === undefined ? (
+            <p className="m-0 min-w-0 flex-1 basis-48 text-cell leading-base text-muted">
+              <span className="text-fg">
+                {line.name ?? 'A ferret'}: {GH_ROWS[line.row].name}
+              </span>{' '}
+              in <span className="mono break-words">{line.repo}</span>, without asking, until{' '}
+              {viewerClock(Date.parse(line.until))}
+            </p>
+          ) : (
+            // One line in a chat: on a phone the repository goes without its owner, and a long one is cut, never the time. Two at once
+            // say which row each is.
+            <p className="m-0 flex min-w-0 flex-1 text-cell leading-base text-muted">
+              <span className="min-w-0 truncate" title={`${GH_ROWS[line.row].name} in ${line.repo}`}>
+                <span className="text-fg">{lines.length === 1 ? 'GitHub' : GH_ROWS[line.row].name} allowed</span> in{' '}
+                <span className="max-sm:hidden">{line.repo.replace(/[^/]*$/u, '')}</span>
+                {line.repo.replace(/^.*\//u, '')}
+              </span>
+              <span className="shrink-0 whitespace-pre"> until {hourOf(line.until)}</span>
+            </p>
+          )}
           <Button
             aria-label={`Take back: ${GH_ROWS[line.row].name} in ${line.repo}`}
             disabled={takeBack.busy}
             onClick={() => void takeBack.run(line)}
             size="sm"
             type="button"
+            variant={ferret === undefined ? 'secondary' : 'quiet'}
           >
             Take back
           </Button>
@@ -112,6 +131,7 @@ export function Leaves({ client, ferret }: LeavesProps) {
 }
 
 export const createLeavesPanel = (client: LeavesClient) =>
-  function GhLeavesPanel({ subject }: PanelProps) {
-    return typeof subject === 'string' ? <Leaves client={client} ferret={subject} /> : null;
+  function GhLeavesPanel({ subject, item }: PanelProps & { readonly item?: unknown }) {
+    // On an item's page the box answers that item: what stands allowed is no part of its question.
+    return typeof subject === 'string' && item === undefined ? <Leaves client={client} ferret={subject} /> : null;
   };

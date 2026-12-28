@@ -195,15 +195,22 @@ export function GhPage({ client }: GhPageProps) {
       data-testid="gh-acts"
     >
       <p className="m-0 text-cell leading-base text-muted">
-        Off, Ask me or On for each thing a ferret can do on GitHub. Making it looser asks for your passkey. Ask me: the
-        ferret’s command comes to you as one question, and Allow once lets that one command through. Everyday commands
-        can also be allowed for an hour or for today. What has no question yet is refused, and the ferret is told to ask
-        you.
+        What ferrets may do with Ferretry’s own <span className="mono">gh</span>.
+        <br />
+        “Ask me” sends you a question first.
       </p>
-      <p className="m-0 text-cell leading-base text-muted" data-testid="gh-acts-scope">
-        These settings are for Ferretry’s own <span className="mono">gh</span>. A <span className="mono">gh</span> that
-        a ferret starts with your own GitHub sign-in on this computer is not stopped by them.
-      </p>
+      <details className="min-w-0 text-cell leading-base text-muted" data-testid="gh-acts-how">
+        <summary className="cursor-pointer">How this works</summary>
+        <p className="m-0 mt-2">
+          Ask me: Allow once lets that one command through. Everyday commands can also be allowed for an hour or for
+          today. What has no question yet is refused, and the ferret is told to ask you. Making a row looser asks for
+          your passkey.
+        </p>
+        <p className="m-0 mt-2" data-testid="gh-acts-scope">
+          These settings are for Ferretry’s own <span className="mono">gh</span>. A <span className="mono">gh</span>{' '}
+          that a ferret starts with your own GitHub sign-in on this computer is not stopped by them.
+        </p>
+      </details>
       {view.damaged ? (
         <p className="m-0 text-ui text-err" role="alert" data-testid="gh-acts-damaged">
           Ferretry cannot read config/git-accounts.yaml, so every row that changes something on GitHub is closed. Fix

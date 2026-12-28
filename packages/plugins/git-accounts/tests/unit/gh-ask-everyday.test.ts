@@ -200,7 +200,7 @@ describe('an everyday command at Ask me', () => {
       ['issue', 'pin', '12'],
       ['run', 'cancel', '901'],
     ])
-      expect(await first(argv), argv.join(' ')).toStartWith('Allow once lets only this one command through');
+      expect(await first(argv), argv.join(' ')).toStartWith('- ');
   });
 
   test('a repository made public since the question asks anew before words go out', async () => {
@@ -227,7 +227,7 @@ describe('an everyday command at Ask me', () => {
     w.rules = { rows: { label: 'ask' }, damaged: false };
     expect(await w.gh(['pr', 'edit', '41', '--title', 'x'])).toMatchObject({ exitCode: 0 });
     expect(await w.gh(['pr', 'edit', '41', '--add-label', 'bug'])).toHaveProperty('refused');
-    expect(w.last()?.why).toContain('Stands at Ask me: Labels, pin and lock');
+    expect(w.raised.at(-1)?.tabs?.[0]?.body).toContain('Stands at Ask me: Labels, pin and lock');
     // A project stands at Off, and a yes to the edit is not asked for it.
     expect(await w.gh(['pr', 'edit', '41', '--add-label', 'bug', '--add-project', 'Plan'])).toEqual({
       refused: expect.stringContaining('GitHub projects'),

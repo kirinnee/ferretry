@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { GhAsksState, type GhLeave } from '../../contract/index.ts';
 import { hashOf } from '../../daemon/features/gh-ask/book.ts';
-import { endOf, longButtons, midnightAfter } from '../../daemon/features/gh-ask/leave.ts';
+import { endOf, leaveScope, longButtons, midnightAfter } from '../../daemon/features/gh-ask/leave.ts';
 import { ALLOW, EVERYDAY_ASKS, everyday, NO } from '../support/gh-ask-world.ts';
 
 /** "For 1 hour" and "For today": what a yes that lasts lets through, and everything that ends it. */
@@ -98,17 +98,21 @@ describe('what a yes that lasts lets through', () => {
     await w.gh(COMMENT);
     expect(labels(w)).toEqual(['Allow once', 'For 1 hour', 'For today', 'No']);
     const input = w.raised.at(-1);
-    expect(input?.why).toContain('later in “Pull requests, issues and CI” in `acme/app`, without asking.');
-    expect(input?.why).toContain(
-      'Approving, asking for changes, another base, deleting a branch and running again are asked each time.',
+    // Under the button itself, so that nobody has to open anything to know how far it goes.
+    expect(input?.options?.[1]?.description).toBe(
+      'Also what comes later in Pull requests, issues and CI in acme/app. Never approving, another base, deleting a branch. Everybody can read what it writes at once, before you do.',
     );
-    expect(input?.why).toContain('**Everybody can read what it writes at once, before you do.**');
+    const more = input?.tabs?.[0]?.body;
+    expect(more).toContain('later in “Pull requests, issues and CI” in `acme/app`, without asking. Approving, asking');
+    expect(more).toContain('- **For today** ends at the next midnight of this computer.');
     checkNoticeWords(input as never);
     const own = everyday();
     own.github['/repos/acme/app'] = { default_branch: 'main', visibility: 'private', private: true };
     await own.gh(PIN);
     expect(labels(own)).toHaveLength(4);
-    expect(own.raised.at(-1)?.why).not.toContain('Everybody can read');
+    expect(own.raised.at(-1)?.options?.[1]?.description).toBe(
+      'Also what comes later in Labels, pin and lock in acme/app.',
+    );
   });
 });
 
@@ -328,6 +332,24 @@ describe('what the page shows, and Take back', () => {
     expect([w.told.length, w.log.length]).toEqual([told, logged]);
   });
 
+  test('while the agenda is off or still starting nothing is said to be taken back, and it stands when it is there again', async () => {
+    const { w, ask } = await allowed();
+    w.agenda = false;
+    await expect(w.takeBack(ask)).rejects.toThrow('It still stands: the agenda is off or still starting. Try again.');
+    w.agenda = true;
+    expect((await w.leaves()).map(line => line.ask)).toEqual([ask]);
+    expect(await w.takeBack(ask)).toEqual([]);
+    await asksAnew(w);
+  });
+
+  test('two presses at once are one in the log, and the ferret is told once', async () => {
+    const { w, ask } = await allowed();
+    const [told, logged] = [w.told.length, w.log.length];
+    expect(await Promise.all([w.takeBack(ask), w.takeBack(ask)])).toEqual([[], []]);
+    expect(w.log).toHaveLength(logged + 1);
+    expect(w.told).toHaveLength(told + 1);
+  });
+
   test('one that could not be written down still stands: it says so, and nobody hears that it was taken back', async () => {
     const { w, ask } = await allowed();
     await w.gh(['issue', 'unpin', '12']);
@@ -385,13 +407,30 @@ describe('what the page shows, and Take back', () => {
     expect((await w.leaves()).map(line => line.ferret)).toEqual(['willow']);
   });
 
+  test('a repository with a very long name is said as the one above, never cut', () => {
+    const leave = { project: 'p', account: 'github-1', repo: 'x', seenBy: 'everybody', row: 'work' } as never;
+    const said = leaveScope(leave, `acme/${'a'.repeat(90)}`);
+    expect(said).toStartWith(
+      'Also what comes later in Pull requests, issues and CI in this repository. Never approving,',
+    );
+    expect(said).toEndWith('before you do.');
+    expect(said.length).toBeLessThanOrEqual(240);
+  });
+
   test('what stands under the long buttons is right whenever they are pressed', async () => {
     const w = everyday();
     await w.gh(PIN);
     expect(w.raised.at(-1)?.options).toEqual([
       { label: 'Allow once' },
-      { label: 'For 1 hour', description: 'Until one hour after you press' },
-      { label: 'For today', description: expect.stringMatching(/^Until 12:00 AM \S+, this computer’s midnight$/u) },
+      {
+        label: 'For 1 hour',
+        description:
+          'Also what comes later in Labels, pin and lock in acme/app. Everybody can read what it writes at once, before you do.',
+      },
+      {
+        label: 'For today',
+        description: expect.stringMatching(/^The same, until 12:00 AM \S+$/u),
+      },
       { label: 'No' },
     ]);
   });
