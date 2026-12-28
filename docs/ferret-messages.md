@@ -1,6 +1,7 @@
 # Messages between ferrets
 
-A ferret messages another by running `fy send <ferret> "…"` (or `fy reply`) in its shell. This page is
+A ferret messages another by running `fy send <ferret> "…"` (or `fy reply`) in its shell. `fy send lead "…"` from a helper means the
+ferret that started it, whatever that one is called; a ferret with no lead is told so, and nothing is sent. This page is
 the contract for what each end sees: the words the RECEIVING agent reads, and how both Chats draw the
 message for the owner.
 

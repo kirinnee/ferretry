@@ -23,6 +23,9 @@ import { OVER_SETTLE_MS } from '../../../contract/index.ts';
  *   back while the Warden's own idle has not ended (the present idle began after its claim). The Warden may claim again as soon
  *   as the present idle began after the judge's part was handed over (its delivery, else its refusal, else its claim: a
  *   question whose delivery nobody saw must not block it for a whole launch); no report is needed, and it survives a restart.
+ * - AN OPEN-ENDED WAIT ENDS IT TOO: a helper that said it waits, and named nothing that could end the wait, waits for nobody. The
+ *   lead would wait for it and it for the lead. So with every fact above as for a question, and no question of ours still to be
+ *   answered, it is over at once, unasked: a question would only be answered by the same words.
  * - OVER = the claim of the judge's own is delivered, its LAST turn end is later than its hand-over, the present turn is over
  *   and every fact above holds again. However many ends came: a Stop hook that blocks once changes nothing. No report = never
  *   over: the wait goes on. A message typed after that end takes the word away.
@@ -65,8 +68,10 @@ export interface OverFacts {
   readonly helper: boolean;
   /** When its registry state became `idle` (the registry's `stateAt`); `undefined` when it is not idle. */
   readonly idleSinceMs: number | undefined;
-  /** It declared a wait or long work. */
+  /** It declared a wait that something ends, or long work. */
   readonly declared: boolean;
+  /** It declared a wait that nothing ends: no time, no condition, no other ferret but its own lead. */
+  readonly openWait: boolean;
   readonly screen: ScreenFact;
   /** A message to it is queued, being typed, held or not yet delivered. */
   readonly pending: Tri;
@@ -93,7 +98,7 @@ export type OverStep =
   | { readonly do: 'ask'; readonly asked: false }
   /** The judge's own question is claimed but its delivery is not known yet: hand it over again (same key) and look at the receipt. */
   | { readonly do: 'resend'; readonly asked: true }
-  | { readonly do: 'over'; readonly asked: true; readonly sinceMs: number };
+  | { readonly do: 'over'; readonly asked: boolean; readonly sinceMs: number };
 
 /**
  * Whether the ferret's present idle began after `handedAtMs`: that claim has had its turn. It needs no report of a turn's end,
@@ -154,7 +159,17 @@ export const presentTurnOver = (facts: OverFacts): boolean => {
 
 export function decideOver(facts: OverFacts): OverStep {
   const { over, warden } = facts.asked ?? {};
-  if (over === undefined || ownClaimSpent(facts, over)) {
+  const unasked = over === undefined || ownClaimSpent(facts, over);
+  const said = facts.ends.at(-1);
+  if (
+    facts.openWait &&
+    (unasked || over.refusedAtMs !== undefined) &&
+    said !== undefined &&
+    presentTurnOver(facts) &&
+    mayAsk(facts)
+  )
+    return { do: 'over', asked: false, sinceMs: said.atMs };
+  if (unasked) {
     // The Warden's question of this idle holds a NEW one back; it is not ours to follow up: nothing is asked, nothing is over.
     if (warden !== undefined && !idleBeganAfter(warden.atMs, facts.idleSinceMs)) return { do: 'nothing', asked: true };
     return mayAsk(facts) && presentTurnOver(facts) ? { do: 'ask', asked: false } : { do: 'nothing', asked: false };

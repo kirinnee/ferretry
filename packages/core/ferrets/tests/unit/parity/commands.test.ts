@@ -712,7 +712,7 @@ describe('commands parity', () => {
     });
 
     test('V-0376 fy resume <id> [message...] revives a stopped ferret, carrying the message words; --json prints it', async () => {
-      const answers = { [FERRET_ROUTES.resume]: STARTED, [FERRET_ROUTES.get]: lead };
+      const answers = { [FERRET_ROUTES.resume]: STARTED, [FERRET_ROUTES.get]: { ...lead, state: 'stopped' } };
       const plain = run({ answers });
       expect(await plain.verb('resume <id> [message...]', ['wren'])).toBe(0);
       expect(plain.calls[0]).toEqual({
@@ -721,7 +721,9 @@ describe('commands parity', () => {
       });
       const said = run({ answers });
       expect(await said.verb('resume <id> [message...]', ['wren', 'carry', 'on'], { json: true })).toBe(0);
-      expect(said.calls[0]?.init).toEqual({ params: { ferretId: 'wren' }, body: { message: 'carry on' } });
+      // Words go only to a stopped one, so it is looked at first.
+      expect(said.calls.map(call => call.route).slice(0, 2)).toEqual([FERRET_ROUTES.get, FERRET_ROUTES.resume]);
+      expect(said.calls[1]?.init).toEqual({ params: { ferretId: 'wren' }, body: { message: 'carry on' } });
       expect(JSON.parse(said.out.join('\n'))).toMatchObject({ id: 'lead' });
       const none = run({ answers });
       expect(await none.verb('resume <id> [message...]')).toBe(2);
