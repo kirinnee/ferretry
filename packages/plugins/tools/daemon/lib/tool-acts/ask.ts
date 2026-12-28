@@ -17,6 +17,8 @@ import { hashOf, type ToolAskBook } from './ask-book.ts';
 /** How long a question stays open, and how long a plain yes counts from the press (it is used by the next run of the same command). */
 const TOOL_ASK_HOURS = 24;
 const TOOL_YES_MINUTES = 30;
+/** The most text the tabs of one question may hold together (Asks takes 200 KB; some room is left for the words). */
+const TABS_BYTES = 190_000;
 
 /** The kind of every question here; the buttons of a yes are added per question (their words name where). */
 export const TOOL_KIND: QuestionKind = {
@@ -123,6 +125,12 @@ export class ToolAsk {
       masked: shown.masked,
       longer: choices,
     });
+    // Asks holds only so much in the tabs of one question: files too large to show whole are never asked about (a yes over text nobody saw is no yes).
+    const size = (raise.tabs ?? []).reduce((total, tab) => total + new TextEncoder().encode(tab.body).length, 0);
+    if (size > TABS_BYTES)
+      return {
+        no: 'The files this command names are too large to show to the person whole, so nothing was asked and nothing was run. Name fewer or smaller files.',
+      };
     const asked: OwnerQuestion = {
       kind,
       identity,

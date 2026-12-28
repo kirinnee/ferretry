@@ -172,6 +172,16 @@ describe('asking the person', () => {
     ...over,
   });
 
+  test('files too large to show whole are never asked about: the ferret reads a sentence, nothing is raised', async () => {
+    const { asking, raised } = world({ yes: true, ask: 'x' } as unknown as OwnerAnswer);
+    const big = (name: string) => ({ name, bound: true, text: 'x'.repeat(64_000) });
+    const answer = await asking.ask(
+      question({ longer: false, files: ['a', 'b', 'c', 'd'].map(letter => big(`${letter}.yaml`)) }),
+    );
+    expect('no' in answer && answer.no).toContain('too large to show');
+    expect(raised).toEqual([]);
+  });
+
   test('a long button pressed is a yes for longer, for whom and how long', async () => {
     const label = longerChoices('kubectl', 'change', TARGET)?.find(
       choice => choice.pick[0] === 'this project' && choice.pick[1] === '3 times',
