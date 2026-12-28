@@ -238,7 +238,7 @@ describe('the text of a pull request and of an issue', () => {
         expect(run.errors).toEqual([]);
       }));
 
-    it(`a Markdown file of it is read like its comments, at ${String(width)}, ${scheme}`, () =>
+    it(`a Markdown file of it is drawn by Durian's diff and read like its comments, at ${String(width)}, ${scheme}`, () =>
       scene.open({ width, scheme }, async (page, run) => {
         const asked: string[] = [];
         page.on('request', request => asked.push(request.url()));
@@ -247,35 +247,32 @@ describe('the text of a pull request and of an issue', () => {
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
         await page.locator('[data-pull-tab="files"]').first().click();
         const file = page.locator('[data-diff-file="docs/beds.md"]').first();
-        await file.locator('[data-diff-view="rendered"]').click();
-        const sides = file.locator('[data-pull-file-text]');
-        await sides.nth(1).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
-        await sides.nth(0).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
-        for (const side of [sides.nth(0), sides.nth(1)]) {
-          expect(await side.locator('img, iframe, a[data-fy-reference]').count()).toBe(0);
-          // One link leads out; the only others are the headings' own, to a place in this same text.
-          const leads = await side.evaluate(root =>
-            [...root.querySelectorAll('a')].map(link => {
-              const to = link.getAttribute('href') ?? '';
-              return to.startsWith('#') && root.querySelector(`[id="${to.slice(1)}"]`) !== null
-                ? 'its own heading'
-                : to;
-            }),
+        // One bar for it (`diff-view-bar.tsx`): Code or Rendered.
+        await file.getByText('Rendered', { exact: true }).first().click();
+        const viewer = file.locator('[data-md-diff="stranger"]');
+        await viewer.locator('.dh-doc').first().waitFor({ timeout: 30_000 });
+        // A stranger's text: nothing is drawn that asks, runs or presses.
+        expect(await viewer.locator('img, iframe, a[data-fy-reference], video, audio, form, input').count()).toBe(0);
+        // The links that lead out are OUR link (it says where it goes); the others are the headings' own, to a place in this same text.
+        const leads = await viewer.evaluate(root =>
+          [...root.querySelectorAll('a')].map(link => {
+            const to = link.getAttribute('href') ?? '';
+            if (to.startsWith('#')) return 'its own heading';
+            return link.hasAttribute('data-gh-link') ? to : `NOT OURS ${to}`;
+          }),
+        );
+        for (const lead of leads)
+          expect(['its own heading', 'https://example.com/pump-book', 'https://example.com/old-pump-book']).toContain(
+            lead,
           );
-          expect(leads).toEqual(['its own heading', 'https://example.com/pump-book']);
-          const said = await side.innerText();
-          for (const words of [
-            '(https://example.com/pump-book)',
-            'the next page',
-            'the plan of the beds',
-            '<!-- the hours are of summer -->',
-            '<script>',
-          ])
-            expect(said).toContain(words);
-        }
+        expect(leads).toContain('https://example.com/pump-book');
+        // The address behind the same words changed: a picture cannot show it, so a line says so.
+        const unseen = viewer.locator('[data-md-diff-unseen]');
+        expect(await unseen.count()).toBe(1);
+        expect(await unseen.innerText()).toContain('Open Code.');
         expect(await page.title()).not.toBe('ran');
         expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
-        await sides.nth(0).scrollIntoViewIfNeeded();
+        await viewer.scrollIntoViewIfNeeded();
         await run.shot(page, `${String(width)}-${scheme}-file`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);

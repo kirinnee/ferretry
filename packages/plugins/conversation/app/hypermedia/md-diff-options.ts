@@ -23,11 +23,20 @@ import { hypermediaUrlPolicy } from './url-policy.ts';
 
 const REFUSED = 'a rendered diff loads nothing: open the file to see it';
 
-/** What `diffDocuments` is given. */
-export const diffOptions = (): DiffOptions => ({ limits: 'untrusted', parse: { urlPolicy: hypermediaUrlPolicy } });
+/** A `useId` made safe to stand inside an id. */
+export const namesOf = (id: string): string => id.replace(/[^\w-]/gu, '');
+
+/**
+ * What `diffDocuments` is given. `names` is this view's own (a `useId`): two changed files on one page must share no id, or a link to a heading of
+ * the second would jump into the first (the package says it itself: "give each diff on one page its own").
+ */
+export const diffOptions = (names: string): DiffOptions => ({
+  limits: 'untrusted',
+  parse: { urlPolicy: hypermediaUrlPolicy, idPrefix: `dh-${names}-` },
+});
 
 /** What `renderDiff` is given. `trust` is read only to say who it is for; the set is the same, never wider for `own`. */
-export const viewOptions = (props: Pick<MarkdownDiffProps, 'trust' | 'mode'>): DiffViewOptions => ({
+export const viewOptions = (props: Pick<MarkdownDiffProps, 'trust' | 'mode'>, names: string): DiffViewOptions => ({
   mode: props.mode,
   view: 'rendered',
   components: {},
@@ -36,5 +45,5 @@ export const viewOptions = (props: Pick<MarkdownDiffProps, 'trust' | 'mode'>): D
   slots: { Link: DiffLink },
   partStatic: '1',
   history: false,
-  idPrefix: `fy-md-diff-${props.trust}-`,
+  idPrefix: `fy-md-diff-${names}-`,
 });
