@@ -54,10 +54,14 @@ test('Anthropic and OpenAI stay as they are: their own agent only, whatever the 
 
 // Every maker of the table whose preset has no opencode part gives OpenCode no key it reads: OpenCode is not offered for it, beside another tool.
 // (a maker that is only offered to its own agent is not offered OpenCode either, so the walk reads what is offered, not the set.)
+// The three cloud makers are judged by the cloud's own account and are offered every tool today: named here, not walked.
+const CLOUDS: ReadonlySet<string> = new Set(['azure-openai', 'microsoft-foundry-api-key', 'amazon-bedrock-api-key']);
+
 test('a maker of the table with no opencode part is never offered OpenCode: the walk over every built-in preset', () => {
   const checked: string[] = [];
   for (const preset of builtInPresets()) {
     if (!hasMaker(preset.id) || preset.opencode !== undefined || preset.catalog === undefined) continue;
+    if (CLOUDS.has(preset.id)) continue;
     const offered = offeredFor({ harnesses: WITH_OPENCODE, catalog: preset.catalog, opencodeHalf: false });
     expect(offered ?? WITH_OPENCODE, preset.id).not.toContain('opencode');
     checked.push(preset.id);
