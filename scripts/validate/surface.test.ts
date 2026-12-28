@@ -1,16 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import type { VerbTable } from '../../packages/cli/src/lib/verbs.ts';
+import { registry } from '../../packages/cli/src/generated/commands.ts';
+import { runFy } from '../../packages/cli/src/lib/run.ts';
+import { type VerbTable, verbWords } from '../../packages/cli/src/lib/verbs.ts';
+import { fakeWorld } from '../../packages/cli/tests/unit/fakes.ts';
 import {
   type Removed,
   type Row,
   currentSurface,
   flagNamesOf,
   judge,
+  originalList,
   readBase,
   readRemoved,
   routesOfSnapshot,
+  sentenceOf,
   sourcesHold,
 } from './surface.ts';
 
@@ -26,9 +31,17 @@ const git = (args: readonly string[]): string => {
 const verb = (id: string): Row => ({ kind: 'verb', id });
 const flag = (id: string): Row => ({ kind: 'flag', id });
 const route = (id: string): Row => ({ kind: 'route', id });
-const entry = (words: string) => ({ words: words.split(' '), line: words, owner: 'shell' });
-/** A table that knows these verbs, as the real one resolves them. */
-const tableOf = (...verbs: string[]): VerbTable => ({ entries: verbs.map(entry), conflicts: [] });
+const entry = (words: string, ...flags: string[]) => ({
+  words: words.split(' '),
+  line: words,
+  owner: 'shell',
+  options: flags.map(each => ({ flag: each, help: 'x' })),
+});
+/** A table that knows these verbs (a verb may carry its flags after a bar: "task show|--json"), as the real one resolves them. */
+const tableOf = (...verbs: string[]): VerbTable => ({
+  entries: verbs.map(each => entry(each.split('|')[0] ?? each, ...each.split('|').slice(1))),
+  conflicts: [],
+});
 const holds = (...sentences: string[]) => ({ held: (sentence: string) => sentences.includes(sentence) });
 
 describe('the flags a declared option line spells', () => {
@@ -105,6 +118,45 @@ describe('the breaking gate is red for a command, a flag or a route that goes wi
     ]);
   });
 
+  test('a flag of the new command that the verb does not have is red: the ferret that types it would fail', () => {
+    const t = tableOf('agenda add|--title <text>');
+    const removed: Removed[] = [{ kind: 'flag', id: 'agenda add --kind', now: 'fy agenda add --page <file>' }];
+    const found = judge([flag('agenda add --kind')], [], removed, t, holds('fy agenda add --page <file>'));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('uses --page, which "agenda add" does not have');
+    const ok: Removed[] = [{ kind: 'flag', id: 'agenda add --kind', now: 'fy agenda add --title <text>' }];
+    expect(judge([flag('agenda add --kind')], [], ok, t, holds('fy agenda add --title <text>'))).toEqual([]);
+  });
+
+  test('a row deleted by hand from the list together with its verb is still red, by the oldest copy of the list', () => {
+    const found = judge([verb('task move')], [verb('task move')], [], table, holds(), [
+      verb('task loop'),
+      verb('task move'),
+    ]);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('verb "task loop" is gone from the program');
+  });
+
+  test('a round that takes one verb out and brings one in: the removed line is still of a row the list knows', () => {
+    const removed: Removed[] = [{ kind: 'verb', id: 'task loop', now: 'fy task move <id> work' }];
+    const list = [verb('task loop'), verb('task move')];
+    const found = judge(list, [verb('task move'), verb('task show')], removed, table, holds('fy task move <id> work'));
+    expect(found).toEqual([
+      'verb "task show" is new and config/surface.tsv does not know it: run bun scripts/validate/surface.ts --write',
+    ]);
+  });
+
+  test('the oldest committed copy of the list is read from the commit that added it', () => {
+    const calls: string[][] = [];
+    const run = (args: readonly string[]): string => {
+      calls.push([...args]);
+      return args[0] === 'log' ? 'bbb\naaa\n' : '# head\nkind\tid\nverb\ttask loop\n';
+    };
+    expect(originalList(run)).toEqual([{ kind: 'verb', id: 'task loop' }]);
+    expect(calls[1]).toEqual(['show', 'aaa:config/surface.tsv']);
+    expect(originalList(() => '')).toEqual([]);
+  });
+
   test('a new verb the base list does not know is red until the list is written again', () => {
     const found = judge([verb('task move')], [verb('task move'), verb('task show')], [], table, holds());
     expect(found).toEqual([
@@ -113,10 +165,54 @@ describe('the breaking gate is red for a command, a flag or a route that goes wi
   });
 });
 
+describe('something may go with nothing in its place, and says why in one sentence', () => {
+  const table = tableOf('task move');
+  test('a "nothing:" line needs a sentence, and the program must hold it; no command is looked for', () => {
+    const removed: Removed[] = [
+      { kind: 'route', id: 'GET /v1/old', now: 'nothing: the old app was the only one that asked' },
+    ];
+    expect(judge([route('GET /v1/old')], [], removed, table, holds('the old app was the only one that asked'))).toEqual(
+      [],
+    );
+    expect(judge([route('GET /v1/old')], [], removed, table, holds())).toHaveLength(1);
+    const bare: Removed[] = [{ kind: 'route', id: 'GET /v1/old', now: 'nothing:' }];
+    expect(judge([route('GET /v1/old')], [], bare, table, holds())[0]).toContain(
+      'nothing in its place and no sentence',
+    );
+    expect(sentenceOf('nothing: gone for good')).toBe('gone for good');
+    expect(sentenceOf('fy task move <id>')).toBe('fy task move <id>');
+  });
+});
+
+describe('the refusal itself: every removed verb and flag, typed through the real parser of fy', () => {
+  test('each ends not 0 and prints what its line says', async () => {
+    const failures: string[] = [];
+    for (const row of readRemoved(root)) {
+      if (row.kind === 'route') continue;
+      const words = row.id.split(' ');
+      const argv = row.kind === 'verb' ? words : [...words.slice(0, -1), words.at(-1) ?? '', 'x'];
+      const { world, io } = fakeWorld({ registry });
+      const code = await runFy(argv, world);
+      const said = `${io.stdout()}${io.stderr()}`;
+      if (code === 0) failures.push(`${row.kind} "${row.id}" still ends 0 when typed`);
+      else if (!said.includes(sentenceOf(row.now)))
+        failures.push(`${row.kind} "${row.id}" is refused but does not print "${sentenceOf(row.now)}"`);
+    }
+    expect(failures).toEqual([]);
+  });
+
+  test('the parser itself: a renamed verb of today prints its new way and ends not 0 (the shape the row above reads)', async () => {
+    const { world, io } = fakeWorld({ registry });
+    expect(await runFy(['migrate', 'wren'], world)).not.toBe(0);
+    expect(`${io.stdout()}${io.stderr()}`).toContain('ferret move <id>');
+    expect(verbWords('ferret move <id>')).toEqual(['ferret', 'move']);
+  });
+});
+
 describe('the program, against the committed base list', () => {
   test('every row the base list holds is still there or is removed with the whole new command; nothing is new', () => {
     const { table, rows } = currentSurface(routesOfSnapshot(root));
-    const found = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, git));
+    const found = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, git), originalList(git));
     expect(found).toEqual([]);
   });
 });

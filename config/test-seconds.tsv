@@ -8197,6 +8197,7 @@ scripts	24.0	scripts/validate/repo-move.test.ts
 scripts	0.0	scripts/validate/security-index.test.ts
 scripts	0.2	scripts/validate/settle-before-match.test.ts
 scripts	0.5	scripts/validate/store-schemas.test.ts
+scripts	1.5	scripts/validate/surface.test.ts
 scripts	0.5	scripts/validate/try-instance.test.ts
 scripts	0.5	scripts/validate/unit-budgets.test.ts
 scripts	0.0	scripts/validate/unreached-validators.test.ts

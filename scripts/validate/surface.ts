@@ -14,6 +14,11 @@
  * 4. a verb, flag or route the program has that the base list does not know (run `--write`: the list is the new base).
  *
  * `bun scripts/validate/surface.ts --write` rewrites the base list from the program (it refuses while 1 to 3 are red). The
+ * What this does NOT see, said openly: a word that stays and MEANS something else (a flag kept with a new sense) is not seen; and
+ * "some source holds the sentence" is no proof that the refusal PRINTS it, so each piece still needs its own row that types the old
+ * word and reads the answer. The base list only grows: `--write` keeps every row it ever held (a removed row stays, with its line),
+ * and the OLDEST committed copy of the list is read too, so a row deleted by hand together with its verb is still red.
+ *
  * program's surface is read from what `fy` is built with: the verb table (`buildVerbTable`, the shell's own lines, the plugins'
  * and the old spellings that still answer) and `scripts/validate/route-security.json`.
  */
@@ -32,9 +37,13 @@ export interface Row {
   readonly id: string;
 }
 export interface Removed extends Row {
-  /** The whole new command, ready to type. */
+  /** The whole new command, ready to type; or `nothing: <one sentence why>` when something goes with nothing in its place. */
   readonly now: string;
 }
+
+const NOTHING = /^nothing:\s*/u;
+/** What the refusal must print: the whole new command, or the one sentence that says why nothing replaces it. */
+export const sentenceOf = (now: string): string => now.trim().replace(NOTHING, '');
 
 const key = (row: Row): string => `${row.kind}\t${row.id}`;
 
@@ -91,6 +100,20 @@ export const readRemoved = (root: string): readonly Removed[] => {
   });
 };
 
+/** The oldest committed copy of the list (the commit that added the file): what the base was before any round touched it. */
+export const originalList = (run: (args: readonly string[]) => string): readonly Row[] => {
+  const added = run(['log', '--diff-filter=A', '--format=%H', '--', BASE_LIST])
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .pop();
+  if (added === undefined) return [];
+  return dataLines(run(['show', `${added}:${BASE_LIST}`])).map(line => {
+    const [kind, ...id] = line.split('\t');
+    return { kind: kind as Kind, id: id.join('\t') };
+  });
+};
+
 const BASE_HEAD = [
   '# Every verb, flag of a verb and route this program has: the base the breaking gate (scripts/validate/surface.ts) compares with.',
   '# Owned by that script: do not edit by hand. A row may leave only through a line of config/surface-removed.tsv that says what to type instead.',
@@ -106,12 +129,15 @@ export interface Proof {
 
 /** The findings, each one sentence: what is wrong and what to do. Pure. */
 export const judge = (
-  base: readonly Row[],
+  listed: readonly Row[],
   current: readonly Row[],
   removed: readonly Removed[],
   table: VerbTable,
   proof: Proof,
+  original: readonly Row[] = [],
 ): readonly string[] => {
+  // The list as it stands AND the oldest committed copy: a row deleted by hand with its verb is still a row that was there.
+  const base = [...new Map([...original, ...listed].map(row => [key(row), row] as const)).values()];
   const have = new Set(current.map(key));
   const wasThere = new Set(base.map(key));
   const gone = new Map(removed.map(row => [key(row), row] as const));
@@ -134,6 +160,17 @@ export const judge = (
       found.push(`${row.kind} "${row.id}" is removed with no new command: say the whole command to type instead`);
       continue;
     }
+    if (NOTHING.test(row.now.trim())) {
+      if (sentenceOf(row.now) === '')
+        found.push(
+          `${row.kind} "${row.id}" is removed with nothing in its place and no sentence: say why in one sentence`,
+        );
+      else if (!proof.held(sentenceOf(row.now)))
+        found.push(
+          `${row.kind} "${row.id}": no source of the program holds the sentence "${sentenceOf(row.now)}": the refusal must say it`,
+        );
+      continue;
+    }
     const typed = row.now.trim().replace(/^fy\s+/u, '');
     const words = typed
       .split(/\s+/u)
@@ -143,6 +180,17 @@ export const judge = (
       found.push(
         `${row.kind} "${row.id}": the new command "${row.now}" is not a command of this program (a ferret told to type it would fail)`,
       );
+    else {
+      // Every flag the new command names must be one the verb really has.
+      const declared = new Set((resolved.entry.options ?? []).flatMap(option => flagNamesOf(option.flag)));
+      for (const word of typed.split(/\s+/u).filter(each => /^--?[A-Za-z]/u.test(each))) {
+        const name = word.split('=')[0] ?? word;
+        if (!declared.has(name))
+          found.push(
+            `${row.kind} "${row.id}": the new command "${row.now}" uses ${name}, which "${resolved.entry.words.join(' ')}" does not have (a ferret that types it fails)`,
+          );
+      }
+    }
     if (!proof.held(row.now.trim()))
       found.push(
         `${row.kind} "${row.id}": no source of the program holds the sentence "${row.now}": the refusal must say the whole new command`,
@@ -191,7 +239,8 @@ if (import.meta.main) {
     }
   };
   const { table, rows } = currentSurface(routesOfSnapshot(root));
-  const findings = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run)).filter(
+  const original = originalList(run);
+  const findings = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run), original).filter(
     line => !line.includes('is new and'),
   );
   if (process.argv.includes('--write')) {
@@ -199,10 +248,13 @@ if (import.meta.main) {
       for (const line of findings) console.error(`❌ surface: ${line}`);
       process.exit(1);
     }
-    writeFileSync(join(root, BASE_LIST), baseText(rows));
-    console.log(`surface: ${rows.length} rows written to ${BASE_LIST}`);
+    // The list only grows: a row the program no longer has stays (its removed line says why).
+    const kept = new Map([...readBase(root), ...rows].map(row => [key(row), row] as const));
+    const all = [...kept.values()].sort((a, b) => key(a).localeCompare(key(b)));
+    writeFileSync(join(root, BASE_LIST), baseText(all));
+    console.log(`surface: ${all.length} rows written to ${BASE_LIST}`);
   } else {
-    const all = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run));
+    const all = judge(readBase(root), rows, readRemoved(root), table, sourcesHold(root, run), original);
     for (const line of all) console.error(`❌ surface: ${line}`);
     process.exit(all.length === 0 ? 0 : 1);
   }
