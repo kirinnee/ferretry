@@ -206,6 +206,8 @@ export function useSharedComposerItems({
   // The chips as every device shows them now (numbers settled), for the name an added-again picture already has.
   const shownNow = useRef<readonly PendingAttachment[]>([]);
   const claimed = useRef(new Map<string, string>());
+  // The files this device already held when the chat was opened: they are its own (the draft shows them back), never "added again".
+  const kept = useRef<Set<string> | null>(null);
   /**
    * This device's files that joined the draft, and whether the draft has shown them back yet. Only one
    * that was seen and then went missing was removed elsewhere — one not seen yet is still on its way.
@@ -226,6 +228,7 @@ export function useSharedComposerItems({
   useEffect(() => {
     shared_.current = new Map();
     claimed.current = new Map();
+    kept.current = null;
     syncedFix.current = null;
     if (firstScope.current) {
       firstScope.current = false;
@@ -238,16 +241,18 @@ export function useSharedComposerItems({
   useEffect(() => {
     const shown = new Set(items.map(item => item.id));
     const add: SharedDraftAttachment[] = [];
+    kept.current ??= new Set(attachments.entries.map(entry => entry.localId));
     for (const entry of attachments.entries) {
       const item = attachmentItem(entry);
       if (item === undefined || before.current.has(item.id)) continue;
       const seen = shared_.current.get(item.id);
       // The same picture again: a chip of this content stands already (an earlier one here, or one another device put in the draft).
       const first = claimed.current.get(item.id);
+      // A file this device held when the chat was opened is its own even when the draft shows it already.
       const heldBefore =
         first !== undefined
           ? first !== entry.localId && attachments.entries.some(other => other.localId === first)
-          : seen === undefined && shown.has(item.id);
+          : seen === undefined && shown.has(item.id) && !kept.current.has(entry.localId);
       if (heldBefore) {
         const there = shownNow.current.find(
           each =>
@@ -255,7 +260,9 @@ export function useSharedComposerItems({
             (each.view?.id === item.id || each.localId === `${REMOTE_PREFIX}${item.id}`),
         );
         attachments.remove(entry);
-        onAlready?.(there?.file.name ?? items.find(each => each.id === item.id)?.name ?? entry.file.name);
+        onAlready?.(
+          there?.file.name ?? items.filter(isAttachment).find(each => each.id === item.id)?.name ?? entry.file.name,
+        );
         continue;
       }
       if (first === undefined || !attachments.entries.some(other => other.localId === first))
@@ -438,6 +445,7 @@ export function useSharedComposerItems({
   const sent = useCallback((): void => {
     shared_.current = new Map();
     claimed.current = new Map();
+    kept.current = null;
     syncedFix.current = null;
   }, []);
 

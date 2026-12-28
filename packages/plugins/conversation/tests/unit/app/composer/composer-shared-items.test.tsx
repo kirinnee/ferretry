@@ -216,6 +216,17 @@ describe('useSharedComposerItems', () => {
     expect(both.items().attachmentNames).toEqual(['picture-2-gate.png']);
   });
 
+  test('a file this device already held when the chat is opened is its own, never "added again", even though the draft shows it', async () => {
+    const told: string[] = [];
+    const { removedLocally } = mountWithAlready(told, {
+      entries: [entry('m1', 'ready', view('mine'))],
+      items: [photo('mine')],
+    });
+    await settle();
+    expect(removedLocally).toEqual([]);
+    expect(told).toEqual([]);
+  });
+
   test('a number settled before the chat was left is still that number when it is opened again: the draft names the file, the shelf may say an older number', async () => {
     const moved: string[] = [];
     // The shelf still says picture-1-gate (this device's file), the draft says it is number 2 beside picture-1-lamp.
@@ -245,7 +256,9 @@ describe('useSharedComposerItems', () => {
     // Another device already put it in the draft as number 3: this device's copy of it is dropped and 3 is what its words need.
     const told2: string[] = [];
     const mine = entry('b1', 'ready', view('shed', 'picture-4-shed.png'));
-    const other = mountWithAlready(told2, { entries: [mine], items: [photo('shed', 'picture-3-shed.png')] });
+    const other = mountWithAlready(told2, { entries: [], items: [photo('shed', 'picture-3-shed.png')] });
+    await settle();
+    other.world.setEntries?.([mine]);
     await settle();
     expect(other.removedLocally).toEqual(['b1']);
     expect(told2).toEqual(['picture-3-shed.png']);
