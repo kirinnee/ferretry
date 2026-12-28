@@ -240,7 +240,7 @@ export class AgendaDocController {
     this.io.success(
       documentYaml({ etag: read.etag, ...withTopicWord(item) }, [
         `${id} as one file: edit it, then \`fy agenda put ${id} --file <this file>\`.`,
-        `Say every part every time. A part that is not useful this time: write ${NOT_NEEDED}. The first sentence of need is always in view: keep it under 45 characters.`,
+        `Say every part every time. overview: 1 to 3 short lines. now: about 80 words, and its last paragraph says what they do. No tabs this time: write ${NOT_NEEDED}.`,
         ...ticksComment(read.page),
         'Never write ticks: they are his.',
       ]),
