@@ -306,17 +306,3 @@ const chatKanban = (
   }
   return lanes;
 };
-
-/** What the task detail needs of its neighbours (children, the release each machine runs): the chat's tasks. */
-export const chatSiblings = (
-  tasks: ChatTasks,
-): readonly {
-  readonly task: BoardTaskOf['task'];
-  readonly laneName: string;
-  readonly runningOn: BoardTaskOf['runningOn'];
-}[] =>
-  chatDrawn(tasks).map(task => ({
-    task: task.task,
-    laneName: tasks.places.get(task.key)?.laneName ?? task.task.laneId,
-    runningOn: task.runningOn,
-  }));
