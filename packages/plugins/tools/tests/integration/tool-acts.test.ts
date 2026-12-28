@@ -152,7 +152,10 @@ const kubectl = async (host: RunningHost, ...argv: string[]) => {
   const answered = await call(host, 'POST', '/v1/tools/run', 'ferret', { tool: 'kubectl', argv, cwd: project.path });
   // A route that did not answer 200 is told whole here, so a red row says why.
   if (answered.status !== 200) throw new Error(`HTTP ${String(answered.status)}: ${JSON.stringify(answered.json)}`);
-  return answered.json;
+  // A refusal is shown as the output too, so a row that expected a run says why it did not get one.
+  return answered.json?.refused === undefined
+    ? answered.json
+    : { ...answered.json, stdout: `REFUSED: ${String(answered.json.refused)}` };
 };
 
 /** The first answer that is not "still building": the build runs ahead, in the background. */

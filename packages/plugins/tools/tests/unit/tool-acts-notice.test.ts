@@ -47,7 +47,7 @@ describe('the one notice of a project', () => {
     expect(raised).toHaveLength(1);
     expect(raised[0]?.title).toBe('kubectl in garden: you are asked before a ferret changes things');
     expect(raised[0]?.why).toContain('Looking at things runs by itself');
-    expect(raised[0]?.key).toBe('tools.acts-notice:p1');
+    expect(raised[0]?.key).toBe('tools.acts-notice:computer');
     expect(raised[0]?.why).toContain('in: garden.');
     expect(told()).toEqual(['p1']);
   });
