@@ -407,6 +407,19 @@ describe('the owner says "Change it"', () => {
     expect(design).toMatchObject({ version: 2, state: 'waits', approver: 'owner' });
     expect(design.reasons[0]?.code).toBe('design-unsettled');
   });
+  test('an older answer that comes again, when the next version waits: that one still waits, and the story says nothing twice', async () => {
+    const world = designWorld([inDiscovery()]);
+    await world.hand(F1, PAGES, LEAD);
+    world.fail.told = new Error('later');
+    await expect(world.service.change(F1, 1, 'less water', OWNER, 'a1')).rejects.toThrow('later');
+    delete world.fail.told;
+    await world.hand(F1, { ...PAGES, rain: '# Rain\n\nLess.\n' }, LEAD);
+    const before = world.task(F1);
+    await world.service.change(F1, 1, 'less water', OWNER, 'a1');
+    expect(world.told.at(-1)).toMatchObject({ verb: 'change', version: 1 });
+    expect(world.task(F1)).toEqual(before);
+    expect(before.worldBlocks?.filter(block => block.freedAt === undefined)).toHaveLength(1);
+  });
   test('the same answer again writes nothing twice', async () => {
     const world = designWorld([inDiscovery()]);
     await world.hand(F1, PAGES, LEAD);

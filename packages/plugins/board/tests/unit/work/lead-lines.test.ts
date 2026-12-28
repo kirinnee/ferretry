@@ -127,6 +127,27 @@ describe('a line for a stopped ferret', () => {
     expect(p.seen.told).toHaveLength(1);
   });
 
+  test('comments join a line that waits, once, and do not take its place; one too long to keep is said on the task', async () => {
+    const p = played();
+    await p.say();
+    const comments = {
+      verb: 'change',
+      line: '1. &F2/rain: twice',
+      sendId: 'design-comments-F2-1',
+      joins: 'Comments: read them.',
+    } as const;
+    expect(await p.say(comments)).toBe('done');
+    expect(await p.say({ ...comments, sendId: 'design-comments-F2-2' })).toBe('done');
+    expect(await p.held.lines()).toMatchObject([
+      { verb: 'approve', sendId: 'spec-answer-a1', line: 'go on with it.\nComments: read them.' },
+    ]);
+    await p.say({ ...comments, sendId: 'design-comments-F2-3', joins: 'x'.repeat(4_000) });
+    expect(p.seen.notes.at(-1)).toContain('tell it yourself');
+    p.set.lead = 'running';
+    await p.lines.look();
+    expect(p.seen.told).toEqual(['lead-1 spec-answer-a1: go on with it.\nComments: read them.']);
+  });
+
   test('a newer answer takes its place and closes its question; one that is told leaves nothing behind', async () => {
     const p = played();
     await p.say();
