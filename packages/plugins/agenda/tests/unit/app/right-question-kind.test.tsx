@@ -391,3 +391,25 @@ describe('a tab that carries its own fence', () => {
     );
   });
 });
+
+describe('words that are not the daemon’s', () => {
+  it('a title that is a link is looked at: the address a name hides is shown, and the yes is on only when the whole stands there', async () => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={{ ...(WHOLE.A4 as AskFull), why: 'build-bot wants to merge [Fix the login](https://somewhere.example/x)' }}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[]}
+      />,
+    );
+    const box = mounted.container.querySelector('[data-read-to-end]') as HTMLElement;
+    // Whatever the page drew, every sign of the words stands in the box: the name and where it goes.
+    expect(box.textContent).toContain('Fix the login');
+    expect(box.querySelector('[data-shown-whole]')).not.toBeNull();
+    expect(
+      box.textContent?.includes('https://somewhere.example/x') ||
+        box.querySelector('a[href="https://somewhere.example/x"]') !== null,
+    ).toBe(true);
+  });
+});

@@ -14,6 +14,7 @@ import {
   Markdown,
   type RequestCard,
   type RequestKind,
+  ShownWhole,
   useRegisterRequestKind,
 } from '@ferretry/app';
 import { Button, ReadToEnd } from '@ferretry/app/ui';
@@ -84,11 +85,13 @@ function Words({
   text,
   tabs,
   onRead,
+  onShown,
 }: {
   readonly ask: AskFull;
   readonly text: string;
   readonly tabs: readonly AskTabText[];
   readonly onRead: (isRead: boolean) => void;
+  readonly onShown: (whole: boolean) => void;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2" data-right-question-text="">
@@ -96,7 +99,10 @@ function Words({
       <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} text={text}>
         {/* The question's words are Markdown, drawn as the page draws them; only a command and its files stand in plain letters. */}
         <div className="flex min-w-0 flex-col gap-2 whitespace-normal font-sans text-ui">
-          <Markdown text={ask.why} />
+          {/* Words that are not the daemon's (a title, a reason, a description) can hide an address behind a name: the page looks at what stands there, and a yes waits for its word. */}
+          <ShownWhole onShown={onShown} written={ask.why}>
+            <Markdown text={ask.why} />
+          </ShownWhole>
           {tabs
             .filter(tab => !isMoreTab(tab))
             .map(tab => (
@@ -127,12 +133,14 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   /** The text that was read to its end: a different text is not read, whatever was seen before it. */
   const [readText, setReadText] = useState<string | null>(null);
   const seen = readText === text;
+  /** Whether the page shows every sign of the question's words (a link that hides its address is shown as code instead). */
+  const [whole, setWhole] = useState(false);
   const now = useRef(Date.now()).current;
   const answers = askAnswers(ask);
   const right = { raiser: ask.raiser, raiseKey: ask.raiseKey };
   const details = new Map((ask.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
   /** A button that allows waits for the whole text to be read AND seen to its end; the one that gives nothing never waits. */
-  const allowed = tabsRead && seen;
+  const allowed = tabsRead && seen && whole;
   const strong = answers.find(answer => !NO_LABELS.includes(answer.label));
   /** The options that belong to a group are folded behind the group's one button (the page folds them the same way). */
   const folded = foldGroups(
@@ -164,6 +172,7 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
       <Words
         ask={ask}
+        onShown={setWhole}
         onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
         tabs={tabs}
         text={text}
