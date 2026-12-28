@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import { RoundStartRequestSchema } from '../../contract/index.ts';
+import { FIXER_VERIFIER_GONE, RoundStartRequestSchema } from '../../contract/index.ts';
 import { factsOf } from '../../daemon/lib/rounds/adapters.ts';
 import { CONFIG, rig } from '../support/rounds-rig.ts';
 import { facts } from '../support/rounds-facts.ts';
@@ -195,14 +195,16 @@ describe('the request words', () => {
     );
     expect(message).toContain('take one that is ready (`fy recommend` may leave one out)');
     expect(message).toContain('Only if that list has a single one, the owner adds a second in Settings > Runtimes.');
-    const verifier = RoundStartRequestSchema.safeParse({
-      folder: '/work/x',
-      runtimes: { builder: 'claude-work', reviewers: ['claude-review'], verifier: 'claude-work' },
-    });
-    const said = verifier.success ? '' : verifier.error.issues.map(issue => issue.message).join('; ');
-    expect(said).toContain(
-      'verifier claude-work is also the builder (claude-work): give --verifier another runtime. `fy runtime ls` shows every runtime that is set up here',
-    );
+    // The words of a fixer's and a verifier's runtime are gone: a start that still sends them is refused by one sentence, nothing is written.
+    for (const gone of ['fixer', 'verifier']) {
+      const old = RoundStartRequestSchema.safeParse({
+        folder: '/work/x',
+        runtimes: { builder: 'claude-work', reviewers: ['claude-review'], [gone]: 'claude-other' },
+      });
+      const said = old.success ? '' : old.error.issues.map(issue => issue.message).join('; ');
+      expect(old.success).toBe(false);
+      expect(said).toBe(FIXER_VERIFIER_GONE);
+    }
   });
 
   test('two reviewers must be two runtimes, and none may be the builder’s', () => {
