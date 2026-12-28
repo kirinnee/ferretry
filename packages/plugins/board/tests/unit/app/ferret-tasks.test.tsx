@@ -46,14 +46,14 @@ afterEach(async () => {
 });
 
 const Tasks = createSurfaces(client).panels['cards-of-ferret'] as FunctionComponent<PanelProps>;
-const draw = async (store: WorkspaceInstances) => {
+const draw = async (store: WorkspaceInstances, standing?: PanelProps['intent']) => {
   let asked = 0;
   const scene = (intent?: PanelProps['intent']) => (
     <WorkspaceInstancesProvider store={store}>
       <Tasks subject="ferret-1" {...(intent === undefined ? {} : { intent })} />
     </WorkspaceInstancesProvider>
   );
-  const mounted = await mount(scene());
+  const mounted = await mount(scene(standing));
   view = mounted;
   return {
     root: mounted.container,
@@ -104,6 +104,18 @@ describe('a task opened beside the chat', () => {
     expect(must(root.querySelector<HTMLElement>('[data-board-side]')?.parentElement, 'the list').style.display).toBe(
       '',
     );
+  });
+
+  it('stays closed when the panel is drawn anew while the last request still stands', async () => {
+    const store = new WorkspaceInstances();
+    const { root, show } = await draw(store);
+    await show('F1');
+    await until(() => shownTask(root) === '&F1', 'the task');
+    await interact(() => void store.close(`${PANEL}:F1`));
+    await view?.unmount();
+    await draw(store, { id: 1, action: 'show-task', target: 'F1' });
+    await until(() => document.querySelector('[data-board-side]') !== null, 'the list');
+    expect(store.list()).toEqual([]);
   });
 
   it('is kept with the ferret’s workspace when the panel is drawn again, and another panel’s request opens nothing', async () => {
