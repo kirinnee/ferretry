@@ -532,7 +532,7 @@ const TaskShape = {
    */
   visibilitySource: CardVisibilitySourceSchema.optional(),
   /**
-   * The owner's Yes this task was made on where its board is off (docs/board.md § The board is opt-in): an item on
+   * The owner's Yes this task was made on where its board is off (docs/board.md § A project's board is on unless you turn it off): an item on
    * the creating ferret's agenda. One Yes makes one task. Absent on every other task.
    */
   approval: AskRefSchema.optional(),
@@ -878,7 +878,7 @@ export const CardCreateRequestSchema = z.strictObject({
   docs: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD).default([]),
   /**
    * Where the board is off, a ferret's task needs the owner's Yes: the id of the answered "Track this on the
-   * board?" item on the ferret's own agenda (docs/board.md § The board is opt-in). Ignored for the owner.
+   * board?" item on the ferret's own agenda (docs/board.md § A project's board is on unless you turn it off). Ignored for the owner.
    */
   approval: AskIdTextSchema.optional(),
   /** The caller's own open agenda thread this task carries out: only linked to it (the thread's `task`), nothing else. */
@@ -1077,9 +1077,9 @@ export const BoardProjectsResponseSchema = z.strictObject({
 export type BoardProjectsResponse = z.infer<typeof BoardProjectsResponseSchema>;
 
 /**
- * WHETHER A PROJECT USES THE BOARD (docs/board.md § The board is opt-in). Off, a ferret makes no task unless the owner
- * asked for one or its lead handed it one. `setBy`: `default` is a board nobody decided (off), `owner` a switch the
- * owner threw. A ferret never throws it: it asks the owner first.
+ * WHETHER A PROJECT USES THE BOARD (docs/board.md § A project's board is on unless you turn it off). Off, a ferret makes no task unless the owner
+ * asked for one or its lead handed it one. `setBy`: `default` is a board nobody decided (on for a project, off for Unfiled),
+ * `owner` a switch the owner threw. A ferret never throws it: it asks the owner first.
  */
 export const BoardSwitchSchema = z.strictObject({
   projectId: BoardProjectIdSchema,

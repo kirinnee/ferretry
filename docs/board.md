@@ -1,8 +1,8 @@
 # The project board
 
-The contract for the board: where a ferret's work is tracked when the owner wants it tracked. One board per project,
+The contract for the board: where a ferret's work is tracked. One board per project,
 one task per piece of work, lanes the owner can rename, and a daemon that moves a task when a pull request or a
-release does. **The board is opt-in** ([below](#the-board-is-opt-in)): most work needs no task. This page owns the
+release does. **A project's board is on unless you turn it off** ([below](#a-projects-board-is-on-unless-you-turn-it-off)). This page owns the
 subject; the pages it links own their own facts.
 
 | Subject                         | Owner                                          |
@@ -18,18 +18,35 @@ Where the board is on, most of it is automatic: a start makes the task, a PR and
 below are the whole contract; the last ones are the part a ferret must do itself, and the backstop that catches it
 when it does not.
 
-## The board is opt-in
+## A project's board is on unless you turn it off
 
-The owner's decision (2026-11-01): "board is overkill — most ferrets should not use tasks or boards — ask before
-doing that". So each project's board has a switch, **off in a home from before until the owner turns it on, and on in a home made new** (its first start writes `work: on`; owner, 26 Dec 2026: "All three on"), and a ferret makes a task
-only when
+The owner's decision (27 Dec 2026): "can you turn on board by default?". Before it (1 Nov 2026) every board was off until
+the owner turned it on. So:
+
+| The board of …                     | Nobody touched its switch | The owner turned it on or off |
+| ---------------------------------- | ------------------------- | ----------------------------- |
+| a project                          | **on**                    | what the owner chose          |
+| Unfiled (work outside any project) | off                       | what the owner chose          |
+| a switch that cannot be read       | counts as off             | counts as off                 |
+
+This holds in a home from before and in a new one, **where the Board plugin runs**: `work: on` in `config/plugins.yaml`. A new home
+is given that line by its first start ("All three on", 26 Dec 2026); a home from before without the line has no Board at all, and that is
+not changed ([config-files.md](config-files.md#a-new-homes-pluginsyaml)).
+
+**Work from before is not told off.** The first start that knows this default writes its moment to `<home>/state/board/default-on.json`,
+once. On a board that is on only by default, the [turn-end check](#the-turn-end-check) and the check for work built before its plan speak
+only of a ferret started since then, or of a task made since then. So an update sends no wave of messages to the ferrets that already run,
+and a restart makes them no tasks. A board the owner switched on speaks to everybody, as before. A file that cannot be read or written
+counts as "since this start". An archived project's board takes no task, so nobody is told to make one there.
+
+A ferret makes a task when one of these holds
 
 1. the project's board is on (`fy board status`),
 2. the task goes under a live task on that board it holds (`--parent`: its own, or one its lead handed it with
    `fy new`), or
 3. the owner said **Yes** to its agenda question "Track this on the board?" (`--approval ^A<n>`).
 
-Otherwise it asks first: one agenda yes/no, "Track this on the board?". A task a ferret holds works as it always did,
+Otherwise (the board is off) it asks first: one agenda yes/no, "Track this on the board?". A task a ferret holds works as it always did,
 whatever the switch says. **The daemon enforces this** ([below](#the-daemon-refuses-a-task-nobody-asked-for)): words
 alone did not hold, because a person's own instructions that say "record every task" outvoted the Board rule.
 
@@ -89,7 +106,7 @@ it runs in rides on every call. The switch lives in `<home>/board/switch.json`
 (`packages/daemon/src/lib/board-projects/board-switch.ts`); a damaged one is refused and never overwritten, and a
 board whose switch cannot be read is treated as off.
 
-**A board starts off.** A board nobody switched on is off, and Unfiled is always off.
+**A project's board starts on; Unfiled starts off** until the owner turns it on.
 
 **GAP: a ferret without its own credential has the owner's authority.** A call on the admin token with no session
 (an older `fy` or harness without `FY_SESSION_ID`, a tool outside Ferretry) cannot be told from the owner at the
@@ -115,11 +132,11 @@ applies the plan with the same task drop and agenda "done" the ferret could type
 change keeps its history and its authority check, and it names each failure without stopping. A failure makes
 the command exit non-zero.
 
-| It **drops** a task when …                                         | It **never** drops …                                   |
-| ------------------------------------------------------------------ | ------------------------------------------------------ |
-| the caller owns or is assigned it, and it is not closed or dropped | a task the owner asked for (`askedBy: person`)         |
-| its project's board is **off** ([switch](#the-board-is-opt-in))    | a task on a board that is on                           |
-| `askedBy` is `agent`: it is the ferret's own work                  | a task assigned to another live session (a sub-ferret) |
+| It **drops** a task when …                                                                | It **never** drops …                                   |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| the caller owns or is assigned it, and it is not closed or dropped                        | a task the owner asked for (`askedBy: person`)         |
+| its project's board is **off** ([switch](#a-projects-board-is-on-unless-you-turn-it-off)) | a task on a board that is on                           |
+| `askedBy` is `agent`: it is the ferret's own work                                         | a task assigned to another live session (a sub-ferret) |
 
 | It **closes** an item when … (any open state: active, snoozed, replied, in discussion)       | It **never** closes …                                                                                                                       |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,7 +169,7 @@ name for `fy`:
 ```text
 ## Board: the work behind the agenda
 
-- Opt-in, enforced; this overrides other task rules. Make a task only if the project's board is on (`fy board`), under your own task (`--parent`), or on the owner's yes (`--approval <item>`).
+- New work has a task: the project's board is on unless the owner turned it off (`fy board`). Off: only under your own task (`--parent`), or on the owner's yes (`--approval <item>`).
 - Public = what the owner asked for ("everything I asked?"): top-level, never `--private`. Private = your helper tasks.
 - One outcome per task, no umbrellas. Before a new one read the open ones: add to a related task.
 - The owner never works on the board. A task (&F<n>) asks nothing: questions, tests and Done go on its agenda item, and the owner's answer moves the task. Never move a task to stand in for an answer. Name a task on an item once at most ("For &F<n> Badge colour").
@@ -2262,7 +2279,7 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
 ## The turn-end check
 
 When a turn ends, the daemon reads it (`packages/daemon/src/lib/board/turn-check.ts`) — **only on a board that is
-on** ([The board is opt-in](#the-board-is-opt-in)). If the turn did **mutating work** while the session had **no focus
+on** ([which](#a-projects-board-is-on-unless-you-turn-it-off)), and never of a ferret from before a board was on by default. If the turn did **mutating work** while the session had **no focus
 task in an open lane**, the ferret gets one queued message:
 
 ```text
@@ -2325,7 +2342,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy topic move <topic> <task>...`                 | move top tasks to `--to <topic>`: the owner, or the lead with the owner's yes (`--agenda`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy board decisions`                              | the owner's open decisions ranked by what they free; `--topic`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `fy board history`                                | what happened to tasks across a project, newest first, one line each; `--project`, `--topic`, `--before`, `--limit`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([The board is opt-in](#the-board-is-opt-in)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([which boards are on](#a-projects-board-is-on-unless-you-turn-it-off)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fy project add <path>` / `ls`                    | register a folder as a project; list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 The routes behind them, all needing the `fleet` capability at operator minimum for a caller off this host

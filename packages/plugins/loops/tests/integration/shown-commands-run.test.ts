@@ -347,7 +347,7 @@ beforeAll(async () => {
   await plant();
   await boot();
   await turnWorkOn();
-  // A ferret's task lands only on a board that is ON (the Board is opt-in): the owner switches it on, as he does at the machine.
+  // A ferret's task lands only on a board that is ON, and Unfiled is off by default: the owner switches it on, as he does at the machine.
   const on = await fy(['board', 'on', '--project', 'Unfiled']);
   if (on.code !== 0) throw new Error(`fy board on answered ${String(on.code)}: ${on.err}${on.out}`);
   // Five real tasks through the real `fy task new`; the ids are the daemon's.
