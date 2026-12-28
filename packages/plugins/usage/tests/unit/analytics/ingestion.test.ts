@@ -75,6 +75,15 @@ class MemoryStore implements AnalyticsIndexStore {
           tokens: row.raw.tokens,
           finishedAt: row.finishedAt,
           dollars: row.raw.equivalentApiCostUsdMicros,
+          ...(row.pricing?.kind === 'unpriced' && row.pricing.identity !== null
+            ? {
+                noPrice: {
+                  model: row.pricing.identity.modelId,
+                  reason: row.pricing.reason,
+                  createdAt: row.raw.createdAt,
+                },
+              }
+            : {}),
         },
       ]),
     );

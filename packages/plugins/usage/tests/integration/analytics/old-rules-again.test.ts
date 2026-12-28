@@ -9,6 +9,7 @@ import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from '../../
 import type { AnalyticsPricingRate } from '../../../daemon/lib/analytics/pricing.ts';
 import { queryAnalyticsRecords } from '../../../daemon/lib/analytics/results.ts';
 import { foldFromSpend, type WholeSpend } from '../../../daemon/lib/analytics/spend-fold.ts';
+import { spentToday } from '../../../daemon/lib/analytics/spent-today.ts';
 
 /**
  * Rows counted by the OLD rules (no `r2:` stamp on the signature: every row a build before 2026-12-23 wrote) are never
@@ -86,11 +87,12 @@ const world = (
     nudge?: (delayMs: number) => void;
     /** The signature moves with the price list. */
     prices?: () => readonly AnalyticsPricingRate[];
-    spend: () => WholeSpend | undefined | Promise<WholeSpend>;
+    spend: (id: string) => WholeSpend | undefined | Promise<WholeSpend>;
   },
 ) => {
   const opened = openAnalyticsIndexStore(handleOver(database));
   const read: string[] = [];
+  const folded: string[] = [];
   const service = new AnalyticsIngestionService({
     candidates: {
       listCandidates: async () => parts.listed,
@@ -103,7 +105,12 @@ const world = (
       },
       ...(parts.gone === undefined ? {} : { gone: async (ids: readonly string[]) => parts.gone?.(ids) }),
     },
-    folds: { foldFor: async (_id, aliasGroups) => foldFromSpend(await parts.spend(), aliasGroups) },
+    folds: {
+      foldFor: async (id, aliasGroups) => {
+        folded.push(id);
+        return foldFromSpend(await parts.spend(id), aliasGroups);
+      },
+    },
     store: opened.store,
     pricing: async () => parts.prices?.() ?? RATES,
     clock: { now: parts.now ?? (() => '2026-12-23T00:00:00.000Z') },
@@ -112,7 +119,7 @@ const world = (
     ...(parts.readsPerPass === undefined ? {} : { readsPerPass: parts.readsPerPass }),
     rebuildRequired: opened.rebuildRequired,
   });
-  return { ...opened, service, read };
+  return { ...opened, service, read, folded };
 };
 
 /** What a build before the stamp wrote: the same rows with the bare-hash signature (the `r2:` stamp taken off). */
@@ -292,7 +299,12 @@ describe('a stored cost is never replaced by less than it says because a price i
           await w.service.ingest();
           expect(w.store.rows()).toEqual(before);
           for (const row of w.service.read().rows)
-            expect(row).toMatchObject({ countedOldWay: true, keepsOldPrice: true, equivalentApiCostUsdMicros: 41_250 });
+            expect(row).toMatchObject({
+              countedOldWay: true,
+              keepsOldPrice: true,
+              keptForPrice: 'claude-opus-5',
+              equivalentApiCostUsdMicros: 41_250,
+            });
           // The price is back: the list is another one, so the row is read again and is counted by the rules of today.
           answer = RIGHT;
           prices = ANOTHER_LIST;
@@ -301,7 +313,7 @@ describe('a stored cost is never replaced by less than it says because a price i
           for (const row of w.service.read().rows) {
             expect(row).toMatchObject({ tokens: 4_800, equivalentApiCostUsdMicros: 41_250 });
             expect(row.countedOldWay).toBeUndefined();
-            expect(row.keepsOldPrice).toBeUndefined();
+            expect([row.keepsOldPrice, row.keptForPrice]).toEqual([undefined, undefined]);
           }
         });
 
@@ -427,6 +439,35 @@ describe('a stored cost is never replaced by less than it says because a price i
       expect([row.countedOldWay, row.keepsOldPrice]).toEqual([undefined, undefined]);
     }
     expect(await w.pass(QUARTER)).toBe(0);
+  });
+
+  it('says that a price ends the question only where the lost price alone keeps the older count', async () => {
+    const database = await seeded();
+    const gone: WholeSpend = { spend: { status: 'unreadable', note: 'the transcript is gone' }, model: undefined };
+    // Read to its end, but some use may be missing: a price would not make its count whole.
+    const short = {
+      ...without(1_000, 1),
+      toEnd: true as const,
+      spend: { ...without(1_000, 1).spend, status: 'partial', note: 'one record could not be read' },
+    } as WholeSpend;
+    const said = async (first: WholeSpend, second: WholeSpend) => {
+      const w = world(database, { listed: BOTH, spend: id => (id === 'old-1' ? first : second) });
+      await w.service.ingest();
+      const { rows } = w.service.read();
+      const day = spentToday(rows, { tz: 'UTC' }, '2026-12-20T12:00:00.000Z');
+      if ('unknown' in day) throw new Error(day.unknown);
+      expect(day.unpriced).toBe(2);
+      expect(rows.every(row => row.countedOldWay === true && row.keepsOldPrice === true)).toBe(true);
+      return [
+        day.onlyPricesMissing === true,
+        ...rows.toSorted((a, b) => a.id.localeCompare(b.id)).map(row => row.keptForPrice),
+      ];
+    };
+    const lost = without(0, 2);
+    expect(await said(lost, lost)).toEqual([true, 'claude-opus-5', 'claude-opus-5']);
+    expect(await said(lost, gone)).toEqual([false, 'claude-opus-5', undefined]);
+    expect(await said(gone, gone)).toEqual([false, undefined, undefined]);
+    expect(await said(short, lost)).toEqual([false, undefined, 'claude-opus-5']);
   });
 
   it('an archived ferret whose conversation cannot be read is not read again because a price changed: it waits its time', async () => {
@@ -624,5 +665,129 @@ describe('the real index file written by ba34ccabd5 (the build before)', () => {
       expect(row.raw).toMatchObject({ tokens: 4_800, outputTokens: 500, equivalentApiCostUsdMicros: 41_250 });
     }
     expect(again.service.read().status.notCountedAgain).toBe(0);
+  });
+});
+
+describe('an archived ferret counted while a model of it had no price', () => {
+  const QUARTER = 15 * 60_000;
+  const other = ANOTHER_LIST[0] as AnalyticsPricingRate;
+  /** A list with a price for the model, in force from `validFrom`. */
+  const priced = (validFrom: string): readonly AnalyticsPricingRate[] => [
+    ...ANOTHER_LIST,
+    { ...other, pricingKey: `invented:opus@${validFrom}`, modelId: 'claude-opus-5', validFrom },
+  ];
+  /** Two ferrets counted by the rules of today, then archived; `pass` answers how many of them a pass looked at and how many it read. */
+  const archivedAfter = async (first: WholeSpend) => {
+    const database = new Database(':memory:', { create: true, strict: true });
+    databases.add(database);
+    await world(database, { listed: BOTH, spend: () => first }).service.ingest();
+    const state = { atMs: Date.parse('2026-12-23T00:00:00.000Z'), answer: first, prices: RATES };
+    const start = () => {
+      const w = world(database, {
+        listed: [],
+        archived: ['old-1', 'old-2'],
+        now: () => new Date(state.atMs).toISOString(),
+        prices: () => state.prices,
+        spend: () => state.answer,
+      });
+      const pass = async (laterMs: number): Promise<readonly [number, number]> => {
+        state.atMs += laterMs;
+        const before = [w.read.length, w.folded.length] as const;
+        await w.service.ingest();
+        return [w.read.length - before[0], w.folded.length - before[1]];
+      };
+      return { ...w, pass };
+    };
+    return { state, start, ...start() };
+  };
+
+  for (const [name, first, dollars] of [
+    ['no request of it', without(0, 2), null],
+    ['only a part of it', without(1_000, 1), 1_000],
+  ] as const)
+    it(`is counted again once, at the first pass after the price is there (priced before: ${name})`, async () => {
+      const w = await archivedAfter(first);
+      const costs = () => w.service.read().rows.map(row => row.equivalentApiCostUsdMicros);
+      expect(costs()).toEqual([dollars, dollars]);
+      expect([await w.pass(0), await w.pass(QUARTER)]).toEqual([
+        [0, 0],
+        [0, 0],
+      ]);
+      // Another model gets a price, then this one from a day after both had ended: neither is a reason to read.
+      w.state.prices = ANOTHER_LIST;
+      expect(await w.pass(60_000)).toEqual([0, 0]);
+      w.state.prices = priced('2026-12-21T00:00:00.000Z');
+      expect(await w.pass(60_000)).toEqual([0, 0]);
+
+      w.state.prices = priced('2026-01-01T00:00:00.000Z');
+      w.state.answer = RIGHT;
+      expect(await w.pass(60_000)).toEqual([2, 2]);
+      expect(costs()).toEqual([41_250, 41_250]);
+      for (const row of w.service.read().rows) {
+        expect(row.tokens).toBe(4_800);
+        expect([row.costGap, row.unpricedModel, row.atLeast, row.keepsOldPrice]).toEqual([
+          null,
+          undefined,
+          undefined,
+          undefined,
+        ]);
+      }
+      // Counted: no list reads it again.
+      w.state.prices = priced('2026-01-02T00:00:00.000Z');
+      expect([await w.pass(QUARTER), await w.pass(QUARTER)]).toEqual([
+        [0, 0],
+        [0, 0],
+      ]);
+      expect(w.store.rows()).toHaveLength(2);
+    });
+
+  it('is read once for a list that does not price it after all, also when the daemon starts again', async () => {
+    const w = await archivedAfter(without(0, 2));
+    w.state.prices = priced('2026-01-01T00:00:00.000Z');
+    expect([await w.pass(60_000), await w.pass(QUARTER), await w.pass(QUARTER)]).toEqual([
+      [2, 2],
+      [0, 0],
+      [0, 0],
+    ]);
+    // A new start knows nothing of it: the small record is looked at once, the conversation not at all.
+    const again = w.start();
+    expect([await again.pass(QUARTER), await again.pass(QUARTER)]).toEqual([
+      [2, 0],
+      [0, 0],
+    ]);
+  });
+
+  it('keeps its tokens when its conversation is gone by then, and is tried again only after a while', async () => {
+    const w = await archivedAfter(without(0, 2));
+    w.state.prices = priced('2026-01-01T00:00:00.000Z');
+    w.state.answer = { spend: { status: 'unreadable', note: 'the transcript is gone' }, model: undefined };
+    expect([await w.pass(60_000), await w.pass(60_000), await w.pass(QUARTER)]).toEqual([
+      [2, 2],
+      [0, 0],
+      [2, 2],
+    ]);
+    expect(w.store.rows().map(row => row.raw.tokens)).toEqual([4_800, 4_800]);
+  });
+
+  it('reads two thousand of them only when the list has their price, and looks through them fast', async () => {
+    const database = new Database(':memory:', { create: true, strict: true });
+    databases.add(database);
+    const ids = Array.from({ length: 2_000 }, (_, index) => `many-${String(index)}`);
+    await world(database, {
+      listed: ids.map(id => candidate(id, '2026-12-20T01:00:00.000Z')),
+      spend: () => without(0, 2),
+    }).service.ingest();
+    const list = Array.from({ length: 3_000 }, (_, index) => ({
+      ...other,
+      pricingKey: `invented:${String(index)}`,
+      modelId: `invented-${String(index)}`,
+    }));
+    const w = world(database, { listed: [], archived: ids, prices: () => list, spend: () => RIGHT });
+    const began = performance.now();
+    await w.service.ingest();
+    const tookMs = performance.now() - began;
+    console.log(`LOOK 2000 rows, 3000 prices: ${tookMs.toFixed(0)} ms`);
+    expect(w.read).toHaveLength(0);
+    expect(tookMs).toBeLessThan(2_000);
   });
 });

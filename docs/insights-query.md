@@ -546,6 +546,13 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
 - **A price that leaves the list.** A stored cost is never replaced by less than it says because a price is missing. A row keeps the
   dollars it was counted at (one counted the old way stays whole, tokens and dollars) when a model of it has no price any more, or when the two
   price lists state different prices for it (`results[].keepsOldPrice`, `scope.keepsOldPrice`); a price that is corrected replaces it.
+  Where the missing price ALONE keeps an older count, the row names that model (`results[].keptForPrice`): its conversation was read whole, so a
+  price for the model has it counted again, and the mark goes with that pass. A row kept because its conversation cannot be read, or whose
+  tokens may be missing, never carries it. It lives in the daemon's memory, so after a restart it is there again after the first pass.
+- **A price that comes.** A row with a model that had no price is counted again once the list has one that was in force when the session
+  began or ended, an ARCHIVED ferret's too. Such a ferret is looked at once for each new list, its conversation is read only when the list
+  really has the price, and it stays archived. **GAP:** an archived ferret whose cost IS known keeps it when a price is changed later;
+  only the ferrets still in the live list are priced anew.
 - A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,
   marked, never deleted and never 0. Only a read that succeeds replaces it. A row of 0 tokens and no dollars has nothing to keep (a session
   of error answers only, such as a login that failed): the refused read takes its place, so it says "no usage" and carries no mark.
