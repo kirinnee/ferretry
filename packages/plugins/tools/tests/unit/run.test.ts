@@ -336,6 +336,15 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
     expect(refusedWith(await runToolCommand(loose.deps, command()))).toContain('slot TOKEN is not a pointer');
     const waiting = probe({ tools: { aws: { default: 'w', installs: { w: install({}, 'needed') } } } });
     expect(refusedWith(await runToolCommand(waiting.deps, command()))).toContain('waits for sign-in');
+    // The ferret is told the way (a secret card, no agenda item) and the NAMES come from the install, never from its words.
+    const named = probe({
+      tools: { aws: { default: 'w', installs: { w: install({ TOKEN: '${secret:ARGO_TOKEN}' }, 'needed') } } },
+    });
+    const said = refusedWith(await runToolCommand(named.deps, command()));
+    expect(said).toContain('secret card');
+    expect(said).toContain('ARGO_TOKEN');
+    expect(said).not.toContain('${secret:');
+    expect(named.spawned).toEqual([]);
     const skipped = probe({ tools: { aws: { default: 'w', installs: { w: install({}, 'skipped') } } } });
     expect((await runToolCommand(skipped.deps, command())).ran).toBe(true);
     for (const each of [withSecrets, loader, loose, waiting]) expect(each.spawned).toEqual([]);
