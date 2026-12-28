@@ -97,11 +97,11 @@ export interface PanelRevealEvent {
 }
 
 /** What a workspace is asked: an announcement, or a task, a pull request, a CI run or an issue pressed anywhere beside it (whichever ferret's chat is on screen takes that one). */
-type PanelAsk =
-  | PanelRevealEvent
-  | (Omit<PanelRevealEvent, 'ferret' | 'action'> & { readonly action: (typeof PRESSED)[number] });
+type PanelAsk = PanelRevealEvent | PressedAsk;
+type PressedAsk = Omit<PanelRevealEvent, 'ferret' | 'action'> & { readonly action: (typeof PRESSED)[number] };
 /** The things a person presses anywhere beside a chat, each a tab of its own there and a page of its own where no chat is on screen. */
 const PRESSED = ['show-task', 'show-pull'] as const;
+const isPressed = (event: PanelAsk): event is PressedAsk => PRESSED.some(action => action === event.action);
 
 /** The workspaces on screen. A sink answers whether it took the announcement. */
 const sinks = new Set<(event: PanelAsk) => boolean>();
@@ -240,7 +240,7 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
     const sink = (event: PanelAsk): boolean => {
       if (event.daemon !== daemon) return false;
       const panel = panels.find(candidate => panelKey(candidate) === event.panel);
-      if (event.action === 'show-task' || event.action === 'show-pull') {
+      if (isPressed(event)) {
         // A phone has no column beside the chat: the thing is a page of its own there.
         if (panel === undefined || phone) return false;
         onShow(panel, { action: event.action, target: event.page });
