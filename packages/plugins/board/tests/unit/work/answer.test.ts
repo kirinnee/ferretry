@@ -75,6 +75,26 @@ describe('the end of a Discovery', () => {
     expect(answered.card.goesOn).toEqual({ open: 2, total: 2 });
   });
 
+  it('should end one that was triaged with inquiries and nothing that blocks, by its answer or by the owner', async () => {
+    const survey = triage({
+      kind: 'find-out',
+      size: 'large',
+      clarity: clarity({ approachKnown: false }),
+      discovery: ['survey'],
+    });
+    const open = boardTask({ id: 'F1', assignee: 'lead' });
+    const world = workWorld([open]);
+    await world.work.triage(F1, { triage: survey }, LEAD);
+    expect(stored(world, 'F1').work.stage).toBe('work');
+    await world.answers.answer(F1, { answer: 'Three ways are used.', next: [] }, LEAD);
+    expect(stored(world, 'F1').work.stage).toBe('done');
+
+    const his = workWorld([open]);
+    await his.work.triage(F1, { triage: survey }, LEAD);
+    await his.work.move(F1, { stage: 'done', reason: 'Good.' }, { kind: 'owner' });
+    expect(stored(his, 'F1').work.stage).toBe('done');
+  });
+
   it('should make nothing twice: the same request is a replay, and the same titles again add nothing', async () => {
     const world = workWorld([discovery()]);
     const request = { answer: 'It is the pictures.', next: NEXT };

@@ -534,7 +534,7 @@ describe('a block whose target can no longer produce its event, through the serv
 
     // Assert
     should(refusals[0]).containEql('is an act: it will never be built');
-    should(refusals[1]).containEql('is a find-out: it will never be proven');
+    should(refusals[1]).containEql('is a Discovery: it will never be proven');
     should((await rig.store.get('F1' as TaskId))?.dependsOn).eql([]);
   });
 });
