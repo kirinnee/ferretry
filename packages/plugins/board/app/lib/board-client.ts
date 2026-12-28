@@ -280,7 +280,7 @@ const writeError = (status: number, message: string, code: unknown): BoardWriteE
 /**
  * The ids of the writes nobody answered yet, by WHAT was written: pressed again with the same words it is the same request, so the machine makes it
  * once, also when the first one was saved and only its answer was lost. Other words are another request, and so are the same words LATER: once another
- * write on that task was answered the task may have moved on (renamed to B, back to A, and to B again is a third change), and at the latest after
+ * write on that task was made the task may have moved on (renamed to B, back to A, and to B again is a third change), and at the latest after
  * {@link UNANSWERED_MS}. The old id would then be told "saved" from the machine's log, and nothing would change.
  */
 const unanswered = new WeakMap<
@@ -314,18 +314,17 @@ const write = async <Answer, Error>(
   const before = ids.get(what);
   const id = own ?? before?.id ?? crypto.randomUUID();
   if (own === undefined && before === undefined) ids.set(what, { id, task, at: Date.now() });
-  const settled = (): void => {
-    for (const [each, held] of ids) if (each === what || (task !== '' && held.task === task)) ids.delete(each);
-  };
   let answer: unknown;
   try {
     answer = await client.call(route, { ...init, headers: { [REQUEST_ID_HEADER]: id } });
   } catch (reason) {
     const refusal = refusalOf(reason);
-    if (answered(refusal.status)) settled();
+    // Refused, so nothing moved: only its own id ends.
+    if (answered(refusal.status)) ids.delete(what);
     return boardErr(failed(refusal.status, refusal.message, refusal.code));
   }
-  settled();
+  ids.delete(what);
+  for (const [each, held] of ids) if (task !== '' && held.task === task) ids.delete(each);
   const parsed = parse(answer);
   return parsed === undefined ? boardErr(failed(0, unreadable, undefined)) : boardOk(parsed);
 };

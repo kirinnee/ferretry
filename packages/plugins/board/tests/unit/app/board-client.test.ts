@@ -547,22 +547,24 @@ describe('a task’s design', () => {
 
   it('takes the same words for a new request once the task moved on, or after two minutes', async () => {
     const ACT = 'POST /v1/board/tasks/:taskId';
-    let lost = true;
+    let status: number | undefined;
     const client = clientOf({
       [ACT]: () => {
-        if (lost) throw refusal(503, 'no');
+        if (status !== undefined) throw refusal(status, 'no');
         return { odd: 1 };
       },
     });
-    const rename = async (title: string, gone: boolean, task = 'F1'): Promise<string | undefined> => {
-      lost = gone;
+    const rename = async (title: string, gone: boolean | number, task = 'F1'): Promise<string | undefined> => {
+      status = gone === true ? 503 : gone === false ? undefined : gone;
       await clientBoardPort(client).act(laptop, task as never, { action: 'edit', title } as never);
       return client.calls.at(-1)?.init.headers?.[REQUEST_ID_HEADER];
     };
     // Renamed to B, and the answer was lost; back to A; to B once more is a third change, not the first one again.
     const first = await rename('B', true);
     expect(first).toBeTruthy();
+    // Neither a write on another task nor one that was refused moved it on.
     await rename('A', false, 'F2');
+    await rename('A', 409);
     expect(await rename('B', true)).toBe(first);
     await rename('A', false);
     const third = await rename('B', true);
