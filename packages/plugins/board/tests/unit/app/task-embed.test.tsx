@@ -6,7 +6,7 @@ import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import type { EmbedSpec } from '../../../app/lib/embed-lanes.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
-import { boardTaskPath } from '../../../app/lib/paths.ts';
+import { taskPagePath } from '../../../app/lib/paths.ts';
 import { TaskEmbed } from '../../../app/views/embed.tsx';
 import {
   boardAnswer,
@@ -316,7 +316,7 @@ describe('CardEmbed: opening a card', () => {
     const link = root.querySelector('[data-embed-card="F1"] a') as HTMLAnchorElement;
     const event = click(link);
     expect(event.defaultPrevented).toBe(true);
-    expect(seen).toEqual([boardTaskPath(undefined, 'F1')]);
+    expect(seen).toEqual([taskPagePath('F1')]);
   });
 
   it('opens a card of a mini board too', async () => {
@@ -329,7 +329,7 @@ describe('CardEmbed: opening a card', () => {
     );
     const root = await show(store, { kind: 'cards', ids: ['F1', 'F2'] });
     click(root.querySelector('[data-task="F2"] a') as Element);
-    expect(seen).toEqual([boardTaskPath(undefined, 'F2')]);
+    expect(seen).toEqual([taskPagePath('F2')]);
   });
 
   it('leaves a modified click to the browser as a link', async () => {
@@ -349,8 +349,8 @@ describe('CardEmbed: opening a card', () => {
     const root = await show(store, { kind: 'children', parent: 'F10' });
     const link = root.querySelector('[data-embed-truncated="F10"] a') as HTMLAnchorElement;
     expect(link.textContent).toBe('Open &F10');
-    expect(link.getAttribute('href')).toBe(boardTaskPath(undefined, 'F10'));
+    expect(link.getAttribute('href')).toBe(taskPagePath('F10'));
     click(link);
-    expect(seen).toEqual([boardTaskPath(undefined, 'F10')]);
+    expect(seen).toEqual([taskPagePath('F10')]);
   });
 });
