@@ -100,7 +100,12 @@ describe('the discovery', () => {
   it('is not there for work that never looked into anything: its empty record is no discovery; a Discovery at work says it runs', () => {
     const work = {
       stage: 'work',
-      triage: { ...TRIAGE, discovery: null, assumptions: [] },
+      triage: {
+        ...TRIAGE,
+        clarity: { ...TRIAGE.clarity, answers: { ...TRIAGE.clarity.answers, placeKnown: true } },
+        discovery: null,
+        assumptions: [],
+      },
       discovery: { outcome: null, assumptions: [] },
     };
     for (const kind of ['make', 'act', 'watch'])
