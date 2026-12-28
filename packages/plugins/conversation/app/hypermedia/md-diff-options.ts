@@ -47,3 +47,16 @@ export const viewOptions = (props: Pick<MarkdownDiffProps, 'trust' | 'mode'>, na
   history: false,
   idPrefix: `fy-md-diff-${names}-`,
 });
+
+/**
+ * HOW MUCH TEXT THE VIEWER MAY BE HANDED. The package caps blocks and lines, not characters, and a file of one long line (or of
+ * links in one line) held the whole page still for seconds while it was drawn (measured: 1 MB in one line 9 s, 1 MB of links 19 s).
+ * Over this many characters, the two sides together, the caller's own view stands and the package is not called at all.
+ */
+export const MAX_DIFF_CHARACTERS = 300_000;
+
+/** The sentence's reason when the two sides are too long to draw, or `undefined` when they are not. */
+export const overCharacters = (oldText: string | undefined, newText: string | undefined): string | undefined => {
+  const size = (oldText?.length ?? 0) + (newText?.length ?? 0);
+  return size > MAX_DIFF_CHARACTERS ? `more than ${MAX_DIFF_CHARACTERS.toLocaleString('en-US')} characters` : undefined;
+};
