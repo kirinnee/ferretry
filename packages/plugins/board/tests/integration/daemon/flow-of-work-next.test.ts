@@ -372,13 +372,16 @@ describe('6. a next task keeps what the wish said', () => {
     const wish = await w.discovery('Garden list', 'Make the garden list faster', {
       risk: { level: 'high', tags: ['data'] },
     });
-    okay(await w.answers(wish, { answer: 'It reads all of it.', next: [TWO[0]] }));
-    return { wish, next: (await w.flow(wish)).next?.[0] ?? '' };
+    const other = { kind: 'make', title: 'Shorter garden list', change: 'the list shows ten beds and not all' };
+    okay(await w.answers(wish, { answer: 'It reads all of it.', next: [TWO[0], other] }));
+    const [next = '', second = ''] = (await w.flow(wish)).next ?? [];
+    return { wish, next, second };
   };
 
-  test('typed: a smaller risk, or the same without its tag, is refused until --less-risk says why', async () => {
+  test('typed: a smaller risk, or the same without its tag, is refused until --less-risk says why; the same risk with it goes', async () => {
     const w = await world();
-    const { next } = await risky(w);
+    const { next, second } = await risky(w);
+    okay(await w.triages(second, { risk: { level: 'high', tags: ['data'] } }));
     expect((await w.flow(next)).origin?.risk).toEqual({ level: 'high', tags: ['data'] });
     const line = `fy task triage ${next} --kind make --size tiny --risk low`;
     const said = await types(w, line);
@@ -408,7 +411,7 @@ describe('6. a next task keeps what the wish said', () => {
     okay(await w.triages(next));
     const begin = async () =>
       await w.stage(next, 'work', 'ferret:f1', { reason: 'the owner said: "just do it, no plan"' });
-    refused(await begin());
+    expect((await begin()).status).toBe(409);
     expect((await w.flow(next)).stage).not.toBe('work');
     await say();
     okay(await begin());

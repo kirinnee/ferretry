@@ -47,8 +47,9 @@ export const flowOf = (task: Stored | undefined): Flow => task?.work as unknown 
 
 type Answered = { readonly status: number; readonly body: string };
 export const okay = (answer: Answered): void => expect(answer.status === 200 ? 'ok' : answer.body).toBe('ok');
+/** Said no to, in words: neither done nor broken (a 500 is no refusal). */
 export const refused = (answer: Answered): string => {
-  expect(`${String(answer.status)} ${answer.body}`).not.toStartWith('200');
+  expect(`${String(answer.status)} ${answer.body}`).toMatch(/^4\d\d /u);
   return (JSON.parse(answer.body) as { error?: string }).error ?? answer.body;
 };
 
@@ -161,7 +162,7 @@ export const world = async () => {
   };
   /** Every task that is stored, whoever may see it. */
   const everything = async (): Promise<readonly Stored[]> => {
-    const ids = Array.from({ length: 40 }, (_, at) => `F${String(at + 1)}`);
+    const ids = ['F', 'C', 'B', 'I'].flatMap(kind => Array.from({ length: 40 }, (_, at) => `${kind}${String(at + 1)}`));
     return (await base.store.many(ids as never)) as never;
   };
   const heldBy = async (ferret: string) =>
