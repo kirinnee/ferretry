@@ -1314,7 +1314,7 @@ describe('ToolsList: Nix is its own first step (first run), the box stays in Set
     view = await mount(
       <ToolsList
         step={harness.host}
-        read={async () => nixView([viaNix('tmux', 'required'), viaNix('git')])}
+        read={async () => nixView([viaNix('tmux', 'required'), viaNix('git'), viaNix('chrome')])}
         install={install}
       />,
     );
@@ -1325,12 +1325,14 @@ describe('ToolsList: Nix is its own first step (first run), the box stays in Set
     expect(facts).toContain('/nix, for the whole computer');
     expect(facts).toContain('About 400 MB with the programs');
     expect(facts).toContain(folder.programs);
-    expect(view.container.querySelector('[data-tools-nix-then]')?.textContent).toBe('Then it installs tmux and git.');
+    expect(view.container.querySelector('[data-tools-nix-then]')?.textContent).toBe(
+      'Then it installs tmux, git and Chrome.',
+    );
     expect(text()).not.toContain('Install tools with Nix');
     expect(calls).toEqual([]);
     await interact(() => lastAct(harness.calls)?.onClick());
     await wait(60);
-    expect(calls).toEqual([{ ids: ['tmux', 'git'], password: undefined, way: 'nix', step: 'nix' }]);
+    expect(calls).toEqual([{ ids: ['tmux', 'git', 'chrome'], password: undefined, way: 'nix', step: 'nix' }]);
   });
 
   it('when that first press is over and Nix is there, the programs follow by themselves: no password, no step', async () => {

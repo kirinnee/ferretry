@@ -391,8 +391,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   /** The press is the Nix step: Nix has to be installed here, and something Nix carries is to be installed. */
   const nixStepNow =
     step !== undefined &&
-    view?.nix !== undefined &&
-    view.nix.fits &&
+    view?.nix?.fits === true &&
     !view.nix.there &&
     view.nix.half === undefined &&
     way === 'nix' &&
@@ -752,7 +751,11 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
             ))}
           </dl>
           <p className="m-0 text-cell text-muted" data-tools-nix-then="">
-            {thenWords(sentenceNames(pick.map(id => view.tools.find(row => row.id === id)?.label ?? id)).split(', '))}
+            {thenWords(
+              pick.map(id =>
+                id === 'chrome' ? 'Chrome' : sentenceNames([view.tools.find(row => row.id === id)?.label ?? id]),
+              ),
+            )}
           </p>
         </div>
       ) : nixLook.there && missingAny ? (
