@@ -38,7 +38,8 @@ export const useCommentLayer = (
   const [opened, setOpened] = useState<number | null>(null);
   const [writing, setWriting] = useState<Place | null>(null);
   const [lost, setLost] = useState<readonly number[]>(NO_NUMBERS);
-  const text = useRef<HTMLElement | null>(null);
+  // The document's own box, asked for its element at the press: every page has an element of its own.
+  const text = useRef<RefObject<HTMLElement | null> | null>(null);
   const aside = useRef<HTMLElement>(null);
   const marked = useRef<Pick<Place, 'quote' | 'nth' | 'heading'>>({});
   const id = page?.id;
@@ -63,7 +64,7 @@ export const useCommentLayer = (
   const remember = (): void => {
     marked.current = {};
     const selection = window.getSelection();
-    const box = text.current;
+    const box = text.current?.current ?? null;
     if (box === null || selection === null || selection.rangeCount === 0 || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     const words = wordsAt(box, range);
@@ -84,7 +85,7 @@ export const useCommentLayer = (
   };
   return {
     over: box => {
-      text.current = box.current;
+      text.current = box;
       return live.length === 0 ? null : <CommentMarks comments={live} onLost={onLost} onOpen={open} text={box} />;
     },
     tools:
