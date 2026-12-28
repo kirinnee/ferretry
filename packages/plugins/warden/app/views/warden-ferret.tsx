@@ -5,7 +5,8 @@
  *  - `ferret-warden` on `ferret.side`: what the Warden has said and done about this ferret (today's Info › Overview ›
  *    Warden section);
  *  - `ask-warden-row` on `ferrets.actions-row`: the Actions ▾ row "Ask the Warden to investigate now…", which opens its form
- *    in a dialog. The row is offered only to a caller who may control the ferret and whose grants open `warden.use` (a
+ *    in a dialog, drawn on the page ({@link Floating}) because running a row puts the menu away and what stands in it with it.
+ *    The row is offered only to a caller who may control the ferret and whose grants open `warden.use` (a
  *    passkey step-up counts as open: the carrier asks for it at the request, through the shell's mounted seam — this
  *    code holds no ceremony). A grants read that fails offers nothing.
  *  - `ferret-why` on `ferret.toolbar`: "Stopped by you" / "Stopped by the Warden: …" for a stopped ferret, or the stuck-ladder
@@ -26,7 +27,7 @@ import { displayCallsign } from '../lib/callsign.ts';
 import { failureMessage } from '../lib/form-parts.tsx';
 import { readGrants } from '../lib/grants.ts';
 import { wardenClientOf } from '../lib/warden-client.ts';
-import { useDialogFocus } from '../ui.ts';
+import { Floating, useDialogFocus } from '../ui.ts';
 
 const FERRETS_ROUTE = 'GET /v1/ferrets' as const;
 const FerretsSchema = z.array(FerretSummarySchema);
@@ -148,12 +149,15 @@ function AskWardenRow({
   name,
   canControl,
   offer,
+  notify,
 }: {
   readonly client: PluginClient;
   readonly ferret: string;
   readonly name: string;
   readonly canControl: boolean;
   readonly offer: (id: string, row: ActionsRowOffer | null) => void;
+  /** The menu's own toast; a host without one gets the sentence drawn here. */
+  readonly notify: ((sentence: string) => void) | undefined;
 }) {
   const [allowed, setAllowed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -192,7 +196,15 @@ function AskWardenRow({
   return (
     <>
       {open && shown ? (
-        <AskDialog client={client} ferret={ferret} name={name} onClose={() => setOpen(false)} onNotice={setNotice} />
+        <Floating>
+          <AskDialog
+            client={client}
+            ferret={ferret}
+            name={name}
+            onClose={() => setOpen(false)}
+            onNotice={notify ?? setNotice}
+          />
+        </Floating>
       ) : null}
       {notice === null ? null : (
         <p className="m-0 text-cell text-muted" data-ask-warden-notice="" role="status">
@@ -212,6 +224,7 @@ export function createAskWardenPanel(client: PluginClient) {
         client={client}
         ferret={props.ferret}
         name={props.name}
+        notify={props.notify}
         offer={props.offer}
       />
     ) : null;

@@ -1,0 +1,15 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "prompt": {
+        "maxLength": 16000,
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "writing.yaml",
+  "x-kind": "file"
+}

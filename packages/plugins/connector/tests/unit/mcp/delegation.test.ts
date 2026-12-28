@@ -5,6 +5,7 @@ import should from 'should';
 import manifest from '../../../manifest.ts';
 import { agendaItem, ferretView, ok, snapshot, text } from '../../support/mcp-fixtures.ts';
 import { callTool, post, rig, tool } from '../../support/mcp-harness.ts';
+import { REGION, wholeItem, wholeRoute } from '../../support/whole-item.ts';
 
 /** What the connector may reach, and the one way it reaches it (docs/mcp-connector.md "What a tool may do"). */
 
@@ -12,10 +13,17 @@ const LIZ = ferretView({ id: 'mwuanehg-4531fa9e', callsign: 'lizzette', task: 'B
 const MACHINE = MACHINE_AGENDA_ID;
 
 describe('the delegate fence', () => {
-  it('names exactly the twelve routes the tools call, a subset of the kernel allow-list', () => {
+  it('names exactly the fourteen routes the tools call, a subset of the kernel allow-list', () => {
     const declared = manifest.permissions?.delegate ?? [];
     should([...declared].sort()).eql([...DELEGATE_ROUTES].sort());
-    should(declared.length).equal(12);
+    should(declared.length).equal(14);
+  });
+
+  it('reaches an item of the new form by its read and its answer alone: no rewrite, no tick, no Request, no topic', () => {
+    const own = (manifest.permissions?.delegate ?? []).filter(key =>
+      /^[A-Z]+ \/v1\/(?:agendas|requests|topics)\b/u.test(key),
+    );
+    should([...own].sort()).eql(['GET /v1/agendas/:id', 'POST /v1/agendas/:id/answer']);
   });
 
   // These four routes read the caller's identity from the credential's token class and treat anything that is not a device or
@@ -45,6 +53,7 @@ describe('what the tools send', () => {
       why: 'Which?',
       ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] },
     });
+    const newForm = agendaItem({ id: 'A12', subject: 'Region', why: 'About it' });
     const machineItem = agendaItem({
       id: 'A8',
       subject: 'A notice',
@@ -73,12 +82,14 @@ describe('what the tools send', () => {
         call.path === '/v1/agenda/open'
           ? ok({
               sessions: [
-                { sessionId: LIZ.id, items: [item] },
+                { sessionId: LIZ.id, items: [item, newForm] },
                 { sessionId: MACHINE, items: [machineItem] },
               ],
             })
           : undefined,
       )
+      .on(wholeRoute(() => [wholeItem(REGION)]))
+      .on(call => (call.path === '/v1/agendas/A12/answer' ? ok({ answered: true }) : undefined))
       .on(call => (call.method === 'POST' && call.path.endsWith('/agenda') ? ok(snapshot(LIZ.id)) : undefined))
       .on(call => (call.path === '/v1/machine/agenda' && call.method === 'POST' ? ok(snapshot(MACHINE)) : undefined))
       .on(call => (call.path.endsWith('/send') ? ok({ ferret: LIZ.id, disposition: 'delivered' }) : undefined))
@@ -98,6 +109,9 @@ describe('what the tools send', () => {
       ['send_to_ferret', { ferret: 'lizzette', message: 'hi' }],
       ['answer_attention', { item: 'A7', answer: 'yes' }],
       ['answer_attention', { item: 'A8', answer: 'read' }],
+      ['get_attention', { item: 'A12' }],
+      ['answer_attention', { item: 'A12', answer: 'eu-west' }],
+      ['snooze_attention', { item: 'A12', duration: '1h' }],
       ['snooze_attention', { item: 'A7', duration: '1h' }],
       ['snooze_attention', { item: 'A8', duration: '1h' }],
       ['restart_ferret', { ferret: 'lizzette' }],
@@ -111,11 +125,24 @@ describe('what the tools send', () => {
   it('uses only the declared keys, and as this grant', async () => {
     const r = await everyCall();
     const allowed = new Set<string>(manifest.permissions?.delegate ?? []);
-    const templated = (path: string): string => path.replace(/^\/v1\/ferrets\/[^/]+/u, '/v1/ferrets/:ferretId');
+    const templated = (path: string): string =>
+      path
+        .replace(/^\/v1\/ferrets\/[^/]+/u, '/v1/ferrets/:ferretId')
+        .replace(/^\/v1\/agendas\/[^/]+/u, '/v1/agendas/:id');
     for (const { grant, call } of r.delegate.calls) {
       should(grant).equal('cg_aaaaaaaaaa');
       should(allowed.has(`${call.method} ${templated(call.path)}`)).be.true();
     }
+  });
+
+  it('answers and puts off an item of the new form by the version that was read, and by no typed confirmation', async () => {
+    const r = await everyCall();
+    const replies = r.delegate.calls.filter(entry => entry.call.path === '/v1/agendas/A12/answer');
+    const until = new Date(Date.parse('2026-11-24T12:00:00.000Z') + 3_600_000).toISOString();
+    should(replies.map(entry => [entry.call.method, entry.call.body])).eql([
+      ['POST', { etag: 'A12.v1', reply: { type: 'choice', choice: 'eu-west' } }],
+      ['POST', { etag: 'A12.v1', reply: { type: 'later', until } }],
+    ]);
   });
 
   it('sends only resolve and snooze to either agenda route (never dismiss, unsnooze, edit or add)', async () => {
@@ -186,7 +213,8 @@ describe('what the tools send', () => {
   it('puts a request id on every send, start, restart and agenda write (resolve, snooze) and on nothing else', async () => {
     const r = await everyCall();
     // Every write to an agenda board is applied once per request id (the route is idempotent): a resolve and a snooze both carry one.
-    const answers = (call: { readonly path: string; readonly body?: unknown }): boolean => /\/agenda$/u.test(call.path);
+    const answers = (call: { readonly path: string; readonly body?: unknown }): boolean =>
+      /\/agenda$|^\/v1\/agendas\/[^/]+\/answer$/u.test(call.path);
     const writes = r.delegate.calls.filter(
       ({ call }) =>
         call.method === 'POST' &&

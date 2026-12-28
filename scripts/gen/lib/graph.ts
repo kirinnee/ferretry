@@ -282,6 +282,39 @@ export function chatSetClosedFindings(graph: StartGraph): Finding[] {
   return findings;
 }
 
+/**
+ * `starts-off-closed`: a plugin that starts off (`startsOff`) is missing on every fresh home, so nothing that starts on may
+ * NEED it (the daemon would refuse that plugin, or fall back to an older set), and it is never core or in the chat set, which
+ * no line of `plugins.yaml` turns off.
+ */
+export function startsOffClosedFindings(graph: StartGraph): Finding[] {
+  const check = 'starts-off-closed';
+  const findings: Finding[] = [];
+  const startsOff = (id: string): boolean => graph.manifests.get(id)?.startsOff === true;
+  for (const id of graph.ids) {
+    const manifest = graph.manifests.get(id) as Manifest;
+    if (startsOff(id)) {
+      if (isCore(id)) findings.push({ check, where: id, message: 'is core, which is always on: it cannot start off' });
+      if (manifest.chatSet === true)
+        findings.push({
+          check,
+          where: id,
+          message: 'is in the chat set, which simple mode keeps on: it cannot start off',
+        });
+      continue;
+    }
+    for (const token of tokens(manifest.needs))
+      for (const provider of graph.providers.get(token.name) ?? [])
+        if (startsOff(provider))
+          findings.push({
+            check,
+            where: id,
+            message: `needs "${token.name}", provided by ${provider}, which starts off`,
+          });
+  }
+  return findings;
+}
+
 /** What the kept set (core + chat set) must still PROVIDE, or simple mode strands a chat (docs/simple-mode.md). */
 export interface SimpleModeNeeds {
   /** hook name → the keys some kept plugin must take */

@@ -7,6 +7,7 @@
  */
 
 import { useId, useRef, useState } from 'react';
+import { announcePanelReveal, daemonOfClient } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import './prompt-cards.css';
 import type { HarnessDialog, PermissionRequest } from '../../contract/index.ts';
@@ -20,8 +21,15 @@ import {
 import {
   PermissionPromptGone,
   answerPermissionRequest,
-  permissionOptionWords,
+  DENY_ONLY_QUESTION,
+  hasNoAllowRow,
+  DENY_ONLY_SENTENCE,
+  commandUnreadable,
+  noteBlocks,
+  offeredOptions,
   permissionWords,
+  requestOptionWords,
+  severalLinesReason,
 } from '../lib/permission-requests.ts';
 
 type Phase = 'idle' | 'sending' | 'answered' | 'gone' | 'stuck' | { readonly refused: string };
@@ -76,6 +84,34 @@ export interface CardProps {
   readonly onSettled?: () => void;
 }
 
+/**
+ * A call's note, line breaks kept. The server's words stand in a block of their own, visibly apart and labelled, and Claude's own
+ * lines stand outside it: a row a server wrote as "Claude Code says: …" is a row INSIDE its block, never Claude's line.
+ */
+function PermissionNote({ note }: { readonly note: string }) {
+  const blocks = noteBlocks(note);
+  const [only] = blocks;
+  if (only?.kind === 'plain' && blocks.length === 1) return <p data-permission-note="">{note}</p>;
+  return (
+    <div data-permission-note="">
+      {blocks.map(block =>
+        block.kind === 'server' ? (
+          <figure className="fy-prompt-card__server" data-permission-server-says="" key={`server: ${block.rows}`}>
+            <figcaption>The server says</figcaption>
+            <pre>{block.rows}</pre>
+          </figure>
+        ) : block.kind === 'claude' ? (
+          <p data-permission-claude-says="" key={`claude: ${block.text}`}>
+            <strong>Claude Code says:</strong> {block.text}
+          </p>
+        ) : (
+          <p key={`plain: ${block.text}`}>{block.text}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function PermissionCard({
   client,
   ferret,
@@ -88,6 +124,11 @@ export function PermissionCard({
   const busy = phase === 'sending' || phase === 'answered' || phase === 'gone';
   const words = permissionWords(agentName, request);
   const text = phaseText(phase, agentName, 'prompt');
+  // A request with no allow row at all was made so by its RUNNER (an ACP ferret: no terminal): the card says the runner's own sentence
+  // and has no terminal to send a person to.
+  const noAllowRow = hasNoAllowRow(request);
+  const denyOnly = commandUnreadable(request) || noAllowRow;
+  const daemon = daemonOfClient(client);
   return (
     <section
       aria-labelledby={headingId}
@@ -97,11 +138,26 @@ export function PermissionCard({
     >
       <p id={headingId}>
         {words.lead}
-        {words.what === undefined ? null : <code> {words.what}</code>}
+        {words.what === undefined ? null : (
+          <>
+            {' '}
+            {/* Drawn exactly as it runs, line breaks and spaces kept: joined, a second line reads as part of a comment on the first. */}
+            <code data-lines={words.what.includes('\n') ? 'many' : 'one'}>{words.what}</code>
+          </>
+        )}
       </p>
+      {words.says === undefined ? null : <p data-permission-says="">The agent says: {words.says}</p>}
+      {words.note === undefined ? null : <PermissionNote note={words.note} />}
+      {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
+      {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
+      {denyOnly && !severalLinesReason(request) ? (
+        <p data-permission-deny-only="">
+          {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
+        </p>
+      ) : null}
       <div className="fy-prompt-card__options">
-        {request.options.map(option => {
-          const label = permissionOptionWords(option);
+        {offeredOptions(request).map(option => {
+          const label = requestOptionWords(request, option);
           return (
             <Button
               className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
@@ -127,6 +183,16 @@ export function PermissionCard({
             </Button>
           );
         })}
+        {denyOnly && !noAllowRow && daemon !== undefined ? (
+          <Button
+            className="!inline-block !h-auto max-w-full !whitespace-normal"
+            data-permission-open-terminal=""
+            onClick={() => announcePanelReveal({ daemon, ferret, panel: 'terminals.console' })}
+            type="button"
+          >
+            Open the terminal to answer
+          </Button>
+        ) : null}
       </div>
       {text === null ? null : <p role="status">{text}</p>}
     </section>
@@ -171,7 +237,7 @@ export function DialogCard({
             type="button"
           >
             {option.label}
-            {option.number === dialog.selected ? ' · default' : ''}
+            {dialog.options.length > 1 && option.number === dialog.selected ? ' · default' : ''}
             {option.grantsTrust ? <small> {harnessTrustNote(dialog)}</small> : null}
           </Button>
         ))}

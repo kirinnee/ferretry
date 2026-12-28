@@ -2,7 +2,7 @@ import type { SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 
 /**
- * Where an SSH host alias really goes: `github-atomi` in `git@github-atomi:Org/repo.git` is a name in `~/.ssh/config`
+ * Where an SSH host alias really goes: `github-acorn` in `git@github-acorn:Org/repo.git` is a name in `~/.ssh/config`
  * whose `HostName` is `github.com`. `null` when it cannot be told (ssh missing, failed, timed out, printed no host).
  */
 export type HostOf = (alias: string) => Promise<string | null>;

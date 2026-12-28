@@ -11,6 +11,7 @@ import manifest from '../manifest.ts';
 import { detailLines, lockLines, nixLines, summaryLines } from './lib/render.ts';
 
 const OK = 0;
+const FAILED = 1;
 const USAGE = 2;
 
 const wantsJson = (invocation: VerbInvocation): boolean => invocation.options.json === true;
@@ -87,13 +88,19 @@ export default implementCli(manifest, {
             return OK;
           }
           const added = await client.call<ShellAdded>('POST /v1/shells', { body: { name, item } });
-          const lines = [
-            `${name} is pinned:`,
-            ...lockLines(added.lock),
-            ...(added.held === undefined ? [] : ['waiting for your confirmation:', ...added.held]),
-          ];
+          // A HELD add stored no lock (the daemon writes it only once the config edit is in effect): it is not pinned, and
+          // after the owner confirms the edit, `relock` is what pins it. The exit code says it is not done, as for every held change.
+          const lines =
+            added.held === undefined
+              ? [`${name} is pinned:`, ...lockLines(added.lock)]
+              : [
+                  `${name} is waiting for owner confirmation:`,
+                  ...lockLines(added.lock),
+                  ...added.held,
+                  `it is not pinned yet: after the owner confirms the held config edit, run \`fy shell relock ${name}\` to pin it`,
+                ];
           print(added, lines, invocation);
-          return OK;
+          return added.held === undefined ? OK : FAILED;
         },
 
         'shell relock': async invocation => {
@@ -128,11 +135,12 @@ export default implementCli(manifest, {
               ...lockLines(locked.lock),
               ...(locked.held === undefined
                 ? []
-                : [...locked.held, 'confirm the held config edit, then run relock again']),
+                : [...locked.held, `confirm the held config edit, then run \`fy shell relock ${name} --yes\``]),
             ],
             invocation,
           );
-          return OK;
+          // Held: the lock was not stored, so what was asked is not in effect, and the exit code says so (as config set does).
+          return locked.held === undefined ? OK : FAILED;
         },
 
         'shell build': async invocation => {

@@ -23,6 +23,8 @@ export interface AgendaWriting extends AgendaBrief {
 const TICKET_ID = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/gu;
 const NUMBERED_REFERENCE = /(?:^|[\s(])#[A-Za-z]?\d+\b/gu;
 const URL = /\bhttps?:\/\/\S+/giu;
+/** A link that says what it is: `[words](address)`. */
+const NAMED_LINK = /\[[^\]]*\]\(<?https?:\/\/[^\s>]+>?\)/giu;
 const FILE_PATH =
   /(?:^|[\s(`"'])(?:~|\.{1,2})?\/[\w.@-]+(?:\/[\w.@-]+)+|\b[\w.@-]+(?:\/[\w.@-]+)+\.(?:ts|tsx|js|jsx|json|md|ya?ml|sh|rs|go|toml|nix)\b/gu;
 const ACRONYM = /\b[A-Z]{2,6}\b/gu;
@@ -85,6 +87,10 @@ function fieldsOf(item: AgendaWriting): Field[] {
   });
   return fields;
 }
+
+/** The parts an item draws as plain words: a link written there shows its signs and cannot be pressed. */
+const drawnPlain = ({ name }: Field): boolean =>
+  name === 'title' || name === 'ask' || name === 'recommendation' || name.startsWith('answer "');
 
 /** The words a `terms` entry defines, upper-cased so `oci` defines `OCI`. */
 function definedTerms(item: AgendaWriting): ReadonlySet<string> {
@@ -233,30 +239,32 @@ function isCoveredByTerm(word: string, defined: ReadonlySet<string>): boolean {
  */
 export function lintAgendaWriting(item: AgendaWriting): string[] {
   const warnings: string[] = [];
-  const fields = fieldsOf(item);
+  const written = fieldsOf(item);
+  // An address is where a link goes, not words: it is no id, no path and no capitals to explain.
+  const fields = written.map(field => ({ ...field, text: field.text.replaceAll(URL, ' ') }));
   const defined = definedTerms(item);
   const ask = item.subject.trim();
   const title = item.title?.trim() ?? '';
 
   if (title === '') {
     warnings.push(
-      `no title: fix it with \`show <id> --yaml\` → \`patch <id> --file\`, setting \`title\` ("<what this is about>") — a few plain words, under ${AGENDA_PUSH_TITLE_LENGTH} characters; it is the notification heading`,
+      `no title: fix it with \`show <id> --yaml\` → \`put <id> --file\`, setting \`title\` ("<what this is about>") — a few plain words, under ${AGENDA_PUSH_TITLE_LENGTH} characters; it is the notification heading`,
     );
   } else if (title.length > AGENDA_PUSH_TITLE_LENGTH) {
     warnings.push(
-      `title is ${title.length} characters; keep it under ${AGENDA_PUSH_TITLE_LENGTH} so a lock screen shows it whole: what the item is about, not the question (--title)`,
+      `title is ${title.length} characters; keep it under ${AGENDA_PUSH_TITLE_LENGTH} so a lock screen shows it whole: what the item is about, not the question`,
     );
   }
 
   if (ask.length > AGENDA_ASK_TARGET_LENGTH) {
     warnings.push(
-      `ask is ${ask.length} characters; keep it to about ${AGENDA_ASK_TARGET_LENGTH}: a short title of the one question or action, answer first; move the detail to --body (or --context)`,
+      `ask is ${ask.length} characters; keep it to about ${AGENDA_ASK_TARGET_LENGTH}: a short title of the one question or action, answer first; move the detail to a tab (or to \`context\`)`,
     );
   }
 
   if (isDecision(item) && isBlank(item.premise) && isBlank(item.context)) {
     warnings.push(
-      'a reader opening this cold cannot tell what is going on — add premise points (the situation, one bullet each) at the top of `context`, then the facts around it: fix it with `show <id> --yaml` → `patch <id> --file`',
+      'a reader opening this cold cannot tell what is going on — add premise points (the situation, one bullet each) at the top of `context`, then the facts around it: fix it with `show <id> --yaml` → `put <id> --file`',
     );
   }
 
@@ -286,31 +294,41 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
     );
   }
 
-  const urls = collect(fields, URL);
-  if (urls.size > 0) {
+  const unlinked = collect(written.filter(drawnPlain), URL);
+  if (unlinked.size > 0) {
     warnings.push(
-      `links (${quoted([...urls.keys()])}) in ${whereFound(urls)}: put URLs in links and name them in words in the text`,
+      `addresses (${quoted([...unlinked.keys()])}) in ${whereFound(unlinked)}: a link does not work there; say it in words and put the link into why, context or where we are`,
+    );
+  }
+
+  const bare = collect(
+    written
+      .filter(field => !drawnPlain(field))
+      .map(field => ({ ...field, text: field.text.replaceAll(NAMED_LINK, ' ') })),
+    URL,
+  );
+  if (bare.size > 0) {
+    warnings.push(
+      `addresses with no words (${quoted([...bare.keys()])}) in ${whereFound(bare)}: keep each link in its sentence and name it there — [what it is](address)`,
     );
   }
 
   const paths = collect(fields, FILE_PATH);
   if (paths.size > 0) {
-    warnings.push(
-      `file paths (${quoted([...paths.keys()])}) in ${whereFound(paths)}: say what the file does in words; put the path in links`,
-    );
+    warnings.push(`file paths (${quoted([...paths.keys()])}) in ${whereFound(paths)}: say what the file does in words`);
   }
 
   const unexplainedLinks = (item.links ?? []).filter(entry => isBlank(entry.meaning));
   if (unexplainedLinks.length > 0) {
     const names = unexplainedLinks.map(entry => entry.label ?? entry.target);
     warnings.push(
-      `links without a meaning (${quoted(names)}): say what ${names.length === 1 ? 'it is' : 'each is'}, in plain words — --link "label=target=meaning" — because the item's terms-and-references table shows the meaning, not the address`,
+      `links without a meaning (${quoted(names)}): say what ${names.length === 1 ? 'it is' : 'each is'}, in plain words — best inside the sentence it belongs to, [what it is](address)`,
     );
   }
 
   const prose = fields.map(field => ({
     ...field,
-    text: field.text.replaceAll(TICKET_ID, ' ').replaceAll(URL, ' ').replaceAll(FILE_PATH, ' '),
+    text: field.text.replaceAll(TICKET_ID, ' ').replaceAll(FILE_PATH, ' '),
   }));
   const acronyms = collect(
     prose,
@@ -353,7 +371,7 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
   const sections = sectionCount(body);
   if (body.length > AGENDA_MIXED_BODY_LENGTH && sections >= AGENDA_MIXED_BODY_SECTIONS) {
     warnings.push(
-      `the body has ${String(sections)} sections in ${String(body.length)} characters: if they are different kinds (steps, status, results…), give each its own entry under \`tabs\` (fix it with \`show <id> --yaml\` → \`patch <id> --file\`); keep a continuous report, where each part builds on the last, as one tab`,
+      `the body has ${String(sections)} sections in ${String(body.length)} characters: if they are different kinds (steps, status, results…), give each its own entry under \`tabs\` (fix it with \`show <id> --yaml\` → \`put <id> --file\`); keep a continuous report, where each part builds on the last, as one tab`,
     );
   }
   return warnings;

@@ -29,12 +29,14 @@ describe('plan: what to do about a watch now', () => {
 describe('settle: one finished check', () => {
   const { clock } = virtualClock();
   const input = (over: Record<string, unknown> = {}) => ({
+    task: 'F12',
     spec: spec(),
     stats: emptyStats(at(0)),
     brokenReported: false,
     observation: quiet(clock),
     tick: at(0),
     brokenAfter: 3,
+    told: 0,
     format: pacificTime,
     ...over,
   });
@@ -63,6 +65,74 @@ describe('settle: one finished check', () => {
     expect(settled.brokenReported).toBe(true);
   });
 
+  test('one thing that happened wakes once: the same answer again, and a number that stays past its limit', () => {
+    const alarm = (fingerprint: string, over: object = {}) => quiet(clock, { exitCode: 1, fingerprint, ...over });
+    const run = (rules: unknown[], observations: readonly (readonly [ReturnType<typeof quiet>, number])[]) => {
+      let stats = emptyStats(at(0));
+      let last: string | undefined;
+      return observations.map(([observation, minute]) => {
+        const settled = settle(input({ spec: spec({ rules }), stats, observation, tick: at(minute * 60_000), last }));
+        stats = settled.stats;
+        last = settled.reason;
+        expect(settled.outcome === 'wake' || settled.wake === undefined).toBe(true);
+        return settled.wake !== undefined;
+      });
+    };
+    const failed = [{ kind: 'exit-nonzero' }];
+    const fine = quiet(clock, { fingerprint: 'fine' });
+    // the same failure twice; another failure; a good run; the first failure again
+    const story = [alarm('a'), alarm('a'), alarm('b'), fine, alarm('a')].map((each, i) => [each, i] as const);
+    expect(run(failed, story)).toEqual([true, false, true, false, true]);
+    // still going on the next day: told once more, then quiet again
+    expect(
+      run(failed, [
+        [alarm('a'), 0],
+        [alarm('a'), 1439],
+        [alarm('a'), 1441],
+        [alarm('a'), 1442],
+      ]),
+    ).toEqual([true, false, true, false]);
+    const slow = (value: number) => alarm(String(value), { value });
+    const limit = [{ kind: 'threshold', op: 'above', limit: 500 }];
+    expect(
+      run(limit, [
+        [slow(820), 0],
+        [slow(831), 1],
+        [slow(100), 2],
+        [slow(900), 3],
+      ]),
+    ).toEqual([true, false, false, true]);
+    // two limits: the second one is told although the first is still past, and the wake names both
+    const two = [limit[0], { kind: 'threshold', op: 'above', limit: 900 }];
+    expect(
+      run(two, [
+        [slow(820), 0],
+        [slow(950), 1],
+        [slow(960), 2],
+        [slow(820), 3],
+      ]),
+    ).toEqual([true, true, false, true]);
+    expect(settle(input({ spec: spec({ rules: two }), observation: slow(950) })).wake).toContain('over 500, over 900');
+    // a check that sees again what was told never reads as quiet, and says so in the Log
+    const told = settle(input({ spec: spec({ rules: failed }), observation: alarm('a') }));
+    expect(told.wake).toContain('once a day');
+    // and it says how to hear of it at once after a cure
+    expect(told.wake).toContain('`fy watch heard F12`');
+    const again = settle(
+      input({
+        spec: spec({ rules: failed }),
+        stats: told.stats,
+        last: told.reason,
+        observation: alarm('a'),
+        tick: at(60_000),
+      }),
+    );
+    // while a wake is still owed nothing was told yet
+    const away = { stats: told.stats, last: told.reason, observation: alarm('a'), tick: at(60_000), owed: true };
+    expect(settle(input({ spec: spec({ rules: failed }), ...away })).wake).toBeDefined();
+    expect([again.outcome, again.reason.endsWith('(already reported)')]).toEqual(['wake', true]);
+  });
+
   test('the wake line says the time in Pacific time', () => {
     const stats = {
       ...emptyStats(at(0)),
@@ -78,12 +148,14 @@ describe('settle: one finished check', () => {
 describe('settle: the filters’ verdicts (E13)', () => {
   const { clock } = virtualClock();
   const base = {
+    task: 'F12',
     spec: spec({ rules: [], decisionApi: true, modelFilter: true }),
     stats: emptyStats(at(0)),
     brokenReported: false,
     observation: quiet(clock),
     tick: at(0),
     brokenAfter: 3,
+    told: 0,
     format: pacificTime,
   };
 

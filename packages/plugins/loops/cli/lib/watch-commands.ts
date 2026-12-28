@@ -1,5 +1,5 @@
 /**
- * `fy watch start|stop|show|approve` (E12). A watch is built from flags, then sent whole: the daemon parses it (a typo is a 400)
+ * `fy watch start|stop|show|heard|approve` (E12). A watch is built from flags, then sent whole: the daemon parses it (a typo is a 400)
  * and decides who may do what. Each write mints one request id, so a retry is the same request.
  */
 import {
@@ -9,13 +9,15 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
-import { LoopsEndpoints, type WatchRow } from '../../contract/index.ts';
+import { readTask, readTopicTree } from '@ferretry/plugin-board/contract';
+import { MAX_WATCH_MESSAGES, type WatchRow, WatchEndpoints } from '../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 
 const OK = 0;
 const USAGE = 2;
 const DEFAULT_TIMEOUT_SEC = 30;
 
-type WatchVerb = 'watch start' | 'watch stop' | 'watch show' | 'watch approve';
+type WatchVerb = 'watch start' | 'watch stop' | 'watch show' | 'watch heard' | 'watch approve';
 
 const textOf = (invocation: VerbInvocation, name: string): string | undefined => {
   const value = invocation.options[name];
@@ -63,14 +65,55 @@ export const printable = (text: string): string =>
     char === '\t' ? char : `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`,
   );
 
+/** An instant in Pacific time, as the card shows it. */
+const pacificAt = (instant: string): string =>
+  `${new Date(instant).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' })} Pacific`;
+
+/**
+ * What the status line says to whoever reads it, a lead included: only the OWNER approves, on his agenda item or by typing the command
+ * himself (the daemon refuses a ferret). A watch whose folder cannot be read cannot be approved now, so it names no command.
+ */
+const statusOf = (row: WatchRow): string => {
+  // A watch that is over waits for nobody: it says what it is.
+  if (row.state !== 'active') return `${row.state}: nothing runs`;
+  if (row.approval === 'approved')
+    return row.folder === undefined
+      ? 'approved, but the folder cannot be read now: nothing runs until it can'
+      : 'approved';
+  return row.folder === undefined
+    ? "WAITING FOR THE OWNER: it cannot be approved now, the lead's folder cannot be read; nothing runs"
+    : `WAITING FOR THE OWNER: only the owner approves this, on its agenda item or by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} themselves; nothing runs until then`;
+};
+
+const spent = (row: WatchRow): boolean => (row.messagesToday ?? 0) >= MAX_WATCH_MESSAGES;
+const messagesWords = (row: WatchRow): string =>
+  `${String(row.messagesToday ?? 0)} of ${String(MAX_WATCH_MESSAGES)} today${spent(row) ? ': what the checks find next waits in the Log' : ''}`;
+
+/** The lead of the topic a task is on, or the sentence that says why there is none to wake. */
+const topicLead = async (
+  client: PluginClient,
+  taskId: string,
+): Promise<{ readonly lead: string } | { readonly why: string }> => {
+  const name = 'name the ferret to wake: --wake <ferret>';
+  const { card: task } = readTask(await client.call('GET /v1/board/tasks/:taskId', { params: { taskId } }));
+  // A task that is not triaged yet holds the topic it was made for beside its Work block.
+  const topic = task.effectiveTopic ?? task.topic;
+  if (topic == null) return { why: `${taskId} is on no topic, so it has no lead: ${name}` };
+  const { lead } = readTopicTree(await client.call('GET /v1/board/topics/:ask', { params: { ask: topic.id } })).topic;
+  return lead === undefined ? { why: `the topic of ${taskId} has no lead: ${name}` } : { lead };
+};
+
 function renderWatch(row: WatchRow): string {
   const s = row.stats;
   const lines = [
-    `${row.task}  ${row.state}  ${row.approval === 'approved' ? 'approved' : 'WAITING FOR THE OWNER: nothing runs until `fy watch approve`'}`,
+    `${row.task}  ${row.state}  ${statusOf(row)}`,
     `probe: ${row.spec.probe.kind}  ${printable(row.spec.probe.target)}  (every ${String(row.spec.everySec)} s, timeout ${String(row.spec.probe.timeoutSec)} s)`,
+    `started: ${pacificAt(s.startedAt)}   runs as ${printable(row.lead)} in ${row.folder === undefined ? 'a folder that cannot be read now' : printable(row.folder)}`,
+    `folder: ${row.folder === undefined ? 'cannot be read' : printable(row.folder)}`,
     `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
     `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
     `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
+    ...(row.messagesToday === undefined ? [] : [`messages: ${messagesWords(row)}`]),
     `digest: ${row.digest}`,
   ];
   for (const check of row.recent.slice(0, 5))
@@ -84,7 +127,7 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
     return USAGE;
   };
   const headers = () => ({ 'x-fy-request-id': crypto.randomUUID() });
-  const api = endpointsClient(LoopsEndpoints, client);
+  const api = endpointsClient(WatchEndpoints, client);
   const print = (invocation: VerbInvocation, row: WatchRow): number => {
     io.out(has(invocation, 'json') ? `${JSON.stringify(row)}\n` : renderWatch(row));
     return OK;
@@ -107,12 +150,18 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
         rules.push(parsed.rule);
       }
       const until = textOf(invocation, 'until');
+      let wake = textOf(invocation, 'wake');
+      if (wake === undefined) {
+        const found = await topicLead(client, id);
+        if ('why' in found) return usage(found.why);
+        wake = found.lead;
+      }
       const spec = {
         probe: { kind: textOf(invocation, 'probe'), target: textOf(invocation, 'target'), timeoutSec: timeout },
         everySec: every,
         window: until === undefined ? 'forever' : { until },
         rules,
-        wake: textOf(invocation, 'wake'),
+        wake,
         decisionApi: has(invocation, 'api'),
         modelFilter: has(invocation, 'model'),
       };
@@ -124,18 +173,31 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
     'watch stop': async invocation => {
       const id = task(invocation);
       if (id === undefined) return usage('name the task (for example F12)');
-      return print(invocation, await api.stopWatch({ params: { task: id }, headers: headers() }));
+      return print(invocation, await api.stopWatch({ params: { task: id }, body: {}, headers: headers() }));
     },
     'watch show': async invocation => {
       const id = task(invocation);
       if (id === undefined) return usage('name the task (for example F12)');
       return print(invocation, await api.watch({ params: { task: id } }));
     },
+    'watch heard': async invocation => {
+      const id = task(invocation);
+      if (id === undefined) return usage('name the task (for example F12)');
+      const row = await api.heardWatch({ params: { task: id }, headers: headers() });
+      io.out(
+        has(invocation, 'json')
+          ? `${JSON.stringify(row)}\n`
+          : spent(row)
+            ? `${row.task}'s watch starts fresh, but it sent ${messagesWords(row)}.\n`
+            : `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
+      );
+      return OK;
+    },
     'watch approve': async invocation => {
       const id = task(invocation);
       const digest = textOf(invocation, 'digest');
       if (id === undefined || digest === undefined)
-        return usage('name the task and the --digest `fy watch show` printed');
+        return usage(`name the task and the --digest \`${SHOWN_COMMANDS.watchShow('<task>')}\` printed`);
       return print(invocation, await api.approveWatch({ params: { task: id }, body: { digest }, headers: headers() }));
     },
   };

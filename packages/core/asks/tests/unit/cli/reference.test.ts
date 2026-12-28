@@ -11,11 +11,11 @@ describe('attention references', () => {
     should(actual).equal('^A3');
   });
 
-  it('should accept either sigil and none at all', () => {
+  it('should accept ^ and none at all; ! and ? are no reference', () => {
     // Act + Assert — both styles circulate; rejecting one only punishes a copy-paste.
     should(parseAgendaReference('^A3')).equal('A3');
-    should(parseAgendaReference('!A3')).equal('A3'); // the legacy alias: read, never written
-    should(parseAgendaReference('?A3')).equal('A3');
+    should(() => parseAgendaReference('!A3')).throw();
+    should(() => parseAgendaReference('?A3')).throw();
     should(parseAgendaReference('A3')).equal('A3');
     should(parseAgendaReference('  ^A12  ')).equal('A12');
   });

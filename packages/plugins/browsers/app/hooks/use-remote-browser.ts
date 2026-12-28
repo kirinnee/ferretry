@@ -15,7 +15,12 @@
  */
 
 import { STEP_UP_REQUIRED_CODE, UNLOCK_REQUIRED_CODE } from '@ferretry/core-gate/contract';
-import type { BrowserAction, BrowserActionResult, BrowserStatus } from '../../contract/wire/browser.ts';
+import {
+  BROWSER_NO_CHROME_CODE,
+  type BrowserAction,
+  type BrowserActionResult,
+  type BrowserStatus,
+} from '../../contract/wire/browser.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from '../lib/scope.ts';
@@ -66,6 +71,8 @@ export interface RemoteBrowserModel {
   readonly busy: boolean;
   /** The last answer was the daemon asking for this device's passkey: the browser's state is unknown, not stopped. */
   readonly needsPasskey: boolean;
+  /** `error` is the daemon saying THIS computer has no Chrome (its own code, never read out of the words): the panel offers the way to get one. */
+  readonly noChrome: boolean;
   readonly runAction: (action: BrowserAction) => void;
   /**
    * Has a live picture that stopped started again, for everybody who watches the page. `true` when it is being asked for: a picture, or
@@ -78,6 +85,10 @@ export interface RemoteBrowserModel {
 }
 
 const failureMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const failureCode = (error: unknown): string | undefined => {
+  const code = typeof error === 'object' && error !== null ? (error as { readonly code?: unknown }).code : undefined;
+  return typeof code === 'string' ? code : undefined;
+};
 
 /**
  * Whether a failure is the daemon waiting for this device's passkey (a step-up or an unlock), which is a thing the
@@ -99,7 +110,9 @@ export function useRemoteBrowser({
 }: UseRemoteBrowserOptions): RemoteBrowserModel {
   const transport = injectedTransport ?? DEFAULT_TRANSPORT;
   const [status, setStatus] = useState<BrowserStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** What went wrong, and the daemon's own code for it when it gave one: the two live and die together. */
+  const [failure, setFailure] = useState<{ readonly message: string; readonly code?: string } | null>(null);
+  const error = failure?.message ?? null;
   const [busy, setBusy] = useState(false);
   const [needsPasskey, setNeedsPasskey] = useState(false);
   const generationRef = useRef(0);
@@ -127,7 +140,7 @@ export function useRemoteBrowser({
     generationRef.current += 1;
     mutationsRef.current = 0;
     if (status !== null) setStatus(null);
-    if (error !== null) setError(null);
+    if (failure !== null) setFailure(null);
     if (busy) setBusy(false);
     if (needsPasskey) setNeedsPasskey(false);
   }
@@ -136,12 +149,13 @@ export function useRemoteBrowser({
     if (generation !== generationRef.current) return;
     setStatus(next);
     setNeedsPasskey(false);
-    if (next.state === 'error') setError(next.error);
+    if (next.state === 'error') setFailure({ message: next.error });
   }, []);
 
   const fail = useCallback((generation: number, caught: unknown): void => {
     if (generation !== generationRef.current) return;
-    setError(failureMessage(caught));
+    const code = failureCode(caught);
+    setFailure({ message: failureMessage(caught), ...(code === undefined ? {} : { code }) });
     setNeedsPasskey(wantsPasskey(caught));
   }, []);
 
@@ -168,7 +182,7 @@ export function useRemoteBrowser({
       const scopeEpochAtLaunch = scopeEpochRef.current;
       mutationsRef.current += 1;
       setBusy(true);
-      setError(null);
+      setFailure(null);
       return transport
         .runAction(daemon, scope, action)
         .then(result => {
@@ -216,8 +230,9 @@ export function useRemoteBrowser({
     };
   }, [isActive, pollIntervalMs, refresh, schedule]);
 
-  const reportError = useCallback((message: string) => setError(message), []);
-  const clearError = useCallback(() => setError(null), []);
+  const reportError = useCallback((message: string) => setFailure({ message }), []);
+  const clearError = useCallback(() => setFailure(null), []);
 
-  return { status, error, busy, needsPasskey, runAction, reloadPicture, refresh, reportError, clearError };
+  const noChrome = failure?.code === BROWSER_NO_CHROME_CODE;
+  return { status, error, busy, needsPasskey, noChrome, runAction, reloadPicture, refresh, reportError, clearError };
 }

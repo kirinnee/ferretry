@@ -1120,6 +1120,10 @@ a passkey whatever either switch says, so what the unlock no longer guards is st
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
 off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
+**What "ask again for each act" does not reach yet:** an answer or approval on the agenda (a spec, a plan, a watch, a loop, an input) is gated by who acts and never by a capability, so it asks for no passkey again, whatever `stepUpOnActions` says; a sign-in approval does ask, because it is an act of the `secrets` permission (a grant approval always, a recipe or rule approval whenever the switch is on). The Security row says so in one line.
+
+**A device that only reads and chats (`fy pair --limited`) answers nothing on the agenda** (owner, 2026-12-24, on the agenda: "just read and chat"). The doors that answer, decide or write on it — `POST /v1/agendas/:id/answer`, `POST /v1/ferrets/:ferretId/agenda` (an answer, Later, dismiss, a new item), `POST /v1/machine/agenda`, `POST /v1/topics`, `PUT /v1/topics/:id`, a new item or a rewrite of one (`POST /v1/agendas`, `PUT /v1/agendas/:id`, `PUT /v1/ferrets/:ferretId/agenda/:id`), a tick (`PUT /v1/agendas/:id/ticks`), the end of a request (`POST /v1/requests/:id/end`), the Requests page's Later and Put away (`POST /v1/requests/:id/later`, `POST /v1/requests/:id/put-away`), clearing the agents' items (`POST /v1/agenda/clear-agents`), a ferret's rules (`POST /v1/ferrets/:ferretId/agenda-rules`) a lesson's accept, reject or edit (`POST /v1/lessons/proposals/:id`) and a ferret's agenda mode (`PATCH /v1/ferrets/:ferretId/agenda-mode`) — demand `fleet.configure` with `grantOnly: true`: **the grant must be held, daemon-wide and on the device, and nothing else is asked**. No passkey, whatever `stepUpOnActions` says (so the owner's full device feels nothing, the outbox's queued answers are not stopped by a prompt, and a voice or MCP server that answers through these routes keeps doing so); and the handler is handed no grants, so the call looks to it exactly as before — an approved tool update still waits for the host's Approve or a full device with a fresh passkey. A `--limited` device is refused `403 grant_device_not_granted` with "This device can read and chat. Answer on another one, or at the computer."; if the owner turned `fleet.configure` off for the whole machine, nobody is let in by a device and the refusal says the operator did it. Not refused: ferrets and leads (never governed), the host's key and `fy` on the computer, a connector, the admin token from outside. One test lists every route that says `grantOnly`; `scripts/validate/route-security.ts` treats adding it to a route that already had a demand as a loosening that needs the owner's accepted line.
+On the Board, `spec/approve` and `hold` ("more rounds") ask the same right in the handler, with the same words. A move of a task into work is as it was: it is recorded from any device, and starts a ferret by itself only when that device holds `fleet.configure` with a fresh passkey. **Not yet:** Stop, Resume and `POST /v1/watches/:task/stop` still admit a limited device (the program does not refuse them yet, and the app's buttons for them are not changed by this piece), and so do the Board's other moves and `POST /v1/tidy/close`. **The app does not change in this piece:** a limited device still draws its answer buttons and shows the refusal's words when one is pressed.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
@@ -1328,7 +1332,7 @@ A **test build** is one of exactly two things: a **try instance** (`scripts/loca
 owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
 the passkey was blocking testing). Both are compiled with a build-time fact,
 `TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
-variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
+variable or route. The preview is told apart from a try instance by its origin (one check, `testInstanceKind`), and from a real build of the same address by the switch alone; it also
 needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and an app connected to it shows "TEST INSTANCE · PREVIEW · no passkey".
 A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
 deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure
@@ -1393,7 +1397,7 @@ Turning the tunnel on or off is `pairing.configure`. `PUT /v1/tunnel` ([relay-pr
 §15) changes how OTHER devices reach this host — a public hostname on Cloudflare's edge in front of it —
 and how this host may be reached is the subject `pairing` already governs, beside `PATCH /v1/security`.
 So a governed caller (relay, tunnel, WebRTC, or a device on a loopback peer) needs that grant and a
-current step-up, the rule for every `configure` demand; the host's own `fy daemon tunnel on|off`, with
+current step-up, the rule for every `configure` demand; the host's own `fy tunnel on|off`, with
 the admin token over loopback, is ungoverned. It is not a host-only widen like the security settings:
 a tunnel reaches nobody who was not already paired — every session through it is the §6 handshake
 against the pinned identity, and pairing itself is refused on the tunnel listener — which is why the
@@ -1489,7 +1493,7 @@ from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.t
   the unlock where its own setting asks for one (a laptop; a phone's is off, [per device](#the-unlock-is-per-device)):
   it can do nothing until it unlocks, and then anything the daemon-wide document allows.
 - **A `fy pair --limited` code** gives the device that redeems it `fleet.use` only (`LIMITED_DEVICE_GRANTS`):
-  it can read the fleet and work with sessions (send, stop, resume, rename, signal, pin), and every other axis starts off until somebody widens it — so it cannot start, fork, move, hand over, revoke or restart a ferret (`fleet.configure`, [above](#the-ferret-writes-are-fleet-c58-sec3)).
+  it can read the fleet and chat with sessions (send, stop, resume, rename, signal, pin; the answer doors of the agenda refuse it, see below), and every other axis starts off until somebody widens it — so it cannot start, fork, move, hand over, revoke or restart a ferret (`fleet.configure`, [above](#the-ferret-writes-are-fleet-c58-sec3)).
   A full code minted from another device is refused unless that device holds every capability itself, so no
   device can pass on more than it holds; at the machine anything goes. The code carries the choice inside
   the daemon, never in the QR or the link.

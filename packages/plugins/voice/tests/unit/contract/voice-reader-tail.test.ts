@@ -107,6 +107,22 @@ describe('the reader over tail records', () => {
     expect(reader.record(said('<voice>New.</voice>', 'a10')).lines.map(line => line.text)).toEqual(['New.']);
   });
 
+  test('the first closed line of a NEWER message says `newer`; the person’s next message says `newTurn`; blocks of one message say neither', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    expect(reader.record(said('<voice>One.</voice>', 'a1')).newer).toBeUndefined();
+    const same = reader.record(said('<voice>One.</voice> <voice>Two.</voice>', 'a1'));
+    expect(same.lines.map(line => line.text)).toEqual(['Two.']);
+    expect(same.newer).toBeUndefined();
+    // A message with no voice line stops nothing; the next one that has a line is newer.
+    expect(reader.record(said('Plain words only.', 'a2')).newer).toBeUndefined();
+    const newer = reader.record(said('<voice>Found it.</voice>', 'a3'));
+    expect(newer.newer).toBe(true);
+    expect(newer.lines.map(line => line.text)).toEqual(['Found it.']);
+    const next = reader.record(user('u2'));
+    expect(next.newTurn).toBe(true);
+  });
+
   test('only the `end` label ends a turn: any other turn label (interrupted, aborted, ...) reads nothing', () => {
     const reader = createTailReader(closed);
     reader.record(user());

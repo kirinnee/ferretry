@@ -115,7 +115,7 @@ export class StepperHarness {
   readonly WithSkip = (): React.ReactNode => {
     const reading = useStepper(this.#client, 'd1', false, () => this.storage);
     return (
-      <div data-holding={String(reading.open)}>
+      <div data-holding={String(reading.holds)}>
         {reading.visible && reading.steps !== undefined ? (
           <StepperView onDismiss={reading.dismiss} onSkip={reading.skip} steps={reading.steps} />
         ) : null}

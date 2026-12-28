@@ -57,7 +57,18 @@ describe('what the prompt says about a work folder', () => {
     writeFileSync(join(root, '.git', 'HEAD'), 'ref: refs/heads/feat/x\n');
     mkdirSync(join(root, 'a', 'b'), { recursive: true });
     should(gitFacts(join(root, 'a', 'b'))).eql({ root, branch: 'feat/x' });
-    should(gitFacts(dir())).equal(undefined);
+    should(gitFacts(join(root, 'a', 'b'), root)).eql({ root, branch: 'feat/x' });
+  });
+
+  it('says there is no repository in a folder that has none, whatever lies above it', () => {
+    // The folder's own ceiling, in the test's OWN temp tree: a .git planted above it (a stranger's /tmp/.git is the same thing) is never reached.
+    const above = dir();
+    mkdirSync(join(above, '.git'));
+    const folder = join(above, 'work');
+    mkdirSync(folder);
+    should(gitFacts(folder)).eql({ root: above }); // with no ceiling the walk does find the .git above: that is what the ceiling is for
+    should(gitFacts(folder, folder)).equal(undefined);
+    should(gitFacts(join(folder, 'deeper'), folder)).equal(undefined);
   });
 
   it('lists skills and reads bounded instruction files, user first', () => {

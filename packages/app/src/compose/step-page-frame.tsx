@@ -54,6 +54,8 @@ export interface StepPageNext {
   readonly busy?: boolean;
   /** Drawn not at all: the page's own button is the way on (Back and Later stay). */
   readonly hidden?: boolean;
+  /** Drawn as an ordinary button: it is there, but staying on the page is the better choice. */
+  readonly plain?: boolean;
   /** Optional: a caller that routes elsewhere (a link, a form submit) may omit it. */
   readonly onClick?: () => void;
 }
@@ -156,7 +158,7 @@ export function StepPageFrame({
                 <Ferret className="fy-spf__ferret" pose={next.busy === true ? 'think' : pose} />
               )}
             </header>
-            {line === undefined ? null : <p className="fy-spf__line">{line}</p>}
+            {line === undefined || line === '' ? null : <p className="fy-spf__line">{line}</p>}
             <aside className="fy-spf__demo" aria-hidden="true" data-step-demo="" ref={setSlot}>
               {demo}
             </aside>
@@ -193,7 +195,7 @@ export function StepPageFrame({
                 )}
                 {next.hidden === true ? null : (
                   <Button
-                    variant="primary"
+                    variant={next.plain === true ? 'secondary' : 'primary'}
                     className="fy-spf__button"
                     disabled={locked}
                     onClick={settle.guard(next.onClick)}

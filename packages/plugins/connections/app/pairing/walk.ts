@@ -27,6 +27,8 @@ import {
   type PairingCarriers,
   type PairingLeg,
   type PairDirectInput,
+  RELAY_CLOSE_CODES,
+  RELAY_PLACES_TAKEN,
   RelayPairingRefusedError,
   RelaySessionError,
 } from '@ferretry/app';
@@ -135,13 +137,15 @@ export function pairingWalk(deps: PairingWalkDependencies): PairingCarriers {
             throw spentUnheard === undefined ? reason : new AmbiguousPairingError(reason);
           }
           if (reason instanceof PairingOutcomeUnknownError) spentUnheard ??= reason;
-          const code =
-            reason instanceof RelaySessionError
-              ? reason.code
-              : reason instanceof PairingOutcomeUnknownError && reason.cause instanceof RelaySessionError
-                ? reason.cause.code
-                : undefined;
-          legs.push({ kind: candidate.kind, address: candidate.address, ...(code === undefined ? {} : { code }) });
+          const ended = reason instanceof PairingOutcomeUnknownError ? reason.cause : reason;
+          const { code, message } = ended instanceof RelaySessionError ? ended : { code: undefined, message: '' };
+          const placesTaken = code === RELAY_CLOSE_CODES.rendezvousBusy && message.includes(RELAY_PLACES_TAKEN);
+          legs.push({
+            kind: candidate.kind,
+            address: candidate.address,
+            ...(code === undefined ? {} : { code }),
+            ...(placesTaken ? { placesTaken: true } : {}),
+          });
         }
       }
       if (spentUnheard !== undefined) throw spentUnheard;

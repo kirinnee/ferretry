@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { formatTaskRef } from '../../../contract/index.ts';
-import {
-  chatTaskLabel,
-  chatTasks,
-  chatChip,
-  chatDrawn,
-  chatSiblings,
-  descendantSessionIds,
-} from '../../../app/lib/board-chat.ts';
+import { chatTaskLabel, chatTasks, chatChip, chatDrawn, descendantSessionIds } from '../../../app/lib/board-chat.ts';
 import { NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
 import { boardModelOf, boardTask, laptop, originTask, workstation } from './board-support.ts';
 
@@ -56,7 +49,7 @@ describe('chatCards', () => {
     const tasks = chatTasks(await board(), who());
     expect(tasks.focus?.task.id).toBe('F18');
     expect(tasks.owned.map(group => [group.laneName, ids(group.cards.map(c => ({ card: c })))])).toEqual([
-      ['New', ['F21']],
+      ['Triage', ['F21']],
       ['Built', ['F20']],
     ]);
     expect(ids(tasks.children)).toEqual(['F30', 'F31', 'F32']);
@@ -116,7 +109,7 @@ describe('chatCards lanes (the Kanban)', () => {
   it('has one column per lane that holds a drawn card, in lane order, each card once', async () => {
     const tasks = chatTasks(await board(), who());
     expect(lanesOf(tasks)).toEqual([
-      ['New', 'backlog', ['F21', 'F32']],
+      ['Triage', 'backlog', ['F21', 'F32']],
       ['Spec', 'active', ['F18']],
       ['Doing', 'active', ['F30', 'F31']],
       ['Built', 'shipped', ['F20']],
@@ -136,23 +129,10 @@ describe('chatCards lanes (the Kanban)', () => {
   });
 });
 
-describe('chatDrawn and chatSiblings', () => {
+describe('chatDrawn', () => {
   it('lists the focus, then the owned cards, then the sub-ferrets’ cards, once each', async () => {
     const tasks = chatTasks(await board(), who());
     expect(chatDrawn(tasks).map(c => c.task.id)).toEqual(['F18', 'F21', 'F20', 'F30', 'F31', 'F32']);
-  });
-
-  it('gives the drawer each drawn card with its lane’s name', async () => {
-    const tasks = chatTasks(await board(), who());
-    const siblings = chatSiblings(tasks);
-    expect(siblings.map(s => [s.task.id, s.laneName])).toEqual([
-      ['F18', 'Spec'],
-      ['F21', 'New'],
-      ['F20', 'Built'],
-      ['F30', 'Doing'],
-      ['F31', 'Doing'],
-      ['F32', 'New'],
-    ]);
   });
 });
 
@@ -275,7 +255,7 @@ describe('chatCards and "Internal"', () => {
     expect(tasks.total).toBe(9);
     expect(tasks.hiddenAgents).toBe(1);
     expect(tasks.lanes.map(lane => [lane.name, lane.cards.map(c => c.task.id).sort()])).toEqual([
-      ['New', ['F137', 'F246', 'I7']],
+      ['Triage', ['F137', 'F246', 'I7']],
       ['Doing', ['F240', 'F559', 'F568']],
       ['Built', ['F283', 'F291', 'F304']],
     ]);

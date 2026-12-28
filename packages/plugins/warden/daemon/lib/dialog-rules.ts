@@ -35,11 +35,20 @@ function matches(source: string | undefined, text: string): boolean {
   }
 }
 
-/** The first rule that names this dialog by what Ferrets recorded of it; the live frame is checked separately. */
-export function ruleFor(dialog: ClearableDialogWords, rules: readonly DialogRule[]): DialogRule | undefined {
+/**
+ * The first rule that names this dialog by what Ferrets recorded of it. The record names a KIND and a tool, not the phrase a rule
+ * is about, so `aboutThisScreen` (the live frame) lets a rule whose own phrase this screen does not show be passed over: the
+ * built-in "dangerous rm" rule names every Claude Bash question and is about only the one that prints "Dangerous rm".
+ */
+export function ruleFor(
+  dialog: ClearableDialogWords,
+  rules: readonly DialogRule[],
+  aboutThisScreen: (rule: DialogRule) => boolean = () => true,
+): DialogRule | undefined {
   return rules.find(
     rule =>
       rule.kind === dialog.kind &&
+      aboutThisScreen(rule) &&
       dialog.harness === rule.harness &&
       (rule.rows !== 'none' || dialog.options.length === 0) &&
       matches(rule.title, dialog.title) &&

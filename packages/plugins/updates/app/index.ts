@@ -1,4 +1,4 @@
-import { type BackgroundViewProps, provideToShell, type ShellProvides } from '@ferretry/app';
+import { provideToShell, type ShellProvides } from '@ferretry/app';
 import type { AppComponent, PanelProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
@@ -26,18 +26,11 @@ const installAppPanel = lazyComponent<Record<string, never>>(
 ) as NonNullable<ShellProvides['deviceSettings']>[string];
 
 /**
- * The install offer's `background` toast (S5): mounted once per paired machine at the frame root, it draws on the
- * first machine's mount only, because the offer is this device's and not a machine's.
- */
-const installToast = lazyComponent<BackgroundViewProps>(
-  async () => (await import('./views/install-offer.tsx')).InstallToast as AppComponent<BackgroundViewProps>,
-) as NonNullable<ShellProvides['background']>[string];
-
-/**
  * Updates' app half: its Settings tab (how this daemon was installed, whether it is behind, the update and the
- * automatic-install switch), its two places on a computer's first page (the update that is ready, and the version at the foot), "What's new" (a Settings › This device
- * panel that owns the release-notes sheet, and the command bar entry that opens it), and the offer to install Ferretry
- * as an app — a `device.settings` panel and a `background` toast over the shell's install prompt.
+ * automatic-install switch), its two places on a computer's first page (the update that is ready — and, below it, the one quiet
+ * line that offers to install Ferretry as an app on a phone — and the version at the foot), "What's new" (a Settings › This device
+ * panel that owns the release-notes sheet, and the command bar entry that opens it), and Settings › This device › Install app
+ * (a `device.settings` panel over the shell's install prompt).
  */
 export default provideToShell(
   implementApp(manifest, {
@@ -72,6 +65,5 @@ export default provideToShell(
         return view.WhatsNewPanel as AppComponent<Record<string, never>>;
       }) as (props: Record<string, never>) => ReactNode,
     },
-    background: { 'install-offer': installToast },
   },
 );

@@ -1,34 +1,34 @@
 /**
- * THE "FINISH SETTING UP" BANNER (B5-19 S11): a project that was made without the wizard (a ferret started in a repo, a
- * confirmed discovery) has not been through its steps. The project page says so in one line, with the two ways on: the steps,
- * or the settings screen for a person who would rather edit than be walked. Drawn only once the settings file says the
- * setup is not finished: a file not read yet, or not readable, says nothing.
+ * THE "FINISH SETTING UP" LINE (B5-19 S11): a project that was made without the wizard (a ferret started in a repo, a
+ * confirmed discovery) has not been through its steps. The project page says so in ONE line (36 px, 44 on a phone) with one
+ * plain outline button, never filled (Start is the page's one filled button); Settings stands in the three dots. Drawn only once
+ * the settings file says the setup is not finished: a file not read yet, or not readable, says nothing.
  */
-import { Button } from '@ferretry/app/ui';
-import { bannerLine } from './settings-model.ts';
+import { Button, useLayoutMode } from '@ferretry/app/ui';
+import { bannerLine, bannerLinePhone } from './settings-model.ts';
 
 export interface SetupBannerProps {
   readonly name: string;
   readonly onOpenSteps: () => void;
-  readonly onOpenSettings: () => void;
 }
 
-export function SetupBanner({ name, onOpenSteps, onOpenSettings }: SetupBannerProps) {
+export function SetupBanner({ name, onOpenSteps }: SetupBannerProps) {
+  const phone = useLayoutMode() === 'drawer';
   return (
     <div
-      className="flex flex-wrap items-center gap-sm rounded-panel border border-border-strong bg-surface-2 px-panel py-2"
+      className="grid min-h-[36px] min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-sm rounded-panel bg-surface-2 py-0 pl-3 pr-1 max-md:min-h-[44px]"
       role="status"
       data-setup-banner=""
     >
-      <p className="m-0 min-w-0 flex-1 basis-64 text-ui font-medium text-fg">{bannerLine(name)}</p>
-      <div className="flex flex-wrap gap-sm">
-        <Button variant="primary" className="min-h-control" onClick={onOpenSteps} data-setup-steps="">
-          Open the steps
-        </Button>
-        <Button variant="outline" className="min-h-control" onClick={onOpenSettings} data-setup-settings="">
-          Open settings
-        </Button>
-      </div>
+      <p className="m-0 min-w-0 truncate text-ui font-medium text-fg">{phone ? bannerLinePhone : bannerLine(name)}</p>
+      <Button
+        variant="outline"
+        className="min-h-[28px] shrink-0 max-md:min-h-[36px]"
+        onClick={onOpenSteps}
+        data-setup-steps=""
+      >
+        {phone ? 'Finish' : 'Open the steps'}
+      </Button>
     </div>
   );
 }

@@ -12,7 +12,7 @@ import {
   wakeAdapter,
 } from '../../daemon/lib/rounds/adapters.ts';
 import { builderPrompt, fixerPrompt, reviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
-import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
+import { buildRunVerbs } from '../../../rounds/cli/lib/run-commands.ts';
 import type { CommandResult, RoundCommands } from '../../daemon/lib/rounds/ports.ts';
 import { HEAD_A, SPEC, digestOf, facts, pr } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';
@@ -179,8 +179,31 @@ describe('the runner on rows that are not what it wrote', () => {
     r.fakes.end(r.fakes.ferretOf(1, 'verify-fnd-1')); // and ends with no proof: the finding stays a note
     await r.ticks(3);
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
-    expect(told?.message).toContain('was NOT moved to built (the Board refused: its deadline has passed)');
-    expect(told?.message).toContain('1 finding(s) were code reading only and a verifier could not turn them');
+    expect(told?.message).toContain('NOT built (the Board refused: its deadline has passed): move it yourself');
+    expect(told?.message).toContain('1 small note: fy round show F12');
+  });
+
+  test('a round with only a low finding passes in round 1 with no verifier, and the pass says how many small notes were left', async () => {
+    const r = await rig();
+    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
+    const reviewer = await toReviewing(r);
+    await review(r, reviewer, 1, HEAD_A, 'ready', [
+      {
+        ...NEED,
+        severity: 'low',
+        evidence: [{ kind: 'code-reading', detail: 'a comment is above the wrong function' }],
+      },
+    ]);
+    await r.ticks(3);
+    expect((await r.run())?.state).toBe('passed');
+    expect(() => r.fakes.ferretOf(1, 'verify-fnd-1')).toThrow('no verify-fnd-1 was started');
+    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
+    expect(told?.message).toContain('1 small note: fy round show F12');
+    expect(told?.message).toContain('fy round show F12');
+    // The count is made when it is told: the stored pass message has no key an older build does not know (it would refuse the row).
+    const stored = (await r.ledger.outboxOf('F12')).find(row => row.kind === 'pass');
+    expect(stored?.message.type).toBe('pass');
+    expect(Object.keys(stored?.message ?? {})).not.toContain('small');
   });
 
   describe('what the pass notice says of the pull request', () => {
@@ -197,19 +220,19 @@ describe('the runner on rows that are not what it wrote', () => {
     };
 
     test('names the run’s own PR when repository, branch and the checked head agree', async () => {
-      expect(await noticeFor([pr(MINE, { revision: HEAD_A })])).toContain(`Pull request: ${MINE}.`);
+      expect(await noticeFor([pr(MINE, { revision: HEAD_A })])).toContain(`PR: ${MINE}.`);
     });
 
     test('says there is no live PR when the task has none', async () => {
       const notice = await noticeFor([]);
-      expect(notice).toContain('The task has no live pull request linked.');
-      expect(notice).not.toContain('none can be tied');
+      expect(notice).toContain('No pull request is linked.');
+      expect(notice).not.toContain('unclear');
     });
 
     test('says which when the task HAS PRs and none can be tied to this run: it does not claim there are none', async () => {
       const notice = await noticeFor([pr(MINE), pr('https://github.com/o/other/pull/8', { revision: HEAD_A })]);
-      expect(notice).toContain('2 live pull request link(s) but none can be tied to this run');
-      expect(notice).not.toContain('no live pull request');
+      expect(notice).toContain('Its pull request is unclear: find it.');
+      expect(notice).not.toContain('No pull request');
     });
   });
 
@@ -300,6 +323,13 @@ describe('the adapters over the plugins', () => {
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);
+    // The owner's own "no loop" is the Board's to tell; a Board that is not there says none.
+    const kept = boardAdapter(
+      () => ({ work: { ownerSaidNoLoop: async (id: string) => (id === 'F12' ? 'no loop' : undefined) } }) as never,
+    );
+    expect(await kept.ownerSaidNoLoop('F12')).toBe('no loop');
+    expect(await kept.ownerSaidNoLoop('F13')).toBeUndefined();
+    expect(await boardAdapter(() => undefined).ownerSaidNoLoop('F12')).toBeUndefined();
     await expect(boardAdapter(() => undefined).facts('F12')).rejects.toThrow('not running');
     await boardAdapter(() => undefined).note('F12', 'fy-lead', 'x');
   });
@@ -329,8 +359,34 @@ describe('the adapters over the plugins', () => {
     expect(await adapter.standing('a')).toBe('live');
     expect(await adapter.standing('b')).toBe('ended');
     expect(await adapter.standing('z')).toBe('gone');
-    expect(await adapter.leadExists('a')).toBe(true);
-    expect(await adapter.leadExists('z')).toBe(false);
+    // not found is GONE only with every record loaded; a roster still loading (or an unreadable record) is unknown
+    expect(await adapter.leadStanding('a')).toBe('live');
+    // a roster that cannot say it is complete (no `rosterComplete`) is not known yet
+    expect(await adapter.leadStanding('z')).toBe('unknown');
+    expect(await ferretsAdapter({ ...api, rosterComplete: async () => true } as never).leadStanding('z')).toBe('gone');
+    expect(await ferretsAdapter({ ...api, rosterComplete: async () => false } as never).leadStanding('z')).toBe(
+      'unknown',
+    );
+    expect(
+      await ferretsAdapter({
+        ...api,
+        rosterComplete: async () => {
+          throw new Error('unreadable');
+        },
+      } as never).leadStanding('z'),
+    ).toBe('unknown');
+    // the roster is asked FIRST: one that completes DURING the lookup may have missed the lead, so it is not known yet
+    let complete = false;
+    const completing = ferretsAdapter({
+      ...api,
+      get: async (id: string) => {
+        complete = true;
+        return await (api as { get: (id: string) => Promise<unknown> }).get(id);
+      },
+      rosterComplete: async () => complete,
+    } as never);
+    expect(await completing.leadStanding('z')).toBe('unknown');
+    expect(await completing.leadStanding('z')).toBe('gone');
     await adapter.stop('a', 'why');
     expect(stops[0]).toEqual(['a', 'polite', 'why']);
   });
@@ -370,7 +426,7 @@ describe('the adapters over the plugins', () => {
       project: () => undefined,
     });
     expect(limits.ceiling('p')).toEqual({ machine: 3, project: 4 });
-    expect(limits.roleMs('p')).toBe(30 * 60_000);
+    expect(limits.roleMs('p')).toBe(Number.POSITIVE_INFINITY); // no file: a role has only its own clock
     expect(await limits.gate('p')).toEqual({ open: true });
     const defaults = limitsAdapter({
       reconciler: { startGate: async () => ({ open: true as const }) },

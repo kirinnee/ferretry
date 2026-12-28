@@ -10,7 +10,7 @@
  *   - a test of each: "Talk to test" (10 s) and "Hear it", so the person hears what they chose before moving on.
  *
  * It is Settings › Voice › Voice mode drawn inside the step (`voice-mode-setup.tsx`, one implementation), so nothing here can
- * disagree with Settings. It is OPTIONAL and says so: the footer's primary is "Done" and its quiet action is "Skip", which moves on
+ * disagree with Settings. It is OPTIONAL and says so: the footer's primary is "Next" and its quiet action is "Skip for now", which moves on
  * leaving everything as it is, and the step's own Back and Later stay in the frame. Nothing here is saved by Next: each press is
  * the machine's own install or setting, or this device's own choice.
  */
@@ -42,10 +42,10 @@ export function MachineVoiceStep({ connection, step, createClient, talk, hear }:
   // its own), and the frame's own Later stays.
   useEffect(() => {
     step?.act?.({
-      label: 'Done',
+      label: 'Next',
       // The host's own moves: Next records `done` and goes on; skip records `skipped` and goes on (neither waits for an install).
       onClick: () => step.next(),
-      quiet: { label: 'Skip', onClick: () => step.skip('not-needed') },
+      quiet: { label: 'Skip for now', onClick: () => step.skip('not-needed') },
     });
     return () => step?.act?.(null);
   }, [step]);

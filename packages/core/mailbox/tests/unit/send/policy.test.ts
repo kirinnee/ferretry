@@ -93,7 +93,7 @@ describe('authorizeSend', () => {
 
 describe('routeSend', () => {
   it('revives a terminal session rather than typing into whatever pane survived it', () => {
-    for (const status of ['failed', 'stopped', 'completed'] as const)
+    for (const status of ['failed', 'stopped', 'completed', 'login_ended'] as const)
       should(routeSend(target({ status }), pane({ promptReady: true }))).equal('revive');
   });
 
@@ -357,9 +357,21 @@ describe('payload composition', () => {
     should(sendPayload('  ship it \n')).equal('ship it');
   });
 
-  it('sends a payload past the inline ceiling through a file', () => {
-    should(isFileBackedQueue('x'.repeat(1_001), defaultSessionSendSettings)).be.true();
-    should(isFileBackedQueue('x'.repeat(1_000), defaultSessionSendSettings)).be.false();
+  it('sends a payload past the inline ceiling through a file: 501 characters or more than 5 lines', () => {
+    should(defaultSessionSendSettings.nativeQueueInlineMaxChars).equal(500);
+    for (const [text, byFile] of [
+      ['x'.repeat(500), false],
+      ['x'.repeat(501), true],
+      ['a\nb\nc\nd\ne', false],
+      ['a\nb\nc\nd\ne\nf', true],
+      ['a\nb\nc\nd\ne\n', false],
+      ['a\nb\nc\nd\ne\n\n\n', false],
+      ['a\r\nb\r\nc\r\nd\r\ne', false],
+      ['a\r\nb\r\nc\r\nd\r\ne\r\nf', true],
+      ['a\n\nb\n\nc', false],
+      ['a\n\nb\n\nc\n\nd', true],
+    ] as const)
+      should(isFileBackedQueue(text, defaultSessionSendSettings)).equal(byFile);
   });
 
   it('points a composer at a file rather than typing what is in it', () => {

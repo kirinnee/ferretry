@@ -56,12 +56,16 @@ export interface ResolvedQuota {
   readonly weeklyPercent?: number;
   readonly fiveHourResetAt?: number;
   readonly weeklyResetAt?: number;
+  /** When THIS login's own reading was taken (an instant), when the daemon knows it. */
+  readonly readAt?: string;
   readonly atLimit?: boolean;
   readonly authOk?: boolean;
   /** An environment login's prepaid credit, when its provider reports one. */
   readonly balance?: ProviderQuotaBalance;
   /** This month's equivalent cost from the daemon's transcripts, when no provider endpoint answers. */
   readonly spendUsd?: number;
+  /** What the login is to the money (a plan or a key paid by use); absent when the daemon did not say. */
+  readonly billing?: 'plan' | 'key';
 }
 
 /**
@@ -127,10 +131,12 @@ export class DaemonUsageIndex {
         weeklyPercent: account.weeklyPercent,
         fiveHourResetAt: account.fiveHourResetAt,
         weeklyResetAt: account.weeklyResetAt,
+        ...(account.readAt === undefined ? {} : { readAt: account.readAt }),
         atLimit: account.atLimit,
         authOk: account.authOk,
         ...(account.balance === undefined ? {} : { balance: account.balance }),
         ...(account.spendUsd === undefined ? {} : { spendUsd: account.spendUsd }),
+        ...(account.billing === undefined ? {} : { billing: account.billing }),
       });
     }
     this.#feeds.set(daemonId, parsed.data);

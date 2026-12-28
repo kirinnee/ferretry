@@ -75,6 +75,13 @@ const impliedBirth = (ferret: Pick<ListedFerret, 'mode'>): FerretBirth =>
 export const isMine = (ferret: Pick<ListedFerret, 'mode' | 'birth'>): boolean =>
   ferret.birth === undefined ? modeOf(ferret) === 'interactive' : ferret.birth === 'person';
 
+/**
+ * Whether the ferret works in the BACKGROUND: on its own (`auto`), and started by an agent or the daemon. It puts nothing before the owner.
+ * Unlike {@link isMine}, a record that does not say who started it is NOT one: taken for one, a question of the owner's own ferret would be lost.
+ */
+export const isBackground = (ferret: Pick<ListedFerret, 'mode' | 'birth'>): boolean =>
+  modeOf(ferret) === 'auto' && ferret.birth !== undefined && ferret.birth !== 'person';
+
 const WaitingSchema = z.object({
   peerName: z.string().max(WAIT_TEXT_MAX).optional(),
   condition: z.string().max(WAIT_TEXT_MAX).optional(),

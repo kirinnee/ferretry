@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { budgetSentence, type WatchProjectView } from '../../../contract/index.ts';
 import { localTime } from '../pr-page/format.ts';
 import { PullRow } from './pull-row.tsx';
+import { CUT_BY_BYTES_WORDS, readSoFar } from './read-so-far.ts';
 import {
   agoLabel,
   EMPTY_WORDS,
@@ -24,10 +25,7 @@ import {
   REPOS_OPEN,
 } from './model.ts';
 import type { PullsClient } from '../../lib/client.ts';
-import { IssuesSection } from '../issues/issues-section.tsx';
-import { ReleasesSection } from '../releases/releases-section.tsx';
 import { WatchControls } from './watch-controls.tsx';
-import { WebhookSwitches } from './webhook-switches.tsx';
 
 interface Shared {
   readonly daemon: string;
@@ -174,6 +172,16 @@ export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...share
           <span>{budgetSentence(localTime(view.pausedUntil))}. The list below is what was seen before.</span>
         </p>
       )}
+      {view.watch && view.repos.some(each => each.bytesCut === true) && (
+        <p className="m-0 text-meta text-muted" data-pulls-cut="" role="status">
+          {CUT_BY_BYTES_WORDS}
+        </p>
+      )}
+      {view.watch && (view.waiting !== undefined || view.unreadable !== undefined) && (
+        <p className="m-0 text-meta text-muted" data-pulls-waiting="" role="status">
+          {readSoFar(view.repos.length, view.waiting ?? 0, view.unreadable ?? 0)}
+        </p>
+      )}
       {view.watch && <NeedsAccount view={view} />}
       {reason !== undefined && reason !== 'watch-off' && reason !== 'no-reader' && (
         <p className="m-0 text-meta text-muted" data-pulls-empty={reason}>
@@ -196,27 +204,8 @@ export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...share
             />
           );
         })}
-      {view.watch && (
-        <>
-          <ReleasesSection
-            client={client}
-            daemon={shared.daemon}
-            nowMs={shared.nowMs}
-            onOpen={shared.onOpen}
-            project={view.project}
-          />
-          <IssuesSection
-            client={client}
-            daemon={shared.daemon}
-            nowMs={shared.nowMs}
-            onOpen={shared.onOpen}
-            project={view.project}
-          />
-        </>
-      )}
       {/* At the foot: the PRs come first, the one quiet control after them (r11 S7). */}
       <WatchControls client={client} onChanged={onChanged} view={view} />
-      {view.watch && <WebhookSwitches client={client} project={view.project} />}
     </div>
   );
 }

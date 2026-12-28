@@ -23,6 +23,7 @@
  * (`runtime-tiles.tsx`); the roster, the draft and what the page is told are the same code either way.
  */
 
+import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import { daemonSettingsHref, viewerClock, viewerTime } from '@ferretry/app';
 import { Loading, SelectBox, type SelectOption } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -34,8 +35,15 @@ import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
 import { quotaParts } from '../lib/quota-text.ts';
-import { blockedReason, noneCanStartLine, readingIsOld, tileOrder } from '../lib/runtime-tile-model.ts';
-import { currentDaemon, followInApp } from '../features/fleet/shell/machine-route.ts';
+import {
+  blockedReason,
+  needsSetup,
+  noneCanStartButton,
+  noneCanStartWords,
+  readingIsOld,
+  tileOrder,
+} from '../lib/runtime-tile-model.ts';
+import { currentDaemon, followInApp, goInApp } from '../features/fleet/shell/machine-route.ts';
 import { supportedHarnessKeys } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
 import { Button, cn } from '../ui.ts';
@@ -50,9 +58,9 @@ import {
 } from '../lib/daemon-picker-model.ts';
 
 /** The harnesses a runtime can drive, in the order their groups are drawn; a harness it has no behaviour for follows, unusable. */
-const harnessOrder = (options: readonly AccountPickerOption[]): readonly PickerAccount['kind'][] => [
-  ...new Set([...supportedHarnessKeys(), ...options.map(option => option.kind)]),
-];
+const harnessOrder = (options: readonly AccountPickerOption[]): readonly PickerAccount['kind'][] =>
+  // The one tool order (Logins' tool-order.ts); a harness it does not name follows, in the order it arrived.
+  inToolOrder([...new Set([...supportedHarnessKeys(), ...options.map(option => option.kind)])], kind => kind);
 
 const HEALTH_TONE = {
   ok: 'text-ok',
@@ -128,7 +136,7 @@ const harnessGroups = (options: readonly AccountPickerOption[]) =>
 
 /**
  * A runtime's closed select lets its value wrap (a second line) instead of cutting it with an ellipsis: two runtimes of one
- * kind differ only at the END of their words (`Claude · signed in on this machine — kirin@example.com`), and a cut there
+ * kind differ only at the END of their words (`Claude (sam@example.com)`), and a cut there
  * would hide the one part that tells them apart.
  */
 export const WRAPPING_SELECT =
@@ -290,7 +298,8 @@ export function RuntimeSelect({
   const ready = !tiles || usageSettled;
   // The runtime the PERSON chose (a tile pressed or an arrow). It is never moved to another login for them: while it cannot be
   // chosen the draft is emptied instead, so Start says "Choose a runtime first", and it is taken back when it can be again.
-  const person = useRef<string | null>(null);
+  // A draft that opens on the very runtime it prefers was chosen before (a kept form after a reload): it is the person's too.
+  const person = useRef<string | null>(value !== '' && value === preferred ? value : null);
   const choose = (wrapper: string): void => {
     person.current = wrapper;
     onValueChange(wrapper);
@@ -392,9 +401,25 @@ export function RuntimeSelect({
   return (
     <div className="grid gap-xs">
       {tiles && offered.every(option => !option.available) ? (
-        <p className="m-0 text-ui leading-base text-fg-soft" data-runtime-none-can-start="" role="status">
-          {noneCanStartLine(offered, now, at => liftTime(at, now))}
-        </p>
+        <div
+          className="flex flex-wrap items-center justify-between gap-sm"
+          data-runtime-none-can-start=""
+          role="status"
+        >
+          <p className="m-0 min-w-[12rem] flex-1 text-ui leading-base text-fg-soft">
+            {noneCanStartWords(offered, now, at => liftTime(at, now))}
+          </p>
+          {daemon !== null && offered.some(needsSetup) ? (
+            <Button
+              data-runtime-set-up=""
+              onClick={() => goInApp(daemonSettingsHref(daemon, 'runtimes', 'runtimes'))}
+              type="button"
+              variant="primary"
+            >
+              {noneCanStartButton(offered)}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {tiles ? (
         <RuntimeTiles

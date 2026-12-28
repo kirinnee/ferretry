@@ -1,5 +1,10 @@
 import { tmpdir } from 'node:os';
-import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
+import {
+  DONE_WITHOUT_WORDS,
+  type FerretId,
+  type FerretsApi,
+  type FerretSummary,
+} from '@ferretry/core-ferrets/contract';
 import type { MailboxApi } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -34,7 +39,8 @@ import { maskedText, maskedTexts } from './lib/masked.ts';
 import type { ModelCatalogView } from './lib/catalog.ts';
 import { CleanUpService } from './lib/cleanup/service.ts';
 import { GuideFileService } from './lib/cleanup/file.ts';
-import { launchEnvironment, limitedParent, scratchDecision, startDecision } from './lib/hooks.ts';
+import { milliseconds } from '@ferretry/std';
+import { launchEnvironment, limitedParent, scratchDecision, startDecision, withinTime } from './lib/hooks.ts';
 import { ProbeCache } from './lib/probe.ts';
 import { PACK_ROUTING_MAX_AGE_MS, PackRoutingKeep } from './lib/routing-keep.ts';
 import { readFerretResult, ResultUncheckedError } from './lib/result.ts';
@@ -56,8 +62,8 @@ const BIN = 'fy';
 /** The temporary folders this machine has: the common ones, and its own `TMPDIR` (`os.tmpdir()`). */
 const SCRATCH_ROOTS: readonly string[] = [...COMMON_SCRATCH_ROOTS, tmpdir()];
 
-/** The summary a `signal done` with no message writes: not a result, so it reads as none. */
-const DEFAULT_COMPLETION_SUMMARY = 'Task completed; inspect chat and repository diff.\n';
+/** How long the routing line may take at a launch: past it the line is left out and the rest of Pack mode starts. */
+const ROUTING_DEADLINE_MS = 5000;
 
 /**
  * Packs (daemon half, §2.3): Pack mode. `recommend`, the pack table, the routing prompt and its clean-up ferret, each
@@ -128,7 +134,7 @@ export default implementDaemon(manifest, {
       const found = await readFerretResult(
         summary,
         async () => await ferrets().summary(ferret as FerretId),
-        DEFAULT_COMPLETION_SUMMARY,
+        DONE_WITHOUT_WORDS,
       );
       if (found.summary === undefined) return found;
       const text = found.summary;
@@ -433,6 +439,12 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
+        // `fy new --auto`: which runtime, model and effort to start on. Packs is the one owner of the order
+        // (`automaticOrder`); Ferrets starts exactly what this names and refuses when it names nothing.
+        'start.choose:packs': {
+          choose: async input => await service.choose(input),
+          preview: async input => await service.preview(input),
+        },
         // Admission (RULING #43): Packs' OWN yes here is the only thing that admits a helper; Ferrets refuses a child
         // Packs did not answer for. A started child's depth and how many its parent may have, whichever command started
         // it; a resume is answered yes without the limits, as today.
@@ -463,7 +475,10 @@ export default implementDaemon(manifest, {
                     ownSwitch: await switches.get(spec.ferret),
                     depth: await packFerrets.depth(spec.ferret),
                   },
-                  async () => await routingKeep.line(),
+                  async () =>
+                    await withinTime(routingKeep.line(), ROUTING_DEADLINE_MS, (ms, fn) =>
+                      kernel.clock.after(milliseconds(ms), fn),
+                    ),
                   message => kernel.log.warn(message),
                 );
                 return [{ kind: 'env' as const, env }];

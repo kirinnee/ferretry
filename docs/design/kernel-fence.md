@@ -24,6 +24,22 @@ ancestor identity proved again; the deletion still uses the original root guard 
 | `state/ferrets/sessions/<ferret>` and its `media`, `attachments`, `channel` scopes | Ferrets' own session files and remote media.                                    |
 | `fleet/<scope>`                                                                    | Runtimes' components and assets.                                                |
 
+## Other homes beside the live one
+
+A whole Ferretry folder can stand beside the live one, with the same vault, key and logins. The fence holds each of them as it
+holds the home, by the name of this daemon's home and by identity. The names are one list, `isOtherHome` in
+`packages/core/kernel/contract/home.ts`:
+
+| Name behind the home                                          | Who makes it                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------- |
+| `-before-<YYYY-MM-DD-HHMM>`                                   | A person who moves the home aside by hand.                    |
+| `-before-<YYYYMMDD-HHMMSS>`, with `.part` while it is written | The copy an update takes (`update.sh`, `nix-update.sh`).      |
+| `-newer-<YYYYMMDD-HHMMSS>`                                    | The newer data, kept when a person goes back.                 |
+| `-back-<YYYYMMDD-HHMMSS>`                                     | The copy that is put in its place; left when that is cut off. |
+
+By name a half name is refused too (`-newer-2026`), and everything that starts with `-before-`. The scripts cannot import the
+list: `scripts/release/tests/home-names.test.ts` reads them and turns red when one makes a name the fence does not hold.
+
 ## Departed identities
 
 The ledger uses `state/kernel/fence-departed.json` as its immutable checkpoint and exact per-identity rows under
@@ -130,7 +146,7 @@ process; the fence, the boot log, the doctor and `fyd --check` read the same one
 **Declared residuals** (each is a row in [known gaps](../security/known-gaps.md)):
 
 1. A pinned folder on a **separate overlay mount deeper in the home** (a sessions folder mounted from elsewhere) is not
-   found, because only the home, `state`, `config` and the `-before-` folders are asked.
+   found, because only the home, `state`, `config` and the other homes beside it are asked.
 2. A **remount after boot** is seen at the next restart.
 3. With `xino=on`, an inode **overflow** can renumber some folders while the compared file still shows one device.
 4. **Other filesystems with non-persistent inode numbers** (FUSE without `use_ino`, `fuse-overlayfs`) are not found.

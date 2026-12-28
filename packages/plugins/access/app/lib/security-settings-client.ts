@@ -105,7 +105,8 @@ export const SECURITY_SETTING_COPY: Readonly<Record<SecuritySettingField, Securi
   },
   stepUpOnActions: {
     label: 'Ask again for each change',
-    explanation: 'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked.',
+    explanation:
+      'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked. Answers and approvals on the agenda do not ask again yet. Sign-in approvals do.',
     unit: null,
   },
   idleExpiryDays: {

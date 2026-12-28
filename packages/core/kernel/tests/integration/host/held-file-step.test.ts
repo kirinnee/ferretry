@@ -228,3 +228,42 @@ describe('R-0198 FolderSteps.openFile reads a file below a held folder without a
     expect(handed).toEqual([]);
   });
 });
+
+describe('FolderSteps.openPiece opens a file to write in pieces below a held folder without a path', () => {
+  const pieceOf = (steps: ReturnType<typeof folderSteps>, leaf: string) => {
+    if (steps.openPiece === undefined) throw new Error('these steps open a file in pieces');
+    return steps.openPiece(leaf);
+  };
+
+  test('it writes at an offset through its own descriptor, says what the file is then, and closes', async () => {
+    const w = await scratch();
+    const { calls, handed } = trackedCalls();
+    const file = await pieceOf(folderSteps(calls, w.held, identityOf), 'f.txt');
+    await file.writeAt(TEXT.length, new TextEncoder().encode('-MORE'));
+    expect(new TextDecoder().decode(await file.readAt(0, 100))).toBe(`${TEXT}-MORE`);
+    expect((await file.stat()).size).toBe(TEXT.length + 5);
+    await file.close();
+    expect(handed).toHaveLength(1);
+    expect(handed.some(isOpen)).toBe(false);
+  });
+
+  test('a throw after the open (the identity cannot be read) closes the descriptor and rethrows that error', async () => {
+    const w = await scratch();
+    const { calls, handed } = trackedCalls();
+    const boom = new Error('injected after the open');
+    const steps = folderSteps(calls, w.held, async () => {
+      throw boom;
+    });
+    expect(await pieceOf(steps, 'f.txt').catch((error: unknown) => error)).toBe(boom);
+    expect(handed).toHaveLength(1);
+    expect(handed.some(isOpen)).toBe(false);
+  });
+
+  test('a held descriptor that stopped naming its folder is EBADF before anything is opened', async () => {
+    const w = await scratch();
+    const { calls, handed } = trackedCalls();
+    const steps = folderSteps(calls, { ...w.held, inode: w.held.inode + 1n }, identityOf);
+    expect(await pieceOf(steps, 'f.txt').catch((error: { code?: string }) => error.code)).toBe('EBADF');
+    expect(handed).toEqual([]);
+  });
+});

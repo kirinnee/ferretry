@@ -5,7 +5,7 @@
  * marks, machine switcher, finder and foot places (not Ferrets'), and the ⋯ options menu's other rows (Show stopped is the menu's toggle here).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { RouterProvider, WithViewPlace } from '@ferretry/app/testing';
+import { forgetPageLines, pageSays, RouterProvider, WithViewPlace } from '@ferretry/app/testing';
 import { deviceControls, type ModeFilter, type ScreenRef } from '@ferretry/app';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import type { FerretSummary } from '../../../../contract/index.ts';
@@ -29,7 +29,7 @@ const FERRETS: readonly FerretSummary[] = [
   }),
   ferretSummary('maryah-1', {
     name: 'maryah',
-    title: 'Diene work',
+    title: 'Meadow work',
     folder: '/work/home-manager',
     mode: 'auto',
     state: 'idle',
@@ -55,6 +55,7 @@ beforeEach(() => {
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
   window.history.pushState(null, '', '/');
 });
 
@@ -125,12 +126,12 @@ describe('the ferret list as a column', () => {
     });
     const root = await draw(listDaemon([...FERRETS, taskless]));
     const row = (id: string) => must(root.querySelector(`[data-sbar-session="${id}"]`), id);
-    expect(row('maryah-1').querySelector('.fy-sbar__name')?.textContent).toBe('Diene work');
+    expect(row('maryah-1').querySelector('.fy-sbar__name')?.textContent).toBe('Meadow work');
     expect(row('maryah-1').querySelector('[data-sbar-ferret]')).toBeNull();
     expect(row('taskless-1').querySelector('.fy-sbar__name')?.textContent).toBe('ferretry');
     expect(row('taskless-1').querySelector('[data-sbar-ferret]')).toBeNull();
     expect(row('taskless-1').textContent).not.toContain('Pim');
-    expect(row('maryah-1').getAttribute('title')).toContain('Diene work — Maryah');
+    expect(row('maryah-1').getAttribute('title')).toContain('Meadow work — Maryah');
   });
 
   it('S-0405 hides stopped ferrets until "Show stopped" is switched on in the ⋯ menu, and says how many it is hiding', async () => {
@@ -425,7 +426,7 @@ describe('sub-ferrets, the pin button and density', () => {
 
     refuse = true;
     await click(root.querySelector('[data-sbar-pin]'), 'the pin button');
-    expect(root.querySelector('[data-sbar-pin-failure]')?.textContent).toBe('only a person may pin');
+    expect(pageSays('refused')).toEqual([expect.stringMatching(/ was not (un)?pinned: only a person may pin$/u)]);
   });
 
   it('marks the list with the device density, full until one was chosen', async () => {

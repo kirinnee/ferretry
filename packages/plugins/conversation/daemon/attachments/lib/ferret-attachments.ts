@@ -406,6 +406,8 @@ export function ferretScopedAttachments(store: AttachmentStore, exists: (ferretI
     throw new AttachmentError('not_found', 'ferret was not found');
   };
   return {
+    /** Proves the ferret still exists (and zeroes what a gone one held): a refusal is `not_found`. */
+    exists: require,
     lookup: async (ferretId: string, attachmentId: string): Promise<AttachmentView> => {
       await require(ferretId);
       return await store.lookup(ferretId, attachmentId);

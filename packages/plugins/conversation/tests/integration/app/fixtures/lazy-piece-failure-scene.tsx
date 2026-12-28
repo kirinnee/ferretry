@@ -4,9 +4,8 @@
  * `ForkRowPanel` offers, drawn on the page's floating surface as the real menu does), the phone's tabs (Chat, Files,
  * Terminal; the chat stays mounted behind another tab with `display: none`, the way the workspace keeps it), a log, and the
  * REAL `Composer` under the REAL `LazyNoticeHost` the chat page draws above it. The fork dialog's chunk always fails to
- * load. The Options row says its failure in the menu's toast (a copy of core's `ActionToast` markup and its `.fy-action-toast` placement: a plugin's tests reach core only
- * through its contract, so the real one cannot be imported here; core's own tests hold the real one), handed to the row as
- * `notify` the way the header's Actions panel hands it. A message's "Fork from here…"
+ * load. The Options row says its failure in the scene's own line (a stand-in for the page's line, whose own tests hold the real one), handed to the row as `notify`
+ * the way the header's Actions panel hands it. A message's "Fork from here…"
  * (the button in the log) opens the real `LazyForkDialog`, which draws its failure in the chat's notice row. The Terminal
  * tab has a key bar at the bottom of its panel. The draft store is the page's own (the browser's local storage), so a real
  * reload brings back whatever was saved. Fake data only; no network, no real daemon.
@@ -98,7 +97,7 @@ function Options({ notify }: { readonly notify: (sentence: string) => void }) {
   );
 }
 
-/** Core's toast, as drawn: centred above the composer (bottom 96 px + the safe inset), a live region, a ✕ that dismisses. */
+/** The scene's stand-in for the page's line: centred above the composer, a live region, a ✕ that dismisses. */
 function Toast({ notice, onDismiss }: { readonly notice: string | null; readonly onDismiss: () => void }) {
   return (
     <div

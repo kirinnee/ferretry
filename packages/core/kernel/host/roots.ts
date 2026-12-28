@@ -29,6 +29,7 @@ import type {
   RootIdentity,
   RootLinkTarget,
   RootPublished,
+  RootPublishFileOptions,
   RootPublishOptions,
   RootReadLimits,
   RootReadWindow,
@@ -48,10 +49,12 @@ import {
   readTextOf,
   RootError,
   type RootRefusal,
+  sha256Of,
   windowOk,
   withinDeadline,
 } from './root-reads.ts';
 import { createPrivateDirectory } from './root-directory.ts';
+import { rootPieces } from './root-pieces.ts';
 import {
   absolute,
   type Fence,
@@ -75,9 +78,19 @@ import {
   within,
 } from './fence-guard.ts';
 import { identityKey, type TruncationWatcher } from './fence-index.ts';
+import { procTable, type ProcessTable } from './agent-presence.ts';
+import {
+  agentFolders,
+  homeSpellings,
+  moveAsideRenewed,
+  OneAtATime,
+  setAsideName,
+  type SetAsideKind,
+} from './credential-set-aside.ts';
 import { HOME_ROOT_FOLDERS, isInternalRoot, isKernelMadeRoot } from '../contract/internal-roots.ts';
 import type { PinRegistry, UnjudgedRoot } from './pins.ts';
 import { mintRootPin, withWritePin } from './pin-authority.ts';
+import { sharedLook } from './shared-look.ts';
 import {
   credentialFileListed,
   credentialFileRefusal,
@@ -128,7 +141,9 @@ import {
   scratchPathRefusal,
   spellingHolds,
   takesAnchor,
+  takesFilePublish,
   takesLinks,
+  takesPieces,
   takesRenames,
   takesUnlinks,
   unlinkNameRefusal,
@@ -788,6 +803,9 @@ async function ensureScopedBase(
   }
 }
 
+/** A full disk (or quota) is thrown as the system says it: `changed` would send the person looking for something else. */
+const diskIsFull = (error: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes(errnoOf(error) ?? '');
+
 /**
  * Today's `createOutsideStateHomes` for a folder: the nearest existing folder at or above `full` is opened and
  * checked, and (with `make`) every missing folder below it is made THROUGH it one at a time, with `mode`, and checked
@@ -822,7 +840,11 @@ async function openFolderMaking(
       // folder this call did not make is not one it reports as created.
       let madeHere = true;
       await scope.fs.mkdir(at, mode).catch((error: unknown) => {
-        if (errnoOf(error) !== 'EEXIST') return refuse('changed');
+        const code = errnoOf(error);
+        // Said by its code alone: the system's own message names the absolute path.
+        if (diskIsFull(error))
+          throw Object.assign(new Error(`${String(code)}: the folder could not be made`), { code });
+        if (code !== 'EEXIST') return refuse('changed');
         madeHere = false;
       });
       const made = await scope.fs.openDirectory(at).catch(() => refuse('changed'));
@@ -1010,6 +1032,7 @@ async function writeChecked(
 }
 
 const errnoOf = (error: unknown): string | undefined => (error as { code?: string }).code;
+const pieceSteps = { openFolderMaking, ancestorsToPersist, syncChecked, refuseHeldName, folderWork, refuse, errnoOf };
 
 const identityOfEntry = (found: FileIdentity): RootIdentity => ({ device: found.device, inode: found.inode });
 
@@ -1022,6 +1045,93 @@ async function syncChecked(scope: Scope, real: string): Promise<void> {
   } finally {
     await folder.close();
   }
+}
+
+/**
+ * `publishFile`: {@link publishChecked} for a file already in this root and held open. Its owner, its names, its content, the mode
+ * and the sync are asked of and done to the DESCRIPTOR; the source's name only has to still reach it, looked at through its
+ * checked folder as the last thing before the one rename. `moved` is called the moment the rename is made, so the held file
+ * answers for its new name even when a folder sync then throws.
+ */
+async function publishFileChecked(
+  held: { readonly file: OpenedFile; readonly from: Checked; readonly moved: () => void },
+  to: Checked,
+  daemonUid: number | undefined,
+  options: RootPublishFileOptions,
+): Promise<void> {
+  const { file, from } = held;
+  const leaf = basename(from.full);
+  const toLeaf = basename(to.full);
+  const mode = permittedMode(true, options.mode) ?? refuse('outside');
+  if (from.full === to.full) refuse('outside');
+  const sourceReal = dirname(from.full);
+  const source = await openCheckedFolder(from.scope, sourceReal);
+  try {
+    const { folder, real: parent, created } = await openFolderMaking(to.scope, dirname(to.full), 0o700, true);
+    try {
+      if (source.identity.device !== folder.identity.device) refuse('cross_device');
+      await refuseHeldName(from.scope, from.full);
+      await refuseHeldName(to.scope, join(parent, toLeaf));
+      const there = await folderWork(to.scope, folder, parent).look(toLeaf);
+      if (there?.kind === 'link') refuse('link_escape');
+      if (there !== undefined && there.kind !== 'file') refuse(there.kind === 'other' ? 'device_file' : 'not_a_file');
+      const found = await file.stat();
+      // No name at all: another file was put at its name since it was opened.
+      if (found.links === 0) refuse('changed');
+      if (found.links !== 1) refuse('hard_link');
+      if (daemonUid === undefined || found.owner !== daemonUid) refuse('outside');
+      for (const directory of ancestorsToPersist(to.scope, created, parent)) await syncChecked(to.scope, directory);
+      await file.chmod(mode);
+      await file.sync();
+      const before = await file.stat();
+      if ((await sha256Of(file)) !== options.sha256) refuse('changed');
+      const after = await file.stat();
+      if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs)
+        refuse('changed');
+      const named = await folderWork(from.scope, source, sourceReal).look(leaf);
+      if (named?.kind === 'link') refuse('link_escape');
+      if (named?.kind !== 'file' || !same(file.identity, named)) refuse('changed');
+      if (named?.links !== 1) refuse('hard_link');
+      await moveOnto(
+        { scope: from.scope, folder: source, real: sourceReal, leaf },
+        { scope: to.scope, folder, real: parent, leaf: toLeaf },
+      );
+      held.moved();
+      await folder.sync();
+      await source.sync();
+    } finally {
+      await folder.close();
+    }
+  } finally {
+    await source.close();
+  }
+}
+
+/** One leaf of a checked folder this call holds open. */
+interface HeldLeaf {
+  readonly scope: Scope;
+  readonly folder: OpenedDirectory;
+  readonly real: string;
+  readonly leaf: string;
+}
+
+/**
+ * One `rename(2)` between two checked, held folders, replacing what is at the new name: by the folders' descriptor paths, or by
+ * their own descriptor calls where no path reaches them (macOS). A full disk is thrown as the system says it, any other failure
+ * is `changed`; a copy is never the fallback.
+ */
+async function moveOnto(from: HeldLeaf, to: HeldLeaf): Promise<void> {
+  const failed = (error: unknown): never => {
+    if (diskIsFull(error)) throw error;
+    return refuse('changed');
+  };
+  if (from.folder.at !== undefined && from.folder.entryPath('') === undefined) {
+    await from.folder.at.renameInto(from.leaf, to.folder, to.leaf).catch(failed);
+    return;
+  }
+  const fromAt = await entry(from.scope, from.folder, from.real, from.leaf);
+  const toAt = await entry(to.scope, to.folder, to.real, to.leaf);
+  await from.scope.fs.rename(fromAt, toAt).catch(failed);
 }
 
 /**
@@ -1333,6 +1443,8 @@ const CREDENTIALS = new SharedCredentials<CredentialEntry>();
 
 /** Every credential link the kernel placed, by the link's own device and inode: a move of one is refused (`rename`). */
 const PLACED_LINKS = new PlacedCredentialLinks();
+/** Antigravity's placement for one ferret's home: proof, move and link in this one order, one at a time. */
+const HOME_STEPS = new OneAtATime();
 const linkMark = (found: Pick<FileIdentity, 'device' | 'inode'>): string => `${found.device}:${found.inode}`;
 
 interface HandleSetup {
@@ -1362,6 +1474,8 @@ interface HandleSetup {
   readonly setMode?: boolean;
   /** The daemon's own uid, for `checkPrivateChain`; absent: nothing about ownership can be proved. */
   readonly daemonUid?: number;
+  /** The process table the Antigravity move-aside asks "does an agent of this home run?" of; absent: `/proc`. A test stands in its own. */
+  readonly processTable?: ProcessTable;
   /** The manifest's `permissions.projectFiles`: the relative set a `project-files` handle may reach. */
   readonly projectFiles?: readonly string[];
   /** The history-pool door (`linkHistory`): given to an `agent-homes` handle only. */
@@ -1553,12 +1667,14 @@ function fencedPin(pinned: UnjudgedRoot, setup: PinFenceSetup, hardLinks = true)
   const { fs, immutable } = setup;
   const named = (rel: string): string => join(pinned.rootReal, rel);
   const byFolder = fenceVerdict(pinned, setup, false);
+  // Many folders of one root are opened at once: those that asked before a look at the fence began share it.
+  const fenceSince = sharedLook(() => fenceNow(setup));
   return Object.freeze({
     rootReal: pinned.rootReal,
     policyCwd: pinned.policyCwd,
     fenced: fenceVerdict(pinned, setup, true),
     open: async (rel: string, options?: PinnedOpenOptions): Promise<PinnedTarget> => {
-      const fence = (await fenceNow(setup)) ?? refuse('fenced');
+      const fence = (await fenceSince()) ?? refuse('fenced');
       if (fencedByName(fence, named(rel))) return refuse('fenced');
       const target = await pinned.open(rel, options);
       try {
@@ -1926,6 +2042,8 @@ interface HarnessFileSetup {
   readonly privateFiles: PrivatePlaces;
   /** The one path a PINNED plugin (Logins) may open: its folder must really BE the pin's folder and the read walks down from the owner home (`pinnedHome`). */
   readonly pin?: string;
+  /** The owner's home the pin was made from: a pinned file may sit in it directly (`~/.claude.json`). */
+  readonly ownerHome?: string;
 }
 
 /**
@@ -1936,7 +2054,7 @@ interface HarnessFileSetup {
  * descriptor holds. Nothing lists the folder, writes, or reaches another name.
  */
 function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
-  const { fs, home, absolutePath, privateFiles, pin } = setup;
+  const { fs, home, absolutePath, privateFiles, pin, ownerHome } = setup;
   const folder = dirname(absolutePath);
   const leaf = basename(absolutePath);
   const noImmutable = async (): Promise<readonly string[]> => [];
@@ -1946,7 +2064,8 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
     if (!resolved.ok) return refuse(resolved.error);
     const base = resolved.value.base;
     // A pinned file is read down ONE descriptor chain from its owner home (`heldFrom`), never by a path a link could redirect.
-    const heldFrom = pin === undefined ? undefined : ((await pinnedHome(fs, pin, base.real)) ?? refuse('link_escape'));
+    const heldFrom =
+      pin === undefined ? undefined : ((await pinnedHome(fs, pin, base.real, ownerHome)) ?? refuse('link_escape'));
     const full = join(base.real, leaf);
     if (base.fence !== undefined && fencedByName(base.fence, full)) refuse('fenced');
     return { full, scope: { fs, base, ownerRoot: true, immutable: noImmutable, ...(heldFrom ? { heldFrom } : {}) } };
@@ -2135,10 +2254,22 @@ function rootHandle(setup: HandleSetup): RootHandle {
     resolved: { readonly full: string; readonly base: CheckedBase },
   ): void => {
     if (!projectRoot && !attachmentsScope && setup.poolView !== true) return;
+    literalBelow(root, path, resolved);
+  };
+  const literalBelow = (
+    root: string,
+    path: FencedPath,
+    resolved: { readonly full: string; readonly base: CheckedBase },
+  ): void => {
     const lexical = lexicalInRoot(home, root, ownerRoot, path);
     if (!lexical.ok) throw new RootError(lexical.error);
     if (relative(resolved.base.real, resolved.full) !== relative(absolute(root, 'a root'), lexical.value))
       refuse('link_escape');
+  };
+  /** Refuses a checked name that was reached over a link, one to another place inside the root included (`publishFile`). */
+  const throughNoLink = (path: FencedPath, checked: Checked): void => {
+    const root = base() ?? refuse('outside');
+    literalBelow(root, path, { full: checked.full, base: checked.scope.base });
   };
   /**
    * `project-files` only: what is already at the leaf of a write. A link (dangling included) is refused, and so is a
@@ -2432,6 +2563,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
    * `not_a_file`) and the very device and inode the descriptor holds (else `changed`). From then on every read and stat
    * is the descriptor's, and `stillNames` is the same no-follow look again.
    */
+  const openedHere = new WeakMap<
+    RootOpenedBytes,
+    { readonly file: OpenedFile; readonly path: () => FencedPath | undefined; readonly moved: (to: FencedPath) => void }
+  >();
   const openBytes = async (path: FencedPath): Promise<RootOpenedBytes | undefined> => {
     gate(path, 'file');
     const { full, scope } = await real(path).catch((error: unknown) => {
@@ -2445,8 +2580,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
     });
     if (file === undefined) return undefined;
     const held: RootIdentity = identityOfEntry(file.identity);
+    // Where the held file is: `publishFile` moves it, and the name asked about moves with it.
+    let place = path;
     const named = async (): Promise<boolean> => {
-      const now = await rootHandleLeaf(path).catch(() => undefined);
+      const now = await rootHandleLeaf(place).catch(() => undefined);
       return now?.kind === 'file' && now.device === held.device && now.inode === held.inode;
     };
     try {
@@ -2459,7 +2596,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
     }
     let closed = false;
     const birth = file.identity.birthNs;
-    return {
+    const opened: RootOpenedBytes = {
       identity: held,
       birthNs: birth === undefined || birth === 0n ? undefined : birth,
       read: async (offset, length) => {
@@ -2472,6 +2609,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
         const now = await file.stat();
         return { size: now.size, mtimeMs: now.mtimeMs };
       },
+      sha256: async () => {
+        if (closed) refuse('changed');
+        return await sha256Of(file);
+      },
       stillNames: async () => !closed && (await named()),
       close: async () => {
         if (closed) return;
@@ -2479,6 +2620,14 @@ function rootHandle(setup: HandleSetup): RootHandle {
         await file.close();
       },
     };
+    openedHere.set(opened, {
+      file,
+      path: () => (closed ? undefined : place),
+      moved: to => {
+        place = to;
+      },
+    });
+    return opened;
   };
   const handle: RootHandle = {
     name,
@@ -2510,6 +2659,23 @@ function rootHandle(setup: HandleSetup): RootHandle {
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
     },
+    publishFile: async (held, to, options) => {
+      writable();
+      if (!takesFilePublish(name)) return refuse('read_only');
+      const mine = openedHere.get(held);
+      const at = mine?.path();
+      if (mine === undefined || at === undefined) return refuse('not_declared');
+      const from = await realParent(at);
+      const target = await realParent(to, true);
+      throughNoLink(at, from);
+      throughNoLink(to, target);
+      const source = { file: mine.file, from, moved: () => mine.moved(to) };
+      return await pinning(target.full, async () => await publishFileChecked(source, target, setup.daemonUid, options));
+    },
+    pieces: rootPieces<Scope>(
+      { writable, gate, realParent, leafWritable, pinning, takesPieces: takesPieces(name) },
+      pieceSteps,
+    ),
     readDurable: async (path, limit, hold, limits) => {
       gate(path, 'file');
       return await withinDeadline(
@@ -2665,14 +2831,39 @@ function rootHandle(setup: HandleSetup): RootHandle {
           // THE exemption: the TARGET (a pinned sign-in file) is not asked of the private-place fence — only the identity
           // the mint table holds is linked. The link's PLACE is fenced as for every link.
           await refuseHeldName(placed.scope, join(made.real, basename(placed.full)));
-          const existing = await fs.identity(leafAt);
-          const reusing = existing !== undefined;
+          let existing = await fs.identity(leafAt);
+          // Antigravity renews its sign-in at its own start and may leave a plain file of its own where our link belongs. The person's
+          // own file is never touched: THIS ferret's file is moved aside (inside this home, one fixed name) and the link is made again.
+          let afterLink: (() => Promise<void>) | undefined;
+          if (existing?.kind === 'file' && plugin === 'antigravity') {
+            const leaf = basename(placed.full);
+            const kind: SetAsideKind = leaf === 'onboarding.json' ? 'consent' : 'sign-in';
+            const asideAt =
+              made.folder.entryPath(setAsideName(leaf)) ??
+              (await entry(placed.scope, made.folder, made.real, setAsideName(leaf)));
+            const renewed = existing;
+            const moved = await moveAsideRenewed({
+              fs,
+              found: renewed,
+              leafAt,
+              asideAt,
+              uid: setup.daemonUid,
+              kind,
+              ferretHomes: await homeSpellings(fs, absolute(root, 'a root')),
+              agentFolders: agentFolders(await homeSpellings(fs, setup.home), internalRootFolder(plugin, 'downloads')),
+              table: setup.processTable ?? procTable,
+            });
+            afterLink = moved.finish;
+            existing = undefined;
+          }
+          const standing = existing;
+          const reusing = standing !== undefined;
           if (reusing) {
             // Revive may retain this exact host link. It never replaces a file, a directory, or a different link.
-            if (!minted.idempotent || existing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
+            if (!minted.idempotent || standing.kind !== 'link' || (await fs.readlink(leafAt)) !== reached.real)
               refuse('outside');
           } else await fs.symlink(reached.real, leafAt).catch(() => refuse('changed'));
-          const itself = reusing ? existing : await fs.identity(leafAt);
+          const itself = reusing ? standing : await fs.identity(leafAt);
           const ourLink =
             itself?.kind === 'link' && (await fs.readlink(leafAt).catch(() => undefined)) === reached.real
               ? itself
@@ -2728,13 +2919,19 @@ function rootHandle(setup: HandleSetup): RootHandle {
               })().catch(() => undefined);
             }
             refuse('changed');
-          } else PLACED_LINKS.place(placed.full, linkMark(held));
+          } else {
+            PLACED_LINKS.place(placed.full, linkMark(held));
+            // The link stands and was looked at: only now is a set-aside that holds nothing worth keeping removed.
+            await afterLink?.();
+          }
         } finally {
           await made.folder.close();
         }
       };
+      // One ferret's home at a time: the proof, the move and the link are one step (Antigravity's renewed file, below).
+      const homeKey = `${plugin}:${base() ?? to}`;
       try {
-        await place();
+        await (plugin === 'antigravity' ? HOME_STEPS.run(homeKey, place) : place());
       } catch (error) {
         claim.release();
         if (error instanceof RootError && error.refusal === 'no_descriptor_reach')
@@ -3303,6 +3500,8 @@ export interface RootsOptions {
    * known, so ownership proves nothing and every chain check fails closed (`unknown_owner`).
    */
   readonly daemonUid?: number | null;
+  /** The process table the Antigravity move-aside asks of (absent: `/proc`); a test stands in its own. */
+  readonly processTable?: ProcessTable;
   /** Whether the manifest declares `permissions.shareTrees` (`RootsPort.share`); absent, every share is refused. */
   readonly shareTrees?: boolean;
   /** The manifest's `permissions.shareCredentials` (`RootsPort.shareCredential`); absent, every mint is refused. */
@@ -3468,6 +3667,7 @@ export function rootsPortFor(
       ...(options.setMode === true ? { setMode: true } : {}),
       pinWrite: () => options.pinWrite?.(name) === true,
       ...(daemonUid === undefined ? {} : { daemonUid }),
+      processTable: options.processTable ?? procTable,
       ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
       ...(name === 'agent-homes' && internal !== undefined
         ? {
@@ -3508,7 +3708,8 @@ export function rootsPortFor(
       return handle;
     },
     harnessFile: absolutePath => {
-      const grant = harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), options.ownerHome?.());
+      const ownerHome = options.ownerHome?.();
+      const grant = harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), ownerHome);
       const refusal = harnessFileRefusal({
         plugin: layout.plugin,
         ...grant,
@@ -3518,7 +3719,10 @@ export function rootsPortFor(
         absolutePath,
       });
       if (refusal !== undefined) throw new RootError(refusal);
-      return harnessFileHandle({ fs, home, absolutePath, privateFiles, ...(grant.pin ? { pin: grant.pin } : {}) });
+      // A pinned plugin got past the rule, so the path asked for IS one of its pins: the handle is judged against that one.
+      const pinned =
+        grant.pins === undefined ? {} : { pin: absolutePath, ...(ownerHome === undefined ? {} : { ownerHome }) };
+      return harnessFileHandle({ fs, home, absolutePath, privateFiles, ...pinned });
     },
     share: async (source: SharedTreeSource) => {
       if (options.shareTrees !== true) return refuseShared('not_permitted');

@@ -45,6 +45,12 @@ export interface AgendaConversationSlotProps {
   /** A count the page bumps when a pick on the open form changes, so a "nothing to send" line goes away with it. */
   readonly formChanges?: number;
   /**
+   * What the item's own fields hold (a form's answers, a to-do's ticks): with anything in them the arrow of the message box is awake over an empty
+   * box too, and one press sends fields and words. `before`: only what an earlier round left there, so Enter in an empty box sends nothing.
+   * Absent: the item has no fields.
+   */
+  readonly fields?: 'empty' | 'before' | 'filled';
+  /**
    * Told whether the message box can take words now (a stopped, unread or moved ferret takes none), at first and on every change: the page
    * draws a box of its own for an answer in words only while it cannot.
    */
@@ -53,6 +59,13 @@ export interface AgendaConversationSlotProps {
   readonly onDraft?: (words: string) => void;
   /** A count the page bumps when a part of the ask is asked about: a chip that was taken off is back, so the question names the ask. */
   readonly asked?: number;
+  /**
+   * Who gets an answer pressed on the ask: this ferret (that starts it again when it has ended) or the plugin that raised it (what it does then is
+   * the plugin's). Absent: the ask has no button to press. The panel says no more than this of a ferret that has ended.
+   */
+  readonly answersGoTo?: 'ferret' | 'plugin';
+  /** The ask is closed: nothing is answered any more, so the box says "Reply to <ferret>" and not "Answer this item". Absent: the ask is open. */
+  readonly closed?: true;
 }
 
 /** A narrowing for a contributing panel: the props are untyped at the shell, so the panel checks what it reads. */
@@ -62,21 +75,7 @@ export function isAgendaConversationSlotProps(props: unknown): props is AgendaCo
   return typeof candidate.ferret === 'string' && typeof candidate.ask === 'string';
 }
 
-// ─── the topic page (Work E16) ─────────────────────────────────────────────────────────────────────────────────
-
-/**
- * The topic page's tabs and lines that other plugins fill (`/topic/:topic`). A topic HOLDS tasks, and the tasks and the watches on
- * them are Board's and Loops': the page offers a slot for each and mounts whatever panel an installed plugin contributes, so a
- * machine without Board shows the topic with its Tasks tab saying nothing is there. The slot's `subject` is the topic's ask id.
- */
-/** The Tasks tab: the topic's tasks in the nine Work lanes (Board). */
-export const AGENDA_TOPIC_TASKS_SLOT = 'agenda.topic-tasks' as const;
-/** The Watches tab: the watches running on the topic's tasks, each with its quiet count and last check (Loops). */
-export const AGENDA_TOPIC_WATCHES_SLOT = 'agenda.topic-watches' as const;
-/** The header's health line: On track, At risk or Off track, from the topic's tasks (Board). */
-export const AGENDA_TOPIC_HEALTH_SLOT = 'agenda.topic-health' as const;
-/** The Log tab's checks: the recent checks of the watches on the topic's tasks, newest first (Loops). */
-export const AGENDA_TOPIC_CHECKS_SLOT = 'agenda.topic-checks' as const;
+// ─── on a topic's page and an item's page ──────────────────────────────────────────────────────────────────────
 
 /**
  * A line on a Decisions row of the topic page: the control a plugin adds for the agenda it is about (Board: the spec gate's version and
@@ -86,30 +85,19 @@ export const AGENDA_TOPIC_CHECKS_SLOT = 'agenda.topic-checks' as const;
 export const AGENDA_DECISION_ACTION_SLOT = 'agenda.decision-action' as const;
 
 /**
- * The spec or the cards of a task an item shows by reference (a `from-work` tab of an item). Reserved here in the contract round of the item page;
- * nobody fills it yet, Board does later. The `subject` is the item's ask id; the props are {@link AgendaItemWorkSlotProps}. A machine with no
+ * A document (design, spec, plans, discovery, result) or the cards of a task an item shows by reference (a `from-work` tab of an item). Board fills it. The `subject` is the item's ask id; the props are {@link AgendaItemWorkSlotProps}. A machine with no
  * panel here shows the one line the plain version carries ("See the spec of &F12").
  */
 export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
 
-/** Every slot Agenda's pages offer, in one list a test can pair against the panels other plugins contribute. */
+/** Every slot Agenda's pages offer but the page of a topic inside an item (`ITEM_TOPIC_PAGE_SLOT`, `topic-slots.ts`), in one list a test can pair against the panels other plugins contribute. */
 export const AGENDA_SLOTS = [
   AGENDA_CONVERSATION_SLOT,
   AGENDA_BANNER_SLOT,
-  AGENDA_TOPIC_TASKS_SLOT,
-  AGENDA_TOPIC_WATCHES_SLOT,
-  AGENDA_TOPIC_HEALTH_SLOT,
-  AGENDA_TOPIC_CHECKS_SLOT,
   AGENDA_DECISION_ACTION_SLOT,
   AGENDA_ITEM_WORK_SLOT,
 ] as const;
 export type AgendaSlot = (typeof AGENDA_SLOTS)[number];
-
-/** What the topic page hands the panels in its slots, besides the shell's `subject` (the topic's ask id). */
-export interface AgendaTopicSlotProps {
-  /** The topic's ask id (`A12`): the same text as the slot's `subject`. */
-  readonly topic: string;
-}
 
 /** What a Decisions row hands the panels in {@link AGENDA_DECISION_ACTION_SLOT}, besides the shell's `subject` (the agenda's id). */
 export interface AgendaDecisionSlotProps {
@@ -136,17 +124,67 @@ export interface AgendaDecisionSlotProps {
   readonly outcome: (task: string, sentence: string | null) => void;
 }
 
+/**
+ * What a task may have to read, in the order it is written: an item about the task shows each that is there. `from-discovery` is the answer of the
+ * Discovery the task came from, with what the task changes.
+ */
+export const TASK_DOCUMENTS = ['from-discovery', 'discovery', 'design', 'spec', 'plans'] as const;
+export type TaskDocument = (typeof TASK_DOCUMENTS)[number];
+/** One the task has, by the name its tab gets. */
+export interface TaskDocumentNamed {
+  readonly kind: TaskDocument;
+  readonly name: string;
+  /** The task it is read from, where that is another one: a task that came from a Discovery shows what was designed there. */
+  readonly task?: string;
+}
+
 /** What an item's `from-work` tab hands the panels in {@link AGENDA_ITEM_WORK_SLOT}, besides the shell's `subject` (the item's ask id). */
 export interface AgendaItemWorkSlotProps {
   /** The item's ask id (`A12`): the same text as the slot's `subject`. */
   readonly item: string;
   /** The task whose spec or cards are shown, such as `F12`. */
   readonly task: string;
-  /** What of the task is shown. */
-  readonly kind: 'spec' | 'cards';
+  /** What of the task is shown. `documents` shows nothing: the panel only tells which documents the task has (`onDocuments`). */
+  readonly kind: TaskDocument | 'result' | 'cards' | 'documents';
+  /**
+   * Told which documents the task has, in the order they are read, whenever that moves: each stands as a tab of the item, by itself. `null`: the
+   * task cannot be read here, so the item names none.
+   */
+  readonly onDocuments?: (documents: readonly TaskDocumentNamed[] | null) => void;
   /** Changes whenever the item did: what a panel read is read again on it. */
   readonly stamp: string;
+  /**
+   * Who says the yes to a spec that waits for one: the panel's own Approve (`here`, and when left out), or the item (`host`): its buttons ARE the
+   * approval, so the panel draws no button and no word about it.
+   */
+  readonly approve?: 'here' | 'host';
+  /**
+   * Told what the panel shows of a spec whenever that moves: `version` is the text ON SCREEN, `newest` the one the board holds (higher while the
+   * reader has not opened it) and `canApprove` whether this caller's yes to the version on screen would be taken. `null`: there is no spec to show.
+   */
+  readonly onSpec?: (seen: SpecSeen | null) => void;
+  /**
+   * The item offers to stand its own answers at the foot of the text, in sight while they are read: the panel gives the empty place for them, and
+   * `null` when that place goes (the document went, it waits for no yes any more). THE PLACE IS THE CLAIM: while there is none the item draws them
+   * itself, so they stand once and never nowhere. A place nobody can see is none: give `null` for it. The panel puts nothing in it and decides nothing
+   * about them.
+   */
+  readonly onActions?: (place: HTMLElement | null) => void;
 }
+
+/** The spec a panel in {@link AGENDA_ITEM_WORK_SLOT} has on screen. */
+export interface SpecSeen {
+  readonly task: string;
+  readonly version: number;
+  readonly newest: number;
+  readonly canApprove: boolean;
+  /** Whether every sign of the version on screen stands there: the item's Approve waits for it. */
+  readonly whole: boolean;
+  /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
+  readonly asks?: string | undefined;
+}
+
+const ITEM_WORK_KINDS: readonly unknown[] = [...TASK_DOCUMENTS, 'result', 'cards', 'documents'];
 
 /** A narrowing for a panel in {@link AGENDA_ITEM_WORK_SLOT}: the props are untyped at the shell, so the panel checks what it reads. */
 export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWorkSlotProps {
@@ -155,8 +193,12 @@ export function isAgendaItemWorkSlotProps(props: unknown): props is AgendaItemWo
   return (
     typeof candidate.item === 'string' &&
     typeof candidate.task === 'string' &&
-    (candidate.kind === 'spec' || candidate.kind === 'cards') &&
-    typeof candidate.stamp === 'string'
+    ITEM_WORK_KINDS.includes(candidate.kind) &&
+    typeof candidate.stamp === 'string' &&
+    (candidate.approve === undefined || candidate.approve === 'here' || candidate.approve === 'host') &&
+    (candidate.onSpec === undefined || typeof candidate.onSpec === 'function') &&
+    (candidate.onActions === undefined || typeof candidate.onActions === 'function') &&
+    (candidate.onDocuments === undefined || typeof candidate.onDocuments === 'function')
   );
 }
 

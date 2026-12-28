@@ -46,7 +46,7 @@ describe('LoginTest', () => {
     expect(view.container.textContent).toContain('Free read.');
     await click(view.container.querySelector('[data-login-test-run]'), 'Test');
     await until(() => view.container.querySelector('[data-login-test-result]') !== null, 'the result');
-    expect(view.container.querySelector('[data-login-test-result]')?.textContent).toBe('Test passed — nothing spent.');
+    expect(view.container.querySelector('[data-login-test-result]')?.textContent).toBe('Test passed Nothing spent.');
     expect(calls.map(call => call.body)).toEqual([{}]);
     await view.unmount();
   });
@@ -136,6 +136,7 @@ describe('LoginEnvironmentSection', () => {
       'Codex model provider: Kimi · https://api.moonshot.ai/v1',
     );
     expect(c.querySelector('[data-login-needs]')?.textContent).toContain('needs: GW_KEY — add it');
+    expect(c.querySelector('[data-login-resting]')).toBeNull();
     expect(c.querySelector('[data-login-test-run]')).not.toBeNull();
     await view.unmount();
   });
@@ -148,6 +149,7 @@ describe('LoginEnvironmentSection', () => {
           variables: [],
           quotaSource: 'transcript-pricing',
           missingSecrets: ['A_KEY', 'B_KEY'],
+          resting: ['Codex gets no key.', 'GitHub Copilot gets no key.'],
           codexProvider: { id: 'ollama', name: 'ollama' },
           test: { available: false, reason: 'No preset.' },
         }}
@@ -160,6 +162,10 @@ describe('LoginEnvironmentSection', () => {
     expect(c.querySelector('[data-login-cloud]')).toBeNull();
     expect(c.querySelector('[data-login-codex-provider]')?.textContent).toBe('Codex model provider: ollama');
     expect(c.querySelector('[data-login-needs]')?.textContent).toContain('add them');
+    expect([...c.querySelectorAll('[data-login-resting]')].map(line => line.textContent)).toEqual([
+      'Codex gets no key.',
+      'GitHub Copilot gets no key.',
+    ]);
     expect(c.textContent).toContain('No preset.');
     await view.unmount();
   });

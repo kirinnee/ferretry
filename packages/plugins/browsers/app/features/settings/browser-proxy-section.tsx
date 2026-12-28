@@ -497,6 +497,8 @@ export function BrowserProxySection({
           pendingFields.username.clear();
           pendingFields.password.clear();
           setProblems({ username: null, password: null });
+          // The refusal belongs to the draft being put back.
+          setSaveOutcome(null);
           forgetTest();
         }}
       />

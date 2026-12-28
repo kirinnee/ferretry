@@ -73,9 +73,8 @@ describe('the layout settings', () => {
     expect(listOf(DEFAULT_LAYOUT, 'nav.items')).toEqual([
       'ferrets',
       'agenda',
-      'asks',
-      'board',
       'projects',
+      'status',
       'insights',
       'settings',
     ]);
@@ -95,9 +94,8 @@ describe('the layout settings', () => {
     expect(listOf(DEFAULT_LAYOUT, 'phone.nav.items')).toEqual([
       'ferrets',
       'agenda',
-      'asks',
-      'board',
       'projects',
+      'status',
       'insights',
       'settings',
     ]);

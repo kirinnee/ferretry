@@ -1,9 +1,14 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, render, run, runAsync, settleUntil } from '@ferretry/app/testing';
 import { OutboxHost } from '../../../../app/composer/outbox-host.ts';
-import { documentOutbox } from '../../../../app/composer/send-outbox-wiring.ts';
+import { documentOutbox, forgetOutbox } from '../../../../app/composer/send-outbox-wiring.ts';
 
 ensureDom();
+
+/** The outboxes live as long as the document: one that still holds a message would arm real retry timers in later files. */
+afterEach(async () => {
+  for (const daemonId of ['bg-host-1', 'bg-host-2', 'bg-host-3']) await forgetOutbox(daemonId);
+});
 
 /**
  * B12 — a saved message is retried by the app itself, with no chat open. The shell mounts the host once per paired

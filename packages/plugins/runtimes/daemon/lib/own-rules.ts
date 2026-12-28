@@ -11,8 +11,9 @@
  * `FY_BROWSER_STEALTH`, `FY_PACK_ROUTING`: `env` parts) and from the record's own role and parent, so this source answers in its
  * `after` step, once all the others have. An absent switch is off, as it always was for the wrapper.
  *
- * AGENDA MODE IS NOT HERE. Its old text (`AGENDA_INSTRUCTION`) teaches verbs and an item shape 5.0 does not have; what still holds
- * is said by Asks' own instruction files (asks.md, notify.md), which every ferret that may raise an ask is given.
+ * AGENDA MODE IS NOT HERE. Its text for a wrapper (`AGENDA_INSTRUCTION`) says the rule in short; the whole of it
+ * is said by the Agenda plugin's own text (agenda.md) or, with that plugin off, by those of Asks (chat.md, notify.md), which every ferret
+ * that may raise an ask is given.
  */
 import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import {
@@ -21,6 +22,7 @@ import {
   BROWSER_STEALTH_ENV,
   FERRET_SECTIONS,
   PACK_ROUTING_ENV,
+  SUB_FERRET_ENV,
 } from './account/fixed-layer.ts';
 import { HYPERMEDIA_ENV, PACK_ENV } from './account/pane-contract.ts';
 
@@ -32,19 +34,11 @@ export const ownRuleId = (section: string): string => `ferretry-${section}`;
 export const BROWSER_RULE_ID = ownRuleId('browser');
 
 /**
- * The switches a launch carries, folded as the pane's environment folds them: `env` and `shell` parts in order (a later value
- * wins), then a plugin's `env` part wins over a person's shell export of a `FY_*` name.
+ * The switches a launch carries, as the pane gets them: `env` parts in order, a later value wins. A development shell's `FY_*`
+ * names reach no pane (`partEnvironment` in Ferrets), so they decide nothing here either.
  */
-const switchesOf = (answered: readonly LaunchPart[]): Readonly<Record<string, string>> => {
-  const folded: Record<string, string> = Object.assign(
-    {},
-    ...answered.flatMap(part => (part.kind === 'env' || part.kind === 'shell' ? [part.env] : [])),
-  );
-  for (const part of answered)
-    if (part.kind === 'env')
-      for (const [name, value] of Object.entries(part.env)) if (name.startsWith('FY_')) folded[name] = value;
-  return folded;
-};
+const switchesOf = (answered: readonly LaunchPart[]): Readonly<Record<string, string>> =>
+  Object.assign({}, ...answered.flatMap(part => (part.kind === 'env' ? [part.env] : [])));
 
 type Spec = Parameters<LaunchPartSource['parts']>[0];
 type Build = (spec: Spec, answered: readonly LaunchPart[]) => Promise<readonly LaunchPart[]> | readonly LaunchPart[];
@@ -58,18 +52,24 @@ export const PACK_ROUTING_FAILED_ENV = 'FY_PACK_ROUTING_FAILED';
 /** How long the rules may take to work out: they are a plain function of the launch, so this is a safety net, not a wait. */
 const OWN_RULES_DEADLINE_MS = 5000;
 
-const missingText = (): string =>
+/** Who to tell: a lead tells the person; a helper never raises an ask or notifies the owner, it tells its lead. */
+const whoToTell = (fy: string, helper: boolean): string =>
+  helper
+    ? `Tell your lead (\`${fy} send <lead-callsign> "<message>"\`), never the owner: do not raise agenda items or notify the owner; report to your lead, and end with \`${fy} signal done "<result>"\`. Your lead presses Restart CLI to try again.`
+    : 'Tell the person at your first reply. They press Restart CLI to try again.';
+
+const missingText = (fy: string, helper: boolean): string =>
   [
     "## Ferretry's own rules are missing",
     'Ferretry could not work out its own instructions for this launch, so what it normally tells you about its tools, its settings files, the browser, Pack mode and (for a helper) reporting to your lead did not reach this conversation.',
-    'Tell the person at your first reply. They press Restart CLI to try again.',
+    whoToTell(fy, helper),
   ].join('\n');
 
-const routingMissingText = (): string =>
+const routingMissingText = (fy: string, helper: boolean): string =>
   [
     "## Pack mode's routing line is missing",
     'Ferretry could not work out which models Pack mode should route work to for this launch. Pack mode itself is on; you have no routing line.',
-    'Use `fy recommend` to see what is usable, and tell the person at your first reply. Restart CLI tries again.',
+    `Use \`${fy} recommend\` to see what is usable. ${whoToTell(fy, helper)}`,
   ].join('\n');
 
 export interface OwnRulesDeps {
@@ -102,7 +102,12 @@ const buildOwnRules =
       // Always said; only its words follow the stealth switch (anything but `1` says the `off` ones).
       part(BROWSER_RULE_ID, env[BROWSER_STEALTH_ENV] === '1' ? BROWSER_INSTRUCTION.on : BROWSER_INSTRUCTION.off),
       ...FERRET_SECTIONS(fy)
-        .filter(section => !NOT_SAID_AT_LAUNCH.includes(section.id) && on(section.env))
+        .filter(
+          section =>
+            !NOT_SAID_AT_LAUNCH.includes(section.id) &&
+            on(section.env) &&
+            !(helper && section.unlessEnv === SUB_FERRET_ENV),
+        )
         .map(section =>
           part(
             ownRuleId(section.id),
@@ -110,7 +115,7 @@ const buildOwnRules =
           ),
         ),
       ...(on(PACK_ENV) && env[PACK_ROUTING_FAILED_ENV] === '1'
-        ? [part(PACK_ROUTING_MISSING_ID, routingMissingText())]
+        ? [part(PACK_ROUTING_MISSING_ID, routingMissingText(fy, helper))]
         : []),
     ];
   };
@@ -139,7 +144,13 @@ export function ownRuleParts(fy: string, deps: OwnRulesDeps): LaunchPartSource {
         return parts;
       } catch {
         deps.warn("Ferretry's own rules could not be worked out for a launch: the ferret was told they are missing");
-        return [{ kind: 'instruction', id: OWN_RULES_MISSING_ID, text: missingText() }];
+        return [
+          {
+            kind: 'instruction',
+            id: OWN_RULES_MISSING_ID,
+            text: missingText(fy, spec.role === 'helper' || spec.parent !== undefined),
+          },
+        ];
       } finally {
         cancel();
       }

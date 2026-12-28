@@ -484,10 +484,15 @@ const panelStand = (id: string) =>
         );
       };
 
-const stub = (id: string, screens: { id: string; path: string; label: string; order: number; icon: string }[]) =>
+const stub = (id: string, screens: { id: string; path: string; label?: string; order?: number; icon?: string }[]) =>
   manifestOf(id, {
     ui: {
-      screens: screens.map(s => ({ id: s.id, path: s.path, nav: { label: s.label, icon: s.icon, order: s.order } })),
+      // A screen with no label is no menu entry (the Board and Asks' address-only pages).
+      screens: screens.map(s =>
+        s.label === undefined
+          ? { id: s.id, path: s.path }
+          : { id: s.id, path: s.path, nav: { label: s.label, icon: s.icon ?? 'inbox', order: s.order ?? 50 } },
+      ),
       // One settings tab each, so `?work=off` has Agenda's and Board's to leave out of the Settings list.
       settings: [{ id: id, label: `${id[0]?.toUpperCase()}${id.slice(1)}`, order: 20, group: 'behaviour' }],
     },
@@ -503,17 +508,15 @@ const ferretsManifest = manifestOf('ferrets', {
     ],
   },
 });
-const agendaManifest = stub('agenda', [
-  { id: 'agenda', path: 'agenda', label: 'Agenda', icon: 'clipboard-list', order: 1 },
-]);
-const boardManifest = stub('board', [
-  { id: 'board', path: 'board/:project?', label: 'Board', icon: 'columns', order: 2 },
-]);
+const agendaManifest = stub('agenda', [{ id: 'agenda', path: 'agenda', label: 'Inbox', icon: 'inbox', order: 11 }]);
+// The Board has no menu entry: it lives in each project and beside the ferret.
+const boardManifest = stub('board', [{ id: 'board', path: 'board/:project?' }]);
 const projectsManifest = stub('projects', [
   { id: 'projects', path: 'projects', label: 'Projects', icon: 'folder', order: 35 },
 ]);
 // The default nav lists Asks (`layouts/default.yaml`): without its screen a device layout laid over the default is refused.
-const asksManifest = stub('asks', [{ id: 'asks', path: 'asks', label: 'Waiting on you', icon: 'inbox', order: 11 }]);
+// Asks' address-only page: the Inbox entry is the Agenda's own page (or Asks' `inbox` page while the Agenda is off).
+const asksManifest = stub('asks', [{ id: 'asks', path: 'asks' }]);
 const usageManifest = manifestOf('usage', {
   ui: {
     screens: [{ id: 'insights', path: 'insights', nav: { label: 'Insights', icon: 'chart', order: 3 } }],
@@ -545,46 +548,6 @@ function RelayFallbackWatcher(): ReactNode {
     <p role="status" className="fy-shell-line fy-shell-line--warn" data-relay-fallback="">
       {RELAY_FALLBACK_LINE}
     </p>
-  );
-}
-
-// `?install=1`: a stand-in for Updates' install toast (`plugins/updates/app/views/install-offer.tsx`, which this package cannot import):
-// the same contract the real one meets — a `role="status"` line carrying the shell's `fy-status-dock` class — with its words and
-// buttons, drawn from the theme's own tokens. A suite there pins that the real toast carries the class.
-function InstallToastStand(): ReactNode {
-  if (params.get('install') !== '1') return null;
-  return (
-    <div
-      role="status"
-      data-install-toast="prompt"
-      className="fy-status-dock"
-      style={{
-        alignItems: 'center',
-        background: 'var(--accent-soft)',
-        border: '1px solid var(--accent-border)',
-        borderRadius: 6,
-        boxShadow: '0 2px 8px rgba(0,0,0,.18)',
-        color: 'var(--fg)',
-        display: 'flex',
-        gap: 8,
-        padding: '6px 12px',
-      }}
-    >
-      <p style={{ flex: 1, margin: 0 }}>
-        <strong>Install Ferretry</strong> <span style={{ color: 'var(--muted)' }}>as an app</span>
-      </p>
-      <button className="kt-btn" data-install-accept="" type="button">
-        Install
-      </button>
-      <button
-        aria-label="Dismiss — don’t offer to install again on this device"
-        className="kt-btn"
-        data-install-dismiss=""
-        type="button"
-      >
-        ✕
-      </button>
-    </div>
   );
 }
 
@@ -679,10 +642,7 @@ const surfaces: readonly SurfaceEntry[] = [
   ),
   entryOf(
     asksManifest,
-    provideToShell(
-      implementApp(asksManifest, { build: () => ({ screens: { asks: page('Waiting on you') } }) } as never),
-      {},
-    ),
+    provideToShell(implementApp(asksManifest, { build: () => ({ screens: { asks: page('Inbox') } }) } as never), {}),
   ),
   entryOf(
     usageManifest,
@@ -694,7 +654,7 @@ const surfaces: readonly SurfaceEntry[] = [
   entryOf(
     connectionsManifest,
     provideToShell(implementApp(connectionsManifest, { build: () => ({}) } as never), {
-      background: { 'relay-fallback': RelayFallbackWatcher, 'install-offer': InstallToastStand },
+      background: { 'relay-fallback': RelayFallbackWatcher },
     }),
   ),
   entryOf(

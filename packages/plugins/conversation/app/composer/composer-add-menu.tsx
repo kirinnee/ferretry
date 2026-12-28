@@ -16,7 +16,7 @@
  * It also mounts in one pass (no hidden measuring frame), so a tap opens it exactly once.
  */
 
-import { Camera, File as FileIcon, Image as ImageIcon, MapPin } from 'lucide-react';
+import { Camera, File as FileIcon, FolderOpen, Image as ImageIcon, MapPin } from 'lucide-react';
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -29,7 +29,7 @@ import {
 } from 'react';
 import { cn, useDialogFocus } from '@ferretry/app/ui';
 
-type AddMenuActionKey = 'photos' | 'files' | 'camera' | 'location';
+type AddMenuActionKey = 'photos' | 'files' | 'chat-files' | 'camera' | 'location';
 
 export interface AddMenuAction {
   readonly key: AddMenuActionKey;
@@ -43,6 +43,8 @@ export interface AddMenuAction {
 export const addMenuActions = (handlers: {
   readonly photos: () => void;
   readonly files: () => void;
+  /** "Files in this chat": what was already sent, to talk about it. Absent where there is no chat to list. */
+  readonly chatFiles?: (() => void) | undefined;
   readonly camera?: (() => void) | undefined;
   readonly location?: (() => void) | undefined;
 }): readonly AddMenuAction[] => [
@@ -60,6 +62,17 @@ export const addMenuActions = (handlers: {
     icon: <FileIcon aria-hidden="true" size={20} />,
     onSelect: handlers.files,
   },
+  ...(handlers.chatFiles === undefined
+    ? []
+    : [
+        {
+          key: 'chat-files' as const,
+          label: 'Files in this chat',
+          hint: 'Pick one to talk about it',
+          icon: <FolderOpen aria-hidden="true" size={20} />,
+          onSelect: handlers.chatFiles,
+        },
+      ]),
   ...(handlers.camera === undefined
     ? []
     : [

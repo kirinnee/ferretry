@@ -195,7 +195,7 @@
     [
       {
         "harness": "claude"
-        "text": "Login · claude@example.test. Ferretry and your own `claude` share this login: signing out in one signs out both."
+        "text": "Login · your login. Ferretry and your own `claude` share this login: signing out in one signs out both."
       }
       {
         "harness": "claude"
@@ -207,7 +207,7 @@
       }
       {
         "harness": "codex"
-        "text": "Login · codex@example.test · Refresh due. Ferretry renews it the first time you launch."
+        "text": "Login · your login · Refresh due. Ferretry renews it the first time you launch."
       }
       {
         "harness": "codex"

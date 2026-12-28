@@ -11,7 +11,6 @@ import { z } from 'zod';
 import { ShaSchema } from './round/judge.ts';
 import { EvidenceKindSchema, FindingSchema, LensSchema, SeveritySchema } from './round/finding.ts';
 import { RulingSchema } from './round/ruling.ts';
-import { STEP_BACK_DECISIONS } from './round/step-back.ts';
 
 /** The task a round belongs to, as the path names it: `F12` (a leading `&` is the reference sigil and is dropped by the caller). */
 export const RoundTaskSchema = CardIdSchema;
@@ -197,6 +196,8 @@ export const RoundsAnswerSchema = z.strictObject({
   issues: z.array(IssueRowSchema),
   rulings: z.array(RulingSchema),
   more: RoundsMoreSchema,
+  /** Where the work of a PASSED run lives (its branch, whether it is pushed, whether main has it), read from git now; absent when the run did not pass or git said nothing. */
+  placed: z.string().min(1).optional(),
 });
 export type RoundsAnswer = z.infer<typeof RoundsAnswerSchema>;
 
@@ -219,23 +220,3 @@ export const VerdictAnswerSchema = z.strictObject({
   verdict: VerdictRowSchema,
 });
 export type VerdictAnswer = z.infer<typeof VerdictAnswerSchema>;
-
-/**
- * THE DESIGN REVIEWER'S ANSWER (step back after round 3, `round/step-back.ts`): `patch` keeps the approach, `redesign` rebuilds it,
- * and `invariant` is the ONE rule the next fixer enforces and every later reviewer checks. It is read at this boundary, so an answer
- * that does not parse is refused here and the round is missed by the runner when no other one comes.
- */
-export const DesignRequestSchema = z.strictObject({
-  decision: z.enum(STEP_BACK_DECISIONS),
-  invariant: Words(500),
-  why: Words(MAX_TEXT),
-});
-export type DesignRequest = z.infer<typeof DesignRequestSchema>;
-
-export const DesignAnswerSchema = z.strictObject({
-  task: RoundTaskSchema,
-  round: z.number().int().min(1),
-  decision: z.enum(STEP_BACK_DECISIONS),
-  invariant: z.string().min(1),
-});
-export type DesignAnswer = z.infer<typeof DesignAnswerSchema>;

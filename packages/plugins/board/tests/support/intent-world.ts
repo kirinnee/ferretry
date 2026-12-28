@@ -582,7 +582,7 @@ export const buildWorld = (options: WorldOptions): World => {
     config,
     usage: () => undefined,
     projects: () => ({ find: async () => (world.knobs.folder ? { path: '/work/p' } : undefined) }) as never,
-    roundRoles: () => [{ liveRoles: async () => await port('roles', undefined, () => world.roles) } as never],
+    course: () => [{ workers: async () => await port('roles', undefined, () => world.roles) } as never],
     zone: 'UTC',
   });
   const dispatch = (): WorkDispatchNeeds => ({

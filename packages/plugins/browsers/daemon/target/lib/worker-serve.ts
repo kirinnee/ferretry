@@ -1,3 +1,4 @@
+import { INPUT_MAX_PAGE_FIELDS } from '@ferretry/core-vault/contract';
 import { type PushNumberPage, readPushNumber } from '../../challenges/push-number-read.ts';
 import { CAPTCHA_KINDS, type CaptchaKind, injectCaptchaToken, probeCaptcha } from '../../challenges/solver-page.ts';
 import {
@@ -131,7 +132,8 @@ function clearJobParam(raw: unknown): BrowserInputClearJob {
       throw new Error('a clear field needs a frame and a node');
     return { frameId: field.frameId, backendNodeId: field.backendNodeId };
   });
-  if (fields.length === 0 || fields.length > 8) throw new Error('a clear job names 1 to 8 fields');
+  if (fields.length === 0 || fields.length > INPUT_MAX_PAGE_FIELDS)
+    throw new Error(`a clear job names 1 to ${INPUT_MAX_PAGE_FIELDS} fields`);
   return { navigationId: job.navigationId, fields };
 }
 

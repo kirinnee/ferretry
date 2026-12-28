@@ -252,10 +252,10 @@ voice-worker` with Bun's advanced IPC — not a source path, which a compiled in
 - **Library lookup per target:** the addon's `$ORIGIN` / `@loader_path` run-path if the prebuild has
   one, otherwise the worker is spawned with `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` set to the runtime
   directory — for that child only. B1 reads the prebuilds' run-paths and records which.
-- **Nix.** The flake's `fyd` is unchanged. The downloaded Linux prebuilds link glibc and libstdc++
-  dynamically, which runs on a normal distribution and under Nix on one, but **not on NixOS** without
-  `nix-ld` or a Nix-built sherpa-onnx. B1 checks for a nixpkgs `sherpa-onnx`; if it exists, `voice.yaml`
-  may point `engine.runtimePath` at it and the download is skipped. Until then NixOS is a declared gap.
+- **Nix.** The downloaded Linux prebuilds link glibc and libstdc++ dynamically, and the flake's `fyd` runs on Nix's own
+  loader, which looks in no system folder: neither NixOS nor Nix on another distribution finds `libstdc++.so.6`. So the
+  flake compiles in the path of the store's copy, and the voice worker opens it before the addon
+  (`daemon/worker/native-addon.ts`), on x64 and arm64.
 - **macOS: unverified.** There is no `codesign` step in `scripts/release` today, so library validation
   is not expected to refuse downloaded dylibs, and a file fetched by this process is not expected to
   carry a quarantine attribute — but neither is proved. B2's Apple Silicon smoke loads the real release

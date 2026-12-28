@@ -51,6 +51,16 @@ test.each([
     reason: `${sentence}; try again in a few minutes.`,
   });
 });
+test.each([
+  [19.97, 24, '19 GB free, new ferrets wait for 24 GB'],
+  [4.26, 6, '4.2 GB free, new ferrets wait for 6 GB'],
+  [0.31, 0.44, '0.3 GB free, new ferrets wait for 0.5 GB'],
+] as const)('a full disk with %d GB free says that, and what it waits for', (free, want, words) => {
+  const disk = { freeBytes: free * 1024 ** 3, wantBytes: want * 1024 ** 3 };
+  expect(machineStartRefusal(AGENT_ORIGIN, false, () => ({ ...reading(), disk }))?.reason).toBe(
+    `The disk is nearly full: ${words}; try again in a few minutes.`,
+  );
+});
 test('absent, unreadable, healthy and unknown opinions do not hold a start', () => {
   for (const read of [
     undefined,

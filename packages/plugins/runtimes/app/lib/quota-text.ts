@@ -68,7 +68,7 @@ export function quotaParts(row: UsageAccountView | null, now: number): readonly 
   if (row.atLimit === true) parts.push({ text: 'at limit', tone: 'err' });
   parts.push(
     ...windowPart('5h', row.fiveHourPercent, row.fiveHourResetAt, now),
-    ...windowPart('wk', row.weeklyPercent, row.weeklyResetAt, now),
+    ...windowPart('1w', row.weeklyPercent, row.weeklyResetAt, now),
   );
   if (row.balance !== undefined) {
     parts.push({ text: `${formatQuotaMoney(row.balance.amount, row.balance.currency)} left`, tone: 'muted' });

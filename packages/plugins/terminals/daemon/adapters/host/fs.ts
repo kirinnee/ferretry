@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 /**
  * THE ONE PLACE TERMINALS READS THE MACHINE DIRECTLY (a permanent per-file exemption, DECISIONS-2 #21).
  *
@@ -64,7 +64,32 @@ export async function processMayExist(pid: number): Promise<boolean> {
   }
 }
 
+/**
+ * Raises one process's number in the end order (`/proc/<pid>/oom_score_adj`), never lowers it. A process that is gone or not ours is
+ * left as it is: the order is a help, never a condition.
+ */
+export async function raiseEndNumber(pid: number, number: number): Promise<void> {
+  const path = `/proc/${String(pid)}/oom_score_adj`;
+  try {
+    const now = Number((await readFile(path, 'utf8')).trim());
+    if (Number.isInteger(now) && now < number) await writeFile(path, String(number));
+  } catch {
+    // Gone, or not allowed.
+  }
+}
+
 /** Finds a bare command name on the colon-separated search path it is GIVEN (never this process's own `PATH`). */
 export function locateCommand(name: string, searchPath: string): string | undefined {
   return Bun.which(name, { PATH: searchPath }) ?? undefined;
+}
+
+/** Opens, writes and closes one descriptor without waiting: the held pipes' in-daemon writer opens the agent's pipe non-blocking. */
+export { closeSync, fstatSync, openSync, writeSync } from 'node:fs';
+
+/**
+ * Sends one signal to the process GROUP whose leader is `leader` (`process.kill(-pid)`). The caller has just proved the leader is
+ * that process (pid and start mark) and that it leads its own group; a group whose leader is gone is never signalled by its number.
+ */
+export function signalGroup(leader: number, signal: 'SIGTERM' | 'SIGKILL'): void {
+  process.kill(-leader, signal);
 }

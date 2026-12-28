@@ -171,6 +171,18 @@ describe('describeSendResult', () => {
     should(said).not.match(/auto-submits/);
   });
 
+  it('should say the start line’s true reason for a ferret that has not started, and "still starting" only when it is', () => {
+    const startWait =
+      'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls';
+    const queued = { disposition: 'queued', fate: 'accepted', waitReason: 'launching' } as const;
+    should(describeSendResult(queued, startWait)).equal(
+      `NOT delivered yet: it is waiting in Ferretry's queue (not the agent's): ${startWait}. It is typed as soon as the ferret has started; do not resend`,
+    );
+    should(describeSendResult(queued)).match(/because the agent is still starting/);
+    // A sentence beside any other reason is not said: only a start has the start line's words.
+    should(describeSendResult({ ...queued, waitReason: 'busy' }, startWait)).match(/because the agent is busy/);
+  });
+
   it('should name the unconfirmed send it waits behind, and the re-submit that was attempted', () => {
     const said = describeSendResult({
       disposition: 'queued',

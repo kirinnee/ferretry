@@ -9,6 +9,8 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
+  Course,
+  LoopNowSources,
   RoundRoles,
   WorkDispatch,
   type TaskRef,
@@ -18,15 +20,23 @@ import {
 import type { BoardConfig, TaskId } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
+import { projectRepository } from './adapters/project-repository.ts';
+import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
+import { startRefusal } from './adapters/may-start.ts';
 import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
 import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
+import { StateModeStore, type ModesStateFile } from '@ferretry/plugin-conversation/contract';
+import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
+import { designCommentRoutes } from './routes/design-comments.ts';
+import { designRoutes } from './routes/designs.ts';
+import { DESIGNS_DB_WORKER_URL } from './design-wiring.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
@@ -41,6 +51,8 @@ import { ConversationMessages } from './adapters/messages.ts';
 import { boardTell, workPlanner } from './work-wiring.ts';
 import { dispatchLine } from './lib/work/reconciler.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
+import { LOOP_NOW_INTERVAL_MS, LoopNowFeed } from './lib/work/loop-now-feed.ts';
+import { FerretsNames } from './adapters/ferrets.ts';
 import { projectHistoryRoutes } from './routes/project-history.ts';
 import { boardProjectRoutes } from './routes/projects.ts';
 import { projectNeeds } from './project-needs-wiring.ts';
@@ -77,17 +89,26 @@ const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: str
  */
 export default implementDaemon(manifest, {
   // The cards' database thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
-  workers: { 'board-db': BOARD_DB_WORKER_URL },
+  workers: { 'board-db': BOARD_DB_WORKER_URL, 'designs-db': DESIGNS_DB_WORKER_URL },
   build: ctx => {
     const { kernel } = ctx;
     const defs: BoardDefs = {
       boards: stateOf('boards') as BoardDefs['boards'],
+      defaultOn: stateOf('default-on') as BoardDefs['defaultOn'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
+      reviews: stateOf('reviews') as BoardDefs['reviews'],
+      loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
+    // Work mode (per ferret): its own small file; a helper follows its lead; a switch that cannot be read counts as on.
+    const workModes = new StateModeStore(kernel.state, stateOf('modes') as ModesStateFile);
+    const workOn = workOnFor(workModes, ctx.needs.ferrets);
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
+    /** The zone the owner's day is read in: what was spent today, and what the owner said for today. */
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const world = assemble({
       kernel,
       asks: ctx.needs.asks,
@@ -99,9 +120,19 @@ export default implementDaemon(manifest, {
       moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
       defs,
+      workOn,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
+      zone,
+      // A plan is written for its task, not for a loop, and is never refused for one. While Loops is on it is put in order, so a loop started later reads the plan the owner said yes to.
+      rounds: {
+        inUse: () => false,
+        readable: () => ctx.hooks.contributions(RoundRoles).length > 0,
+        repositoryOf: projectRepository(() => ctx.uses.projects.current(), kernel),
+      },
     });
     const { service } = world;
     // An owner's answer to an ask the board raised (a spec's yes, a topic's word) reaches the board BEFORE Asks marks it answered;
@@ -139,6 +170,7 @@ export default implementDaemon(manifest, {
         return { cards: page.cards, nextCursor: page.nextCursor };
       },
       orphanedCards: world.orphanedCards,
+      remindedAt: world.remindedAt,
       cardWaits: async () => await cardWaits(await service.sweepBoard(), id => world.store.get(id)),
       focusOf: world.focusCard,
       create: async (by, request) => await settle(async () => (await service.create(request, callerOf(by))).card),
@@ -162,9 +194,9 @@ export default implementDaemon(manifest, {
         config: () => kernel.config.file(defs.config),
         usage: () => ctx.uses.usage.current(),
         projects: () => ctx.uses.projects.current(),
-        // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
-        roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
-        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
+        zone,
+        dayLimit: world.dayLimit,
       },
       {
         ferrets: ctx.needs.ferrets,
@@ -172,9 +204,19 @@ export default implementDaemon(manifest, {
           await world.focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
         },
         tell: boardTell(
-          new ConversationMessages(() => ctx.uses.conversation.current(), ctx.needs.ferrets, world.helpers, {
-            warn: message => kernel.log.warn(message),
-          }),
+          new ConversationMessages(
+            () => ctx.uses.conversation.current(),
+            ctx.needs.ferrets,
+            world.helpers,
+            { warn: message => kernel.log.warn(message) },
+            {
+              refusal: async ferret => await startRefusal(ctx.needs.ferrets, ferret),
+              resume: async ferret => await new ScheduledFerrets(ctx.needs.ferrets).resume(ferret),
+              note: async (task, text, requestId) => {
+                await service.act(task as TaskId, { action: 'note', text }, { kind: 'daemon' }, requestId);
+              },
+            },
+          ),
         ),
         // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
         handOver: new HandOverSender(() => ctx.uses.conversation.current(), {
@@ -206,7 +248,7 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now() as string,
     });
     const join = workJoinRead({
-      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
       standing: (caller, task) => world.service.standing(caller, task),
       store: world.store,
       projects: world.projectBoards,
@@ -215,11 +257,52 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now() as string,
     });
 
+    // ── where each task's loop is (Loops contributes `board.loop-now`): a card's line "now" ──
+    const loopNowFeed = new LoopNowFeed({
+      sources: () => ctx.hooks.contributions(LoopNowSources).map(contribution => contribution.item),
+      board: world.loopNow,
+      nameOf: async ferret => await new FerretsNames(ctx.needs.ferrets).nameOf(ferret),
+      announce: world.relane,
+      nowMs: () => Date.parse(kernel.clock.now() as string),
+      warn: message => kernel.log.warn(message),
+    });
+    kernel.lifecycle.onStop(() => loopNowFeed.stop());
+
     // ── jobs: the sweep, the answers' drain, the GitHub watch ─────────────────────────────────────────────────
+    // The boot ask, and the tick that heals a lost push: Loops's whole answer; a task it does not name loses its line.
+    kernel.jobs.add({
+      id: 'board-loop-now',
+      schedule: { every: milliseconds(LOOP_NOW_INTERVAL_MS) },
+      run: async () => {
+        await loopNowFeed.refresh();
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-loop-now-boot',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await loopNowFeed.refresh();
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-loops-stand',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.loopsStand();
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-missed-done',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.missed.look();
+      },
+    });
     kernel.jobs.add({
       id: 'board-sweep',
       schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
       run: async signal => {
+        await world.missed.through();
         await world.sweepTick(signal);
       },
     });
@@ -236,6 +319,10 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A task whose done was missed is not given to another ferret.
+        await world.missed.through();
+        // A ferret that runs again gets what the owner decided meanwhile.
+        await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);
         if (line !== undefined) kernel.log.info(line);
       },
@@ -264,6 +351,14 @@ export default implementDaemon(manifest, {
     });
     const projects = boardProjectRoutes(world.projectBoards, world.switches, needsRead.reader);
 
+    const workMode = workModeService(
+      workModes,
+      ctx.needs.ferrets,
+      () => String(kernel.clock.now()),
+      () => ctx.uses.conversation.current(),
+      message => kernel.log.warn(message),
+    );
+
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);
       if (!asked.success) return { text: 'task_progress takes a task and any of now, doneSoFar, next', isError: true };
@@ -278,7 +373,10 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
+        ...workRoutes(workSubsystem(world.work, world.spec, world.answers)),
+        ...designRoutes(world.designs),
+        ...designCommentRoutes(world.designComments),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
@@ -299,7 +397,11 @@ export default implementDaemon(manifest, {
       provides: { board: api },
       hooks: {
         'start.decide': async input => await world.startDecide(input),
-        'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),
+        'agenda.context:board': boardAgendaContext({
+          focusOf: async ferret => await world.focus.focusOf(ferret),
+          task: async id => await world.store.get(id as TaskId),
+          tasksOf: world.ferretTaskIds,
+        }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,
         'sitrep.lines': () => [{ id: 'board', order: 50, item: { lines: async ferret => await world.lines(ferret) } }],
@@ -319,6 +421,13 @@ export default implementDaemon(manifest, {
         },
         // Ferrets: a ferret was archived (its steps go with it), started (its task) or said done (noted on that task).
         'ferret.changed': async payload => {
+          // An archived or removed ferret keeps no work switch; a revived one is on again.
+          const { ferret, change } = payload as { readonly ferret: string; readonly change?: string };
+          if (change === 'archived' || change === 'removed')
+            await workModes
+              .forget(ferret)
+              .catch(error => kernel.log.warn(`board could not forget the work switch of ${ferret}: ${String(error)}`));
+          if (change === 'stopped') await world.ferretStopped(ferret);
           await world.ferretArchived(payload);
           kickPlanner();
         },
@@ -334,10 +443,10 @@ export default implementDaemon(manifest, {
           world.asksChanged();
           needsRead.asksChanged();
         },
-        // A watch started on a task (Loops): the topic the task hangs on is brought back if it was archived.
-        'loops.v1.watch-started': async started => {
-          // Loops names the task by its id as Board wrote it; an id Board does not hold wakes nothing.
-          await world.topicHooks.watchStarted(started.task as TaskId);
+        // Something of another plugin began to work on a task: the topic the task hangs on is brought back if it was archived.
+        'board.task-work-started': async started => {
+          // The task is named by its id as Board wrote it; an id Board does not hold wakes nothing.
+          await world.topicHooks.workStarted(started.task as TaskId);
         },
         'asks.v2.answered': async wake => {
           if (wake.raiser !== manifest.id) return;

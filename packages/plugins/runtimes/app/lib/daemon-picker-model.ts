@@ -30,6 +30,8 @@ export interface AccountPickerOption {
   readonly name: string;
   readonly wrapper: string;
   readonly displayName: string;
+  /** The name its owner typed, when it is not the CLI name. */
+  readonly called?: string;
   readonly loginName: string;
   readonly toolName: string;
   readonly unasked?: true;
@@ -115,6 +117,7 @@ const accountPickerOption = (
   name: account.name,
   wrapper: account.wrapper,
   displayName: account.displayName,
+  ...(account.called === undefined ? {} : { called: account.called }),
   loginName: account.loginName,
   toolName: account.toolName,
   ...(account.unasked === true ? { unasked: true as const } : {}),

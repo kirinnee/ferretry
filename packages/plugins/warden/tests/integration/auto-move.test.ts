@@ -20,6 +20,7 @@ import { err, ok, type Result } from '@ferretry/std';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi } from '../../contract/others.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
+import type { StopLadderService } from '../../daemon/lib/stop-ladder-service.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 import { credential, runtime, tool } from '../support/pack.ts';
 
@@ -63,7 +64,14 @@ function world(
     readonly logins?: () => LoginFactsApi | undefined;
     /** The ferret has a live autonomous lead (`boss`), who is told why it was not moved. */
     readonly lead?: boolean;
-    readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail' | 'terminals-off';
+    readonly surfaces?:
+      | 'viewed'
+      | 'page'
+      | 'owner-page'
+      | 'owner-read-fails'
+      | 'terminals-fail'
+      | 'browsers-fail'
+      | 'terminals-off';
     /** A real, composed Ferrets launch-facts port over session documents. */
     readonly live?: Pick<FerretsApi, 'launchFacts'>;
   } = {},
@@ -101,6 +109,7 @@ function world(
   const asked: string[] = [];
   const { store, asks } = wardenAsks();
   let surfaces = options.surfaces;
+  let held = options.held;
   const terminals = fakeTerminals();
   const of = terminals.of.bind(terminals);
   terminals.of = async id => {
@@ -121,24 +130,31 @@ function world(
         options.logins ??
         (() => ({ list: async () => ({ logins: [credential('claude-a-login'), credential('claude-b-login')] }) })),
       ...(options.surfaces === 'terminals-off' ? {} : { terminals: () => terminals }),
-      ...(options.surfaces === 'page' || options.surfaces === 'browsers-fail'
-        ? {
-            browsers: () =>
-              ({
-                pagesOf: async () => {
-                  if (options.surfaces === 'browsers-fail') throw new Error('browsers unreadable');
-                  return [{ id: 'held-page' }];
-                },
-              }) as never,
-          }
-        : {}),
+      // The Browsers port as the composed plugin answers: `pagesOf` lists every page, `pagesWithOwner` only the ones the owner has a hand in.
+      browsers: () =>
+        surfaces === 'page' ||
+        surfaces === 'owner-page' ||
+        surfaces === 'owner-read-fails' ||
+        surfaces === 'browsers-fail'
+          ? ({
+              pagesOf: async () => {
+                if (surfaces === 'browsers-fail') throw new Error('browsers unreadable');
+                return [{ id: 'held-page' }];
+              },
+              pagesWithOwner: async () => {
+                if (surfaces === 'browsers-fail' || surfaces === 'owner-read-fails')
+                  throw new Error('browsers unreadable');
+                return surfaces === 'owner-page' ? [{ id: 'held-page' }] : [];
+              },
+            } as never)
+          : undefined,
       ...(options.accounts === false
         ? {}
         : {
             accounts: () => ({
               ownerHold: (ferret: string) => {
                 asked.push(ferret);
-                return options.held === true;
+                return held === true;
               },
             }),
           }),
@@ -152,6 +168,10 @@ function world(
     asked,
     setSurfaces: (next: typeof surfaces) => {
       surfaces = next;
+    },
+    /** A card of the owner's opens (or closes) on the ferret. */
+    setHeld: (next: boolean) => {
+      held = next;
     },
     /** The approvals the Warden is waiting on: Move-this-ferret asks, open on the owner's board. */
     proposals: async () =>
@@ -179,6 +199,8 @@ function world(
     restart: () => {
       subsystem = mount();
     },
+    /** The stops ladder the composed Warden built (its own look, ack and list). */
+    stops: () => (subsystem as unknown as { readonly stops: Pick<StopLadderService, 'tick' | 'ack' | 'list'> }).stops,
     sweep: async () => {
       await subsystem.run(false);
       await new Promise(resolve => setTimeout(resolve, 10));
@@ -317,7 +339,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     const failed = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
     const details = JSON.stringify(await Promise.all(failed.map(item => w.asks.show(item.id as AskRef))));
     should(details).containEql('Switch it now');
-    should(details).containEql('fy move f1 -a claude-c-wrapper');
+    should(details).containEql('fy ferret move f1 -a claude-c-wrapper');
     should(details).not.containEql('when its login resets');
   });
 });
@@ -336,9 +358,10 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     await w.reject(asked!.ref);
     await w.sweep();
     const notices = await daemonNotices(w.asks);
-    // The ferret is on the ONE list notice of ferrets that could not be moved, not on a card of its own.
+    // The owner's own No is no news to them: no card of its own, and the ferret is NOT put on the owner's list of ferrets that could not
+    // be moved (the lead alone hears it; the ferret's own Activity says why it stands).
     should(notices.some(notice => notice.title.includes('was not moved'))).equal(false);
-    should(JSON.stringify(await Promise.all(notices.map(n => w.asks.show(n.id as AskRef))))).containEql(
+    should(JSON.stringify(await Promise.all(notices.map(n => w.asks.show(n.id as AskRef))))).not.containEql(
       'warden:auto-move-failed',
     );
   });
@@ -526,15 +549,33 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       );
     };
 
-    it('should not move it, and stop nothing, when the owner has not allowed stopping jobs, naming the jobs', async () => {
+    it('should take the Yes, not move it, and stop nothing, when the owner has not allowed stopping jobs, naming the jobs', async () => {
       const w = worldWithJobs(false);
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
       const refusal = await approveFirst(w);
+      const status = await w.sweep();
 
-      should(refusal?.message).containEql('background jobs are still running');
-      should(refusal?.message).containEql('pid 4242 (bun)');
+      // The Yes is kept and answered, not refused: the row names the jobs and says when it moves
+      should(refusal).be.undefined();
+      const row = status.actions.find(action => action.detail.includes('Your Yes is taken'));
+      should(row?.detail).containEql('pid 4242 (bun)');
+      should(row?.detail).containEql('as soon as its background jobs end (at most 60 minutes)');
       should(w.ferrets.moves).eql([]);
+    });
+
+    it('should move it once without a second Yes when the jobs have ended', async () => {
+      const w = worldWithJobs(false);
+      w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
+      await approveFirst(w);
+      await w.sweep();
+      should(w.ferrets.moves).eql([]);
+
+      w.ferrets.setBackgroundJobs(ferretId('f1'), []);
+      await w.sweep();
+      await w.sweep();
+
+      should(w.ferrets.moves).have.length(1);
     });
 
     it('GAP: should hold for the jobs, naming them and stopping nothing, even when the owner turned force-stop on', async () => {
@@ -544,11 +585,10 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       w.ferrets.setBackgroundJobs(ferretId('f1'), [JOB]);
 
       const refusal = await approveFirst(w);
+      const status = await w.sweep();
 
-      should(refusal?.message).containEql('background jobs are still running');
-      should(refusal?.message).containEql('pid 4242 (bun)');
-      should(refusal?.message).containEql("The Warden does not stop a ferret's background jobs yet");
-      should(refusal?.message).containEql('Approve it again once they have ended.');
+      should(refusal).be.undefined();
+      should(status.actions.some(action => action.detail.includes('pid 4242 (bun)'))).be.true();
       should(w.ferrets.moves).eql([]);
       should('stopBackgroundJobs' in w.ferrets).be.false();
     });
@@ -785,7 +825,7 @@ describe('the warden waiting for a limit to reset, with nowhere to move to', () 
 });
 
 describe('owner-held surfaces protecting moves', () => {
-  for (const surfaces of ['viewed', 'page', 'terminals-fail', 'browsers-fail', 'terminals-off'] as const) {
+  for (const surfaces of ['viewed', 'terminals-fail', 'terminals-off'] as const) {
     it(`should leave the ferret and its requests untouched with ${surfaces}`, async () => {
       const w = world({ held: false, surfaces });
       await w.sweep();
@@ -844,8 +884,8 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
     await w.sweep();
     const notices = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
     const details = JSON.stringify(await Promise.all(notices.map(item => w.asks.show(item.id as AskRef))));
-    should(details).containEql('fy move f1 -a claude-c-wrapper');
-    should(details).not.containEql('fy move f1 -a claude-b-wrapper');
+    should(details).containEql('fy ferret move f1 -a claude-c-wrapper');
+    should(details).not.containEql('fy ferret move f1 -a claude-b-wrapper');
   });
 
   for (const code of ['keep_changed', 'unusable']) {
@@ -898,4 +938,216 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
       should(await w.proposals()).have.length(1);
     });
   }
+});
+
+describe('a ferret at its limit that no login can take: the stops ladder, on the composed Warden', () => {
+  const STEP = 10 * 60_000;
+  const RESET = Date.parse('2026-11-07T12:00:00.000Z') + 5 * 60 * 60_000;
+
+  /** f1 (limited, no other login) under boss, under top: both ready autonomous leads. */
+  async function limitWorld() {
+    const w = world({
+      lead: true,
+      runtimes: [runtime('claude-a')],
+      retryAt: RESET,
+      config: { enabled: true, autoMove: { enabled: true, when: ['rate_limited'] } },
+    });
+    w.ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
+    const boss = await w.ferrets.get(ferretId('boss'));
+    if (boss === undefined) throw new Error('missing boss');
+    w.ferrets.add({ ...boss, parent: ferretId('top') });
+    const items = async () => (await daemonNotices(w.asks)).map(item => String(item.key));
+    const look = async (ms: number) => {
+      await w.clock.advance(ms);
+      await w.stops().tick();
+    };
+    return { w, items, look };
+  }
+
+  it('should ask the lead, tell the next above once at the same time, ask it next, raise ONE item only when nobody took it, and nothing before', async () => {
+    const { w, items, look } = await limitWorld();
+
+    await w.sweep();
+    // Sam hears nothing of his own: no quiet-list notice, no approval, while the ladder has the stop.
+    should(await items()).eql([]);
+    should(await w.proposals()).eql([]);
+    await look(61_000);
+    should(await w.typedTo('boss')).have.length(1);
+    should((await w.typedTo('boss'))[0])
+      .containEql('stands still')
+      .and.containEql('fy warden ack');
+    // The lead above hears it once at the same time, "for your information, no answer needed": a line, not the question.
+    should(await w.typedTo('top')).have.length(1);
+    should((await w.typedTo('top'))[0])
+      .containEql('no answer is needed')
+      .and.not.containEql('fy warden ack');
+    should(await items()).eql([]);
+
+    await look(STEP);
+    should(await w.typedTo('top')).have.length(2);
+    should((await w.typedTo('top'))[1]).containEql('fy warden ack');
+    should(await items()).eql([]);
+
+    await look(STEP * 2);
+    const waiting = await items();
+    should(waiting).have.length(1);
+    should(waiting[0]).containEql('stops');
+    should((await w.stops().list()).map(stop => stop.state)).eql(['needs-owner']);
+  });
+
+  it('should raise nothing when the lead takes it over', async () => {
+    const { w, items, look } = await limitWorld();
+    await w.sweep();
+    await look(61_000);
+    const taken = await w
+      .stops()
+      .ack({ numbers: [1], outcome: 'handled', words: 'I wait for the reset' }, { kind: 'ferret', id: 'boss' });
+    should(taken.taken).eql([1]);
+
+    await look(STEP * 4);
+
+    should(await items()).eql([]);
+    // only the one line of information, never the question
+    should(await w.typedTo('top')).have.length(1);
+    should((await w.stops().list()).map(stop => stop.state)).eql(['acked']);
+  });
+
+  it('should settle the stop when the limit is over, so a working ferret never climbs to the owner', async () => {
+    const { w, items, look } = await limitWorld();
+    await w.sweep();
+    await look(61_000);
+
+    // The limit reset: Ferrets no longer shows it.
+    w.ferrets.setPaneLimits([]);
+    await w.sweep();
+    await look(STEP * 4);
+
+    should(await items()).eql([]);
+    should((await w.stops().list()).map(stop => stop.state)).eql(['settled']);
+    // the one line of information, never the question
+    should(await w.typedTo('top')).have.length(1);
+  });
+});
+
+const marked = () => ({
+  list: async () => ({
+    logins: ['a', 'b', 'c'].map(id =>
+      credential('claude-' + id + '-login', {
+        allowAutoMove: true,
+        usage: { at: '2026-11-07T12:00:00.000Z', fiveHour: { usedPercent: 5 }, weekly: {} },
+      }),
+    ),
+  }),
+});
+const markedRuntimes = () => {
+  const only = (efforts: readonly string[]) => ({
+    catalogId: 'anthropic',
+    choices: [{ id: 'exact-model', label: 'Exact', available: true, efforts }],
+  });
+  return [runtime('claude-a'), runtime('claude-b', only(['low'])), runtime('claude-c', only(['high']))];
+};
+const markedWorld = (surfaces: 'page' | 'owner-page' | 'owner-read-fails') =>
+  world({
+    runtimes: markedRuntimes(),
+    logins: marked,
+    surfaces,
+    live: { launchFacts: async () => ({ model: 'exact-model', effort: 'high' }) },
+  });
+
+describe('a browser page and the owner’s Approve, on the composed Warden', () => {
+  it('should ask, and move on the Approve, when the ferret has a page it never handed to anyone', async () => {
+    const w = world({ held: false, surfaces: 'page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    await w.approve(proposal!.ref);
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should move on the Approve when the page was opened AFTER the question was asked', async () => {
+    const w = world({ held: false });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    w.setSurfaces('page');
+    await w.approve(proposal!.ref);
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should ask about an unmarked pair although a page stands with the owner, and move it on the Approve', async () => {
+    const w = world({ held: false, surfaces: 'owner-page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    should(w.ferrets.moves).be.empty();
+    await w.approve(proposal!.ref);
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should never move a marked pair by itself while a page stands with the owner, ask nothing, and move it once it is given back', async () => {
+    const w = markedWorld('owner-page');
+    await w.sweep();
+    await w.sweep();
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).be.empty();
+    w.setSurfaces('page');
+    // Inside the thirty seconds a login's reading counts as fresh: a later look would make it a question, not a move.
+    await w.clock.advance(5_000);
+    await w.sweep();
+    should(w.ferrets.moves).have.length(1);
+    should(await w.proposals()).be.empty();
+  });
+
+  it('should ask about an unmarked pair when the Browsers read fails (the Approve asks nothing of pages), and never move it before the Approve', async () => {
+    const w = world({ held: false, surfaces: 'browsers-fail' });
+    await w.sweep();
+    await w.sweep();
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).have.length(1);
+  });
+
+  it('should hold a marked pair, move nothing and ask nothing, when the Browsers read fails', async () => {
+    const w = markedWorld('owner-read-fails');
+    await w.sweep();
+    await w.sweep();
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).be.empty();
+  });
+
+  it('should refuse the Approve with a card on a ferret that also has a page with the owner, in plain words, and keep the question open', async () => {
+    const w = world({ held: false, surfaces: 'owner-page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    w.setHeld(true);
+    const answer = await w.approve(proposal!.ref).then(
+      () => undefined,
+      error => error,
+    );
+    should(answer).be.instanceOf(Error);
+    should(String((answer as Error).message)).containEql('Not moved yet:');
+    should(String((answer as Error).message)).containEql('press Approve again');
+    should(String((answer as Error).message)).not.containEql('cannot be proved');
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).have.length(1);
+    w.setHeld(false);
+    await w.approve(proposal!.ref, 'approve-after-card');
+    should(w.ferrets.moves).have.length(1);
+  });
+
+  it('should refuse the Approve with a terminal in view on a ferret that also has a page, and keep the question open', async () => {
+    const w = world({ held: false, surfaces: 'page' });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    w.setSurfaces('viewed');
+    const answer = await w.approve(proposal!.ref).then(
+      () => undefined,
+      error => error,
+    );
+    should(answer).be.instanceOf(Error);
+    should(String((answer as Error).message)).containEql('Not moved yet:');
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).have.length(1);
+  });
 });

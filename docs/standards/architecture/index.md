@@ -65,7 +65,7 @@ packages/
 Every directory is a real workspace member. The non-CLI packages begin with a minimal public
 entry and grow from there. Every package
 follows the same internal conventions (three layers, test tiers, lint gates) — the monorepo is a
-deliberate deviation from the upstream diene template's one-repo-per-package rule, because
+deliberate deviation from the upstream template's one-repo-per-package rule, because
 Ferretry is one product, not a template fleet.
 
 ## A feature is a file, not an edit to the composition root
@@ -207,8 +207,8 @@ section in the same commit.
 
 ## The app ships before the daemon
 
-The PWA deploys from `main` the moment a change merges (`pwa-pages.yaml`). A machine's daemon changes
-only after the release cut **and** the owner's `fy daemon update`. So the app in front of an owner is
+The hosted app deploys from `rebuild/preview` (`pwa-pages-v5.yaml`); a merge into `main` deploys nothing. A machine's daemon changes
+only after the release cut **and** the owner's `fy update`. So the app in front of an owner is
 routinely newer than the daemon behind it — version skew is the normal case, not an edge case. PR #789
 raised the Pack idea limit from 500 to 4,000; the new app sent a 794-character idea to a 4.84.0 daemon
 and the owner read `the request body is invalid — idea: Too big: expected string to have <=500
@@ -224,7 +224,7 @@ an older daemon lacks must **gate the app on the daemon's own report**, not on t
    (`packages/pwa/src/lib/daemon-health.ts`) before it enables the feature or the raised limit.
 3. Without the feature the app **keeps the older behaviour** (the idea field stops at
    `LEGACY_MAX_IDEA_CHARS`, 500) and, only when the machine answered and lacks it, says so beside the
-   control: _This machine needs an update for this — run “fy daemon update” (Settings › Machine › About &
+   control: _This machine needs an update for this — run “fy update” (Settings › Machine › About &
    updates)._ A read that is still going or failed says nothing: the app cannot tell an old machine from
    a slow one, so it keeps the older behaviour quietly.
 4. A test with a fake health that lacks the feature proves the older behaviour and the note.

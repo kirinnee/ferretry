@@ -1,7 +1,7 @@
 import { defineConfig } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { MAX_REPO_ORDER, RepoAddressSchema } from './repos.ts';
+import { MAX_REPO_ORDER, REPO_ORDER_TOO_LONG, RepoAddressSchema } from './repos.ts';
 
 /**
  * A project's own settings (B5-19 S5): `config/projects/<project-id>.yaml`, one human-editable file per project, owned by
@@ -41,7 +41,9 @@ export const ProjectSettingsSchema = z.strictObject({
    * The order a card's pull requests merge in, across the project's repositories: `owner/name` addresses, first merges
    * first. Absent reads as the order the repositories were found in. It narrows what may merge now, so it never waits for the owner.
    */
-  repos: z.strictObject({ order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER).optional() }).optional(),
+  repos: z
+    .strictObject({ order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER, REPO_ORDER_TOO_LONG).optional() })
+    .optional(),
   /**
    * `homeProfile`: the browser profile (an identity key of the Browsers plugin) this project's ferrets sign in from. Absent reads
    * as the machine's default profile. It names a profile that already exists and grants nothing, so it never waits for the owner.
@@ -78,7 +80,9 @@ export function projectSettingsLoosens(
   const rank = { never: 0, ask: 1, always: 2 } as const;
   return [
     ...(rank[mergeConsentOf(after)] > rank[mergeConsentOf(before)]
-      ? ['ferrets gain permission to merge pull requests of this project']
+      ? [
+          `merging pull requests of this project goes from ${mergeConsentOf(before)} to ${mergeConsentOf(after)}; each merge still needs its own approval`,
+        ]
       : []),
     ...(secureBrowserOf(before) && !secureBrowserOf(after)
       ? ['ferrets started in this project no longer browse in secure mode by default']

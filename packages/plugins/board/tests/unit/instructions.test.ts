@@ -1,42 +1,144 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
+import { TINY_FILES, TINY_FILES_LINES, TINY_LINES } from '../../daemon/lib/work/outgrown.ts';
 import { BOARD_COMPACTION, boardCompactionParts } from '../../daemon/lib/compaction.ts';
 import manifest from '../../manifest.ts';
 
 /**
- * The words the Board rule puts in a lead ferret's prompt (`instructions/board.md`), pinned exactly so a change shows
- * in review, and every command it names checked against the verbs this plugin declares. The runtimes wrapper says the
- * same words (its own snapshot); this file owns them.
+ * The words the Board puts in a lead ferret's prompt: one text about tasks alone (`instructions/board.md`), and a few lines for
+ * tasks with an item and tasks with a topic. Every command they name is checked against the verbs this plugin declares. What a
+ * ferret gets in each combination of plugins, and how long it is, is held in `scripts/gen/tests/ferret-texts.test.ts`.
  */
-const BOARD_RULE = readFileSync(new URL('../../instructions/board.md', import.meta.url), 'utf8').trim();
-
-const HELPER_RULE = readFileSync(new URL('../../instructions/board-helper.md', import.meta.url), 'utf8').trim();
+const textOf = (name: string): string =>
+  readFileSync(new URL(`../../instructions/${name}.md`, import.meta.url), 'utf8').trim();
+const BOARD_RULE = textOf('board');
+const WITH_ITEMS = textOf('tasks-agenda');
+const WITHOUT_ITEMS = textOf('tasks-chat');
+const WITH_TOPICS = textOf('tasks-topics');
+const HELPER_RULE = textOf('board-helper');
 
 const declared = new Set<string>(manifest.actions?.cli?.map(entry => entry.verb) ?? []);
 
 describe('the Board instruction', () => {
-  test('says exactly this', () => {
-    expect(BOARD_RULE).toBe(
-      "Board: opt-in, enforced; overrides other task rules. Task only if the project's board is on (`fy board`), under your task (`--parent`), or on the owner's Yes (`--approval <ask>`). Public=the owner's asks (\"everything I asked?\"): top-level, never `--private`; private=your helper tasks. Tasks (&F<n>) never ask: answers, tests, Done ride the task's ask on the agenda, which moves it. One outcome, no umbrellas; add to a related task. Planning is a stage. Title+summary=what it's doing (sitrep). Each step: `fy task show <id> --yaml`, rewrite stale title, summary, progress (PRs in doneSoFar), howToTest (where/do/see) before try, then `fy task patch <id> --file f`. Stage moves: `fy task stage <id> <stage> --reason \"<why>\"`. Blocked: `fy task depend`/`block`. PRs and merges self-move; `fy signal done` records the result. A task has no answer of its own and is named on an ask at most once (\"For &F<n> Badge colour\"); the owner's yes on a spec moves its task: you are told the outcome, never move a task to stand in for an answer. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Who holds the pen: every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen on the spec differs. Owner's pen: he has an intent but the scope is not settled, so every change to the spec goes back to him as an ask on that agenda item; do not tune it yourself. Agent's pen: he knows what he wants, so the lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop. Which: never guess from tone; triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?); anything open is his pen, nothing open is the agent's; if he names the mode, that wins. Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked. Three objects. Topic: the record (premise, context, free-form pages); the page carries the type, so a topic and an agenda item have none; rewrite it whole every time, it needs no \"where we are\". Agenda item: one ask or one update, the only thing the owner replies on; it always links its topic, has premise, context, where we are and its thread, and ALWAYS an action: Got it, Later, a choice (options and your pick) or a form; approvals happen on the agenda item. Task: the work, never his screen. One click per thing: independent things are separate agenda items; steps in sequence are the next round of the same item (say what happens after he replies); things that depend on each other are one item with a form. When a topic or an item grows too complex, suggest a split; split only on his yes. Rewrite whole, never append; no stale premise; open asks and decisions are fields; every ask has options and your recommendation, redone when things change; the to-do list comes from the tasks. A long question becomes its intent plus a short question; his full words stay on the task. Intent: every spec starts with its Intent (what it is for, why, what done looks like), even when you hold the pen; the owner always sees it; a task you spin off gets an intent that traces to its parent's, and if it says something new, ask on the topic first. Whose idea: mark each task as his or yours. His idea: put the spec (or at least the intent) on an agenda item for his yes before it goes on. Your own idea or experiment: write the spec and carry on, no approval. Discovery: intent, question and bound only; it goes ahead. Ask him once per topic, before non-Discovery work starts: run on its own, or ask for every experiment. A crossed bound and anything hard to undo always come to him. Plans need no separate yes. Writing: every title, summary and spec you write follows the owner's writing prompt (given when you start; `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write), in Durian Markdown.\n\nThe steps, for a lead. Triage first, it sets how much is needed: `fy task triage F12 --kind make --size small --risk low` when all is clear; for each question answered no (doneCheckable, placeKnown, approachKnown, inputsReachable, noBlockingUnknowns, easyToUndo) add `--no <question> --discovery <inquiry>`, and for a no on `noBlockingUnknowns` also `--assume-blocking \"<what is unknown>\"`. Spec: move the task there with `fy task stage F12 spec --reason \"<why>\"`, then `fy task spec --template make > s.md`, fill it in, `fy task spec F12 --file s.md`; the owner's idea waits for the owner's yes.",
+  test('keeps the rules of the board: on unless the owner turned it off, the owner never works on it, a task asks nothing, and the steps of a lead', () => {
+    for (const word of [
+      '### Tasks',
+      'Board off (`fy board`): tasks only under yours (`--parent`); triage in your head',
+      'The owner never works on the board',
+      'a task (`&F12`, also where a rule says `#F12`) asks nothing',
+      '### From a wish to work',
+      '**Who holds the pen.**',
+    ])
+      expect(BOARD_RULE).toContain(word);
+  });
+
+  test('opens with how work goes: triage first, what is unknown is a Discovery, then Make, Act or Watch; a yes from small on', () => {
+    const [head, , first] = BOARD_RULE.split('\n');
+    expect(head).toBe('## How work goes here');
+    expect(first).toBe(
+      '- **Every piece of work starts with triage:** type, size, risk, what is unknown. A question that reading answers is just answered: no triage, no task. One you must measure or try out is a Discovery.',
+    );
+    for (const word of [
+      'Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer',
+      'a design the owner approves, and the next tasks, or none.',
+      'one or several tasks, each triaged too.',
+      '**Make** changes something that stays. **Act** does something once (change a key). **Watch** looks again and again.',
+      "**Small or larger:** a spec first, and the owner's yes.",
+    ])
+      expect(BOARD_RULE).toContain(word);
+  });
+
+  test('gives the command of every step of the flow, and none of the words that went', () => {
+    for (const word of [
+      '`fy task triage F12 --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<wish, 2-5 words>"`',
+      // The program knows it only from the ferret; without these words such a job is tiny and gets no yes.
+      'Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.',
+      'goes on without, never one of the four. Work nobody asked for: ask first.',
+      '`fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`',
+      // A cure asked for after the answer comes out of that Discovery too, so the work still says why it is done.
+      'a `--next` for each task, also a later one.',
+      '`fy task unknown F12 "<question>"`; it waits.',
+      // Never required.
+      'If it needs a design: `fy task design F12 --from <folder>`',
+      'No answer, nothing next: ask the owner (wider, another way, park, drop).',
+    ])
+      expect(BOARD_RULE).toContain(word);
+    expect(`${BOARD_RULE}${WITH_ITEMS}${WITH_TOPICS}${HELPER_RULE}`).not.toMatch(
+      /find-out|scoping|--discovery|untriaged/iu,
     );
   });
 
-  test('a helper says exactly this for its task lines', () => {
-    expect(HELPER_RULE).toBe(
-      "With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Writing: every title, summary and spec you write follows the owner's writing prompt (given when you start; `fy writing` prints the current one: read it again when Ferretry tells you it changed, before your next write), in Durian Markdown.",
+  test('tiny is what the ferret says is tiny: no yes and no plan; the four kinds keep their spec and their yes', () => {
+    expect(BOARD_RULE).toContain('do it, check it, tell the result. No yes, no plan.');
+    // A real ferret called a wish tiny, and five minutes later it was rebuilding the server.
+    expect(BOARD_RULE).toContain(
+      `It turns out larger (tests aside: over ${TINY_FILES} file and ${TINY_FILES_LINES} lines, or over ${TINY_LINES} lines; or another way than you meant): triage it again before you go on.`,
+    );
+    expect(BOARD_RULE).toContain(
+      "Never tiny: sign-in, money, deleting, going live. These always get a spec and the owner's yes, also when the idea is yours",
+    );
+    // A ferret called a new entry code small and low risk, and changed the files before any plan or yes.
+    expect(BOARD_RULE).toContain('Sign-in is all that decides who gets in: a code, a pass, a key.');
+    expect(BOARD_RULE).toContain(
+      'In these four change no file before the yes, unless the owner says to just do it: triage as its own command and read its whole answer.',
+    );
+  });
+
+  // The owner, 25 Dec 2026: "make sure tasks are just tasks, without loops".
+  test('speaks of tasks alone: of no loop, no agenda and no topic; a ferret may start helpers of its own', () => {
+    expect(BOARD_RULE).not.toMatch(/loop|\brounds?\b|agenda|\bitems?\b|topic/iu);
+    expect(`${WITH_ITEMS}${WITHOUT_ITEMS}${WITH_TOPICS}`).not.toMatch(/loop|\brounds?\b/iu);
+    expect(BOARD_RULE).toContain('You may start helpers, a builder and a reviewer, each with a sub-task');
+  });
+
+  test('with the agenda off the Board asks for the yes, and the ferret asks nothing about it', () => {
+    expect(WITHOUT_ITEMS).toContain('is asked for by the Board itself');
+    expect(WITHOUT_ITEMS).toContain('Ask nothing about it yourself.');
+    expect(WITHOUT_ITEMS).not.toMatch(/agenda|\bitems?\b/iu);
+  });
+
+  test('with items: the yes, one item for a spec, and one result; with topics: where the state of work stands', () => {
+    for (const word of [
+      '`fy task new --approval <item>`',
+      'add no second one',
+      "It shows the task's discovery, design, spec and plans in tabs by itself: copy none in.",
+      // What the owner says on an item changes nothing by itself: it reaches the ferret, which decides what it means.
+      'The owner speaks to you through the item. You decide what changes: item, spec or task. Keep all true; the item says in one line what changed.',
+      'raise no choice, write the spec',
+      'A job ends on one item, yours: the result',
+    ])
+      expect(WITH_ITEMS).toContain(word);
+    expect(WITH_TOPICS).toContain(
+      "its state and the owner's exact words stand on the task. Work without one: on the topic.",
+    );
+    expect(WITH_TOPICS).toContain(
+      'The wish fits your topic, or names one: add `--topic T12` to its triage. Say in the task which goal it serves. A Watch without an end belongs to the topic. Their feedback may change the topic.',
+    );
+    expect(WITH_TOPICS).toContain('Ask once per topic, before work other than Discovery');
+  });
+
+  test('a helper never triages: it reads the flow in short and then exactly this for its task lines', () => {
+    const [head, , flow, , lines] = HELPER_RULE.split('\n');
+    expect(head).toBe('## How work goes here');
+    expect(flow).toBe(
+      "Every piece of work starts with triage, and your lead did it: you never triage. Your task is a part of your lead's, or you have none. Stay inside it. Something unknown that would change the work, or it touches sign-in, money, deleting or going live and nobody said so: tell your lead, never guess.",
+    );
+    expect(lines).toBe(
+      "With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary.",
     );
   });
 
   test("is Board's own, in two roles: a lead reads the whole rule, a helper its task lines", () => {
     const entries = manifest.instructions?.filter(candidate => candidate.id === 'board') ?? [];
-    expect(entries.map(entry => [entry.text, entry.when])).toEqual([
-      ['instructions/board.md', { role: 'lead' }],
-      ['instructions/board-helper.md', { role: 'helper' }],
+    // Order 1: right behind the text that says where the owner reads (0), before every other word about work.
+    expect(entries.map(entry => [entry.text, entry.when, entry.order])).toEqual([
+      ['instructions/board.md', { role: 'lead' }, 1],
+      ['instructions/board-helper.md', { role: 'helper' }, 1],
     ]);
   });
 
   test('names only task and board verbs this plugin declares (and the old `card` spelling nowhere)', () => {
-    const named = [...`${BOARD_RULE} ${HELPER_RULE}`.matchAll(/`fy (board|task) ([a-z-]+)/gu)].map(
+    const named = [...`${BOARD_RULE} ${WITH_ITEMS} ${HELPER_RULE}`.matchAll(/`fy (board|task) ([a-z-]+)/gu)].map(
       match => `${match[1]} ${match[2]}`,
     );
     expect(named.length).toBeGreaterThanOrEqual(5);
@@ -70,6 +172,7 @@ describe('what Board adds to the compaction texts', () => {
         'Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
       keep: 'your task id and its status (now, done so far, next)',
       reread: 'the task',
+      order: 10,
     });
   });
 
@@ -85,7 +188,7 @@ describe('what Board adds to the compaction texts', () => {
     );
     expect(named).toEqual(['task show', 'board status']);
     for (const verb of named) expect([verb, declared.has(verb)]).toEqual([verb, true]);
-    for (const words of Object.values(BOARD_COMPACTION)) expect(words).not.toMatch(/['%]/u);
+    for (const words of Object.values(BOARD_COMPACTION)) expect(String(words)).not.toMatch(/['%]/u);
   });
 
   test('is taken by the manifest as a launch.parts hook', () => {

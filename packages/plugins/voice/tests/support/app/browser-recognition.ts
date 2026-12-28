@@ -114,8 +114,8 @@ export interface FakeRecognitionProvider extends BrowserRecognitionProvider {
   end(): void;
   /** The page went to the background. */
   hide(): void;
-  /** Settle every pending duration ceiling and Stop timeout. */
-  fireTimers(): void;
+  /** Settle every pending duration ceiling and Stop timeout; with `withinMs`, only those due within that many milliseconds. */
+  fireTimers(withinMs?: number): void;
 }
 
 export function fakeRecognitionProvider(options: FakeRecognitionOptions = {}): FakeRecognitionProvider {
@@ -125,7 +125,7 @@ export function fakeRecognitionProvider(options: FakeRecognitionOptions = {}): F
   let created = 0;
   let hiddenListener: (() => void) | null = null;
   let nextTimer = 0;
-  const timers = new Map<number, () => void>();
+  const timers = new Map<number, { readonly callback: () => void; readonly ms: number }>();
 
   const live = (): FakeRecognition => {
     if (current === null) throw new Error('no recognition has been created yet');
@@ -155,9 +155,9 @@ export function fakeRecognitionProvider(options: FakeRecognitionOptions = {}): F
         if (hiddenListener === onHidden) hiddenListener = null;
       };
     },
-    setTimeout: callback => {
+    setTimeout: (callback, ms) => {
       nextTimer += 1;
-      timers.set(nextTimer, callback);
+      timers.set(nextTimer, { callback, ms: ms ?? 0 });
       return nextTimer;
     },
     clearTimeout: handle => {
@@ -179,10 +179,10 @@ export function fakeRecognitionProvider(options: FakeRecognitionOptions = {}): F
     fail: (error, message) => live().onerror?.(message === undefined ? { error } : { error, message }),
     end: () => live().onend?.(),
     hide: () => hiddenListener?.(),
-    fireTimers: () => {
-      const pending = [...timers.values()];
-      timers.clear();
-      for (const callback of pending) callback();
+    fireTimers: withinMs => {
+      const due = [...timers.entries()].filter(([, timer]) => withinMs === undefined || timer.ms <= withinMs);
+      for (const [handle] of due) timers.delete(handle);
+      for (const [, timer] of due) timer.callback();
     },
   };
   return provider;

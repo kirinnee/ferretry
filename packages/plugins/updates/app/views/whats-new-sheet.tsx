@@ -105,7 +105,14 @@ function ReleaseBlock({ release, fresh }: { readonly release: ChangelogRelease; 
           </Badge>
         ) : null}
       </header>
-      {release.groups.length === 0 ? (
+      {release.ownPage === true && release.releaseUrl !== undefined ? (
+        <p className="m-0 text-cell text-fg">
+          Too much for a list.{' '}
+          <a className="underline" href={release.releaseUrl} {...EXTERNAL}>
+            Read what is new in {release.version}
+          </a>
+        </p>
+      ) : release.groups.length === 0 ? (
         <p className="m-0 text-cell text-muted">Behind-the-scenes fixes only.</p>
       ) : (
         release.groups.map(group => (

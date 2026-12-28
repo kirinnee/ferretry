@@ -6,12 +6,14 @@ import {
   type SessionId,
   TERMINAL_SEND_STATUSES,
 } from '../../contract/index.ts';
+import { carriedNote, isCarriedNote, partOfNote } from '../../contract/index.ts';
 import type { SendRecord } from '../../contract/stores.ts';
 
-/** Callers whose words never start a stopped ferret: Agenda, the loops runner, a monitor's wake and a lead notice. */
+/** Callers whose words never start a stopped ferret: Agenda, the loops runner, the Board, a monitor's wake and a lead notice. */
 interface QuietCaller {
   readonly agenda?: true | undefined;
   readonly loops?: true | undefined;
+  readonly board?: true | undefined;
   readonly monitor?: true | undefined;
   readonly liveLead?: true | undefined;
 }
@@ -23,7 +25,11 @@ interface NamedSender {
 }
 
 export const quietCaller = (request: QuietCaller): boolean =>
-  request.liveLead === true || request.agenda === true || request.loops === true || request.monitor === true;
+  request.liveLead === true ||
+  request.agenda === true ||
+  request.loops === true ||
+  request.board === true ||
+  request.monitor === true;
 
 /** What a message that never revives a stopped ferret is called in the sentence that says so. */
 export const quietNoun = (request: QuietCaller & NamedSender): string =>
@@ -33,13 +39,15 @@ export const quietNoun = (request: QuietCaller & NamedSender): string =>
       ? 'a wake'
       : request.loops === true
         ? 'a loops message'
-        : request.agenda === true
-          ? 'an Agenda message'
-          : request.warden === true
-            ? 'a Warden message'
-            : request.notice === true
-              ? 'a notice'
-              : 'a message';
+        : request.board === true
+          ? 'a Board message'
+          : request.agenda === true
+            ? 'an Agenda message'
+            : request.warden === true
+              ? 'a Warden message'
+              : request.notice === true
+                ? 'a notice'
+                : 'a message';
 
 /**
  * The remedy a ferret is told when its message reached a stopped ferret (a message never starts one): start it again
@@ -104,8 +112,10 @@ export const mayReviveFor = (request: ReviveAsk, foundStopped: boolean): boolean
   request.origin.kind === 'person' &&
   (request.queued !== true || foundStopped);
 
+const WARDEN = 'Warden';
+
 /** The ledger IS the passive inbox: acceptance and its delivery receipt are one durable append, with no harness act. */
-export function passiveReceipt(sendId: string, message: string, at: string): SendRecord {
+export function passiveReceipt(sendId: string, message: string, at: string, feature: string = WARDEN): SendRecord {
   return {
     sendId,
     message,
@@ -116,9 +126,28 @@ export function passiveReceipt(sendId: string, message: string, at: string): Sen
     fate: 'delivered',
     fateAt: at,
     senderKind: 'daemon',
-    by: { kind: 'ferretry', feature: 'Warden' },
+    by: { kind: 'ferretry', feature },
   };
 }
+
+/**
+ * A note for the next message (`delivery: 'with-next'`): kept and nothing more, so what stands on the ferret's screen does not matter. Only one of
+ * the known sentences: the app takes nothing else off again, and other words would then stand in the sender's bubble.
+ */
+export async function keepForNext(
+  ledger: Pick<SendLedger, 'accept'>,
+  ferret: SessionId,
+  sendId: string,
+  message: string,
+  at: string,
+): Promise<SendResult> {
+  if (!isCarriedNote(message)) throw new Error('these words are no note that may go with a next message');
+  await ledger.accept(ferret, passiveReceipt(sendId, message, at, partOfNote(message)));
+  return { ferret, disposition: 'delivered', sendId, fate: 'delivered' };
+}
+
+/** A slash or shell command is read by the harness itself: words under it would break it, so what waits goes on waiting. */
+const carriesNotes = (words: string): boolean => !/^\s*[/!]/u.test(words);
 
 /**
  * The lead the passive route may write to, read again INSIDE Ferrets' lifecycle lock: a stop or a mode change while the
@@ -182,18 +211,28 @@ const carried = (row: SendRecord): boolean =>
   row.fate !== 'withdrawn' && row.fate !== 'cancelled' && row.fate !== 'unaccounted' && row.fate !== 'timed_out';
 
 /**
+ * What waits for the next message: the Warden's notices, all of them, and then the newest note of each other part (a switch pressed three times
+ * says how it stands now). Every one counts as carried.
+ *
  * The pending passive notices, as ONE daemon-authored block that follows the sender's own words. The block is stored on
  * the row apart from `message`, so a Warden notice is never recorded as the sender's own words. Read only by an
  * independently requested send; a row that did not carry them (withdrawn, cancelled, unaccounted) leaves them pending.
  */
-export function passiveBlock(rows: readonly SendRecord[]): { block: string; notices: string[] } {
+export function passiveBlock(rows: readonly SendRecord[], words = ''): { block: string; notices: string[] } {
+  if (!carriesNotes(words)) return { block: '', notices: [] };
   const taken = new Set(rows.filter(carried).flatMap(row => row.passiveNotices ?? []));
   const pending = rows.filter(row => row.passive === true && row.fate === 'delivered' && !taken.has(row.sendId));
+  const partOf = (row: SendRecord): string =>
+    row.by?.kind === 'ferretry' && row.by.feature !== undefined ? row.by.feature : WARDEN;
+  const warden = pending.filter(row => partOf(row) === WARDEN);
+  const newest = new Map(pending.filter(row => partOf(row) !== WARDEN).map(row => [partOf(row), row.message]));
   return {
-    block:
-      pending.length === 0
+    block: [
+      warden.length === 0
         ? ''
-        : `\n\nPassive Warden notices (recorded earlier; no turn was started for these):\n\n${pending.map(row => row.message).join('\n\n')}`,
+        : `\n\nPassive Warden notices (recorded earlier; no turn was started for these):\n\n${warden.map(row => row.message).join('\n\n')}`,
+      ...[...newest.values()].map(carriedNote),
+    ].join(''),
     notices: pending.map(row => row.sendId),
   };
 }

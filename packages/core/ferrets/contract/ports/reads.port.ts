@@ -102,6 +102,15 @@ export interface ReadsApi {
   /** Current exact launch model and effort, including newer pane observations. Unknown or unreadable: undefined. */
   launchFacts(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /**
+   * The conversation a ferret is bound to and whether its harness still has it: the SAME read a move onto another login judges
+   * before it writes anything. `id` is `undefined` when the ferret never recorded one (it has not answered once); `present`
+   * is `false` only when its absence is proved, `undefined` when the harness cannot tell. Absent where it is not served,
+   * and `undefined` for a ferret that is not known or cannot be read: callers then act as before.
+   */
+  boundConversation?(
+    ferret: FerretId,
+  ): Promise<{ readonly id: string | undefined; readonly present: boolean | undefined } | undefined>;
+  /**
    * The ferret an id or a callsign (`:name`, case-insensitive) addresses: the ONE rule every surface that takes a ferret in a
    * path applies. An exact id wins; a live holder of a name wins over a dormant one; two on one footing are `ambiguous`.
    */
@@ -189,6 +198,21 @@ export interface ReadsApi {
    */
   bootId?(): Promise<string | undefined>;
   /**
+   * Whether the ferret's turn was FINISHED when it last ended: `true` when it sat at its prompt (so a restart can bring it back
+   * with nothing typed, `SAY_NOTHING`), `false` when it was somewhere else (mid-turn, retrying, rate limited), `undefined` when
+   * that cannot be said (no such ferret, no journal, a read that fails): a caller then keeps what it said before. Read only.
+   * Additive and optional.
+   */
+  endedBetweenTurns?(ferret: FerretId): Promise<boolean | undefined>;
+  /**
+   * The instant of the latest `session.resumed` line at the end of the ferret's journal file: the ferret was brought back with its
+   * conversation then. It is written AFTER the launch succeeded, so it is LATER than the process's real start (a reader subtracts
+   * a margin), and a start that wrote no such line (a first start, a Restart CLI, a move) leaves an OLDER one or none: too early
+   * is always safe for a reader, too late never. `undefined` when there is none in the journal's end, no journal, or a read that
+   * fails. Read only. Additive and optional.
+   */
+  lastResumedAt?(ferret: FerretId): Promise<string | undefined>;
+  /**
    * One folder of a ferret's work tree, listed the way the file browser lists it (`GET /v1/ferrets/:ferretId/fs`), so
    * the composer's `@` menu offers exactly what the browser would. Additive, read only, names only.
    *
@@ -200,6 +224,20 @@ export interface ReadsApi {
    * a ferret this daemon does not know. A grant (`filesystem.use`) is the CALLER'S to ask: this member does not.
    */
   listFolder?(ferret: FerretId, path: string | undefined, caller?: FerretId): Promise<FerretFolderListing | undefined>;
+  /**
+   * A PERSON's masked read of one file below a registered project's folder, for Projects' file reader. HANDED TO THE
+   * NEEDER `projects` ALONE: any other plugin's port has no such member. `folder` is the registered folder AFTER
+   * Projects' own gate (Ferrets cannot tell a registered folder from any other string, so it pins what it is given the
+   * way it pins a ferret's folder: through the same pinner, fence and path policy as `fs/file`). It is a person's read
+   * only, so a call a ferret made (`byFerret`) is refused `403`, and the answer never offers an edit, a version or a write.
+   * The answer is the file view `GET /v1/ferrets/:ferretId/fs/file` serves: secret values masked, flag-only for a denied,
+   * ignored, too-large or binary file. Read only.
+   */
+  readProjectFileAsPerson?(
+    folder: string,
+    path: string,
+    byFerret?: boolean,
+  ): Promise<Readonly<Record<string, unknown>>>;
   sitrep(ferret: FerretId): Promise<Sitrep | undefined>;
   /**
    * What a finished ferret handed back with `signal done`: its `summary.md` as it wrote it (today's session
@@ -226,7 +264,7 @@ export interface ReadsApi {
    * Every worktree of one repository, as `git worktree list` names them (`GET /v1/worktrees/repo?commonDir=`): each with
    * its live state, whether Ferretry tracks it (`managed`, `adopted`, `none`) and the ferrets standing in it. At most 500
    * rows; a row Git could not be read for says so (`live.undetermined`), never a guess. `commonDir` must be an absolute
-   * path to an existing git common directory: anything else is refused `422 invalid_common_directory`. Read only. Optional,
+   * path to an existing git common directory: anything else is refused `422 invalid_common_directory` (`422 linked_checkout` for the `.git` file of a linked checkout). Read only. Optional,
    * so it is additive: absent on a host with no managed worktree root. `only` names one of its checkouts: Git's list is
    * read whole, but only that row's live state is inspected (so one big repository costs one row, not all of them).
    */

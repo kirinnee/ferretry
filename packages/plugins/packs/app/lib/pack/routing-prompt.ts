@@ -26,9 +26,11 @@ export function routingSourceWords(routing: RoutingPromptView, date: (instant: s
   return `${suggested.mode === 'generate' ? 'Written' : 'Cleaned up'} by ${suggested.by} via ${suggested.via}, accepted ${date(suggested.acceptedAt)}`;
 }
 
-/** The counter under the text area: characters typed against what a saved prompt may hold. */
-export const routingCounter = (text: string): string =>
-  `${count(text.trim().length)} / ${count(MAX_ROUTING_PROMPT_CHARS)}`;
+/** The counter under the text area: how many characters are LEFT of what a saved prompt may hold, or how many too many stand there. */
+export const routingCounter = (text: string): string => {
+  const left = MAX_ROUTING_PROMPT_CHARS - text.trim().length;
+  return left >= 0 ? `${count(left)} left` : `${count(-left)} too many`;
+};
 
 /** The idea field's counter: characters typed against what Write it for me takes. */
 export const ideaCounter = (text: string): string => `${count(text.length)} / ${count(MAX_IDEA_CHARS)}`;
@@ -43,7 +45,7 @@ export function ideaFill(text: string): 'ok' | 'near' | 'full' {
 export function routingSaveProblem(text: string): string | null {
   const length = text.trim().length;
   if (length <= MAX_ROUTING_PROMPT_CHARS) return null;
-  return `Too long to save: ${count(length)} characters, and a routing prompt holds ${count(MAX_ROUTING_PROMPT_CHARS)}. Shorten it, or press Clean up — it takes up to ${count(MAX_ROUGH_PROMPT_CHARS)}.`;
+  return `Too long to save: ${count(length)} characters, and a routing prompt holds ${count(MAX_ROUTING_PROMPT_CHARS)} (${count(length - MAX_ROUTING_PROMPT_CHARS)} too many). Shorten it, or press Clean up — it takes up to ${count(MAX_ROUGH_PROMPT_CHARS)}.`;
 }
 
 /** Why Clean up cannot start on the typed text now, or `null` when it can. */

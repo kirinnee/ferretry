@@ -2,15 +2,13 @@ import { type AsksApiV2, AskIdSchema, clipText } from '@ferretry/core-asks/contr
 import type { BoardProjectId } from '../../contract/index.ts';
 import type { AskRef } from '../../contract/index.ts';
 import type { SpecTopics, TopicFields } from '../lib/work/spec-service.ts';
+import { STANDING_TOPIC_FERRET } from '../lib/work/topic-word-rule.ts';
 
 /**
  * A topic's owner-written fields (his word on how it runs, and the suggestions he pinned), read from Asks, which owns the topic.
  * A read that fails, a topic that is gone or a build with no topics answers `undefined`: no word, no pins, which is the
  * direction that asks the owner (`autonomy` defaults to `ask`).
  */
-/** The ferret name a standing topic of the board carries in a task's `work.topic` (the board is its raiser). */
-const STANDING_TOPIC_FERRET = 'board';
-
 /** The longest project name the topic's words carry: its title (`Approvals · …`) stays within what Asks allows for one line. */
 const MAX_DISPLAY_NAME = 80;
 
@@ -31,13 +29,18 @@ const displayNameOf = (name: string, project: string): string => {
 
 export class AsksSpecTopics implements SpecTopics {
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'topicFields' | 'standingTopic'>,
+    private readonly asks: Pick<AsksApiV2, 'topicFields' | 'standingTopic' | 'topicsOnFor'>,
     private readonly projectName: (project: BoardProjectId) => Promise<string> = async project => project,
   ) {}
 
+  /** With the Topics plugin off, Asks' view has no `standingTopic`. It comes and goes with the plugin, so it is looked at each time. */
+  off(): boolean {
+    return this.asks.standingTopic === undefined;
+  }
+
   /**
    * The ONE standing topic of a project for the owner's approvals, made on first need and the same topic ever after (its key is the
-   * project's id). A build with no topics, or a write that fails, answers `undefined`: the task then asks nothing and says why.
+   * project's id). With topics off, or when the write fails, it answers `undefined`.
    */
   async standing(project: BoardProjectId): Promise<AskRef | undefined> {
     try {
@@ -53,12 +56,21 @@ export class AsksSpecTopics implements SpecTopics {
     }
   }
 
-  async fieldsOf(topic: AskRef): Promise<TopicFields | undefined> {
+  async fieldsOf(topic: AskRef, ferrets?: readonly string[]): Promise<TopicFields | undefined> {
     const id = AskIdSchema.safeParse(topic.id);
     if (!id.success) return undefined;
     try {
       const found = await this.asks.topicFields?.(id.data);
-      return found === undefined ? undefined : { autonomy: found.autonomy, pinned: found.pinned };
+      if (found === undefined) return undefined;
+      // The ferret that sends the plan has Topics off (or it cannot be read): the stored word reads as "ask", as with the plugin off.
+      let shut = false;
+      for (const ferret of ferrets ?? [])
+        if (!((await this.asks.topicsOnFor?.(ferret).catch(() => false)) ?? true)) shut = true;
+      return {
+        title: found.title,
+        autonomy: shut && found.autonomy === 'own' ? 'ask' : found.autonomy,
+        pinned: found.pinned,
+      };
     } catch {
       return undefined;
     }

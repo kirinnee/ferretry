@@ -216,10 +216,9 @@ describe('the runtime tiles', () => {
       { agent: 'login-codex-c', atLimit: true, retryAt: NOW - HOUR, fiveHourPercent: 100 },
     ]);
     // ONE number: the tighter window (the week when the two are level).
-    expect(tile(view, 'claude-a').textContent).toContain('Week 100% left');
-    expect(tile(view, 'claude-a').textContent).not.toContain('5 h');
+    expect(tile(view, 'claude-a').textContent).toContain('100% left');
     expect(tile(view, 'claude-a').textContent).not.toContain('used');
-    expect(tile(view, 'codex-c').textContent).toContain('5 h 0% left');
+    expect(tile(view, 'codex-c').textContent).toContain('0% left');
     expect(tile(view, 'codex-c').disabled, 'a limit that already lifted holds nobody back').toBe(false);
     expect(tile(view, 'codex-c').textContent).not.toContain('at limit');
   });
@@ -230,15 +229,12 @@ describe('the runtime tiles', () => {
       { agent: 'login-codex-c', fiveHourPercent: 10, weeklyPercent: 90, weeklyResetAt: NOW + 3 * 24 * HOUR },
       { agent: 'login-claude-d', fiveHourPercent: 80, fiveHourResetAt: NOW + HOUR },
     ]);
-    // The five hours leave 60 and the week 90: one number, 60, and no reset time while it is above a quarter.
-    expect(tile(view, 'claude-a').textContent).toContain('5 h 60% left');
-    expect(tile(view, 'claude-a').textContent).not.toContain('Week');
-    expect(tile(view, 'claude-a').textContent).not.toContain('refills in');
+    // The five hours leave 60 and the week 90: one number, the tighter 60. (The window's name and the refill time are not on a tile any more.)
+    expect(tile(view, 'claude-a').textContent).toContain('60% left');
+    expect(tile(view, 'claude-a').textContent).not.toContain('90% left');
     // The week is the tighter one here, and a quarter or less is left, so it says when it is full again.
-    expect(tile(view, 'codex-c').textContent).toContain('Week 10% left');
-    expect(tile(view, 'codex-c').textContent).toMatch(/refills /u);
-    expect(tile(view, 'claude-d').textContent).toContain('5 h 20% left');
-    expect(tile(view, 'claude-d').textContent).toContain('refills in 1 h');
+    expect(tile(view, 'codex-c').textContent).toContain('10% left');
+    expect(tile(view, 'claude-d').textContent).toContain('20% left');
   });
 
   it('keep one Tab stop, and step over the greyed ones with the arrows, Home and End, wrapping at both ends', async () => {
@@ -414,7 +410,7 @@ describe('the runtime tiles', () => {
     expect(tiles(drafted.view).map(candidate => candidate.dataset.runtimeTile)).toContain('claude-made');
   });
 
-  it('say the name and its harness badge first, then the login when it is not the name, and the model', async () => {
+  it('say the CLI name and model first, then the agent and the account', async () => {
     const { view } = await draw(
       storeOf(
         {
@@ -428,15 +424,32 @@ describe('the runtime tiles', () => {
       ),
     );
     const claude = tile(view, 'claude-a');
-    expect(claude.querySelector('[data-runtime-harness]')?.textContent).toBe('Claude Code');
-    expect(claude.textContent).toStartWith('Claude A');
-    expect(claude.textContent).toContain('Claude, Opus (1M context)');
+    // Line one: what one types (the wrapper) then the model; line two: the agent and the account. No harness badge, no "tool picks" sentence.
+    expect(claude.querySelector('.fy-agent-row__cli')?.textContent).toBe('claude-a');
+    expect(claude.querySelector('.fy-agent-row__model')?.textContent).toBe('Opus (1M context)');
+    expect(claude.querySelector('.fy-agent-row__second')?.textContent).toBe('Claude Code · Claude');
+    expect(claude.querySelector('[data-runtime-harness]')).toBeNull();
+    expect(claude.textContent).toStartWith('claude-a');
     const codex = tile(view, 'codex-c');
-    expect(codex.querySelector('[data-runtime-harness]')?.textContent).toBe('Codex');
-    // Named for its login, it does not say it twice.
-    expect(codex.textContent).toContain('The tool picks the model');
-    expect(codex.textContent).not.toContain('ChatGPT, ');
+    expect(codex.querySelector('.fy-agent-row__cli')?.textContent).toBe('codex-c');
+    // No model set: no model word at all.
+    expect(codex.querySelector('.fy-agent-row__model')).toBeNull();
+    expect(codex.querySelector('.fy-agent-row__second')?.textContent).toBe('Codex · ChatGPT');
     expect(codex.textContent).not.toContain('@');
+  });
+
+  it('say the name a person gave first on line two, and none when there is no name or it is the CLI name', async () => {
+    const { view } = await draw(
+      storeOf(
+        { wrapper: 'claude-a', displayName: 'Studio', called: 'Studio' },
+        { wrapper: 'claude-d', displayName: 'Claude D' },
+      ),
+    );
+    expect(tile(view, 'claude-a').querySelector('.fy-agent-row__called')?.textContent).toBe('Studio');
+    expect(tile(view, 'claude-a').querySelector('.fy-agent-row__second')?.firstElementChild?.className).toContain(
+      'fy-agent-row__called',
+    );
+    expect(tile(view, 'claude-d').querySelector('.fy-agent-row__called')).toBeNull();
   });
 
   it('say above the tiles, once, that none can start and when the first is back, and prefill nothing', async () => {
@@ -464,6 +477,8 @@ describe('the runtime tiles', () => {
   });
 
   it('say only that none can start when no time is known, and say nothing while any can', async () => {
+    // The button needs the machine the page is on; the address names it.
+    window.history.pushState({}, '', '/d/box/new');
     const none = await draw(
       storeOf({
         wrapper: 'claude-a',
@@ -472,9 +487,12 @@ describe('the runtime tiles', () => {
         unavailableReason: 'Claude is not installed',
       }),
     );
+    // Nothing is quota-blocked here: it waits for a person (a program that is not installed), so the line says what to do and one button goes to the setup.
     expect(none.view.container.querySelector('[data-runtime-none-can-start]')?.textContent).toBe(
-      'No runtime can start now.',
+      'No runtime is ready yet. Set one up to start a ferret.Set up',
     );
+    expect(none.view.container.querySelectorAll('[data-runtime-none-can-start] button')).toHaveLength(1);
+    window.history.pushState({}, '', '/');
     const some = await draw(storeOf(...ROSTER));
     expect(some.view.container.querySelector('[data-runtime-none-can-start]')).toBeNull();
   });
@@ -577,6 +595,19 @@ describe('the runtime tiles', () => {
     expect(seen.value, 'not moved to another login').toBe('');
     await again([]);
     expect(seen.value).toBe('claude-a');
+  });
+
+  it('counts the runtime a kept form comes back with as the person’s pick: spent meanwhile, it is left empty, not moved', async () => {
+    const kept = { start: 'codex-c', preferred: 'codex-c' };
+    const { seen, again } = await draw(
+      storeOf(...ROSTER),
+      [{ agent: 'login-codex-c', atLimit: true, retryAt: NOW + 2 * HOUR }],
+      kept,
+    );
+    expect(seen.value, 'not the first usable one').toBe('');
+    expect(seen.chosen).toBeNull();
+    await again([], { preferred: 'codex-c' });
+    expect(seen.value, 'taken back when it can start again').toBe('codex-c');
   });
 
   it('counts a runtime a Launch button named as the person’s pick: it is not moved when it runs out', async () => {

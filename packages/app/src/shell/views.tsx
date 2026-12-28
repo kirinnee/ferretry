@@ -1,6 +1,16 @@
 import { skeletonSentence } from '@ferretry/kernel/contract';
-import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, useSyncExternalStore } from 'react';
-import type { PanelRef, ScreenRef } from '../layout/engine.ts';
+import {
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  Suspense,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { insertInDeclaredOrder, type PanelRef, type ScreenRef } from '../layout/engine.ts';
+import { isRequiredPanel, REQUIRED_WHOLE_SLOTS } from '../layout/required-parts.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
 import { Reported } from '../ui/reported.tsx';
@@ -8,7 +18,11 @@ import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../load
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
+import { LongWait } from './long-wait.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
+import type { ShellRuntime } from './runtime.ts';
+import { UpdatesBehind } from './updates-behind.tsx';
+import type { UpdateDoorCalls } from './update-now.tsx';
 import { WithViewPlace } from './view-place.tsx';
 
 /**
@@ -17,6 +31,25 @@ import { WithViewPlace } from './view-place.tsx';
  * a half whose build threw one line; only an allowed, built half's component renders. Every other plugin keeps
  * working whatever one of them does.
  */
+
+/**
+ * The calls of the update door of a computer, when this is Settings › Updates and the page cannot be drawn only because that computer is
+ * older than this app (the plugin's contract differs or the plugin is not listed) and it is connected; else `undefined`.
+ */
+function updatesBehindCalls(
+  runtime: ShellRuntime,
+  daemon: string,
+  plugin: string,
+  section: string,
+): UpdateDoorCalls | undefined {
+  if (plugin !== 'updates' || section !== 'settings') return undefined;
+  const standing = runtime.standing(daemon, plugin);
+  if (standing.state !== 'blocked' || (standing.reason !== 'different' && standing.reason !== 'missing'))
+    return undefined;
+  if (runtime.remedy(daemon) !== 'update-daemon') return undefined;
+  const connection = runtime.connection(daemon);
+  return connection.kind === 'connected' ? connection.client.forPackage('updates') : undefined;
+}
 
 /** One quiet line in place of a view. */
 export function ShellLine({
@@ -38,9 +71,22 @@ export function ShellLine({
  * tab) is the whole area the person is looking at, so it draws the page animation — once, because only one is on
  * screen. Anything smaller (a panel in a slot, a renderer) draws NOTHING of its own and tells the shell's one top bar
  * instead: ten panels waiting on the same daemon are one bar, never ten stacked lines.
+ * `code`: a page waiting for its own code has no answer that could fail, so it says when the wait is long ({@link LongWait}).
  */
-function Waiting({ page, label }: { readonly page: boolean; readonly label: string }) {
-  return <Loading className="fy-loading--fill" kind={page ? 'page' : 'bar'} label={label} />;
+function Waiting({
+  page,
+  label,
+  code = false,
+}: {
+  readonly page: boolean;
+  readonly label: string;
+  readonly code?: boolean;
+}) {
+  return (
+    <Loading className="fy-loading--fill" kind={page ? 'page' : 'bar'} label={label}>
+      {page && code ? <LongWait label={label} /> : null}
+    </Loading>
+  );
 }
 
 /**
@@ -84,7 +130,7 @@ export class ViewBoundary extends Component<
       <Suspense
         fallback={
           fallback === undefined ? (
-            <Waiting page={this.props.page === true} label={`Loading ${this.props.title}…`} />
+            <Waiting code page={this.props.page === true} label={`Loading ${this.props.title}…`} />
           ) : (
             fallback
           )
@@ -196,7 +242,13 @@ export function PluginView({
   if (kept === undefined) {
     // Still waiting for the machine is a wait, not a failure: nothing is reported to a host that replaced the page.
     if (held) return fallback === undefined ? <Waiting page={page} label={said.current ?? 'Loading…'} /> : fallback;
-    if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
+    if (blocked !== undefined) {
+      // Only the contract of Updates differs on a computer older than this app: the one page that could update it is a line with no
+      // way to do so. The door answers across builds, so the press is drawn here (`UpdatesBehind`).
+      const calls = updatesBehindCalls(runtime, daemon, plugin, section);
+      if (calls !== undefined) return stood(<UpdatesBehind calls={calls} />, blocked);
+      return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
+    }
   }
   // ONE tree shape for ready and for blocked-after-drawn: the line is the fragment's first child (`null` when ready), so going
   // quiet and coming back never moves the view and React keeps it mounted. Where the view is drawn (S1): ITS daemon's
@@ -285,7 +337,17 @@ export function ScreenView({
   /** Drawn beside the page (the side column), so it waits on the top bar, not a second page loader. */
   readonly aside?: boolean;
 }) {
+  const shell = useOptionalShell();
   const daemonless = screen.path.startsWith('/');
+  // A page whose plugin is off on this machine is drawn by the page that stands in for it (`nav.insteadOf`), so a person standing on it when the
+  // plugin is switched, or following an old link to it, lands on the one entry's other page and not on a "turned off" line.
+  const standIn =
+    shell === null || daemon === undefined || daemonless || shell.offeredOn(daemon, screen.plugin)
+      ? undefined
+      : [...shell.views.screens.values()].find(
+          each => each.insteadOf === `${screen.plugin}.${screen.id}` && shell.offeredOn(daemon, each.plugin),
+        );
+  if (standIn !== undefined) return <ScreenView aside={aside} daemon={daemon} params={params} screen={standIn} />;
   // A daemon-less screen is drawn without a daemon and ONLY without one: never under a `/d/<daemon>/` prefix.
   if (daemon === undefined) {
     return daemonless ? (
@@ -320,20 +382,37 @@ export function PanelSlot({
   props,
   phone,
   include,
+  mountEarly,
   onPanelFailed,
+  quietWhenOff = false,
 }: {
   readonly daemon: string;
   readonly slot: string;
   readonly subject?: string;
   readonly props?: Readonly<Record<string, unknown>>;
+  /**
+   * An OPTIONAL place (a notice above the message box, a readout in the composer): a panel whose plugin is POSITIVELY off on THIS machine
+   * is left out WITHOUT a word, instead of the shell's "X is off on this daemon" line. Any other state (quiet, reconnecting, an update needed) goes on to the view as before. A page a person
+   * opened by name leaves this off and still says why it is empty.
+   */
+  readonly quietWhenOff?: boolean;
   /** Draws only the panels this accepts: a host that splits one slot across two places (the composer's row and its status line). */
   readonly include?: (panel: PanelRef) => boolean;
+  /**
+   * The side column only (`phone` is given): a panel is MOUNTED when it is first on show, not before, so a panel nobody opens asks the
+   * daemon nothing — at phone width the page used to mount every panel of the column, hidden, and each read on its own timer. This says
+   * which panels are mounted from the start anyway: the ones whose own reads fill the tab row (`useWorkspaceInstanceList`: the open
+   * terminals, browser pages and phones are tabs before anybody opens their panel). Once on show a panel stays mounted behind the
+   * others, as before (a terminal keeps its stream).
+   */
+  readonly mountEarly?: (panel: PanelRef) => boolean;
   /** Told `<plugin>.<id>` of a panel that cannot be drawn (it threw, its half did not start, it is blocked). Keep it stable. */
   readonly onPanelFailed?: (panel: string) => void;
   /**
    * On a phone the slot shows ONE panel at a time, full width (`ferret-workspace.tsx`). `active` is the panel on show
-   * (`<plugin>.<id>`), or none while another tab (the chat) is; every panel stays mounted, only the active one is drawn,
-   * so a terminal keeps its stream while another tab is open. `labelledBy` names the chip each panel answers to.
+   * (`<plugin>.<id>`), or none while another tab (the chat) is; a panel is mounted when it is first on show (`mountEarly` names the
+   * few that are mounted from the start) and stays mounted after, only the active one drawn, so a terminal keeps its stream while
+   * another tab is open. `labelledBy` names the chip each panel answers to.
    */
   readonly phone?: {
     readonly active: string | undefined;
@@ -342,7 +421,16 @@ export function PanelSlot({
 }) {
   // Outside a shell (a plugin's own harness or suite) there is no layout, so no panel is placed.
   const placed: readonly PanelRef[] = useSlotPanels(slot, daemon);
-  const panels = include === undefined ? placed : placed.filter(include);
+  const shell = useOptionalShell();
+  // Re-read when the runtime changes: an inventory read can turn a plugin on or off on this machine.
+  useSyncExternalStore(shell?.runtime.subscribe ?? NEVER_CHANGES, shell?.runtime.version ?? NO_VERSION);
+  const wanted = include === undefined ? placed : placed.filter(include);
+  const panels =
+    quietWhenOff && shell !== null ? wanted.filter(panel => !shell.runtime.pluginOff(daemon, panel.plugin)) : wanted;
+  // The panels that have been on show: they stay mounted from then on. Adjusted while rendering, so the first showing draws at once.
+  const [shownBefore, setShownBefore] = useState<ReadonlySet<string>>(() => new Set());
+  const onShow = phone?.active;
+  if (onShow !== undefined && !shownBefore.has(onShow)) setShownBefore(new Set([...shownBefore, onShow]));
   if (panels.length === 0) return null;
   return (
     <div className="fy-slot" data-slot={slot} data-phone-active={phone?.active}>
@@ -364,7 +452,10 @@ export function PanelSlot({
                   'data-phone-shown': phone.active === `${panel.plugin}.${panel.id}` ? '' : undefined,
                 })}
           >
-            {panel.walled === true ? (
+            {phone !== undefined &&
+            mountEarly?.(panel) !== true &&
+            !shownBefore.has(`${panel.plugin}.${panel.id}`) &&
+            phone.active !== `${panel.plugin}.${panel.id}` ? null : panel.walled === true ? (
               <FetchedPanel
                 daemon={daemon}
                 panel={panel.id}
@@ -442,9 +533,19 @@ export function useSlotPanels(slot: string, daemon?: string): readonly PanelRef[
     const placed = shell.plan.panels(slot);
     if (walled.length === 0) return placed;
     const named = shell.plan.named(slot);
-    return named === undefined
-      ? [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin))
-      : inListOrder(named, placed, walled);
+    if (named === undefined)
+      return [...placed, ...walled].sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin));
+    const listed = inListOrder(named, placed, walled);
+    // A part a person is waited on for is never left out (`layout/required-parts.ts`): the plan already put back the compiled
+    // ones; a panel this machine serves joins them in a slot that is required whole, whether or not the layout invites it.
+    const owed = [...placed, ...walled].filter(
+      panel =>
+        !listed.includes(panel) &&
+        (panel.walled === true
+          ? REQUIRED_WHOLE_SLOTS[slot] !== undefined
+          : isRequiredPanel(slot, panel.plugin, panel.id)),
+    );
+    return insertInDeclaredOrder(listed, owed);
   }, [shell, slot, walled]);
 }
 const NO_PANELS: readonly PanelRef[] = [];

@@ -12,14 +12,12 @@ describe('the project-wide history query', () => {
     expect(ProjectHistoryQuerySchema.parse({})).toEqual({ limit: DEFAULT_PROJECT_HISTORY_PAGE });
   });
 
-  test('a topic is an ask id, however it is written', () => {
-    for (const written of ['A12', '^A12', '!A12', ' A12 ']) {
-      expect(ProjectHistoryQuerySchema.parse({ topic: written }).topic).toBe('A12');
-    }
+  test('a topic is its number', () => {
+    expect(ProjectHistoryQuerySchema.parse({ topic: 'A12' }).topic).toBe('A12');
   });
 
-  test('a topic that is not an ask id is refused', () => {
-    for (const written of ['F12', 'A', 'A0', '12', '^^A1']) {
+  test('a topic that is not its number is refused, also with the sign of an item', () => {
+    for (const written of ['F12', 'A', 'A0', '12', '^A12', '!A12', '?A12']) {
       expect(ProjectHistoryQuerySchema.safeParse({ topic: written }).success).toBe(false);
     }
   });

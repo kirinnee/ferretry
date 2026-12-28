@@ -9,7 +9,9 @@ import {
   GIT_ACCOUNT_GRANT_GUARD,
   GIT_ACCOUNT_GUARD,
   GIT_ACCOUNT_KEY_GUARD,
+  GIT_ACCOUNT_LEAVE_GUARD,
   GIT_ACCOUNT_MERGE_GUARD,
+  GIT_ACCOUNT_REPOSITORY_GUARD,
 } from '../contract/index.ts';
 
 /** The repeat rule of a delete of a named thing. */
@@ -102,6 +104,71 @@ export const GIT_ACCOUNT_ROUTES = [
     noStore: true,
     audit: GIT_ACCOUNT_AUDIT_SKIP.list,
     guard: GIT_ACCOUNT_KEY_GUARD,
+  }),
+  // The repositories an account may see, to choose from instead of pasting an address: a PERSON's reads (never a ferret's), held in memory only.
+  route('GET /v1/git-accounts/:id/repositories', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.repositories,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+  }),
+  route('POST /v1/git-accounts/:id/repositories/refresh', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.repositories,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent:
+      'it only reads: GitHub is asked again (at most every ten seconds) and nothing is changed anywhere',
+  }),
+  route('POST /v1/git-accounts/:id/repositories/search', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.repositories,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: 'it only reads: the same words ask the same question and nothing is changed anywhere',
+  }),
+  // Copy the ticked repositories into a project (A2): where they will lie, the press, what runs, and Cancel. A PERSON's routes.
+  route('POST /v1/git-accounts/:id/repositories/placement', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.copyRead,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: 'it only reads: the same ids ask the same question and nothing is changed anywhere',
+  }),
+  route('POST /v1/git-accounts/:id/repositories/copy', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: filesystemConfigure,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.repositoriesCopy),
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent:
+      "a repeated press finds the first press's folders taken: the placement then differs and it is refused with 409, so nothing is copied twice",
+  }),
+  route('GET /v1/git-accounts/:id/repositories/copy-state/:project', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: GIT_ACCOUNT_AUDIT_SKIP.copyRead,
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+  }),
+  route('DELETE /v1/git-accounts/:id/repositories/copy/:job', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.repositoriesCopyCancelled),
+    guard: GIT_ACCOUNT_REPOSITORY_GUARD,
+    naturallyIdempotent: GONE,
   }),
   route('POST /v1/git-accounts/:id/keys', {
     minimum: 'operator',
@@ -201,6 +268,45 @@ export const GIT_ACCOUNT_ROUTES = [
       skip: 'the route records project.registered and project.accounts-changed per project, as the projects routes do, and git-account.backup-restored with the owner and how many',
     },
     guard: GIT_ACCOUNT_GUARD,
+  }),
+  route('GET /v1/git-accounts/gh-acts', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    audit: { skip: 'a read of the rows: their words and an etag; no value of the file and no secret' },
+    guard: {
+      none: 'row names and their words (Off, Ask me, On), an etag and sentences about what waits; never a token or a key',
+    },
+  }),
+  route('GET /v1/git-accounts/gh-leaves', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    audit: { skip: 'a read of what stands allowed for a while: a ferret, a row, a repository and a time; no command' },
+    guard: GIT_ACCOUNT_LEAVE_GUARD,
+  }),
+  // It only takes away, so it asks for no more than the read and needs no passkey.
+  route('DELETE /v1/git-accounts/gh-leaves/:ask', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    naturallyIdempotent: 'what is taken back is gone; the same press again changes nothing and answers the list',
+    audit: { skip: 'the service records git-account.gh.leave-taken-back itself, once, with the ferret and the row' },
+    guard: GIT_ACCOUNT_LEAVE_GUARD,
+  }),
+  route('PATCH /v1/git-accounts/gh-acts', {
+    minimum: 'operator',
+    naturallyIdempotent:
+      'it sets the named row to the word given, so the same press again leaves it as it is; a repeat that carries `from` is answered 409 the second time',
+    // A person's: a ferret and a warden are refused `owner_only` before the body is read, and the writer holds what loosens.
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.acts,
+    noStore: true,
+    audit: audit('fleet.configured'),
+    guard: { none: 'row names and their words, an etag and sentences about what waits; never a token or a key' },
   }),
   route('POST /v1/git-accounts/gh/run', {
     minimum: 'operator',

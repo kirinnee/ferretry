@@ -114,7 +114,7 @@
     [
       {
         "harness": "codex"
-        "text": "Login · codex@example.test · Refresh due. Ferretry renews it the first time you launch."
+        "text": "Login · your login · Refresh due. Ferretry renews it the first time you launch."
       }
       {
         "harness": "codex"

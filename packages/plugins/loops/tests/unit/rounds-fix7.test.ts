@@ -81,3 +81,38 @@ describe('r7 opus: two seats on one visit both address the need they were told t
     });
   });
 });
+
+describe('dominik: --blocked over small notes alone is refused (send --ready)', () => {
+  const SMALL = { ...NEED, severity: 'low' };
+
+  test('a visit with only small notes cannot be blocked; with a need, or no finding at all, blocked stands', async () => {
+    const r = await rig(CONFIG, f => {
+      f.task = facts({ size: 'medium' });
+    });
+    const reviewer = await toReviewing(r, HEAD_A);
+    const refused = await say(r, reviewer, 'sn-1', HEAD_A, 'blocked', []);
+    expect(refused.status).toBe(200); // no finding at all: unchanged
+    const r2 = await rig(CONFIG, f => {
+      f.task = facts({ size: 'medium' });
+    });
+    const rev2 = await toReviewing(r2, HEAD_A);
+    const wrote = await r2.rounds.submitFindings(
+      { caller: rev2, requestId: 'sn-f' },
+      { task: 'F12', round: 1, sha: HEAD_A, findings: [SMALL] as never },
+    );
+    expect(wrote.ok).toBe(true);
+    const only = await say(r2, rev2, 'sn-2', HEAD_A, 'blocked', []);
+    expect(only.status).toBe(422);
+    expect(only.message).toContain('send --ready');
+    expect((await say(r2, rev2, 'sn-3', HEAD_A, 'ready', [])).status).toBe(200);
+    const r3 = await rig(CONFIG, f => {
+      f.task = facts({ size: 'medium' });
+    });
+    const rev3 = await toReviewing(r3, HEAD_A);
+    await r3.rounds.submitFindings(
+      { caller: rev3, requestId: 'sn-g' },
+      { task: 'F12', round: 1, sha: HEAD_A, findings: [SMALL, { ...NEED, file: 'src/a.ts', line: 3 }] as never },
+    );
+    expect((await say(r3, rev3, 'sn-4', HEAD_A, 'blocked', [])).status).toBe(200);
+  });
+});

@@ -1,0 +1,110 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "direct": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "port": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["host"],
+        "type": "object"
+      },
+      "relay": {
+        "items": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "type": "boolean"
+                },
+                "reconnectSeconds": {
+                  "default": 5,
+                  "exclusiveMinimum": 0,
+                  "maximum": 3600,
+                  "type": "integer"
+                },
+                "source": {
+                  "const": "discovery",
+                  "type": "string"
+                }
+              },
+              "required": ["source"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "type": "boolean"
+                },
+                "reconnectSeconds": {
+                  "default": 5,
+                  "exclusiveMinimum": 0,
+                  "maximum": 3600,
+                  "type": "integer"
+                },
+                "url": {
+                  "maxLength": 2048,
+                  "type": "string"
+                }
+              },
+              "required": ["url"],
+              "type": "object"
+            }
+          ]
+        },
+        "maxItems": 4,
+        "readOnly": true,
+        "type": "array"
+      },
+      "tunnel": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "webrtc": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "iceServers": {
+            "default": ["stun:stun.cloudflare.com:3478"],
+            "items": {
+              "maxLength": 256,
+              "pattern": "^stuns?:[^\\s/?#@]+$",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "readOnly": true,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "connections.yaml",
+  "x-kind": "file"
+}

@@ -88,7 +88,7 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
     nonce: () => `${(counter++).toString(16).padStart(16, '0')}`.replace(/^0{16}$/u, '0000000000000001'),
     send: async (_ferretId, message, sendId) => {
       attempts.push({ message, sendId });
-      if (sendId === 'abc123:heard:1') await options.hold;
+      if (sendId === 'abc123-heard-1') await options.hold;
       if (refusals > 0) {
         refusals -= 1;
         return { ok: false, code: 'send_refused' };
@@ -297,7 +297,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     expect(r.sent).toEqual([
       {
         message: `${NOTE('"Checking the build now. It takes"', 'a while.')} (voice mode on) (voice) please check the build`,
-        sendId: 'abc123:1',
+        sendId: 'abc123-1',
       },
     ]);
     // The note is spent: the next message is plain.
@@ -356,7 +356,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(200);
     expect(r.sent).toEqual([]);
     await r.talk(1_500); // voice mode's pause is 0.6 s (V6)
-    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123:heard:1' }]);
+    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123-heard-1' }]);
     await r.talk(6_000);
     expect(r.sent).toHaveLength(1);
   });
@@ -382,7 +382,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(400);
     r.hush({ id: 0, samples: 6 * SAMPLES_PER_CHAR });
     await r.say();
-    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123:heard:1' }]);
+    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123-heard-1' }]);
   });
 
   test('a refused send keeps the note for the next message, and it is told once', async () => {
@@ -429,7 +429,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(400);
     r.hush({ id: 0, samples: 6 * SAMPLES_PER_CHAR });
     await r.talk(1_700);
-    expect(r.attempts.map(each => each.sendId)).toEqual(['abc123:heard:1']);
+    expect(r.attempts.map(each => each.sendId)).toEqual(['abc123-heard-1']);
     try {
       await r.say();
     } finally {
@@ -451,8 +451,8 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(400);
     r.hush({ id: 0, samples: 6 * SAMPLES_PER_CHAR });
     await r.talk(8_000);
-    expect(r.attempts.map(each => each.sendId)).toEqual(['abc123:heard:1', 'abc123:heard:1']);
-    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123:heard:1' }]);
+    expect(r.attempts.map(each => each.sendId)).toEqual(['abc123-heard-1', 'abc123-heard-1']);
+    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123-heard-1' }]);
   });
 
   test("a late acknowledgement of a standalone note does not clear the next reply's lines", async () => {
@@ -463,7 +463,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     await r.talk(400);
     r.hush({ id: 0, samples: 6 * SAMPLES_PER_CHAR });
     await r.talk(1_700);
-    expect(r.attempts.map(each => each.sendId)).toEqual(['abc123:heard:1']);
+    expect(r.attempts.map(each => each.sendId)).toEqual(['abc123-heard-1']);
     r.speak(1, 'Something else followed.');
     await r.talk(400);
     hold.resolve();
@@ -471,8 +471,8 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     r.hush({ id: 1, samples: 10 * SAMPLES_PER_CHAR });
     await r.talk(2_000);
     expect(r.sent).toEqual([
-      { message: NOTE('"Almost"', 'there now.'), sendId: 'abc123:heard:1' },
-      { message: NOTE('"Something"', 'else followed.'), sendId: 'abc123:heard:2' },
+      { message: NOTE('"Almost"', 'there now.'), sendId: 'abc123-heard-1' },
+      { message: NOTE('"Something"', 'else followed.'), sendId: 'abc123-heard-2' },
     ]);
   });
 
@@ -493,7 +493,7 @@ describe('V3: telling the ferret what was heard (on the stream)', () => {
     expect(r.sent).toEqual([
       {
         message: `${NOTE('"Current"', 'line keeps going.')} (voice mode on) (voice) please check the build`,
-        sendId: 'abc123:1',
+        sendId: 'abc123-1',
       },
     ]);
   });
@@ -508,7 +508,7 @@ describe("V4: the device's own voice says where it was, in words", () => {
     expect(r.sent).toEqual([
       {
         message: `${NOTE('"Checking the build now."', 'It takes a while.')} (voice mode on) (voice) please check the build`,
-        sendId: 'abc123:1',
+        sendId: 'abc123-1',
       },
     ]);
     // The note is spent: the next message is plain.
@@ -537,7 +537,7 @@ describe("V4: the device's own voice says where it was, in words", () => {
     await r.talk(600);
     r.hush({ heard: 'Almost', notHeard: 'there now.' });
     await r.talk(2_500);
-    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123:heard:1' }]);
+    expect(r.sent).toEqual([{ message: NOTE('"Almost"', 'there now.'), sendId: 'abc123-heard-1' }]);
   });
 
   test('a text cut after a text cut adds what was not heard and keeps the newer place', () => {

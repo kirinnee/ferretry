@@ -610,14 +610,13 @@ describe('a serving relay session', () => {
 });
 
 /**
- * Let sealing and signing, which resolve on the task queue, finish. A test that knows what it is waiting for says so
- * (`until`): sealing is real crypto, so how many task-queue turns it takes depends on how loaded the machine is, and
- * a fixed number of turns is a wall-clock guess. The bound only stops a wrong expectation from hanging the file.
+ * Let sealing and signing, which resolve on the task queue, finish (`settle` waits for them however loaded the machine is).
+ * A test that knows what it is waiting for says so (`until`). The bound only stops a wrong expectation from hanging the file.
  */
 const drain = async (until?: () => boolean): Promise<void> => {
-  const MIN_TURNS = 20;
+  await settle(20);
   const MAX_TURNS = 20_000;
-  for (let spin = 0; spin < MAX_TURNS && (spin < MIN_TURNS || (until !== undefined && !until())); spin += 1)
+  for (let spin = 0; spin < MAX_TURNS && until !== undefined && !until(); spin += 1)
     await new Promise(resolve => setTimeout(resolve, 0));
 };
 

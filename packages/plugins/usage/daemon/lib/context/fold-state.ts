@@ -257,6 +257,19 @@ interface BigResult {
   touched: boolean;
 }
 
+/**
+ * Whether everything a ferret asked was turned away before a model ran (`turnedAway` on the answer): only then did a conversation
+ * with no usage in it cost nothing. `some`: at least one answer was; `asking`: a question has no answer yet, by a person or by
+ * the harness; `unsure`: something else happened, so nothing is said.
+ */
+export interface TurnedAway {
+  some: boolean;
+  asking: 'person' | 'harness' | null;
+  unsure: boolean;
+}
+
+export const allTurnedAway = (seen: TurnedAway): boolean => seen.some && seen.asking === null && !seen.unsure;
+
 export interface FerretFold {
   /** Where the next read starts, which file those offsets name, and its size when last read. */
   offset: number;
@@ -274,6 +287,7 @@ export interface FerretFold {
    */
   launchesWhy: string | undefined;
   sawOwnedUsage: boolean;
+  turnedAway: TurnedAway;
   carriedCalls: number;
   hasUnnamedUsage: boolean;
   requests: Record<string, CallContribution>;
@@ -286,6 +300,8 @@ export interface FerretFold {
   windowsEvictedThrough: number | undefined;
   /** The login history this fold's calls were booked with, whole: ANY difference from the history now means it is read again. */
   attributedWith: string | undefined;
+  /** The price list (its fingerprint) every page of this fold was priced with; `several` when it changed while the fold grew. */
+  pricedWith?: string;
   canonicalBytes: number;
   /**
    * How many request records were forgotten to stay under the cap (oldest first; their money stays counted). While it is above 0
@@ -357,6 +373,7 @@ export type FoldSnapshot = {
   | 'size'
   | 'incompleteUsage'
   | 'launchesWhy'
+  | 'turnedAway'
   | 'totals'
   | 'windows'
   | 'windowsEvictedThrough'
@@ -391,6 +408,7 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     size: fold.size,
     incompleteUsage: hasIncompleteUsage(fold),
     launchesWhy: fold.launchesWhy,
+    turnedAway: fold.turnedAway,
     totals: fold.totals,
     windows: fold.windows,
     windowsEvictedThrough: fold.windowsEvictedThrough,
@@ -427,6 +445,7 @@ export const emptyFold = (): FerretFold => ({
   incompleteUsage: false,
   launchesWhy: undefined,
   sawOwnedUsage: false,
+  turnedAway: { some: false, asking: null, unsure: false },
   carriedCalls: 0,
   hasUnnamedUsage: false,
   requests: {},

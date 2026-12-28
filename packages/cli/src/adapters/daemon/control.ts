@@ -20,13 +20,14 @@ import { CommandPackageManagers } from '../update/package-managers.ts';
 import { executable, versionOf } from '../update/machine.ts';
 import { RunRecordDaemonHealth } from './health.ts';
 import { FileDaemonLifecycleLock } from './lifecycle-lock.ts';
+import { portProblem } from './port-free.ts';
 import { TailDaemonLog } from './log-stream.ts';
 import { NixStoreGcRoot } from './nix-gc-root.ts';
 import { BunDaemonProcess } from './process.ts';
 import { HostProcessIncarnations } from './process-incarnation.ts';
 import { FileResetTrees } from './reset-trees.ts';
 import { privateRuntimeDirectory } from './runtime-directory.ts';
-import { readDaemonRunDocument, readHomePort } from './run-file.ts';
+import { readDaemonRunDocument, readHomePort, readRestartFacts } from './run-file.ts';
 import { FileServiceStore } from './service-files.ts';
 import { TmuxSessionTerminalServer } from './session-terminals.ts';
 import { terminalPrompt } from '../terminal/prompt.ts';
@@ -149,6 +150,8 @@ export function buildDaemonController(
     out,
     turns: reads.turns,
     progress: new PlainProgress(line => io.err(`${line}\n`)),
+    restartFacts: () => readRestartFacts(environment, inputs.home),
+    portProblem,
   });
   return { controller, exitCode: () => code };
 }

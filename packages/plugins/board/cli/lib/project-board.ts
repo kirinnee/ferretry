@@ -34,7 +34,7 @@ export function resolveBoardProject(requested: string | undefined, listing: Boar
 /** Whether a project uses the board, who decided, and what that means for a ferret there. */
 function renderBoardSwitch(state: BoardSwitch, projectName: string): string {
   const who: Record<BoardSwitch['setBy'], string> = {
-    default: 'nobody switched it on',
+    default: state.on ? 'on unless the owner turns it off' : 'off unless the owner turns it on',
     owner: `set by the owner (${state.setAt ?? 'unknown'})`,
   };
   const meaning = state.on
@@ -54,7 +54,7 @@ export class ProjectController {
     return resolveBoardProject(project, await this.gateway.projects());
   }
 
-  /** `fy board status`: whether the project uses the board (docs/board.md § The board is opt-in). */
+  /** `fy board status`: whether the project uses the board (docs/board.md § A project's board is on unless you turn it off). */
   async status(target: ProjectTarget): Promise<void> {
     const board = await this.target(target.project);
     const state = await this.gateway.switchOf(board.id);

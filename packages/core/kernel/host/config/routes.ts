@@ -20,6 +20,8 @@ import type { RouteHandler } from '../../contract/route.ts';
 import { currentActor, currentStanding } from '../call-scope.ts';
 import { countProblems } from './check.ts';
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
+import { confirmSetHandler, discardSetHandler } from './confirm-set.ts';
+import { cannotBeAllowed } from './held-for-agents.ts';
 import type { HeldRequests } from './held-requests.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
 import { hiddenValueIssues, shownConfigText, withheldComment, withheldIssue } from './shown-text.ts';
@@ -46,7 +48,7 @@ export interface ConfigRouteSources {
   /** The binary's name, for the sentences that name a command. */
   readonly binary: string;
   /** The raiser of the owner's Requests for held edits: the person's own save claims itself, so it is never "nobody's". */
-  readonly held?: Pick<HeldRequests, 'writing'>;
+  readonly held?: Pick<HeldRequests, 'writing'> & Partial<Pick<HeldRequests, 'deciding'>>;
 }
 
 const PathSchema = z.string().min(1);
@@ -118,8 +120,19 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
   'DELETE /v1/config/file': RouteHandler;
   'POST /v1/config/confirm': RouteHandler;
   'POST /v1/config/discard': RouteHandler;
+  'POST /v1/config/confirm-set': RouteHandler;
+  'POST /v1/config/discard-set': RouteHandler;
 }> {
   const { resolve, judge, writerOrFail } = configAccess(sources);
+
+  const setSources = {
+    writer: writerOrFail,
+    admission: () => sources.admission(),
+    resolve,
+    judge,
+    deciding: (items: Parameters<NonNullable<NonNullable<ConfigRouteSources['held']>['deciding']>>[0]) =>
+      sources.held?.deciding?.(items) ?? (() => undefined),
+  };
 
   const issuesOf = (
     issues: readonly {
@@ -191,6 +204,8 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       try {
         outcome = await writerOrFail().write(target, request.text, {
           confirmedLoosening: verdict.mayLoosen === true,
+          // Gate admitted the call to a route that changes a file: a person's (never a ferret's).
+          byPerson: true,
           // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
           ...(claim === undefined ? {} : { judge: () => claim() }),
           ...(ifMatch === undefined ? {} : { ifMatch }),
@@ -262,6 +277,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       try {
         const removed = await writerOrFail().remove(target, {
           confirmedLoosening: verdict.mayLoosen === true,
+          byPerson: true,
           ifMatch,
         });
         outcome = removed;
@@ -318,7 +334,12 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       // against the disk inside its write queue, so an edit nobody saw is never put into effect.
       const held = writer.held().find(item => item.path === request.path && item.etag === request.etag);
       const confirmed = held !== undefined && (await writer.confirm(held.id));
-      return jsonResponse({ path: request.path, confirmed });
+      // A hold that says you cannot allow it here is not confirmed, and says why instead of a bare false.
+      const reason =
+        held !== undefined && !confirmed && held.sentences.some(cannotBeAllowed)
+          ? 'You cannot allow this here. Open the file and add it yourself, or discard this and add it in the app or with fy.'
+          : undefined;
+      return jsonResponse({ path: request.path, confirmed, ...(reason === undefined ? {} : { reason }) });
     },
 
     /**
@@ -336,5 +357,14 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       const discarded = held !== undefined && (await writer.discard(held.id));
       return jsonResponse({ path: request.path, discarded });
     },
+
+    /**
+     * ONE touch for a list the page drew (docs/config-files.md "One approval for several changes"): the list is judged file
+     * by file first, then ONE loosening act bound to the list's digest confirms what is left. A file that moved is not
+     * confirmed; the others go on.
+     */
+    'POST /v1/config/confirm-set': confirmSetHandler(setSources),
+    /** The same list dropped: no passkey (it only tightens), the same etag rule, never a ferret. */
+    'POST /v1/config/discard-set': discardSetHandler(setSources),
   };
 }

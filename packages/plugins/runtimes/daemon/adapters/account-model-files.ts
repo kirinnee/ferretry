@@ -10,6 +10,7 @@
 
 import { join, relative } from 'node:path';
 import { z } from 'zod';
+import type { DerivedAtSave } from '../lib/account/runtimes-edits.ts';
 import type { AccountModel } from '../lib/account/schema.ts';
 import { parseRuntimeIds, RuntimeIdsMovedAsideError, type RuntimeIds, runtimeIdsPath } from '../lib/account/ids.ts';
 import type { AccountDocumentReading, FleetCatalogServiceDeps } from '../lib/service/catalog-service.ts';
@@ -102,7 +103,7 @@ export async function readConfigAccountDocument(
   const model = evaluation.effective.model;
   // Which runtimes only exist because Ferretry derives them (no file holds them): a removal of one keeps it removed.
   const derived = (
-    loaded.files as { derived?: { runtimes?: ReadonlySet<string>; profiles?: ReadonlySet<string> } } | undefined
+    loaded.files as { derived?: Partial<Pick<DerivedAtSave, 'runtimes' | 'profiles' | 'pinnedModelOf'>> } | undefined
   )?.derived;
   return {
     format: evaluation.fleetFiles === 0 ? 'none' : 'present',
@@ -113,6 +114,7 @@ export async function readConfigAccountDocument(
     stoodInLogins: loaded.stoodInLogins,
     ...(derived?.runtimes === undefined ? {} : { derivedRuntimes: derived.runtimes }),
     ...(derived?.profiles === undefined ? {} : { derivedProfiles: derived.profiles }),
+    ...(derived?.pinnedModelOf === undefined ? {} : { pinnedModelOf: derived.pinnedModelOf }),
     documents: (next: AccountModel, rename?: RuntimeRename): readonly FleetDocumentWrite[] =>
       [
         ...config.editsFor(loaded, next, runtimeFileMoves(rename)),
@@ -193,6 +195,7 @@ export interface FileFleetCatalogOptions {
   /** Writes the configuration documents of a change. GAP(kernel): plugins have no config write port. */
   readonly configWriter: RuntimeConfigWriter;
   readonly locate: FleetCatalogServiceDeps['locate'];
+  readonly toolSilent?: FleetCatalogServiceDeps['toolSilent'];
   readonly machineName: () => string;
   /** What a person types to run this binary: the wrapper's history claim and statusLine run it. */
   readonly clientName: string;
@@ -324,6 +327,7 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
     documentRevision: async path => await documentRevision(host.files, path),
     ids,
     locate: options.locate,
+    ...(options.toolSilent === undefined ? {} : { toolSilent: options.toolSilent }),
     commandExists: command => host.commands.which(command) !== undefined,
     wrappersCurrent: async plan =>
       await options.publication.reading(

@@ -5,6 +5,7 @@ verified: '2026-12-21'
 unverified:
   - "Vercel's API lists anthropic/claude-opus-5.6 and anthropic/claude-sonnet-5.6 with these prices and 1M context; the claude-code/ picker prefix has not been confirmed for 5.6."
   - Vercel's guide shows claude-code/anthropic/claude-opus-5; the 5.5 and 5.6 ids here follow its documented format and were not read on that page.
+  - "Vercel's API lists anthropic/claude-fable-5.2 at 8 and 40 dollars a million tokens, twice Opus (read 2026-12-28); its guide names no Fable with the claude-code/ prefix, so the id here follows the format of the others and was not tried with a real key."
   - 'Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.'
   - "Vercel lists no 1-hour cache write price; Anthropic's, which every other Vercel price matches, is used."
 customIds: true
@@ -47,6 +48,22 @@ claude:
       context: 1000000
       efforts: [low, medium, high, xhigh, max]
       defaultEffort: medium
+    - id: claude-code/anthropic/claude-fable-5.2
+      price:
+        provider: anthropic
+        input: 8
+        output: 40
+        cacheRead: 0.2
+        cacheWrite5m: 10
+        cacheWrite1h: 16
+        source: https://ai-gateway.vercel.sh/v1/models
+        verified: '2026-12-28'
+      suffix: '[1m]'
+      label: Fable 5.2
+      tier: best
+      context: 1000000
+      efforts: [low, medium, high, xhigh, max]
+      defaultEffort: high
     - id: claude-code/anthropic/claude-sonnet-5.5
       price:
         provider: anthropic

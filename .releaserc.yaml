@@ -33,13 +33,15 @@ plugins:
     - prepareCmd: ./scripts/release/backup-changelog.sh
   - - '@semantic-release/changelog'
     - changelogFile: Changelog.md
+  # A release with a hand-written page (docs/release-notes/<version>.md) says that page there, not the generated list.
+  - - '@semantic-release/exec'
+    - prepareCmd: './scripts/release/changelog-page.sh ${nextRelease.version}'
   - - '@semantic-release/exec'
     - prepareCmd: './scripts/release/bump.sh ${nextRelease.version}'
   - - '@semantic-release/git'
-    - message: |-
-        release: ${nextRelease.version}
-
-        ${nextRelease.notes}
+    # NEVER the notes in here: they quote commit subjects, and one with a skip marker (`[skip ci]`) would make GitHub start
+    # nothing for the tag that points at this commit: no build, no cask, no app. The notes are in Changelog.md.
+    - message: 'release: ${nextRelease.version}'
       assets:
         - Changelog.md
         - Changelog.old.md

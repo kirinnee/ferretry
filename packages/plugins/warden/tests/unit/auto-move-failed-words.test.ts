@@ -70,9 +70,25 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.title).equal('Willow is waiting for its login');
     should(request.why).equal('Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST.');
     should(request.context).containEql(
-      'Willow on `claude-a`: its login hit its usage limit and no other login is free.',
+      'Willow on `claude-a`: its login hit its usage limit and the Warden did not move it.',
     );
     should(request.context).containEql('No other login is set up.');
+  });
+
+  it('should say when it goes on once, in the first line, and keep only the cause in the points', async () => {
+    const { failures, raised } = list({
+      s1: { agent: 'claude-a', name: 'a-ferret-with-a-very-long-callsign-of-many-words' },
+    });
+
+    await failures.note('s1', 'detail', false, waiting({ looked: NO_OTHER_LOGIN }));
+
+    const request = raised.at(-1)!.request;
+    should(request.why).equal('Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST.');
+    should(request.context).not.containEql('goes on');
+    should(request.context).not.containEql('10:00');
+    should(request.context).containEql('its login hit its usage limit and the Warden did not move it.');
+    const sentences = `${request.why}\n${request.context}`.split(/(?<=\.)\s+/u).map(each => each.trim());
+    should(new Set(sentences).size).equal(sentences.length);
   });
 
   it('should say to start it again after the time when it does not go on by itself', async () => {
@@ -105,14 +121,29 @@ describe('the one notice of ferrets that wait for a login', () => {
 
     const request = raised.at(-1)!.request;
     should(request.title).equal('Willow could not switch logins');
-    should(request.context).containEql('Switch it now: `fy move a -a claude-b`');
+    should(request.context).containEql('Switch it now: `fy ferret move a -a claude-b`');
+    should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
+  });
+
+  it('should keep the move command for a helper that may still run: it can move when the helper has finished', async () => {
+    const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } }, { a: 'claude-b' });
+    const sentence =
+      'this conversation started 1 helper that may still be running (no finished notice is in it yet), so it was not copied to the other Claude account; it can move when it has finished (or stop it), so move it again then.';
+
+    await failures.note('a', 'Not moved although x: ' + sentence, false, { kind: 'failed' });
+
+    const request = raised.at(-1)!.request;
+    should(request.context).containEql('it can move when it has finished');
+    should(request.context).containEql('Switch it now: `fy ferret move a -a claude-b`');
     should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
   });
 
   it('should say a spend budget is what it waits on, when that is the matter', async () => {
     const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } });
     await failures.note('a', 'x', false, waiting({ trigger: 'budget_exceeded' }));
-    should(raised.at(-1)!.request.context).containEql('its login passed its spend budget and no other login is free.');
+    should(raised.at(-1)!.request.context).containEql(
+      'its login passed its spend budget and the Warden did not move it.',
+    );
   });
 
   it('should say a ferret in a turn stays until the turn ends, and offer the command for several at once', async () => {
@@ -292,7 +323,7 @@ describe('a ferret that cannot be read stays on the list, and the answer says wh
     const context = raised.at(-1)!.request.context!;
     should(context).containEql('its login hit its usage limit.');
     should(context).not.containEql('no other login is free');
-    should(context).containEql('fy move f1 -a claude-b');
+    should(context).containEql('fy ferret move f1 -a claude-b');
   });
 });
 
@@ -396,6 +427,24 @@ describe('the words promise only what is true when they are written', () => {
     should(mixed.raised.at(-1)!.request.why).equal('Each ferret is described below.');
   });
 
+  it('should say each ferret its own reset time when it is not known whether they go on, and not say it twice', async () => {
+    const { failures, raised } = build(async () => undefined);
+    await failures.note('f1', 'waits', false, waiting());
+    await failures.note('f2', 'waits', false, waiting());
+    const request = raised.at(-1)!.request;
+    should(request.why).equal('Each ferret is described below.');
+    should(request.context!.split('\n').filter(line => line.includes('Its login resets '))).have.length(2);
+  });
+
+  it('should say a ferret with no known reset time its own point when another one has a time', async () => {
+    const { failures, raised } = build(async () => true);
+    const { resetAtMs: _none, ...unknownReset } = waiting();
+    await failures.note('f1', 'waits', false, waiting());
+    await failures.note('f2', 'waits', false, unknownReset);
+    const request = raised.at(-1)!.request;
+    should(request.context!.split('\n').filter(line => line.includes('Its reset time is not known.'))).have.length(1);
+  });
+
   it('should leave "Then it can switch" and "No other login is set up" out when they are not true', async () => {
     const turn = build(async () => false);
     await turn.failures.note('f1', 'Not moved: a job is in the way', false, { kind: 'failed' });
@@ -403,5 +452,101 @@ describe('the words promise only what is true when they are written', () => {
     const known = build(async () => false, 'claude-b');
     await known.failures.note('f1', 'waits', false, waiting({ looked: NO_OTHER_LOGIN }));
     should(known.raised.at(-1)!.request.context).not.containEql('No other login is set up');
+  });
+});
+
+describe('a move refused for good (the conversation cannot be resumed on another login)', () => {
+  const SENTENCE =
+    "this conversation ran a subagent whose separate transcript cannot be copied to the other Claude account, so Claude Code would stop at its 'belongs to another account' screen; start a new conversation on this login instead. Nothing was changed.";
+  const never = (extra: Partial<FailedFacts> = {}): FailedFacts => ({ kind: 'failed', never: true, ...extra });
+
+  it('should say it stays until the limit resets and cannot move, with the time, the whole reason and no switch command', async () => {
+    const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } }, { a: 'claude-b' });
+
+    await failures.note('a', SENTENCE, false, never({ resetAtMs: RESET }));
+
+    const request = raised.at(-1)!.request;
+    should(request.title).equal('Willow could not switch logins');
+    should(request.why).equal(
+      'It stays where it is until its limit resets (Thu, Dec 24, 10:00 AM PST). This chat cannot move to another login. The reason is below.',
+    );
+    should(request.context).containEql('start a new conversation on this login instead. Nothing was changed.');
+    should(request.context).containEql('To go on now, start a new conversation on another login.');
+    should(request.context).not.containEql('Switch it');
+    should(request.context).not.containEql('fy ferret move');
+  });
+
+  it('should leave the time out when it is not known', async () => {
+    const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } }, { a: 'claude-b' });
+
+    await failures.note('a', SENTENCE, false, never());
+
+    should(raised.at(-1)!.request.why).equal(
+      'It stays where it is until its limit resets. This chat cannot move to another login. The reason is below.',
+    );
+  });
+
+  it('should show the command only at the ferret that can still be switched, when two are in one item', async () => {
+    const { failures, raised } = list(
+      { a: { agent: 'claude-a', name: 'willow' }, b: { agent: 'claude-a', name: 'finch' } },
+      { a: 'claude-b', b: 'claude-b' },
+    );
+
+    await failures.note('a', SENTENCE, false, never());
+    await failures.note('b', 'Not moved although x: a job is running.', false, { kind: 'failed' });
+
+    const { context, why } = raised.at(-1)!.request;
+    should(context).containEql('fy ferret move b -a claude-b');
+    should(context).not.containEql('fy ferret move a ');
+    should(context).containEql('start a new conversation on this login instead');
+    should(why).containEql('Switch any of them with the command below');
+  });
+
+  it('should say so for several that all stay for good', async () => {
+    const { failures, raised } = list(
+      { a: { agent: 'claude-a', name: 'willow' }, b: { agent: 'claude-a', name: 'finch' } },
+      { a: 'claude-b', b: 'claude-b' },
+    );
+
+    await failures.note('a', SENTENCE, false, never());
+    await failures.note('b', SENTENCE, false, never());
+
+    should(raised.at(-1)!.request.why).equal(
+      'They stay where they are until their limits reset. These chats cannot move to another login. The reasons are below.',
+    );
+    should(raised.at(-1)!.request.context).not.containEql('fy ferret move');
+  });
+
+  it('should not say a limit resets for a ferret on an ended login: it waits to be signed in again', async () => {
+    const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } });
+
+    await failures.note('a', SENTENCE, false, never({ trigger: 'login_ended' }));
+
+    should(raised.at(-1)!.request.why).equal(
+      'It stays where it is until its login is signed in again. This chat cannot move to another login. The reason is below.',
+    );
+  });
+
+  it('should say so for several on ended logins, and say neither for a mix of an ended login and a limit', async () => {
+    const { failures, raised } = list({
+      a: { agent: 'claude-a', name: 'willow' },
+      b: { agent: 'claude-a', name: 'finch' },
+    });
+
+    await failures.note('a', SENTENCE, false, never({ trigger: 'login_ended' }));
+    await failures.note('b', SENTENCE, false, never({ trigger: 'login_ended' }));
+    should(raised.at(-1)!.request.why).equal(
+      'They stay where they are until their login is signed in again. These chats cannot move to another login. The reasons are below.',
+    );
+
+    await failures.note('b', SENTENCE, false, never({ trigger: 'rate_limited' }));
+    should(raised.at(-1)!.request.why).equal(
+      'They stay where they are. These chats cannot move to another login. The reasons are below.',
+    );
+  });
+
+  it('should keep the fact in the stored entry and read it back, and an older entry without it reads as before', () => {
+    should(entryOf('claude-a', 'x', never())[8]).equal('never');
+    should(entryOf('claude-a', 'x', { kind: 'failed' })[8]).equal('');
   });
 });

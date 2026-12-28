@@ -10,7 +10,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LoginId } from '@ferretry/plugin-logins/contract';
-import { type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { platform } from 'node:os';
 import manifest from '../manifest.ts';
 import {
@@ -47,16 +47,21 @@ import { JscStackSampler } from './adapters/performance/jsc-stack-sampler.ts';
 import { ProcessGauges } from './adapters/performance/process-gauges.ts';
 import { polledDirectoryLimitations } from './lib/performance/fallbacks.ts';
 import { ProfileStackSampling } from './lib/performance/stack-sampling.ts';
-import { effectiveAnalyticsPricing, modelCatalogPricingRates } from './lib/analytics/model-catalog-rates.ts';
+import {
+  effectiveAnalyticsPricing,
+  modelCatalogNoPriceReasons,
+  modelCatalogPricingRates,
+} from './lib/analytics/model-catalog-rates.ts';
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from './lib/analytics/ingestion.ts';
 import type { AnalyticsPricingRate } from './lib/analytics/pricing.ts';
 import { AnalyticsPricingService } from './lib/analytics/pricing-service.ts';
-import { foldAnalyticsTurns } from './lib/analytics/turn-fold.ts';
+import { foldFromSpend, type WholeSpend } from './lib/analytics/spend-fold.ts';
 import { BudgetService, type BudgetNotice } from './lib/budget/service.ts';
-import { SpendMeter, type SpendMeterPorts } from './lib/budget/meter.ts';
+import { SpendMeter, type SpendMeterPorts, METER_WAIT_MS } from './lib/budget/meter.ts';
 import { budgetAlternative, budgetedLogins } from './lib/budget/state.ts';
 import { budgetNoticeText } from './lib/budget/notice.ts';
-import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
+import { budgetNoticesOnAsks, itemStands } from './lib/budget/notices-asks.ts';
+import { serialExecutor } from './lib/ports.ts';
 import { PerformanceProfiler } from './lib/performance/profiler.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
 import { feedLoopToProbe, feedWorkToProbe } from './lib/performance/loop-feed.ts';
@@ -64,6 +69,7 @@ import { IDLE_DAEMON_BUDGETS } from './lib/performance/budgets.ts';
 import {
   CredentialUsageSource,
   providerQuotaLogins,
+  publicUsageRows,
   ProviderQuotaService,
   renderUsageMetrics,
   type UsageFeedPort,
@@ -123,14 +129,6 @@ export default implementDaemon(manifest, {
   build({ kernel, needs, uses }) {
     const nowMs = (): number => kernel.clock.nowMs();
 
-    // ── what a ferret's harness says it spent ────────────────────────────────────────────────────────────────────────
-    // Ferrets owns which harness a ferret runs and reads that harness's usage (token counts only, never transcript text).
-    // `undefined` is PARTIAL (an unknown ferret, a harness that is off, a reader that threw): an unreadable ferret is
-    // never counted as a free one.
-    const turnUsage: TurnUsageSource = {
-      turns: async (ferret, since) => await needs.ferrets.turnUsage(ferret as FerretId, since as Instant | undefined),
-    };
-
     // ── pricing: the owner's rate catalog, plus list prices once Logins publishes them whole ──────────────────────────────
     const pricingConfiguration = new StatePricingConfiguration(kernel.state);
     const catalogRates = async (): Promise<readonly AnalyticsPricingRate[]> =>
@@ -145,7 +143,8 @@ export default implementDaemon(manifest, {
       serialExecutor(),
       { now: () => kernel.clock.now() },
       { next: () => kernel.ids.mint('preview') },
-      { modelCatalogRates: catalogRates },
+      // The owner sets a missing price because the Board asks for it: the index prices its rows again within seconds.
+      { modelCatalogRates: catalogRates, onWritten: () => void ingestion.pricingChanged() },
     );
     const effectiveRates = async (): Promise<readonly AnalyticsPricingRate[]> => {
       const read = await pricingConfiguration.readPricing();
@@ -176,6 +175,9 @@ export default implementDaemon(manifest, {
       status: ferret.state === 'stopped' ? endedStatus(ferret.cause, outcomes.get(ferret.id)) : 'running',
     });
     let ingestSoon: (() => void) | undefined;
+    // Built below, with Context's reader: a read that happens before it is built is a reader that cannot answer.
+    let readWholeSpend: (ferret: string, catalog: readonly AnalyticsPricingRate[]) => Promise<WholeSpend | undefined> =
+      async () => undefined;
     const ingestion = new AnalyticsIngestionService({
       candidates: {
         listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
@@ -197,11 +199,13 @@ export default implementDaemon(manifest, {
         },
       },
       folds: {
-        foldFor: async (ferret, aliasGroups) =>
-          foldAnalyticsTurns(await turnUsage.turns(ferret).catch(() => undefined), aliasGroups),
+        // The row is built from Context's fold, the one reader every other number comes from (see foldFromSpend).
+        foldFor: async (ferret, aliasGroups, catalog) =>
+          foldFromSpend(await readWholeSpend(ferret, catalog), aliasGroups),
       },
       store: opened.store,
       pricing: effectiveRates,
+      noPriceReasons: async () => modelCatalogNoPriceReasons(await needs.logins.modelPrices()),
       clock: { now: () => kernel.clock.now() },
       concurrency: 2,
       readsPerPass: 200,
@@ -209,6 +213,9 @@ export default implementDaemon(manifest, {
       trigger: {
         nudge: delayMs => {
           kernel.clock.after(milliseconds(delayMs), () => ingestSoon?.());
+        },
+        after: (delayMs, fire) => {
+          kernel.clock.after(milliseconds(delayMs), fire);
         },
       },
     });
@@ -223,18 +230,32 @@ export default implementDaemon(manifest, {
     const told = new ToldStore(kernel.state);
     // The budget counts what Context's fold counts, read by the same background reader (built just below): one number everywhere.
     let readSpendCells: SpendMeterPorts['read'] = async () => new Map();
-    const meter = new SpendMeter({
-      ferrets: async sinceMs => await sessions.metered(sinceMs),
-      read: async ferrets => await readSpendCells(ferrets),
-      history: async ferret => await sessions.history(ferret),
-      archived: sinceMs => sessions.archived(sinceMs),
-    });
+    const meter = new SpendMeter(
+      {
+        ferrets: async sinceMs => await sessions.metered(sinceMs),
+        read: async ferrets => await readSpendCells(ferrets),
+        history: async ferret => await sessions.history(ferret),
+        archived: sinceMs => sessions.archived(sinceMs),
+      },
+      {
+        nowMs,
+        sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
+        waitMs: METER_WAIT_MS,
+        log: line => kernel.log.warn(line),
+      },
+    );
     let published: Readonly<Record<string, Pause>> = {};
     let pauseRecordDamaged = false;
     const budget = new BudgetService({
       config: async () => {
         const file = kernel.config.file(USAGE_CONFIG);
+        // A file that is broken with no version ever accepted reads as "no budgets": that is not the owner's word, and it would switch
+        // every limit off. The service then skips the tick and keeps what it holds (the port's own promise).
+        if (file === undefined && kernel.config.fileState(USAGE_CONFIG).state === 'invalid')
+          throw new Error('usage.yaml is broken and no version of it was ever accepted');
         return {
+          // No file in effect says nothing about the owner's limits: no notice is closed on it (the notices' own rule).
+          known: file !== undefined,
           ...(file?.timeZone === undefined ? {} : { timeZone: file.timeZone }),
           logins: budgetedLogins(file?.budgets ?? {}),
         };
@@ -242,6 +263,8 @@ export default implementDaemon(manifest, {
       hostTimeZone,
       meter,
       nowMs,
+      sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
+      log: line => kernel.log.warn(line),
       republish: async () => {
         const holds = budget.holds();
         for (const [login, pause] of Object.entries(holds)) {
@@ -273,16 +296,19 @@ export default implementDaemon(manifest, {
         // THE OWNER'S ONE NOTICE: an Asks notice kept under the ref for life, so a retry or a restart never says it twice
         // (a failed raise throws: nothing is told yet, and the next tick tries again). Asks is a core piece: only a bare test
         // host has none, and then there is no agenda to put it on.
-        await uses.asks.current()?.raise(
-          {
-            kind: 'notice',
-            title: limitTitle(text.title, notice.login, notice.period),
-            ...noticeWords(text.body),
-            urgency: NOTICE_BUZZ_URGENCY,
-            about: { kind: 'machine' },
-            raisedBy: 'daemon',
-          },
-          { requestId: `usage.budget:${text.ref}`, raiseKey: RaiseKeySchema.parse(text.ref) },
+        await itemStands(
+          async () =>
+            await uses.asks.current()?.raise(
+              {
+                kind: 'notice',
+                title: limitTitle(text.title, notice.login, notice.period),
+                ...noticeWords(text.body),
+                urgency: NOTICE_BUZZ_URGENCY,
+                about: { kind: 'machine' },
+                raisedBy: 'daemon',
+              },
+              { requestId: `usage.budget:${text.ref}`, raiseKey: RaiseKeySchema.parse(text.ref) },
+            ),
         );
         kernel.events.publish(BudgetReached, {
           ref: text.ref,
@@ -296,6 +322,11 @@ export default implementDaemon(manifest, {
           resets: text.resets,
           stopped: notice.stopped.map(({ id, name }) => ({ id, name })),
         });
+      },
+      notices: {
+        ...budgetNoticesOnAsks(() => uses.asks.current()),
+        // A short roster of ferrets reads as "nothing spent": nothing is closed for that unless every record was read.
+        complete: async () => (await needs.ferrets.rosterComplete?.()) === true,
       },
       remember: async holds => {
         await pauses.write(holds);
@@ -384,7 +415,7 @@ export default implementDaemon(manifest, {
       try {
         const accounts = await port.accounts();
         const at = port.snapshotAt();
-        return at === undefined ? undefined : { at, accounts };
+        return at === undefined ? undefined : { at, accounts: publicUsageRows(accounts) };
       } catch {
         return undefined;
       }
@@ -541,6 +572,7 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
     readSpendCells = context.spendCells;
+    readWholeSpend = async (ferret, catalog) => await context.readWhole(ferret, catalog).catch(() => undefined);
 
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
     let pagesReading = 0;
@@ -718,7 +750,7 @@ export default implementDaemon(manifest, {
             ),
           spentToday: async request => {
             const read = ingestion.read();
-            return spentToday(read.rows, request, read.now);
+            return spentToday(read.rows, request, read.now, row => ingestion.highestCostOf(row));
           },
           sessionSpend: context.sessionSpend,
           pricing: async () => await pricing.view(),
@@ -730,11 +762,13 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        'logins.changed': () => {
+        'logins.changed': ({ loginId, change }) => {
           inner.invalidate();
           quota.keysChanged();
+          // Its quota is known before anybody looks or works on it (docs/provider-quotas.md).
+          if (change === 'added') void quota.readAdded(loginId);
         },
-        'vault.secrets-changed': () => quota.keysChanged(),
+        'vault.secrets-changed': () => void quota.readNewKeys(),
         // A ferret stopped while idle starts no `turn.ended`, so the index would wait for the 15 minute backstop to take its row: its
         // end is the signal. A revive (state not stopped, row held) is owed a pass too, to drop the old row.
         'ferrets.changed': change => ingestion.ferretChanged(change.ferret, change.state === 'stopped'),
@@ -762,7 +796,14 @@ export default implementDaemon(manifest, {
         },
         // Logins' list and check show each login's standing against its budget; Logins cannot see Usage (Usage
         // needs Logins), so it asks here, and gets the very standing `GET /v1/usage/budgets` answers.
-        'logins.budget:usage': { view: login => budget.view(login) },
+        'logins.budget:usage': {
+          view: login => budget.view(login),
+          names: login => {
+            const { state } = kernel.config.fileState(USAGE_CONFIG);
+            if (state === 'absent') return false;
+            return state === 'valid' ? kernel.config.file(USAGE_CONFIG)?.budgets?.[login] !== undefined : undefined;
+          },
+        },
         // The same for a login's provider quota: its last reading, and a look at the ones due, which a read of the
         // Sign-ins list makes (docs/provider-quotas.md: "a screen being read").
         'logins.quota:usage': { peek: login => quota.peek(login), watch: async () => await quota.watch() },

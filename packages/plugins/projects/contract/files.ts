@@ -62,11 +62,15 @@ export type ProjectIndexSummary = z.infer<typeof ProjectIndexSummarySchema>;
 /** `GET /v1/projects/:id/files`: the best matches, and what the index could and could not see. */
 export const ProjectFilesAnswerSchema = z.strictObject({
   files: z.array(SessionFileIndexEntrySchema).max(MAX_PROJECT_FILE_MATCHES),
-  /** How many files matched before the answer was cut to `limit`. */
+  /** How many are shown here; with `more` and no search, about how many files the project has. */
   total: z.number().int().min(0),
+  /** More files matched than this answer shows. */
+  more: z.literal(true).optional(),
   /** An older index was answered and a newer one is being built. */
   rebuilding: z.boolean(),
   index: ProjectIndexSummarySchema,
+  /** The list is cut short because the program that lists large projects is not running; it is tried again by itself. */
+  reduced: z.literal(true).optional(),
 });
 export type ProjectFilesAnswer = z.infer<typeof ProjectFilesAnswerSchema>;
 
@@ -77,5 +81,6 @@ export type ProjectFilesAnswer = z.infer<typeof ProjectFilesAnswerSchema>;
 export const ProjectFilesStatusSchema = z.strictObject({
   rebuilding: z.boolean(),
   index: ProjectIndexSummarySchema.optional(),
+  reduced: z.literal(true).optional(),
 });
 export type ProjectFilesStatus = z.infer<typeof ProjectFilesStatusSchema>;

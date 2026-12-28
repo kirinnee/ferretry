@@ -2,6 +2,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 
 import { APP_STORAGE } from '../storage/names.ts';
 import type { Route } from './routes.ts';
+import { StepGateContext, useHeldSteps } from './step-gate.ts';
 
 export interface NavigateOptions {
   /** Replace the current history entry instead of adding one — for a redirect the reader did not ask for. */
@@ -19,6 +20,10 @@ export interface RouterController {
   readonly entryKey: string;
   /** The pathname of the entry behind this one in the trail, or undefined for a deep link, a fresh tab or the first entry. */
   readonly previousPath: string | undefined;
+  /** This entry's place in the trail (0 for the first), what a step back counts from. */
+  readonly index: number;
+  /** A history step by `delta` entries (negative goes back), the browser's own Back or Forward. */
+  readonly go: (delta: number) => void;
   /**
    * An in-app "← back to `to`". When the entry before this one IS `to`, it is a real history step —
    * the same transition the browser's Back makes, so the page returns exactly as it was left and the
@@ -68,6 +73,8 @@ const entryState = (state: unknown): EntryState | null => {
     : null;
 };
 
+const entryIndex = (state: unknown): number | undefined => entryState(state)?.fyIndex;
+
 /** The pathname a destination names, ignoring its query and fragment — what a page is, not where in it. */
 export const destinationPath = (to: string): string => new URL(to, 'http://router.invalid').pathname;
 
@@ -114,6 +121,8 @@ const defaultEntryKey = (): string => crypto.randomUUID();
  * pushing a second copy of a page the reader already has behind them, and what a remembered scroll
  * position is filed under. An entry somebody else pushed (a hash a page wrote itself) is adopted the
  * first time it is shown, keeping whatever state it already carried.
+ *
+ * A Back or Forward away from unsaved text is held first (`./step-gate.ts`): nothing here hears of it until it is let through.
  */
 export function RouterProvider({
   children,
@@ -130,6 +139,9 @@ export function RouterProvider({
     trail.current = restored;
     return adopt(browser, restored, trailStorage, newEntryKey, 0);
   });
+  const entryRef = useRef(entry);
+  entryRef.current = entry;
+  const steps = useHeldSteps(browser, () => entryRef.current.fyIndex, entryIndex);
 
   useEffect(() => {
     const readLocation = (): void => {
@@ -161,26 +173,27 @@ export function RouterProvider({
     [browser, newEntryKey, onAddress, trailStorage],
   );
 
-  const entryRef = useRef(entry);
-  entryRef.current = entry;
-
   const navigate = useCallback(
     (to: string, options: NavigateOptions = {}): void => {
+      steps.forget();
       const next = write(to, options.replace === true, entryRef.current);
       entryRef.current = next;
       setEntry(next);
       setRoute(parseRoute(browser.location.pathname));
     },
-    [browser, parseRoute, write],
+    [browser, parseRoute, steps, write],
   );
 
   const back = useCallback(
     (to: string): void => {
       const previous = trail.current?.[entryRef.current.fyIndex - 1];
-      if (previous !== undefined && previous !== null && previous.path === destinationPath(to)) browser.history.back();
-      else navigate(to);
+      if (previous !== undefined && previous !== null && previous.path === destinationPath(to)) {
+        // A link of the page asked before it came here (`useAskBeforeLeaving`), so this step is not asked about again.
+        steps.letThrough();
+        browser.history.back();
+      } else navigate(to);
     },
-    [browser, navigate],
+    [browser, navigate, steps],
   );
 
   const value = useMemo<RouterController>(
@@ -190,10 +203,19 @@ export function RouterProvider({
       back,
       entryKey: entry.fyEntry,
       previousPath: trail.current?.[entry.fyIndex - 1]?.path,
+      index: entry.fyIndex,
+      go: (delta: number) => {
+        steps.letThrough();
+        browser.history.go(delta);
+      },
     }),
-    [back, entry.fyEntry, entry.fyIndex, navigate, route],
+    [back, browser, entry.fyEntry, entry.fyIndex, navigate, route, steps],
   );
-  return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
+  return (
+    <RouterContext.Provider value={value}>
+      <StepGateContext.Provider value={steps.seat}>{children}</StepGateContext.Provider>
+    </RouterContext.Provider>
+  );
 }
 
 /** Everything in `history.state` that is not this router's: a page's own fields survive a replace. */
@@ -230,6 +252,24 @@ function adopt(
     saveTrail(storage, list);
   }
   return state;
+}
+
+/**
+ * Reads a held page as the route and entry for everything inside: a page kept mounted under an overlay screen still reads
+ * its OWN route, while navigating, going back and the trail stay the real ones.
+ */
+export function HeldRoute({
+  route,
+  entryKey,
+  children,
+}: {
+  readonly route: Route;
+  readonly entryKey: string;
+  readonly children: ReactNode;
+}) {
+  const real = useRouter();
+  const value = useMemo<RouterController>(() => ({ ...real, route, entryKey }), [real, route, entryKey]);
+  return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
 }
 
 /** Reads the nearest app-root router. Rendering outside the root is a wiring error. */

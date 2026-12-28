@@ -457,7 +457,7 @@ export function DictationSettings({
                       maxLength={MAX_USER_CONTEXT_CHARS}
                       value={settings.userContext}
                       onChange={event => update({ userContext: event.target.value })}
-                      placeholder={'I work on ferretry and the daemon fleet.\nOur services: nitroso, diene, alcohol.'}
+                      placeholder={'I work on ferretry and the daemon fleet.\nOur services: lantern, meadow, orchard.'}
                     />
                     <p className="fy-vs-note">
                       {userVocabulary.length} word{userVocabulary.length === 1 ? '' : 's'} picked out

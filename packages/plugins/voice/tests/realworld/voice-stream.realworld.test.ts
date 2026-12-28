@@ -130,7 +130,7 @@ describe.skipIf(!ASKED)('the voice stream with the real speech engine', () => {
       console.log('first interim words after speech began (ms)', Math.round((interim[0]?.at ?? 0) - begun - 2_000));
       console.log('speech ended → final words (ms)', Math.round((final?.at ?? 0) - speechEndedAt));
       // Nothing is sent as voice mode begins: the one send is the utterance, which carries the ON marker.
-      const utterance = sent.filter(item => item.sendId === 'real:1');
+      const utterance = sent.filter(item => item.sendId === 'real-1');
       console.log('speech ended → utterance sent (ms)', Math.round((utterance[0]?.at ?? 0) - speechEndedAt));
       console.log(
         'sent',

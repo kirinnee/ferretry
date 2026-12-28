@@ -31,6 +31,7 @@ describe('projects manifest', () => {
       'PUT /v1/projects/:id/settings-proposal',
       'DELETE /v1/projects/:id/settings-proposal',
       'GET /v1/projects/:id/files',
+      'GET /v1/projects/:id/files/content',
       'GET /v1/projects/:id/files/status',
       'POST /v1/projects/:id/files/rescan',
     ]);
@@ -48,9 +49,9 @@ describe('projects manifest', () => {
     ])
       expect(caller(key)).toBe('person');
   });
-  test('owns exactly three state files, format 1, and needs nothing', () => {
+  test('owns exactly three state files, format 2 for the registry, and needs nothing', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
-      ['projects.json', 1],
+      ['projects.json', 2],
       ['suggestions.json', 1],
       ['settings-proposals.json', 1],
     ]);
@@ -63,20 +64,26 @@ describe('projects manifest', () => {
 });
 
 describe('projects first-run steps', () => {
-  test('the first ferret is followed by Connect GitHub: two device pages in one "Projects" segment', () => {
+  test('Connect GitHub comes BEFORE the first ferret: two device pages in one "Projects" segment', () => {
     expect(manifest.onboarding.map(step => [step.id, step.order, step.side, step.group, step.stepHost])).toEqual([
       ['first-ferret', 90, 'client', 'Projects', true],
-      ['github', 91, 'client', 'Projects', true],
+      ['github', 89, 'client', 'Projects', true],
     ]);
     const slots = manifest.ui.panels.filter(panel => panel.slot === 'onboarding.step').map(panel => panel.id);
     expect(slots).toEqual(['onboarding-step', 'github-step']);
+    expect(manifest.ui.panels.find(panel => panel.id === 'github-step')?.order).toBe(89);
+    // The flow draws a step only when it is ASKED (`asked: false` leaves it to the closing page's default): the page must be drawn.
+    const entries = [...manifest.onboarding].sort((a, b) => a.order - b.order);
+    expect(entries.map(entry => entry.id)).toEqual(['github', 'first-ferret']);
+    expect(entries.some(entry => 'asked' in entry)).toBe(false);
   });
 });
 
 describe('projects launch roots', () => {
-  test('takes launch.roots under its one key: the known projects are what Ferrets reads', () => {
+  test('takes launch.roots under its one key and launch.parts for the folder words', () => {
     expect(manifest.hooks.takes.map(take => [take.hook.name, 'key' in take ? take.key : undefined])).toEqual([
       ['launch.roots', 'projects'],
+      ['launch.parts', undefined],
       ['ferret.started', undefined],
       ['start.decide', undefined],
       ['reference.catalog', '+'],

@@ -29,19 +29,19 @@ describe('buildInventory', () => {
     // Arrange
     const known = facts({
       runtimes: [
-        opusOn('claude-kirin'),
+        opusOn('claude-sam'),
         runtime('claude-off', {
           catalogId: 'anthropic',
           choices: [choice('opus', 'Opus')],
           launch: { available: false, reason: 'its folder is gone' },
         }),
       ],
-      credentials: [week('claude-kirin', 20)],
+      credentials: [week('claude-sam', 20)],
       tools: [tool('claude-code', true)],
       now: NOW,
     });
     const models = [
-      model({ context: 1_000_000, runtimes: ['claude-kirin', 'claude-off', 'claude-gone'] }),
+      model({ context: 1_000_000, runtimes: ['claude-sam', 'claude-off', 'claude-gone'] }),
       model({ id: 'haiku', label: 'Haiku', tier: 'fast', efforts: [] }),
       model({ provider: 'openai', providerLabel: 'OpenAI', harness: 'codex', id: 'gpt-6', label: 'GPT-6' }),
     ];
@@ -62,7 +62,7 @@ describe('buildInventory', () => {
       context: 1_000_000,
       efforts: ['low', 'high'],
       runtimes: [
-        { name: 'claude-kirin', ready: true },
+        { name: 'claude-sam', ready: true },
         { name: 'claude-off', ready: false },
         { name: 'claude-gone', ready: false },
       ],
@@ -81,8 +81,8 @@ describe('buildInventory', () => {
   it('should be valid against the wire schema', () => {
     // Arrange
     const known = facts({
-      runtimes: [opusOn('claude-kirin'), runtime('codex-bare', { harness: 'codex' })],
-      credentials: [week('claude-kirin', 40)],
+      runtimes: [opusOn('claude-sam'), runtime('codex-bare', { harness: 'codex' })],
+      credentials: [week('claude-sam', 40)],
       tools: [tool('claude-code', true), tool('codex', false)],
       now: NOW,
     });
@@ -90,7 +90,7 @@ describe('buildInventory', () => {
     // Act
     const inventory = buildInventory({
       facts: known,
-      models: [model({ runtimes: ['claude-kirin'] })],
+      models: [model({ runtimes: ['claude-sam'] })],
       routing: { ...ROUTING, source: 'default' },
       now: NOW,
     });
@@ -101,7 +101,7 @@ describe('buildInventory', () => {
 
   it('should never carry anything but names and states: no credential field reaches it', () => {
     // Arrange
-    const known = facts({ runtimes: [opusOn('claude-kirin')], credentials: [week('claude-kirin', 10)], now: NOW });
+    const known = facts({ runtimes: [opusOn('claude-sam')], credentials: [week('claude-sam', 10)], now: NOW });
 
     // Act
     const text = JSON.stringify(buildInventory({ facts: known, models: [model()], routing: ROUTING, now: NOW }));
@@ -115,8 +115,8 @@ describe('inventoryRuntimes', () => {
   it('should list every runtime, with the provider, login, refusal and models each offers', () => {
     // Arrange
     const known = facts({
-      runtimes: [opusOn('claude-kirin'), runtime('codex-bare', { harness: 'codex' })],
-      credentials: [week('claude-kirin', 30)],
+      runtimes: [opusOn('claude-sam'), runtime('codex-bare', { harness: 'codex' })],
+      credentials: [week('claude-sam', 30)],
       tools: [tool('claude-code', true), tool('codex', false)],
       now: NOW,
     });
@@ -128,7 +128,7 @@ describe('inventoryRuntimes', () => {
     should(
       runtimes.map(row => [row.name, row.ready, row.provider, row.login, row.refusal?.code, row.models]),
     ).deepEqual([
-      ['claude-kirin', true, 'anthropic', 'claude-kirin-login', undefined, ['opus']],
+      ['claude-sam', true, 'anthropic', 'claude-sam-login', undefined, ['opus']],
       ['codex-bare', false, undefined, 'codex-bare-login', 'cli_missing', []],
     ]);
     should(runtimes[0]?.quota.state).equal('plenty');
@@ -173,12 +173,12 @@ describe('readyByHeadroom', () => {
     // Arrange
     const known = facts({
       runtimes: [
-        opusOn('claude-kirin'),
-        opusOn('claude-atomi'),
+        opusOn('claude-sam'),
+        opusOn('claude-acorn'),
         opusOn('claude-mid'),
         runtime('codex-bare', { harness: 'codex' }),
       ],
-      credentials: [week('claude-kirin', 91), week('claude-atomi', 30), week('claude-mid', 60)],
+      credentials: [week('claude-sam', 91), week('claude-acorn', 30), week('claude-mid', 60)],
       tools: [tool('claude-code', true), tool('codex', false)],
       now: NOW,
     });
@@ -188,7 +188,7 @@ describe('readyByHeadroom', () => {
     const actual = readyByHeadroom(runtimes).map(row => row.name);
 
     // Assert
-    should(actual).deepEqual(['claude-atomi', 'claude-mid', 'claude-kirin']);
+    should(actual).deepEqual(['claude-acorn', 'claude-mid', 'claude-sam']);
   });
 
   it('should keep the listed order among equals, and leave an exhausted login out because it cannot start', () => {

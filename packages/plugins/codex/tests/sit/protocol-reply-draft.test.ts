@@ -8,7 +8,7 @@ import type { HarnessContext } from '../../daemon/harness/parts/context.ts';
 import { draftPart } from '../../daemon/harness/parts/draft.ts';
 import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
 import { CodexProtocolConnections } from '../../daemon/adapters/protocol-threads.ts';
-import { appServerSocketPath, protocolPaneCommand, remoteAddress } from '../../daemon/lib/app-server/launch.ts';
+import { appServerSocketPath, protocolPaneScript, remoteAddress } from '../../daemon/lib/app-server/launch.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
 import { binary, skipSit } from '../support/sit-binary.ts';
 
@@ -134,7 +134,8 @@ responses_websockets_v2 = false
 screen_reader_detection_done = true
 `,
       );
-      const command = protocolPaneCommand({
+      const script = join(home, 'fy-pane.sh');
+      const text = protocolPaneScript({
         home,
         argv: [
           binary,
@@ -146,6 +147,8 @@ screen_reader_detection_done = true
           'seed',
         ],
       });
+      await writeFile(script, text, { mode: 0o600 });
+      const command = ['sh', script];
       const made = tmux(
         '-f',
         '/dev/null',

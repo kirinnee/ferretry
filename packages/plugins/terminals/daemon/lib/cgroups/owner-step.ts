@@ -29,6 +29,8 @@ export function ownerStep(host: CgroupHostFacts, uid: number): OwnerStep | undef
   const cap = host.ceilingCap;
   if (host.platform !== 'linux' || cap === undefined || host.memoryCeilingBytes >= host.physicalBytes) return undefined;
   const unit = cap.unit;
+  // The root group's limit is a container's own: whoever started the container set it, and no command in here lifts it.
+  if (unit === '') return undefined;
   const what = /^user-\d+\.slice$/u.test(unit) ? 'your user slice' : `the ${unit} limit`;
   const where = cap.dropIn === undefined ? 'set by your systemd configuration' : `set in ${cap.dropIn}`;
   const ferrets = Math.max(0, host.memoryCeilingBytes - reserveBytes(host.memoryCeilingBytes));

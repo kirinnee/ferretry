@@ -6,7 +6,7 @@ import type { SessionWindows } from '../../../daemon/lib/context/session-spend.t
 
 const at = (iso: string): number => Date.parse(iso);
 /** A cell key as the fold writes it: `<bucket start ms>|<login>|<model>`. */
-const cell = (iso: string, login = 'liftoff', model = 'claude-opus-5-5'): string =>
+const cell = (iso: string, login = 'office', model = 'claude-opus-5-5'): string =>
   `${String(Math.floor(at(iso) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS)}|${login}|${model}`;
 const figure = (micros: number, calls = 1, unpricedCalls = 0) => ({ micros, calls, unpricedCalls });
 const cells = (entries: Record<string, ReturnType<typeof figure>>, evictedThrough?: number): SessionWindows => ({
@@ -43,7 +43,7 @@ class World {
     this.reads.set(id, { status, cells: windows, readAtMs: readAtMs ?? undefined });
   }
   /** A ferret on `login` that never moved, running or stopped (changed at `changedAtMs`). */
-  add(id: string, login = 'liftoff', running = true, changedAtMs = 1): void {
+  add(id: string, login = 'office', running = true, changedAtMs = 1): void {
     this.ferrets.push({ id, login, running, changedAtMs });
     this.histories.set(id, [login]);
   }
@@ -52,14 +52,14 @@ class World {
 const WEEK = at('2026-10-26T00:00:00Z');
 const DAY = { start: at('2026-10-30T00:00:00Z'), end: at('2026-10-31T00:00:00Z') };
 const NOW = at('2026-10-30T12:00:00Z');
-const LOGINS = new Set(['liftoff']);
+const LOGINS = new Set(['office']);
 const spentOn = (world: World, start = DAY.start, end = DAY.end) => world.meter.spent(LOGINS, start, end);
 
 describe('SpendMeter', () => {
   it('should add the cells of every ferret, running or finished, to the day each request was made in', async () => {
     const world = new World();
     world.add('running');
-    world.add('finished', 'liftoff', false);
+    world.add('finished', 'office', false);
     world.holds(
       'running',
       cells({ [cell('2026-10-29T23:50:00Z')]: figure(100), [cell('2026-10-30T00:10:00Z')]: figure(30) }),
@@ -81,7 +81,7 @@ describe('SpendMeter', () => {
       'f1',
       cells({
         [cell('2026-10-30T01:00:00Z')]: figure(7, 1),
-        [cell('2026-10-30T01:15:00Z', 'liftoff', 'x')]: figure(0, 3, 3),
+        [cell('2026-10-30T01:15:00Z', 'office', 'x')]: figure(0, 3, 3),
       }),
     );
     await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -92,15 +92,15 @@ describe('SpendMeter', () => {
   it('should count a ferret that moved to another login on each login, by the login each request ran on', async () => {
     const world = new World();
     world.add('f1', 'home');
-    world.histories.set('f1', ['liftoff', 'home']);
+    world.histories.set('f1', ['office', 'home']);
     world.holds(
       'f1',
       cells({
-        [cell('2026-10-30T01:00:00Z', 'liftoff')]: figure(40),
+        [cell('2026-10-30T01:00:00Z', 'office')]: figure(40),
         [cell('2026-10-30T05:00:00Z', 'home')]: figure(9),
       }),
     );
-    await world.meter.refresh(WEEK, NOW, new Set(['liftoff', 'home']));
+    await world.meter.refresh(WEEK, NOW, new Set(['office', 'home']));
 
     should(spentOn(world).usdMicros).equal(40);
     should(world.meter.spent(new Set(['home']), DAY.start, DAY.end).usdMicros).equal(9);
@@ -300,9 +300,9 @@ describe('SpendMeter', () => {
     it('should flag EVERY login the ferret ever ran on, not only the one it runs on now', async () => {
       const world = new World();
       world.add('f1', 'home');
-      world.histories.set('f1', ['liftoff', 'home']);
-      // It moved from liftoff to home and has not been read yet.
-      await world.meter.refresh(WEEK, NOW, new Set(['liftoff', 'home']));
+      world.histories.set('f1', ['office', 'home']);
+      // It moved from office to home and has not been read yet.
+      await world.meter.refresh(WEEK, NOW, new Set(['office', 'home']));
 
       should(spentOn(world).partial).be.true();
       should(world.meter.spent(new Set(['other']), DAY.start, DAY.end).partial).be.false();
@@ -313,7 +313,7 @@ describe('SpendMeter', () => {
       world.add('f1', 'home');
       world.histories.delete('f1');
       world.holds('f1', cells({ [cell('2026-10-30T01:00:00Z', 'home')]: figure(4) }));
-      await world.meter.refresh(WEEK, NOW, new Set(['liftoff', 'home']));
+      await world.meter.refresh(WEEK, NOW, new Set(['office', 'home']));
 
       should(world.asked).eql([['f1']]);
       should(spentOn(world).partial).be.true();
@@ -338,7 +338,7 @@ describe('SpendMeter', () => {
 
     it('should not ask again for a stopped ferret that was read whole and has not changed since', async () => {
       const world = new World();
-      world.add('done', 'liftoff', false, 7);
+      world.add('done', 'office', false, 7);
       world.holds('done', cells({ [cell('2026-10-30T01:00:00Z')]: figure(20) }));
       await world.meter.refresh(WEEK, NOW, LOGINS);
       await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -347,7 +347,7 @@ describe('SpendMeter', () => {
       should(spentOn(world)).eql({ usdMicros: 20, unpriced: 0, requests: 1, partial: false });
 
       // Resumed (its state changed): asked for again.
-      world.ferrets = [{ id: 'done', login: 'liftoff', running: true, changedAtMs: 9 }];
+      world.ferrets = [{ id: 'done', login: 'office', running: true, changedAtMs: 9 }];
       await world.meter.refresh(WEEK, NOW, LOGINS);
       should(world.asked).eql([['done'], ['done']]);
     });
@@ -358,7 +358,7 @@ describe('SpendMeter', () => {
 
     it('should not settle on a read that began BEFORE the ferret stopped: it reads PARTIAL and is asked again', async () => {
       const world = new World();
-      world.add('f1', 'liftoff', false, STOPPED_AT);
+      world.add('f1', 'office', false, STOPPED_AT);
       // The reader looked 2 minutes ago, while it still ran: it holds $2.85, and the ferret spent more in its last minute.
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(2_850_000, 2) }), 'read', STOPPED_AT - 60_000);
       await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -377,7 +377,7 @@ describe('SpendMeter', () => {
 
     it('should not settle on a read that says it is only in part, even one that began after the stop', async () => {
       const world = new World();
-      world.add('f1', 'liftoff', false, STOPPED_AT);
+      world.add('f1', 'office', false, STOPPED_AT);
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'partial', STOPPED_AT + 5_000);
       await world.meter.refresh(WEEK, NOW, LOGINS);
       await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -388,7 +388,7 @@ describe('SpendMeter', () => {
 
     it('should never settle when the reader does not say when its read began', async () => {
       const world = new World();
-      world.add('f1', 'liftoff', false, STOPPED_AT);
+      world.add('f1', 'office', false, STOPPED_AT);
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'read', null);
       await world.meter.refresh(WEEK, NOW, LOGINS);
       await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -399,7 +399,7 @@ describe('SpendMeter', () => {
 
     it('should call a RUNNING ferret whole on a read of any time (it is asked for again anyway)', async () => {
       const world = new World();
-      world.add('f1', 'liftoff', true, STOPPED_AT);
+      world.add('f1', 'office', true, STOPPED_AT);
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'read', STOPPED_AT - 60_000);
       await world.meter.refresh(WEEK, NOW, LOGINS);
 
@@ -418,7 +418,7 @@ describe('SpendMeter', () => {
       should(spentOn(world).partial).be.false();
 
       // It stops; the reader still holds the read from before. One check later: still whole, but not settled (asked again).
-      world.ferrets = [{ id: 'f1', login: 'liftoff', running: false, changedAtMs: STOPPED_AT }];
+      world.ferrets = [{ id: 'f1', login: 'office', running: false, changedAtMs: STOPPED_AT }];
       await world.meter.refresh(WEEK, STOPPED_AT + 20_000, LOGINS);
       should(spentOn(world).partial).be.false();
       await world.meter.refresh(WEEK, STOPPED_AT + 80_000, LOGINS);
@@ -441,7 +441,7 @@ describe('SpendMeter', () => {
       world.add('f1');
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'partial', STOPPED_AT - 30_000);
       await world.meter.refresh(WEEK, STOPPED_AT - 10_000, LOGINS);
-      world.ferrets = [{ id: 'f1', login: 'liftoff', running: false, changedAtMs: STOPPED_AT }];
+      world.ferrets = [{ id: 'f1', login: 'office', running: false, changedAtMs: STOPPED_AT }];
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'read', STOPPED_AT - 20_000);
       await world.meter.refresh(WEEK, STOPPED_AT + 20_000, LOGINS);
 
@@ -450,21 +450,21 @@ describe('SpendMeter', () => {
 
     it('should ask again for a ferret that stopped, ran and stopped again between two checks (it changed again)', async () => {
       const world = new World();
-      world.add('f1', 'liftoff', false, STOPPED_AT);
+      world.add('f1', 'office', false, STOPPED_AT);
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'read', STOPPED_AT + 5_000);
       await world.meter.refresh(WEEK, STOPPED_AT + 10_000, LOGINS);
       await world.meter.refresh(WEEK, STOPPED_AT + 40_000, LOGINS);
       should(world.asked).eql([['f1']]);
 
       // Resumed and stopped again before the next check: only the state time says so.
-      world.ferrets = [{ id: 'f1', login: 'liftoff', running: false, changedAtMs: STOPPED_AT + 50_000 }];
+      world.ferrets = [{ id: 'f1', login: 'office', running: false, changedAtMs: STOPPED_AT + 50_000 }];
       await world.meter.refresh(WEEK, STOPPED_AT + 70_000, LOGINS);
       should(world.asked).eql([['f1'], ['f1']]);
     });
 
     it('should not stay in doubt for a stop dated by a wrong clock, far in the future', async () => {
       const world = new World();
-      world.add('f1', 'liftoff', false, at('2099-01-01T00:00:00Z'));
+      world.add('f1', 'office', false, at('2099-01-01T00:00:00Z'));
       world.holds('f1', cells({ [cell('2026-10-30T11:00:00Z')]: figure(20) }), 'read', NOW);
       await world.meter.refresh(WEEK, NOW, LOGINS);
 
@@ -613,7 +613,7 @@ describe('SpendMeter', () => {
       const world = new World();
       world.archive = ['gone-1', 'gone-2'];
       for (const id of world.archive) {
-        world.histories.set(id, ['liftoff']);
+        world.histories.set(id, ['office']);
         world.holds(id, cells({ [cell('2026-10-30T03:00:00Z')]: figure(5) }));
       }
       await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -636,7 +636,7 @@ describe('SpendMeter', () => {
       const others = Array.from({ length: 300 }, (_unused, index) => `other-${String(index)}`);
       world.archive = [...others, 'mine'];
       for (const id of others) world.histories.set(id, ['home']);
-      world.histories.set('mine', ['liftoff']);
+      world.histories.set('mine', ['office']);
       world.holds('mine', cells({ [cell('2026-10-30T03:00:00Z')]: figure(5) }));
       await world.meter.refresh(WEEK, NOW, LOGINS);
       await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -649,7 +649,7 @@ describe('SpendMeter', () => {
       const world = new World();
       world.archive = Array.from({ length: 70 }, (_unused, index) => `gone-${String(index)}`);
       for (const id of world.archive) {
-        world.histories.set(id, ['liftoff']);
+        world.histories.set(id, ['office']);
         world.holds(id, cells({ [cell('2026-10-30T03:00:00Z')]: figure(1) }));
       }
       await world.meter.refresh(WEEK, NOW, LOGINS);
@@ -679,10 +679,10 @@ describe('SpendMeter', () => {
     world.holds(
       'f1',
       cells({
-        [`${String(DAY.start - WINDOW_BUCKET_MS)}|liftoff|m`]: figure(1),
-        [`${String(DAY.start)}|liftoff|m`]: figure(2),
-        [`${String(DAY.end - WINDOW_BUCKET_MS)}|liftoff|m`]: figure(4),
-        [`${String(DAY.end)}|liftoff|m`]: figure(8),
+        [`${String(DAY.start - WINDOW_BUCKET_MS)}|office|m`]: figure(1),
+        [`${String(DAY.start)}|office|m`]: figure(2),
+        [`${String(DAY.end - WINDOW_BUCKET_MS)}|office|m`]: figure(4),
+        [`${String(DAY.end)}|office|m`]: figure(8),
       }),
     );
     await world.meter.refresh(WEEK, NOW, LOGINS);

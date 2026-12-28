@@ -46,11 +46,11 @@ const card = (rule: SignInRuleCardProps['rule'], extra: Partial<SignInRuleCardPr
 
 describe('narrowing a rule', () => {
   it('titles a terminal rule by its machine and a page rule by its account and username', async () => {
-    const terminal = await mount(card(terminalRule({ username: 'kirin' })));
+    const terminal = await mount(card(terminalRule({ username: 'sam' })));
     const page = await mount(card(pageRule()));
     try {
-      expect(q(terminal.container, '[data-rule-title]').textContent).toBe('sudo on kirin-box');
-      expect(q(page.container, '[data-rule-title]').textContent).toBe('github work · kirin@atomi.cloud');
+      expect(q(terminal.container, '[data-rule-title]').textContent).toBe('sudo on studio-box');
+      expect(q(page.container, '[data-rule-title]').textContent).toBe('github work · sam@acorn.example');
     } finally {
       await terminal.unmount();
       await page.unmount();
@@ -151,7 +151,7 @@ describe('one shape on every rule screen', () => {
     const mounted = await mount(card(terminalRule()));
     try {
       expect(q(mounted.container, '[data-rule-does]').textContent).toBe(
-        "Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.",
+        "Ferretry types sam's sudo password for any ferret on studio-box, without asking.",
       );
       const labels = [...mounted.container.querySelectorAll('dl[data-rule-rows] dt')].map(each => each.textContent);
       expect(labels).toEqual(['Machine', 'Types', 'Who', 'Until', 'Uses', 'Approved with']);
@@ -209,11 +209,11 @@ describe('one shape on every rule screen', () => {
   });
 
   it('has the same red block on a terminal sheet and none on a page sheet', async () => {
-    const terminal = await mount(sheet(sudoPlace, { accountName: 'kirin', username: 'kirin', codeAvailable: false }));
+    const terminal = await mount(sheet(sudoPlace, { accountName: 'sam', username: 'sam', codeAvailable: false }));
     try {
       expect(flagLines(terminal.container)).toEqual([SIGN_IN_RULE_ROOT_WARNING, SIGN_IN_RULE_TERMINAL_RESIDUAL]);
       expect(q(terminal.container, '[data-rule-does]').textContent).toBe(
-        "Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.",
+        "Ferretry types sam's sudo password for any ferret on studio-box, without asking.",
       );
     } finally {
       await terminal.unmount();
@@ -229,7 +229,7 @@ describe('one shape on every rule screen', () => {
 
 describe('the page sheet shows its facts as rows', () => {
   it('shows the site, and the pinned code key once the code is ticked', async () => {
-    const mounted = await mount(sheet(sitePlace, { codeKey: 'GitHub authenticator', username: 'kirin@atomi.cloud' }));
+    const mounted = await mount(sheet(sitePlace, { codeKey: 'GitHub authenticator', username: 'sam@acorn.example' }));
     try {
       expect(q(mounted.container, '[data-rule-row="Site"] dd').textContent).toBe('github.com');
       expect(mounted.container.querySelector('[data-rule-row="Code key"]')).toBeNull();

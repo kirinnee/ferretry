@@ -35,6 +35,7 @@ import {
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
+import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import { readClosedCount } from './closed-count.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
@@ -169,6 +170,8 @@ export interface SqliteTaskStoreOptions {
   readonly now: () => string;
   /** A write changed what makes a card run on a topic: that topic's ask id, before and after (`topic-wake.ts`); called AFTER the write committed. */
   readonly attached?: (topicAskId: string) => Promise<void>;
+  /** Which tasks have a round run now: a task at work with one is written under Doing (`round-runs.ts`). Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 interface Loaded {
@@ -205,7 +208,7 @@ export class SqliteTaskStore implements BoardStore {
       load: id => this.load(id, DEFAULT_TAIL),
       nextOf: prefix => this.nextOf(prefix),
       cardStatements: (task, loaded) => this.cardStatements(task, loaded),
-      unwrap: result => this.unwrap(result),
+      unwrap: result => this.saved(result),
       wrote: async (task, before) => await this.topicWake.written(task, before),
     };
   }
@@ -223,7 +226,7 @@ export class SqliteTaskStore implements BoardStore {
     const prefix = TASK_KIND_PREFIX[kind];
     return await this.options.serial.run('board:counters', async () => {
       const next = await this.nextOf(prefix);
-      this.unwrap(
+      this.saved(
         await this.db.mutate({
           request: self(`counter:${prefix}:${next}`),
           statements: [counterStatement(prefix, next)],
@@ -271,7 +274,7 @@ export class SqliteTaskStore implements BoardStore {
         changes: [{ entity: 'card', id, tombstone: false }],
       });
       await this.tree.refuse(sent, task, tree.depthAt);
-      if (this.unwrap(sent).replayed) throw staleError();
+      if (this.saved(sent).replayed) throw staleError();
       await this.topicWake.written(task, undefined);
       return { id, replayed: false, result: decision.result };
     });
@@ -321,6 +324,8 @@ export class SqliteTaskStore implements BoardStore {
       }
       level = next;
     }
+    // The tasks that came out of a Discovery: its view says how many are open.
+    for (const task of await this.many((card.work.next ?? []).filter(each => !seen.has(each)))) seen.set(task.id, task);
     // One hop of dependencies (what it waits on) and dependents (what waits on it).
     const dependencies = card.dependsOn
       .filter(dependency => this.local(dependency.task.machineId))
@@ -659,7 +664,7 @@ export class SqliteTaskStore implements BoardStore {
 
   /** The statements that store a card's row: an insert for a new one, else the update guarded on the version it was read at. */
   private cardStatements(task: Task, loaded: Loaded | undefined) {
-    const row = cardRow(task, this.local, loaded?.closedAt ?? null);
+    const row = cardRow(task, this.local, loaded?.closedAt ?? null, this.options.rounds?.has(task.id) === true);
     requireRowBudget(task, row);
     return [
       loaded === undefined
@@ -776,13 +781,13 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /**
-   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies) of these
+   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the two moments) of these
    * cards: one indexed read on the primary key, split when a page is too large.
    */
   private async factLinksOf(ids: readonly string[]): Promise<readonly (FactLink & { readonly card_id: string })[]> {
     if (ids.length === 0) return [];
     const rows = await this.db.read<FactLink & { card_id: string }>(
-      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended') OR (kind = 'depends' AND state IS NOT NULL))`,
+      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at') OR (kind = 'depends' AND state IS NOT NULL))`,
       ids,
     );
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {
@@ -831,6 +836,11 @@ export class SqliteTaskStore implements BoardStore {
     if (result.ok) return result.value;
     throw refusalOf(result.error);
   }
+
+  private saved<V>(result: DbResult<V>): V {
+    if (result.ok) return result.value;
+    throw writeRefusalOf(result.error);
+  }
 }
 
 const parseEvent = (data: string): TaskEvent | undefined => {
@@ -841,6 +851,12 @@ const parseEvent = (data: string): TaskEvent | undefined => {
     return undefined;
   }
 };
+
+/** What a WRITE is refused with: as a read, but for the one that got no answer, which nobody can call unsaved. */
+export const writeRefusalOf = (failure: DbFailure): Error =>
+  failure.kind === 'timeout'
+    ? new BoardUnavailableError('the board database did not answer a write in time', BOARD_UNSURE_MESSAGE)
+    : refusalOf(failure);
 
 export function refusalOf(failure: DbFailure): Error {
   switch (failure.kind) {
@@ -857,7 +873,7 @@ export function refusalOf(failure: DbFailure): Error {
     case 'too-large':
       return new BoardUnavailableError(`a board read or write was ${failure.bytes} bytes, over the ${failure.cap} cap`);
     case 'damaged':
-      return new BoardUnavailableError(failure.damage.sentence);
+      return BoardUnavailableError.fromDamage(failure.damage);
     case 'lease-lost':
       return new BoardUnavailableError(`the lease on effect ${failure.effectId} is no longer held`);
     case 'upgrading':

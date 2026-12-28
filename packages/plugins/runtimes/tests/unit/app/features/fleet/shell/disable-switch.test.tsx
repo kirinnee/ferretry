@@ -322,29 +322,29 @@ describe('the switch on a login', () => {
   });
 });
 
-describe('the inline switch in a card header', () => {
-  it('should sit in the header row beside the runtime name, with no box, no helper while on and the state in a visible word (On)', async () => {
-    // Act
-    const view = await openRuntimes('#machines/studio-mac/runtimes');
+describe('the switch on a runtime’s own page', () => {
+  it('should sit on the runtime’s page with no box, no helper while on and the state in a visible word (On)', async () => {
+    // Act — the row of the list has no switch; the runtime's own page does
+    const list = await openRuntimes('#machines/studio-mac/runtimes');
+    expect(list.container.querySelector('[data-agent-row] [data-disable-toggle]')).toBeNull();
+    await list.unmount();
+    const view = await openRuntimes('#machines/studio-mac/runtimes/claude-agent');
 
     // Assert
-    const card = must(view.container.querySelector('[data-runtime-card="claude-agent"]'), 'card');
+    const page = must(view.container.querySelector('[data-runtime-page="claude-agent"]'), 'page');
     const toggle = switchOf(view.container, 'claude-agent');
-    // The switch says the name the row shows, never the stored one.
+    // The switch says the name the page shows, never the stored one.
     expect(toggle.getAttribute('aria-label')).toBe('Claude · personal 2: on for new starts');
     // The state is a word you can see beside the track (g3-set-b): a bare shape was the complaint.
     expect(toggle.textContent).toBe('On');
-    expect(card.querySelector('[data-disable-note]')).toBeNull();
-    expect(card.textContent).not.toContain('New starts can use it.');
-    const runtimeLink = must(card.querySelector('[data-runtime-row="claude-agent"]'), 'runtime link');
-    const header = must(runtimeLink.parentElement, 'header row');
-    expect(header.contains(toggle)).toBe(true);
-    expect(header.contains(runtimeLink)).toBe(true);
+    expect(page.contains(toggle)).toBe(true);
+    expect(page.querySelector('[data-disable-note]')).toBeNull();
+    expect(page.textContent).not.toContain('New starts can use it.');
   });
 
-  it('should say an off runtime in a row as one muted note, and name the state in the label', async () => {
+  it('should say an off runtime on its page with why and when it comes back, and name the state in the label', async () => {
     // Act
-    const view = await openRuntimes('#machines/studio-mac/runtimes', {
+    const view = await openRuntimes('#machines/studio-mac/runtimes/claude-review', {
       'GET /v1/runtimes': runtimesWith({ 'claude-review': 'runtime' }),
     });
 
@@ -352,29 +352,22 @@ describe('the inline switch in a card header', () => {
     expect(switchOf(view.container, 'claude-review').getAttribute('aria-label')).toBe(
       'Claude · personal 3: off for new starts',
     );
-    // A row says at most one line: why it is off and when it comes back. The long form is on the runtime's page.
-    const note = must(
-      view.container.querySelector('[data-runtime-card="claude-review"] [data-disable-note]'),
-      'the note',
-    );
-    expect(note.textContent).toBe('Spend limit reached, back on 1 Nov 2026');
-    expect(view.container.querySelector('[data-runtime-card="claude-review"] [data-disable-headline]')).toBeNull();
+    const page = must(view.container.querySelector('[data-runtime-page="claude-review"]'), 'page');
+    expect(page.querySelector('[data-disable-detail]')?.textContent).toBe('Spend limit reached. Back on 1 Nov 2026.');
   });
 });
 
 describe('the switch on a runtime', () => {
-  it('should switch its own block off and on from the list', async () => {
+  it('should switch its own block off and on from its page', async () => {
     // Arrange
     const calls: Call[] = [];
     const view = await openRuntimes(
-      '#machines/studio-mac/runtimes',
+      '#machines/studio-mac/runtimes/claude-review',
       { 'GET /v1/runtimes': runtimesWith({ 'claude-review': 'runtime' }) },
       calls,
     );
     expect(switchOf(view.container, 'claude-review').getAttribute('aria-checked')).toBe('false');
-    expect(
-      view.container.querySelector('[data-runtime-card="claude-review"] [data-runtime-disabled-badge]'),
-    ).toBeNull();
+    expect(view.container.querySelector('[data-runtime-page] [data-runtime-disabled-badge]')).toBeNull();
 
     // Act
     await click(switchOf(view.container, 'claude-review'), 'switch');

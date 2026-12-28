@@ -71,6 +71,19 @@ export class TailDaemonLog implements IDaemonLogPort {
     return await Bun.file(logFile).exists();
   }
 
+  async mark(logFile: string): Promise<number> {
+    const file = Bun.file(logFile);
+    return (await file.exists()) ? file.size : 0;
+  }
+
+  async since(logFile: string, mark: number): Promise<string | undefined> {
+    try {
+      return await Bun.file(logFile).slice(mark).text();
+    } catch {
+      return undefined;
+    }
+  }
+
   async show(logFile: string, follow: boolean): Promise<number> {
     return await this.spawn(follow ? ['tail', '-F', '-n', '+1', logFile] : ['cat', logFile]).exited;
   }

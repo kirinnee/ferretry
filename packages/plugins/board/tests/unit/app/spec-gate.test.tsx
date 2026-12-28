@@ -1,8 +1,7 @@
 /**
- * THE SPEC GATE ON THE TOPIC PAGE'S DECISIONS ROW (Work E16, slot `agenda.decision-action`): "Spec version N" and an Approve only when the
- * daemon says the yes is awaited AND this caller's would be taken; the press is the task page's own call; the row hears `onDone` only on a yes;
- * a refusal is the daemon's sentence, handed to the Decisions TAB (`outcome`: the row may be gone by the time it arrives) and the state is read
- * again; every other state draws nothing and gives the agenda's own button back.
+ * THE SPEC GATE ON THE TOPIC PAGE'S DECISIONS ROW (Work E16, slot `agenda.decision-action`): "Spec version N" and the way to that plan, only when
+ * the daemon says the yes is awaited AND this caller's would be taken. The yes is said under the text, never on a row that shows none of it; every
+ * other state draws nothing and gives the agenda's own button back.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -11,7 +10,6 @@ import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import { isDecisionActionSlotProps, SPEC_APPROVE } from '../../../contract/index.ts';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
-import { boardTask } from './board-support.ts';
 
 ensureDom();
 
@@ -22,7 +20,6 @@ afterEach(async () => {
 });
 
 const SPEC = 'GET /v1/board/tasks/:taskId/spec';
-const APPROVE = 'POST /v1/board/tasks/:taskId/spec/approve';
 
 const stateOf = (over: Record<string, unknown> = {}) => ({
   task: { id: 'F1' },
@@ -37,24 +34,11 @@ const stateOf = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const said = {
-  task: boardTask('F1'),
-  made: [],
-  approval: { state: 'approved', approver: 'owner', reasons: [] },
-  retriage: [],
-};
-
 interface Scene {
   readonly calls: { route: string; init?: { params?: Record<string, string>; body?: unknown } }[];
   readonly claims: (readonly string[])[];
-  readonly done: number[];
-  /** What the panel told the tab (`outcome`), in order: a sentence, or `null` when a press started or went through. */
-  readonly outcomes: { readonly task: string; readonly sentence: string | null }[];
   readonly root: HTMLElement;
 }
-
-/** The sentence the tab would be showing now: the last thing the panel told it. */
-const shown = (scene: Scene): string | null => scene.outcomes.at(-1)?.sentence ?? null;
 
 const draw = async (
   answers: Record<string, unknown | ((call: { init?: { body?: unknown } }) => unknown)>,
@@ -63,8 +47,6 @@ const draw = async (
 ): Promise<Scene> => {
   const calls: Scene['calls'] = [];
   const claims: (readonly string[])[] = [];
-  const done: number[] = [];
-  const outcomes: Scene['outcomes'] = [];
   const client = {
     call: async (route: string, init?: { params?: Record<string, string>; body?: unknown }) => {
       calls.push({ route, ...(init === undefined ? {} : { init }) });
@@ -86,8 +68,8 @@ const draw = async (
         tasks,
         stamp: 's1',
         claim: (ids: readonly string[]) => void claims.push(ids),
-        onDone: () => void done.push(done.length),
-        outcome: (task: string, sentence: string | null) => void outcomes.push({ task, sentence }),
+        onDone: () => undefined,
+        outcome: () => undefined,
       } as PanelProps),
     ),
   );
@@ -99,63 +81,22 @@ const draw = async (
       interact,
     );
   await interact(async () => await new Promise<void>(resolve => setTimeout(resolve, 10)));
-  return { calls, claims, done, outcomes, root };
+  return { calls, claims, root };
 };
 
-const approveButton = (root: HTMLElement): HTMLButtonElement | null =>
-  root.querySelector<HTMLButtonElement>('.fy-work-approve button');
+const way = (root: HTMLElement): HTMLAnchorElement | null =>
+  root.querySelector<HTMLAnchorElement>('[data-spec-gate] a');
 
 describe('the spec gate', () => {
-  it('shows the version and an Approve when the daemon says the owner’s yes is awaited, and claims the agenda’s own approve option', async () => {
+  it('shows the version and the way to the plan when the owner’s yes is awaited, no Approve, and claims the agenda’s own approve option', async () => {
     const scene = await draw({ [SPEC]: stateOf() });
     expect(scene.root.querySelector('[data-spec-gate="F1"]')?.textContent).toContain('Spec version 2 of &F1');
-    expect(approveButton(scene.root)?.textContent).toContain('Approve version 2');
+    expect(way(scene.root)?.textContent).toBe('Read the plan');
+    expect(way(scene.root)?.getAttribute('href')).toContain('F1');
+    // Nothing on the row says yes to a text it does not show.
+    expect(scene.root.querySelector('button')).toBeNull();
     expect(scene.claims.at(-1)).toEqual([SPEC_APPROVE]);
     expect(scene.calls[0]).toMatchObject({ route: SPEC, init: { params: { taskId: 'F1' } } });
-  });
-
-  it('presses the task page’s own call with the version it read, and tells the row only on a yes', async () => {
-    const scene = await draw({ [SPEC]: stateOf(), [APPROVE]: said });
-    await interact(() => approveButton(scene.root)?.click());
-    await settleUntil(
-      () => scene.done.length === 1,
-      () => 'not done',
-      interact,
-    );
-    const press = scene.calls.find(call => call.route === APPROVE);
-    expect(press?.init).toMatchObject({ params: { taskId: 'F1' }, body: { version: 2 } });
-    expect(scene.done).toHaveLength(1);
-  });
-
-  it('hands the daemon’s sentence to the tab on a refusal, keeps the button, does not tell the row, and reads the state again', async () => {
-    let version = 2;
-    const scene = await draw({
-      [SPEC]: () => stateOf({ version }),
-      [APPROVE]: () => {
-        version = 3;
-        throw Object.assign(new Error('F1 holds spec version 3, not 2: read it again'), {
-          status: 409,
-          code: 'version-conflict',
-        });
-      },
-    });
-    await interact(() => approveButton(scene.root)?.click());
-    await settleUntil(
-      () => shown(scene) !== null,
-      () => JSON.stringify(scene.outcomes),
-      interact,
-    );
-    expect(shown(scene)).toBe('F1 holds spec version 3, not 2: read it again');
-    expect(scene.outcomes.at(-1)?.task).toBe('F1');
-    // The panel draws no sentence of its own: the tab owns it.
-    expect(scene.root.querySelector('[role="alert"]')).toBeNull();
-    expect(scene.done).toEqual([]);
-    await settleUntil(
-      () => scene.root.querySelector('[data-spec-gate]')?.textContent?.includes('Spec version 3') === true,
-      () => scene.root.textContent ?? '',
-      interact,
-    );
-    expect(scene.calls.filter(call => call.route === SPEC).length).toBeGreaterThan(1);
   });
 
   it('draws nothing, and claims nothing, when no yes is awaited, when it is not this caller’s to say, or when the board cannot say', async () => {
@@ -169,7 +110,7 @@ describe('the spec gate', () => {
     ]) {
       const scene = await draw(answers);
       expect(scene.root.querySelector('[data-spec-gate]')).toBeNull();
-      expect(approveButton(scene.root)).toBeNull();
+      expect(way(scene.root)).toBeNull();
       expect(scene.claims.flat()).toEqual([]);
       await view?.unmount();
       view = null;
@@ -199,7 +140,7 @@ describe('only the agenda that IS the spec’s yes gets the control', () => {
   it('draws nothing, and claims nothing, on another agenda about the same task (a plain Yes/No, one with an option called approve)', async () => {
     const scene = await draw({ [SPEC]: stateOf() }, ['F1'], 'A9');
     expect(scene.root.querySelector('[data-spec-gate]')).toBeNull();
-    expect(approveButton(scene.root)).toBeNull();
+    expect(way(scene.root)).toBeNull();
     expect(scene.claims.flat()).toEqual([]);
   });
 
@@ -213,115 +154,61 @@ describe('only the agenda that IS the spec’s yes gets the control', () => {
     }
   });
 
-  it('with several linked tasks takes the one whose yes this agenda is, and presses on that task', async () => {
+  it('with several linked tasks takes the one whose yes this agenda is, and leads to that task', async () => {
     const scene = await draw(
       {
         [SPEC]: ({ init }: { init?: { params?: Record<string, string> } }) =>
           init?.params?.taskId === 'F3'
             ? stateOf({ task: { id: 'F3' }, version: 7, agenda: 'A5' })
             : stateOf({ task: { id: init?.params?.taskId }, version: 2, agenda: 'A8' }),
-        [APPROVE]: said,
       },
       ['F1', 'F2', 'F3'],
     );
     expect(scene.root.querySelector('[data-spec-gate="F3"]')?.textContent).toContain('Spec version 7 of &F3');
-    await interact(() => approveButton(scene.root)?.click());
-    await settleUntil(
-      () => scene.done.length === 1,
-      () => 'not done',
-      interact,
-    );
-    expect(scene.calls.find(call => call.route === APPROVE)?.init).toMatchObject({
-      params: { taskId: 'F3' },
-      body: { version: 7 },
-    });
+    expect(way(scene.root)?.getAttribute('href')).toContain('F3');
   });
 });
 
-describe('a refusal is still told to the tab when the gate has gone', () => {
-  const refuse = (status: number, message: string, code: string) => () => {
-    throw Object.assign(new Error(message), { status, code });
-  };
+describe('the row that is the yes to a design', () => {
+  const DESIGN = 'GET /v1/board/tasks/:taskId/design';
+  const designOf = (over: Record<string, unknown> = {}) => ({
+    design: {
+      task: 'F1',
+      version: 3,
+      at: '2026-08-01T10:00:00.000Z',
+      state: 'waits',
+      approver: 'owner',
+      canApprove: true,
+      reasons: [],
+      reads: [],
+      agenda: 'A5',
+      newest: 3,
+      inForce: null,
+      pages: [{ id: 'rain', title: 'Rain', sha: 'a'.repeat(64), bytes: 1 }],
+      pictures: [],
+      ...over,
+    },
+  });
+  const noSpec = stateOf({ state: 'none', version: null, canApprove: false, agenda: undefined });
 
-  it('keeps “already approved” on the row after the refreshed state says approved', async () => {
-    let approved = false;
-    const scene = await draw({
-      [SPEC]: () => (approved ? stateOf({ state: 'approved', canApprove: false, agenda: undefined }) : stateOf()),
-      [APPROVE]: () => {
-        approved = true;
-        throw Object.assign(
-          new Error('&F1 has no spec waiting for a yes (it is approved already): write one with `fy task spec`'),
-          {
-            status: 400,
-            code: 'invalid',
-          },
-        );
-      },
-    });
-    await interact(() => approveButton(scene.root)?.click());
-    await settleUntil(
-      () => shown(scene) !== null,
-      () => JSON.stringify(scene.outcomes),
-      interact,
-    );
-    await settleUntil(
-      () => scene.root.querySelector('[data-spec-gate]') === null,
-      () => scene.root.textContent ?? '',
-      interact,
-    );
-    expect(shown(scene)).toContain('it is approved already');
-    expect(approveButton(scene.root)).toBeNull();
-    expect(scene.claims.at(-1)).toEqual([]);
-    expect(scene.done).toEqual([]);
+  it('names the version and leads to the tab Design, with no Approve', async () => {
+    const scene = await draw({ [SPEC]: noSpec, [DESIGN]: designOf() });
+    expect(scene.root.querySelector('[data-spec-gate="F1"]')?.textContent).toContain('Design version 3 of &F1');
+    expect(way(scene.root)?.textContent).toBe('Read the design');
+    expect(way(scene.root)?.getAttribute('href')).toContain('/task/F1?tab=design');
+    expect(scene.root.querySelector('button')).toBeNull();
+    expect(scene.claims.at(-1)).toEqual([SPEC_APPROVE]);
   });
 
-  it('keeps “no authority” in the owner’s words after the refreshed state says it is not this caller’s to say', async () => {
-    let denied = false;
-    const scene = await draw({
-      [SPEC]: () => stateOf({ canApprove: !denied }),
-      [APPROVE]: () => {
-        denied = true;
-        return refuse(403, 'only the owner approves', 'forbidden')();
-      },
-    });
-    await interact(() => approveButton(scene.root)?.click());
-    await settleUntil(
-      () => scene.root.querySelector('[data-spec-gate]') === null && shown(scene) !== null,
-      () => JSON.stringify(scene.outcomes),
-      interact,
-    );
-    expect(shown(scene)).toBe('Only the owner can say yes here: only the owner approves');
-  });
-
-  it('keeps “superseded” while the refreshed state shows the new version, and a new press clears it', async () => {
-    let version = 2;
-    const scene = await draw({
-      [SPEC]: () => stateOf({ version }),
-      [APPROVE]: () => {
-        if (version === 2) {
-          version = 3;
-          throw Object.assign(new Error('&F1 holds spec version 3, not 2: read it again'), {
-            status: 409,
-            code: 'version-conflict',
-          });
-        }
-        return said;
-      },
-    });
-    await interact(() => approveButton(scene.root)?.click());
-    await settleUntil(
-      () => scene.root.querySelector('[data-spec-gate]')?.textContent?.includes('Spec version 3') === true,
-      () => scene.root.textContent ?? '',
-      interact,
-    );
-    expect(shown(scene)).toContain('holds spec version 3, not 2');
-    await interact(() => approveButton(scene.root)?.click());
-    await settleUntil(
-      () => scene.done.length === 1,
-      () => 'not done',
-      interact,
-    );
-    expect(shown(scene)).toBeNull();
+  it('draws nothing for another agenda, a design that does not wait, or a yes that is not this caller’s', async () => {
+    for (const over of [{ agenda: 'A6' }, { state: 'approved' }, { canApprove: false }]) {
+      const scene = await draw({ [SPEC]: noSpec, [DESIGN]: designOf(over) });
+      expect(scene.calls.map(call => call.route)).toEqual([SPEC, DESIGN]);
+      expect(scene.root.querySelector('[data-spec-gate]')).toBeNull();
+      expect(scene.claims.flat()).toEqual([]);
+      await view?.unmount();
+      view = null;
+    }
   });
 });
 

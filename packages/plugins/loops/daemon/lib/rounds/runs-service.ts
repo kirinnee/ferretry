@@ -2,7 +2,8 @@
  * THE RUN VERBS (E10): put a make task on rounds, stop it, read it. Each act checks WHO is asking, then WHAT the task allows, and
  * every refusal says what to fix in one sentence. Starting a run starts ferrets later (the runner's tick), so it is held to what
  * starting a ferret is: the LEAD that holds the task (or the owner naming a lead), a task on the Work model in its `work` stage
- * with an APPROVED, readable spec, and a loop gate that is open (no halt, no broken settings file).
+ * with an APPROVED, readable spec, and a loop gate that is open (no halt, no broken
+ * settings file).
  */
 import { ApiError } from '@ferretry/kernel/contract';
 import {
@@ -67,8 +68,10 @@ export class RunsService {
       throw forbidden('a ferret starts rounds only under itself: leave --lead out');
     if (caller.kind === 'ferret' && facts.holder !== caller.ferret)
       throw forbidden(`${task} is held by ${facts.holder ?? 'nobody'}: only its holder starts its rounds`);
-    if (!(await this.deps.ferrets.leadExists(lead)))
-      throw new ApiError(422, `the lead ${lead} does not exist`, 'invalid');
+    const standing = await this.deps.ferrets.leadStanding(lead);
+    if (standing === 'unknown')
+      throw new ApiError(503, 'the daemon is still loading its ferrets: try again in a few seconds', 'unavailable');
+    if (standing === 'gone') throw new ApiError(422, `the lead ${lead} does not exist`, 'invalid');
     if (facts.kind !== 'make')
       throw new ApiError(
         422,
@@ -77,6 +80,7 @@ export class RunsService {
       );
     if (facts.stage !== 'work')
       throw new ApiError(422, `${task} is in ${facts.stage ?? 'no stage'}: rounds run in the work stage`, 'invalid');
+    if (caller.kind === 'ferret') await this.requireNotForbidden(task);
     const config = {
       folder: parsed.folder,
       runtimes: parsed.runtimes,
@@ -110,6 +114,20 @@ export class RunsService {
     if (row === undefined) throw new ApiError(500, `${task}'s run was not stored`, 'internal');
     this.deps.kick();
     return row;
+  }
+
+  /** The owner said "no loop" for this task in their own words: rounds cost money, so no ferret starts them against that word. Rounds that run already are left alone. */
+  private async requireNotForbidden(task: string): Promise<void> {
+    if ((await this.deps.runs.get(task))?.state === 'active') return;
+    const words = await this.deps.board.ownerSaidNoLoop(task).catch((error: unknown) => {
+      throw new ApiError(503, `the Board could not be read: ${String(error)}`, 'unavailable');
+    });
+    if (words === undefined) return;
+    throw new ApiError(
+      422,
+      `the owner said no loop for ${task}${words === '' ? '' : ` (their words: "${words}")`}, so no rounds start: build it, run its checks and report. Only the owner starts one here`,
+      'invalid',
+    );
   }
 
   /**

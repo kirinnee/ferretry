@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { KERNEL_REFUSALS } from '@ferretry/kernel/contract';
-import { RuntimeCatalogSchema, type RuntimeView } from '@ferretry/plugin-runtimes/contract';
+import {
+  RuntimeCatalogSchema,
+  RuntimeLabelSchema,
+  type RuntimeView,
+  WITH_NAMES,
+} from '@ferretry/plugin-runtimes/contract';
 import { readAccountPickerCatalog } from '../../../app/lib/account-picker.ts';
 
 /** One runtime as `GET /v1/runtimes` publishes it, to the wire schema so a contract change fails here. */
@@ -37,6 +42,91 @@ const read = async (...runtimes: readonly RuntimeView[]) => {
   if (answer === 'off') throw new Error('expected a catalog');
   return answer.accounts;
 };
+
+/** Answers the runtimes route with the catalog and the logins route with `logins` (or fails it when that is an Error). */
+const routed = (runtimes: readonly RuntimeView[], logins: unknown) => ({
+  call: async <Answer = unknown>(route: string): Promise<Answer> => {
+    if (route === 'GET /v1/runtimes') return RuntimeCatalogSchema.parse({ format: 'present', runtimes }) as Answer;
+    if (logins instanceof Error) throw logins;
+    return logins as Answer;
+  },
+});
+const readRouted = async (client: ReturnType<typeof routed>) => {
+  const answer = await readAccountPickerCatalog(client);
+  if (answer === 'off') throw new Error('expected a catalog');
+  return answer.accounts;
+};
+
+describe('the account picker names (one name on every screen)', () => {
+  const two = [runtime('claude-a'), runtime('claude-b')];
+  const login = (id: string, email: string) => ({
+    id,
+    harness: 'claude-code',
+    store: 'host',
+    email,
+    harnesses: ['claude-code'],
+  });
+
+  it('names two of a kind "Claude" and "Claude 2" whether the logins were read or refused, with the tool beside the name', async () => {
+    const read = await readRouted(
+      routed(two, { logins: [login('login-claude-a', 'a@example.test'), login('login-claude-b', 'b@example.test')] }),
+    );
+    const refused = await readRouted(routed(two, new Error('refused')));
+    for (const accounts of [read, refused]) {
+      expect(accounts.map(account => account.displayName)).toEqual(['Claude', 'Claude 2']);
+      expect(accounts.map(account => account.toolName)).toEqual(['Claude Code', 'Claude Code']);
+    }
+    // Whose account each is only comes with the read: the refused read has no email to say.
+    expect(read.map(account => account.who)).toEqual(['a@example.test', 'b@example.test']);
+    expect(refused.every(account => account.who === undefined)).toBe(true);
+  });
+
+  it('never drops a runtime, nor names one by its stored name, when the logins answer something odd', async () => {
+    const accounts = await readRouted(routed(two, { logins: 'no' }));
+    expect(accounts.map(account => account.displayName)).toEqual(['Claude', 'Claude 2']);
+  });
+
+  it('gives a login the first of two signed out the same number as before: the second stays "Claude 2"', async () => {
+    const accounts = await readRouted(
+      routed([runtime('claude-a', { launch: { available: false, reason: 'Sign in first.' } }), runtime('claude-b')], {
+        logins: [login('login-claude-a', 'a@example.test'), login('login-claude-b', 'b@example.test')],
+      }),
+    );
+    expect(accounts.map(account => [account.wrapper, account.displayName])).toEqual([
+      ['claude-a', 'Claude'],
+      ['claude-b', 'Claude 2'],
+    ]);
+  });
+});
+
+describe('the account picker asks for the names the owner gave', () => {
+  it('names a runtime the owner renamed by that name, and numbers the other as Settings does', async () => {
+    // Two runtimes on one login, the first renamed "Work". The daemon sends a label only to a reader that asks for names.
+    const one = { id: 'login-one', store: 'host', status: 'ready' } as const;
+    const rows = [
+      runtime('claude-a', { credential: one, label: RuntimeLabelSchema.parse('Work') }),
+      runtime('claude-b', { credential: one }),
+    ];
+    const asked: unknown[] = [];
+    const daemon = {
+      call: async <Answer = unknown>(route: string, init?: { query?: Record<string, string> }): Promise<Answer> => {
+        if (route !== 'GET /v1/runtimes') throw new Error('refused');
+        asked.push(init?.query);
+        const withNames = init?.query?.names === WITH_NAMES.names;
+        return RuntimeCatalogSchema.parse({
+          format: 'present',
+          runtimes: rows.map(row => (withNames ? row : { ...row, label: undefined })),
+        }) as Answer;
+      },
+    };
+    const accounts = await readRouted(daemon as never);
+    expect(asked).toEqual([WITH_NAMES]);
+    expect(accounts.map(account => [account.wrapper, account.displayName])).toEqual([
+      ['claude-a', 'Work'],
+      ['claude-b', 'Claude'],
+    ]);
+  });
+});
 
 describe('the account picker catalog', () => {
   it('should offer no models and no default for a harness default', async () => {

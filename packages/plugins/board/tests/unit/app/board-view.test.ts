@@ -6,13 +6,14 @@ import {
   archivePage,
   archiveRows,
   buildTree,
+  headCountsIn,
   taskPlaces,
   flattenTree,
   laneNames,
   listRows,
-  parseBoardView,
+  unnamedProjects,
 } from '../../../app/lib/board-view.ts';
-import { COUNTS, boardTask, laptop, OTHER_PROJECT, PROJECT } from './board-support.ts';
+import { COUNTS, boardTask, laptop, OTHER_PROJECT, PROJECT, workstation } from './board-support.ts';
 import { mergeBoardAt as mergeBoard } from './board-support.ts';
 
 const data = (tasks: ReturnType<typeof boardTask>[]): BoardMachineData => ({
@@ -28,15 +29,7 @@ const data = (tasks: ReturnType<typeof boardTask>[]): BoardMachineData => ({
 
 const model = (tasks: ReturnType<typeof boardTask>[]) => mergeBoard([data(tasks)], NO_BOARD_FILTERS);
 
-describe('parsing', () => {
-  it('falls back to Kanban', () => {
-    expect(parseBoardView('list')).toBe('list');
-    expect(parseBoardView('nope')).toBe('kanban');
-    expect(parseBoardView(null)).toBe('kanban');
-  });
-});
-
-describe('the Table', () => {
+describe('the List', () => {
   const tasks = [
     boardTask('F1', { activity: 'active', laneId: 'built', lane: 'built', lastTouchedAt: '2026-08-01T10:00:00.000Z' }),
     boardTask('F2', { activity: 'stale', laneId: 'doing', lane: 'doing', lastTouchedAt: '2026-08-01T05:00:00.000Z' }),
@@ -47,7 +40,7 @@ describe('the Table', () => {
   it('walks the board in lane order and names each card’s lane', () => {
     const rows = listRows(model(tasks));
     expect(rows.map(row => row.card.task.id)).toEqual(['F4', 'F2', 'F3', 'F1']);
-    expect(rows[0]?.laneName).toBe('New');
+    expect(rows[0]?.laneName).toBe('Triage');
   });
 });
 
@@ -143,7 +136,7 @@ describe('filters', () => {
 
   it('offers each lane name once, in the order first met', () => {
     expect(laneNames(model([boardTask('F1')]))).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',
@@ -170,5 +163,45 @@ describe('places', () => {
     const [first, second] = placed.cards;
     expect(places.get(first?.key ?? '')).toMatchObject({ laneName: 'Built', category: 'shipped' });
     expect(places.get(second?.key ?? '')).toMatchObject({ laneName: 'Doing', category: 'active' });
+  });
+});
+
+describe('projects of a machine that has not said its list', () => {
+  const row = (machine: typeof laptop, name: string, projectId: string) =>
+    ({ daemonId: machine.daemonId, machine: name, projectId }) as Parameters<typeof unnamedProjects>[0][number];
+
+  it('are named by their machine, numbered when there are several, and never by a bare id', () => {
+    const rows = [
+      row(laptop, 'Laptop', PROJECT),
+      row(laptop, 'Laptop', 'unfiled'),
+      row(laptop, 'Laptop', OTHER_PROJECT),
+      row(laptop, 'Laptop', PROJECT),
+      row(workstation, 'Workstation', 'p3'),
+    ];
+    expect([...unnamedProjects(rows, () => false)]).toEqual([
+      [PROJECT, 'Project 1 on Laptop'],
+      [OTHER_PROJECT, 'Project 2 on Laptop'],
+      ['p3', 'A project on Workstation'],
+    ]);
+  });
+
+  it('are left alone when this device kept their name, one by one', () => {
+    const rows = [row(laptop, 'Laptop', PROJECT), row(laptop, 'Laptop', OTHER_PROJECT)];
+    expect([...unnamedProjects(rows, (_daemon, project) => project === PROJECT)]).toEqual([
+      [OTHER_PROJECT, 'A project on Laptop'],
+    ]);
+  });
+
+  it('are left alone once the machine said its list', () => {
+    const rows = [row(laptop, 'Laptop', PROJECT), row(workstation, 'Workstation', 'p3')];
+    expect([...unnamedProjects(rows, daemonId => daemonId === laptop.daemonId).keys()]).toEqual(['p3']);
+  });
+});
+
+describe('the header counts per view', () => {
+  const counts = { ...COUNTS, closedHidden: 68, stale: 2 };
+  it('keeps "N done hidden" on the Board and leaves it out of the List, which draws Done as a group', () => {
+    expect(headCountsIn(counts, 'kanban').closedHidden).toBe(68);
+    expect(headCountsIn(counts, 'list')).toEqual({ ...counts, closedHidden: 0 });
   });
 });

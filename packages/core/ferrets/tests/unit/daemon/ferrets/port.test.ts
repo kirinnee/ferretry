@@ -1,4 +1,5 @@
 import { PERSON_ORIGIN } from '../../../../contract/index.ts';
+import type { Instant } from '@ferretry/std';
 import { expect, test } from 'bun:test';
 import type { LimitsFile } from '../../../../contract/index.ts';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
@@ -6,6 +7,15 @@ import { additivesFixture } from './additives-fixture.ts';
 import { createCauseLedger } from '../../../../daemon/lib/ferrets/causes.ts';
 import { memoryCauses } from '../../../support/daemon/memory-cause-store.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
+
+test('the conversation a ferret is bound to is read through the port, as a move reads it, and a ferret it does not know answers nothing', async () => {
+  const f = additivesFixture();
+  const port = ferretsPort(f.service, 'warden');
+  const read = await port.boundConversation?.(f.id);
+  expect(read).toBeDefined();
+  expect(Object.keys(read ?? {}).sort()).toEqual(['id', 'present']);
+  expect(await port.boundConversation?.('f-unknown' as typeof f.id)).toBeUndefined();
+});
 
 test('launch facts are a fresh session read through the port, never the registry summary', async () => {
   let model = 'pane-model';
@@ -16,6 +26,83 @@ test('launch facts are a fresh session read through the port, never the registry
   expect(await port.launchFacts(f.id)).toEqual({ model: 'pane-model[1m]', effort: 'high' });
   const unbound = additivesFixture();
   expect(await ferretsPort(unbound.service, 'warden').launchFacts(unbound.id)).toBeUndefined();
+});
+
+test('endedBetweenTurns says yes only for a ferret whose last reported state was between turns; every doubt is unknown', async () => {
+  let from: string | undefined = 'awaiting_user';
+  let throws = false;
+  const f = additivesFixture({
+    session: {
+      exitedFrom: async () => {
+        if (throws) throw new Error('the journal could not be read');
+        return from;
+      },
+    } as never,
+  });
+  const port = ferretsPort(f.service, 'warden');
+
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+  from = 'tool_running';
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+  from = undefined;
+  expect(await port.endedBetweenTurns!(f.id)).toBeUndefined();
+  throws = true;
+  expect(await port.endedBetweenTurns!(f.id)).toBeUndefined();
+  const unbound = additivesFixture();
+  expect(await ferretsPort(unbound.service, 'warden').endedBetweenTurns!(unbound.id)).toBeUndefined();
+});
+
+test('endedBetweenTurns is false for a ferret holding an OPEN declared wait: its journal says awaiting_user, but it waits on something a restart may have killed', async () => {
+  const f = additivesFixture({ session: { exitedFrom: async () => 'awaiting_user' } as never });
+  const port = ferretsPort(f.service, 'warden');
+  const at = (offsetMs: number): Instant => new Date(Date.parse(f.ports.now()) + offsetMs).toISOString() as Instant;
+  const since = at(-60_000);
+  // no wait: finished, as before
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+  // open: its deadline is ahead, or it named none
+  f.registry.putWaiting(f.id, { since, until: at(3_600_000) });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+  f.registry.putWaiting(f.id, { since, condition: 'a peer' });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+  // over: the deadline has passed, the turn was finished
+  f.registry.putWaiting(f.id, { since, until: at(-1_000) });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+  // cleared again
+  f.registry.putWaiting(f.id, undefined);
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+});
+
+test("endedBetweenTurns is false when the declared wait cannot be read: no read is today's text", async () => {
+  const f = additivesFixture({ session: { exitedFrom: async () => 'awaiting_user' } as never });
+  const port = ferretsPort(f.service, 'warden');
+  Object.assign(f.registry, {
+    waitingOf: () => {
+      throw new Error('the registry could not be read');
+    },
+  });
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+});
+
+test('lastResumedAt is the time of the latest resume line the session files serve; every doubt is unknown', async () => {
+  let at: string | undefined = '2026-12-25T01:00:00.000Z';
+  let throws = false;
+  const f = additivesFixture({
+    session: {
+      resumedAt: async () => {
+        if (throws) throw new Error('the journal could not be read');
+        return at;
+      },
+    } as never,
+  });
+  const port = ferretsPort(f.service, 'warden');
+
+  expect(await port.lastResumedAt!(f.id)).toBe('2026-12-25T01:00:00.000Z');
+  at = undefined;
+  expect(await port.lastResumedAt!(f.id)).toBeUndefined();
+  throws = true;
+  expect(await port.lastResumedAt!(f.id)).toBeUndefined();
+  const unbound = additivesFixture();
+  expect(await ferretsPort(unbound.service, 'warden').lastResumedAt!(unbound.id)).toBeUndefined();
 });
 
 test('through the port, a live ferret keeps its pane and runtime even when a plugin passes the move’s options anyway', async () => {
@@ -124,10 +211,12 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'attach',
       'backgroundJobs',
       'bootId',
+      'boundConversation',
       'causes',
       'children',
       'compactAt',
       'effectiveLimits',
+      'endedBetweenTurns',
       'exclusive',
       'get',
       'handle',
@@ -138,6 +227,7 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'harnesses',
       'importConversation',
       'historySources',
+      'lastResumedAt',
       'lastSnapshot',
       'launchFacts',
       'list',

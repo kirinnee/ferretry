@@ -37,13 +37,13 @@ const moving = scene === 'move';
 const calls: Call[] = [];
 (window as unknown as { __calls: Call[] }).__calls = calls;
 
-const CLAUDE = ['claude-personal', 'claude-work', 'claude-review', 'claude-atomi', 'claude-sandbox'] as const;
-const CODEX = ['codex-kirin', 'codex-team', 'codex-spare', 'codex-night'] as const;
+const CLAUDE = ['claude-personal', 'claude-work', 'claude-review', 'claude-acorn', 'claude-sandbox'] as const;
+const CODEX = ['codex-sam', 'codex-team', 'codex-spare', 'codex-night'] as const;
 const WRAPPERS = [...CLAUDE, ...CODEX];
 
 /**
  * Nine accounts, one terminal sign-in each, so every runtime of a kind reads alike and the ACCOUNT is the only thing that
- * tells them apart: "Claude · signed in on this machine — personal@studio.example". The email is what the login view shows.
+ * tells them apart: "Claude (personal@studio.example)". The email is what the login view shows.
  */
 const LOGINS = WRAPPERS.map(wrapper =>
   loginView(`login-${wrapper}`, 'ready', { email: `${wrapper.replace(/^(claude|codex)-/u, '')}@studio.example` }),

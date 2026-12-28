@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "evidence": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": ["test", "input", "goal", "rule", "code-reading"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "detail"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "file": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "lens": {
+      "enum": ["spec-fit", "rules", "edge-cases", "security", "data", "performance"],
+      "type": "string"
+    },
+    "line": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "outsideDiff": {
+      "type": "boolean"
+    },
+    "reachPath": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "severity": {
+      "enum": ["low", "medium", "high"],
+      "type": "string"
+    },
+    "text": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": ["lens", "severity", "text", "evidence", "outsideDiff"],
+  "type": "object"
+}

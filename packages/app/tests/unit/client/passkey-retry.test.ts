@@ -135,6 +135,31 @@ test('a reveal whose FIRST refusal already names its act and staged subject is a
   expect(sends()).toHaveLength(2);
 });
 
+test('a press whose caller gave it up while the passkey was asked for is never sent again, also when the passkey comes after all', async () => {
+  const { fake, asked } = handler([true]);
+  const answered = fake.confirm;
+  let confirm: () => void = () => undefined;
+  fake.confirm = async (...args) => {
+    await new Promise<void>(resolve => {
+      confirm = resolve;
+    });
+    return await answered(...args);
+  };
+  const { client, sends } = daemon([STEP_UP, OK], fake, { signalAware: true });
+  await client.start();
+  const givenUp = new AbortController();
+  const pressed = client
+    .forPackage('board')
+    .call('POST /v1/board', { body: { title: 'x' }, signal: givenUp.signal })
+    .catch(error => error);
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(sends()).toHaveLength(1);
+  givenUp.abort();
+  confirm();
+  expect(await pressed).toBeInstanceOf(Error);
+  expect([asked.length, sends().length]).toEqual([1, 1]);
+});
+
 test('a refusal naming a different act does not get an escalation retry', async () => {
   const { fake, asked } = handler([true, true]);
   fake.need = refusal =>
@@ -777,6 +802,113 @@ describe('A555 r7 follow-up: the unlock, the body, and a read that came back', (
       await new Promise(resolve => setImmediate(resolve));
       expect(transport.eventStreams).toBe(dialled);
       client.noteConfirmed();
+      expect(transport.eventStreams).toBe(dialled + 1);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('a page that only LISTENS learns of the lock from its refused feed: Unlock is offered, no loop, live once after it', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake, asked } = handler([]);
+      const { client, transport, sends } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      transport.openFeed();
+      transport.dropFeed(); // the lock came on: the daemon ends the live feed
+      clock.advance(1_300);
+      const dialled = transport.eventStreams;
+      transport.refuseFeed(UNLOCK); // and refuses the next dial
+      expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
+      clock.advance(60_000);
+      expect(transport.eventStreams).toBe(dialled); // a locked machine is not asked again and again
+      expect([asked.length, sends().length]).toEqual([0, 0]); // no prompt opened over anything, no request was needed
+      client.noteConfirmed();
+      expect(client.unaskedNeed()).toBeUndefined();
+      expect(transport.eventStreams).toBe(dialled + 1);
+      transport.openFeed();
+      expect(client.feedLive).toBe(true);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('unlocked in ANOTHER tab: the page asks once when it is looked at again, and the Unlock line goes by itself', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake } = handler([]);
+      const { client, transport } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      transport.refuseFeed(UNLOCK);
+      const dialled = transport.eventStreams;
+      clock.advance(60_000);
+      client.retryNow(); // the page came back to the front, still locked: one dial, refused, no loop
+      expect(transport.eventStreams).toBe(dialled + 1);
+      transport.refuseFeed(UNLOCK);
+      clock.advance(60_000);
+      expect(transport.eventStreams).toBe(dialled + 1);
+      expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
+      client.retryNow(); // and once more after the other tab gave the passkey
+      transport.openFeed();
+      expect(client.unaskedNeed()).toBeUndefined();
+      expect(client.feedLive).toBe(true);
+      expect(transport.eventStreams).toBe(dialled + 2);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('the lock ends without a confirm told here (the first passkey after pairing): the grants say so, and the feed is dialled once', async () => {
+    const { fake } = handler([]);
+    let locked = true;
+    const transport = new FakeTransport(request => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(compiled));
+      if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
+      return locked ? UNLOCK : OK;
+    });
+    const client = new DaemonClient({ transport, surfaces: compiled, passkey: { daemon: DAEMON, handler: fake } });
+    await client.start();
+    transport.refuseFeed(UNLOCK);
+    await client.readGrants({ noPause: true });
+    const dialled = transport.eventStreams;
+    locked = false;
+    await client.readGrants({ noPause: true });
+    expect(client.unaskedNeed()).toBeUndefined();
+    expect(transport.eventStreams).toBe(dialled + 1);
+    client.stop();
+  });
+
+  test('a feed refused for anything but the unlock raises nothing and is dialled again', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake } = handler([]);
+      const { client, transport } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      const dialled = transport.eventStreams;
+      transport.refuseFeed({ status: 503, body: { code: 'starting' } });
+      expect(client.unaskedNeed()).toBeUndefined();
+      clock.advance(1_300);
+      expect(transport.eventStreams).toBe(dialled + 1);
+      client.stop();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('a feed dialled before the confirm and refused after it raises no second Unlock, and is dialled again', async () => {
+    const clock = installManualClock();
+    try {
+      const { fake } = handler([]);
+      const { client, transport } = daemon([OK], fake, { personActing: false });
+      await client.start();
+      const dialled = transport.eventStreams; // this dial is on its way while the person confirms
+      client.noteConfirmed();
+      transport.refuseFeed(UNLOCK);
+      expect(client.unaskedNeed()).toBeUndefined();
+      clock.advance(1_300);
       expect(transport.eventStreams).toBe(dialled + 1);
       client.stop();
     } finally {

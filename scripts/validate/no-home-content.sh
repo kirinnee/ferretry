@@ -7,8 +7,9 @@ set -euo pipefail
 #
 # It reads the home files once, in memory, compares trimmed lines of 25 letters or more, and names the repo file, the line number
 # and the home FILE: never the line, never a hash, never a temp file. A computer without those files (CI, a server) passes silently.
-# GAP: a changed or shortened sentence passes: it catches copies, not paraphrases. GAP: pre-commit hands a pre-push hook the FIRST
-# ref of a multi-ref `git push` only; `--push <remote>` (stdin: git's ref lines) judges every ref for a caller that reads them.
+# GAP: a changed or shortened sentence passes: it catches copies, not paraphrases. pre-commit hands a pre-push hook the FIRST
+# ref only, so the generated pre-push launcher (nix/git-hooks.nix) runs `--push <remote>` (stdin: git's ref lines) over ALL refs when
+# a push has more than one (two branches, or --follow-tags).
 # Full contract: docs/standards/linting/index.md ("Home content").
 #
 # Exit codes follow the repo convention: 0 clean, 1 a copy found, 2 a broken gate (cannot judge).

@@ -141,8 +141,10 @@ export function openSqlite(
     opened = inspect(path, false);
   }
   const { database } = opened;
-  // A file at the previous format that the worker will upgrade keeps its number until the upgrade's last transaction.
-  if (opened.version === 0 || opened.version === def.format) database.exec(`PRAGMA user_version = ${def.format}`);
+  // A file at the previous format that the worker will upgrade keeps its number until the upgrade's last transaction. A file
+  // already at this format is not stamped again: the same number is still a write (the header's change counter, then a WAL
+  // checkpoint), and a file this build then refuses (another version's schema) must stay byte for byte as it was.
+  if (opened.version === 0) database.exec(`PRAGMA user_version = ${def.format}`);
   database.exec('PRAGMA journal_mode = WAL');
   database.exec('PRAGMA busy_timeout = 5000');
   files.setMode(path, def.mode ?? DEFAULT_MODE);

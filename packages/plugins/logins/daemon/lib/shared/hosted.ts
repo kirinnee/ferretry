@@ -9,7 +9,7 @@ declare const __FY_HOSTED_APP_RELEASE_KEY__: string | undefined;
 
 /** The production hosted app's release public key (Ed25519, PEM). */
 const PRODUCTION_RELEASE_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAnoDPIkeAlpqBnzRttizycYDdns+41tiEHbGKK+7t+78=
+MCowBQYDK2VwAyEA2V5v2Y/iLtsDitJti/07NZoWIoXlyZ1uX+1TnRcCO7c=
 -----END PUBLIC KEY-----
 `;
 

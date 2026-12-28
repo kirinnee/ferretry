@@ -5,7 +5,6 @@
  */
 import { describe, it } from 'bun:test';
 import {
-  codexCredentialLink,
   codexWrapperLink,
   credentialLaunchArguments,
   credentialLaunchEnvironment,
@@ -114,7 +113,6 @@ describe('credential store goldens', () => {
         launchEnvironment: credentialLaunchEnvironment(resolved, kits),
         launchArguments: credentialLaunchArguments(resolved),
         launchArgumentsWhenProfileNamesModel: credentialLaunchArguments(resolved, true),
-        homeLink: codexCredentialLink(RUNTIME_HOME, resolved) ?? null,
         wrapperLink: codexWrapperLink(RUNTIME_HOME, resolved) ?? null,
       });
       expectGolden(`credentials/${name}`, follow(resolution));

@@ -374,6 +374,7 @@ describe('telling an agent its message did not arrive', () => {
           read: async (_id: SessionId) => (named ? recipient : undefined),
         },
         'fy',
+        async () => false,
       );
 
     await subject(true, true).notify('session-2', ID, record({ fate: 'timed_out' }));
@@ -390,6 +391,46 @@ describe('telling an agent its message did not arrive', () => {
     should(sent[1]).match({ message: new RegExp(`to ${ID}`) });
   });
 
+  it('corrects a failure notice once the message arrived, only for a running sender that was given one', async () => {
+    const sent: { id: string; sendId: string; message: string; origin?: string }[] = [];
+    const asked: string[] = [];
+    const recipient: SendTarget = { id: ID, status: 'running', mode: 'auto', turn: 1, teammate: 'hadi' };
+    const subject = (told: boolean, status: SendTarget['status'] | undefined, named = true) =>
+      new AgentSendFailureNotifier(
+        { send: async request => void sent.push(request) as never },
+        {
+          resolveSender: async () =>
+            status === undefined ? undefined : { id: parseSessionId('session-2'), status, mode: 'auto', turn: 1 },
+          read: async () => (named ? recipient : undefined),
+        },
+        'fy',
+        async (ferret, noticeId) => {
+          asked.push(`${ferret} ${noticeId}`);
+          return told;
+        },
+      );
+    const landed = record({ fate: 'delivered' });
+
+    await subject(false, 'running').arrived('session-2', ID, landed);
+    await subject(true, 'stopped').arrived('session-2', ID, landed);
+    await subject(true, undefined).arrived('gone', ID, landed);
+    should(sent).be.empty();
+
+    await subject(true, 'running').arrived('session-2', ID, landed);
+    await subject(true, 'running', false).arrived('session-2', ID, landed, 'other-key');
+
+    should(asked).eql([
+      `session-2 send-failed:${ID}:send-1`,
+      `session-2 send-failed:${ID}:send-1`,
+      `session-2 send-failed:${ID}:other-key`,
+    ]);
+    should(sent.map(notice => notice.sendId)).eql([`send-arrived:${ID}:send-1`, `send-arrived:${ID}:other-key`]);
+    should(sent[0]).match({ id: 'session-2', origin: 'daemon' });
+    should(sent[0]!.message).match(/^Your message to hadi \(send send-1\) did arrive/);
+    should(sent[0]!.message).match(/Do not send it again/);
+    should(sent[1]!.message).containEql(`Your message to ${ID}`);
+  });
+
   it('returns two senders’ combined messages by their own ids without showing each other’s words', async () => {
     const sent: { id: string; sendId: string; message: string }[] = [];
     const recipient: SendTarget = { id: ID, status: 'running', mode: 'auto', turn: 1, teammate: 'hadi' };
@@ -400,6 +441,7 @@ describe('telling an agent its message did not arrive', () => {
         read: async () => recipient,
       },
       'fy',
+      async () => false,
     );
     const batch = [
       { from: 'sender-1', queueId: 'q1' },
@@ -437,6 +479,7 @@ describe('telling an agent its message did not arrive', () => {
         { send: async request => void sent.push(request) as never },
         { resolveSender: async () => (found ? sender : undefined), read: async () => (named ? recipient : undefined) },
         'fy',
+        async () => false,
       );
 
     await subject(true, true).notifyStopped('session-2', ID, 'send-1');
@@ -462,6 +505,7 @@ describe('telling an agent its message did not arrive', () => {
         { send: async request => void sent.push(request) as never },
         { resolveSender: async () => (found ? sender : undefined), read: async () => (named ? recipient : undefined) },
         'fy',
+        async () => false,
       );
     const stuck = record({ fate: 'timed_out' });
 

@@ -105,12 +105,12 @@ describe('V3: held words are one "not sent yet" message that grows', () => {
     expect(state.drafts[0]?.text).toBe('okay so we ship it today');
     // The joined words go: the turn that sent is the one message, under its send id.
     state = draftOnWords(state, { turn: 3, text: 'okay so we ship it today', final: true });
-    state = draftOnSnapshot(state, listening(4, { last: { turn: 3, outcome: 'sent', sendId: 's:3' } }));
+    state = draftOnSnapshot(state, listening(4, { last: { turn: 3, outcome: 'sent', sendId: 's-3' } }));
     expect(state.drafts).toHaveLength(1);
-    expect(state.drafts[0]).toMatchObject({ turn: 3, sendId: 's:3', text: 'okay so we ship it today' });
+    expect(state.drafts[0]).toMatchObject({ turn: 3, sendId: 's-3', text: 'okay so we ship it today' });
     expect(state.drafts[0]?.held).toBeUndefined();
     // And once the chat has the row, the bubble is gone.
-    expect((await draw(state, [{ send: { sendId: 's:3' } }])).count).toBe(0);
+    expect((await draw(state, [{ send: { sendId: 's-3' } }])).count).toBe(0);
   });
 });
 

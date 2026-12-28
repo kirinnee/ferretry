@@ -65,8 +65,7 @@ describe('the Sign-ins tab', () => {
     const c = view.container;
     expect(c.querySelector('[data-logins-group="claude-code"]')?.textContent).toContain('you@example.com');
     expect(c.querySelector('[data-logins-group="codex"]')?.textContent).toContain('c@x.y');
-    // A narrow card may break the email after its "@" (never inside a word), and the bar sits under its label on a phone.
-    expect(c.querySelector('[data-login-row="claude-you"] wbr')?.previousSibling?.textContent).toBe('you@');
+    // The email is the name, so it can wrap anywhere on a narrow card; the bar sits under its label on a phone.
     expect(c.querySelector('[data-login-usage] [role="img"]')?.className).toContain('basis-full');
     expect(c.textContent).toContain('Ready · Used by 1 runtime');
     expect(c.textContent).toContain('5h12% used');
@@ -162,7 +161,8 @@ describe('the Sign-ins tab', () => {
       'Sign in',
     );
     await until(() => view.container.querySelector('[data-claude-login="awaiting-code"]') !== null, 'the code step');
-    expect(view.container.textContent).toContain(CLAUDE_URL);
+    expect(view.container.querySelector('[data-sign-in-open]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain(CLAUDE_URL);
     const field = must(
       view.container.querySelector('input[type="password"]') as HTMLInputElement | null,
       'the code field',
@@ -172,9 +172,7 @@ describe('the Sign-ins tab', () => {
       setter?.call(field, 'the-pasted-code');
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await interact(() => {
-      field.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
+    await click(view.container.querySelector('[data-sign-in-check]'), 'Check');
     await until(() => calls.some(call => call.route === SUBMIT), 'the submission');
     expect(calls.find(call => call.route === START)?.body).toEqual({ loginId: 'claude-you' });
     expect(calls.find(call => call.route === SUBMIT)?.body).toEqual({ code: 'the-pasted-code' });
@@ -185,21 +183,18 @@ describe('the Sign-ins tab', () => {
 });
 
 describe('finding a login and signing it in from its card', () => {
-  it('names each card as Runtimes does, with the email and the file name under it', async () => {
+  it('names each card by its email, with the file name under it', async () => {
     const client = scripted({
       [LIST]: loginList(login(), login({ id: 'claude-login', email: 'second@example.com' })),
     });
     const view = await mount(<SignInsTab client={client} />);
     await until(() => view.container.querySelector('[data-login-card-wrap="claude-login"]') !== null, 'the card');
     const card = must(view.container.querySelector('[data-login-card-wrap="claude-login"]'), 'the card');
-    expect(card.querySelector('[data-login-name]')?.textContent).toBe('Claude 2');
-    expect(card.querySelector('[data-login-email]')?.textContent).toBe('second@example.com');
+    expect(card.querySelector('[data-login-name]')?.textContent).toBe('second@example.com');
+    expect(card.querySelector('[data-login-email]')).toBeNull();
     expect(card.querySelector('[data-login-file]')?.textContent).toBe('claude-login');
     await click(card.querySelector('[data-login-row]'), 'the card');
-    expect(view.container.querySelector('[data-login-page] h3')?.textContent).toBe('Claude 2');
-    expect(view.container.querySelector('[data-login-page] [data-login-email]')?.textContent).toBe(
-      'second@example.com',
-    );
+    expect(view.container.querySelector('[data-login-page] h3')?.textContent).toBe('second@example.com');
     await view.unmount();
   });
 
@@ -270,7 +265,9 @@ describe('finding a login and signing it in from its card', () => {
     );
     await click(view.container.querySelector('[data-login-card-sign-in="one"]'), 'Sign in');
     await until(() => view.container.querySelector('[data-login-signed-in]') !== null, 'the sentence');
-    expect(view.container.querySelector('[data-login-signed-in]')?.textContent).toMatch(/^Claude: Signed in\./u);
+    expect(view.container.querySelector('[data-login-signed-in]')?.textContent).toMatch(
+      /^you@example\.com[^:]*: Signed in\./u,
+    );
     await until(
       () => view.container.querySelector('[data-logins-group="claude-code"] [data-login-card-wrap="one"]') !== null,
       'the card in its own group',
@@ -558,7 +555,13 @@ describe('the add-login panel', () => {
     const added: string[] = [];
     const client = scripted(
       {
-        'GET /v1/logins/presets': { presets: [] },
+        'GET /v1/logins/presets': {
+          presets: [],
+          tools: [
+            { key: 'claude-code', label: 'Claude Code' },
+            { key: 'codex', label: 'Codex' },
+          ],
+        },
         [LIST]: loginList(login({ id: 'claude-login' })),
         [GRANTS]: OPEN,
         [STAGE]: staged({ kind: 'login.add', id: 'claude-login-2', harness: 'claude-code' }),
@@ -567,7 +570,10 @@ describe('the add-login panel', () => {
       calls,
     );
     const view = await mount(<AddLoginPanel client={client} onAdded={id => added.push(id)} />);
-    await click(view.container.querySelector('[data-add-login-sign-in] [data-change-submit]'), 'Add');
+    await click(
+      view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in] [data-change-submit]'),
+      'Add',
+    );
     await until(() => added.length > 0, 'the login to be added');
     expect(added).toEqual(['claude-login-2']);
     expect(calls.find(call => call.route === STAGE)?.body).toEqual({
@@ -681,7 +687,12 @@ describe('the add-login panel', () => {
     const form = must(view.container.querySelector('[data-add-login-form="zai-glm"]'), 'the prefilled form');
     // The plain value the paste carried fills its field; the secret stays a reference to a NAME.
     const fields = Array.from(form.querySelectorAll('input'));
-    expect(fields.map(field => field.value)).toEqual(['https://api.z.ai/api/paas/v4', `\${secret:ZAI_API_KEY}`, '']);
+    expect(fields.map(field => field.value)).toEqual([
+      'https://api.z.ai/api/paas/v4',
+      `\${secret:ZAI_API_KEY}`,
+      '',
+      '',
+    ]);
     expect(form.querySelector('[data-paste-secrets]')?.textContent).toContain(
       'Your pasted ZAI_API_KEY is in the secret store',
     );
@@ -800,6 +811,8 @@ describe('the add-login panel', () => {
           allowEmpty: false,
           harnesses: ['claude-code'],
         },
+        // A value only the person knows (not an address): the tile opens the full form, as a paste does.
+        { name: 'ANTHROPIC_MODEL', kind: 'plain', required: true, allowEmpty: false, harnesses: ['claude-code'] },
       ],
     };
     const client = scripted({
@@ -840,6 +853,8 @@ describe('the add-login panel', () => {
       expect(Array.from(form.querySelectorAll('input')).map(field => field.value)).toEqual([
         '',
         `\${secret:ZAI_API_KEY}`,
+        '',
+        '',
         '',
       ]);
       await interact(() =>
@@ -944,6 +959,7 @@ describe('the add-login panel', () => {
       'https://openrouter.ai/api',
       `\${secret:OPENROUTER_API_KEY}`,
       '',
+      '',
     ]);
     await view.unmount();
   });
@@ -955,13 +971,22 @@ describe('the add-login panel', () => {
       code: 'login_change_refused',
     });
     const client = scripted({
-      'GET /v1/logins/presets': { presets: [] },
+      'GET /v1/logins/presets': {
+        presets: [],
+        tools: [
+          { key: 'claude-code', label: 'Claude Code' },
+          { key: 'codex', label: 'Codex' },
+        ],
+      },
       [LIST]: loginList(),
       [GRANTS]: OPEN,
       [STAGE]: refused,
     });
     const view = await mount(<AddLoginPanel client={client} onAdded={id => added.push(id)} />);
-    await click(view.container.querySelector('[data-add-login-sign-in] [data-change-submit]'), 'Add');
+    await click(
+      view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in] [data-change-submit]'),
+      'Add',
+    );
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the refusal');
     expect(view.container.querySelector('[data-change-refusal]')?.textContent).toContain('is already a login');
     expect(added).toEqual([]);

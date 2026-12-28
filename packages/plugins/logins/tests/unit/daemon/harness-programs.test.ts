@@ -25,7 +25,7 @@ import { emptyVault } from '../../support/fake-vault.ts';
 /** The host’s own admission: the sign-in routes ask where the caller stands. */
 const gate = new StandInAdmission(() => ownerStanding());
 
-const PINNED = '/home/you/.ferretry/state/claude-code/downloads/claude-code/2.1.337/package/claude';
+const PINNED = '/home/you/.ferretry/state/claude-code/downloads/claude-code/2.1.353/package/claude';
 
 /** A plugin standing where Claude Code stands: it fills the slot with `source`. */
 const claudeCode = (source: HarnessProgramSource) =>

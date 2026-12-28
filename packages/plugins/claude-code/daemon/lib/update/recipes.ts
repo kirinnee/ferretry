@@ -8,6 +8,7 @@
  * this plugin needs no other. The contract and its reasons are `docs/updating.md` › "Updating Claude Code
  * and Codex".
  */
+import { NIX_FEATURE_ARGS, nixUnfreeInstallLine, shellWord } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   type HarnessInstallMethod,
@@ -21,6 +22,7 @@ import {
   type UpdateStepSchema,
   VersionSchema,
 } from '../../../contract/index.ts';
+import { CLAUDE_VERSION } from '../release.ts';
 
 type UpdateStep = z.infer<typeof UpdateStepSchema>;
 export type LatestRelease = z.infer<typeof LatestReleaseSchema>;
@@ -41,11 +43,11 @@ const CLAUDE_CODE_PACKAGES = {
 } as const;
 
 /**
- * THE VERSION FERRETRY HAS VERIFIED: what the harness contract guard measures in every build, which is the
- * `claude-code` of the flake's locked nixpkgs. This constant is the owner; the guard fails when what it
- * measured is not this, so the two can never drift.
+ * THE VERSION FERRETRY HAS TESTED IS THE PIN: the Claude Code `release.ts` installs (written only by `scripts/local/pin-npm-harness.ts`),
+ * the one the version-dependent rows are run on. One owner, so "tested" and "pinned" can never drift. A machine NEWER than it is
+ * `unverified` (a person's explicit yes to update past it, never a block); an OLDER one is `older` (told, never blocked).
  */
-export const VERIFIED_CLAUDE_CODE_VERSION = '2.1.220';
+export const VERIFIED_CLAUDE_CODE_VERSION: string = CLAUDE_VERSION;
 
 /** This repository, `<owner>/<repo>`: the root package.json `repository` is the one source, and scripts/local/move-repo.sh moves this line with it. */
 const REPOSITORY = 'kirinnee/ferretry';
@@ -280,11 +282,16 @@ type UpdateProgram = 'npm' | 'pnpm' | 'bun' | 'volta' | 'brew' | 'nix' | 'harnes
 export interface UpdateCommand {
   readonly program: UpdateProgram;
   readonly args: readonly string[];
+  /** Variables added to the child's environment for this one command (Claude Code is unfree in nixpkgs). */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** A command as a person types it. */
 export function commandLine(command: UpdateCommand): string {
-  return [command.program === 'harness' ? 'claude' : command.program, ...command.args].join(' ');
+  const assigned = Object.entries(command.env ?? {}).map(([name, value]) => `${name}=${value}`);
+  return [...assigned, command.program === 'harness' ? 'claude' : command.program, ...command.args.map(shellWord)].join(
+    ' ',
+  );
 }
 
 /** What updating takes for one install method. */
@@ -391,9 +398,15 @@ export function updateRecipe(method: HarnessInstallMethod, target: string | unde
     case 'nix-profile':
       return {
         kind: 'self',
-        run: [{ program: 'nix', args: ['profile', 'upgrade', '--refresh', method.element] }],
+        run: [
+          {
+            program: 'nix',
+            args: [...NIX_FEATURE_ARGS, 'profile', 'upgrade', '--impure', '--refresh', method.element],
+            env: { NIXPKGS_ALLOW_UNFREE: '1' },
+          },
+        ],
         pinsVersion: false,
-        rollback: () => [{ program: 'nix', args: ['profile', 'rollback'] }],
+        rollback: () => [{ program: 'nix', args: [...NIX_FEATURE_ARGS, 'profile', 'rollback'] }],
       };
     case 'native-installer':
       return {
@@ -414,7 +427,7 @@ export function updateRecipe(method: HarnessInstallMethod, target: string | unde
       return {
         kind: 'manual',
         explanation: `${CLAUDE_CODE_LABEL} here runs from a temporary nix shell store path, which never updates and which garbage collection can delete. Install it into your nix profile, and every later update is one click.`,
-        steps: [{ command: `nix profile install nixpkgs#${CLAUDE_CODE_PACKAGES.nixpkgs}` }],
+        steps: [{ command: nixUnfreeInstallLine(CLAUDE_CODE_PACKAGES.nixpkgs) }],
       };
     case 'standalone':
       return {

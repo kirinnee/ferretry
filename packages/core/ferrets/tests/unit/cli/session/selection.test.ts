@@ -16,7 +16,12 @@ describe('fy ps label filter', () => {
   test('V-0366 points at -a when the label matched only stopped ferrets', () => {
     const actual = selectSessions([done], { label: 'batch' });
     expect(actual.sessions).toEqual([]);
-    expect(actual.emptyMessage).toBe('no running ferrets (use -a to show stopped ones)');
+    expect(actual.emptyMessage).toBe('no running ferrets; 1 is stopped (use -a to show it)');
+  });
+
+  test('says how many are stopped, so an empty list after a restart does not look like a loss', () => {
+    const gone = sessionView({ id: 'gone', name: 'ash', state: 'stopped' });
+    expect(selectSessions([done, gone]).emptyMessage).toBe('no running ferrets; 2 are stopped (use -a to show them)');
   });
 
   test('V-0366 says which label matched nothing rather than claiming there are no ferrets', () => {

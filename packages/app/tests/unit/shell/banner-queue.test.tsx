@@ -43,6 +43,7 @@ describe('the queue: one banner at a time, in one written order', () => {
   test('the order is security before comforts: locked, confirm, passkey, new device, slow link, notifications, name, update', () => {
     expect(BANNER_ORDER).toEqual([
       'unlock',
+      'crowded',
       'confirm',
       'passkey',
       'new-device',

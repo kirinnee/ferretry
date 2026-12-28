@@ -3,14 +3,17 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { WardenRuntimeState } from '../../daemon/lib/index.ts';
 import { investigationsOffMessage, WardenRequestError } from '../../daemon/lib/index.ts';
+import { capBackLabel } from '../../daemon/lib/sweep-words.ts';
 import {
   at,
   enabled,
   escalated,
   harness,
+  NOW,
   JEV_INVESTIGATE,
   JEV_SKIP,
   journalTypes,
+  roomyCaps,
   session,
   triageable,
   unattended,
@@ -245,7 +248,11 @@ describe('the Jev guard', () => {
 
   it('should not ask again about a flag already waiting in the queue', async () => {
     // Arrange: one slot, held by a live warden, so the second flag queues.
-    const subject = harness({ config: jev(), fleet: [unattended('s1')], guard: [JEV_INVESTIGATE] });
+    const subject = harness({
+      config: jev({ caps: roomyCaps }),
+      fleet: [unattended('s1')],
+      guard: [JEV_INVESTIGATE],
+    });
     await subject.service.run({ force: false });
     subject.setFleet([unattended('s1'), session({ id: 'w0', label: 'fleet-warden' }), unattended('s2')]);
 
@@ -262,7 +269,7 @@ describe('the Jev guard', () => {
   it('should pass the rest on to investigations, unasked, once the Jev cap is reached mid-sweep', async () => {
     // Arrange
     const subject = harness({
-      config: jev({ caps: { jevUsdPerDay: 0.01, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 } }),
+      config: jev({ caps: { jevUsdPerDay: 0.01, investigationUsdPerDay: 100, maxInvestigationsPerHour: 6 } }),
       fleet: [unattended('s1'), unattended('s2')],
       guard: [{ ...JEV_INVESTIGATE, costUsd: 0.02 }],
     });
@@ -712,7 +719,9 @@ describe('what a verdict does', () => {
 describe('pricing finished investigations', () => {
   it('should price a finished warden, keep the running average, and leave a live one alone', async () => {
     // Arrange
+    let nowMs = NOW;
     const subject = harness({
+      now: () => nowMs,
       fleet: [session({ id: 'live', label: 'fleet-warden' })],
       cost: async id => (id === 'done' ? 0.3 : id === 'weird' ? Number.NaN : undefined),
       state: {
@@ -733,7 +742,9 @@ describe('pricing finished investigations', () => {
       },
     });
 
-    // Act
+    // Act: the look ended in the first sweep; its price is taken only ten minutes later
+    await subject.service.run({ force: false });
+    nowMs += 10 * 60_000;
     await subject.service.run({ force: false });
 
     // Assert
@@ -741,7 +752,7 @@ describe('pricing finished investigations', () => {
     should(records.find(record => record.id === 'live')).not.have.property('finishedAt');
     should(records.find(record => record.id === 'done')).match({ finishedAt: at(0), costUsd: 0.3 });
     should(records.find(record => record.id === 'weird')).not.have.property('costUsd');
-    should(subject.state().costAverage).deepEqual({ count: 2, totalUsd: 0.8 });
+    should(subject.state().costAverage).deepEqual({ count: 2, totalUsd: 0.8, maxUsd: 0.3 });
   });
 
   it('should leave no average while nothing has been priced', async () => {
@@ -877,7 +888,9 @@ describe('the fleet warden under Jev', () => {
     const actual = await subject.service.run({ force: false });
 
     // Assert
-    should(actual.message).equal('today’s investigation cap is reached: 1 flag waits for you until midnight UTC');
+    should(actual.message).equal(
+      'today’s investigation cap is reached: 1 flag waits for you until Fri, Jul 31, 5:00 PM PDT',
+    );
   });
 
   it('should say, in the owner’s reported zone, when the hour’s share is back; in UTC, named, with no zone', async () => {
@@ -938,7 +951,45 @@ describe('the owner asking for an investigation', () => {
 
     // Assert
     should(error).be.instanceOf(WardenRequestError).and.have.property('failure', 'cap');
-    should((error as Error).message).startWith('Today’s investigation cap ($2.00) is reached.');
+    should((error as Error).message).equal(
+      'Today’s investigation cap ($2.00) is reached. Raise it in Settings › Warden, or wait until Fri, Jul 31, 5:00 PM PDT.',
+    );
+  });
+
+  it('should refuse a person’s own check now with the plain hour sentence while the first look of the hour has no price, and leave that look alone', async () => {
+    // Arrange: one look of this hour is still running and unpriced: it counts as a dollar against the $0.50 hour.
+    const subject = harness({
+      config: enabled(),
+      fleet: [session({ id: 's1' }), session({ id: 'w0', label: 'fleet-warden' })],
+      reportedZone: () => 'America/Los_Angeles',
+      state: {
+        assignments: {
+          s2: {
+            wardenId: 'w0',
+            spawnedAt: at(0),
+            capability: 'c',
+            kinds: ['sus_thinking'],
+            reportPath: '/r.md',
+            targetLaunch: 'L1',
+          },
+        },
+        investigations: [
+          { id: 'w0', scope: 'session', origin: 'sweep', targetId: 's2', startedAt: at(0), reportPath: '/r.md' },
+        ],
+      },
+    });
+
+    // Act
+    const error: unknown = await subject.service.requestInvestigation('s1').catch((cause: unknown) => cause);
+    await subject.service.run({ force: false });
+
+    // Assert: the person gets the plain refusal; the look that runs is neither stopped nor marked finished
+    should(error).be.instanceOf(WardenRequestError).and.have.property('failure', 'cap');
+    should((error as Error).message).startWith(
+      'This hour’s share of the investigation cap ($0.50 of $2.00 a day) is spent.',
+    );
+    should(subject.state().assignments?.s2?.wardenId).equal('w0');
+    should(subject.state().investigations?.find(each => each.id === 'w0')?.finishedAt).be.undefined();
   });
 
   it('should refuse until the next hour once this hour’s share of the cap is spent, and say when', async () => {
@@ -995,8 +1046,9 @@ describe('the owner asking for an investigation', () => {
       2,
       { capsPaced: ['investigation'], pacedUntil: '2026-07-31T13:00:00.000Z' },
       'America/Los_Angeles',
+      NOW,
     );
-    const unknownHour = investigationsOffMessage(layers, 1, { capsPaced: ['investigation'] }, undefined);
+    const unknownHour = investigationsOffMessage(layers, 1, { capsPaced: ['investigation'] }, undefined, NOW);
 
     // Assert
     should(paced).equal(
@@ -1010,6 +1062,7 @@ describe('the owner asking for an investigation', () => {
         2,
         { capsPaced: ['investigation'], pacedUntil: '2026-07-31T13:00:00.000Z' },
         undefined,
+        NOW,
       ),
     ).endWith('wait until Fri 1:00 PM UTC');
   });
@@ -1121,7 +1174,7 @@ describe('the status', () => {
   it('should carry the triage, the spend, the savings line and the lists', async () => {
     // Arrange
     const subject = harness({
-      config: jev(),
+      config: jev({ caps: roomyCaps }),
       fleet: [unattended('s1')],
       state: {
         costAverage: { count: 2, totalUsd: 0.6 },
@@ -1140,7 +1193,7 @@ describe('the status', () => {
       llm: { configured: true, active: true, reason: 'configured' },
       guardBackoffUntil: at(3),
     });
-    should(actual.spend).match({ day: '2026-07-31', jevCapUsd: 0.5, investigationCapUsd: 2 });
+    should(actual.spend).match({ day: '2026-07-31', jevCapUsd: 0.5, investigationCapUsd: 100 });
     should(actual.savings).match({ flags: 1, investigations: 1, averageInvestigationUsd: 0.3 });
     should(actual.investigations[0]).match({ state: 'running', origin: 'jev' });
     should(actual.blessings).deepEqual([]);
@@ -1315,5 +1368,32 @@ describe('the settings in effect', () => {
     // Assert
     should(actual.layers).deepEqual({ jev: true, llm: true });
     should(actual.events.turnEnd).be.false();
+  });
+});
+
+describe('when a cap reached for the day is back', () => {
+  it('should word the next 00:00 UTC in the owner’s zone with the day, and move to the next one after it', () => {
+    // Arrange
+    const beforeMidnight = Date.parse('2026-07-31T23:59:59.000Z');
+    const atMidnight = Date.parse('2026-08-01T00:00:00.000Z');
+
+    // Act / Assert
+    should(capBackLabel(beforeMidnight, 'America/Los_Angeles')).equal('Fri, Jul 31, 5:00 PM PDT');
+    should(capBackLabel(atMidnight, 'America/Los_Angeles')).equal('Sat, Aug 1, 5:00 PM PDT');
+    should(capBackLabel(beforeMidnight, 'Asia/Singapore')).equal('Sat, Aug 1, 8:00 AM GMT+8');
+    // No device has reported a zone: Pacific, as every other time the owner reads here.
+    should(capBackLabel(beforeMidnight, undefined)).equal('Fri, Jul 31, 5:00 PM PDT');
+  });
+
+  it('should say it in a reported zone other than Pacific in the run’s own words', () => {
+    // Arrange
+    const off = { configured: true, active: false, reason: 'configured' } as const;
+    const layers = { jev: off, llm: { configured: true, active: false, reason: 'investigation_cap' } } as const;
+
+    // Act
+    const message = investigationsOffMessage(layers, 2, {}, 'Asia/Singapore', Date.parse('2026-07-31T12:00:00.000Z'));
+
+    // Assert
+    should(message).equal('today’s investigation cap is reached: 2 flags wait for you until Sat, Aug 1, 8:00 AM GMT+8');
   });
 });

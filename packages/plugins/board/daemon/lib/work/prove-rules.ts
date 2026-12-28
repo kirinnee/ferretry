@@ -11,7 +11,7 @@
  * 3. the parent's spec is APPROVED and its `Proven check` names this watch as `&F12` (a person's choice, never a guess);
  * 4. the parent stands at `built` (or `proven`, an earlier call that did not finish).
  */
-import { type Task, type WindowEnd } from '../../../contract/index.ts';
+import type { Task, WindowEnd } from '../../../contract/index.ts';
 import { provenCheckNames } from './spec-facts.ts';
 
 export type ProofVerdict =

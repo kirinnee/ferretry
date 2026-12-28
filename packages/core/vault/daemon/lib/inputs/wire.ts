@@ -17,6 +17,7 @@ import {
   type InputSensitivity,
   InputSensitivitySchema,
   InputSubmitModeSchema,
+  SecretRowResultSchema,
   SurfaceKeySchema,
   CopyNameSchema,
   GrantMissReasonSchema,
@@ -54,7 +55,7 @@ export {
 /** An ISO-8601 instant with an explicit timezone (today's `common.ts`, kept as written: an input card's times). */
 const InstantSchema = z.iso.datetime({ offset: true });
 
-const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret']);
+const InputTargetKindSchema = z.enum(['terminal', 'page', 'secret', 'secrets', 'sign-in']);
 
 /**
  * THE INPUT REQUEST WIRE (today's `protocol/src/lib/input-request.ts`, copied): what the contract does not already
@@ -190,6 +191,8 @@ export const ownerTapped = (by: LoginObserverBy): boolean => by === 'device';
 export const InputAgentViewSchema = z.strictObject({
   id: AgendaIdSchema,
   state: InputRequestStateSchema,
+  /** What the request is on, for the words the ferret reads: a page or a sign-in says "the page", a terminal "the terminal". */
+  kind: z.enum(['page', 'sign-in']).optional(),
   observed: z
     .strictObject({
       consumer: boundedLine(256).optional(),
@@ -204,6 +207,8 @@ export const InputAgentViewSchema = z.strictObject({
   reason: InputReasonSchema.optional(),
   screen: z.string().max(65_536).optional(),
   note: z.string().max(400).optional(),
+  /** A card of many secrets: what each secret row came to. Statuses only, never a value. */
+  results: z.array(SecretRowResultSchema).max(12).optional(),
 });
 export type InputAgentView = z.infer<typeof InputAgentViewSchema>;
 

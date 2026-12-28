@@ -164,9 +164,16 @@ describe('the New ferret runtime picker over a real daemon', () => {
       expect(value).toBe('claude-default');
       expect(chosen).not.toBeNull();
       expect((chosen as ChosenFerretAccount | null)?.wrapper).toBe('claude-default');
-      // The picker names a runtime by its login, a number where two read alike, and its one harness; never by its id.
-      expect(mounted.container.textContent).toContain('ClaudeClaude CodeOpus 5.5Claude 2Claude CodeOpus 5.5');
-      expect(mounted.container.textContent).not.toContain('claude-two');
+      // One tile per runtime, each the shared row: its CLI name, the model, then the agent and the account (a number where two read alike).
+      const tiles = [...mounted.container.querySelectorAll<HTMLElement>('[data-runtime-tile]')];
+      expect(tiles.map(tile => tile.dataset.runtimeTile)).toEqual(['claude-default', 'claude-two']);
+      expect(tiles.map(tile => tile.querySelector('.fy-agent-row__second')?.textContent)).toEqual([
+        'Claude Code · Claude',
+        'Claude Code · Claude 2',
+      ]);
+      for (const tile of tiles) expect(tile.querySelector('.fy-agent-row__model')?.textContent).toBe('Opus 5.5');
+      // A runtime is named by its CLI name and its account, never by a stored login or internal id.
+      expect(mounted.container.textContent).not.toContain('rt-');
       expect(mounted.container.textContent).not.toContain('can run ferrets yet');
       await mounted.unmount();
     } finally {

@@ -3,6 +3,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
+import type { BoardApi, Task, TaskId, TriageRecord } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
@@ -60,6 +61,11 @@ export const boot = async (
     through?: (view: AsksApiV2) => AsksApiV2;
     /** The REAL Ferrets half (and the plugins and fakes it needs) in place of the fake: its routes, its lineage, its hooks. */
     realFerrets?: { readonly plugins: readonly never[]; readonly fakes: Record<string, unknown> };
+    /** The settings files of the machine, by name; the shipped defaults when omitted. */
+    config?: Readonly<Record<string, unknown>>;
+    clock?: Parameters<typeof testHost>[0]['clock'];
+    /** The card database of an earlier boot: the daemon starts again over what is stored. */
+    cards?: ReturnType<typeof boardTestDb>;
   } = {},
 ) => {
   const asks = options.store ?? new StubAsksV2Store();
@@ -72,7 +78,8 @@ export const boot = async (
   // The jobs the half registers, so a test can run one with a signal of its own.
   const jobs = new Map<string, TakenJob>();
   // The cards are in a sqlite file on a worker thread, which the test host does not start: give it real ones.
-  const { workers: realWorkers, store, db } = boardTestDb();
+  const cards = options.cards ?? boardTestDb();
+  const { workers: realWorkers, store, db } = cards;
   // A test can make the card database refuse a write (the disk is full): the worker answers a typed failure, as a real one would.
   let refuse: ((mutation: string) => boolean) | null = null;
   // A test can make the card database go away right AFTER a write committed: the write is stored, what follows it fails.
@@ -152,6 +159,8 @@ export const boot = async (
     fakes: { asks: boardView, ...(options.realFerrets === undefined ? { ferrets } : options.realFerrets.fakes) },
     gate,
     ...(options.uses === undefined ? {} : { uses: options.uses }),
+    ...(options.config === undefined ? {} : { config: options.config }),
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
     ...(options.ownerHome === undefined ? {} : { ownerHome: options.ownerHome }),
     ...(options.directories === undefined ? {} : { directories: options.directories }),
@@ -159,19 +168,28 @@ export const boot = async (
   /** The Agenda's view: the transport that speaks for the owner (`by: 'host'`), like the app's answer route. */
   const agenda = asks.view('agenda');
   let requests = 0;
-  /** The owner answers an ask with a choice (and words). Resolves once the board's `apply` ran; throws the refusal otherwise. */
+  /** The owner answers an ask with a choice (and words), or, with no choice, a plain Got it. Resolves once the board's `apply` ran; throws the refusal otherwise. */
   const ownerAnswer = async (
     ask: string,
-    choice: string,
+    choice: string | undefined,
     text?: string,
     by = 'host',
     /** The app's own key for the click: sent again on a retry, so the answer keeps its id. */
     requestId?: string,
+    /** The version of the item that was read: a yes that gives a right is refused without it. */
+    version?: number,
   ): Promise<void> => {
     requests += 1;
     await agenda.answer(
       ask as AskId,
-      { effect: 'choose', choice, ...(text === undefined ? {} : { text }) },
+      choice === undefined
+        ? { effect: 'done', ...(text === undefined ? {} : { text }) }
+        : {
+            effect: 'choose',
+            choice,
+            ...(text === undefined ? {} : { text }),
+            ...(version === undefined ? {} : { version }),
+          },
       { requestId: requestId ?? `owner-${String(requests)}`, by },
     );
   };
@@ -207,8 +225,11 @@ export const boot = async (
     observe,
     contribution,
     jobs,
+    /** What the half gives other plugins (`provides.board`): a test calls it as Loops does. */
+    board: () => (taken.half as unknown as { provides: { board: BoardApi } }).provides.board,
     store,
     db,
+    cards,
     refuseWrites,
     failReadsAfterNextCommit,
     restoreReads,
@@ -220,6 +241,41 @@ export const makeTask = async (host: Awaited<ReturnType<typeof boot>>['host'], e
   const made = await host.request('POST', '/v1/board/tasks', { body: { ...NEW_TASK, ...extra }, headers: as('owner') });
   if (made.status !== 200) throw new Error(`creating a card was refused (${String(made.status)}): ${made.body}`);
   return made.json<{ task: { id: string; title: string; laneId: string } }>().task;
+};
+
+/**
+ * A task as a build of before triaged it: with something unknown that blocks it, and still a make task. A triage refuses that now (it is a Discovery
+ * first), but such tasks stand on real boards and go on as they are. `scoping`: the child that was made for it, which it waits for.
+ */
+export const triagedBefore = async (
+  store: Awaited<ReturnType<typeof boot>>['store'],
+  id: string,
+  record: TriageRecord,
+  { stage = 'discovery', scoping }: { readonly stage?: 'triage' | 'discovery'; readonly scoping?: string } = {},
+): Promise<void> => {
+  const change = async (of: string, next: (task: Task) => Partial<Task>): Promise<void> => {
+    await store.write(of as TaskId, async current => ({
+      task: { ...(current as Task), ...next(current as Task) },
+      result: undefined,
+    }));
+  };
+  await change(id, task => ({
+    work: {
+      ...task.work,
+      kind: record.kind,
+      stage,
+      triage: record,
+      discovery: { outcome: null, assumptions: record.assumptions.map(each => ({ ...each, status: 'open' as const })) },
+      ...(scoping === undefined ? {} : { made: [scoping as TaskId] }),
+    },
+    ...(scoping === undefined
+      ? {}
+      : { dependsOn: [{ task: { id: scoping as TaskId }, until: 'done-after' as const, since: task.createdAt }] }),
+  }));
+  if (scoping !== undefined)
+    await change(scoping, task => ({
+      work: { ...task.work, kind: 'find-out', origin: { kind: 'scoping', of: id as TaskId } },
+    }));
 };
 
 export const NEW_TASK = {

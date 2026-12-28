@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
+import { useEffect } from 'react';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
 import { PanelSlot } from '../../../src/shell/views.tsx';
 import { useViewPlace } from '../../../src/shell/view-place.tsx';
@@ -9,7 +10,7 @@ import { forgetSideTabs } from '../../../src/shell/side-tab-row.tsx';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
-import { bootApp, entryOf, manifestOf, settle } from '../shell/frame-fixtures.tsx';
+import { bootApp, entryOf, manifestOf, pass, route, settle } from '../shell/frame-fixtures.tsx';
 import { entry as listEntry, hex, makeDaemon, type TestDaemon, withClient } from './support.ts';
 
 /**
@@ -97,6 +98,17 @@ const layout = (named: readonly string[]) => {
   return storage;
 };
 
+/** A side panel is mounted when it is first on show: open it through the shared + menu, as a person does. */
+const showPanel = async (page: HTMLElement, label: string): Promise<void> => {
+  await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-new-tab]')?.click());
+  const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+    node => node.textContent?.trim() === label,
+  );
+  if (item === undefined) throw new Error(`no "${label}" in the + menu`);
+  await interact(() => item.click());
+  await settle();
+};
+
 const DESCRIBED = { title: 'Hello', panels: [{ id: 'main', slot: 'ferret.side', order: 30 }] };
 
 async function twoMachines(on: 'a' | 'b' = 'a', named: readonly string[] = ['note', 'hello.main']) {
@@ -154,6 +166,7 @@ describe('a plugin one machine serves', () => {
     );
     await settle();
     const page = app.view.container;
+    await showPanel(page, 'Main');
     expect(page.querySelector('[data-panel="hello.main"] iframe[data-plugin-frame="hello"]')).not.toBeNull();
     const frame = page.querySelector<HTMLIFrameElement>('iframe[data-plugin-frame="hello"]');
     if (frame === null) throw new Error('no frame');
@@ -214,6 +227,7 @@ describe('a plugin one machine serves', () => {
     await interact(() => app.runtime.loading.loaderOf(a.daemonId)?.refresh());
     await interact(async () => app.runtime.loading.loaderOf(a.daemonId)?.noteDescribed('hello', first, DESCRIBED));
     await settle();
+    await showPanel(app.view.container, 'Main');
     const before = app.view.container.querySelector<HTMLIFrameElement>('iframe[data-plugin-frame="hello"]');
     expect(before).not.toBeNull();
     const location = window.location.href;
@@ -224,9 +238,16 @@ describe('a plugin one machine serves', () => {
     await interact(async () =>
       app.machine(a.daemonId).transport.emit({ name: 'plugin-host.list-changed', payload: { generation: 2 } }),
     );
-    // The new half is hashed on the crypto threads: as many settles as that takes, and the assertion says what must be there.
-    for (let round = 0; round < 50 && app.runtime.loading.plugins(a.daemonId)[0]?.entry.version !== '1.1.0'; round += 1)
+    // The list is checked and the half is hashed on the crypto threads, which a busy machine keeps waiting: each round gives them
+    // real time too, not only turns of the event loop. The assertion says what must be there.
+    for (
+      let round = 0;
+      round < 200 && app.runtime.loading.plugins(a.daemonId)[0]?.entry.version !== '1.1.0';
+      round += 1
+    ) {
       await settle();
+      await interact(() => Bun.sleep(5));
+    }
     expect(
       app.runtime.loading.plugins(a.daemonId).map(p => [p.entry.version, (p.resolution as { hash: string }).hash]),
     ).toEqual([['1.1.0', second]]);
@@ -274,6 +295,7 @@ describe('where a fetched half may draw', () => {
     await interact(async () => app.runtime.loading.loaderOf(a.daemonId)?.noteDescribed('hello', hash, REACHING));
     await settle();
     const page = app.view.container;
+    await showPanel(page, 'Main');
     expect(page.querySelector('[data-panel="hello.main"]')).not.toBeNull();
     const hub = app.runtime.loading;
     expect(hub.slotOpen('ferret.side')).toBe(true);
@@ -346,5 +368,59 @@ describe('a slot the layout does not name', () => {
       panel.getAttribute('data-panel'),
     );
     expect(drawn).toEqual(['hello.first', 'hello.second']);
+  });
+});
+
+describe('when the signed list is asked for', () => {
+  const LIST = 'GET /v1/plugins/list';
+  const ROWS = 'GET /v1/reader/rows';
+  const readerManifest = manifestOf('reader', {
+    actions: { routes: [route(ROWS)] },
+    ui: { screens: [{ id: 'page', path: 'page', nav: { label: 'Page', order: 1 } }] },
+  });
+  /** A page that reads its rows as it opens. */
+  const reader = entryOf(
+    readerManifest,
+    implementApp(readerManifest, {
+      build: ({ client }) => ({
+        screens: {
+          page: () => {
+            useEffect(() => void client.call(ROWS).catch(() => undefined), []);
+            return <p>rows</p>;
+          },
+        },
+      }),
+    }),
+  );
+  const boot = async (holdReads: Promise<unknown>) => {
+    const { daemonId } = await makeDaemon();
+    const app = await bootApp({ surfaces: [reader], machines: [daemonId], path: `/d/${daemonId}/page`, holdReads });
+    view = app.view;
+    const { transport } = app.machine(daemonId);
+    return { transport, lists: () => transport.paths().filter(path => path === LIST).length };
+  };
+
+  test('the first one of a page goes after what the page itself reads, and a later one goes at once', async () => {
+    let answer!: () => void;
+    const { transport, lists } = await boot(
+      new Promise<void>(resolve => {
+        answer = resolve;
+      }),
+    );
+    expect(transport.paths()).toContain(ROWS);
+    expect(lists()).toBe(0);
+    answer();
+    await settle();
+    expect(lists()).toBe(1);
+    transport.reconnect();
+    await settle();
+    expect(lists()).toBe(2);
+  });
+
+  test('a read that is never answered does not keep it away', async () => {
+    const { lists } = await boot(new Promise(() => undefined));
+    expect(lists()).toBe(0);
+    await pass(1_000);
+    expect(lists()).toBe(1);
   });
 });

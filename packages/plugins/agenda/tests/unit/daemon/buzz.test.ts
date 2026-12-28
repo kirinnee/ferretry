@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { AskId as AgendaId, AskRow } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { shouldShowPush } from '@ferretry/kernel/contract/notification-filter';
 import { instantFromEpochMs } from '@ferretry/std';
+import { DEFAULT_NOTIFICATION_FILTER_PREFERENCES, filterDocumentOf } from '../../../app/lib/notification-filter.ts';
 import { askBuzzPath, type BuzzRecord } from '../../../contract/index.ts';
 import type { AccessBuzzApi } from '../../../contract/others.ts';
-import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from '../../../daemon/lib/buzz-policy.ts';
+import { stopBuzzKey, stopBuzzWords, waitingOnOwner, worthABuzz } from '../../../daemon/lib/buzz-policy.ts';
 import { type BuzzLedger, BuzzService } from '../../../daemon/lib/buzz-service.ts';
 import { raiseAsk } from './support.ts';
 
@@ -25,6 +27,7 @@ const WORDS = {
   tag: 'agenda-f1:A1',
   title: 'f1 is stopped · 1 needs you',
   body: 'Do it',
+  kind: 'agenda' as const,
   url: '/ferrets/f1/chat?ask=A1',
 };
 
@@ -49,6 +52,16 @@ function world(options: { reaches?: number; access?: boolean; ledger?: MemoryLed
   });
   return { service, sent, warned, buzzed, ledger };
 }
+
+test('a stop makes no buzz for what only came back for a Got it; it does for a first Got it and for a question', () => {
+  const asks = [row('A1', { gotIt: 'again' }), row('A2', { gotIt: 'first' }), row('A3')];
+  expect(waitingOnOwner(asks)).toHaveLength(3);
+  expect(
+    worthABuzz(asks)
+      .map(ask => String(ask.id))
+      .sort(),
+  ).toEqual(['A2', 'A3']);
+});
 
 describe('BuzzService', () => {
   test('buzzes a moment once, and records who it reached', async () => {
@@ -154,6 +167,8 @@ describe('buzz policy', () => {
       row('A2', { waiting: 'ferret' }),
       row('A3', { waiting: 'snoozed', snoozedUntil: '2026-11-08T10:00:00.000Z' }),
       row('A4', { state: 'answered' }),
+      // A topic asks for nothing, whatever its row says: no message goes out for it.
+      row('A5', { type: 'topic' }),
     ];
     expect(waitingOnOwner(asks).map(ask => ask.id as string)).toEqual(['A1']);
   });
@@ -206,7 +221,25 @@ describe('buzz policy', () => {
     const words = stopBuzzWords('f1', 'build-bot', [first, request], '1');
     expect(words.title).toBe('build-bot is stopped · 2 need you');
     expect(words.body).toBe('Approve the plan');
-    expect(words.kind).toBeUndefined();
+    expect(words.kind).toBe('agenda');
+  });
+
+  test('a device with "Needs you" switched off hides a stop, and only that switch does; a Request still rings', () => {
+    const stop = stopBuzzWords('f1', 'build-bot', [row('A1', { title: 'Approve the plan' })], '1');
+    const request = stopBuzzWords('f1', 'build-bot', [row('A4', { title: 'A code is needed', type: 'input' })], '1');
+    const shown = (off?: 'needs-you' | 'finished', { kind } = stop) => {
+      const { categories, ...rest } = DEFAULT_NOTIFICATION_FILTER_PREFERENCES;
+      const document = filterDocumentOf({
+        ...rest,
+        categories: { ...categories, ...(off === undefined ? {} : { [off]: false }) },
+      });
+      return shouldShowPush(document, { kind, daemon: 'made-up' }, new Date());
+    };
+    expect(shown()).toBe(true);
+    expect(shown('finished')).toBe(true);
+    expect(shown('needs-you')).toBe(false);
+    // A ferret stands still without it, so the switch does not hold it (quiet hours and the machine's own switch do).
+    expect(shown('needs-you', request)).toBe(true);
   });
 
   test('words a stop with the count in the title and opens the first ask', () => {
@@ -216,6 +249,7 @@ describe('buzz policy', () => {
       tag: 'agenda-f1',
       title: 'build-bot is stopped · 2 need you',
       body: 'Approve the plan',
+      kind: 'agenda',
       url: '/ferrets/f1/chat?ask=A1',
       eventKey: 'stop:f1:1700000000000',
     });

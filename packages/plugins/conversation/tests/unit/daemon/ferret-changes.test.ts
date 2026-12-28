@@ -10,6 +10,7 @@ import { CONVERSATION_STATE, type ConversationApi, ConversationPort } from '../.
 import { memoryStatePort } from '../../support/state.ts';
 import daemon from '../../../daemon/index.ts';
 import { followFerretChanges, followFerretStopping } from '../../../daemon/ferret-changes.ts';
+import { TurnBoundaries } from '../../../daemon/turns/lib/boundaries.ts';
 
 const F1 = ferretId('f1');
 const change = (state: FerretChangedPayload['state'], what: FerretChangedPayload['change']): FerretChangedPayload => ({
@@ -195,5 +196,48 @@ describe('Conversation takes ferret.changed', () => {
     changed({ ferret: F1, state: 'stopped', previous: 'working', change: 'stopped' });
     expect(observed.filter(entry => entry.hook === 'turn.ended').at(-1)?.payload).toMatchObject({ outcome: 'failed' });
     await host.stop();
+  });
+});
+
+describe('a turn that moves inside idle (Ferrets announces idle -> idle)', () => {
+  test('ends one round once, however often the question and the answer are announced', () => {
+    const ended: string[] = [];
+    const boundaries = new TurnBoundaries(boundary => ended.push(`${boundary.ferret} ${boundary.outcome}`));
+    let at = 0;
+    const follow = followFerretChanges({
+      release: () => undefined,
+      look: (ferret, phase) => {
+        at += 1;
+        boundaries.look(ferret, phase, new Date(Date.UTC(2026, 11, 24, 17, 0, at)).toISOString());
+      },
+      forget: () => undefined,
+      withdrawQuestion: () => undefined,
+      warn: () => undefined,
+    });
+    const idleToIdle: FerretChangedPayload = { ferret: F1, state: 'idle', previous: 'idle', change: 'state' };
+
+    follow(change('working', 'state'));
+    follow(change('idle', 'state'));
+    // A question is parked (needs-input), answered (your-turn), parked again: each is announced with no state change.
+    for (let announced = 0; announced < 4; announced += 1) follow(idleToIdle);
+
+    expect(ended).toEqual(['f1 completed']);
+  });
+
+  test('is looked at for its question and its prompt like any change of state', () => {
+    const calls: string[] = [];
+    const follow = followFerretChanges({
+      release: () => undefined,
+      look: () => undefined,
+      forget: () => undefined,
+      withdrawQuestion: () => undefined,
+      lookQuestion: ferret => calls.push(`question ${ferret}`),
+      lookPrompt: ferret => calls.push(`prompt ${ferret}`),
+      warn: () => undefined,
+    });
+
+    follow({ ferret: F1, state: 'idle', previous: 'idle', change: 'state' });
+
+    expect(calls).toEqual(['question f1', 'prompt f1']);
   });
 });

@@ -16,14 +16,14 @@ import { isConversationId } from '../../lib/harness/claude-path.ts';
 import { claudeRun, claudeTokenLogin, startClaudeRun } from '../../lib/harness/run.ts';
 import { HarnessUpdateRefusal } from '../../lib/update/service.ts';
 import { type ClaudeCore, claudeHome, type Serves } from './core.ts';
-import { resumableAs } from './account.ts';
+import { resumableAs, resumeRefusalOf } from './account.ts';
 import { forgetTranscriptBinding } from './transcript.ts';
 import { prepareHomeFrom } from './home.ts';
 import { launchInputs, recordLaunchSettings } from './launch-settings.ts';
 
 export const lifecyclePart = (
   core: ClaudeCore,
-): Serves<'autoLaunchRefusal' | 'discover' | 'resume' | 'start' | 'stop' | 'update'> => {
+): Serves<'autoLaunchRefusal' | 'discover' | 'resume' | 'resumeRefusal' | 'start' | 'stop' | 'update'> => {
   async function discover(): Promise<HarnessInstall | HarnessMissing> {
     const location = await core.deps.location.locate();
     if (location.outcome === 'absent')
@@ -112,6 +112,10 @@ export const lifecyclePart = (
       harnessConversation: string,
     ): Promise<Result<Started, StartRefusal>> {
       return await launch(spec, runner, env, { kind: 'resume', id: harnessConversation });
+    },
+
+    async resumeRefusal(spec: LaunchSpec, harnessConversation: string): Promise<string | undefined> {
+      return await resumeRefusalOf(core, spec, harnessConversation);
     },
 
     async stop(ferret: FerretId, handle: RunnerHandle, runner: Runner, how: 'polite' | 'now'): Promise<void> {

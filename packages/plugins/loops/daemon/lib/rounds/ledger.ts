@@ -31,7 +31,8 @@ export interface Epoch {
 }
 
 /** What is told, as it is stored: a line for the task's note and the lead's inbox, or the pass (told after the board move). */
-const OutboxMessageSchema = z.discriminatedUnion('type', [
+/** The messages the round outbox stores in `round_outbox.message` (named by `scripts/validate/stored-columns.ts`). */
+export const OutboxMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('text'), text: z.string().min(1), note: z.boolean(), wake: z.boolean() }),
   z.strictObject({
     type: z.literal('pass'),
@@ -42,7 +43,7 @@ const OutboxMessageSchema = z.discriminatedUnion('type', [
     /** How many live PRs the task held when there was none to name (absent or 0: it held none): the notice says which it is. */
     prLinks: z.number().int().min(0).optional(),
   }),
-  // A breaker trip (E11): the Board's stage move, the owner's Inbox item with the four choices, then the lead's note and wake.
+  // A breaker trip (E11): the Board's stage move, the owner-items reconcile raises the owner's item (three choices offered), then the lead's note and wake.
   z.strictObject({
     type: z.literal('trip'),
     stage: z.enum(['stalled', 'failed']),
@@ -109,8 +110,6 @@ export interface StepOptions {
   /** The write lands only when NO row answers this query (an answer that won the race, for a miss). */
   readonly unless?: { readonly sql: string; readonly params: readonly unknown[] };
   readonly judged?: NeedMarks;
-  /** The design review of this round (whatever head and visit it was about) goes in the SAME transaction (a push voided it, and the visit moves). */
-  readonly voidDesign?: { readonly round: number };
 }
 
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
@@ -220,14 +219,6 @@ export class Ledger {
           expectChanges: 1,
         },
         ...(opts.judged === undefined ? [] : [this.judgedRow(epoch, opts.judged)]),
-        ...(opts.voidDesign === undefined
-          ? []
-          : [
-              {
-                sql: 'DELETE FROM round_designs WHERE task = ? AND generation = ? AND round = ?',
-                params: [epoch.task, epoch.generation, opts.voidDesign.round],
-              },
-            ]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, startedAt)),
       ],
       { entity: 'round', id: epoch.task },
@@ -471,18 +462,51 @@ export class Ledger {
   }
 
   /**
+   * The seat's launch failed and its request id is used up (`over`): the SAME seat goes on under `next`, in ONE guarded write: still this run's
+   * generation, the round open, no ferret recorded, and the id still the old one. `false` says one of those did not hold (a stop, a newer run,
+   * a seat that was launched in the meantime): nothing is started.
+   */
+  async startAgain(
+    seat: Pick<StartSeat, 'task' | 'round' | 'slot' | 'visit' | 'generation' | 'requestId'>,
+    next: string,
+  ): Promise<boolean> {
+    const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
+    const written = await this.store.write(
+      {
+        caller: SELF_CALLER,
+        requestId: `start-again:${next}:${String(seat.generation)}`,
+        payload: { from: seat.requestId, to: next },
+      },
+      [
+        {
+          sql: `UPDATE round_starts SET request_id = ? WHERE task = ? AND round = ? AND slot = ? AND visit = ? AND request_id = ? AND ferret IS NULL AND ${open}`,
+          params: [
+            next,
+            seat.task,
+            seat.round,
+            seat.slot,
+            seat.visit,
+            seat.requestId,
+            seat.task,
+            seat.generation,
+            seat.task,
+            seat.round,
+            seat.generation,
+          ],
+          expectChanges: 1,
+        },
+      ],
+      { entity: 'round', id: seat.task },
+    );
+    return written.ok;
+  }
+
+  /**
    * The launch landed: the intent names its ferret and the role is recorded, in one transaction, only while the run is still
    * active at its generation and the round is not closed. `false` says it was not (the caller stops the ferret it started,
    * which nothing else knows).
    */
-  async launched(
-    intent: StartSeat,
-    ferret: string,
-    lead: string,
-    at: number,
-    /** For a design reviewer: the ONE time limit of its review, stored with its seat. */
-    deadline?: number,
-  ): Promise<boolean> {
+  async launched(intent: StartSeat, ferret: string, lead: string, at: number): Promise<boolean> {
     const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
     const where = [intent.task, intent.generation, intent.task, intent.round, intent.generation];
     const written = await this.store.write(
@@ -513,14 +537,6 @@ export class Ledger {
           ],
           expectChanges: 1,
         },
-        ...(deadline === undefined
-          ? []
-          : [
-              {
-                sql: `UPDATE round_designs SET deadline = ? WHERE task = ? AND generation = ? AND deadline IS NULL`,
-                params: [deadline, intent.task, intent.generation],
-              },
-            ]),
       ],
       { entity: 'round', id: intent.task },
     );

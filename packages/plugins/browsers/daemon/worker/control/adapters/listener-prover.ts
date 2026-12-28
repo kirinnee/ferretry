@@ -18,6 +18,15 @@ export interface ListenerProverPort {
   holder(port: number): Promise<number | undefined>;
 }
 
+/** What a caller that must know whether one process descends from another asks. */
+export interface ProcessTreePort {
+  /**
+   * Whether `pid` is `root` or one of its descendants, read from the process list. `undefined` where the process
+   * tree cannot be read (no `/proc`, as on macOS): the caller must then decide without it.
+   */
+  inTree(root: number, pid: number): Promise<boolean | undefined>;
+}
+
 const SOCKET_LINK = /^socket:\[(\d+)\]$/u;
 
 /**
@@ -28,7 +37,7 @@ const SOCKET_LINK = /^socket:\[(\d+)\]$/u;
  * Every read that fails is absence, never a throw: a process that exited has no fds, and a host with no `/proc`
  * (macOS) has no tables, which the pure judge turns into `unknown`.
  */
-export class ProcListenerProver implements ListenerProverPort {
+export class ProcListenerProver implements ListenerProverPort, ProcessTreePort {
   private readonly uid: () => number | undefined;
 
   constructor(
@@ -57,6 +66,13 @@ export class ProcListenerProver implements ListenerProverPort {
     return tables === undefined ? undefined : loopbackListenersOn(port, tables)[0]?.uid;
   }
 
+  async inTree(root: number, pid: number): Promise<boolean | undefined> {
+    if (pid === root) return true;
+    const entries = await this.facts.pids().catch(() => []);
+    if (entries.length === 0) return undefined;
+    return (await this.walk(entries, root)).includes(pid);
+  }
+
   private async tables(): Promise<readonly string[] | undefined> {
     const facts = this.facts;
     const tables = await Promise.all(
@@ -80,7 +96,10 @@ export class ProcListenerProver implements ListenerProverPort {
 
   /** Every process descended from `pid`, read from each `/proc/<n>/stat`'s parent field. */
   private async descendants(pid: number): Promise<readonly number[]> {
-    const entries = await this.facts.pids().catch(() => []);
+    return await this.walk(await this.facts.pids().catch(() => []), pid);
+  }
+
+  private async walk(entries: readonly number[], pid: number): Promise<readonly number[]> {
     const parents = await Promise.all(entries.map(async entry => [entry, await this.parentOf(entry)] as const));
     const found: number[] = [];
     const frontier = [pid];

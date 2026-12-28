@@ -11,11 +11,10 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { SIGN_INS_MACHINES, SIGN_INS_TAB, signInsHash } from '../../contract/sign-ins-address.ts';
 import { LOGIN_NAME } from '../../contract/wire.ts';
 
-/** The first word of a Machines hash, and the tab's own word in it. */
-const MACHINES = 'machines';
-const TAB = 'sign-ins';
+export { signInsHash };
 
 /** The longest login id the daemon takes. */
 const LOGIN_ID_MAX = 64;
@@ -27,7 +26,7 @@ const LOGIN_ID_MAX = 64;
  */
 export const loginFromHash = (hash: string): string | null => {
   const [section, , tab, item] = hash.replace(/^#/u, '').split('/');
-  if (section !== MACHINES || tab !== TAB || item === undefined || item === '') return null;
+  if (section !== SIGN_INS_MACHINES || tab !== SIGN_INS_TAB || item === undefined || item === '') return null;
   try {
     const id = decodeURIComponent(item);
     return id.length <= LOGIN_ID_MAX && LOGIN_NAME.test(id) ? id : null;
@@ -35,10 +34,6 @@ export const loginFromHash = (hash: string): string | null => {
     return null;
   }
 };
-
-/** The link to one login's page, or to the tab's list. */
-export const signInsHash = (machine: string, loginId?: string): string =>
-  `#${MACHINES}/${encodeURIComponent(machine)}/${TAB}${loginId === undefined ? '' : `/${encodeURIComponent(loginId)}`}`;
 
 /**
  * Which login's page the link names, and a way to open another. Follows the browser's Back and

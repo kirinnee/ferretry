@@ -358,6 +358,31 @@ describe('unwired-seams: the base the list may not grow from', () => {
     expect(grew.every(f => f.message.includes('was added; the list may only shrink'))).toBe(true);
   });
 
+  /** A throwaway repo whose one commit holds the retired single `ports-pending.json`. */
+  const repoWithSingleFile = (doc: object): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'unwired-base-'));
+    dirs.push(dir);
+    git(dir, 'init', '-q');
+    writeFileSync(join(dir, 'ports-pending.json'), JSON.stringify(doc));
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'base');
+    return dir;
+  };
+
+  test('a base from before this check (the single file without an "unwired" key) is the first baseline: nothing was added', () => {
+    const dir = repoWithSingleFile({ format: 1, pending: [], pendingReasons: { alpha: ['[x] a gap'] } });
+    const base = readBaseUnwired(dir, 'HEAD');
+    expect(base).toBeUndefined();
+    const everySeam = unwiredSeams(facts()).map(s => entry(s.seam));
+    expect(unwiredFindings(facts(), everySeam, base)).toEqual([]);
+  });
+
+  test('the single file WITH the key still compares, an empty list too', () => {
+    expect(readBaseUnwired(repoWithSingleFile({ format: 1, unwired: [] }), 'HEAD')).toEqual([]);
+    const one = { seam: 'hook:a', card: task, why: 'x' };
+    expect(readBaseUnwired(repoWithSingleFile({ format: 1, unwired: [one] }), 'HEAD')).toEqual([one]);
+  });
+
   test('a readable base with a list reads it as before', () => {
     const dir = repoWith([{ seam: 'hook:a', card: task, why: 'x' }]);
     dirs.push(dir);

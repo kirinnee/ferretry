@@ -6,7 +6,7 @@
  * `QuestionOpen` bracket the list), so splitting them would move an entry. A new feature's hook is a line here until the
  * order is no longer pinned.
  */
-import { AskDeliveries, ASK_DELIVERY_KEY } from '@ferretry/core-asks/contract/v2';
+import { AskDeliveries, ASK_DELIVERY_KEY, OWNER_WORDS_KEY, OwnerWordsReads } from '@ferretry/core-asks/contract/v2';
 import {
   CONVERSATION_STAGE_KEY,
   ConversationStage,
@@ -48,6 +48,9 @@ export default fragment({
       // How an owner's agenda answer reaches a ferret: typed through this plugin's own send path (queue + ledger). The
       // one provider of this security-path hook (`takers: ['conversation']`).
       { hook: AskDeliveries, key: ASK_DELIVERY_KEY },
+      // What the owner said to a ferret (queue, send ledger, turn documents): read by the rules a ferret writes down, to say whether the words are
+      // the owner's own. The one provider of this hook (`takers: ['conversation']`).
+      { hook: OwnerWordsReads, key: OWNER_WORDS_KEY },
       // The composer's `:` (the ferrets, by callsign) and `@` (one folder of the ferret's files) menus: the facts are
       // Ferrets', read through its port, and the composer's reference catalog is this plugin's own (a core piece may not
       // take a plugin's hook, so Ferrets cannot provide them).

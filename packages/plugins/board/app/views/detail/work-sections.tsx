@@ -1,24 +1,26 @@
 /**
- * THE WORK SECTIONS OF A TASK'S DETAIL: the triage record, and the spec with its versions and the owner's yes. (The review rounds
- * and the watch are Loops' own panel in the `card.detail` slot.) Each draws one fact the daemon already holds (`work-detail.ts` words them); none decides anything. The one control is the
- * yes on a spec that waits for the OWNER: it makes the same call the agenda's answer makes (`POST .../spec/approve`), and the
- * daemon refuses it unless the caller may say yes, so a refusal is shown as the daemon's own sentence and the button stays.
+ * WHAT TRIAGE DECIDED, AND WHAT STANDS UNDER A SPEC: why it asks for a yes and its versions. (The spec's text and its button are
+ * `spec-document.tsx`; the review rounds and the watch are Loops' own panel in the `card.detail` slot.) Each draws one fact the daemon already
+ * holds (`work-detail.ts` words them); none decides anything. The one control is the yes on a spec that waits for the OWNER: it makes the same
+ * call the agenda's answer makes (`POST .../spec/approve`), and the daemon refuses it unless the caller may say yes, so a refusal is shown as
+ * the daemon's own sentence and the button stays.
  */
 
 import { Check } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
-import type { BoardResult, TaskView, WorkSpecResponse } from '../../../contract/index.ts';
+import { useState } from 'react';
+import type { BoardResult } from '../../../contract/index.ts';
 import type { BoardWriteError } from '../../lib/board-client.ts';
+import { STILL_SAVING, useStillSaving } from '../../hooks/use-still-saving.ts';
 import { specApprovalRefusal } from '../../lib/board-client.ts';
 import type { FactRow, SpecView, TriageView } from '../../lib/work-detail.ts';
-import { DetailSection, Prose } from './board-detail-sections.tsx';
+import { DetailSection } from './board-detail-sections.tsx';
 
 /** The shared badge's tones: `quiet` is the plain badge (no tone). */
 const tone = (name: 'ok' | 'warn' | 'err' | 'accent' | 'quiet'): 'ok' | 'warn' | 'err' | 'accent' | undefined =>
   name === 'quiet' ? undefined : name;
 
 /** Labelled facts: a word, then its value, one pair per line. */
-function Facts({ rows, label }: { readonly rows: readonly FactRow[]; readonly label: string }) {
+export function Facts({ rows, label }: { readonly rows: readonly FactRow[]; readonly label: string }) {
   return (
     <dl aria-label={label} className="fy-work-facts">
       {rows.map(row => (
@@ -31,7 +33,7 @@ function Facts({ rows, label }: { readonly rows: readonly FactRow[]; readonly la
   );
 }
 
-function TriageSection({ view }: { readonly view: TriageView }) {
+export function TriageSection({ view }: { readonly view: TriageView }) {
   const open = view.assumptions.filter(assumption => assumption.status === 'open');
   return (
     <DetailSection id="triage" title="Triage">
@@ -72,34 +74,37 @@ function TriageSection({ view }: { readonly view: TriageView }) {
   );
 }
 
+/**
+ * A refusal that lands below the fold on a phone is brought into view: the button then reads as refused. Made once, so React calls it when
+ * the sentence appears and not at every drawing, which would pull a reader back who has scrolled on.
+ */
+const bringIntoView = (node: Element | null): void => node?.scrollIntoView?.({ block: 'nearest' });
+
 /** The yes on a spec: pending, a refusal in the daemon's words, or done (the task then says approved). */
 export function ApproveSpec({
   version,
   onApprove,
-  onRefusal,
+  note,
+  waits,
 }: {
   readonly version: number;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
-  /**
-   * Told the refusal's sentence (and `null` when a new press starts) INSTEAD of drawing it here: a host whose button can go away once the
-   * state is read again (the Decisions row) keeps the sentence itself, so the owner still reads why.
-   */
-  readonly onRefusal?: (sentence: string | null) => void;
+  /** The text the yes is for does not stand on the page whole, or not yet: the button is there and takes no press. Asked of every host. */
+  readonly waits: boolean;
+  /** Words beside the button: what the yes starts (the money sentence of a make task). */
+  readonly note?: string;
+  readonly onApprove: (version: number) => Promise<BoardResult<unknown, BoardWriteError>>;
 }) {
   const [state, setState] = useState<{ readonly pending: boolean; readonly refusal: string | null }>({
     pending: false,
     refusal: null,
   });
-  const press = (): void => {
+  const still = useStillSaving(state.pending);
+  /** As wide as it was when it was pressed: "Saving…" is shorter, and a narrower button moves up into the row above. */
+  const [width, setWidth] = useState(0);
+  const press = (event: { readonly currentTarget: HTMLElement }): void => {
+    setWidth(event.currentTarget.getBoundingClientRect().width);
     setState({ pending: true, refusal: null });
-    onRefusal?.(null);
-    const refused = (sentence: string | null): void => {
-      if (onRefusal === undefined) setState({ pending: false, refusal: sentence });
-      else {
-        setState({ pending: false, refusal: null });
-        onRefusal(sentence);
-      }
-    };
+    const refused = (sentence: string | null): void => setState({ pending: false, refusal: sentence });
     onApprove(version).then(
       answer => refused(answer.ok ? null : specApprovalRefusal(answer.error)),
       () => refused('The yes was not saved: the machine did not answer.'),
@@ -107,16 +112,20 @@ export function ApproveSpec({
   };
   return (
     <div className="fy-work-approve">
-      <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">
-        <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
+      <button
+        className="kt-btn"
+        data-variant="primary"
+        disabled={state.pending || waits}
+        onClick={press}
+        style={state.pending ? { minWidth: width } : undefined}
+        type="button"
+      >
+        <Check aria-hidden="true" size={12} />{' '}
+        {state.pending ? (still ? STILL_SAVING : 'Saving…') : `Approve version ${String(version)}`}
       </button>
+      {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
       {state.refusal === null ? null : (
-        <p
-          className="fy-work-approve__refusal"
-          // A refusal that lands below the fold on a phone is brought into view: the button then reads as refused.
-          ref={node => node?.scrollIntoView?.({ block: 'nearest' })}
-          role="alert"
-        >
+        <p className="fy-work-approve__refusal" ref={bringIntoView} role="alert">
           {state.refusal}
         </p>
       )}
@@ -124,33 +133,10 @@ export function ApproveSpec({
   );
 }
 
-function SpecSection({
-  task,
-  view,
-  onApprove,
-}: {
-  readonly task: Pick<TaskView, 'id' | 'terms'>;
-  readonly view: SpecView;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
-}) {
+/** Under the text of a spec: why it asks for a yes, and every version there was. */
+export function SpecVersions({ view }: { readonly view: SpecView }) {
   return (
-    <DetailSection count={view.versions.length} id="spec" title="Spec">
-      <p className="fy-work-state" data-state={view.state}>
-        <span
-          className="kt-badge"
-          data-tone={tone(
-            view.state === 'approved' || view.state === 'needs-no-yes'
-              ? 'ok'
-              : view.state === 'unread' || view.state === 'none'
-                ? 'quiet'
-                : 'accent',
-          )}
-        >
-          version {view.version}
-        </span>{' '}
-        {view.stateText}
-        {view.boundCrossed ? ' · it moved a bound the approved one had' : ''}
-      </p>
+    <DetailSection count={view.versions.length} id="versions" title="Versions">
       {view.reasons.length === 0 ? null : (
         <ul aria-label="Why approval is needed" className="fy-work-list">
           {view.reasons.map(reason => (
@@ -159,12 +145,6 @@ function SpecSection({
             </li>
           ))}
         </ul>
-      )}
-      {view.canApprove ? <ApproveSpec onApprove={onApprove} version={view.version} /> : null}
-      {view.markdown === null ? (
-        <p className="fy-board-detail__quiet">The text of version {view.version} is not on this read.</p>
-      ) : (
-        <Prose docKey={`task:${task.id}:spec:${String(view.version)}`} terms={task.terms} text={view.markdown} />
       )}
       <ol aria-label="Spec versions" className="fy-work-list" data-list="versions" reversed>
         {view.versions.map(line => (
@@ -181,22 +161,5 @@ function SpecSection({
         ))}
       </ol>
     </DetailSection>
-  );
-}
-
-export interface WorkSectionsProps {
-  readonly task: Pick<TaskView, 'id' | 'terms'>;
-  readonly triage: TriageView | null;
-  readonly spec: SpecView | null;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
-}
-
-/** The two sections in reading order; each is absent when the task has nothing of it. */
-export function WorkSections({ task, triage, spec, onApprove }: WorkSectionsProps): ReactNode {
-  return (
-    <>
-      {triage === null ? null : <TriageSection view={triage} />}
-      {spec === null ? null : <SpecSection onApprove={onApprove} task={task} view={spec} />}
-    </>
   );
 }

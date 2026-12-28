@@ -4,11 +4,16 @@ import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { homeText } from '../../../daemon/lib/harness/launch.ts';
 import {
+  CLAUDE_CALL_RECORD_EVENT,
+  CLAUDE_CALL_RECORD_TIMEOUT_SECONDS,
+  claudeCallRecordCommand,
   CLAUDE_IDLE_MATCHER,
   CLAUDE_PERMISSION_MATCHER,
   CLAUDE_SIGNAL_HOOKS,
   claudeConversationCommand,
+  claudeOwnKillCommand,
   claudeSignalCommand,
+  claudeTurnDoneCommand,
   withSignalHooks,
 } from '../../../daemon/lib/harness/signal-hook.ts';
 
@@ -30,11 +35,12 @@ describe('the Claude report hooks in the fixed layer', () => {
       should(Object.keys(overlay.hooks).toSorted()).eql([
         'Notification',
         'PreCompact',
+        ...(mode === 'auto' ? ['PreToolUse'] : []),
         'SessionStart',
         'Stop',
         'UserPromptSubmit',
       ]);
-      should(commands('Stop')).eql([claudeSignalCommand('turn-done')]);
+      should(commands('Stop')).eql([claudeTurnDoneCommand()]);
       should(overlay.hooks.Notification).eql([
         {
           matcher: CLAUDE_PERMISSION_MATCHER,
@@ -45,16 +51,38 @@ describe('the Claude report hooks in the fixed layer', () => {
       // The print hook comes first, then the report: the text a ferret reads is unchanged.
       should(commands('PreCompact')).have.length(2);
       should(commands('PreCompact')[1]).equal(claudeSignalCommand('compaction-start'));
-      // SessionStart: the print hook, the compact report, and the conversation report of EVERY source (no matcher).
-      should(commands('SessionStart')).have.length(3);
-      should(commands('SessionStart')[1]).equal(claudeSignalCommand('compaction-done'));
-      should(commands('SessionStart')[2]).equal(claudeConversationCommand());
+      // SessionStart: the compact print hook, the clear print hook, the compact report, the conversation report of EVERY source (no matcher), and last
+      // Ferretry's own pkill and killall.
+      should(commands('SessionStart')).have.length(5);
+      should(commands('SessionStart')[2]).equal(claudeSignalCommand('compaction-done'));
+      should(commands('SessionStart')[3]).equal(claudeConversationCommand());
+      should(commands('SessionStart')[4]).equal(claudeOwnKillCommand());
       should((overlay.hooks.SessionStart as ReadonlyArray<{ matcher?: string }>).map(group => group.matcher)).eql([
         'compact',
+        'clear',
         'compact',
+        undefined,
         undefined,
       ]);
       should(commands('UserPromptSubmit')).eql([claudeConversationCommand()]);
+      // The one hook that does nothing, on Bash only, with its own short limit: so a real Claude writes the call into its file. Never in bypass mode.
+      should(overlay.hooks[CLAUDE_CALL_RECORD_EVENT]).eql(
+        mode === 'auto'
+          ? [
+              {
+                matcher: 'Bash',
+                hooks: [
+                  {
+                    type: 'command',
+                    command: claudeCallRecordCommand(),
+                    timeout: CLAUDE_CALL_RECORD_TIMEOUT_SECONDS,
+                  },
+                ],
+              },
+            ]
+          : undefined,
+      );
+      should(CLAUDE_CALL_RECORD_TIMEOUT_SECONDS).be.belowOrEqual(2);
       // Never in the fingerprinted settings entry, which is what a ferret's own folder reads.
       should('hooks' in fixedLayer(mode, '/work').settings).equal(false);
     }
@@ -102,7 +130,7 @@ describe('the conversation report command', () => {
     const command = claudeConversationCommand();
     should(command).not.containEql(TOKEN);
     should(command).not.match(/curl[^|]*Authorization/u);
-    should(command).containEql('curl -K -');
+    should(command).containEql('curl --disable -K -');
     should(command).not.match(/\bjq\b|\bfy\b/u);
     // Stdin is read for a bounded window and never from a terminal, so the hook never waits on it.
     should(command).match(/dd bs=\d+ count=1/u);
@@ -118,7 +146,7 @@ describe('the report command', () => {
       const command = claudeSignalCommand(kind);
       should(command).not.containEql(TOKEN);
       should(command).not.match(/curl[^|]*Authorization/u);
-      should(command).containEql('curl -K -');
+      should(command).containEql('curl --disable -K -');
     }
   });
 });

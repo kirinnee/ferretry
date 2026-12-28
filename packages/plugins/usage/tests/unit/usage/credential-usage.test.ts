@@ -59,6 +59,7 @@ describe('credentialUsageRows', () => {
 
     // Assert
     should(row).deepEqual({
+      billing: 'plan',
       agent: 'work',
       ok: true,
       authOk: true,
@@ -93,6 +94,7 @@ describe('credentialUsageRows', () => {
 
     // Assert
     should(row).deepEqual({
+      billing: 'plan',
       agent: 'work',
       ok: true,
       authOk: false,
@@ -108,7 +110,7 @@ describe('credentialUsageRows', () => {
     const [row] = credentialUsageRows([login({ status: status('checking') })]);
 
     // Assert
-    should(row).deepEqual({ agent: 'work', ok: false });
+    should(row).deepEqual({ agent: 'work', ok: false, billing: 'plan' });
     should(quotaFromUsage(row as NonNullable<typeof row>)).deepEqual({});
   });
 });
@@ -194,7 +196,13 @@ describe('credentialUsageRows — environment logins (docs/provider-quotas.md)',
     const rows = credentialUsageRows([ds, quiet]);
 
     // Assert
-    should(rows[0]).containDeep({ agent: 'ds', atLimit: true, balance: { amount: 0, currency: 'USD' }, spendUsd: 2 });
+    should(rows[0]).containDeep({
+      agent: 'ds',
+      billing: 'key',
+      atLimit: true,
+      balance: { amount: 0, currency: 'USD' },
+      spendUsd: 2,
+    });
     should(rows[1]).containDeep({ agent: 'quiet', atLimit: false });
     should(rows[1]).not.have.property('balance');
   });
@@ -228,5 +236,15 @@ describe('credentialUsageRows with a limit proven by a pane', () => {
 
     // Assert
     should(row?.unavailableReason).equal('auth');
+  });
+});
+
+describe('credentialUsageRows: when this login was read', () => {
+  it('should carry the login’s own reading time as readAt, and nothing when the login has none', () => {
+    const read = at('2026-10-13T08:00:00.000Z');
+    const [withTime] = credentialUsageRows([login({ usage: { fiveHour: {}, weekly: {}, at: read } })]);
+    should(withTime?.readAt).equal(read);
+    const [without] = credentialUsageRows([login()]);
+    should(without).not.have.property('readAt');
   });
 });

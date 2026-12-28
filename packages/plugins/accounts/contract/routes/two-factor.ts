@@ -19,7 +19,7 @@ export interface ParsedTotpKey {
   readonly params: TotpParameters;
   /** Who the link says the key is for (`GitHub`), from its `issuer` or its label. Absent for a bare key. */
   readonly issuer?: string;
-  /** The account the link names (`kirinnee`, `kirin@example.com`). Absent for a bare key. */
+  /** The account the link names (`sam-oss`, `sam@example.com`). Absent for a bare key. */
   readonly accountName?: string;
 }
 
@@ -208,7 +208,7 @@ function registrableLabels(places: readonly Place[]): readonly string[] {
   return labels;
 }
 
-/** A name as whole words, case-folded (`GitHub (kirinnee)` → `github`, `kirinnee`). */
+/** A name as whole words, case-folded (`GitHub (sam-oss)` → `github`, `sam-oss`). */
 const wordsOf = (text: string): readonly string[] =>
   text
     .normalize('NFKC')
@@ -266,11 +266,11 @@ export function factorMismatch(
   return mismatch.issuer === undefined && mismatch.accountName === undefined ? undefined : mismatch;
 }
 
-/** "GitHub · kirinnee": how an account is named on a card. */
+/** "GitHub · sam-oss": how an account is named on a card. */
 const accountWords = (account: FactorMismatchAccount): string =>
   account.username === undefined ? account.label : `${account.label} · ${account.username}`;
 
-/** The amber box: "This key says it is for Okta · bob@x.com, but you're saving it to GitHub · kirinnee." */
+/** The amber box: "This key says it is for Okta · bob@x.com, but you're saving it to GitHub · sam-oss." */
 export function factorMismatchWords(
   parsed: Pick<ParsedTotpKey, 'issuer' | 'accountName'>,
   account: FactorMismatchAccount,
@@ -287,7 +287,7 @@ export const TWO_FACTOR_SEED_CARD_MISMATCH_LINE =
 
 const twoDots = '••';
 
-/** One key on its own: "Code sent to ••42 (SMS)", "Code sent to kirin@… (email)", "Code from Authenticator app". */
+/** One key on its own: "Code sent to ••42 (SMS)", "Code sent to sam@… (email)", "Code from Authenticator app". */
 function oneKeyWords(key: TwoFactorKeySummary): string {
   switch (key.kind) {
     case 'sms':
@@ -301,7 +301,7 @@ function oneKeyWords(key: TwoFactorKeySummary): string {
   }
 }
 
-/** One key in a list: "SMS ••42", "email to kirin@…", "Authenticator app". */
+/** One key in a list: "SMS ••42", "email to sam@…", "Authenticator app". */
 function shortKeyWords(key: TwoFactorKeySummary): string {
   switch (key.kind) {
     case 'sms':
@@ -319,7 +319,7 @@ const KEY_KIND_WORDS = { totp: 'authenticator app', sms: 'SMS', email: 'email' }
 /**
  * THE TITLE OF A CODE CARD, from the account's keys: the one a ferret named (`factor`) when the caller passes only
  * that one, else every key that ends in a code. One: where its code went ("Code sent to ••42 (SMS)"). Several: each
- * ("One-time code: SMS ••42 or Authenticator app"). None known: the account ("One-time code for GitHub · kirinnee") where
+ * ("One-time code: SMS ••42 or Authenticator app"). None known: the account ("One-time code for GitHub · sam-oss") where
  * the caller may name it (the app, from the accounts it reads), and the PLACE alone ("One-time code for github.com")
  * where the words reach the agenda: agenda text is readable by every ferret, so it never names an account label or a
  * username. On that path the keys are said by KIND only ("One-time code for github.com, by email"): a key's label and

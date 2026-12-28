@@ -512,7 +512,8 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
               {view.state === 'failed' ? 'Try again' : `Install on ${view.machine} (${megabytes(view.sizeBytes)})`}
             </button>
           )}
-          {view.state === 'ready' && view.runtime?.upgradeBytes !== undefined && (
+          {/* On the slow voice the one row on top of Voice mode switches both; this single button stays for the other engines. */}
+          {view.state === 'ready' && view.runtime?.upgradeBytes !== undefined && view.runtime.kind !== 'wasm' && (
             <button
               type="button"
               className="kt-btn"

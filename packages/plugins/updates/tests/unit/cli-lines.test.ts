@@ -43,12 +43,32 @@ describe('the lines `fy update check` prints', () => {
     expect(out).toContain('latest    not checked yet');
     expect(out.some(line => line.startsWith('behind'))).toBe(false);
   });
+  test('a preview says whether a newer one is there, and never that it is the newest when nobody could look', () => {
+    const preview = (previewBehind: boolean | null) =>
+      lines({ check: { state: 'never' }, available: false, previewBehind }).find(line => line.startsWith('preview'));
+    expect(preview(true)).toBe('preview   a newer one is there: fy update puts it in');
+    expect(preview(false)).toBe('preview   the newest one');
+    expect(preview(null)).toBe('preview   could not see yet whether a newer one is there');
+  });
   test('a failed check with no earlier answer says the latest is unknown, with the reason', () => {
     const out = lines({
       check: { state: 'failed', checkedAt: '2026-10-18T09:00:00.000Z', reason: 'offline' },
       available: false,
     });
     expect(out).toContain('latest    unknown (the last check failed: offline)');
+  });
+  test('"no release yet" says none yet with the sentence, not that the check failed', () => {
+    const out = lines({
+      current: '5.0.0',
+      check: {
+        state: 'failed',
+        checkedAt: '2026-10-18T09:00:00.000Z',
+        reason: 'No 5.x release found yet. This looks like a test build.',
+      },
+      available: false,
+    });
+    expect(out).toContain('latest    none yet (No 5.x release found yet. This looks like a test build.)');
+    expect(out.join('\n')).not.toContain('the last check failed');
   });
   test('a failed check keeps the last known release', () => {
     const out = lines({

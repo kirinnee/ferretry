@@ -19,13 +19,14 @@
  * Seam grammar: `hook:<name>[:<key>]` (R1; the bare name covers every key), `read:<hook>` (R2), `port:<name>` (R3),
  * `code:<repo path>:<identifier>` (R4; `<identifier>` may be `*` for the whole file).
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { HookDef } from '../../packages/core/kernel/contract/index.ts';
 import type { Manifest } from '../../packages/core/kernel/manifest/index.ts';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import { type EndpointRows, endpointTables } from '../gen/lib/endpoints.ts';
-import { readPendingMerged, readPendingMergedBase } from '../gen/lib/pending-files.ts';
+import { LEGACY_FILE, readPendingMerged, readPendingMergedBase } from '../gen/lib/pending-files.ts';
 import { contractPath } from '../gen/lib/workspace.ts';
 
 const CHECK = 'unwired-seams';
@@ -421,6 +422,16 @@ export function parseUnwired(text: string, where: string): UnwiredEntry[] | unde
 }
 
 /**
+ * Whether the base is from before this check: it still holds the retired root `ports-pending.json`, and that document has no
+ * `unwired` key. The merged document cannot say it (it always writes the key), so the committed file is asked. The base CI
+ * picks for the merge to main (ANCHOR, scripts/ci/check-base.sh) is such a commit.
+ */
+function predatesUnwired(root: string, ref: string): boolean {
+  const shown = spawnSync('git', ['show', `${ref}:${LEGACY_FILE}`], { cwd: root, encoding: 'utf8' });
+  return shown.status === 0 && !Object.hasOwn(JSON.parse(shown.stdout) as object, 'unwired');
+}
+
+/**
  * The `"unwired"` list the base holds. `undefined` means ONE thing: the base was read and parsed and has no
  * `unwired` key (the true first baseline). A base git cannot read (a bad ref, the file missing at an existing
  * ref, any git error) throws, because comparing against nothing would let the list grow unchecked.
@@ -441,7 +452,8 @@ export function readBaseUnwired(root: string, ref: string): UnwiredEntry[] | und
     throw new Error(
       `the base ${ref} cannot be read, so nothing proves the unwired list did not grow; fetch the base or pass a readable --base`,
     );
-  return parseUnwired(merged, `${ref}:${PORTS_PENDING}`);
+  const list = parseUnwired(merged, `${ref}:${PORTS_PENDING}`);
+  return list?.length === 0 && predatesUnwired(root, ref) ? undefined : list;
 }
 
 export const check: Check = {

@@ -29,6 +29,19 @@ const rig = (over: Partial<FerretStartedPorts['tasks']> = {}) => {
 const started = (over: Partial<FerretStartedPayload> = {}): FerretStartedPayload =>
   ({ ferret: 'child', name: 'wren', role: 'lead', folder: '/w', by: 'owner', ...over }) as FerretStartedPayload;
 
+test('a ferret started with a title of its own names its task by it, never by its callsign', async () => {
+  const opened: unknown[] = [];
+  const { ports } = rig({ open: async (input: unknown) => (opened.push(input), { notes: [] }) as never });
+  await ferretStartedTask(
+    {
+      ...ports,
+      ferrets: { stop: async () => undefined, get: async () => ({ title: 'Slug Length Limit' }) } as never,
+    },
+    started({ brief: 'Some of my garden notes have long titles.' }),
+  );
+  expect(opened).toMatchObject([{ name: 'wren', title: 'Slug Length Limit' }]);
+});
+
 test('a start naming a task that can be handed over takes it over, nothing is stopped', async () => {
   const { ports, stops, calls } = rig();
   await ferretStartedTask(ports, started({ card: 'F2' }));
@@ -77,6 +90,17 @@ test('a start with a brief and no task makes one and tells the notes; a pack sta
     { ferret: 'child', name: 'wren', brief: 'do it', parent: 'lead', viaPack: true },
     { ferret: 'child', name: 'wren', brief: 'do it', parent: undefined },
   ]);
+});
+
+test('a seat of a round works on the round’s task and gets none of its own; a task it is handed is still taken over', async () => {
+  const { ports, calls, said } = rig();
+  await ferretStartedTask(
+    ports,
+    started({ by: 'loop', brief: 'review it', parent: 'lead' as FerretId, role: 'helper' }),
+  );
+  expect({ calls, said }).toEqual({ calls: [], said: [] });
+  await ferretStartedTask(ports, started({ by: 'loop', brief: 'review it', card: 'F2' }));
+  expect(calls).toEqual(['takeOver']);
 });
 
 test("Board's own start, a daemon worker and a start with no brief make no task", async () => {

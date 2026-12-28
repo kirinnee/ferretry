@@ -464,3 +464,136 @@ describe('terminal snapshot view', () => {
     });
   });
 });
+
+describe('a pane reads only while its box is really shown (the chat mounts every side panel, hidden)', () => {
+  type Notify = (entries: readonly { isIntersecting: boolean }[]) => void;
+  /** An observer the test answers by hand: until it says so, the box is not known to be shown. */
+  const installObserver = () => {
+    const original = globalThis.IntersectionObserver;
+    const watching = new Set<Notify>();
+    class Observer {
+      readonly #notify: Notify;
+      constructor(notify: Notify) {
+        this.#notify = notify;
+      }
+      observe(): void {
+        watching.add(this.#notify);
+      }
+      disconnect(): void {
+        watching.delete(this.#notify);
+      }
+    }
+    globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
+    return {
+      say: async (isIntersecting: boolean): Promise<void> => {
+        await interact(async () => {
+          for (const notify of watching) notify([{ isIntersecting }]);
+        });
+      },
+      restore: (): void => {
+        globalThis.IntersectionObserver = original;
+      },
+    };
+  };
+  /** The pane is mounted inside a wrapper the test can hide, as the chat hides a side panel it has mounted. */
+  const setup = async (hidden: boolean) => {
+    setHidden(false);
+    const reads: number[] = [];
+    const observer = installObserver();
+    const manual = installManualClock();
+    const view = await mount(
+      <div data-testid="panel" hidden={hidden}>
+        <TerminalSnapshotView
+          daemon={daemon}
+          scope={scope}
+          tmuxSession="pane"
+          live
+          now={() => 0}
+          readSnapshot={async () => {
+            reads.push(reads.length);
+            return 'frame';
+          }}
+        />
+      </div>,
+    );
+    const panel = must(view.container.querySelector<HTMLElement>('[data-testid="panel"]'), 'the panel');
+    const advance = async (ms: number): Promise<void> => {
+      await interact(async () => {
+        manual.advance(ms);
+      });
+    };
+    /** What a browser does when the panel is shown or hidden: the box changes, and the observer says so. */
+    const show = async (on: boolean): Promise<void> => {
+      panel.hidden = !on;
+      await observer.say(on);
+    };
+    const finish = async (): Promise<void> => {
+      manual.restore();
+      observer.restore();
+      await view.unmount();
+    };
+    return { reads, show, advance, finish };
+  };
+
+  it('a panel mounted hidden makes no read in ten seconds, whether or not the observer has spoken', async () => {
+    const { reads, show, advance, finish } = await setup(true);
+    try {
+      await advance(5_000);
+      await show(false);
+      await advance(5_000);
+      expect(reads.length).toBe(0);
+    } finally {
+      await finish();
+    }
+  });
+  it('shown: the first read is at once, then one every three seconds', async () => {
+    const { reads, show, advance, finish } = await setup(true);
+    try {
+      await show(true);
+      expect(reads.length).toBe(1);
+      await advance(3_000);
+      expect(reads.length).toBe(2);
+      await advance(3_000);
+      expect(reads.length).toBe(3);
+    } finally {
+      await finish();
+    }
+  });
+  it('a panel mounted shown reads at once', async () => {
+    const { reads, finish } = await setup(false);
+    try {
+      expect(reads.length).toBe(1);
+    } finally {
+      await finish();
+    }
+  });
+  it('hidden again: the timer stops and no last read follows; shown again reads at once', async () => {
+    const { reads, show, advance, finish } = await setup(false);
+    try {
+      await advance(3_000);
+      const before = reads.length;
+      await show(false);
+      await advance(10_000);
+      expect(reads.length).toBe(before);
+      await show(true);
+      expect(reads.length).toBe(before + 1);
+    } finally {
+      await finish();
+    }
+  });
+  it('a backgrounded document still stops the reads, as before', async () => {
+    const { reads, advance, finish } = await setup(false);
+    try {
+      setHidden(true);
+      await interact(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      const before = reads.length;
+      await advance(10_000);
+      expect(reads.length).toBe(before);
+    } finally {
+      setHidden(false);
+      await finish();
+    }
+  });
+});

@@ -23,6 +23,7 @@
  * Afterwards the result is checked with the daemon's one harness resolver (`locateHarnessCommand`), so
  * "installed" means this daemon can now find the tool, not merely that a manager exited zero.
  */
+import { nixInstallLine, nixUnfreeInstallLine } from '@ferretry/std';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import { displayNameOf, harnessKeyOfKind, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
@@ -201,7 +202,7 @@ function planToolInstall(
         harness,
         kind: 'no-package-manager',
         reason: `this npm is read-only (nix), so ${displayNameOf(harness)} cannot be installed with it; install it with nix instead`,
-        manualCommand: `nix profile install nixpkgs#${(install as InstallWords).nixpkgs}`,
+        manualCommand: nixManualCommand((install as InstallWords).nixpkgs),
       };
     }
     return { harness, kind: 'runnable', manager, executable, args, command: display(manager, args) };
@@ -277,6 +278,8 @@ export type ToolInstallOutcome =
 export type ToolInstallProgress =
   | { readonly harness: HarnessKind; readonly stage: 'waiting'; readonly command: string; readonly pinned: boolean }
   | { readonly harness: HarnessKind; readonly stage: 'running'; readonly command: string }
+  /** How far a pinned download is (bytes received, bytes in all): told after every chunk, kept by the progress at most twice a second. */
+  | { readonly harness: HarnessKind; readonly stage: 'bytes'; readonly received: number; readonly total: number }
   | { readonly harness: HarnessKind; readonly stage: 'finished'; readonly outcome: ToolInstallOutcome };
 
 /** Whether a manager's last lines say it needed admin rights it was not given. Matched, never shown. */
@@ -587,7 +590,7 @@ export class ToolInstallService {
     onProgress({ harness, stage: 'running', command });
     let done: Awaited<ReturnType<PinnedInstaller['run']>>;
     try {
-      done = await installer.run();
+      done = await installer.run((received, total) => onProgress({ harness, stage: 'bytes', received, total }));
     } catch (error) {
       done = { installed: false, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -619,4 +622,9 @@ export class ToolInstallService {
         'an install is already running on this machine; wait for it to finish',
       );
   }
+}
+
+/** The nix line shown for a harness: Claude Code is unfree in nixpkgs and needs the form that allows it. */
+function nixManualCommand(nixpkgs: string): string {
+  return nixpkgs === 'claude-code' ? nixUnfreeInstallLine(nixpkgs) : nixInstallLine(nixpkgs);
 }

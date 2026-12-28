@@ -4,7 +4,7 @@ import { SEND_NOW_CHORDS, type SendNowChord } from '@ferretry/core-ferrets/contr
  * HOW CLAUDE CODE IS SENT A MESSAGE WHILE IT WORKS.
  *
  * `C-x C-s` is Claude's `chat:sendNow` (Chat context): it cuts the running turn and submits what the composer holds, as ONE
- * new request. Measured on 2.1.337 (private tmux, private home, a fake model endpoint). Enter mid-turn would hand the text to
+ * new request. Measured on 2.1.337 and again on the pinned 2.1.353 (private tmux, private home, a fake model endpoint): the keys did not change. Enter mid-turn would hand the text to
  * Claude's own queue; `C-x Enter` is `chat:queueSubmit`; and a BARE `C-s` is `chat:stash` ("draft stashed"), which is why the
  * chord is always the pair, pressed as one key press, and never one key of it.
  */

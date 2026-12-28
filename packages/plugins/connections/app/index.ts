@@ -10,10 +10,11 @@ import {
 } from '@ferretry/app';
 import { implementApp, type AppContext } from '@ferretry/kernel/manifest';
 import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
+import { type LinkModePort, type PublishedCarriers, publishLinkMode } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { memberCarriers } from './carriers/member-carriers.ts';
-import { CarrierRouter } from './carriers/router.ts';
+import { CarrierRouter, directAddresses } from './carriers/router.ts';
+import { directNote } from './lib/direct-address.ts';
 import { bundledRelayDirectory, documentRelayDiscovery, relayReadFailed } from './discovery/hosted-relay.ts';
 import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
 import { ConnectionFootView } from './features/connection/connection-foot-view.tsx';
@@ -68,6 +69,8 @@ export interface ConnectionMeasurements {
   connecting?(daemonId: string): boolean;
   /** Walks this machine's carriers again from the top, for a page that should take a carrier that has just appeared. */
   rewalk?(daemonId: string): void;
+  /** A person asked to retry now: what a carrier answered before that is not believed any more. */
+  dialAgain?(daemonId: string): void;
   /** The line to say while the paired direct address stands in for an unreachable relay; `undefined` otherwise. */
   relayFallback?(daemonId: string): string | undefined;
   subscribe(listener: () => void): () => void;
@@ -99,7 +102,14 @@ export function connectFor(ports: ConnectPorts): Connect {
   const known = built.get(ports);
   if (known !== undefined) return known.connect;
   const fresh = buildConnect(ports);
-  built.set(ports, { connect: fresh, withdrawLinkMode: publishLinkMode(fresh.linkMode) });
+  // The mode and the round trip as ever, and the carrier the newest ping crossed: what a picture is paced for (the browser tab reads it).
+  const published: LinkModePort = {
+    linkMode: fresh.linkMode.linkMode,
+    medianRttMs: fresh.linkMode.medianRttMs,
+    subscribe: fresh.linkMode.subscribe,
+    carrierKind: daemonId => fresh.stats.read(daemonId).carrier,
+  };
+  built.set(ports, { connect: fresh, withdrawLinkMode: publishLinkMode(published) });
   connect = fresh;
   return fresh;
 }
@@ -166,6 +176,7 @@ export function buildConnect(
   const stats = new ConnectionStatsLog({ now: ports.now, drops });
   const router = new CarrierRouter({
     health,
+    outages: health,
     drops,
     rtt: linkMode.rtt,
     stats,
@@ -182,8 +193,10 @@ export function buildConnect(
     // A directory that was asked and could not answer is not "no relay": the router says it fell back (quietly).
     relayUndetermined: async () => relayReadFailed(await discovery.fallback()),
     ...(webrtc === undefined ? {} : { webrtc }),
+    seen: () => globalThis.document?.visibilityState !== 'hidden',
     introduce: daemonId => introducers.request(daemonId),
     stored: daemonId => ports.daemons.get(daemonId),
+    introducerLock: daemonId => introducers.lock(daemonId),
     // What a "Tunnel only" walk learned by asking the daemon is kept exactly as a refresh's tunnel is.
     learned: (daemonId, tunnel) => void carrierSets.replaceTunnel(daemonId, tunnel),
     tunnelSwitchedOff: daemonId => {
@@ -207,12 +220,22 @@ export function buildConnect(
   // WebRTC path (R685: no ICE restart; the next dial negotiates afresh over the network the device is on now).
   watchConnectionSignals(signals, {
     reconnecting: () => health.reconnecting(),
-    retryNow: daemonId => health.retryNow(daemonId),
-    networkChanged: () => webrtc?.networkChanged(),
+    retryNow: daemonId => {
+      router.dialAgain(daemonId);
+      health.retryNow(daemonId);
+    },
+    networkChanged: () => {
+      webrtc?.networkChanged();
+      router.networkChanged();
+    },
     checkLiveness: () => router.checkLiveness(),
+    askForLife: () => router.askForLife(),
+    shown: () => router.shown(),
   });
   ports.daemons.registerCache({
     clearDaemon: daemonId => {
+      // First: nothing the router ends may ask through a client of the pairing that is over.
+      introducers.clearDaemon(daemonId);
       router.clearDaemon(daemonId);
       health.clearDaemon(daemonId);
       stats.clearDaemon(daemonId);
@@ -326,10 +349,19 @@ export function buildConnectionsApp(
     const tunnel = daemonId === undefined ? undefined : switches[daemonId];
     const coming =
       tunnel?.kind === 'known' && (tunnel.view.state === 'provisioning' || tunnel.view.state === 'connecting');
-    // Nothing tells a page that a tunnel came up or gave up, so it is asked for as long as it is on its way and on screen.
+    const up = tunnel?.kind === 'known' && tunnel.view.state === 'up';
+    const onRelay = heard?.ok === true && heard.method.kind === 'relay';
+    const onTunnel = heard?.ok === true && heard.method.kind === 'tunnel';
+    const moves = onRelay && walksTunnel(setting);
+    // On the relay although the tunnel was up at the last answer: it may have been switched off at the machine since.
+    const doubted = up && moves;
+    // The first question got no answer (no free place on the relay, a locked machine): it is asked again, slowly.
+    const unanswered = tunnel?.kind !== 'known';
+    // Nothing tells a page that a tunnel came up, gave up or was switched off, so it is asked for while that is open and on screen.
     useEffect(() => {
-      if (!coming || daemonId === undefined || tunnelSwitch === undefined) return;
-      let asked = 0;
+      if (!(coming || doubted || unanswered) || daemonId === undefined || tunnelSwitch === undefined) return;
+      if (doubted) void tunnelSwitch.refresh({ daemonId });
+      let asked = coming ? 0 : TUNNEL_QUICK_ASKS;
       let timer: ReturnType<typeof setTimeout>;
       const askLater = (): void => {
         asked += 1;
@@ -344,14 +376,10 @@ export function buildConnectionsApp(
         drawn = false;
         clearTimeout(timer);
       };
-    }, [coming]);
+    }, [coming, doubted, unanswered]);
     // The page's first winner carries it until it reloads, so a tunnel that comes up later is walked to once, by itself.
-    const onRelay = heard?.ok === true && heard.method.kind === 'relay';
-    const up = tunnel?.kind === 'known' && tunnel.view.state === 'up';
     const seenDown = useRef(false);
     const [cameUp, setCameUp] = useState(false);
-    const onTunnel = heard?.ok === true && heard.method.kind === 'tunnel';
-    const moves = onRelay && walksTunnel(setting);
     useEffect(() => {
       if (tunnel?.kind !== 'known' || daemonId === undefined) return;
       if (!up) seenDown.current = true;
@@ -362,6 +390,7 @@ export function buildConnectionsApp(
       }
     }, [tunnel, up, moves]);
     if (daemonId === undefined) return null;
+    const paired = stored?.get(daemonId);
     return createElement(
       'div',
       { className: 'flex min-w-0 flex-col gap-8', 'data-connection-preference': '' },
@@ -384,6 +413,7 @@ export function buildConnectionsApp(
           // Without an RTCPeerConnection (a browser that switched WebRTC off) the walk passes WebRTC over untried and
           // says so.
           webrtc: webrtc !== undefined,
+          directNote: paired === undefined ? undefined : directNote(directAddresses(paired)),
           // Before the machine has answered nothing is said: "no tunnel yet" would be a guess.
           tunnelNote:
             !published.heard() || carriers.some(c => c.kind === 'tunnel')
@@ -398,6 +428,7 @@ export function buildConnectionsApp(
                   () => tunnelSwitch.set({ daemonId }, true),
                   () => tunnelSwitch.refresh({ daemonId }),
                   {
+                    daemon: daemonId,
                     useNow:
                       moves && measurements.rewalk !== undefined ? () => measurements.rewalk?.(daemonId) : undefined,
                     arrived: cameUp ? (onTunnel ? 'in-use' : 'on') : undefined,
@@ -447,7 +478,14 @@ export function buildConnectionsApp(
       health: outage,
       now,
       // Retry THIS machine's loop at once (the same call a back-online signal makes).
-      ...(health === undefined || daemonId === undefined ? {} : { onRetry: () => health.retryNow(daemonId) }),
+      ...(health === undefined || daemonId === undefined
+        ? {}
+        : {
+            onRetry: () => {
+              measurements.dialAgain?.(daemonId);
+              health.retryNow(daemonId);
+            },
+          }),
       // A relay-only pairing cannot tell a replaced machine from an asleep one, so after a long outage the person is
       // offered pairing again and decides: nothing here changes or removes the stored pairing.
       ...(router === null || daemonId === undefined || !relayOnly(stored?.get(daemonId))
@@ -502,15 +540,12 @@ export function buildConnectionsApp(
  */
 export function carrierWriteBackView(
   writeBack: () => CarrierWriteBack | undefined,
-  /** What this half asks the machine through: its clients, and the tunnel switch that tells "reconnecting" from "gone". */
-  asks: () => Pick<Connect, 'introducers' | 'tunnelSwitch' | 'stats'> | undefined = () => undefined,
+  /** The tunnel switch that tells "reconnecting" from "gone", and the live figures the answers feed. */
+  asks: () => Pick<Connect, 'tunnelSwitch' | 'stats'> | undefined = () => undefined,
 ): (props: BackgroundViewProps) => null {
   return function CarrierWriteBackWatcher({ daemon, client }) {
     useEffect(() => {
       const held = asks();
-      // The router asks this machine through this client (the tunnel lookup, WebRTC's signalling) for as long as it is
-      // paired: the background view is mounted once per paired daemon, whatever screen is open.
-      const release = held?.introducers.attach(daemon, client);
       const writer = writeBack();
       const stop = watchCarriers({
         client,
@@ -523,10 +558,7 @@ export function carrierWriteBackView(
             void held?.tunnelSwitch.refresh({ daemonId: daemon });
         },
       });
-      return () => {
-        stop();
-        release?.();
-      };
+      return stop;
     }, [client, daemon]);
     return null;
   };
@@ -574,6 +606,8 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
     ),
   },
   carriers: ports => [connectFor(ports).router.dialer()],
+  // The router asks a machine through this client (the tunnel lookup, WebRTC's signalling) for as long as it is paired.
+  introducer: ({ daemon, client }) => connect?.introducers.attach(daemon, client),
   pairing: ports => connectFor(ports).pairing,
   // What the one advertisement read said, for a screen with no daemon (first run): the same read the walks use.
   hostedRelay: ports => connectFor(ports).discovery.fallback,

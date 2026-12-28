@@ -71,7 +71,7 @@ export const triageView = (work: WorkBlock | undefined): TriageView | null => {
     },
     { label: 'Spec depth', value: triageDepth(record) },
     { label: 'Goes to', value: ROUTE_TEXT[routeAfterTriage(record)] },
-    { label: 'Find out', value: joined(record.discovery ?? [], 'nothing') },
+    { label: 'Discovery', value: joined(record.discovery ?? [], 'nothing') },
   ];
   if (record.emergency) facts.push({ label: 'Emergency', value: 'yes: stop the harm first' });
   if (record.performance !== undefined) {
@@ -167,7 +167,7 @@ const approvalWords = (facts: VersionFacts, now: number): string | null => {
     facts.approvedVia === 'none'
       ? 'needed no yes'
       : facts.approvedVia === 'owner'
-        ? 'approved by the owner'
+        ? 'approved by you'
         : 'approved by the lead';
   return when === null ? who : `${who}, ${when} ago`;
 };
@@ -191,7 +191,9 @@ const stateWords = (state: WorkSpecState | null, spec: NonNullable<WorkBlock['sp
     case 'approved':
       return state.approver === 'none' || state.approver === null
         ? 'needs no yes'
-        : `approved by the ${state.approver}`;
+        : state.approver === 'owner'
+          ? 'approved by you'
+          : `approved by the ${state.approver}`;
     case 'waiting-owner':
       return 'waiting for your yes';
     case 'waiting-lead':

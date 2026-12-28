@@ -8,6 +8,7 @@ import {
   performPointerAct,
   pointerActParam,
 } from '../../../daemon/pages/pointer-acts.ts';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { staleRefMessage } from '../../../daemon/pages/page-acts.ts';
 
 /** A page that records every Playwright call a pointer act makes, in order, one line each. */
@@ -88,15 +89,19 @@ class FakePage implements PointerPage {
 
   async evaluate<Arg>(pageFunction: (arg: Arg) => void, arg: Arg): Promise<unknown> {
     const scrolled: unknown[] = [];
-    const real = globalThis as unknown as { innerHeight?: number; scrollBy?: unknown };
-    const before = { innerHeight: real.innerHeight, scrollBy: real.scrollBy };
-    real.innerHeight = 800;
-    real.scrollBy = (options: unknown) => scrolled.push(options);
+    // Stood in as own properties, never assigned: happy-dom's window keeps an assigned height for every later file of the process.
+    const stand = (key: string, value: unknown) => {
+      const putBack = rememberOwn(globalThis, key);
+      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+      return putBack;
+    };
+    const putHeightBack = stand('innerHeight', 800);
+    const putScrollBack = stand('scrollBy', (options: unknown) => scrolled.push(options));
     try {
       pageFunction(arg);
     } finally {
-      real.innerHeight = before.innerHeight;
-      real.scrollBy = before.scrollBy;
+      putHeightBack();
+      putScrollBack();
     }
     this.calls.push(`evaluate ${JSON.stringify(scrolled)}`);
     return undefined;
@@ -387,7 +392,7 @@ describe('browser pointer acts', () => {
       act({
         action: 'fill-form',
         fields: [
-          { ref: 'e1', text: 'Ernest' },
+          { ref: 'e1', text: 'Sam' },
           { ref: 'e2', text: 'e@x.com' },
         ],
       }),

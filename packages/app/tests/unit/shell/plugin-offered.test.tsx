@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
-import { usePluginOffered } from '../../../src/shell/app-hooks.ts';
+import { usePluginOff, usePluginOffered } from '../../../src/shell/app-hooks.ts';
 import { mount } from '../../support/dom.ts';
 
 /**
@@ -25,19 +25,37 @@ function shellWith(listed: boolean, standing: Standing): ShellModel {
 }
 
 function Probe() {
-  return <p data-offered={String(usePluginOffered('d', 'pulls'))} />;
+  return <p data-off={String(usePluginOff('d', 'pulls'))} data-offered={String(usePluginOffered('d', 'pulls'))} />;
 }
 
-async function offered(shell: ShellModel | null): Promise<string | null | undefined> {
+async function answer(shell: ShellModel | null, name: string): Promise<string | null | undefined> {
   const mounted = await mount(
     <ShellContext.Provider value={shell}>
       <Probe />
     </ShellContext.Provider>,
   );
-  const value = mounted.container.querySelector('[data-offered]')?.getAttribute('data-offered');
+  const value = mounted.container.querySelector('p')?.getAttribute(name);
   await mounted.unmount();
   return value;
 }
+
+const offered = (shell: ShellModel | null) => answer(shell, 'data-offered');
+const off = (shell: ShellModel | null) => answer(shell, 'data-off');
+
+describe('usePluginOff', () => {
+  test('is true for one the machine says is switched off, and only for that', async () => {
+    expect(await off(shellWith(false, { state: 'blocked', reason: 'off' }))).toBe('true');
+    expect(await off(shellWith(true, { state: 'allowed' }))).toBe('false');
+    expect(await off(shellWith(true, { state: 'blocked', reason: 'unread' }))).toBe('false');
+    expect(await off(null)).toBe('false');
+  });
+
+  test('a machine that never heard of the plugin has not switched it off, though it is not offered there', async () => {
+    const older = shellWith(true, { state: 'blocked', reason: 'missing' });
+    expect(await off(older)).toBe('false');
+    expect(await offered(older)).toBe('false');
+  });
+});
 
 describe('usePluginOffered', () => {
   test('a plugin the daemon runs is offered', async () => {

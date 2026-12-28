@@ -144,7 +144,7 @@ describe('Create a project', () => {
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     expect(must(mounted.container.querySelector('[data-github-skip-line]'), 'the line').textContent).toBe(
-      'Until you set this up, ferrets here push with your own SSH setup, unchecked.',
+      'Without one, ferrets use the Git access this computer already has.',
     );
     await press(button(mounted, 'Skip for now'));
     await step(mounted, 'defaults');
@@ -155,13 +155,61 @@ describe('Create a project', () => {
     await mounted.unmount();
   });
 
-  it('says there is nothing to set when the repos are not on GitHub, and Next is just Next', async () => {
+  it('says nothing about what is missing while the accounts are still being read, and Next stays dark', async () => {
+    const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN), [ACCOUNTS]: () => new Promise(() => {}) })));
+    await createAt(mounted);
+    expect(mounted.container.querySelector('[data-github-missing]')).toBeNull();
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a failed read of the accounts never leaves a dead page: Next is lit and goes on', async () => {
+    const mounted = await mount(
+      page(base([], { [REPOS]: scanned(LANTERN), [ACCOUNTS]: () => Promise.reject(new Error('the machine is down')) })),
+    );
+    await createAt(mounted);
+    await settled(mounted, c => c.querySelector('[data-create-accounts-error]') !== null, 'the read failure');
+    expect(mounted.container.querySelector('[data-github-missing]')).toBeNull();
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'defaults');
+  });
+
+  it('with accounts here and none picked or linked, the line under the list says to pick, then to press Use this account; Next is dark', async () => {
+    const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN) })));
+    await createAt(mounted);
+    await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
+    const line = () => mounted.container.querySelector('[data-github-missing]')?.textContent;
+    expect(line()).toBe('Pick an account, or skip for now.');
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
+    await interact(async () =>
+      must(mounted.container.querySelector<HTMLInputElement>('[data-choice="github-2"] input'), 'the row').click(),
+    );
+    expect(line()).toBe('Press Use this account, or skip for now.');
+    // The line stands under the button it speaks of, in the page, not in the footer over Next.
+    const use = must(mounted.container.querySelector('[data-github-use]'), 'the Use button');
+    const missing = must(mounted.container.querySelector('[data-github-missing]'), 'the line');
+    expect(use.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mounted.container.querySelector('[data-step-note] [data-github-missing]')).toBeNull();
+  });
+
+  it('with no account listed the line says to connect one, and Next is lit', async () => {
+    const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN), [ACCOUNTS]: [] })));
+    await createAt(mounted);
+    await settled(mounted, c => c.querySelector('[data-github-connect]') !== null, 'the card');
+    expect(mounted.container.querySelector('[data-github-missing]')?.textContent).toBe(
+      'Connect an account, or skip for now.',
+    );
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('with no GitHub repo here still offers the accounts and the connect card, says why, and Next goes on untouched', async () => {
     const calls: Call[] = [];
     const mounted = await mount(page(base(calls)));
     await createAt(mounted);
-    expect(must(mounted.container.querySelector('[data-github="none"]'), 'the line').textContent).toBe(
-      "No GitHub repos here. You can set this later in the project's settings.",
+    expect(must(mounted.container.querySelector('[data-github-no-repos]'), 'the line').textContent).toBe(
+      'No GitHub repos here yet. The account you pick is used when one comes.',
     );
+    expect(mounted.container.querySelector('[data-github-connect], [data-github-accounts]')).not.toBeNull();
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     await press(button(mounted, 'Next'));
     await step(mounted, 'defaults');
@@ -283,6 +331,47 @@ describe('Create a project', () => {
   });
 });
 
+describe('Next opens a typed path first', () => {
+  const typedNext = async (calls: Call[], answer: (call: Call) => unknown) => {
+    const mounted = await mount(page(base(calls, { [FOLDERS]: answer })));
+    await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await settled(mounted, () => !(button(mounted, 'Next') as HTMLButtonElement).disabled, 'Next unlocked');
+    await press(must(mounted.container.querySelector('[data-explorer-bar-switch]'), 'the pencil'));
+    const field = must(mounted.container.querySelector<HTMLInputElement>('[data-explorer-bar] input'), 'the field');
+    await interact(() => typeInto(field, '/home/k/typed'));
+    await press(button(mounted, 'Next'));
+    return mounted;
+  };
+
+  it('found: the typed folder is the project folder, in the same press', async () => {
+    const calls: Call[] = [];
+    const mounted = await typedNext(calls, (call: Call) => listing(call.query?.path ?? '/home/k/scratch'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await pastRepos(mounted);
+    expect(calls.find(call => call.route === REGISTER)?.body).toEqual({
+      kind: 'existing-folder',
+      path: '/home/k/typed',
+    });
+    await mounted.unmount();
+  });
+
+  it('refused: the sentence stands, the step stays and nothing is registered', async () => {
+    const calls: Call[] = [];
+    const mounted = await typedNext(calls, (call: Call) => {
+      if (call.query?.path === '/home/k/typed')
+        return refusal(403, 'that folder is not there, or cannot be read', 'folder_refused');
+      return listing(call.query?.path ?? '/home/k/scratch');
+    });
+    await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
+    expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toContain('Nothing was chosen');
+    expect(mounted.container.querySelector('[data-create-step="folder"]')).not.toBeNull();
+    expect(calls.some(call => call.route === REGISTER)).toBe(false);
+    await mounted.unmount();
+  });
+});
+
 describe('the broad-root warning on the folder step (F6061 U4)', () => {
   it('is shown, beside the Next that registers it, when the open folder is the disk or a home; an ordinary folder has none', async () => {
     const broad = {
@@ -298,10 +387,14 @@ describe('the broad-root warning on the folder step (F6061 U4)', () => {
     const mounted = await mount(page(base([], { [FOLDERS]: broad })));
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    // Not on arrival: the warning comes when the person presses Next on it, and Next stays pressable.
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
+    await press(button(mounted, 'Next'));
+    await settled(mounted, c => c.querySelector('[data-explorer-broad]') !== null, 'the warning after Next');
     expect(must(mounted.container.querySelector('[data-explorer-broad]'), 'the warning').textContent).toContain(
       BROAD_ROOT_WARNING,
     );
-    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
     await mounted.unmount();
     const plain = await mount(page(base([])));
     await press(must(plain.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));

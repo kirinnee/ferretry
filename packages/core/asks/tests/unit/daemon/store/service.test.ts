@@ -75,6 +75,53 @@ test('the start-up kick indexes an ask a crash left marked: no write and no sear
   expect(found.partial).toBe(false);
 });
 
+describe('since when a notice says what it says', () => {
+  test('a ferret’s row says it once the words are newer than the raise: reworded, or its item finished; the computer’s and an unchanged one do not', async () => {
+    const rig = await fresh();
+    const mine = rig.service().view('f1');
+    const of = (n: number, extra: Partial<RaiseInput> = {}): RaiseInput =>
+      ask(n, { raisedBy: 'agent', from: 'f1', about: { kind: 'ferret', ref: 'f1' }, ...extra });
+    const standing = (requestId: string) => ({ requestId, raiseKey: 'bench', mode: 'standing' as const });
+    const still = await mine.raise(of(1, { kind: 'notice' }), { requestId: 'n1' });
+    const reworded = await mine.raise(of(2, { kind: 'notice' }), standing('n2'));
+    const finished = await mine.raise(of(3), { requestId: 'n3' });
+    const machine = rig.service().view('plugin-a');
+    const computer = await machine.raise(ask(4, { kind: 'notice' }), standing('n4'));
+    await mine.raise(of(2, { kind: 'notice', why: 'other words' }), standing('n5'));
+    await rig.service().finish(finished, 'It is painted.', { requestId: 'n6', by: 'f1' });
+    await machine.raise(ask(4, { kind: 'notice', why: 'other words' }), standing('n7'));
+    const rows = (
+      await rig
+        .service()
+        .view('agenda')
+        .find({ state: ['open'] })
+    ).rows;
+    const said = (ref: AskRef) => {
+      const row = rows.find(each => each.id === ref);
+      return row === undefined ? 'no row' : row.saidAt === undefined ? 'nothing' : row.saidAt > row.at;
+    };
+    expect([still, reworded, finished, computer].map(said)).toEqual(['nothing', true, true, 'nothing']);
+  });
+});
+
+describe('a bare Got it on a notice', () => {
+  test('is recorded like any other answer and typed into no ferret; one with words is told to it', async () => {
+    const rig = await fresh();
+    const owner = rig.service().view('agenda');
+    const notice = (n: number): RaiseInput =>
+      ask(n, { kind: 'notice', raisedBy: 'agent', from: 'f1', about: { kind: 'ferret', ref: 'f1' } });
+    const told = await rig.service().view('f1').raise(notice(1), { requestId: 'n1' });
+    const spoken = await rig.service().view('f1').raise(notice(2), { requestId: 'n2' });
+    await owner.answer(told, { effect: 'done', version: 1 }, { requestId: 'q1', ...OWNER });
+    await owner.answer(spoken, { effect: 'done', text: 'Tell Mira too.', version: 1 }, { requestId: 'q2', ...OWNER });
+    expect([(await owner.show(told))?.state, (await owner.show(spoken))?.state]).toEqual(['answered', 'answered']);
+    const queued = await rig.db().read<{ payload: string }>('SELECT payload FROM outbox LIMIT 10');
+    const payloads = queued.ok ? queued.value.map(row => row.payload) : [];
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).toContain(`^${spoken}`);
+  });
+});
+
 describe('wake', () => {
   test('a snooze that ran out is cleared, the version moves and a change is published; a second wake finds nothing', async () => {
     const rig = await fresh();
@@ -203,6 +250,10 @@ describe('answers, closes and the machine’s own verbs', () => {
       's1',
     ]);
     expect(queued.ok && queued.value.every(row => row.effect_id.startsWith('deliver:an_'))).toBe(true);
+    // The dismissal waits for a ferret that is stopped (`hold`): "no answer is needed" never starts one. An answer does.
+    const holds = queued.ok ? queued.value.map(row => JSON.parse(row.payload) as { hold?: boolean; text: string }) : [];
+    expect(holds.filter(each => each.hold === true).map(each => each.text.includes('Ask 2'))).toEqual([true]);
+    expect(holds.filter(each => each.hold === undefined).map(each => each.text.includes('Blue'))).toEqual([true]);
   });
 
   test('the owner’s resolve and dismiss on a machine ask are acts; a note becomes a message; a closed ask is left alone', async () => {
@@ -287,6 +338,25 @@ describe('answers, closes and the machine’s own verbs', () => {
     expect(await vault.tell?.('s1', 'hello', 'send-1')).toBe('queued');
     expect(await vault.tell?.('s1', 'hello', 'send-1')).toBe('known');
     expect(await failure(vault.tell?.('s1', 'other', 'send-1'))).toBeInstanceOf(AskConflictError);
+  });
+
+  test('tell: a send that asks to hold writes hold true AND the time it was told into one payload, and a plain send the time alone', async () => {
+    const rig = await fresh();
+    const vault = rig.service().view('vault');
+    await vault.tell?.('s1', 'a notice', 'held-1', { hold: true });
+    await vault.tell?.('s1', 'an order', 'plain-1');
+    const read = await rig
+      .db()
+      .read<{ effect_id: string; payload: string }>(
+        'SELECT effect_id, payload FROM outbox ORDER BY effect_id LIMIT 10',
+      );
+    const payloads = Object.fromEntries(
+      (read.ok ? read.value : []).map(row => [row.effect_id, JSON.parse(row.payload)]),
+    );
+    // `hold` keeps a stopped ferret stopped; `at` keeps one that was stopped AFTER the line from being started by it.
+    const at = expect.stringMatching(/^\d{4}-\d\d-\d\dT/u);
+    expect(payloads['tell:vault:held-1']).toEqual({ ferret: 's1', text: 'a notice', at, hold: true });
+    expect(payloads['tell:vault:plain-1']).toEqual({ ferret: 's1', text: 'an order', at });
   });
 });
 
@@ -448,5 +518,13 @@ describe('closeIfRevision', () => {
       await failure(other.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'x1' })),
     ).toBeInstanceOf(AskForbiddenError);
     expect((await api.show(ref))?.state).toBe('open');
+  });
+});
+
+describe('openTaskLinks', () => {
+  test('is one read of the open questions that name a task: none on a new store, and a page that asks for nothing is still one pair wide', async () => {
+    const rig = await fresh();
+    expect(await rig.service().openTaskLinks(undefined, 5)).toEqual({ rows: [], next: null });
+    expect(await rig.service().openTaskLinks({ id: 7, task: 'F1' }, 0)).toEqual({ rows: [], next: null });
   });
 });

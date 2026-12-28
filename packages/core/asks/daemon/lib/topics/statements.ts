@@ -150,23 +150,29 @@ function versionOf(id: number, version: number, at: string, write: ObjectWrite):
 
 /**
  * The whole write of an existing object: the row, the document and a new version, only when nobody moved it first. `reopen` brings
- * back what was parked: an archived topic is open again, and an answered agenda whose thread moved on waits for its owner again.
+ * back what was parked: an archived topic is open again, and an answered agenda whose thread moved on is open again, waiting for whoever
+ * `turn` says (`new-need.ts`): its owner when the new round asks something, its ferret when it does not.
  */
 export function rewriteObject(input: {
   readonly id: number;
   readonly version: number;
   readonly write: ObjectWrite;
   readonly reopen: boolean;
+  /** Whose turn an agenda is from now on; absent: a reopened one is its owner's, any other keeps its turn. */
+  readonly turn?: 'owner' | 'ferret' | undefined;
   readonly at: string;
 }): Statement[] {
   const { id, version, write, at } = input;
   // A topic written again after it was archived is back as of now (`closed_at` then says when, so the pruning's clock restarts); an
-  // agenda whose thread moves on is open and waits for its owner again.
+  // agenda whose thread moves on is open again.
+  const turn = input.turn === 'ferret' ? "'ferret'" : "'owner'";
   const reopening = input.reopen
     ? ", state = 'open', waiting = " +
-      (write.kind === 'topic' ? "'ferret', closed_at = ?" : "'owner', closed_at = NULL") +
+      (write.kind === 'topic' ? "'ferret', closed_at = ?" : `${turn}, closed_at = NULL`) +
       ', close_reason = NULL, answer_json = NULL, answered_by = NULL, snoozed_until = NULL'
-    : '';
+    : input.turn === undefined
+      ? ''
+      : `, waiting = ${turn}`;
   return [
     {
       sql: `UPDATE asks SET title = ?, why = ?, context = ?, urgency = ?, summary = ?, wording = ?, version = version + 1${reopening}
@@ -254,13 +260,21 @@ export const archiveTopic = (id: number, at: string, cutoff: string, version: nu
 });
 
 /**
+ * The SQL of the one guard: true when the asks row is NOT a topic the owner closed. `table` is the alias of the asks row in the statement.
+ * It reads the newest version row twice by its key (`ask_versions` is keyed by ask and version).
+ */
+const notClosedByOwnerSql = (table: string): string => `NOT (${table}.state = 'archived'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.by') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS 'owner'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.v') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS ${table}.version)`;
+
+/**
  * An agenda written on a topic brings the topic back in the same transaction: an archived topic is open again (its version moves, so
  * a reader's etag is refused), an open one is left as it is. Changes no row when the topic is gone or is no topic, which refuses the write.
  */
 export const wakeTopic = (id: number, at: string): Statement => ({
   sql: `UPDATE asks SET closed_at = CASE WHEN state = 'archived' THEN ? ELSE closed_at END,
           version = version + CASE WHEN state = 'archived' THEN 1 ELSE 0 END, state = 'open'
-        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived')`,
+        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived') AND ${notClosedByOwnerSql('asks')}`,
   params: [at, id],
   expectChanges: 1,
 });
@@ -295,7 +309,15 @@ export interface TopicProjection {
   readonly tabs: readonly ProjectedTab[];
   readonly autonomy?: TopicBody['autonomy'];
   readonly pinned: TopicBody['pinned'];
+  /**
+   * Where the GOAL of a topic is kept. A build of before the goal reads a topic strictly and refuses a key it does not know, but it writes the
+   * row's own premise over this one, so a topic with a goal still opens there after a step back.
+   */
+  readonly premise?: { readonly goal: string };
 }
+
+/** The goal a stored document holds. */
+export const storedGoal = (document: Pick<TopicProjection, 'premise'>): string | undefined => document.premise?.goal;
 
 /** The projection an object row holds (none when the item was never written whole as a topic). */
 export const projectionOf = (object: Pick<ObjectDb, 'body_json'> | undefined): TopicProjection => {

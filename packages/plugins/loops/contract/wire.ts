@@ -17,7 +17,7 @@ export const RUN_STATES = ['queued', 'starting', 'running', 'done', 'failed', 's
 export const RunStateSchema = z.enum(RUN_STATES);
 export type RunState = z.infer<typeof RunStateSchema>;
 
-/** What the run's ferret reports (`fy loop report --outcome …`); `no-report` is the runner's own word for silence. */
+/** What the run's ferret reports (its closing words); `no-report` is the runner's own word for silence. */
 export const RUN_OUTCOMES = ['changed', 'nothing', 'blocked', 'needs-owner', 'done', 'no-report'] as const;
 export const RunOutcomeSchema = z.enum(RUN_OUTCOMES);
 export type RunOutcome = z.infer<typeof RunOutcomeSchema>;

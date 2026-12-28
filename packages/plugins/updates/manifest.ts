@@ -1,10 +1,12 @@
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { FerretChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import {
   AUDIT,
   CONFIGURE,
   GUARD_NONE,
+  PRESS_UPDATE,
   SKIP_READ,
   UPDATES_WORDS,
   UpdateAvailable,
@@ -13,6 +15,7 @@ import {
   UPDATES_CONFIG,
   UPDATES_LATEST,
   UPDATES_LOG,
+  UPDATES_PRESSES,
   UPDATES_REPORT,
   USE,
 } from './contract/index.ts';
@@ -52,6 +55,27 @@ export default definePlugin({
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
       }),
+      // The preview's update, for an app of ANY build: both answers have a frozen form (`UpdateDoor`), and both are given while the
+      // computer is locked. The press asks no passkey: it carries nothing, and starts only the newest official build (`PRESS_UPDATE`).
+      route('GET /v1/update-door', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        unlockExempt: true,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/update-door', {
+        naturallyIdempotent: 'a press while an update runs starts nothing and answers that it runs',
+        minimum: 'operator',
+        caller: 'person',
+        capability: PRESS_UPDATE,
+        unlockExempt: true,
+        noStore: true,
+        audit: { record: AUDIT.updateStarted },
+        guard: GUARD_NONE,
+      }),
       // Restart the daemon (the plugin switch's "Restart now"): admitted and recorded as an update is, because it too
       // changes what runs on the machine. Started through the client's own `daemon restart`, never by the daemon alone.
       route('POST /v1/daemon/restart', {
@@ -60,6 +84,24 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'person',
         capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+      }),
+      // The copies the updates left beside the Ferretry folder. Deleting is the owner's, with a passkey given for exactly that on a governed device.
+      route('GET /v1/daemon/update/copies', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/daemon/update/copies/delete', {
+        naturallyIdempotent: 'it names the copies it deletes, so a repeat finds none of them and deletes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...CONFIGURE.fleet, act: STEP_UP_ACTS.deleteOlderCopies },
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
@@ -96,7 +138,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [UPDATES_LATEST, UPDATES_REPORT, UPDATES_LOG],
+    state: [UPDATES_LATEST, UPDATES_REPORT, UPDATES_PRESSES, UPDATES_LOG],
     config: [UPDATES_CONFIG as ConfigDef],
     readModels: ['status'],
     publishes: [UpdateAvailable, UpdateFinished],
@@ -107,7 +149,7 @@ export default definePlugin({
   doctor: ['update'],
 
   permissions: {
-    network: ['api.github.com', 'github.com', 'objects.githubusercontent.com'],
+    network: ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'],
     spawn: ['nix', 'brew', 'dpkg', 'rpm', 'apt-get', 'dnf', 'yum', 'readlink'],
     updateHost: true,
   },

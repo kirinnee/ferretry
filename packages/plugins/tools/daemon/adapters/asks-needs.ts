@@ -64,16 +64,14 @@ export class AsksNeeds implements NeedAsks {
           update === undefined
             ? `${who} wants the tool ${clipAtWord(tool, 12)}`
             : `${who} wants to update ${clipAtWord(tool, 10)}`,
-        // The ask's page shows this and not the context, so what an Allow changes is said here, ahead of the ferret's words. Its
-        // first line says what Allow does; every line after it is a point.
+        // The ask's page shows this and not the context, so what an Approve changes is said here, ahead of the ferret's words. Its
+        // first line says what Approve does; every line after it is a point.
         why: clipLines(
           [
             update === undefined
-              ? clipAtWord(`Allow installs ${tool} in ${project.name}. Not now installs nothing.`, NOTICE_LINE_LENGTH)
-              : clipAtWord(
-                  `Allow updates ${tool} to ${version} in ${project.name}. Not now changes nothing.`,
-                  NOTICE_LINE_LENGTH,
-                ),
+              ? clipAtWord(`It is installed in ${project.name} once you approve.`, NOTICE_LINE_LENGTH)
+              : clipAtWord(`It is updated to ${version} in ${project.name} once you approve.`, NOTICE_LINE_LENGTH),
+            `- Tool: ${tool}`,
             `- Project: ${project.name}`,
             ...request.about,
             '',
@@ -85,8 +83,8 @@ export class AsksNeeds implements NeedAsks {
         context: ['Tool', ...request.about.map(line => `- ${line}`)].join('\n'),
         howToResolve:
           update === undefined
-            ? `Allow installs ${tool} in ${project.name}; ${who} can then use it with \`fy tool run ${tool} -- …\` (once any sign-in it needs is done) and has it on its path from its next start. Not now installs nothing.`
-            : `Allow updates ${tool} to ${update.approval.to.version ?? 'the newer version'} in ${project.name} only; \`fy tool undo ${tool}\` goes back. Not now changes nothing.`,
+            ? `Approve installs ${tool} in ${project.name}; ${who} can then use it with \`fy tool run ${tool} -- …\` (once any sign-in it needs is done) and has it on its path from its next start. Reject installs nothing.`
+            : `Approve updates ${tool} to ${update.approval.to.version ?? 'the newer version'} in ${project.name} only; \`fy tool undo ${tool}\` goes back. Reject changes nothing.`,
         about: { kind: 'ferret', ref: ferret },
         from: ferret,
         raisedBy: 'daemon',

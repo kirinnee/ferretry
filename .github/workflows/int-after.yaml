@@ -53,10 +53,10 @@ name: Integration (5.0-after)
 #   - there is NO full visual grid: owner order 2026-12-22 ("remove 99% of the browser tests"): the ~90 browser tests that remain run in
 #     the integration set like every other test, in ONE part of their own, and their count only goes up with a written reason
 #     (scripts/ci/browser-tests.ts, config/browser-tests.tsv). Git keeps the rest;
-#   - the performance tier (`perf` below, scripts/ci/test.sh perf) runs here and on `main`, never on a pull request that is not a
-#     train head, and a red one makes the night red;
+#   - the speed checks (the performance tier) are NOT here: they run once a day in their own workflow, perf-daily.yaml, whose red day
+#     has its own issue (docs/standards/ci-cd, "The daily speed check");
 #   - a red night opens or comments on ONE issue assigned to the named owner (FY_NIGHTLY_OWNER, set once below), with the failing
-#     shards, files and the perf result. Change the name there and nowhere else.
+#     shards and files. Change the name there and nowhere else.
 # Its `schedule` (3 AM Pacific) fires only once this file is on the default branch (a file on another branch never fires one), so until then the lane lead dispatches one run a day; the push
 # trigger below still runs it at most once per 2 h window.
 env:
@@ -184,61 +184,6 @@ jobs:
             coverage/ci/int/*.expected
           if-no-files-found: warn
 
-  # THE PERFORMANCE TIER, nightly: every speed or size budget (bunfig.perf.toml), as ci.yaml's `perf` job runs it on `main`, but as a MATRIX OF
-  # PARTS (`matrix.parts` jobs, each a quiet 4x8 with two processes): ONE job over all 146 files never finished - 25 minutes of test time
-  # (11-14 min on two processes) plus the second run of the ~12 files that fail, one by one, ~80 s each, against a 20-minute cap: four dispatched
-  # runs in a row were cancelled with the files still going and nothing in the log said which (docs/standards/ci-cd, "Why the performance tier is
-  # parts"). Each part is the files of `scripts/ci/perf-split.ts part <i>/<n>` (longest-first by config/perf-seconds.tsv, every file exactly once
-  # across the parts; a part that cannot be computed fails and never runs the whole tier or nothing), is bounded in itself, and says what it is doing as it does it:
-  #   - every file prints "▶ ... file i/n: <path>" before and "■ ... exit <code> in <s> s" after, to the job log, live (perf-run-files.sh);
-  #   - a file has a hard wall cap (`FY_PERF_FILE_SECONDS`) and a silent one is killed after `FY_TEST_STALL_SECONDS`: the kill NAMES the file and the share goes on;
-  #   - the second run of the failing files has a time budget (`FY_PERF_RERUN_SECONDS`): a file it has no time for stays failed and is named;
-  #   - `timeout-minutes` is only the last backstop. It is 15, not raised: a part ends in well under 10 minutes (measured on the test servers: 2.7 to 6 min, see docs/standards/ci-cd).
-  # A failing file is re-run ONCE (scripts/ci/perf-tier.sh) and fails its part only if it fails again; the verdict job reads the result of the
-  # whole matrix (any part red = red). Each part uploads `perf-results-<part>`. `matrix.parts` and the `matrix.part` list are one fact: scripts/ci/perf-split.test.ts fails when they differ.
-  perf:
-    name: Performance Tests (${{ matrix.part }}/${{ matrix.parts }})
-    needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4, 5, 6]
-        # How many parts there are: the one number every part divides the files by (perf-split.test.ts: it is the length of `part`).
-        parts: [6]
-    runs-on:
-      [
-        nscloud-ubuntu-24.04-amd64-4x8-with-cache,
-        nscloud-cache-tag-ferretry-nix,
-        nscloud-cache-size-10gb,
-        nscloud-cache-allow-commit-from-main,
-      ]
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/install-nix
-      - name: Choose where the test homes live
-        run: ./scripts/ci/test-tmp-base.sh
-      - name: Run the perf tier (part ${{ matrix.part }}/${{ matrix.parts }})
-        env:
-          FY_CI_PERF_PARALLEL: '2'
-          FY_PERF_PART: ${{ matrix.part }}/${{ matrix.parts }}
-          FY_PERF_FILE_SECONDS: '360'
-          FY_PERF_RERUN_SECONDS: '150'
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh perf
-      - name: Upload perf results
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: perf-results-${{ matrix.part }}
-          path: coverage/perf/
-          if-no-files-found: warn
-
   # THE FULL COUNTS, nightly: the tests that run a sample in the blocking run and the whole family with FY_TEST_FULL=1 (config/full-tests.txt:
   # 8 integration files, 5 unit files; ~18 min one after another, ~7 side by side on this runner). Never blocks a merge; a red job makes the
   # night red and the verdict files the issue. It runs on a DISPATCH only, never on a push to the base branch (owner, like every other red night). A new full version must be listed: Static fails otherwise.
@@ -307,7 +252,7 @@ jobs:
   # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
-    needs: [gate, int-shards, int, perf, full-counts]
+    needs: [gate, int-shards, int, full-counts]
     if: ${{ always() && (needs.int.result != 'skipped' || github.event_name == 'push') }}
     concurrency:
       group: ${{ github.workflow }}-verdict
@@ -334,7 +279,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          FY_NIGHTLY_PERF_RESULT: ${{ needs.perf.result }}
           FY_NIGHTLY_FULL_RESULT: ${{ needs.full-counts.result }}
       - name: Upload the per-shard file lists
         if: always()
@@ -385,3 +329,26 @@ jobs:
     uses: ./.github/workflows/rolling-preview.yaml
     with:
       sha: ${{ github.sha }}
+
+  # THE NIGHTLY SERVED-APP CHECK. A Cloudflare helper in front of an accepted address (Email Address Obfuscation, analytics, a script
+  # helper) can be switched on LATER and change the bytes the app is served as, which the app then refuses. Once a night, every
+  # accepted address must serve the signed release byte for byte (scripts/ci/check-served-app.sh; pwa-pages-v5.yaml's `served-app`
+  # runs the same check after each deploy). Only the schedule (and a dispatch of this file) runs it, never a push. It holds no secret.
+  served-app:
+    name: The served app is the signed release
+    timeout-minutes: 15
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Check every accepted address
+        run: |
+          set -euo pipefail
+          origins="$(./scripts/ci/hosted-app-origin.sh --accepted)"
+          while IFS= read -r origin; do
+            ./scripts/ci/check-served-app.sh "${origin}"
+          done <<<"${origins}"

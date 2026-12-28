@@ -12,6 +12,7 @@
     ".": "./src/index.ts",
     "./plugin-kit": "./src/plugin-kit/index.ts",
     "./ui": "./src/ui/index.ts",
+    "./ui/image-viewer": "./src/ui/image-viewer.tsx",
     "./testing": "./src/testing/index.ts",
     "./testing/router": "./src/testing/router.tsx",
     "./testing/shell": "./src/testing/shell.ts",

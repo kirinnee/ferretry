@@ -195,7 +195,7 @@ export class SpeakerLock {
   /** No question opens before this (stream clock): set by every answer. */
   private coolUntil: number | undefined;
 
-  constructor(private readonly t: SpeakerThresholds = SPEAKER_THRESHOLDS) {}
+  constructor(public t: SpeakerThresholds = SPEAKER_THRESHOLDS) {}
 
   get state(): 'learning' | 'locked' {
     return this.voiceprints.length > 0 && this.learned >= this.t.enrolSeconds ? 'locked' : 'learning';

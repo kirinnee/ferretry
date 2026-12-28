@@ -3,10 +3,12 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { type ReactElement, type ReactNode, use } from 'react';
 import { PROSE_TAKERS, provideToShell, registeredProse } from '../../../src/connect/provides.ts';
 import { ProseView, STAND_IN_PARSE_LIMIT } from '../../../src/prose/prose-view.tsx';
+import { ReferenceSurfaceProvider, useReferenceSurface } from '../../../src/references/reference-surface.tsx';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import type { Standing } from '../../../src/client/inventory.ts';
 import { type ViewPlace, WithViewPlace } from '../../../src/shell/view-place.tsx';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { TextLink } from '../../../src/ui/external-link.tsx';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
 import { entryOf, manifestOf } from '../shell/frame-fixtures.tsx';
 
@@ -43,6 +45,7 @@ const inShell = (surfaces: readonly SurfaceEntry[], child: ReactNode, standings:
     surfaces,
     standing: (_daemon: string, id: string): Standing => standings[id] ?? { state: 'allowed' },
     subscribe: () => () => undefined,
+    linkProvision: () => undefined,
   };
   return (
     <ShellContext.Provider value={{ runtime } as unknown as ShellModel}>
@@ -55,6 +58,55 @@ let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+});
+
+describe('a text of strangers', () => {
+  /** A provided view that says what the surface it stands in lends, and draws one link. */
+  const reader = (): SurfaceEntry => {
+    const manifest = manifestOf('conversation', { ui: { screens: [] } });
+    return entryOf(
+      manifest,
+      provideToShell(implementApp(manifest, { build: () => ({}) }), {
+        prose: function Reader({ text }) {
+          return (
+            <section data-lent={Object.keys(useReferenceSurface()).join(',')}>
+              <TextLink href="https://example.com/real">{text}</TextLink>
+            </section>
+          );
+        },
+      }),
+    );
+  };
+  const around = (child: ReactNode) => (
+    <ReferenceSurfaceProvider surface={{ onNavigate: () => undefined, onSkillOpen: () => undefined }}>
+      {child}
+    </ReferenceSurfaceProvider>
+  );
+  const strangers = { standIn: <em>by itself</em> };
+
+  test('is lent nothing of the chat it stands in, and a link says where it goes', async () => {
+    view = await mount(inShell([reader()], around(<ProseView text="my bank" strangers={strangers} />)));
+    expect(view.container.querySelector('section')?.getAttribute('data-lent')).toBe('');
+    expect(view.container.querySelector('[data-link-address]')?.textContent).toBe(' (https://example.com/real)');
+    await view.unmount();
+    // Words that are the address already are not said twice, and a ferret's text is as it was.
+    view = await mount(inShell([reader()], <ProseView text="https://example.com/real" strangers={strangers} />));
+    expect(view.container.querySelector('[data-link-address]')).toBeNull();
+    await view.unmount();
+    view = await mount(inShell([reader()], around(<ProseView text="my bank" />)));
+    expect(view.container.querySelector('section')?.getAttribute('data-lent')).toBe('onNavigate,onSkillOpen');
+    expect(view.container.querySelector('[data-link-address]')).toBeNull();
+  });
+
+  test('is never read by the shell’s own Markdown: where nobody may draw it, the surface’s own drawing stands', async () => {
+    view = await mount(
+      inShell([reader()], <ProseView text="**bold** ![x](https://example.com/x.png)" strangers={strangers} />, {
+        conversation: OFF,
+      }),
+    );
+    expect(view.container.textContent).toBe('by itself');
+    expect(view.container.querySelector('strong, img')).toBeNull();
+  });
 });
 
 describe('shell.prose', () => {
@@ -146,6 +198,27 @@ describe('shell.prose', () => {
     );
     expect(view.container.querySelector('section')).toBeNull();
     expect(view.container.querySelector('.md strong')?.textContent).toBe('bold');
+  });
+
+  test('leads to a page of the same document in the shell Markdown too, and leaves every other link as it was', async () => {
+    const opened: string[] = [];
+    const pageLink = (href: string) =>
+      href === 'rain.md' ? { title: 'Rain', href: '/d/x?page=rain', open: () => void opened.push(href) } : null;
+    view = await mount(
+      <ReferenceSurfaceProvider surface={{ pageLink }}>
+        <ProseView text="[the rain](rain.md) and [the web](https://a.example/x)" />
+      </ReferenceSurfaceProvider>,
+    );
+    const [page, web] = [...view.container.querySelectorAll('a')];
+    expect(page?.getAttribute('href')).toBe('/d/x?page=rain');
+    expect(page?.getAttribute('title')).toBe('Rain');
+    expect(web?.getAttribute('href')).toBe('https://a.example/x');
+    const press = (init: MouseEventInit) =>
+      interact(() => void page?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
+    await press({ metaKey: true });
+    expect(opened).toEqual([]);
+    await press({});
+    expect(opened).toEqual(['rain.md']);
   });
 
   test('draws the Markdown while the provided view loads, then swaps to it', async () => {

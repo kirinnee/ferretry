@@ -18,6 +18,7 @@ import type { DraftSent } from '../../contract/index.ts';
 import { attachmentErrorMessage } from './attachments.ts';
 import { fullJitterDelay } from '../features/outbox-backoff/full-jitter.ts';
 import { carrierDelivery, withReferences } from './seam.ts';
+import { plainName } from '../../contract/stored-file-names.ts';
 
 /** A file chosen for a message that has not been uploaded yet; it goes up as part of the drain, before the send. */
 export interface OutboxFile {
@@ -42,6 +43,10 @@ export interface OutboxEntry {
   readonly references?: readonly string[];
   /** Files already on the daemon. */
   readonly attachmentIds: readonly string[];
+  /** The name each of `attachmentIds` goes by in this message, in the same order (the number a person wrote). Absent: the stored names. */
+  readonly attachmentNames?: readonly string[];
+  /** What each uploaded file is called and its type, kept beside its id so the bubble can draw it before the machine's record lists it. */
+  readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   /** Files still to upload; emptied (into `attachmentIds`) as each one goes up. */
   readonly files: readonly OutboxFile[];
   /** The explicit "send now" — the daemon's `now` flag; it keeps the message's place in the order. */
@@ -108,12 +113,14 @@ export interface OutboxSender {
     input: {
       readonly message: string;
       readonly attachmentIds?: string[];
+      readonly attachmentNames?: string[];
       readonly now?: boolean;
       readonly sharedDraft?: DraftSent;
     },
     requestId: string,
   ): Promise<unknown>;
-  upload(ferretId: string, file: OutboxFile): Promise<string>;
+  /** The id of the stored file; with the name the store gave it when that is known (a message names its files only when the store knows one by another name). */
+  upload(ferretId: string, file: OutboxFile): Promise<string | { readonly id: string; readonly filename: string }>;
 }
 
 /** The machine's sender, or `null` when this browser has no way to dial it right now. */
@@ -211,6 +218,9 @@ export interface OutboxEnqueue {
   readonly ferretId: string;
   readonly message: string;
   readonly attachmentIds?: readonly string[];
+  readonly attachmentNames?: readonly string[];
+  /** See {@link OutboxEntry.uploaded}: known at once for a file the composer uploaded when it was picked. */
+  readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   readonly files?: readonly OutboxFile[];
   readonly now?: boolean;
   /** The Agenda items it is about; see {@link OutboxEntry.references}. */
@@ -406,6 +416,8 @@ export class SendOutbox {
       message: input.message,
       ...(input.references === undefined || input.references.length === 0 ? {} : { references: [...input.references] }),
       attachmentIds: [...(input.attachmentIds ?? [])],
+      ...(input.attachmentNames === undefined ? {} : { attachmentNames: [...input.attachmentNames] }),
+      ...(input.uploaded === undefined || input.uploaded.length === 0 ? {} : { uploaded: [...input.uploaded] }),
       files: [...(input.files ?? [])],
       now: input.now === true,
       ...(input.sharedDraft === undefined || input.sharedDraft instanceof Promise
@@ -577,10 +589,18 @@ export class SendOutbox {
     let current = entry;
     for (const file of entry.files) {
       try {
-        const attachmentId = await (sender as OutboxSender).upload(entry.ferretId, file);
+        const uploadedAs = await (sender as OutboxSender).upload(entry.ferretId, file);
+        const attachmentId = typeof uploadedAs === 'string' ? uploadedAs : uploadedAs.id;
+        // Named only when the store knows the file by another name: an older daemon refuses a field it does not know.
+        const calledByStore = typeof uploadedAs === 'string' ? undefined : uploadedAs.filename;
         current = {
           ...current,
           attachmentIds: [...current.attachmentIds, attachmentId],
+          attachmentNames: [
+            ...(current.attachmentNames ?? current.attachmentIds.map(() => '')),
+            calledByStore === undefined || calledByStore === file.name ? '' : file.name,
+          ],
+          uploaded: [...(current.uploaded ?? []), { id: attachmentId, name: file.name, type: file.type }],
           files: current.files.filter(candidate => candidate !== file),
         };
         // Written before the send: a reload after this must not upload the same file again.
@@ -592,10 +612,10 @@ export class SendOutbox {
         return await this.#hold(
           current,
           isWaitingFailure(error)
-            ? { kind: 'waiting', reason: `${WAITING_REASON} — ${file.name} is not uploaded yet` }
+            ? { kind: 'waiting', reason: `${WAITING_REASON} — ${plainName(file.name)} is not uploaded yet` }
             : {
                 kind: 'refused',
-                reason: `${file.name} could not be uploaded: ${attachmentErrorMessage(error)}`,
+                reason: `${plainName(file.name)} could not be uploaded: ${attachmentErrorMessage(error)}`,
                 error,
               },
         );
@@ -607,6 +627,9 @@ export class SendOutbox {
         {
           message: withReferences(current.message, current.references ?? []),
           ...(current.attachmentIds.length === 0 ? {} : { attachmentIds: [...current.attachmentIds] }),
+          ...(current.attachmentNames === undefined || current.attachmentNames.every(name => name === '')
+            ? {}
+            : { attachmentNames: [...current.attachmentNames] }),
           ...(current.now ? { now: true } : {}),
           ...(current.sharedDraft === undefined ? {} : { sharedDraft: current.sharedDraft }),
         },
@@ -636,6 +659,7 @@ export class SendOutbox {
     const next: OutboxEntry = {
       ...live,
       attachmentIds: entry.attachmentIds,
+      ...(entry.attachmentNames === undefined ? {} : { attachmentNames: entry.attachmentNames }),
       files: entry.files,
       reason: outcome.reason,
       phase: 'waiting',

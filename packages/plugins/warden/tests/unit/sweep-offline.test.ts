@@ -48,6 +48,8 @@ function services() {
       calls.revive += 1;
       return { revive: input.revive, actions: [], revived: new Set<string>() };
     },
+    // Offline the sweep only lets the service write its one waiting row; the stub has none to write.
+    holdOffline: async () => undefined,
   } as unknown as WardenReviveService;
   const autoMove = {
     run: async () => {

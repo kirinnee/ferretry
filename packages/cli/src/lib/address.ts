@@ -17,6 +17,8 @@ export const daemonUrlPinned = (environment: { readonly FY_URL?: string | undefi
 
 /** Loopback, never a routable interface: a daemon binds the machine it runs on and nothing else. */
 const LOOPBACK = '127.0.0.1';
+/** The host a daemon binds when its operator has named none: the same as `DEFAULT_HOST` in the kernel's `host/settings.ts`. */
+export const DEFAULT_DAEMON_HOST = LOOPBACK;
 /** The port a daemon binds when its operator has named none: the same number as `DEFAULT_PORT` in the kernel's `host/fyd.ts`. */
 const DEFAULT_DAEMON_PORT = 7457;
 

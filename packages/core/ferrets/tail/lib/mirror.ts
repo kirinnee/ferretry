@@ -100,6 +100,8 @@ export interface TailMirrorDeps {
   readonly onThisMachine?: (ferret: string) => boolean;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
+  /** A ferret's window holds what its log held when the host was asked (an empty log included). Said at every catch-up. */
+  readonly onCaughtUp?: (ferret: string) => void;
   /**
    * The file was read through its final EOF and the followed log answered empty. `source` is that file's PROVED identity: the 16 hex its
    * rows carry as `source.identity`, named by the host that read it. Never the path (the daemon keeps that private); a file whose source
@@ -660,6 +662,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (done) {
         quiet(entry);
         entry.failures = 0;
+        deps.onCaughtUp?.(ferret);
       } else retryLater(link, ferret, entry);
       return done;
     })();

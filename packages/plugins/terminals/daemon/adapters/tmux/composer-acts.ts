@@ -25,6 +25,7 @@ import {
   readComposer,
   readHarnessQueue,
   showsPayload,
+  slashMenuOtherCommand,
   type TmuxController,
 } from '../../lib/tmux/index.ts';
 import { captureFrame, type DeliverySleep } from './composer-fill.ts';
@@ -48,6 +49,8 @@ function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boole
     paneShowsQuestionForm(frame.visible) !== undefined
   )
     return false;
+  // Enter runs the LIT ROW of an open slash menu: a half-typed `/cl` would run `/clear`, so it is not pressed.
+  if (slashMenuOtherCommand(frame.visible, text) !== undefined) return false;
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (frame.screen !== undefined && (!frame.screen.atPrompt || frame.screen.working || composer?.placeholder !== false))
     return false;

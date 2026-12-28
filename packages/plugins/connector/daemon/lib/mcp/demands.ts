@@ -19,6 +19,7 @@
  * | GET  /v1/projects                                        | none                                         |
  * | GET  /v1/agenda/open, GET|POST /v1/machine/agenda        | none (`caller: person`: the owner's own)     |
  * | POST /v1/ferrets/:ferretId/agenda                        | none (gated by who acts)                     |
+ * | GET  /v1/agendas/:id, POST /v1/agendas/:id/answer        | none (gated by who acts)                     |
  *
  * v4 had every tool at `fleet.use`. The connector principal passes the new `configure` demands as the owner's authority,
  * because no step-up or fresh proof is demanded of it (U2): parity, not a widening — and it is narrowed by the
@@ -65,7 +66,7 @@ export const TOOL_DEMANDS: Readonly<Record<ConnectorToolName, readonly ToolDeman
 };
 
 export const UNDETERMINED_SENTENCE =
-  'This machine cannot say what remote callers may do right now, so the connector is refusing.';
+  'This machine cannot say what remote callers may do right now, so the MCP server is refusing.';
 
 const WORDS: Readonly<Record<CapabilityName, string>> = {
   fleet: 'fleet',

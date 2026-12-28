@@ -7,6 +7,7 @@ import type {
   SpawnBytesResult,
 } from '@ferretry/kernel/contract';
 import type { GitByteSpawn } from '../git/runner.ts';
+import { GitNotInstalledError, isProgramMissing } from '../../lib/worktrees/git-invocation.ts';
 import { createRepoWorktreeAccess, type RepoWorktreeAccess } from './repo-access.ts';
 import type { GitWorkingDirectory, WorktreeDirectoryPinner, WorktreeFileSystem } from '../../lib/worktrees/ports.ts';
 
@@ -35,6 +36,11 @@ interface FerretFolder {
 }
 
 export interface KernelWorktreeHostInputs {
+  /**
+   * How to get git on THIS computer, as the end of a sentence: the daemon looks up the package managers that are there (by name,
+   * nothing is run). Asked only when git itself could not be started; without it the refusal names the commonest lines.
+   */
+  readonly gitAdvice?: () => Promise<string>;
   readonly worktrees: RootHandle;
   readonly work: (ferret: FerretId) => RootHandle;
   readonly ferrets: () => readonly FerretFolder[];
@@ -219,10 +225,16 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
       // A pin is already the kernel's own; a folder named by string is judged by the root that reaches it.
       const fenced = cwd === undefined || typeof cwd !== 'string' ? cwd : route(cwd).fenced;
       const { cwd: _named, ...rest } = options;
-      return await input.spawn.runBytes(program, args, {
-        ...rest,
-        ...(fenced === undefined ? {} : { cwd: fenced }),
-      });
+      try {
+        return await input.spawn.runBytes(program, args, {
+          ...rest,
+          ...(fenced === undefined ? {} : { cwd: fenced }),
+        });
+      } catch (error) {
+        // Git missing: say so with the line of the package manager that is there (the runner's own refusal has only the commonest lines).
+        if (!isProgramMissing(error)) throw error;
+        throw new GitNotInstalledError(await input.gitAdvice?.().catch(() => undefined));
+      }
     },
   };
 

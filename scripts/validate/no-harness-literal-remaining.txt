@@ -52,8 +52,6 @@
 #
 # (D) OUTSIDE this gate (it reads the daemon only): the contract side's own harness tables. They are the ONE table the app and the
 #   daemon share, and the app holds no kits, so they stay (a plan exception like KEY_OF_KIND):
-#   packages/plugins/runtimes/contract/display-name.ts   FERRETRY_SIGN_IN (a Ferretry-kept sign-in's words; adding them to the words table
-#                                                        would change the words golden's fixture)
 #   packages/plugins/runtimes/contract/harness-words.ts  the per-harness word table (catalog half, command word, host folder)
 #
 packages/plugins/runtimes/daemon/lib/account/halves.ts::tables::2

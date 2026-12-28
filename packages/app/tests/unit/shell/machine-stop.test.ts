@@ -3,6 +3,7 @@ import { DaemonReplacedError } from '../../../src/session/session-error.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
 import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
+import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { describeStop, type StopKind, stopOf } from '../../../src/shell/machine-stop.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
@@ -104,6 +105,37 @@ describe('which end state a machine is in', () => {
     expect(stopOf(runtime, 'd1')).toEqual({ kind: 'unreadable', machine: 'laptop', detail: 'the carrier dropped' });
   });
 
+  for (const [how, error] of [
+    ['alone', new RelaySessionError('too many connections (4429)', RELAY_CLOSE_CODES.rendezvousBusy)],
+    [
+      'before another carrier',
+      new RelaySessionError('relay: too many connections (4429); direct: no answer (1006)', 1006),
+    ],
+  ] as const)
+    test(`a list the relay's count of dials refused (${how}) says that it passes, not to check the machine`, async () => {
+      const runtime = await runtimeOf({ plugins: () => Promise.reject(error) });
+      const facts = stopOf(runtime, 'd1');
+      if (facts === undefined) throw new Error('no stop');
+      const page = describeStop(facts);
+      expect(page.why).toContain('passes within a minute');
+      expect(page.why).not.toContain('reachable');
+      expect(page.headline).not.toContain('Too many pages');
+    });
+
+  const walked = `${'the tunnel did not answer; '.repeat(12)}relay: session limit reached (4429)`;
+  for (const said of ['session limit reached', 'the relay has no place left for this page', walked])
+    test(`a list no place was left to read (${said.slice(-40)}) says to close a page, not to check the machine`, async () => {
+      const runtime = await runtimeOf({
+        plugins: () => Promise.reject(new RelaySessionError(said, RELAY_CLOSE_CODES.rendezvousBusy)),
+      });
+      const facts = stopOf(runtime, 'd1');
+      if (facts === undefined) throw new Error('no stop');
+      const page = describeStop(facts);
+      expect(page.headline).toBe('Too many pages of laptop are open');
+      expect(page.why).toContain('Close Ferretry in another tab');
+      expect(page.why).not.toContain('reachable');
+    });
+
   test('the machine’s own "update this app" (4426) is "needs-reload", not an unreadable list with a Reload button', async () => {
     const message = 'this app speaks a version the daemon does not';
     const runtime = await runtimeOf({
@@ -175,6 +207,24 @@ describe('which end state a machine is in', () => {
       expect(stopOf(runtime, 'd1')).not.toHaveProperty('sameVersion');
     });
 
+    test('an EMPTY list from the same build is a list that said nothing, never "a bug to report"', async () => {
+      const runtime = await runtimeOf({
+        plugins: () => json({ protocol: 1, plugins: [] }),
+        appBuild: 100,
+        daemonBuild: 100,
+      });
+      expect(stopOf(runtime, 'd1')).toEqual({
+        kind: 'unreadable',
+        machine: 'laptop',
+        detail: 'this machine sent an empty plugin list',
+        empty: true,
+      });
+      const page = describeStop(stopOf(runtime, 'd1') ?? { kind: 'unreadable', machine: 'laptop' });
+      expect(page.command).toBe('fy config status');
+      expect(page.why).toContain('laptop answered');
+      expect([page.headline, page.why, page.next].join(' ')).not.toContain('bug');
+    });
+
     test('equal stamps are ONE build: "needs-reload" marked sameBuild, so the page never says reload or update', async () => {
       const runtime = await runtimeOf({ appBuild: 100, daemonBuild: 100, plugins: another });
       expect(stopOf(runtime, 'd1')).toEqual({
@@ -196,7 +246,8 @@ describe('which end state a machine is in', () => {
 
   test('a pairing this browser cannot open any session for is "no-key"', async () => {
     const runtime = await runtimeOf({ noTransport: true });
-    expect(stopOf(runtime, 'd1')).toEqual({ kind: 'no-key', machine: 'laptop' });
+    // `since` (when the silence began) rides along on a machine that does not answer; the kind and the name are the point here.
+    expect(stopOf(runtime, 'd1')).toMatchObject({ kind: 'no-key', machine: 'laptop' });
   });
 
   test('a machine this browser holds no pairing for is "not-paired", with no name to give', async () => {
@@ -292,10 +343,13 @@ describe('the words of each page', () => {
     expect(stop.headline).toBe('This app and Orbstack machine are different builds');
     expect(stop.why).not.toContain('newer than this app');
     expect(stop.why).toContain('Both say version 5.0.0');
-    // `fy update` says "already up to date" on equal versions, so the page shows the nix profile upgrade that really moves it.
-    expect(stop.command).toBe('nix profile upgrade --refresh preview && fy daemon restart');
-    expect(stop.command).not.toBe('fy update');
-    expect(stop.why).toContain('nix profile list');
+    expect(stop.command).toBe(UPDATE_LINE);
+    expect(stop.why).toBe(
+      'Both say version 5.0.0, so the app cannot tell which is older. Reload once. If this page comes back, update Orbstack machine.',
+    );
+    expect(stop.next).toBe(
+      'Run this in a terminal on Orbstack machine: it keeps a copy of your data, then updates and starts Ferretry.',
+    );
     expect(stop.primary.action).toBe('reload');
     expect(stop.reference).toBe(
       'Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
@@ -314,11 +368,63 @@ describe('the words of each page', () => {
     expect(stop.command).toBeUndefined();
   });
 
-  test('a machine older on the same version is told the nix upgrade, because `fy update` says it is up to date', () => {
-    expect(describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }).command).toBe(
-      'nix profile upgrade --refresh preview && fy daemon restart',
+  test('a machine older on the same version gets ONE line and one sentence: no question which install it is', () => {
+    const older = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
+    expect(older.command).toBe(UPDATE_LINE);
+    expect(older.why).toBe(
+      'Run this in a terminal on laptop: it keeps a copy of your data, then updates and starts Ferretry.',
     );
-    expect(describeStop({ kind: 'needs-update', machine: 'laptop' }).command).toBe('fy update');
+    expect(older.next).toBeUndefined();
+    expect(older.reference).toBe('Reference: versions differ.');
+    expect(`${older.headline} ${older.why}`).not.toMatch(/nix|installed|~\/|\?/iu);
+    // The script finds the way itself; the line is one fixed commit of it and takes no word.
+    expect(UPDATE_LINE).toMatch(
+      /^bash <\(u=https:\/\/raw\.githubusercontent\.com\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/update\.sh; [^)]*\)$/u,
+    );
+  });
+
+  test('all the rest is under "It did not work": what the line says, another folder, and a Mac', () => {
+    for (const kind of ['needs-update', 'needs-reload'] as const) {
+      const { trouble } = describeStop({ kind, machine: 'laptop', sameVersion: '5.0.0' });
+      expect(trouble?.note).toContain('says what is wrong and what to do');
+      expect(trouble?.note).toContain('Run export FY_HOME=<that folder>');
+      expect(trouble?.ways.map(way => [way.heading, way.command])).toEqual([
+        ['On a Mac, installed with the install line', PREVIEW_INSTALLER],
+        ['On a Mac, installed with Nix', undefined],
+      ]);
+      const [installer, nix] = trouble?.ways ?? [];
+      // The copy comes before the line that makes none, and before the upgrade.
+      expect(installer?.note).toStartWith('This makes no copy of your data. To keep one, first run fy daemon stop');
+      expect(nix?.note.indexOf('copy the folder')).toBeLessThan(nix?.note.indexOf('profile upgrade') ?? -1);
+    }
+  });
+
+  test('a machine on another version number keeps `fy update`, and makes no promise that the page opens by itself', () => {
+    const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
+    expect(plain.command).toBe('fy update');
+    expect(plain.next).toBe('Run this in a terminal on laptop:');
+    expect(plain.why).toBe('This app is newer than laptop. Update it, then press Reload if this page is still here.');
+    expect(plain.trouble).toBeUndefined();
+  });
+
+  test('no page words carry a backtick', () => {
+    for (const facts of [
+      { kind: 'needs-update', machine: 'laptop' },
+      { kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' },
+      { kind: 'needs-reload', machine: 'laptop', sameVersion: '5.0.0' },
+    ] as const) {
+      const stop = describeStop(facts);
+      expect(
+        [
+          stop.headline,
+          stop.why,
+          stop.next ?? '',
+          stop.trouble?.note ?? '',
+          stop.reference,
+          ...(stop.trouble?.ways ?? []).flatMap(way => [way.heading, way.note]),
+        ].join(' '),
+      ).not.toContain('`');
+    }
   });
 
   test('a reference with any other cause keeps its own words', () => {

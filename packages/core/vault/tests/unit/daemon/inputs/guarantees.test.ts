@@ -349,6 +349,6 @@ describe('who raises, and what a Send is checked against (I33, I42)', () => {
       .map(route => route.key)
       .filter(key => !key.startsWith('GET ') && /input-requests$/u.test(key));
     should(raising).eql([]);
-    should(manifest.actions.agentTools.map(tool => tool.name)).eql(['input_wait']);
+    should(manifest.actions.agentTools.map(tool => tool.name)).eql(['secret_request', 'input_wait']);
   });
 });

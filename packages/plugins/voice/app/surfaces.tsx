@@ -5,7 +5,7 @@
 
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
-import { daemonOfClient } from '@ferretry/app';
+import { daemonOfClient, MachineOfflineLine, useMachineBack } from '@ferretry/app';
 import type {
   ConversationAboveComposerProps,
   ConversationComposerProps,
@@ -16,6 +16,7 @@ import { type CallBoard, createCallBoard } from './features/call/call-board.ts';
 import { ReadingPanel } from './features/call/reading-panel.tsx';
 import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
+import { registerReplySpeed } from './features/reply-speed/reply-speed-control.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerReplyRoute } from './features/settings/reply-route-row.tsx';
 import { registerSpeakerLock } from './features/speaker-lock/speaker-lock.tsx';
@@ -32,10 +33,11 @@ import {
 import { SpeedupsSurface } from './features/speedups/speedups-surface.tsx';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from './hooks/use-live-voice-settings.ts';
 import type { SpeechAssets } from './lib/stt/on-device-voices.ts';
+import type { LiveVoiceSettingsStore } from './lib/voice-chat/live-settings.ts';
 import { createVoiceModeStore, useVoiceMode } from './lib/voice-mode/voice-mode-store.ts';
 import { createVoiceStore, StoreProvider, type VoiceStore } from './lib/voice-store.tsx';
 import { DictationPanelBody, DictationSettingsBody } from './surfaces-dictation.tsx';
-import { daemonConnection, VoiceClientProvider } from './shell-voice.ts';
+import { daemonConnection, useOverlayOwnChat, VoiceClientProvider } from './shell-voice.ts';
 
 /** The daemon every call goes to is the one the shell's client is for; the connection only carries an identity. */
 const THIS_DAEMON = daemonConnection({
@@ -48,6 +50,8 @@ const THIS_DAEMON = daemonConnection({
 export interface VoiceSurfaceOptions {
   /** The page's call board, shared by every machine's surfaces and its call host; absent (a suite), one of their own. */
   readonly board?: CallBoard;
+  /** The page's one store of this device's voice settings (`features/chat-settings` writes it too); absent (a suite), their own. */
+  readonly liveVoice?: LiveVoiceSettingsStore;
   /** Where the build put each on-device engine's worker and binary; absent, every on-device engine reads "built without". */
   readonly speechAssets?: SpeechAssets | null;
   /**
@@ -66,11 +70,15 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   const call = { board, daemon: daemonOfClient(client as never) ?? '' };
   registerEarcons(voiceMode);
   registerReplyRoute();
+  registerReplySpeed();
   registerSpeakerLock(voiceMode);
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {
-    held ??= createVoiceStore(speechAssets === undefined ? {} : { speechAssets });
+    held ??= createVoiceStore({
+      ...(speechAssets === undefined ? {} : { speechAssets }),
+      ...(options.liveVoice === undefined ? {} : { liveVoice: options.liveVoice }),
+    });
     return held;
   };
   /** The page's store at once when its assets are in hand; `undefined` while they are still being loaded. */
@@ -123,13 +131,17 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   );
 
   /** Settings › Audio › Voice mode: the speech engine this machine runs, the reply voice and the phone option. */
-  const VoiceModeTab = () => (
-    <Boundary>
-      <div className="fy-vs">
-        <VoiceModeSettings connection={THIS_DAEMON} />
-      </div>
-    </Boundary>
-  );
+  const VoiceModeTab = () => {
+    const { away, back } = useMachineBack(call.daemon);
+    return (
+      <Boundary>
+        <div className="fy-vs">
+          <MachineOfflineLine daemon={call.daemon} away={away} />
+          <VoiceModeSettings connection={THIS_DAEMON} away={away} backSignal={back} />
+        </div>
+      </Boundary>
+    );
+  };
 
   /** Settings › Speed-up keys › This browser: the Groq and Cerebras keys this browser holds. */
   const SpeedupKeysTab = () => (
@@ -226,6 +238,11 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
 
   function VoiceModeButtonBody({ subject }: { readonly subject: string }) {
+    // In an agenda item's box stands only the icon that STARTS a call. A running call's keys there would make it a voice box: a picture
+    // added to the answer would be sent at once (send-files-at-once.ts). The call bar over the item has Mute and End.
+    const inItem = useOverlayOwnChat() !== undefined;
+    const { active } = useVoiceMode(voiceMode, subject);
+    if (inItem && active) return null;
     return <VoiceModeButton call={call} client={client} ferretId={subject} store={voiceMode} />;
   }
 

@@ -37,6 +37,21 @@ export interface LoginMeterSlotProps {
 }
 
 /**
+ * THE SLOT LOGINS OFFERS FOR A SIGN-IN THE MACHINE ITSELF HOLDS (Google Antigravity): it has no login record, so neither the list nor
+ * `quotaTogether` knows it. The tool's own plugin draws what is left on it, on the Logins list and under Status, and nothing where it
+ * cannot say that the machine is signed in.
+ */
+export const MACHINE_LEFT_SLOT = 'logins.machine-left' as const;
+
+/** What the machine-left slot hands its panels. */
+export interface MachineLeftSlotProps {
+  /** Where it stands: a card among the logins, or a block among the makers of Status. */
+  readonly look: 'list' | 'status';
+  /** Told the tool's key and whether its panel draws anything now: the page counts it, and names it nowhere as one without numbers. */
+  readonly onShown: (tool: string, shown: boolean) => void;
+}
+
+/**
  * THE SLOT LOGINS OFFERS ON A SIGN-IN WHOSE TOOL IS NOT ON THE MACHINE: the panel that installs it. The install is Runtimes'
  * (its plan, its route, its step-up), and Logins cannot import Runtimes, so the ended sign-in OFFERS this slot and mounts
  * whatever is contributed; with none, "Look again" stands alone. The props are plain data and one callback.
@@ -51,12 +66,32 @@ export interface MissingToolSlotProps {
   readonly label: string;
   /** Told, carrying nothing, once the tool is on the machine: the sign-in starts again by itself. */
   readonly onInstalled: () => void;
+  /**
+   * Told whether the tool is on the machine, each time the card has looked (it draws nothing for a tool that is here), and
+   * `undefined` when the machine could not be looked at (nothing is known: it is NOT "missing"). A card around the panel uses it to
+   * show the tool's own sign-in once the tool is here, or when nothing could be read. Optional: a caller that does not care leaves it out.
+   */
+  readonly onChecked?: (here: boolean | undefined) => void;
+  /** The panel draws its button quiet (secondary): the page already has another card, and a page has ONE primary button. */
+  readonly quiet?: boolean;
+  /** The plain look for a ROW of a list that already says "not installed": no frame and no second title above a plan (the card's own words all stay). */
+  readonly bare?: boolean;
+  /** Told whether the card has an install running, each time that changes: a row's badge can say "Installing…" while it does. Optional. */
+  readonly onWorking?: (working: boolean) => void;
 }
 
 export function isMissingToolSlotProps(props: unknown): props is MissingToolSlotProps {
   if (typeof props !== 'object' || props === null) return false;
-  const { harness, label, onInstalled } = props as Record<string, unknown>;
-  return typeof harness === 'string' && typeof label === 'string' && typeof onInstalled === 'function';
+  const { harness, label, onInstalled, onChecked, quiet, bare, onWorking } = props as Record<string, unknown>;
+  return (
+    typeof harness === 'string' &&
+    typeof label === 'string' &&
+    typeof onInstalled === 'function' &&
+    (onChecked === undefined || typeof onChecked === 'function') &&
+    (quiet === undefined || typeof quiet === 'boolean') &&
+    (bare === undefined || typeof bare === 'boolean') &&
+    (onWorking === undefined || typeof onWorking === 'function')
+  );
 }
 
 /**
@@ -69,12 +104,30 @@ export const WORKS_WITH_SLOT = 'logins.works-with' as const;
 export interface WorksWithSlotProps {
   /** The keys of the harnesses that can use the login (`claude-code`, `codex`, `opencode`). */
   readonly harnesses: readonly string[];
+  /** The login's id, when the page wants the account's own two sections ("Used by", "Use it with") rather than the one line. */
+  readonly loginId?: string;
+  /** What the page calls the account. */
+  readonly name?: string;
+  /** The agents to OFFER newly (the daemon's `offeredFor`, narrower than `harnesses`); absent: `harnesses` is what is offered. */
+  readonly offeredFor?: readonly string[];
+  /** The one plain line to say under an agent whose use of this account the maker's plan does not allow (`planWarnings`); absent: none. */
+  readonly planWarnings?: Readonly<Record<string, string>>;
 }
 
 export function isWorksWithSlotProps(props: unknown): props is WorksWithSlotProps {
   if (typeof props !== 'object' || props === null) return false;
-  const { harnesses } = props as Record<string, unknown>;
-  return Array.isArray(harnesses) && harnesses.every(each => typeof each === 'string');
+  const { harnesses, loginId, name, offeredFor, planWarnings } = props as Record<string, unknown>;
+  return (
+    Array.isArray(harnesses) &&
+    harnesses.every(each => typeof each === 'string') &&
+    (loginId === undefined || typeof loginId === 'string') &&
+    (name === undefined || typeof name === 'string') &&
+    (offeredFor === undefined || (Array.isArray(offeredFor) && offeredFor.every(each => typeof each === 'string'))) &&
+    (planWarnings === undefined ||
+      (typeof planWarnings === 'object' &&
+        planWarnings !== null &&
+        Object.values(planWarnings).every(each => typeof each === 'string')))
+  );
 }
 
 /**
@@ -88,3 +141,34 @@ export function isWorksWithSlotProps(props: unknown): props is WorksWithSlotProp
 export const CLAUDE_CODE_SIGN_IN_SLOT = 'claude-code.sign-in' as const;
 export const CODEX_SIGN_IN_SLOT = 'codex.sign-in' as const;
 export const HARNESS_SIGN_IN_SLOTS = [CLAUDE_CODE_SIGN_IN_SLOT, CODEX_SIGN_IN_SLOT] as const;
+
+/**
+ * THE SLOT LOGINS OFFERS WHEN A LOGIN IS REMOVED WHILE RUNTIMES STILL USE IT. Which runtimes those are, which other logins could carry
+ * them and what a move or a removal does is Runtimes' (its `credential.remove` carries the move and the removal in ONE apply), and
+ * Logins cannot import Runtimes, so the card OFFERS this slot and mounts whatever is contributed; with none, the daemon's sentence
+ * and "Keep it" stand alone. The props are plain data and two callbacks: nothing but "removed" or "kept" comes back.
+ */
+export const REMOVE_IN_USE_SLOT = 'logins.remove-in-use' as const;
+
+/** What the remove-in-use slot hands its panels. */
+export interface RemoveInUseSlotProps {
+  /** The login's id. */
+  readonly loginId: string;
+  /** The login's name as its card says it. */
+  readonly name: string;
+  /** Told, carrying nothing, once the daemon removed the login (the runtimes it moved or removed went with the same apply). */
+  readonly onRemoved: () => void;
+  /** Told, carrying nothing, when the person keeps the login. */
+  readonly onKeep: () => void;
+}
+
+export function isRemoveInUseSlotProps(props: unknown): props is RemoveInUseSlotProps {
+  if (typeof props !== 'object' || props === null) return false;
+  const { loginId, name, onRemoved, onKeep } = props as Record<string, unknown>;
+  return (
+    typeof loginId === 'string' &&
+    typeof name === 'string' &&
+    typeof onRemoved === 'function' &&
+    typeof onKeep === 'function'
+  );
+}

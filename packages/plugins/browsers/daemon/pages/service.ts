@@ -39,6 +39,7 @@ import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
 import type { BrowserUploadMode } from './page-acts.ts';
 import type { PageScript } from '../../contract/wire/page-script.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
+import { RemoteLaunchFailed } from '../worker/control/policy.ts';
 import type { WorkerStagedFile } from '../worker/protocol.ts';
 import { type BrowserSignInWatch, pageActLeavesSignIn, toolbarActLeavesSignIn } from '../target/sign-in/watch.ts';
 
@@ -48,6 +49,8 @@ export class BrowserSessionError extends Error {
   constructor(
     readonly code: 'not_found' | 'capacity' | 'conflict' | 'not_running' | 'launch_failed' | 'upstream_failed',
     message: string,
+    /** The launch was on ANOTHER computer: this computer's Chrome is not what failed. */
+    readonly remote = false,
   ) {
     super(message);
     this.name = 'BrowserSessionError';
@@ -278,6 +281,8 @@ export interface BrowserSubsystem {
     caller: string,
     onPictureStopped?: (pageId: string) => void,
   ): Promise<ViewerAttachment>;
+  /** The time between pictures one live display wishes its page's cast to keep; nobody but the caller that holds the display may say it. */
+  setViewerPace?(sessionId: string, viewer: ViewerRef, castMs: number): void;
   /** A person's input goes to the page the NAMED live display is showing, and nowhere else. */
   dispatchHumanInput(
     sessionId: string,
@@ -815,6 +820,14 @@ export class BrowserSessionService implements BrowserSubsystem {
     };
   }
 
+  /** One live display's wish for the time between pictures: kept on the screen, and told to the page's cast it is on (and the next it moves to). */
+  setViewerPace(sessionId: string, viewer: ViewerRef, castMs: number): void {
+    const screen = this.screenOf(this.run, sessionId, viewer);
+    if (screen === undefined) return;
+    screen.castMs = castMs;
+    this.run?.driver.setScreencastPace?.(screen.pageId, screen.frame, castMs);
+  }
+
   /**
    * A person's input goes to the page the NAMED live display is showing — the very page its screencast is on, read from the
    * attachment itself and never worked out again from what the session or a newer page says — and nowhere else.
@@ -856,7 +869,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
     // A person typing or pressing in the live view (an account tile in a chooser, the "pick the account" hand-off) may be
     // signing someone else in: who the session's pages sign in is no longer known. A move, a wheel or a release is not.
-    if (input.kind !== 'mouse' || input.type === 'mousePressed') this.signIns?.forget(sessionId);
+    if (input.kind !== 'mouse' || input.type === 'mousePressed') {
+      this.signIns?.forget(sessionId);
+      this.signIns?.ownerActed?.(sessionId, pageId);
+    }
     await run.driver.dispatchInput(pageId, input);
   }
 
@@ -948,7 +964,11 @@ export class BrowserSessionService implements BrowserSubsystem {
       if (this.run?.driver === driver) this.run = undefined;
       throw error instanceof BrowserSessionError
         ? error
-        : new BrowserSessionError('launch_failed', error instanceof Error ? error.message : 'browser launch failed');
+        : new BrowserSessionError(
+            'launch_failed',
+            error instanceof Error ? error.message : 'browser launch failed',
+            error instanceof RemoteLaunchFailed,
+          );
     }
   }
 
@@ -1138,6 +1158,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     await run.driver.startScreencast(pageId, run.viewports.get(pageId) ?? DEFAULT_BROWSER_VIEWPORT, viewer.frame, () =>
       viewer.pictureStopped?.(pageId),
     );
+    // A screen that moved here brings its wish.
+    if (viewer.castMs !== undefined) run.driver.setScreencastPace?.(pageId, viewer.frame, viewer.castMs);
   }
 
   private async onPage(

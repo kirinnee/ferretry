@@ -219,6 +219,15 @@ describe('moveTo', () => {
     expect(allowedMoves('failed', ctx({ resumeTo: 'work' }))).toEqual(['parked', 'superseded', 'dropped']);
   });
 
+  test('a make task at work with no spec may go back to its plan; one with a plan, and every other kind, may not', () => {
+    expect(allowedMoves('work', ctx({ quick: true }))).toContain('spec');
+    expect(moveTo('work', 'spec', ctx({ quick: true })).ok).toBe(true);
+    expect(allowedMoves('work', ctx())).not.toContain('spec');
+    expect(allowedMoves('work', ctx({ quick: true, kind: 'act' }))).not.toContain('spec');
+    expect(allowedMoves('built', ctx({ quick: true }))).not.toContain('spec');
+    expect(allowedMoves('work', ctx({ quick: true, discoveryCleared: false }))).not.toContain('spec');
+  });
+
   test('every state and phase is a known stage', () => {
     expect(CARD_STATES).toEqual(['parked', 'superseded', 'dropped', 'stalled', 'failed']);
     expect(CARD_PHASES).toHaveLength(8);

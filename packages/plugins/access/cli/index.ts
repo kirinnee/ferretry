@@ -1,8 +1,10 @@
+import { outputIsTerminal } from '@ferretry/kernel/contract';
 import { implementCli } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { desktopBrowserOpener } from './adapters/pair/browser-opener.ts';
 import { QrCodeTerminal } from './adapters/pair/qr-terminal.ts';
 import { ProcessTerminalSize } from './adapters/pair/screen.ts';
+import { typedCommand } from './lib/pair/typed-command.ts';
 import { sweepPairingRedirectState } from './adapters/pairing-redirect-sweep.ts';
 import { IntlLocalTime } from './adapters/passkey/local-time.ts';
 import { deviceVerbs } from './lib/device/commands.ts';
@@ -33,6 +35,7 @@ export default implementCli(manifest, {
     const { client, io } = ctx;
     const state = ctx.ownState;
     const host = hostFacilities(io, ctx);
+    const ask = io.ask;
     const exit = new ExitStatus();
     const out = {
       success: (message: string) => io.out(`${message}\n`),
@@ -45,6 +48,8 @@ export default implementCli(manifest, {
       const gateway = new ProtocolPairingGateway(client);
       return new PairController({
         gateway,
+        ...(ask === undefined ? {} : { ask: (message: string) => ask.call(io, message) }),
+        interactive: outputIsTerminal(io),
         screen: { write: text => io.out(`${text}\n`) },
         progress: host.progress,
         exit,
@@ -55,7 +60,11 @@ export default implementCli(manifest, {
           state === undefined ? undefined : { state, make: page => gateway.redirect(page) },
         ),
         redirectSweeper: { sweep: async () => void (await sweepPairingRedirectState(state, host.clock.now())) },
-        binaryName: BINARY_NAME,
+        binaryName: typedCommand(BINARY_NAME, {
+          typed: process.argv0,
+          program: process.execPath,
+          found: Bun.which(BINARY_NAME) ?? undefined,
+        }),
       });
     };
 

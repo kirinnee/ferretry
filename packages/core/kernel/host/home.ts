@@ -3,9 +3,12 @@ import {
   BEFORE_SUFFIX,
   decideHome,
   HOME_FORMAT,
+  HOME_PLUGINS_FILE,
+  HOME_PLUGINS_TEXT,
   HOME_SCAFFOLDING_FOLDERS,
   type HomeDecision,
   type HomeProbe,
+  isOtherHome,
   scanHomeEntries,
 } from '../contract/home.ts';
 import type { HostFs } from './adapters/node-fs.ts';
@@ -27,7 +30,15 @@ export async function probeHome(fs: HostFs, home: string): Promise<HomeProbe> {
 }
 
 export type HomeOutcome =
-  | { readonly kind: 'ready'; readonly created: boolean; readonly logs?: 'made' | 'tightened' }
+  | {
+      readonly kind: 'ready';
+      readonly created: boolean;
+      readonly logs?: 'made' | 'tightened';
+      /** This start wrote `config/plugins.yaml` (a new home): the exact text is the daemon's own. */
+      readonly pluginsFileWritten?: true;
+      /** A new home whose `config/plugins.yaml` could not be written: the start goes on with the three off, and says why. */
+      readonly pluginsFileFailed?: string;
+    }
   | { readonly kind: 'refused'; readonly decision: Extract<HomeDecision, { kind: 'refuse' }> }
   /** `logs/` is there but is not a folder of ours, or cannot be made: the daemon would log nothing, so it does not start. */
   | { readonly kind: 'logs-refused'; readonly sentence: string };
@@ -82,8 +93,8 @@ async function ensureLogs(fs: HostFs, home: string): Promise<'present' | 'made' 
 
 /**
  * §7.6 step 2: `decideHome`, then the fence. Creates the tree on an empty or missing home and writes `home.json`;
- * on every start, before anything is served, sets every `<home>-before-*` folder and every `state/<id>-before-*`
- * folder to `0700`. Anything else is refused with nothing touched.
+ * on every start, before anything is served, sets every other home beside it (`isOtherHome`) and every
+ * `state/<id>-before-*` folder to `0700`. Anything else is refused with nothing touched.
  */
 export async function openHome(fs: HostFs, home: string, createdBy: string, now: Instant): Promise<HomeOutcome> {
   // Decided again under the home lock: the reading before it is stale the moment another daemon sets the home up.
@@ -100,21 +111,43 @@ export async function openHome(fs: HostFs, home: string, createdBy: string, now:
       0o600,
     );
   }
+  // A NEW home starts with Agenda, Board and Topics on. AFTER home.json, the very next write: a start killed between the two
+  // leaves a home with the three off, like every home from before, never one that a reader of a half-made home must understand.
+  const given = created ? await givePluginsFile(fs, home) : undefined;
   await fs.chmod(home, 0o700);
   await fenceFolders(fs, home);
   const logs = await ensureLogs(fs, home);
   if (typeof logs === 'object') return { kind: 'logs-refused', sentence: logs.sentence };
-  return { kind: 'ready', created, ...(logs === 'present' ? {} : { logs }) };
+  return {
+    kind: 'ready',
+    created,
+    ...(logs === 'present' ? {} : { logs }),
+    ...(given === 'written' ? { pluginsFileWritten: true as const } : {}),
+    ...(given === undefined || given === 'written' || given === 'there' ? {} : { pluginsFileFailed: given.failed }),
+  };
 }
 
-/** Sets every fenced `-before-` folder to `0700` (§9.3 fence rule 1). */
+/**
+ * `config/plugins.yaml` with `work: on` for a home this start just made, unless a file of that name is already there (never
+ * written over). A failure (a full disk) is returned as its reason, not thrown: the start goes on with the three off.
+ */
+async function givePluginsFile(fs: HostFs, home: string): Promise<'written' | 'there' | { readonly failed: string }> {
+  try {
+    if ((await fs.lstat(`${home}/${HOME_PLUGINS_FILE}`)) !== undefined) return 'there';
+    await fs.writeAtomic(`${home}/${HOME_PLUGINS_FILE}`, HOME_PLUGINS_TEXT, 0o600);
+    return 'written';
+  } catch (error) {
+    return { failed: error instanceof Error ? error.message : 'unknown error' };
+  }
+}
+
+/** Sets every other home and every `-before-` folder to `0700` (§9.3 fence rule 1). */
 export async function fenceFolders(fs: HostFs, home: string): Promise<readonly string[]> {
   const fenced: string[] = [];
   const slash = home.lastIndexOf('/');
   const parent = home.slice(0, slash) || '/';
   const name = home.slice(slash + 1);
-  for (const entry of await fs.list(parent))
-    if (entry.startsWith(`${name}-before-`) && BEFORE_SUFFIX.test(entry)) fenced.push(`${parent}/${entry}`);
+  for (const entry of await fs.list(parent)) if (isOtherHome(name, entry)) fenced.push(`${parent}/${entry}`);
   for (const entry of await fs.list(`${home}/state`))
     if (BEFORE_SUFFIX.test(entry)) fenced.push(`${home}/state/${entry}`);
   for (const folder of fenced) {

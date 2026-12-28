@@ -72,6 +72,7 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
             : caller.kind === 'warden' ||
                 caller.kind === 'agenda' ||
                 caller.kind === 'loops' ||
+                caller.kind === 'board' ||
                 caller.kind === 'terminals'
               ? 'daemon'
               : 'agent',
@@ -87,6 +88,7 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
               : caller.kind === 'warden' ||
                   caller.kind === 'agenda' ||
                   caller.kind === 'loops' ||
+                  caller.kind === 'board' ||
                   caller.kind === 'terminals'
                 ? 'daemon'
                 : 'agent',

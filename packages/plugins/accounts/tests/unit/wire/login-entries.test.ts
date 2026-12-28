@@ -15,12 +15,12 @@ import {
 } from '../../../contract/routes/index.ts';
 
 it('should take a program@host or a web host, lowercase', () => {
-  for (const match of ['sudo@kirin-box', 'ssh@build.example.com', 'github.com', 'localhost:8443'])
+  for (const match of ['sudo@studio-box', 'ssh@build.example.com', 'github.com', 'localhost:8443'])
     expect(LoginMatchSchema.safeParse(match).success).toBe(true);
 });
 
 it('should refuse anything else', () => {
-  for (const match of ['Sudo@Kirin', 'https://github.com', 'github.com/login', '', 'a b', '@host'])
+  for (const match of ['Sudo@Sam', 'https://github.com', 'github.com/login', '', 'a b', '@host'])
     expect(LoginMatchSchema.safeParse(match).success).toBe(false);
 });
 
@@ -37,27 +37,27 @@ it('should fill the password for a secret, the code for a private value and the 
 });
 
 it('should suggest a handle and a label from the target key', () => {
-  expect(suggestedLoginId('sudo@kirin-box')).toBe('SUDO_KIRIN_BOX');
+  expect(suggestedLoginId('sudo@studio-box')).toBe('SUDO_STUDIO_BOX');
   expect(suggestedLoginId('github.com')).toBe('GITHUB_COM');
   expect(suggestedLoginId('1password.com')).toBe('LOGIN_1PASSWORD_COM');
-  expect(suggestedLoginLabel('sudo@kirin-box')).toBe('sudo on kirin-box');
+  expect(suggestedLoginLabel('sudo@studio-box')).toBe('sudo on studio-box');
   expect(suggestedLoginLabel('github.com')).toBe('github.com');
 });
 
 it('should name a new account for its provider and its person, never as a site or an env var', () => {
   const none = new Set<string>();
-  expect(suggestedNewAccount('accounts.google.com', 'ernest@atomi.tech', none)).toEqual({
-    id: 'GOOGLE_ERNEST',
-    label: 'Google · ernest@atomi.tech',
+  expect(suggestedNewAccount('accounts.google.com', 'sam@acorn.example', none)).toEqual({
+    id: 'GOOGLE_SAM',
+    label: 'Google · sam@acorn.example',
   });
   expect(suggestedNewAccount('accounts.google.com', undefined, none)).toEqual({ id: 'GOOGLE', label: 'Google' });
-  expect(suggestedNewAccount('github.com', 'kirinnee', none)).toEqual({
-    id: 'GITHUB_COM_KIRINNEE',
-    label: 'github.com · kirinnee',
+  expect(suggestedNewAccount('github.com', 'sam-oss', none)).toEqual({
+    id: 'GITHUB_COM_SAM_OSS',
+    label: 'github.com · sam-oss',
   });
-  expect(suggestedNewAccount('sudo@kirin-box', undefined, none)).toEqual({
-    id: 'SUDO_KIRIN_BOX',
-    label: 'sudo on kirin-box',
+  expect(suggestedNewAccount('sudo@studio-box', undefined, none)).toEqual({
+    id: 'SUDO_STUDIO_BOX',
+    label: 'sudo on studio-box',
   });
 });
 
@@ -75,7 +75,7 @@ it('I145 should never suggest a CLI name an account already has', () => {
 it('should know only a fixed list of providers', () => {
   expect(providerNameOf('accounts.google.com')).toBe('Google');
   expect(providerNameOf('login.microsoftonline.com')).toBe('Microsoft');
-  expect(providerNameOf('liftoff.okta.com')).toBe('Okta');
+  expect(providerNameOf('office.okta.com')).toBe('Okta');
   expect(providerNameOf('okta.com')).toBeUndefined();
   expect(providerNameOf('accounts.google.com.evil.example')).toBeUndefined();
 });
@@ -89,13 +89,13 @@ it('should offer a password and the identity providers, and no passkey', () => {
 it('should need a name for other SSO only, and take a provider login only for a provider method', () => {
   expect(LoginMethodSchema.safeParse({ kind: 'sso' }).success).toBe(false);
   expect(LoginMethodSchema.safeParse({ kind: 'google', name: 'Okta' }).success).toBe(false);
-  expect(LoginMethodSchema.safeParse({ kind: 'password', via: 'GOOGLE_KIRIN' }).success).toBe(false);
-  expect(LoginMethodSchema.safeParse({ kind: 'google', via: 'GOOGLE_KIRIN' }).success).toBe(true);
+  expect(LoginMethodSchema.safeParse({ kind: 'password', via: 'GOOGLE_SAM' }).success).toBe(false);
+  expect(LoginMethodSchema.safeParse({ kind: 'google', via: 'GOOGLE_SAM' }).success).toBe(true);
 });
 
 it('should say a method as the owner reads it', () => {
-  expect(loginMethodSentence({ kind: 'google', via: 'G' }, 'Google (kirin@…)')).toBe(
-    "Sign in with Google via 'Google (kirin@…)'",
+  expect(loginMethodSentence({ kind: 'google', via: 'G' }, 'Google (sam@…)')).toBe(
+    "Sign in with Google via 'Google (sam@…)'",
   );
   expect(loginMethodSentence({ kind: 'sso', name: 'Okta' }, undefined)).toBe('Sign in with Okta (SSO)');
   expect(loginMethodSentence({ kind: 'password' }, 'ignored')).toBe('Password');
@@ -103,7 +103,7 @@ it('should say a method as the owner reads it', () => {
 
 it('should take a login domain as a lowercase host, and read one from a pasted URL', () => {
   expect(LoginDomainSchema.safeParse('accounts.google.com').success).toBe(true);
-  for (const bad of ['sudo@kirin-box', 'https://x.com', 'X.com', '*.google.com'])
+  for (const bad of ['sudo@studio-box', 'https://x.com', 'X.com', '*.google.com'])
     expect(LoginDomainSchema.safeParse(bad).success).toBe(false);
   expect(normalizedLoginDomain(' https://App.Vercel.com/login?next=/ ')).toBe('app.vercel.com');
   expect(normalizedLoginDomain('accounts.google.com')).toBe('accounts.google.com');

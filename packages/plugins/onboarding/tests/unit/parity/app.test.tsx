@@ -29,7 +29,7 @@ describe('the feature, its routes and its settings entry', () => {
     expect((manifest.ui?.screens ?? []).map(screen => screen.id).toSorted()).toEqual(['flow', 'setup', 'steps']);
     const half = app.build?.({ manifest: app.manifest, client: {} as PluginClient });
     expect(Object.keys(half?.screens ?? {}).toSorted()).toEqual(['flow', 'setup', 'steps']);
-    expect(Object.keys(half?.settings ?? {})).toEqual(['setup']);
+    expect(Object.keys(half?.settings ?? {})).toEqual(['setup', 'tools']);
     expect(Object.keys(half?.panels ?? {})).toEqual([
       'first-run-stepper',
       'agents-step',
@@ -37,6 +37,8 @@ describe('the feature, its routes and its settings entry', () => {
       'name-step',
       'permissions-step',
       'host-tools-step',
+      'tools-line',
+      'tunnel-program',
       'appearance-step',
       'mcp-step',
     ]);
@@ -49,6 +51,8 @@ describe('the feature, its routes and its settings entry', () => {
       'onboarding.step.host-tools-step',
       'onboarding.step.appearance-step',
       'onboarding.step.mcp-step',
+      'home.needs.tools-line',
+      'connections.tunnel-program.tunnel-program',
     ]);
     // The flow is drawn alone: no drawer, bars or side column.
     expect(manifest.ui?.screens?.find(screen => screen.id === 'flow')).toMatchObject({

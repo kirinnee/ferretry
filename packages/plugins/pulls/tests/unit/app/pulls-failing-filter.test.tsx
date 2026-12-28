@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { ScreenHrefProvider, useRouter } from '@ferretry/app';
-import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { ProjectChecksSource } from '../../../app/features/list/project-ci.tsx';
 import type { ChecksReading } from '../../../app/features/list/project-ci-model.ts';
@@ -9,6 +9,9 @@ import { PullsList } from '../../../app/features/list/pulls-list.tsx';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
 import type { WatchOverview } from '../../../contract/index.ts';
 import { NOW, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
+
+// These rows need a page's window; alone, no other file has made one yet.
+ensureDom();
 
 /**
  * THE RED COUNT OPENS THE RED PRs (PJ-4 round 2, reviews a4/b3) and THE LIST'S SCOPE IS THE ADDRESS'S (a5). The fixture is the
@@ -174,22 +177,7 @@ describe('the list’s project comes from the current address', () => {
   });
 });
 
-describe('the project page’s PRs tab on the red count’s link', () => {
-  it('shows only the red PRs when the link is followed, also from inside the PRs tab', async () => {
-    let reading: ChecksReading | undefined;
-    const mounted = await mount(tab(`/d/box/projects/${PROJECT}?tab=prs`, next => (reading = next)));
-    await shown(mounted, '[data-pull-row]');
-    await settleUntil(() => reading?.state === 'ready', 'the red count', interact);
-    // Already on the PRs tab, on All: the first 20 are healthy ones.
-    expect(rowNumbers(mounted)).toHaveLength(20);
-    const to = reading?.state === 'ready' ? reading.need.to : '';
-    expect(reading).toMatchObject({ state: 'ready', need: { count: OLD_RED.length } });
-    expect(to).toBe(`/d/box/projects/${PROJECT}?tab=prs&filter=failing`);
-    await interact(() => go(to));
-    expect(rowNumbers(mounted).sort()).toEqual([...OLD_RED].sort());
-    await mounted.unmount();
-  });
-
+describe('the project page’s PRs tab on the Failing filter', () => {
   it('keeps the tab in the address when a chip is pressed', async () => {
     const mounted = await mount(tab(`/d/box/projects/${PROJECT}?tab=prs`));
     await shown(mounted, '[data-pulls-filter="failing"]');

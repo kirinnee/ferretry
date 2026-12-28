@@ -56,7 +56,7 @@ describe('the ferrets as results', () => {
     ferretSummary({
       id: 'old',
       name: 'meghan',
-      folder: '/work/nitroso',
+      folder: '/work/lantern',
       state: 'stopped',
       stateAt: '2026-11-01T00:00:00.000Z',
     }),
@@ -91,7 +91,7 @@ describe('the ferrets as results', () => {
     list();
     await settle();
     const entries = list();
-    expect(entries.map(entry => entry.label)).toEqual(['Fix the command bar', 'a', 'nitroso']);
+    expect(entries.map(entry => entry.label)).toEqual(['Fix the command bar', 'a', 'lantern']);
     expect(entries.map(entry => entry.order)).toEqual([0, 1, 2]);
     expect(entries[0]).toMatchObject({ group: 'Ferrets', description: 'Ms-98', detail: '/work/ferretry' });
     expect(entries[2]?.muted).toBe(true);

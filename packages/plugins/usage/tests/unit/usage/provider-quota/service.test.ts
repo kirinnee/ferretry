@@ -203,6 +203,53 @@ describe('ProviderQuotaService — when it reads', () => {
   });
 });
 
+describe('ProviderQuotaService — a read nobody asked for', () => {
+  const asked = (authorizer: ScriptedAuthorizer): readonly string[] => authorizer.calls.map(call => call.loginId);
+
+  it('should read a login that was just added, and no other', async () => {
+    const { service, authorizer } = harness([GLM, DEEPSEEK]);
+    await service.readAdded('glm');
+    should(asked(authorizer)).eql(['glm']);
+    should(service.peek('glm')?.via).equal('endpoint');
+    should(service.peek('ds')).be.undefined();
+  });
+
+  it('should not read a login that is added switched off', async () => {
+    const { service, authorizer } = harness([{ ...GLM, disabled: true }]);
+    await service.readAdded('glm');
+    should(asked(authorizer)).be.empty();
+  });
+
+  it('should ask again at a changed secret only the login whose key was refused', async () => {
+    let refuses = true;
+    const { service, authorizer } = harness(
+      [GLM, DEEPSEEK],
+      new ScriptedAuthorizer(url =>
+        refuses && url.includes('z.ai') ? { kind: 'status', status: 401 } : { kind: 'completion', payload: ZAI_QUOTA },
+      ),
+    );
+    await service.watch();
+    refuses = false;
+    authorizer.calls.length = 0;
+    await service.readNewKeys();
+    should(asked(authorizer)).eql(['glm']);
+    should(service.peek('glm')?.via).equal('endpoint');
+  });
+
+  it('should never reject when the logins cannot be listed', async () => {
+    const service = new ProviderQuotaService({
+      logins: async () => {
+        throw new Error('config unreadable');
+      },
+      authorizer: new ScriptedAuthorizer(),
+      clock: { nowMs: () => NOW_MS },
+    });
+    await service.readAdded('glm');
+    await service.readNewKeys();
+    should(service.peek('glm')).be.undefined();
+  });
+});
+
 describe('ProviderQuotaService — in which order', () => {
   it('should stamp a balance reading as verified when its provider documents the endpoint', async () => {
     // Arrange
@@ -254,6 +301,25 @@ describe('ProviderQuotaService — in which order', () => {
       should([PROVIDER_QUOTA_NOTES.rejected, PROVIDER_QUOTA_NOTES.missing]).containEql(reading?.note);
     }
     should(spend.asked[0]).deepEqual([['glm'], Date.parse('2026-10-01T00:00:00.000Z')]);
+  });
+
+  it('should say a quota is read from an undocumented source only when it was read from an endpoint', async () => {
+    // Arrange (GLM's preset is marked unverified)
+    const read = harness([GLM], new ScriptedAuthorizer(() => ({ kind: 'completion', payload: ZAI_QUOTA })));
+    const counted = harness(
+      [GLM],
+      new ScriptedAuthorizer(() => ({ kind: 'status', status: 401 })),
+      new FixedSpend({ usdMicros: 3_250_000, sessions: 3, unpriced: 0 }),
+    );
+    const nothing = harness([GLM], new ScriptedAuthorizer(() => ({ kind: 'unreachable' })), new FixedSpend(undefined));
+
+    // Act
+    await Promise.all([read, counted, nothing].map(async entry => await entry.service.watch()));
+
+    // Assert
+    should(read.service.peek('glm')).containDeep({ via: 'endpoint', unverified: true });
+    should(counted.service.peek('glm')).containDeep({ via: 'transcript', unverified: false });
+    should(nothing.service.peek('glm')).containDeep({ via: 'unknown', unverified: false });
   });
 
   it('should keep the last endpoint reading through a blip, and fall back when there never was one', async () => {

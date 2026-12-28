@@ -4,7 +4,7 @@ import {
   type TopicTreeResponse,
   formatTaskRef,
 } from '../../contract/index.ts';
-import { askReference } from '@ferretry/core-asks/contract/v2';
+import { askReference, topicReference } from '@ferretry/core-asks/contract/v2';
 
 const waitsText = (waits: TopicTreeResponse['todo'][number]['waits']): string =>
   waits.length === 0
@@ -15,7 +15,7 @@ const waitsText = (waits: TopicTreeResponse['todo'][number]['waits']): string =>
 export const renderTopicTasks = (tree: TopicTreeResponse): string => {
   const { topic, counts } = tree;
   const lines = [
-    `${askReference(topic.id)} ${topic.title}${topic.state === 'archived' ? ' (archived)' : ''}${topic.lead === undefined ? '' : ` · lead ${topic.lead}`}`,
+    `${topicReference(topic.id)} ${topic.title}${topic.state === 'archived' ? ' (archived)' : ''}${topic.lead === undefined ? '' : ` · lead ${topic.lead}`}`,
     `${counts.open} open · ${counts.closed} closed · ${counts.total} in all${tree.truncated ? ' (cut: more tasks hang on this topic than are listed)' : ''}`,
     `lanes: ${
       Object.entries(tree.lanes)
@@ -36,7 +36,7 @@ export const renderDecisions = (answer: DecisionsResponse): string => {
   if (answer.decisions.length === 0)
     return answer.topic === undefined
       ? 'no owner decisions are open'
-      : `no owner decisions are open on ${askReference(answer.topic)}`;
+      : `no owner decisions are open on ${topicReference(answer.topic)}`;
   return answer.decisions
     .map((decision, at) => {
       const asked =
@@ -51,7 +51,7 @@ export const renderDecisions = (answer: DecisionsResponse): string => {
 export const renderMove = (answer: TopicMoveResponse): string => {
   const names = (ids: readonly string[]): string => ids.map(id => formatTaskRef({ id })).join(' ');
   return [
-    `${answer.moved.length === 0 ? 'moved nothing' : `moved ${names(answer.moved)}`} from ${askReference(answer.from)} to ${askReference(answer.to)}`,
+    `${answer.moved.length === 0 ? 'moved nothing' : `moved ${names(answer.moved)}`} from ${topicReference(answer.from)} to ${topicReference(answer.to)}`,
     ...(answer.already.length === 0 ? [] : [`already there: ${names(answer.already)}`]),
   ].join('\n');
 };

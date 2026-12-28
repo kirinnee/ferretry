@@ -4,7 +4,8 @@ import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
 import type { GithubRequest } from '../../daemon/lib/github-http.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
 import { checkGhArgs } from '../../daemon/lib/gh-guard.ts';
-import { GITHUB_API_RULES, type GitApiCall } from '../../contract/index.ts';
+import { GITHUB_API_RULES, type GitApiCall, START_RULES } from '../../contract/index.ts';
+import { breathe } from '../support/breathe.ts';
 
 const TOKEN = 'gho_FAKE_TOKEN_0123456789abcdefABCDEF';
 const SHA = 'c'.repeat(40);
@@ -23,7 +24,7 @@ function adapter() {
       return new Response(JSON.stringify({ merged: true, sha: SHA }), { status: 200 });
     },
   };
-  return { http: new FetchGithubHttp(network), sent };
+  return { http: new FetchGithubHttp(network, breathe), sent };
 }
 
 const put = (url: string): GithubRequest => ({ method: 'PUT', url, bearer: TOKEN, json: { merge_method: 'squash' } });
@@ -78,6 +79,7 @@ describe('the one PUT: a pull request’s merge', () => {
         throw new Error('no gh here');
       }) as never,
       (_id, work) => work(),
+      () => START_RULES,
     );
     const call = { method: 'PUT', path: '/repos/acme/app/pulls/12/merge' } as unknown as GitApiCall;
     await expect(service.api('github-1' as never, call)).rejects.toMatchObject({ status: 403 });
@@ -154,6 +156,7 @@ function serviceOver(http: FetchGithubHttp): GitAccountsService {
       throw new Error('no gh here');
     }) as never,
     (_id, work) => work(),
+    () => START_RULES,
   );
 }
 
@@ -226,7 +229,7 @@ describe('the account seam refuses every merge-shaped write but the one merge', 
     ['api', 'graphql', '-f', 'query=query { x } ', '-f', 'q=enqueuePullRequest'],
   ])('gh api %j is refused by the guard', (...cols: unknown[]) => {
     const args = cols as string[];
-    expect(() => checkGhArgs(args)).toThrow();
+    expect(() => checkGhArgs(args, START_RULES, true)).toThrow();
   });
 
   test.each([
@@ -236,14 +239,16 @@ describe('the account seam refuses every merge-shaped write but the one merge', 
     [['api', 'user%2Fkeys'], /an encoded API resource/u],
     [['api', 'graphql', '-f', 'query=mutation { addStar(input: {}) { clientMutationId } }'], /raw GraphQL mutations/u],
   ] as const)('gh api %j never runs with the account token', (args, why) => {
-    expect(() => checkGhArgs([...args])).toThrow(why);
+    expect(() => checkGhArgs([...args], START_RULES, true)).toThrow(why);
   });
 
   test('gh api allows the one merge resource, reads of the others and a repository named merge', () => {
-    expect(() => checkGhArgs(['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge', '-f', 'sha=abc'])).not.toThrow();
-    expect(() => checkGhArgs(['api', 'repos/acme/app/pulls/12/merge-async'])).not.toThrow();
     expect(() =>
-      checkGhArgs(['api', '-X', 'PATCH', 'repos/acme/merge-tool/issues/3', '-f', 'state=closed']),
+      checkGhArgs(['api', '-X', 'PUT', 'repos/acme/app/pulls/12/merge', '-f', 'sha=abc'], START_RULES, true),
+    ).not.toThrow();
+    expect(() => checkGhArgs(['api', 'repos/acme/app/pulls/12/merge-async'], START_RULES, true)).not.toThrow();
+    expect(() =>
+      checkGhArgs(['api', '-X', 'PATCH', 'repos/acme/merge-tool/issues/3', '-f', 'state=closed'], START_RULES, true),
     ).not.toThrow();
   });
 });
@@ -269,6 +274,7 @@ describe('removing an account whose signing key was still being registered', () 
         throw new Error('no gh here');
       }) as never,
       (_id, work) => work(),
+      () => START_RULES,
     );
     const removed = await service.remove('github-1' as never);
     expect(removed).toMatchObject({ removed: true, gpgUploadsToCheck: [fingerprint], keysLeftOnProvider: [] });

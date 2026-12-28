@@ -51,6 +51,15 @@ this page, which is still how a message reaches the pane.
   a send of this session's OWN, typed by the daemon and never submitted, is not a person's: the deliverer has
   the send path finish it (`clearOwnDraft`) and goes on, or — when the Enter does not take — names it as the
   message's `waitBehind` ([below](#b144-a-ferret-idle-behind-its-own-unsent-message)).
+  A ferret that has not started because the computer cannot take it yet (overloaded, low on memory or disk) waits in the
+  **start line**, and its message keeps the reason `launching` — the send answer and the queue are unchanged. The true
+  reason is its own small read, `GET /v1/ferrets/:ferretId/start-wait` (`{ "note": "…" }`, or `{}` when the ferret is not in
+  the line; the same right as reading the ferret), made of the start line's own sentences (`startNoteWords`, `start-line.ts`,
+  the table that also words `fy status` and `fy new`). `fy send`, `fy queue` and the app ask it once, only while a message
+  waits for a start, and say it in place of "still starting"; a 404 (an older daemon), a refusal or an unknown shape leaves
+  today's words and never fails the send. For a ferret whose start FAILED the same read says `{ "messageKept": true }` while its
+  first message was never handed over (the proof a resume makes, `firstTaskOwed`): its page then says that Resume sends it
+  (`"filesLost": true` beside it: the files that came with it are gone, and the page and the message both say so).
 - **Deliverer** — `QueueDeliverer` (`lib/session/queue/deliverer.ts`) is the one owner of WHEN and IN WHAT
   ORDER. It asks `planDelivery` what is next, marks it `typing` on disk, then hands it to the tracked send
   path under one id (`SendPathQueueTransport.handOver` → `SessionSendService.send`, the ONE function that
@@ -241,8 +250,10 @@ interrupt, which go at once.
   and each member is crossed off only after its notice was sent. A crash after the fate, or mid-loop, leaves
   the row owing exactly the members not yet crossed off; the next look — the boot walk included — pays them
   under the existing per-member key `send-failed:<recipient>:<sendId>`, so a notice sent but not yet crossed
-  off is attempted again and lands once. A notice that throws stays owed. A send later proven `delivered`
-  drops its debt, and a final row owing nothing stays quiet.
+  off is attempted again and lands once. A notice that throws stays owed. A final row owing nothing stays quiet.
+- **A sender told "could not confirm" is told when the message did arrive** — a send proven `delivered` after such a
+  fate drops the failure debt and owes the correction in the same line (`send-arrived:<recipient>:<sendId>`). It goes only
+  to a sender whose own ledger or queue holds the failure notice of that send, and never to one that has ended.
 - **A debt that could not be paid schedules its own retry** — a look that leaves any notice unsent (the notifier
   threw, or the crossing-off would not write) schedules another look for that session after 60 s, then 2×, 4× …
   the wait before it, at most 6 in a row; the earlier of that and the sends' own next look wins, since one look
@@ -497,6 +508,14 @@ the hold ceiling still ends a read that never finishes. A step that stops at its
 every record. Counting it as blind meant no send to a transcript longer than one step could ever be proven
 absent — an 11 MB conversation's sends all read "transcript unreadable".
 
+**Each send is judged by its own time.** A harness may return only the newest part of a long conversation (Claude: 8 MiB).
+The reading then says from when on it is whole (`readableFrom`), and a send accepted after that is judged as in a full read;
+only an older one is unprovable. One old send still watched never makes a newer one "unreadable".
+
+**Held is asked before "could not confirm".** When the transcript cannot prove a send absent, a running harness that still
+holds it (its own queue record, its screen, or the busy turn it was typed behind) means WAIT, until the hold ceiling. A
+dialog on the screen, a transcript that was never proven, and an ended ferret are said at once, as before.
+
 The incident: one `fy send` to a mid-turn Claude ferret was not recognised as held, so at each deadline
 (15 s, 30 s, 60 s) the tracker called it absent and typed it again — **four copies in one queue**, and
 the sender told "did not reach it: it was not delivered … after 4 attempt(s)".
@@ -518,7 +537,9 @@ whose idle write answers `busy` goes to the harness's own queue, once, as a firs
 - the answer is `busy` (a dialog, a composer that holds text or cannot be read, an exited pane still wait or refuse);
 - the pane is not mid-turn (nothing is queued behind a running turn by this road);
 - the body would not ride the queue as a pointer to a file (`isFileBackedQueue`: over `nativeQueueInlineMaxChars`,
-  1,000), because the tracker could not prove that copy.
+  500 characters, or over 5 lines), because the tracker could not prove that copy — except that a retry which would need
+  the file WRITES it first and names it in the row (`native-file`, `matchText` = the pointer, `payloadFile`), as a first send
+  does; a file that could not be written types nothing and the retry waits.
 
 `busyTyped` is marked in the ledger BEFORE the keys go out, as for a first queued send, so from then on the mid-turn
 guard below and the tracker know it went to a queue whatever the attempt answers. A send that already went anywhere
@@ -790,7 +811,7 @@ typed.
 
 - **The paste is the same one the busy path already uses.** Text with a line break (or over 240 characters) is
   sent with tmux's bracketed paste (`paste-buffer -p`), so Claude takes the lines as text, not as Enter. A busy
-  pane is unchanged: up to `nativeQueueInlineMaxChars` (1,000) is typed into the harness's own queue
+  pane is unchanged: up to `nativeQueueInlineMaxChars` (500 characters and 5 lines) is typed into the harness's own queue
   (`native-inline`), longer is a pointer (`native-file`).
 - **The landing proof is B144's.** A paste is proven by the characters appearing in the composer or by a
   collapsed chip — `[Pasted text #N +M lines]` — whose line count matches the message's line breaks
@@ -1211,7 +1232,24 @@ its receipt and never reaches the outbox, so it never flushes a reply queued sin
   write clears `untyped`; the queue road marks `busyTyped` a moment later, before any key. A daemon that dies between
   the two leaves a record that is neither `untyped` nor marked, so no retry is queued again and the send ends
   `unconfirmed` although nothing was sent. A rare window, declared rather than closed.
-- **A never-typed Codex retry over 1,000 characters is held back.** The file-backed check withholds it
-  (`busy`) although `codex queue` could carry it whole. Not a regression: it was never sent before either.
+- **A never-typed Codex retry over 500 characters or 5 lines goes by file.** It writes `channel/queued-<send id>.md`, revises
+  the row to `native-file` and queues the pointer (it used to be withheld for ever above 1,000 characters).
 - **Rows older than the two-hour ceiling are not re-examined.** A row stuck before this fix stays stuck
   until a person cancels it — which is what Cancel and Clear stuck messages are for.
+
+## A note that goes with the next message
+
+A switch pressed for a running ferret must reach it, and it is not worth one of its turns. So the Agenda may leave a **note** (`{ kind: 'agenda',
+delivery: 'with-next' }`): it is written to the send ledger as a passive receipt (as the Warden's notice to a lead is), typed by nobody, and stands
+under the next message to that ferret in the same delivery, whoever sends it.
+
+- `From Ferretry, not from the owner: Agenda is OFF for you. …`: one line under the words. The row keeps the sender's own words in `message` and the
+  note in `passiveBlock`, so it is never recorded as theirs; the app takes it off the bubble (`withoutCarriedNotes`, one place for both ends).
+- **Only the known sentences** (`AGENDA_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
+  same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
+- It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
+- Of several waiting notes only the newest goes, and all count as told: a switch pressed three times says how it stands. It is left for a stopped
+  ferret too (it starts nobody), or a note from before the stop would be the newest.
+- A message that starts with `/` or `!` is a command the harness reads itself: it carries nothing, and the note goes on waiting.
+- A delivery that was withdrawn or never landed did not tell it: the note stands under the next one.
+- A build from before this rule types a waiting note once under the Warden's heading. Nothing else of the row is new.

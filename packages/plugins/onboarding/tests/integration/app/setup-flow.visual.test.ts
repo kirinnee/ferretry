@@ -63,6 +63,7 @@ const CASES = [
   'legacy',
   'unsaved',
   'end-unsaved',
+  'end-away',
 ] as const;
 
 for (const viewport of VIEWPORTS)
@@ -159,6 +160,17 @@ for (const viewport of VIEWPORTS)
             for (const height of retries)
               expect(height, `${scene}: Try again is a 44px target`).toBeGreaterThanOrEqual(43.5);
           }
+        }
+        // The wait before the first ferret has no frame around it: it stands in the middle of the screen, not at its top.
+        for (const scene of ['opening', 'discovery']) {
+          await tab.goto(`${origin}/?theme=studio-${scheme}&case=${scene}`);
+          await tab.waitForSelector('.fy-sf-cover [data-loading]');
+          const cover = await tab.$eval('.fy-sf-cover', element => {
+            const { top, height } = element.getBoundingClientRect();
+            return (top + height / 2) / window.innerHeight;
+          });
+          expect(cover, `${scene}: in the middle`).toBeGreaterThan(0.4);
+          expect(cover, `${scene}: in the middle`).toBeLessThan(0.6);
         }
         expect(errors, 'no console error').toEqual([]);
       } finally {

@@ -31,7 +31,8 @@ export class TmuxReleaseReader {
     return { ...(program === undefined ? {} : { program }), ...(server === undefined ? {} : { server }) };
   }
 
-  private async program(): Promise<string | undefined> {
+  /** What `tmux -V` prints (bounded, killed at the limit), or nothing: no program, a failed run or a wedged one. */
+  async program(): Promise<string | undefined> {
     try {
       const child = this.spawn.start(this.executable, ['-V']);
       void new Response(child.stderr).text().catch(() => undefined);

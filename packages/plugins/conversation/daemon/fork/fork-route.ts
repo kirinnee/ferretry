@@ -8,6 +8,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { ForkRequestSchema, type ForkResult } from '../../contract/index.ts';
 import { parseBody } from '../reader/lib/http.ts';
+import { sizeWords } from '../attachments/large/room.ts';
 import { TranscriptReadError, type TranscriptReadFailure } from '../reader/lib/reads.ts';
 
 type Call = Parameters<RouteHandler>[0];
@@ -20,6 +21,8 @@ export interface ForkRouteDeps {
   readonly selectTurn: (ferret: string, point: string, selectionBinding: string) => Promise<number>;
   /** Copies every attachment `from` holds into `to`; the number copied. */
   readonly copyAttachments: (from: string, to: string) => Promise<number>;
+  /** The large files `from` holds: none is copied, and the notice says how many stay with the first chat. */
+  readonly largeFiles?: (from: string) => Promise<{ readonly count: number; readonly bytes: number }>;
 }
 
 /** The status each way the selection can be refused answers with; every sentence is the read's own, in plain words. */
@@ -60,6 +63,11 @@ const sentence = (error: unknown): string => (error instanceof Error ? error.mes
  * refusals write nothing either). Attachments are copied last, with this plugin's own store, into a ferret that now exists;
  * a failure there leaves the fork made and says so in `notice` rather than pretending it did not happen.
  */
+/** What a fork says about the large files it did not copy. */
+export function largeStaySentence(count: number, bytes: number): string {
+  return `${count === 1 ? '1 large file' : `${count} large files`} (${sizeWords(bytes)}) stay${count === 1 ? 's' : ''} with the first chat.`;
+}
+
 export function forkRoute(deps: ForkRouteDeps): RouteHandler {
   return async (call): Promise<ApiResponse> => {
     const from = ferretOf(call);
@@ -93,6 +101,12 @@ export function forkRoute(deps: ForkRouteDeps): RouteHandler {
       attachments = await deps.copyAttachments(from, made.value.ferret);
     } catch (error) {
       notice = `The fork was made, but its attachments could not be copied (${sentence(error)}). The earlier messages still read as they were.`;
+    }
+    // A large file is not copied (a second copy of a video would fill the disk): the notice says it stays with the first chat.
+    const large = await deps.largeFiles?.(from).catch(() => undefined);
+    if (large !== undefined && large.count > 0) {
+      const stays = largeStaySentence(large.count, large.bytes);
+      notice = notice === undefined ? stays : `${notice} ${stays}`;
     }
     const result: ForkResult = {
       ferret: made.value.ferret,

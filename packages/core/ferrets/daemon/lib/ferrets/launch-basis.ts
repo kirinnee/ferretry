@@ -6,6 +6,7 @@
  * started with). A ferret is OUTDATED only while the machine now differs from that in a way a restart alone applies:
  *
  *   - the harness it runs was upgraded (the CLI is the old binary until it is relaunched), or
+ *   - the key of its login was changed (the CLI holds the one it was started with, `changed-key.ts`), or
  *   - a launch setting the PERSON changed: its runtime, login or model, or the settings, hooks and permission mode of the
  *     harness's own launch (the harness names those; `fixed-layer`, Ferretry's own tools and words, is not one of them).
  *
@@ -38,13 +39,15 @@ const isPersons = (section: HarnessLaunchSection): boolean => section !== 'fixed
 
 /**
  * The reasons a restart is truly needed, in the order they are read (harness, runtime, login, model, settings); empty when
- * there is none. `drifted` is the harness's own answer about its launch settings; `harness` names it in words.
+ * there is none. `drifted` is the harness's own answer about its launch settings; `harness` names it in words; `keyChanged` says
+ * that a key of its login was written again since.
  */
 export function outdatedReasons(
   launched: LaunchBasis | undefined,
   now: LaunchBasis,
   drifted: readonly HarnessLaunchSection[],
   names: { readonly harness: string },
+  keyChanged = false,
 ): readonly OutdatedReason[] {
   if (launched === undefined) return [];
   const reasons: OutdatedReason[] = [];
@@ -55,6 +58,7 @@ export function outdatedReasons(
     reasons.push({ kind: 'runtime', words: `runtime changed to ${now.runtime}` });
   if (login !== undefined && now.login !== undefined && login !== now.login)
     reasons.push({ kind: 'login', words: `login changed to ${now.login}` });
+  if (keyChanged && now.login !== undefined) reasons.push({ kind: 'login', words: `the key of ${now.login} changed` });
   if (model !== undefined && now.model !== undefined && model !== now.model)
     reasons.push({ kind: 'model', words: `model changed to ${now.model}` });
   const settings = drifted.filter(isPersons);

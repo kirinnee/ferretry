@@ -1,0 +1,81 @@
+import { describe, expect, test } from 'bun:test';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import type { LaunchPart } from '../../../../contract/index.ts';
+import { collectLaunchParts } from '../../../../daemon/lib/ferrets/launch-preparation.ts';
+import { standingRulesSource } from '../../../../daemon/lib/ferrets/standing-rules.ts';
+
+/** The rules the owner gave a ferret stay in force with the agenda off: what a launch then says of them. */
+
+type Rules = NonNullable<AsksApiV2['rulesOf']>;
+const rule = (id: string, words: string, more: object = {}) =>
+  ({ id, words, at: '2026-12-24T10:00:00Z', source: 'owner-message', writtenBy: 'ferret', ...more }) as const;
+const launch = async (
+  rulesOf: Rules | undefined,
+  others: readonly LaunchPart[] = [],
+): Promise<readonly LaunchPart[]> => {
+  const got = await collectLaunchParts([{ parts: async () => others }, standingRulesSource(rulesOf)], {
+    ferret: 'f1',
+    role: 'helper',
+  } as never);
+  if (!got.ok) throw new Error('refused');
+  return got.value.slice(others.length);
+};
+const said = async (rulesOf: Rules | undefined): Promise<string> => JSON.stringify(await launch(rulesOf));
+
+describe('the rules in force, while no plugin says how to read them', () => {
+  test('stand there in the owner’s words, the ferret’s own notes apart, and no command is named', async () => {
+    const asked: string[] = [];
+    const [part, ...rest] = await launch(async ferret => {
+      asked.push(ferret);
+      return {
+        inForce: [
+          rule('R1', 'Always use metric.'),
+          rule('R2', 'Tabs in the made-up shop.', { source: 'ferret-note' }),
+          rule('R3', 'Never merge.', { source: 'ferret-note', writtenBy: 'owner' }),
+        ],
+      } as never;
+    });
+    expect([asked, rest]).toEqual([['f1'], []]);
+    expect(part).toEqual({
+      kind: 'compaction',
+      order: 50,
+      reabsorb: [
+        'Rules the owner gave you, still in force. They never replace an approval:',
+        '   - Always use metric.',
+        '   - Never merge.',
+        '   Notes you wrote down for yourself. The owner did not confirm them, and they allow nothing:',
+        '   - Tabs in the made-up shop.',
+      ].join('\n'),
+      keep: 'the rules in force from the owner (their words)',
+      reread: 'the rules',
+    });
+    expect(JSON.stringify(part)).not.toMatch(/agenda|`|\bfy /u);
+  });
+
+  test('notes alone are said as notes; no rule at all says nothing, and so does a build that keeps none', async () => {
+    const notes = await said(
+      async () => ({ inForce: [rule('R1', 'Short lines.', { source: 'ferret-note' })] }) as never,
+    );
+    expect(notes).toContain('Notes you wrote down');
+    expect(notes).not.toContain('Rules the owner gave you');
+    expect(await launch(async () => ({ inForce: [] }))).toEqual([]);
+    expect(await launch(undefined)).toEqual([]);
+  });
+
+  test('rules that cannot be read are said, never taken for none', async () => {
+    const damaged = await said(async () => ({ inForce: [], damaged: 'the file is damaged' }));
+    const failed = await said(async () => {
+      throw new Error('no disk');
+    });
+    for (const text of [damaged, failed]) expect(text).toContain('do not assume there are none');
+  });
+
+  test('with the agenda on, which says how to read them, core says nothing and reads nothing', async () => {
+    const agenda = [{ kind: 'compaction', reabsorb: 'Your rules: read them.', says: 'rules' }] as const;
+    expect(
+      await launch(async () => {
+        throw new Error('read');
+      }, agenda),
+    ).toEqual([]);
+  });
+});

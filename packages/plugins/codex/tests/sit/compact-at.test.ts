@@ -12,22 +12,33 @@ import { binary, skipSit } from '../support/sit-binary.ts';
 
 const COMPACTING = 'COMPACT_NOW_SYNTHETIC';
 
-/** Whether Codex compacts between two turns, each of which the model says used `used` tokens. */
+/** What a person's own prompt says: it must never be the one that is used, as it never was. */
+const RIVAL = 'PERSONS_OWN_SYNTHETIC';
+
+/**
+ * Whether Codex compacts between two turns, each of which the model says used `used` tokens. Only a compaction with the prompt of OUR
+ * file counts, and one with a person's own prompt (in the home's config and in a trusted project's) is an error.
+ */
 async function compacts(model: string, used: number, compactAt?: number): Promise<boolean> {
   if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name the pinned release');
   const root = mkdtempSync(join(tmpdir(), 'fy-compact-'));
   const home = join(root, 'home');
   const work = join(root, 'work');
   mkdirSync(home);
-  mkdirSync(work);
+  mkdirSync(join(work, '.codex'), { recursive: true });
+  mkdirSync(join(work, '.git'));
+  writeFileSync(join(work, '.codex', 'config.toml'), `compact_prompt = "${RIVAL}"\n`);
+  const promptFile = join(home, 'prompt.md');
+  writeFileSync(promptFile, COMPACTING);
   const asked: string[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
       if (request.method !== 'POST') return new Response('{}');
-      const compacting = (await request.text()).includes(COMPACTING);
-      asked.push(compacting ? 'compaction' : 'turn');
+      const body = await request.text();
+      const compacting = body.includes(COMPACTING);
+      asked.push(compacting ? 'compaction' : body.includes(RIVAL) ? 'rival' : 'turn');
       const id = String(asked.length);
       const content = [{ type: 'output_text', text: 'hi', annotations: [] }];
       const item = { type: 'message', id: `msg-${id}`, role: 'assistant', status: 'completed', content };
@@ -48,7 +59,8 @@ async function compacts(model: string, used: number, compactAt?: number): Promis
   });
   writeFileSync(
     join(home, 'config.toml'),
-    `model_provider = "fake"
+    `compact_prompt = "${RIVAL}"
+model_provider = "fake"
 check_for_update_on_startup = false
 [model_providers.fake]
 name = "fake"
@@ -62,12 +74,14 @@ plugins = false
 apps = false
 responses_websockets = false
 responses_websockets_v2 = false
+[projects.${JSON.stringify(work)}]
+trust_level = "trusted"
 `,
   );
   // The overrides of the one launch builder, as a protocol launch hands them to its server.
   const argv = buildCodexLaunchArgv({
     executable: binary,
-    compactPrompt: COMPACTING,
+    compactPromptFile: promptFile,
     ...(compactAt === undefined ? {} : { compactAt }),
   });
   const child = Bun.spawn([binary, 'app-server', '--stdio', ...configOverrides(argv), '-c', `model="${model}"`], {
@@ -117,6 +131,8 @@ responses_websockets_v2 = false
         }
         if (message.method !== 'turn/completed') continue;
         turns += 1;
+        if (asked.includes('rival'))
+          throw new Error("Codex compacted with a person's own prompt instead of the launch's");
         if (turns === 2) return asked.includes('compaction');
         turn(4);
       }

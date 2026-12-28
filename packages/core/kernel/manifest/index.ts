@@ -7,6 +7,8 @@ export * from './implement.ts';
 export * from './types.ts';
 export * from './reach.ts';
 export * from './settings-groups.ts';
+export * from './settables.ts';
+export * from './setting-words.ts';
 export * from './privacy.ts';
 export * from './project-files.ts';
 export * from './history-pool.ts';

@@ -121,6 +121,29 @@ describe('tmux pane delivery — readiness', () => {
     should(server.calls.some(call => call[0] === 'send-keys')).be.false();
   });
 
+  it("should name Claude's auto-mode notice (a full page with one answer) as what keeps the pane from being ready, and type nothing", async () => {
+    // Arrange — the page Claude Code 2.1.353 draws for a login that is not Anthropic's own; the person's Enter is its only way on.
+    const frame = await readFile(
+      join(import.meta.dir, '../../../fixtures/harness-dialogs/claude-2.1.353-auto-mode-notice-80.txt'),
+      'utf8',
+    );
+    const server = new (class extends FakeTmuxServer {
+      override async execute(argv: readonly string[], stdin?: string) {
+        return argv[0] === 'capture-pane' ? { code: 0, stdout: frame, stderr: '' } : await super.execute(argv, stdin);
+      }
+    })();
+    const { subject } = delivery(server, { readinessAttempts: 2 });
+
+    // Act / Assert — the wait says what it waits for, in the dialog's own first sentence, and no key or text went in
+    await should(subject.waitReady(SESSION)).be.rejectedWith(
+      /Harness dialog — We're changing auto mode to no longer charge for classifier requests in Claude Code\./u,
+    );
+    should(await subject.waitReady(SESSION).catch((error: unknown) => error))
+      .be.instanceof(PaneNotReadyError)
+      .and.match({ why: 'dialog' });
+    should(server.calls.some(call => call[0] === 'send-keys')).be.false();
+  });
+
   it('should walk the resume menu to the configured row rather than pressing Enter on the default', async () => {
     // Arrange — Claude Code's large-session gate, cursor on row 1.
     const server = new FakeTmuxServer();
@@ -1373,5 +1396,70 @@ describe('tmux pane delivery — an early look decides nothing it cannot prove',
     should(outcome).equal('turn-started');
     should(server.submitted).deepEqual(['continue']);
     should(server.enteredAt).have.length(1);
+  });
+});
+
+describe('tmux pane delivery — an open slash menu runs its LIT row, not the words typed', () => {
+  const MENU = [
+    '  ❯ /clear                      Clear conversation history',
+    '    /compact                    Free up context by summarizing the conversation so far',
+  ];
+  const withMenu = (lit: string, blurb = 'Free up context by summarizing the conversation so far') => {
+    const server = new FakeTmuxServer();
+    server.attributes = false;
+    server.menuBelow = [`  ❯ ${lit}                    ${blurb}`, '    /other                      Another command'];
+    return server;
+  };
+
+  it('should NOT press Enter for a half-typed command: "/cl" with /clear lit would run /clear', async () => {
+    const server = new FakeTmuxServer();
+    server.attributes = false;
+    server.menuBelow = MENU;
+    const { subject } = delivery(server);
+
+    const failure = await subject.deliver(SESSION, '/cl').catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(ComposerUnconfirmedError);
+    should(String(failure)).match(/lit row is \/clear, not the command written; Enter was not pressed/u);
+    should(enters(server)).equal(0);
+    should(server.submitted).deepEqual([]);
+  });
+
+  it.each([
+    ['/comp', '/compact'],
+    ['/', '/compact'],
+    ['/clear', '/compact'],
+  ] as const)('should NOT press Enter for %s with %s lit', async (typed, lit) => {
+    const server = withMenu(lit);
+    const { subject } = delivery(server);
+
+    const failure = await subject.deliver(SESSION, typed).catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(ComposerUnconfirmedError);
+    should(enters(server)).equal(0);
+  });
+
+  it.each([
+    ['/compact', '/compact'],
+    ['/compact keep the notes', '/compact'],
+  ] as const)('should press Enter once for %j with %s lit: the lit row IS the command written', async (typed, lit) => {
+    const server = withMenu(lit);
+    const { subject } = delivery(server);
+
+    await subject.deliver(SESSION, typed);
+
+    should(enters(server)).equal(1);
+    should(server.submitted).deepEqual([typed]);
+  });
+
+  it('should press Enter for an ordinary message that no menu is open under', async () => {
+    const server = new FakeTmuxServer();
+    server.attributes = false;
+    server.menuBelow = ['  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+    const { subject } = delivery(server);
+
+    await subject.deliver(SESSION, '/tmp/x is broken');
+
+    should(server.submitted).deepEqual(['/tmp/x is broken']);
   });
 });

@@ -13,7 +13,14 @@ describe('the connector app half', () => {
     const half = connectorApp.build?.({ manifest, client: scriptedClient({}) as never });
     expect(Object.keys(half?.settings ?? {})).toEqual(['connector']);
     expect(manifest.ui?.settings).toEqual([
-      { id: 'connector', icon: 'plug-zap', group: 'devices-access', label: 'Claude connector', order: 16 },
+      {
+        id: 'connector',
+        icon: 'plug-zap',
+        group: 'devices-access',
+        label: 'MCP server',
+        order: 16,
+        keywords: ['claude', 'connector', 'connect', 'ai apps', 'mcp'],
+      },
     ]);
   });
 
@@ -38,7 +45,7 @@ describe('the connector app half', () => {
           interact(async () => void (await Promise.all([callback(), new Promise(done => setTimeout(done, 25))]))),
         160,
       );
-      expect(view.container.textContent).toContain('Let Claude connect');
+      expect(view.container.textContent).toContain('Let AI apps connect');
     } finally {
       await view.unmount();
     }

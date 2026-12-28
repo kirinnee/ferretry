@@ -11,6 +11,7 @@
 import { z } from 'zod';
 import type { AskRow } from '../../contract/index.ts';
 import { boardOf } from './ask-answer.ts';
+import { closedWord } from './closed-words.ts';
 
 type LogKind = 'closed' | 'archived' | 'audit' | 'task';
 
@@ -40,14 +41,8 @@ export const closedEntry = (row: AskRow): LogEntry => ({
   kind: 'closed',
   at: row.at,
   title: row.title,
-  detail:
-    row.state === 'answered'
-      ? row.type === 'notice'
-        ? 'Acknowledged'
-        : 'Answered'
-      : row.state === 'dismissed'
-        ? 'Dismissed'
-        : 'Closed',
+  // A row has no close reason (only the whole item does): without an answer it reads plain "Closed", true in every case.
+  detail: row.state === 'answered' ? closedWord(row) : 'Closed',
   open: { ask: row.id, ferret: boardOf(row) },
 });
 
@@ -63,9 +58,6 @@ export const archivedEntry = (row: AskRow): LogEntry => ({
 /** The few fields of a Gate security-log record the Log shows (Gate owns the record; this reads a page of them leniently, as the Log is a view). */
 const AuditRecordSchema = z.object({ at: z.string(), event: z.string(), outcome: z.string() });
 type AuditRecord = z.infer<typeof AuditRecordSchema>;
-
-/** A page of the security log: its records, newest first. */
-export const AuditPageSchema = z.object({ records: z.array(AuditRecordSchema) });
 
 /** An audit record as one line: its event name in words, and the outcome when it did not succeed. */
 export const auditEntry = (record: AuditRecord, index: number): LogEntry => ({

@@ -9,7 +9,8 @@
  *               anything; a page with no save, or one that called `done()` itself, wrote nothing the host knows of;
  *   - `found`   the page found its answer already set (`skip('already-set')`);
  *   - `skipped` the page is not needed here (`skip('not-needed')`, `notNeeded()`, or the plugin offers no page);
- *   - `later`   the save was refused, or the page stayed silent: the step is left for later, with its Set up link.
+ *   - `later`   the save was refused, the page stayed silent, or its save had no answer for {@link SAVE_LIMIT_MS}: the step is left for
+ *               later, with its Set up link. A save that lands after that limit still counts: the step is then said done.
  *
  * WHERE IT IS DRAWN. Into a DETACHED node (a portal into an element that is never attached, as `NextPagePrefetch` does), so a page
  * is in no document: no frame, no flash of theme or layout, no focus to steal, no style or screen reader sees it. Its own reads
@@ -34,6 +35,9 @@ export type Settled = 'done' | 'found' | 'skipped' | 'later';
 /** How many steps settle together once the first one has ended. */
 const SETTLE_AT_ONCE = 3;
 
+/** How long a save may be under way before its step is left for later: a request the machine never answers has no limit of its own. */
+const SAVE_LIMIT_MS = 30_000;
+
 interface Common {
   readonly segment: (plugin: string) => StepSegmentMemory;
   readonly remember: (plugin: string, patch: StepSegmentMemory) => void;
@@ -48,49 +52,54 @@ function Runner({
   remember,
   silenceMs,
   onEnd,
+  onLanded,
 }: Common & {
   readonly step: FlowStep;
   readonly daemon: string;
   readonly onEnd: (how: Settled, wrote: boolean) => void;
+  /** The save landed after its step was left for later. */
+  readonly onLanded: () => void;
 }): ReactNode {
-  const latest = useRef({ segment, remember, onEnd });
-  latest.current = { segment, remember, onEnd };
-  /** The save the page registered (rule 8), the one-shot guard, and whether the page has said it is ready. */
+  const latest = useRef({ segment, remember, onEnd, onLanded });
+  latest.current = { segment, remember, onEnd, onLanded };
+  /** The save the page registered (rule 8), and the one-shot guard. */
   const commit = useRef<(() => Promise<void>) | null>(null);
   const over = useRef(false);
-  const ready = useRef(false);
+  /** The save had its time and no answer: the step was left for later while it was still under way. */
+  const gaveUp = useRef(false);
+  /** The page has said it is ready. State, not a timer: see the effect that runs the save. */
+  const [ready, setReady] = useState(false);
   const end = useCallback((how: Settled, wrote = false): void => {
     if (over.current) return;
     over.current = true;
     latest.current.onEnd(how, wrote);
   }, []);
-  const host = useMemo<StepHost>(() => {
-    const run = (): void => {
-      if (over.current) return;
-      const save = commit.current;
-      if (save === null) {
-        end('done');
-        return;
-      }
-      // A save may throw before it hands back its promise: that is a refused save too.
-      new Promise<void>(resolve => resolve(save())).then(
-        () => end('done', true),
-        () => end('later'),
-      );
-    };
-    return {
+  // The page may say `ready()` in the same turn as the state its save is registered from (the Warden reads its file, sets the choice
+  // and is ready; an effect then registers the save), or in the same effect pass, in either order. This effect runs only after the page
+  // was drawn with that state and ITS effects have run (a child's come first), so the save is there. A timer of 0 ms did not wait for
+  // the draw: it often found no save, and the step was recorded done with nothing written.
+  useEffect(() => {
+    if (!ready || over.current) return;
+    const save = commit.current;
+    if (save === null) {
+      end('done');
+      return;
+    }
+    // A save may throw before it hands back its promise: that is a refused save too.
+    new Promise<void>(resolve => resolve(save())).then(
+      () => (gaveUp.current ? latest.current.onLanded() : end('done', true)),
+      () => end('later'),
+    );
+  }, [ready, end]);
+  const host = useMemo<StepHost>(
+    () => ({
       phase: step.phase,
       appliesTo: step.appliesTo,
       get segment() {
         return latest.current.segment(step.plugin);
       },
       remember: patch => latest.current.remember(step.plugin, patch),
-      // The page registers its save in the same effect pass as `ready()`, in either order: the save runs once that pass is over.
-      ready: () => {
-        if (ready.current) return;
-        ready.current = true;
-        setTimeout(run, 0);
-      },
+      ready: () => setReady(true),
       skip: why => end(why === 'already-set' ? 'found' : 'skipped'),
       notNeeded: () => end('skipped'),
       done: () => end('done'),
@@ -102,12 +111,20 @@ function Runner({
       busy: () => undefined,
       next: () => undefined,
       back: () => undefined,
-    };
-  }, [step, end]);
+    }),
+    [step, end],
+  );
+  // The short limit is for a page that says nothing. Once it is ready its save is under way, and a slow save has far longer.
   useEffect(() => {
-    const timer = setTimeout(() => end('later'), silenceMs ?? STEP_SILENCE_MS);
+    const timer = setTimeout(
+      () => {
+        gaveUp.current = ready && !over.current;
+        end('later');
+      },
+      ready ? SAVE_LIMIT_MS : (silenceMs ?? STEP_SILENCE_MS),
+    );
     return () => clearTimeout(timer);
-  }, [end, silenceMs]);
+  }, [end, silenceMs, ready]);
   return <PanelSlot daemon={daemon} slot={ONBOARDING_STEP_SLOT} subject={step.key} props={{ step: host }} />;
 }
 
@@ -164,6 +181,7 @@ export function DefaultsHost({
           remember={remember}
           {...(silenceMs === undefined ? {} : { silenceMs })}
           onEnd={(how, wrote) => settle(step, how, wrote)}
+          onLanded={() => onSettled(step, 'done', true)}
         />
       </div>
     )),

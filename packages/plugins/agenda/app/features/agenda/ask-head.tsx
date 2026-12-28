@@ -1,53 +1,89 @@
-/** THE HEAD OF AN OPEN ASK: its topic (two lines at most), an X that closes it, and under it, small, a state that matters. */
+/**
+ * THE HEAD OF AN OPEN ASK, ONE LINE (the owner, 2026-12-25: "super compact"): its topic, cut at the end of the line and shown whole on a
+ * press, where it stands in its list (`‹ 3 of 8 ›`) or in Answer quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
+ */
 
 import { X } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
-import { Button } from '../../shell.ts';
+import { type ReactNode, useContext, useRef, useState } from 'react';
+import { Button, ItemNumber, type ItemNumberFacts, type ItemNumberKind } from '../../shell.ts';
+import { useHeadOver } from '../../hooks/use-head-over.ts';
+import { DeckHeadContext } from '../deck/deck-head.ts';
+import { AskSteps } from './ask-steps.tsx';
 
 export function AskHead({
   title,
+  number,
   closeLabel,
   onClose,
   tools,
-  children,
+  whole: shownWhole = false,
 }: {
   readonly title: string;
+  /** The item's number (`^A12`), small and pale after the title; none where the page has no item. */
+  readonly number?: {
+    readonly kind: ItemNumberKind;
+    readonly text: string;
+    readonly facts?: ItemNumberFacts;
+  };
   /** What the X is called to a screen reader: where it goes. */
   readonly closeLabel: string;
   readonly onClose: () => void;
   /** The clock and "…", before the X. */
   readonly tools?: ReactNode;
-  readonly children?: ReactNode;
+  /** Shown whole from the start: a part of the page was left out because the title says it. */
+  readonly whole?: boolean;
 }) {
-  // Cut only past two lines: a tap shows the rest (a phone has no hover), and the whole title is always what is read aloud.
-  const [whole, setWhole] = useState(false);
+  const deck = useContext(DeckHeadContext);
+  const [pressed, setPressed] = useState<boolean | null>(null);
+  const whole = pressed ?? shownWhole;
+  const head = useRef<HTMLElement>(null);
+  useHeadOver(head);
   return (
-    <header className="fy-ask-head">
-      <div className="fy-ask-head__row">
-        <h1 className="fy-ask-page__title" data-whole={whole ? '' : undefined}>
+    <header className="fy-ask-head" ref={head}>
+      <div className="fy-ask-page__title">
+        <h1 className="fy-ask-head__heading">
           <button
             aria-expanded={whole}
             className="fy-ask-head__title"
-            onClick={() => setWhole(!whole)}
+            data-whole={whole ? '' : undefined}
+            onClick={() => setPressed(!whole)}
             title={title}
             type="button"
           >
-            {title}
+            <span className="fy-ask-head__words">{title}</span>
           </button>
         </h1>
-        {tools}
-        <Button
-          aria-label={closeLabel}
-          className="fy-ask-head__close"
-          data-ask-close=""
-          onClick={onClose}
-          type="button"
-          variant="quiet"
-        >
-          <X aria-hidden="true" size={20} />
-        </Button>
+        {number === undefined ? null : (
+          <ItemNumber
+            {...(number.facts === undefined ? {} : { facts: number.facts })}
+            kind={number.kind}
+            text={number.text}
+          />
+        )}
       </div>
-      {children}
+      {deck === undefined ? (
+        <AskSteps />
+      ) : (
+        <p className="fy-ask-head__count" data-deck-count="" role="status">
+          <span aria-hidden="true">{`${deck.at}/${deck.of}`}</span>
+          <span className="sr-only">{`${deck.at} of ${deck.of}`}</span>
+        </p>
+      )}
+      <div className="fy-ask-head__tools" inert={deck?.still}>
+        {deck?.tools}
+        {tools}
+      </div>
+      <Button
+        aria-label={closeLabel}
+        className="fy-ask-head__close"
+        data-ask-close=""
+        data-deck-close={deck === undefined ? undefined : ''}
+        onClick={onClose}
+        type="button"
+        variant="quiet"
+      >
+        <X aria-hidden="true" size={20} />
+      </Button>
     </header>
   );
 }

@@ -4,7 +4,7 @@ import { InstantSchema } from '@ferretry/std';
 /**
  * THE REMOTE MCP CONNECTOR, ON THE OWNER'S WIRE (`docs/mcp-connector.md`).
  *
- * What the app and `fy connector` read and send for the sign-ins Claude opens against this daemon's connector
+ * What the app and `fy mcp-server` read and send for the sign-ins Claude opens against this daemon's connector
  * listener. These documents describe a sign-in WAITING for the owner and a grant that was given; they have no
  * field for a token, a code, a client secret or a waiting-page handle — that is the connector's one rule, and the
  * strict schemas here keep it: an answer carrying anything else is refused, not passed along.

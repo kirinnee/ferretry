@@ -24,6 +24,12 @@ export const AutoResumeDecideInputSchema = z.discriminatedUnion('ask', [
 export type AutoResumeDecideInput = z.infer<typeof AutoResumeDecideInputSchema>;
 
 /**
+ * The one "no" that is not final: the Warden has taken the ferret over and brings it back itself. The resume report lists such a ferret as
+ * skipped beside the ones that stay down, so whoever waits for a ferret after a restart must tell the two apart by this sentence.
+ */
+export const RESUME_LEFT_TO_WARDEN = 'Warden brings it back in its own time';
+
+/**
  * Runtimes answers whether an automatic resume may spend (W2-a). It FAILS CLOSED, unlike `start.decide`: Ferrets
  * resumes only on Runtimes' OWN yes (`AUTO_RESUME_ANSWERER`); no taker, a failed, hung, throwing or garbage answer, or
  * a yes from any other plugin is a no. The wait is `DECIDE_ASK_TIMEOUT_MS`, on the kernel clock: Runtimes reads files to

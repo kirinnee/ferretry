@@ -125,7 +125,9 @@ describe('the pinned plan', () => {
     const plan = (preview as { plan: { kind: string; reason?: string; manualCommand?: string } }).plan;
     should(plan.kind).equal('no-package-manager');
     should(plan.reason).match(/read-only \(nix\)/u);
-    should(plan.manualCommand).equal('nix profile install nixpkgs#claude-code');
+    should(plan.manualCommand).equal(
+      'NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features "nix-command flakes" profile install --impure "nixpkgs#claude-code"',
+    );
     should(`${plan.reason} ${plan.manualCommand}`).not.match(/sudo/u);
   });
 });

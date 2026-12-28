@@ -9,6 +9,7 @@ import {
   ReferenceSurfaceProvider,
   type ReferenceProofKind,
   referenceProofHookName,
+  LiveMarkdownEditor,
   writeMdComposePref,
 } from '@ferretry/app';
 import { ensureDom, render, run, runAsync, WithAppHooks } from '@ferretry/app/testing';
@@ -21,6 +22,8 @@ import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
 import { AboutAskChip } from '../../../../app/chat/about-ask-chip.tsx';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
+import { DockWorkPlace } from '../../../../app/chat/dock-work-place.tsx';
+import { LiveActivityLine } from '../../../../app/transcript/live-activity.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptUnboundNotice } from '../../../../app/chat/transcript-unbound-notice.tsx';
 import { LazyNoticeHost } from '../../../../app/lazy-notice-host.tsx';
@@ -28,6 +31,7 @@ import { Composer } from '../../../../app/composer/composer.tsx';
 import { referencesOf } from '../../../../app/composer/seam.ts';
 import { QuestionDrawer } from '../../../../app/questions/question-drawer.tsx';
 import { QuestionForm } from '../../../../app/questions/question-form.tsx';
+import { ModesMenu } from '../../../../app/toolbar/modes-menu.tsx';
 import { type FakeClient, fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/composer-host.tsx';
 import { ferretView } from '../../../support/app/ferret-view.ts';
@@ -110,17 +114,25 @@ const QUESTION = {
 
 const clock = pageClock();
 
+/** Types into the box as the live editor reports it. */
+const typeWords = (page: ReturnType<typeof draw>, value: string): void =>
+  run(() =>
+    page.root
+      .findByType(LiveMarkdownEditor)
+      .props.onChange({ currentTarget: { value, selectionStart: value.length, selectionEnd: value.length } }),
+  );
+
 describe('the account the composer’s tools are given', () => {
   const accountOf = (config: Record<string, unknown>, state: Record<string, unknown> = {}) =>
     draw({ session: ferretView('shared', { config, state } as never) }).root.findByType(Composer).props.account;
 
   test('is the ferret’s LOGIN (the name Usage’s feed is keyed by), never its runtime’s name', () => {
-    expect(accountOf({ login: 'llm1', runtime: 'claude-llm1' })).toEqual({ agent: 'llm1' });
+    expect(accountOf({ login: 'team1', runtime: 'claude-team1' })).toEqual({ agent: 'team1' });
   });
 
   test('carries the usage the ferret’s own monitor stamped, with or without a login', () => {
-    expect(accountOf({ login: 'llm1' }, { usage5hPercent: 12, usageWeeklyPercent: 38 })).toEqual({
-      agent: 'llm1',
+    expect(accountOf({ login: 'team1' }, { usage5hPercent: 12, usageWeeklyPercent: 38 })).toEqual({
+      agent: 'team1',
       usage: { usage5hPercent: 12, usageWeeklyPercent: 38 },
     });
     expect(accountOf({}, { usage5hPercent: 12 })).toEqual({ usage: { usage5hPercent: 12 } });
@@ -163,13 +175,14 @@ describe('SessionChatPage', () => {
     expect(slots).toContain('conversation.above-composer');
   });
 
-  test('offers the above-composer slot for this ferret, in the input column directly before the composer slot', () => {
+  test("offers the above-composer slot for this ferret, in the input column, then the dock's work place, then the composer slot", () => {
     const page = draw();
 
     const column = page.root.findByProps({ className: 'fy-chat-input__column' });
     const drawn = column.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
     // The notice row a failed dialog (the fork form) says so in comes first: a row in the flow, covering no control.
-    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, PanelReplace]);
+    // The work line stands under every notice and touches the box: above-composer panels, the work place, the box.
+    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, DockWorkPlace, PanelReplace]);
     expect(drawn[0]?.props).toMatchObject({ ferret: 'shared' });
     expect(drawn[1]?.props).toMatchObject({
       daemon: 'alpha',
@@ -200,6 +213,14 @@ describe('SessionChatPage', () => {
   const aboveComposerProps = (page: ReturnType<typeof draw>) =>
     page.root.findAll(node => node.type === PanelSlot && node.props.slot === CONVERSATION_ABOVE_COMPOSER_SLOT)[0]?.props
       .props;
+
+  test('tells the above-composer slot which item the box answers, and nothing of one in the ferret’s own chat', () => {
+    const props = (page: ReturnType<typeof draw>) =>
+      page.root.findAll(node => node.type === PanelSlot && node.props.slot === CONVERSATION_ABOVE_COMPOSER_SLOT)[0]
+        ?.props.props;
+    expect(props(draw({ ask: { id: 'A6' } }))).toMatchObject({ item: 'A6', turn: {} });
+    expect(props(draw())).not.toHaveProperty('item');
+  });
 
   test('hands the above-composer slot the rows, the turn, what the ferret waits on and the send ledger ids', () => {
     const page = draw({
@@ -728,8 +749,14 @@ describe('the question the ferret is asking', () => {
       client,
     );
 
-    expect(page.root.findByType(Composer).props.allowEmptySend).toBe(true);
     expect(page.root.findByType(Composer).props.clearErrorOn).toBe(3);
+    // Nothing written yet: Send is dim, as in the chat, and a press does nothing.
+    const send = () => page.root.findAll(node => node.type === 'button' && node.props['data-composer-send'] === '')[0];
+    expect(send()?.props.disabled).toBe(true);
+    await runAsync(async () => page.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    expect(answered).toBe(0);
+    typeWords(page, 'January');
+    expect(send()?.props.disabled).toBe(false);
     await runAsync(async () => page.root.findByType('form').props.onSubmit({ preventDefault() {} }));
 
     expect(answered).toBe(1);
@@ -759,6 +786,7 @@ describe('the question the ferret is asking', () => {
     });
     try {
       const page = draw(props('A6'));
+      typeWords(page, 'January');
       // The press happens while the shared draft's clear is still out; then the owner opens the next item of the same ferret.
       // (The press is its own act, not part of an async one: an update inside an open async act waits for it to end.)
       let pressed: Promise<void> = Promise.resolve();
@@ -777,7 +805,7 @@ describe('the question the ferret is asking', () => {
 
   test('without a form the item’s reply box is still a reply to the item', () => {
     const page = draw({ ask: { id: 'A6' }, embedded: true });
-    expect(page.root.findByType(Composer).props.allowEmptySend).toBeUndefined();
+    expect(page.root.findByType(Composer).props.onFormSend).toBeUndefined();
   });
 
   test('a waiting status with no validated question is damaged evidence: no form, no composer, and no invented answer', () => {
@@ -1031,10 +1059,120 @@ describe('the issue line', () => {
     expect(failed.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(1);
   });
 
+  test.each(['stopped', 'completed', 'failed'] as const)(
+    'tells the item that its box takes nothing while the ferret is %s, so a form there keeps a Send of its own',
+    status => {
+      const told: boolean[] = [];
+      const page = draw({
+        ask: { id: 'A6', onUsable: (usable: boolean) => void told.push(usable) },
+        session: ferretView('shared', { state: { status } }),
+      });
+      expect(told).toEqual([false]);
+      expect(page.root.findByType(Composer).props.disabled).toBe(true);
+    },
+  );
+
+  test('says under an item why its box is shut and how to go on, for a finished and for a stopped ferret, and nowhere else', () => {
+    const went: string[] = [];
+    const base = {
+      client: fakeClient({}),
+      daemonId: 'alpha',
+      entries: [],
+      ask: { id: 'A6' },
+      onNavigate: (to: string) => void went.push(to),
+    };
+    const at = (status: 'completed' | 'stopped' | 'running') =>
+      ferretView('shared', { config: { teammate: 'nova' }, state: { status } });
+    const said = (page: ReturnType<typeof render>): string =>
+      page.root
+        .findAllByProps({ 'data-ask-ferret-ended': '' })
+        .filter(node => typeof node.type === 'string')
+        .map(node => textOf(node))
+        .join('|');
+    const page = render(<SessionChatPage {...base} session={at('completed')} />);
+    mounted.push(page);
+    expect(said(page)).toBe(
+      'Nova has finished, so it takes no messages now. To write to it, open its chat and press Resume.',
+    );
+    expect(page.root.findByType(Composer).props.disabled).toBe(true);
+    const link = page.root
+      .findByProps({ 'data-ask-ferret-ended': '' })
+      .findAll(node => node.type === 'a')[0] as ReactTestInstance;
+    expect(String(link.props.href)).toEndWith('/ferrets/shared/chat');
+    run(() => link.props.onClick({ button: 0, preventDefault: () => {} }));
+    expect(went).toEqual([String(link.props.href)]);
+
+    run(() => page.update(<SessionChatPage {...base} session={at('stopped')} />));
+    expect(said(page)).toBe(
+      'Nova is stopped, so it takes no messages now. To write to it, open its chat and press Resume.',
+    );
+    // The item has buttons. An answer to this ferret starts it again; what a plugin does with its answer is not known, so nothing is said of it.
+    const beside = (answersGoTo: 'ferret' | 'plugin', status: 'completed' | 'stopped') => {
+      run(() => page.update(<SessionChatPage {...base} ask={{ id: 'A6', answersGoTo }} session={at(status)} />));
+      return said(page);
+    };
+    expect(beside('ferret', 'completed')).toBe(
+      'Nova has finished. Your answer above starts it again; to write to it, open its chat and press Resume.',
+    );
+    expect(beside('ferret', 'stopped')).toBe(
+      'Nova is stopped. Your answer above starts it again; to write to it, open its chat and press Resume.',
+    );
+    expect(beside('plugin', 'completed')).toBe('Nova has finished. To write to it, open its chat and press Resume.');
+    expect(beside('plugin', 'stopped')).toBe('Nova is stopped. To write to it, open its chat and press Resume.');
+    // The box says so too, and offers no "Reply to" on words nobody takes.
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Closed until Nova runs again');
+    expect(page.root.findAllByType(AboutAskChip)).toHaveLength(0);
+    // Running again: the line goes and the box is open.
+    run(() => page.update(<SessionChatPage {...base} session={at('running')} />));
+    expect(said(page)).toBe('');
+    // Under an item the open box says what its words are.
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Answer this item');
+    expect(page.root.findByType(Composer).props.answering).toBe('this item');
+    expect(page.root.findAllByType(AboutAskChip)).toHaveLength(1);
+    expect(page.root.findByType(Composer).props.disabled).toBe(false);
+    // Under a CLOSED item the box is a reply to the ferret, by its name.
+    run(() => page.update(<SessionChatPage {...base} ask={{ id: 'A6', closed: true }} session={at('running')} />));
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Reply to Nova…');
+    run(() => page.update(<SessionChatPage {...base} session={at('running')} />));
+    // A device that may only look could not press Resume, and the ferret's own page says its state in the header.
+    run(() => page.update(<SessionChatPage {...base} canControl={false} session={at('completed')} />));
+    expect(said(page)).toBe('');
+    run(() => page.update(<SessionChatPage {...base} ask={undefined} session={at('completed')} />));
+    expect(said(page)).toBe('');
+    expect(page.root.findByType(Composer).props.placeholder).toBeUndefined();
+  });
+
+  test('a ferret that could not start says why over its empty chat; one that moved away, or simply stopped, does not', async () => {
+    const stopped = ferretView('shared', { state: { status: 'stopped' } });
+    const said = (page: ReturnType<typeof render>) => page.root.findAllByProps({ 'data-not-started': '' }).map(textOf);
+    const session = { ...stopped, notStarted: { why: 'the shed is locked' } };
+    const failed = draw({ session });
+    await runAsync(async () => undefined);
+    expect(said(failed)).toEqual(['It did not start.The shed is locked.']);
+    expect(said(draw({ session: stopped }))).toEqual([]);
+    const movedTo = { daemonId: 'beta', ferretId: 'f2', machine: 'Beta' };
+    expect(said(draw({ session: { ...session, movedTo } }))).toEqual([]);
+  });
+
   test('leaves the composer on, with no such note, for a ferret that was read', () => {
     const page = draw();
     expect(page.root.findByType(Composer).props.disabled).toBe(false);
     expect(page.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(0);
+  });
+});
+
+describe('a ferret that moves to another machine while its chat is open', () => {
+  test('keeps the Options menu mounted and hidden, so the Move dialog it opened keeps its receipt', () => {
+    const base = { client: fakeClient({}), daemonId: 'alpha', entries: [] };
+    const session = ferretView('shared');
+    const page = render(<SessionChatPage {...base} session={session} />);
+    mounted.push(page);
+    expect(page.root.findByType(ModesMenu).props.moved).toBe(false);
+
+    const movedTo = { daemonId: `fy_daemon_${'B'.repeat(43)}`, ferretId: 'g9', machine: 'Example computer' };
+    run(() => page.update(<SessionChatPage {...base} session={{ ...session, movedTo }} />));
+
+    expect(page.root.findByType(ModesMenu).props.moved).toBe(true);
   });
 });
 
@@ -1044,7 +1182,23 @@ describe('whose turn it is', () => {
     const page = draw({ session: ferretView('shared', { state: { turnState: 'working', turnStateAt: turn } }) });
     expect(page.root.findByType(Transcript).props.busy).toBe(true);
     expect(page.root.findByType(Composer).props.busy).toBe(true);
-    expect(page.root.findByType(Transcript).props.turnStartedAt).toBe(turn);
+    expect(page.root.findByType(LiveActivityLine).props.turnStartedAt).toBe(turn);
+  });
+
+  test('the work line stands at the box, in the dock\'s work place, and only while the head says "Working"', () => {
+    const working = draw({
+      session: ferretView('shared', { state: { turnState: 'working', turnStateAt: '2026-10-16T08:00:00.000Z' } }),
+    });
+    const place = working.root.findByProps({ 'data-dock-place': 'work' });
+    expect(place.findAllByType(LiveActivityLine)).toHaveLength(1);
+    // The transcript draws no second copy of it.
+    expect(working.root.findByType(Transcript).findAllByType(LiveActivityLine)).toHaveLength(0);
+    for (const turnState of ['your-turn', 'needs-input'] as const) {
+      const quiet = draw({ session: ferretView('shared', { state: { turnState } }) });
+      expect(quiet.root.findAllByType(LiveActivityLine)).toHaveLength(0);
+      // The place itself stays, empty: CSS takes no height for it.
+      expect(quiet.root.findByProps({ 'data-dock-place': 'work' }).children).toHaveLength(0);
+    }
   });
 
   for (const turnState of ['your-turn', 'needs-input'] as const) {
@@ -1054,7 +1208,7 @@ describe('whose turn it is', () => {
       });
       expect(page.root.findByType(Transcript).props.busy).toBe(false);
       expect(page.root.findByType(Composer).props.busy).toBe(false);
-      expect(page.root.findByType(Transcript).props.turnStartedAt).toBeNull();
+      expect(page.root.findAllByType(LiveActivityLine)).toHaveLength(0);
     });
   }
 
@@ -1091,7 +1245,7 @@ describe('the activity line, from the pane', () => {
     expect(client.callsTo(SNAPSHOT)[0]?.params).toEqual({ ferretId: 'shared' });
     // The visible screen, captured now: not the whole scrollback, not the stored final frame.
     expect(client.callsTo(SNAPSHOT)[0]?.query).toEqual({ live: 'true', scope: 'screen' });
-    expect(page.root.findByType(Transcript).props.activity).toEqual({
+    expect(page.root.findByType(LiveActivityLine).props.activity).toEqual({
       harness: 'claude',
       verb: 'Pontificating…',
       elapsed: '42s',
@@ -1109,7 +1263,7 @@ describe('the activity line, from the pane', () => {
     await settle();
 
     expect(client.callsTo(SNAPSHOT).length).toBeGreaterThan(0);
-    expect(page.root.findByType(Transcript).props.activity).toBeNull();
+    expect(page.root.findByType(LiveActivityLine).props.activity).toBeNull();
     expect(page.root.findByType(Transcript).props.busy).toBe(true);
   });
 

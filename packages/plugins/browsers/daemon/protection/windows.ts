@@ -1,4 +1,4 @@
-import { HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
+import { ACCEPTED_HOSTED_APP_ORIGINS } from '@ferretry/kernel/contract';
 import type { ConnectionsApi } from '@ferretry/plugin-connections/contract';
 import type { LiveWindowView } from '@ferretry/std/live-window';
 import type { ProtectionWindows } from '../pages/pairing-screen-guard.ts';
@@ -72,13 +72,14 @@ export function protectionWindows(sources: ProtectionSources): ProtectionWindows
   return {
     now: () => sources.now(),
     appOrigins: () => {
-      const hosted = originOf(HOSTED_APP_ORIGIN);
+      // Every address the build accepts is an app page, not only the main one.
+      const hosted = ACCEPTED_HOSTED_APP_ORIGINS.map(originOf);
       const connections = sources.connections();
-      if (hosted === undefined || connections === undefined) return undefined;
+      if (hosted.some(origin => origin === undefined) || connections === undefined) return undefined;
       try {
         const advertised = connections.advertisement();
         const spelled = [
-          hosted,
+          ...(hosted as string[]),
           advertised.appOrigin,
           ...advertised.allowedOrigins,
           ...(advertised.advertisement.kind === 'none' ? [] : [advertised.advertisement.url]),

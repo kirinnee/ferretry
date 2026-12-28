@@ -44,17 +44,15 @@ export function GithubPanel({ client, project, connectAccount, onLinked }: Githu
           : { phase: 'idle' };
   return (
     <>
-      <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} />
-      {setup.nothingToDo ? null : (
-        <SaveBar
-          section="github"
-          label="Use this account"
-          busyLabel="Linking account…"
-          state={state}
-          changed={setup.canUse && setup.changed}
-          onSave={setup.use}
-        />
-      )}
+      <GithubSection setup={setup} accounts={accounts} connectAccount={connectAccount} keyNotice="settings" />
+      <SaveBar
+        section="github"
+        label="Use this account"
+        busyLabel="Linking account…"
+        state={state}
+        changed={setup.canUse && setup.changed}
+        onSave={setup.use}
+      />
     </>
   );
 }

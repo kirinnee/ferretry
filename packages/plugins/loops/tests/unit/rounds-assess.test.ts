@@ -381,6 +381,21 @@ describe('the needs ledger', () => {
     rulings: readonly Ruling[] = [],
   ) => needsLedger({ rounds, rulings, rankedParams: undefined, closed });
 
+  test('an issue that was a need and was closed comes back called low with a failing test: it is open again, not lost', () => {
+    const rounds = [
+      { n: 1, findings: [finding({ id: 'fnd-1', issue: 'iss-1', severity: 'medium' })], missed: false },
+      { n: 2, findings: [finding({ id: 'fnd-2', issue: 'iss-1', severity: 'low' })], missed: false },
+    ];
+    expect(ledger(rounds, new Set(['fnd-1'])).open.map(need => need.id)).toEqual(['fnd-2']);
+  });
+
+  test('the same issue called low that never was a need is a small note, not open', () => {
+    const rounds = [{ n: 1, findings: [finding({ id: 'fnd-1', issue: 'iss-1', severity: 'low' })], missed: false }];
+    const result = ledger(rounds);
+    expect(result.open).toEqual([]);
+    expect(result.rounds[0]?.notes.map(note => note.id)).toEqual(['fnd-1']);
+  });
+
   test('a need is open whatever round, head or visit raised it, until a verdict addressed it', () => {
     const rounds = [
       { n: 1, findings: [finding({ id: 'fnd-1', issue: 'iss-1' })], missed: false },

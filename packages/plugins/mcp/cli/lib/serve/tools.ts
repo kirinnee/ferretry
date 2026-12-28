@@ -153,7 +153,7 @@ const INPUT_OPTIONS = {
   chain: { type: 'string', description: 'The input this login step follows, like A7.' },
   secretHint: {
     type: 'string',
-    description: 'Account you expect, by handle (SUDO_KIRIN_BOX): a hint only, the owner still taps.',
+    description: 'Account you expect, by handle (SUDO_STUDIO_BOX): a hint only, the owner still taps.',
   },
 };
 
@@ -250,6 +250,38 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
         ...INPUT_OPTIONS,
       },
       ['name'],
+    ),
+  },
+  {
+    name: 'secret_request',
+    description: `Ask the owner for secrets they TYPE, all in ONE request (up to 12 rows): know you need several (a token, a key, a password)? Ask ALL of them here, never one request each. A secret row names the secret (and a scope: machine, project or ferret); the owner types it, it goes straight to the Vault, you are never shown it but can use it as \${secret:NAME}. An empty row is "not given". Add ordinary rows (text, yesno, one) for plain answers you may read. Returns ${INPUT_CARD}; then input_wait.`,
+    inputSchema: object(
+      {
+        prompt: INPUT_PROMPT,
+        rows: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 12,
+          items: object(
+            {
+              id: { type: 'string', description: 'A short lowercase word, unique on the request.' },
+              kind: { type: 'string', enum: ['secret', 'text', 'yesno', 'one'] },
+              name: { type: 'string', description: 'secret: the secret NAME (A-Z, 0-9, _).' },
+              scope: {
+                type: 'string',
+                enum: ['machine', 'project', 'ferret'],
+                description: 'secret: where it applies; none = your project, else the machine.',
+              },
+              why: { type: 'string', description: 'secret: one line, what it is for.' },
+              label: { type: 'string', description: 'text, yesno, one: the question.' },
+              options: { type: 'array', items: { type: 'string' }, description: 'one: 2 to 12 choices.' },
+            },
+            ['id', 'kind'],
+          ),
+        },
+        expiresInSeconds: INPUT_OPTIONS.expiresInSeconds,
+      },
+      ['prompt', 'rows'],
     ),
   },
   {

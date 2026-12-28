@@ -18,7 +18,7 @@ import { registeredConnect, registeredDaemonless, registeredPasskey, withHostedR
 import { DaemonList } from './daemons/daemon-list.ts';
 import { generated } from './generated/surfaces.ts';
 import { DeviceLayoutStore } from './layout/device-layout.ts';
-import { browserNotificationOpens } from './worker/notification-open.ts';
+import { browserOpens } from './shell/browser-opens.ts';
 import { ScrollMemory } from './scroll/scroll-memory.ts';
 import { trustedWorkerUrl } from './security/trusted-types.ts';
 import { directDial, type SocketLike } from './session/direct-dial.ts';
@@ -106,7 +106,7 @@ for (const failure of [...registered.failures, ...daemonless.failures])
   console.warn(`${failure.plugin} could not set up its connect part: ${failure.reason}`);
 // The one passkey prompt (Access's): its ceremony rides Access's own guarded client, read from the runtime per call.
 const passkey = registeredPasskey(generated.surfaces, {
-  clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+  clientOf: (daemon, plugin) => runtime.passkeyClient(daemon, plugin),
   daemons,
   origin: window.location.origin,
   testMachines: { skips: daemon => runtime.testInstanceOf(daemon) !== undefined, subscribe: l => runtime.subscribe(l) },
@@ -128,7 +128,7 @@ const runtime = new ShellRuntime({
   ...browserDeviceStores(window, now), // sealed held reads, Device Sync's copy and unsaved file drafts, one store per daemon (none where IndexedDB is refused)
   onVisible: whenBackOnScreen(document),
   address: window, // the declared fragments leave the address bar here, before the first render (S3)
-  notificationOpens: browserNotificationOpens(window, navigator), // held before React mounts: a tap is never lost (S6)
+  ...browserOpens(window, navigator), // held before React mounts: a notification tap or a tapped link is never lost (S6, S3)
 });
 const themes = new ThemePreferenceStore(storage);
 const install = createBrowserInstallPrompt(window); // before React: Chromium fires beforeinstallprompt once, early (S13)

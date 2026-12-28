@@ -9,7 +9,7 @@ import {
   claimRefusalMessage,
 } from '../../../daemon/lib/board/index.ts';
 import { helperRefusal as subFerretRefusal } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeParents, MemoryBoardStore, world } from './support.ts';
+import { AGENT_ASK, boardTask, FakeParents, MemoryBoardStore, world } from './support.ts';
 
 const ferret = (ferret: string): BoardCaller => ({ kind: 'ferret', ferret });
 const claim = CardActionRequestSchema.parse({ action: 'claim' });
@@ -24,7 +24,7 @@ const DIRECTORY = {
 
 const treeWith = (...tasks: Parameters<typeof boardTask>[0][]) => {
   const ports = world({
-    store: new MemoryBoardStore(tasks.map(overrides => boardTask(overrides))),
+    store: MemoryBoardStore.ofParts(tasks.map(overrides => boardTask({ ask: AGENT_ASK, ...overrides }))),
     parents: new FakeParents(PARENTS),
     helpers: DIRECTORY,
   });
@@ -89,9 +89,9 @@ describe('claiming a card', () => {
     });
   });
 
-  it('should start a card nobody triaged on the quick path: Doing, no spec, a quick triage record', async () => {
+  it('should start a part of a triaged card on the quick path: Doing, no spec, a quick triage record', async () => {
     // Arrange
-    const { ports, service } = treeWith({ owner: 'lead' });
+    const { ports, service } = treeWith({ owner: 'lead', ask: AGENT_ASK });
 
     // Act
     const response = await service.act('F1', claim, ferret('child'));
@@ -106,8 +106,21 @@ describe('claiming a card', () => {
       type: 'staged',
       from: 'triage',
       to: 'work',
-      reason: 'started without triage',
+      reason: 'part of &F9001, triaged there',
     });
+  });
+
+  it('should refuse a claim of the owner’s own untriaged ask, send the helper to its lead, and write nothing', async () => {
+    // Arrange
+    const { ports, service } = treeWith({ owner: 'lead', ask: { text: 'build the board', source: 'owner' } });
+
+    // Act
+    const error = await refusal(service.act('F1', claim, ferret('child')));
+
+    // Assert
+    should(error.message).equal('&F1 is not triaged yet: ask your lead to triage it. Your own work goes on.');
+    should(ports.store.cards.get('F1')?.assignee).be.null();
+    should(ports.store.cards.get('F1')?.work.stage).equal('triage');
   });
 
   it('should take a card its grandparent holds', async () => {
@@ -174,7 +187,7 @@ describe('claiming a card', () => {
     const byDaemon = await refusal(service.act('F1', claim, { kind: 'daemon' }));
 
     // Assert
-    should(byOwner.message).equal("claim is a ferret's: &F1 is taken with `fy task assign &F1 <ferret>`");
+    should(byOwner.message).equal("claim is a ferret's: &F1 is taken with `fy task assign F1 <ferret>`");
     should(byDaemon.code).equal('forbidden');
   });
 
@@ -191,7 +204,7 @@ describe('claiming a card', () => {
 
     // Assert
     should(mine.message).equal('&F1 is already yours');
-    should(owned.message).equal('you own &F2: take it with `fy task assign &F2 child`');
+    should(owned.message).equal('you own &F2: take it with `fy task assign F2 child`');
   });
 
   it('should let the claimer write to the card it now holds, and journal it as the ferret’s', async () => {
@@ -269,7 +282,7 @@ describe('what a refused helper is told about a card its lead holds', () => {
     // Assert
     for (const error of refused) {
       should(error.message).match(
-        /^You are a helper, so you can't .+\. You may .+\. Your lead holds this task: claim it first: fy task claim &F1$/u,
+        /^You are a helper, so you can't .+\. You may .+\. Your lead holds this task: claim it first: fy task claim F1$/u,
       );
       should(error.message).not.containEql('fy send');
     }
@@ -292,7 +305,7 @@ describe('what a refused helper is told about a card its lead holds', () => {
     ];
 
     // Assert
-    for (const error of refused) should(error.message).endWith('your lead holds it: claim it first: fy task claim &F1');
+    for (const error of refused) should(error.message).endWith('your lead holds it: claim it first: fy task claim F1');
   });
 
   describe('a refused assign', () => {
@@ -306,7 +319,7 @@ describe('what a refused helper is told about a card its lead holds', () => {
       const error = await refusal(service.act('F1', assignTo('grandchild'), ferret('child')));
 
       // Assert
-      should(error.message).endWith('Your lead holds this task: claim it first: fy task claim &F1');
+      should(error.message).endWith('Your lead holds this task: claim it first: fy task claim F1');
     });
 
     for (const [name, assignee] of [
@@ -343,10 +356,10 @@ describe('what a refused helper is told about a card its lead holds', () => {
 
   it('should word the tail from the claim command when one is given', async () => {
     // Act
-    const message = await subFerretRefusal(DIRECTORY, 'child', 'move tasks', undefined, 'fy task claim &F7');
+    const message = await subFerretRefusal(DIRECTORY, 'child', 'move tasks', undefined, 'fy task claim F7');
 
     // Assert
-    should(message).endWith('Your lead holds this task: claim it first: fy task claim &F7');
+    should(message).endWith('Your lead holds this task: claim it first: fy task claim F7');
   });
 });
 

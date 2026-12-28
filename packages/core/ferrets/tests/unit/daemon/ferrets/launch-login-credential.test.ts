@@ -110,7 +110,7 @@ describe('a ferret on a login with a sign-in file', () => {
     expect(f.tokenSaves()).toBe(0);
     const [record] = f.registry.list();
     expect(record?.state).toBe('stopped');
-    expect((await f.service.get(record?.id as never))?.cause).toEqual({ kind: 'start_failed' });
+    expect((await f.service.get(record?.id as never))?.cause).toEqual({ kind: 'start_failed', explained: sentence });
   });
 
   test('15: a port that throws fails closed with a fixed sentence that quotes nothing it threw', async () => {

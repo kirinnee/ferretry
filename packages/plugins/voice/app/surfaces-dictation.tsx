@@ -81,6 +81,7 @@ function DictationPanelControl({
       daemon={daemon}
       {...(sessionId === undefined ? {} : { sessionId })}
       {...(binding.readConversation === undefined ? {} : { readConversation: binding.readConversation })}
+      {...(binding.keepWords === undefined ? {} : { keepWords: binding.keepWords })}
       draft={binding.draft}
       {...(binding.selectionRef === undefined ? {} : { selectionRef: binding.selectionRef })}
       {...(binding.composerRef === undefined ? {} : { composerRef: binding.composerRef })}

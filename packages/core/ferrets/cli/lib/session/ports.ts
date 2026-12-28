@@ -1,5 +1,11 @@
 import type { CauseRecord } from '../../../contract/causes.ts';
-import type { FerretLiveRead, FerretResultRead, FerretSummary, StartOptions } from '../../../contract/index.ts';
+import type {
+  FerretLiveRead,
+  FerretResultRead,
+  FerretSummary,
+  StartOptions,
+  WaitedAnswer,
+} from '../../../contract/index.ts';
 import type { SpendRead } from './spend.ts';
 
 /**
@@ -78,9 +84,22 @@ export interface SignalAnswer {
  * controllers stay independent of the shell's client and testable with a hand-written double.
  */
 /** What a start answers: the ferret, and a sentence when it went on without something it asked for (fast mode). */
+export interface AutoPreviewAnswer {
+  readonly ready: boolean;
+  readonly sentence: string;
+  /** Nobody could say: the start goes on and decides for itself. */
+  readonly unknown?: true;
+}
+
 export interface StartAnswer {
   readonly id: string;
   readonly notice?: string;
+}
+
+/** The part of a ferret's stored prompt `fy status` reads: whether its turn waits on input, and since when. */
+export interface FerretPromptRead {
+  readonly turnState?: string | undefined;
+  readonly turnStateAt?: string | undefined;
 }
 
 export interface ISessionApi {
@@ -89,17 +108,27 @@ export interface ISessionApi {
   get(reference: string): Promise<FerretSummary>;
   /** What the finished ferret reported with `signal done` (masked, bounded); rejects when the daemon cannot say. */
   result?(reference: string, signal?: AbortSignal): Promise<FerretResultRead>;
+  /** Renews a wait's lease and reads "over without done". */
+  waited(reference: string, forSeconds: number, signal?: AbortSignal): Promise<WaitedAnswer>;
   /** The ferret's stored last screen (the gated, re-masked read), or `undefined` when none can be read. */
   lastScreen?(reference: string): Promise<string | undefined>;
   /** The latest causes of the ferret's starts, stops and revives, oldest first, or `undefined` when they cannot be read. */
   causes?(reference: string): Promise<readonly CauseRecord[] | undefined>;
   /** The ferret's turn count and context fill as its state document stands now, or `undefined` when it cannot be read. */
   live?(reference: string): Promise<FerretLiveRead | undefined>;
+  /** The ferret's stored prompt (the same read the chat's card is filled from), or `undefined` when it cannot be read. */
+  prompt?(reference: string): Promise<FerretPromptRead | undefined>;
   /** What the ferret and everything below it spent lately (Usage's estimate), or `undefined` when it cannot be read. */
   spend?(reference: string): Promise<SpendRead | undefined>;
   suggestNames(count: number): Promise<string[]>;
   /** `requestId` is the caller's idempotency key (`--request-id`); omitted, the start mints its own. */
   start(body: StartBody, requestId?: string): Promise<StartAnswer>;
+  /** What `fy new --auto` would use, said before it starts anything (reads only). Absent on a double or an older daemon. */
+  autoPreview?(body: {
+    readonly model?: string;
+    readonly harness?: string;
+    readonly effort?: string;
+  }): Promise<AutoPreviewAnswer>;
   /** Stops one ferret; `reason` is recorded in its history. */
   stop(
     reference: string,

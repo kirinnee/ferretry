@@ -1,11 +1,13 @@
 /**
- * SORT QUICKLY: one open ask at a time, over the place it was opened from (Inbox or Requests). A card IS the ask page of that item
+ * SORT QUICKLY: one open ask at a time, over the place it was opened from (the Inbox). A card IS the ask page of that item
  * (`AskPage`, same parts, same buttons, same real message box). A swipe NEVER answers: left is Skip (nothing sent, the item stays
  * open, the next card), right is Later (the page's own snooze, with Change and Undo). An answer is only ever pressed on the page.
  *
- * ONE ACT AT A TIME: while an answer, a Later, an Undo or a Change is on its way the deck holds ONE lock ({item, act}); every
- * button, key and swipe is off (X excepted), and the card of that item stays on screen until the machine has said. Only a "yes"
- * moves the card away. A new card is inert for half a second, whole, so the thumb that pressed the last one cannot act on it.
+ * AN ANSWER AND A LATER DO NOT WAIT FOR THE MACHINE (Kirin, 2026-12-25: "it should be instant"): the card leaves as soon as the act is on
+ * this device (`ask-answers.ts`), and one the machine refuses comes back at the END of the deck, with the reason and the owner's words.
+ * Undo and Change do wait: they are about a Later that must have arrived first. While an act is being kept, or an Undo or a Change is on
+ * its way, the deck holds ONE lock ({item, act}) and every button, key and swipe is off (X excepted). Where this device can keep nothing
+ * an answer holds the lock until the machine has said. A new card is inert for half a second, whole, so the thumb that pressed the last one cannot act on it.
  *
  * The list is taken ONCE when the deck opens. An item answered, put off or closed elsewhere drops out; one raised since waits for
  * "All sorted", which offers it.
@@ -13,39 +15,54 @@
 
 import {
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import { X } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { Button } from '../../shell.ts';
+import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
+import { Button, QuoteSource, useOwnOverlayHead } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
+import { type DeckHead, DeckHeadContext } from './deck-head.ts';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
-import { deckActions, STAMP } from './deck-actions.ts';
+import { deckActions } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
-import { NOT_SURE, WITH_YOUR_FERRET } from '../../lib/answer-words.ts';
-import { CHANGED, ONLY_SKIP } from './deck-words.ts';
+import { plainTitle } from '../../lib/ask-view.ts';
+import { NOT_SURE, refusedLine, sentLine } from '../../lib/answer-words.ts';
+import { CHANGED, type DeckSide, ONLY_SKIP } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
-import { type Direction, directionOfKey, ownsKeys } from './swipe-gesture.ts';
+import { type Direction, directionOfKey, overlayOpen, ownsKeys } from './swipe-gesture.ts';
 import './deck.css';
 
 /** The arrow keys are for a screen with room; a phone has fingers. */
 const WIDE = '(min-width: 768px)';
+/** A finger can swipe a card; a mouse cannot. */
+const COARSE = '(pointer: coarse)';
+const subscribeCoarse = (onChange: () => void): (() => void) => {
+  const query = window.matchMedia(COARSE);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const isCoarse = (): boolean => window.matchMedia(COARSE).matches;
+const subscribeWide = (onChange: () => void): (() => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const isWide = (): boolean => window.matchMedia(WIDE).matches;
 
 /** Motion is off when the system asks for it or Settings › Appearance › Motion says reduced. */
 const motionIsReduced = (): boolean =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
   document.documentElement.dataset.motion === 'reduced';
-
-/** Whether a menu or a dialog is open anywhere: then the arrow keys are theirs. */
-const overlayOpen = (): boolean => document.querySelector('[role="menu"], [role="listbox"], [role="dialog"]') !== null;
 
 /** How long a new card is inert. */
 const FRESH_MS = 500;
@@ -56,7 +73,7 @@ export interface DeckProps {
   readonly rows: readonly AskRow[];
   /** The rows the deck sorts, as the place listed them when the owner pressed the button. */
   readonly start: readonly AskRow[];
-  readonly place: 'Inbox' | 'Requests';
+  readonly place: 'Inbox';
   /** Back to the list. */
   readonly onClose: (notice?: string) => void;
   /** Runs `fn` after `ms` and returns how to cancel it: a test passes its own, so no real wait is armed. */
@@ -74,8 +91,12 @@ type Bar =
   | {
       readonly kind: 'later';
       readonly id: string;
+      /** The title of the card that went, so the line names it while the NEXT card is already on screen. */
+      readonly title: string;
       readonly at: Date;
       readonly later: LaterAct;
+      /** How the Later ended on the machine: an Undo and a Change go after it, never before. */
+      readonly gone: Promise<AnswerOutcome>;
       /** The Change row is open. */
       readonly changing: boolean;
     };
@@ -90,10 +111,16 @@ const wordsOf = (failure: unknown): string =>
   failure instanceof Error && failure.message !== '' ? failure.message : 'The machine did not take that.';
 
 export function Deck({ runtime, rows, start, place, onClose, after = realAfter }: DeckProps) {
+  // The item's head is the only one: the sheet the list stands in draws none over it.
+  useOwnOverlayHead();
   const sort = useSortPreferences();
   const actions = deckActions(sort);
   /** How Skip and Later are shown on this device: swiped (and the Later button), in the card's "…", or as two buttons. */
   const swipes = sort.show === 'swipe';
+  const coarse = useSyncExternalStore(subscribeCoarse, isCoarse, () => true);
+  /** Skip is a button in mode Buttons, and with a mouse in mode Swipe (a card cannot be swiped there); the arrow keys stand in its title. */
+  const wide = useSyncExternalStore(subscribeWide, isWide, () => true);
+  const skipButton = sort.show === 'buttons' || (swipes && !coarse);
   const laterPick = useRef<NonNullable<AskDeckSeam['laterAt']>>(() => undefined);
   const [opened, setOpened] = useState(() => openDeck(start));
   /** Items passed: skipped, put off, or answered (the deck does not come back to them unless Undo says so). */
@@ -156,7 +183,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   const later = arrivals(opened, rows);
   const typed = rows.filter(isTyped).length;
   const stay = rows.filter(row => skipped.has(row.id)).length;
-  const endTitle = stay === 0 ? 'All sorted' : 'That was the last one.';
+  const endTitle = stay === 0 ? 'All sorted.' : 'That was the last one.';
   const focusNext = useRef<HTMLDivElement | null>(null);
   const surface = useRef<HTMLElement | null>(null);
 
@@ -169,18 +196,40 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     });
   }, []);
 
+  // A card that left on the press and was then refused: it comes back at the end, never under the thumb that is on another card.
+  const daemon = runtime.connection.daemonId;
+  const { outbox } = runtime.answers;
+  const refusals = useSyncExternalStore(outbox.subscribe, outbox.refusals, outbox.refusals);
+  const told = useRef(new Set<string>());
+  useEffect(() => {
+    for (const refusal of refusals) {
+      const id = opened.find(each => each === refusal.itemId);
+      if (refusal.daemonId !== daemon || id === undefined || !passed.has(id) || told.current.has(refusal.id)) continue;
+      told.current.add(refusal.id);
+      setOpened(known => [...known.filter(each => each !== id), id]);
+      pass(id, false);
+      setBar(held => (held?.kind === 'later' && held.id === id ? null : held));
+      setNotice(`${refusedLine(plainTitle(refusal.title ?? ''), refusal.message)} It comes again at the end.`);
+    }
+  }, [refusals, opened, passed, pass, daemon]);
+
   const seam = useMemo<AskDeckSeam>(
     () => ({
       facts: setFact,
       laterAt: (seen, at) => laterPick.current(seen, at),
       onSending: id => !freshNow.current && take(id, 'answer'),
-      onSent: (id, label) => {
+      onSent: (id, sent) => {
         if (lockNow.current?.item !== id || lockNow.current.act !== 'answer') return;
         pass(id, true);
         setUnsure(null);
         setNotice(null);
-        setBar({ kind: 'sent', text: label === undefined ? WITH_YOUR_FERRET : `${WITH_YOUR_FERRET}: ${label}` });
+        setBar(sent?.sent === 'closed' ? null : { kind: 'sent', text: sentLine(sent) });
         free();
+      },
+      onUndone: id => {
+        setOpened(known => [...known.filter(each => each !== id), ...known.filter(each => each === id)]);
+        pass(id, false);
+        setNotice('It is back. It comes again at the end.');
       },
       onRefused: id => {
         if (lockNow.current?.item === id && lockNow.current.act === 'answer') free();
@@ -197,6 +246,17 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
 
   /** The one fact of the card on screen: an id never pairs with another item's version or Later. */
   const shown = fact !== null && fact.id === current ? fact : null;
+  const canLater = shown !== null && shown.later !== null;
+  /** What a side does on THIS card: a Later this card cannot take is not named; arrow keys only work with a wide window and the swipe mode. */
+  const sideOf = (act: DeckSide): DeckSide => (act === 'later' && !canLater ? 'nothing' : act);
+  const arrowOf = (act: 'skip' | 'later'): string =>
+    !swipes || !wide
+      ? ''
+      : actions.left === act && sideOf(act) === act
+        ? ' (Left arrow)'
+        : actions.right === act && sideOf(act) === act
+          ? ' (Right arrow)'
+          : '';
   const shownNow = useRef(shown);
   shownNow.current = shown;
 
@@ -209,19 +269,19 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     setBar(null);
   };
 
-  /** Runs one act on `item` under the lock; `done` hears a definite yes. */
+  /** Runs one act on `item` under the lock. A Later that is on this device is a yes at once; every other act is one when the machine says so. */
   const run = async (
     item: string,
     act: Lock['act'],
-    send: () => Promise<'sent' | 'maybe'>,
-    yes: () => void,
+    send: () => Promise<PostedAnswer>,
+    yes: (gone: Promise<AnswerOutcome>) => void,
     no: (failure: string | undefined) => void,
   ): Promise<void> => {
     if (!take(item, act)) return;
     setNotice(null);
     try {
-      const outcome = await send();
-      if (outcome === 'sent') yes();
+      const posted = await send();
+      if ((act === 'later' && posted.kept) || (await posted.outcome) === 'sent') yes(posted.outcome);
       else no(undefined);
     } catch (failure) {
       no(wordsOf(failure));
@@ -234,24 +294,43 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
     const now = shownNow.current;
     if (current === undefined || lockNow.current !== null || freshNow.current) return;
     if (now === null) return;
+    // Only for what the finger saw: the same item at the same version. Asked FIRST: a rewritten item has no Later while its notes are read again,
+    // and "Only Skip here" would then be the wrong reason.
+    if (held !== undefined && (held.id !== now.id || held.version !== now.version)) {
+      setNotice(CHANGED);
+      return;
+    }
     if (now.later === null) {
       setNotice(ONLY_SKIP);
       return;
     }
-    // Only for what the finger saw: the same item at the same version, and no version is no act.
-    if (held !== undefined && (held.id !== now.id || held.version !== now.version || now.version === '')) {
+    // No version is no act.
+    if (held !== undefined && now.version === '') {
       setNotice(CHANGED);
       return;
     }
-    const act = now.later;
+    // The act of THIS press: what the bar keeps for Undo and Change, whatever the page draws afterwards.
+    const act = now.capture();
+    if (act === null || act === 'changed') {
+      setNotice(act === null ? ONLY_SKIP : CHANGED);
+      return;
+    }
     const at = picked ?? actions.laterAt(new Date());
     void run(
       now.id,
       'later',
       () => act(at.toISOString()),
-      () => {
+      gone => {
         pass(now.id, true);
-        setBar({ kind: 'later', id: now.id, at, later: act, changing: false });
+        setBar({
+          kind: 'later',
+          id: now.id,
+          title: plainTitle(rows.find(each => each.id === now.id)?.title ?? '').trim(),
+          at,
+          later: act,
+          gone,
+          changing: false,
+        });
       },
       failure => {
         // Nobody knows: the card stays until the owner looks and moves on.
@@ -269,12 +348,12 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       : void run(
           shown.id,
           'undo',
-          () => shown.later(null),
+          () => shown.gone.catch(() => undefined).then(() => shown.later(null)),
           () => {
             pass(shown.id, false);
             setBar(null);
           },
-          failure => setNotice(failure ?? NOT_SURE),
+          failure => setNotice(failure === undefined ? NOT_SURE : `Could not undo: ${failure}`),
         );
 
   /** Change is exactly one new snooze (the item is already put off): the old time stands until the machine takes the new one. */
@@ -284,7 +363,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       : void run(
           shown.id,
           'change',
-          () => shown.later(at.toISOString()),
+          () => shown.gone.catch(() => undefined).then(() => shown.later(at.toISOString())),
           () => setBar({ ...shown, at, changing: false }),
           failure => setNotice(failure ?? NOT_SURE),
         );
@@ -314,9 +393,21 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   };
 
   const busy = lock !== null;
+  /** What this deck adds to the item's own head: where in the row it is, and Skip where it is a button. */
+  const head: DeckHead = {
+    at: position,
+    of: opened.length,
+    still: busy || fresh,
+    laterTitle: `Later${arrowOf('later')}`,
+    tools: skipButton ? (
+      <Button data-deck-skip-button="" onClick={skip} title={`Skip${arrowOf('skip')}`} type="button" variant="quiet">
+        Skip
+      </Button>
+    ) : null,
+  };
   return (
     <section
-      aria-label={`Sort quickly: ${place}`}
+      aria-label={`Answer quickly: ${place}`}
       className="fy-deck"
       data-deck=""
       data-place={place}
@@ -324,38 +415,20 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       ref={surface}
       tabIndex={-1}
     >
-      <header className="fy-deck__bar">
-        <p className="fy-deck__count" data-deck-count="" role="status">
-          {current === undefined ? endTitle : `${position} of ${opened.length}`}
-        </p>
-        <Button
-          aria-label={`Back to ${place}`}
-          data-deck-close=""
-          onClick={() => onClose()}
-          size="sm"
-          type="button"
-          variant="quiet"
-        >
-          <X aria-hidden="true" size={20} />
-        </Button>
-        {current === undefined || sort.show !== 'buttons' ? null : (
-          <Button data-deck-skip-button="" disabled={busy} onClick={skip} size="sm" type="button" variant="quiet">
-            Skip
-          </Button>
-        )}
-        {current === undefined || shown === null || shown.later === null || sort.show === 'menu' ? null : (
+      {current === undefined ? (
+        <header className="fy-deck__bar">
           <Button
-            data-deck-later-button=""
-            disabled={busy}
-            onClick={() => doLater({ id: shown.id, version: shown.version })}
+            aria-label={`Back to ${place}`}
+            data-deck-close=""
+            onClick={() => onClose()}
             size="sm"
             type="button"
             variant="quiet"
           >
-            Later
+            <X aria-hidden="true" size={20} />
           </Button>
-        )}
-      </header>
+        </header>
+      ) : null}
       {bar === null ? null : bar.kind === 'sent' ? (
         <p className="fy-deck__bar-note" data-deck-sent="" role="status">
           {bar.text}
@@ -363,24 +436,27 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       ) : (
         <div data-deck-later="" role="status">
           <p className="fy-deck__bar-note">
-            <span>Back at {backAt(bar.at, new Date())}</span>
+            <span className="fy-deck__bar-text">
+              {bar.title === '' ? null : <span className="fy-deck__bar-title">{bar.title}</span>}
+              <span className="fy-deck__bar-when">
+                {bar.title === '' ? 'Back at' : ': back at'} {backAt(bar.at, new Date())}
+              </span>
+            </span>
             <Button
               data-deck-change=""
-              disabled={busy}
+              disabled={busy || fresh}
               onClick={() => setBar({ ...bar, changing: !bar.changing })}
-              size="sm"
               type="button"
-              variant="quiet"
+              variant="outline"
             >
               Change
             </Button>
             <Button
               data-deck-undo-button=""
-              disabled={busy}
+              disabled={busy || fresh}
               onClick={() => undo(bar)}
-              size="sm"
               type="button"
-              variant="quiet"
+              variant="outline"
             >
               Undo
             </Button>
@@ -401,11 +477,11 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
               {stay} stay{stay === 1 ? 's' : ''} open.
             </p>
           )}
-          <p>
-            {later.length === 0
-              ? 'Nothing else is open.'
-              : `${later.length} new ${later.length === 1 ? 'item' : 'items'} came in while you sorted.`}
-          </p>
+          {/* One heading and one line: what stays, or that nothing is open; a further line only when new items came meanwhile. */}
+          {stay === 0 && later.length === 0 && typed === 0 ? <p>Nothing is open.</p> : null}
+          {later.length === 0 ? null : (
+            <p>{`${later.length} new ${later.length === 1 ? 'item' : 'items'} came in while you sorted.`}</p>
+          )}
           {typed === 0 ? null : (
             <p data-deck-typed="">
               {typed === 1 ? '1 item wants a typed value.' : `${typed} items want a typed value.`}{' '}
@@ -432,7 +508,6 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         </div>
       ) : (
         <SwipeCard
-          canRight={actions.right !== 'later' || shown?.later != null}
           capture={() =>
             shownNow.current === null || shownNow.current.version === ''
               ? null
@@ -441,52 +516,26 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           disabled={busy || fresh || !swipes}
           key={current}
           onCommit={act}
-          onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
-          says={{ left: STAMP[actions.left], right: STAMP[actions.right] }}
+          says={direction => sideOf(actions[direction])}
         >
-          <Still focus={focusNext} still={busy || fresh}>
-            <AskPage
-              ask={current}
-              closeLabel={`Back to ${place}`}
-              deck={seam}
-              onBack={() => onClose()}
-              onSkip={skip}
-              runtime={runtime}
-            />
-          </Still>
+          <DeckHeadContext.Provider value={head}>
+            <div className="fy-deck__still" data-deck-focus="" ref={focusNext} tabIndex={-1}>
+              <QuoteSource daemon={runtime.connection.daemonId} token={askReference(current)}>
+                <AskPage
+                  ask={current}
+                  closeLabel={`Back to ${place}`}
+                  deck={seam}
+                  onBack={() => onClose()}
+                  onSkip={skip}
+                  runtime={runtime}
+                />
+              </QuoteSource>
+            </div>
+          </DeckHeadContext.Provider>
         </SwipeCard>
       )}
     </section>
-  );
-}
-
-/**
- * THE STAGE IS STILL while something is on its way or the card is new (half a second): the whole page, the message box and a plugin's
- * own controls are inert, so the thumb that pressed the last card cannot act on this one. The deck's own X is outside it.
- */
-function Still({
-  children,
-  still,
-  focus,
-}: {
-  readonly children: ReactNode;
-  readonly still: boolean;
-  readonly focus: { current: HTMLDivElement | null };
-}) {
-  return (
-    <div
-      data-deck-fresh=""
-      ref={node => {
-        if (node === null) return;
-        if (still) node.setAttribute('inert', '');
-        else node.removeAttribute('inert');
-      }}
-    >
-      <div data-deck-focus="" ref={focus} tabIndex={-1}>
-        {children}
-      </div>
-    </div>
   );
 }
 

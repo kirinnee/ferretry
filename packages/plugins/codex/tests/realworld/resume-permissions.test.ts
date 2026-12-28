@@ -134,13 +134,21 @@ screen_reader_detection_done = true
     let mode: 'skip' | 'auto' = 'skip';
     const records: unknown[] = [];
     const lifecycle = lifecyclePart({
-      kernel: { state: { write: async (_def: unknown, record: unknown) => void records.push(record) } },
+      kernel: {
+        state: { write: async (_def: unknown, record: unknown) => void records.push(record) },
+        log: { warn: console.warn, info: () => undefined, debug: () => undefined },
+      },
       locate: async () => ({ outcome: 'located', path: binary }),
       permissionModeNow: () => mode,
       settingsNow: async () => new Map(),
       hooksNow: async () => [],
       rollouts: { launched: async () => undefined },
-      ensureHome: async () => undefined,
+      ensureHome: async () => ({
+        resolve: (name: string) => ok(join(home, name)),
+        lstat: async () => undefined,
+        writeText: async (path: string, text: string) => await writeFile(path, text, { mode: 0o600 }),
+      }),
+      say: () => undefined,
       poolHistory: async () => undefined,
       options: { channel: async () => 'protocol', fyCommand: '/bin/false' },
     } as unknown as HarnessContext);

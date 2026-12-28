@@ -14,6 +14,7 @@ import {
   NeedLine,
   useAnswersSince,
   useAppHook,
+  useFerretJustAsked,
   useNeeds,
   useNeedsAnswers,
   useOptionalRouter,
@@ -41,6 +42,8 @@ export function HomeParked({ client }: { readonly client: LiveFerretsClient }) {
   const wanted = useMemo(() => [...needing.keys()], [needing]);
   const { read } = useFerretList(client, wanted);
   const asks = useNeedsAnswers().get(ASKS_ID);
+  // A ferret that asked something in the last minute has no line yet: the page says so, and never "nothing" (see `useFerretJustAsked`).
+  const justAsked = useFerretJustAsked(client, read.kind === 'ready' ? read.ferrets : undefined);
   const router = useOptionalRouter();
   // Agenda off: draw only on a sure 0 from Asks. Not said yet (or still reading) = not known whether something else says it.
   const asksSure0 =
@@ -77,7 +80,11 @@ export function HomeParked({ client }: { readonly client: LiveFerretsClient }) {
             ? undefined
             : notFinal
               ? { reading: true, drawn: lines.length }
-              : lines.length,
+              : justAsked === 'yes'
+                ? { reading: true, held: true, drawn: lines.length }
+                : justAsked === 'unknown'
+                  ? { reading: true, drawn: lines.length }
+                  : lines.length,
   );
   if (daemon === undefined) return null;
   return (

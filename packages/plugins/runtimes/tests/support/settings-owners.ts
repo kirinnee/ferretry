@@ -10,7 +10,10 @@ import {
 } from '../../contract/index.ts';
 import { REAL_KITS } from './real-kits.ts';
 
-export function settingsOwners(): DaemonImplementation<any>[] {
+export function settingsOwners(
+  /** Claude Code's settings components, by name, read live. */
+  claude: () => Readonly<Record<string, object>> = () => ({}),
+): DaemonImplementation<any>[] {
   return (
     [
       ['claude-code', ProfileClaudeSettingsSource, 'runtimes.components.settings.claude:components', 'claude'],
@@ -30,7 +33,13 @@ export function settingsOwners(): DaemonImplementation<any>[] {
         }),
         {
           build: () => ({
-            hooks: { [name]: { kit: REAL_KITS.get(harness), list: async () => [], read: async () => undefined } },
+            hooks: {
+              [name]: {
+                kit: REAL_KITS.get(harness),
+                list: async () => (harness === 'claude' ? Object.keys(claude()) : []),
+                read: async (component: string) => (harness === 'claude' ? claude()[component] : undefined),
+              },
+            },
           }),
         } as never,
       ) as DaemonImplementation<any>,

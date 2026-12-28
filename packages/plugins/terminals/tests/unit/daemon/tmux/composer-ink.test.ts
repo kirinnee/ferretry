@@ -154,3 +154,18 @@ describe('composerInk when the ink cannot say', () => {
     should(composerInk(`${sgr(1)}›${sgr(0)} \n`, ['›'])).be.undefined();
   });
 });
+
+describe('composerInk reads a pipe as typed text in an unboxed composer', () => {
+  const inkOf = (rows: readonly string[]): ReturnType<typeof composerInk> => {
+    const plain = rows.map(row => row.replaceAll(new RegExp(`${ESC}\\[[0-9;]*m`, 'gu'), ''));
+    return composerInk(`${rows.join('\n')}\n`, plain);
+  };
+
+  it('should call a lone typed pipe plain, not nothing', () => {
+    should(inkOf([`❯ ${sgr(0)}|`])).equal('plain');
+  });
+
+  it('should still skip the frame of a boxed composer: an empty box has no ink to read', () => {
+    should(inkOf(['│ > │'])).be.undefined();
+  });
+});

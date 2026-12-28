@@ -4,15 +4,21 @@
  * links and real child processes (a stand-in `nix`, `dpkg` and `rpm` on a private PATH), and the program search.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutableFacts, FetchPort, Log, UpdateHostPort } from '@ferretry/kernel/contract';
 import { bunSpawn, state } from '@ferretry/kernel/host';
 import { instantFromEpochMs } from '@ferretry/std';
 import should from 'should';
-import { UPDATES_LATEST, UPDATES_REPORT, type UpdateCheck, type UpdateReport } from '../../contract/index.ts';
-import { StateUpdateDocuments } from '../../daemon/adapters/documents.ts';
+import {
+  UPDATES_LATEST,
+  UPDATES_PRESSES,
+  UPDATES_REPORT,
+  type UpdateCheck,
+  type UpdateReport,
+} from '../../contract/index.ts';
+import { StateUpdateDocuments, StateUpdatePresses } from '../../daemon/adapters/documents.ts';
 import { GitHubLatestRelease } from '../../daemon/adapters/github-releases.ts';
 import { factCommand, HostInstallFacts } from '../../daemon/adapters/install-facts.ts';
 import { processSeams } from '../../daemon/adapters/process-seams.ts';
@@ -57,7 +63,7 @@ describe('the update documents on disk', () => {
       fs: state.createNodeHostFs(),
     });
     const log = recordingLog();
-    return { home, log, documents: new StateUpdateDocuments(port, log) };
+    return { home, log, documents: new StateUpdateDocuments(port, log), presses: new StateUpdatePresses(port) };
   }
 
   const found: UpdateCheck = {
@@ -76,6 +82,33 @@ describe('the update documents on disk', () => {
     should(before).be.undefined();
     should(after).deepEqual(found);
     should(log.warnings).deepEqual([]);
+  });
+
+  it('should keep the starts of the press, and never write over a list of them that is damaged', async () => {
+    const { home, presses } = await documents();
+    const file = join(home, 'state', 'updates', UPDATES_PRESSES.path);
+    const starts = [Date.parse('2026-12-26T20:00:00Z'), Date.parse('2026-12-26T20:01:00Z')];
+
+    const before = await presses.read();
+    await presses.write(starts);
+    const after = await presses.read();
+    await writeFile(file, '{ not json');
+    const damaged = await presses.read();
+    const refused = await presses.write(starts).then(
+      () => false,
+      () => true,
+    );
+
+    should(before).deepEqual([]);
+    should(after).deepEqual(starts);
+    should(damaged).be.undefined();
+    should(refused).be.true();
+    should(await readFile(file, 'utf8')).equal('{ not json');
+
+    await presses.replaceDamaged(starts);
+    should(await presses.read()).deepEqual(starts);
+    await presses.write([...starts, starts[1] as number]);
+    should(await presses.read()).deepEqual([...starts, starts[1] as number]);
   });
 
   it('should treat a damaged document as never written, and say so once in the log', async () => {
@@ -121,12 +154,14 @@ describe('the latest release read, with a loopback server where GitHub would be'
         await fetch(String(input).replace('https://api.github.com', `http://127.0.0.1:${String(port)}`), init),
     };
   }
-  function github(answer: (request: Request) => Response | Promise<Response>) {
+  function github(answer: (request: Request) => Response | Promise<Response>, current = '4.28.0', channel?: 'preview') {
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: answer });
     servers.push(server);
     return new GitHubLatestRelease(toLoopback(server.port ?? 0), {
       userAgent: 'fyd/4.28.0',
       timeoutMs: 1_000,
+      current,
+      ...(channel === undefined ? {} : { channel }),
     });
   }
 
@@ -134,28 +169,61 @@ describe('the latest release read, with a loopback server where GitHub would be'
     const seen: { path: string; agent: string | null }[] = [];
     const source = github(request => {
       seen.push({ path: new URL(request.url).pathname, agent: request.headers.get('user-agent') });
-      return Response.json({
-        tag_name: 'v4.29.0',
-        html_url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.29.0',
-        draft: false,
-        prerelease: false,
-        published_at: '2026-10-18T08:00:00Z',
-      });
+      return Response.json([
+        {
+          tag_name: 'v4.29.0',
+          html_url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.29.0',
+          draft: false,
+          prerelease: false,
+          published_at: '2026-10-18T08:00:00Z',
+        },
+      ]);
     });
 
     const answer = await source.latest();
 
     should(answer.kind).equal('ok');
-    should(seen).deepEqual([{ path: '/repos/kirinnee/ferretry/releases/latest', agent: 'fyd/4.28.0' }]);
+    should(seen).deepEqual([{ path: '/repos/kirinnee/ferretry/releases', agent: 'fyd/4.28.0' }]);
+  });
+
+  it('should read the newest stable release of its own major from the list, and say so when the list holds none', async () => {
+    const entry = (tag: string, extra: Record<string, unknown> = {}) => ({
+      tag_name: tag,
+      html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+      draft: false,
+      prerelease: false,
+      ...extra,
+    });
+    const held = github(() => Response.json([entry('v5.0.1'), entry('v5.0.0'), entry('v4.297.4')]), '5.0.0');
+    const only4 = github(() => Response.json([entry('v4.297.4'), entry('v6.0.0')]), '5.0.0');
+    const rc = github(
+      () => Response.json([entry('v5.0.0-rc.2', { prerelease: true }), entry('v4.297.4')]),
+      '5.0.0-rc.1',
+      'preview',
+    );
+    const rcNothing = github(() => Response.json([entry('v4.297.4')]), '5.0.0-rc.1', 'preview');
+
+    const found = await held.latest();
+    should(found.kind === 'ok' && found.release.version).equal('5.0.1');
+    should(await only4.latest()).deepEqual({
+      kind: 'failed',
+      reason: 'No 5.x release found yet. This looks like a test build.',
+    });
+    const next = await rc.latest();
+    should(next.kind === 'ok' && next.release.version).equal('5.0.0-rc.2');
+    should(await rcNothing.latest()).deepEqual({
+      kind: 'failed',
+      reason: 'No 5.x release found yet. This looks like a test build.',
+    });
   });
 
   it('should turn a bad status, a body that is not a release and an unreachable host into one sentence each', async () => {
     const down = github(() => new Response('rate limited', { status: 403 }));
     const odd = github(() => new Response('<html>not json</html>'));
-    const draft = github(() => Response.json({ tag_name: 'v9.9.9', html_url: 'https://x.test/', draft: true }));
+    const draft = github(() => Response.json([{ tag_name: 'v4.9.9', html_url: 'https://x.test/', draft: true }]));
     const unreachable = new GitHubLatestRelease(
       { request: async () => await fetch('http://127.0.0.1:1/') },
-      { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 },
+      { userAgent: 'fyd/4.28.0', timeoutMs: 1_000, current: '4.28.0' },
     );
 
     should(await down.latest()).deepEqual({ kind: 'failed', reason: 'GitHub answered 403' });
@@ -165,14 +233,14 @@ describe('the latest release read, with a loopback server where GitHub would be'
   });
 
   it('should refuse an answer larger than the cap, whether it declares its size or streams past it unannounced', async () => {
-    const declared = github(() => new Response('x'.repeat(70 * 1024)));
+    const declared = github(() => new Response('x'.repeat(1100 * 1024)));
     const streamed = github(
       () =>
         new Response(
           new ReadableStream<Uint8Array>({
             start(controller) {
-              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
-              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
+              controller.enqueue(new TextEncoder().encode('x'.repeat(600 * 1024)));
+              controller.enqueue(new TextEncoder().encode('x'.repeat(600 * 1024)));
               controller.close();
             },
           }),
@@ -196,7 +264,11 @@ describe('the latest release read, with a loopback server where GitHub would be'
       },
     });
     servers.push({ stop: () => socket.stop(true) });
-    const broken = new GitHubLatestRelease(toLoopback(socket.port), { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 });
+    const broken = new GitHubLatestRelease(toLoopback(socket.port), {
+      userAgent: 'fyd/4.28.0',
+      timeoutMs: 1_000,
+      current: '4.28.0',
+    });
 
     should(await broken.latest()).deepEqual({ kind: 'failed', reason: 'could not read the GitHub answer' });
   });
@@ -234,6 +306,10 @@ describe('the install facts, from real links and real programs', () => {
       checks: true,
       executable: async () => facts,
       launchUpdate: async () => ({ kind: 'started' }),
+      launchPreview: async () => ({ kind: 'started' }),
+      previewRun: async () => undefined,
+      homeCopies: async () => ({ copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false }),
+      deleteOlderCopies: async () => ({ kind: 'started' as const }),
       launchRestart: async () => ({ kind: 'started' }),
     };
     return { port, product: 'ferretry', homeDirectory: options.home, which: options.which ?? (() => undefined) };

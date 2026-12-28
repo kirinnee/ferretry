@@ -181,7 +181,7 @@ test('a socket 4403 even before ready is connection loss', async () => {
 });
 
 for (const code of [4403, 4426]) {
-  test(`forged ${code}: background retry clears the page and preserves stored credentials`, async () => {
+  test(`forged ${code}: ${code === 4426 ? 'background retry clears the page' : 'the page says the machine is away, retries'} and preserves stored credentials`, async () => {
     const identity = await newDaemonIdentity();
     // Extractability is solely a fixture choice; production keys remain non-extractable.
     const active = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
@@ -259,12 +259,20 @@ for (const code of [4403, 4426]) {
     shape.saveGrants(identity.daemonId, device.deviceId, new Map([['fleet', fleetGrant]]));
     const snapshot = () => JSON.stringify([...values]);
     const before = snapshot();
+    // Every write from here on leaves what was there: a moment without it would be the start of a page loaded in that moment.
+    const drifted: string[] = [];
+    const written = store.setItem;
+    store.setItem = (key, value) => {
+      written(key, value);
+      if (snapshot() !== before) drifted.push(key.split(':').slice(0, 3).join(':'));
+    };
     let attack = true;
     let recoveredGrants = false;
     const saveGrants = shape.saveGrants.bind(shape);
     shape.saveGrants = (...args) => {
       saveGrants(...args);
-      if (!attack) recoveredGrants = true;
+      // Only grants the machine gave: a save that forgets them is no recovery.
+      if (!attack && args[2] !== undefined) recoveredGrants = true;
     };
     let dials = 0;
     const publicKey = Buffer.from(await crypto.subtle.exportKey('spki', active.publicKey)).toString('base64url');
@@ -298,11 +306,15 @@ for (const code of [4403, 4426]) {
       daemons,
       shape,
       connect: async () => transport,
+      openingGraceMs: 0,
     });
     runtime.connection(identity.daemonId);
     try {
-      await until(() => stopOf(runtime, identity.daemonId) !== undefined);
+      // An unsealed 4403 proves nothing: it is a machine nobody reaches, so what the device kept stays, under the offline line.
+      if (code === 4403) await until(() => runtime.openedAway(identity.daemonId));
+      else await until(() => stopOf(runtime, identity.daemonId) !== undefined);
       expect(runtime.isRefused(identity.daemonId)).toBe(false);
+      if (code === 4403) expect(snapshot() === before).toBe(true);
       if (code === 4426) {
         expect(stopOf(runtime, identity.daemonId)?.kind).toBe('needs-reload');
         expect(snapshot() === before).toBe(true);
@@ -314,11 +326,12 @@ for (const code of [4403, 4426]) {
       if (code === 4426) expect(snapshot() === before).toBe(true);
       expect((await keySnapshot()) === keysBefore).toBe(true);
       attack = false;
-      await until(() => stopOf(runtime, identity.daemonId) === undefined);
+      await until(() => stopOf(runtime, identity.daemonId) === undefined && !runtime.openedAway(identity.daemonId));
       expect(genuine.credentials.some(credential => credential.accepted)).toBe(true);
       expect(runtime.isRefused(identity.daemonId)).toBe(false);
       // The page clears on inventory; the separate authenticated grants read must also finish before the snapshot.
       await until(() => recoveredGrants);
+      expect(drifted).toEqual([]);
       // Genuine recovery leaves the persisted pairing, inventory and grants exactly the authenticated state.
       expect(snapshot() === before).toBe(true);
       expect((await keySnapshot()) === keysBefore).toBe(true);

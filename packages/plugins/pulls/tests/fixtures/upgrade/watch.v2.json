@@ -1,0 +1,52 @@
+{
+  "format": 2,
+  "repos": [
+    {
+      "repo": { "provider": "github", "owner": "anna", "name": "shop" },
+      "account": "github-4242",
+      "login": "anna",
+      "pulls": [
+        {
+          "repo": { "provider": "github", "owner": "anna", "name": "shop" },
+          "number": 7,
+          "title": "Fix the cart",
+          "author": { "login": "anna" },
+          "state": "open",
+          "draft": false,
+          "review": "none",
+          "ci": "running",
+          "headSha": "abcdef1234567890abcdef1234567890abcdef12",
+          "headRef": "branch-7",
+          "baseRef": "main",
+          "createdAt": "2026-12-26T19:00:00Z",
+          "updatedAt": "2026-12-26T20:00:00Z",
+          "url": "https://github.com/anna/shop/pull/7",
+          "mine": true,
+          "requestedMe": false,
+          "comments": 2
+        },
+        {
+          "repo": { "provider": "github", "owner": "anna", "name": "shop" },
+          "number": 9,
+          "title": "Add a map",
+          "author": { "login": "ben" },
+          "state": "open",
+          "draft": false,
+          "review": "none",
+          "ci": "passing",
+          "headSha": "abcdef1234567890abcdef1234567890abcdef12",
+          "headRef": "branch-9",
+          "baseRef": "main",
+          "createdAt": "2026-12-26T19:00:00Z",
+          "updatedAt": "2026-12-26T20:00:00Z",
+          "url": "https://github.com/anna/shop/pull/9",
+          "mine": false,
+          "requestedMe": true,
+          "comments": 0
+        }
+      ],
+      "checkedAt": "2026-12-26T20:10:00Z",
+      "activeRuns": 1
+    }
+  ]
+}

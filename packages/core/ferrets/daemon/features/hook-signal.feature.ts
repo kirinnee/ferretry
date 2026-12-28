@@ -1,14 +1,18 @@
 import { milliseconds } from '@ferretry/std';
-import { FerretSignal, type RunnerHandle } from '../../contract/index.ts';
+import { FerretHistoryFiles, FerretSignal, type RunnerHandle } from '../../contract/index.ts';
 import { FollowedConversations } from '../lib/ferrets/followed-conversation.ts';
+import { journalSaysHeld } from '../lib/ferrets/held-before.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import { HOOK_CONVERSATION_LIMIT, HookSignalLimiter } from '../lib/hook-signal/limiter.ts';
 import { hookSignalRoutes } from '../lib/runtime/mounts/hook-signal.ts';
 import { callerFerret } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
+/** The largest journal that is asked whether the ferret was in a conversation: it is read whole or not at all, and a larger one is a "no". */
+const JOURNAL_LIMIT_BYTES = 16 * 1024 * 1024;
+
 /**
- * A harness's own hook reports about its ferret (Claude's `Stop`, `Notification`, `PreCompact`; Codex's next): a fact the
+ * A harness's own hook reports about its ferret (Claude's `Stop`, `Notification`, `PreCompact`; four of Codex's): a fact the
  * daemon turns into the `ferret.signal` hook, which Warden hears to sweep at once. Nothing is stored here: the report is
  * only worth acting on now, and the journal and the transcript already hold what happened.
  *
@@ -40,7 +44,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     recordFollowed: async (ferret, from, to, change) =>
       await service.recordFollowedConversation(ferret, from, to, change),
     history: f.appendHistory,
+    heldBefore: async (ferret, conversation) => {
+      const journal = await kernel.state.checkedRecords(FerretHistoryFiles, {
+        maxBytes: JOURNAL_LIMIT_BYTES,
+        name: ferret,
+      });
+      return journal.ok && journalSaysHeld(journal.value, ferret, conversation);
+    },
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    typed: ferret => f.typedTexts.recent(ferret),
     warn: sentence => f.log.warn(sentence),
   });
   return {
@@ -49,7 +61,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       knows: ferret => registry.get(ferret) !== undefined,
       admit: (ferret, conversationReport) =>
         (conversationReport ? conversations : limiter).admit(ferret, kernel.clock.nowMs()),
-      report: (ferret, kind) => hooks.observe(FerretSignal, { ferret, kind, at: kernel.clock.now() }),
+      report: (ferret, kind, background) => {
+        if (kind === 'turn-done') f.late.over?.turnEnded(ferret, background);
+        hooks.observe(FerretSignal, { ferret, kind, at: kernel.clock.now() });
+      },
+      began: ferret => f.late.over?.turnBegan(ferret),
       conversation: (ferret, conversation) => followed.seen(ferret, conversation),
     }),
   };

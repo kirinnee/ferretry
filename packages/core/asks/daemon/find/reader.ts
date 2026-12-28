@@ -26,11 +26,12 @@ import {
 import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
-import { type AskListDb, plainLine, summaryOf, toRow } from '../lib/store/rows.ts';
+import { type AskListDb, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
 import {
   cursorKey,
   LIST_ROWS_PER_READ,
   MESSAGES_PER_READ,
+  OPEN_TASK_LINKS_SQL,
   VERSIONS_PER_READ,
   type Keyset,
   planAskExists,
@@ -52,7 +53,11 @@ const VERSION_PAGE_MAX = 50;
 const READ_CHUNK = LIST_ROWS_PER_READ;
 
 /** A list row as the reader reads it: the stored columns and the head of `why` its summary is made from. */
-export type FoundDb = AskListDb & { readonly why_head: string };
+export type FoundDb = AskListDb & {
+  readonly why_head: string;
+  readonly got_it_rounds: number | null;
+  readonly said_at: string | null;
+};
 
 export interface FindReaderDeps {
   /** What a read needs of the database: the version, the indexed reads and the change log. */
@@ -61,6 +66,32 @@ export interface FindReaderDeps {
   /** The vault's read-scoped redaction: every title, summary and child text leaves this reader masked. */
   readonly redaction: Pick<Redaction, 'read'>;
   readonly pageBytes?: number;
+}
+
+/** The most pairs one read of {@link FindReader.openTaskLinks} gives. */
+const OPEN_TASK_LINKS_PAGE = 200;
+
+interface OpenTaskLinkRow {
+  readonly id: number;
+  readonly from_ferret: string | null;
+  readonly waiting: 'owner' | 'ferret';
+  readonly snoozed_until: string | null;
+  readonly raised_by: 'agent' | 'daemon' | 'human';
+  readonly may_rest: number;
+  readonly task: string;
+  readonly told: number;
+}
+
+/** One pair as the reader gives it: the item's number, the ferret that raised it, the task it names and who it waits on now. */
+export interface OpenTaskLinkDb {
+  readonly id: number;
+  readonly from: string | null;
+  readonly task: string;
+  readonly waiting: 'owner' | 'ferret' | 'snoozed';
+  /** Whether a ferret raised it: only such a question may be a helper's to its lead (the program's, in a helper's name, waits for the owner). */
+  readonly byAgent: boolean;
+  /** An item whose only action is Got it: it tells and asks nothing. */
+  readonly told: boolean;
 }
 
 const idNumber = (id: string): number => Number(id.slice(1));
@@ -93,12 +124,56 @@ export class FindReader {
     });
   }
 
+  /**
+   * The open agendas that wait on the owner and name one of these tasks, newest first: `in: me` with one condition more, so how many others
+   * wait on the owner never matters. `next` only says that there are more than `limit`: it is no cursor of `find`.
+   */
+  async waitingAbout(caller: string, tasks: readonly string[], limit: number): Promise<Page<AskRow>> {
+    const query = parseFindQuery({ type: ['agenda'], in: 'me', sort: '-at', limit });
+    return await this.#masked(async scope => {
+      const { store, clock } = this.deps;
+      return await this.#page(query, caller, await store.version(), scope, clock.now(), tasks);
+    });
+  }
+
+  /**
+   * ONE read of every open agenda an agent raised, as (item, task) pairs, `limit` at a time after the pair the caller last held (`undefined`
+   * starts). Never a read per task and never a document handed out. `next` is the pair to continue from, or null at the end.
+   */
+  async openTaskLinks(
+    after: { readonly id: number; readonly task: string } | undefined,
+    limit: number,
+  ): Promise<{
+    readonly rows: readonly OpenTaskLinkDb[];
+    readonly next: { readonly id: number; readonly task: string } | null;
+  }> {
+    const { store, clock } = this.deps;
+    const size = Math.max(1, Math.min(limit, OPEN_TASK_LINKS_PAGE));
+    const read = await store.rows<OpenTaskLinkRow>({
+      sql: OPEN_TASK_LINKS_SQL,
+      params: [after?.id ?? 0, after?.task ?? '', size + 1, after?.id ?? 0, after?.task ?? '', size + 1, size + 1],
+    });
+    const now = clock.now();
+    const rows = read.slice(0, size).map(row => ({
+      id: row.id,
+      from: row.from_ferret,
+      task: row.task,
+      told: row.told === 1,
+      // Only a ferret's own item with no Request may rest on its lead (the topic overview reads the same rule).
+      byAgent: row.may_rest === 1,
+      waiting: waitingOf({ state: 'open', waiting: row.waiting, snoozed_until: row.snoozed_until }, now),
+    }));
+    const last = rows.at(-1);
+    return { rows, next: read.length > size && last !== undefined ? { id: last.id, task: last.task } : null };
+  }
+
   async #page(
     query: ReturnType<typeof parseFindQuery>,
     caller: string,
     version: number,
     scope: RedactionScope,
     now: string,
+    tasks?: readonly string[],
   ): Promise<Page<AskRow>> {
     const states = STATE_ORDER.filter(state => (query.state ?? ['open']).includes(state));
     const start = positionOf(query, states);
@@ -108,7 +183,7 @@ export class FindReader {
       const rank = STATE_ORDER.indexOf(state);
       if (start !== undefined && rank < start.rank) continue;
       const after = start !== undefined && rank === start.rank ? start.keyset : undefined;
-      const read = await this.#range(query, state, caller, now, after, query.limit + 1 - found.length, scope);
+      const read = await this.#range(query, state, caller, now, after, query.limit + 1 - found.length, scope, tasks);
       found.push(...read.rows);
       truncated ||= read.truncated;
       if (found.length > query.limit) break;
@@ -153,6 +228,7 @@ export class FindReader {
     after: Keyset | undefined,
     want: number,
     scope: RedactionScope,
+    tasks?: readonly string[],
   ): Promise<{ rows: FoundDb[]; truncated: boolean }> {
     const { store } = this.deps;
     const words = isWordSearch(query) ? (query.search ?? '').toLowerCase() : undefined;
@@ -165,7 +241,7 @@ export class FindReader {
         words === undefined
           ? Math.min(READ_CHUNK, want - rows.length)
           : Math.min(READ_CHUNK, SEARCH_WINDOW + 1 - examined);
-      const read = await store.rows<FoundDb>(planRange(query, state, caller, now, cursor, size));
+      const read = await store.rows<FoundDb>(planRange(query, state, caller, now, cursor, size, tasks));
       for (const raw of read) {
         examined += 1;
         // One row past the window only proves there was more: it is never searched.

@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { forgetPageLines, pageSays } from '@ferretry/app/testing';
 import {
   CLAUDE_EFFORT_LEVELS,
   ClaudeEffortChoices,
@@ -15,8 +16,12 @@ import {
   RuntimeReasoningChoices,
 } from '../../../app/components/runtime-controls.tsx';
 import type { RuntimeModelCatalog } from '../../../app/lib/runtime-models.ts';
+import type { RuntimeControlApi } from '../../../app/lib/runtime-switch.ts';
 import type { RuntimeSessionView } from '../../../app/lib/session-view.ts';
 import { interact, mount, must, pressKey } from '../support/dom.ts';
+
+// What came of a switch is said on the page, never in the picker.
+afterEach(forgetPageLines);
 
 interface ViewOverrides {
   readonly config?: Partial<RuntimeSessionView['config']>;
@@ -353,9 +358,7 @@ describe('RuntimeModelControls', () => {
     // Assert
     expect(sent).toHaveLength(1);
     expect(sent[0]?.command).toEqual({ action: 'model', model: 'claude-opus-5' });
-    expect(must(screen.container.querySelector('[role="alert"]'), 'the refusal').textContent).toContain(
-      'waiting at an idle prompt',
-    );
+    expect(pageSays('refused').join()).toContain('waiting at an idle prompt');
     await screen.unmount();
   });
 
@@ -372,7 +375,7 @@ describe('RuntimeModelControls', () => {
     expect(sent[0]!.sessionId).toBe('s-1');
     expect(sent[0]!.command).toEqual({ action: 'model', model: 'claude-opus-5' });
     expect(sent[0]!.requestId).toMatch(/^req-\d+$/);
-    expect(screen.container.textContent).toContain('The bar names it as sent');
+    expect(pageSays('answer').join()).toContain('The bar names it as sent');
     await screen.unmount();
   });
 
@@ -384,7 +387,7 @@ describe('RuntimeModelControls', () => {
     );
     await click(byText(screen.container, 'Opus 5'));
     expect(failed).toEqual(['rolled back']);
-    expect(must(screen.container.querySelector('[role="alert"]'), 'the failure').textContent).toContain('pane is gone');
+    expect(pageSays('refused')).toEqual(['A ferret’s model was not changed: pane is gone']);
     await screen.unmount();
   });
 
@@ -404,7 +407,7 @@ describe('RuntimeModelControls', () => {
 
     await click(byLabel(screen.container, 'Set GPT-5.6 reasoning to Extra high'));
     expect(sent[0]!.command).toEqual({ action: 'model', model: 'gpt-5.6', effort: 'xhigh' });
-    expect(screen.container.textContent).toContain('Codex confirmed gpt-5.6 · xhigh');
+    expect(pageSays('answer').join()).toContain('Codex confirmed gpt-5.6 · xhigh');
     await screen.unmount();
   });
 
@@ -421,7 +424,7 @@ describe('RuntimeModelControls', () => {
 
     await click(byText(screen.container, 'Kimi K3'));
     expect(sent.map(entry => entry.command)).toEqual([{ action: 'model', model: 'kimi-k3' }]);
-    expect(screen.container.textContent).toContain('Codex confirmed kimi-k3 from its runtime settings.');
+    expect(pageSays('answer').join()).toContain('Codex confirmed kimi-k3 from its runtime settings.');
     expect(screen.container.textContent).not.toContain('Back to models');
     await screen.unmount();
   });
@@ -464,7 +467,7 @@ describe('RuntimeModelControls', () => {
       />,
     );
     await click(byText(screen.container, 'Use native picker in Terminal'));
-    expect(screen.container.textContent).toContain('No switch is claimed until Codex reports one');
+    expect(pageSays('answer').join()).toContain('No switch is claimed until Codex reports one');
     await screen.unmount();
   });
 
@@ -513,7 +516,7 @@ describe('RuntimeModelControls', () => {
     const first = props({ catalogs });
     const screen = await mount(<RuntimeModelControls {...first} />);
     await click(byText(screen.container, 'Opus 5'));
-    expect(screen.container.textContent).toContain('Model command sent');
+    expect(pageSays('answer').join()).toContain('Model command sent');
 
     await screen.render(<RuntimeModelControls {...first} view={view({ config: { id: 's-2' } })} />);
     expect(seen).toEqual(['s-1', 's-2']);
@@ -612,7 +615,7 @@ describe('RuntimeEffortControls', () => {
     await click(byLabel(screen.container, 'Set reasoning effort to high'));
     expect(sent[0]!.command).toEqual({ action: 'effort', effort: 'high' });
     expect(persisted).toEqual(['high']);
-    expect(screen.container.textContent).toContain('Effort set to high');
+    expect(pageSays('answer').join()).toContain('Effort set to high');
     await screen.unmount();
   });
 
@@ -620,9 +623,7 @@ describe('RuntimeEffortControls', () => {
     const { api } = recorder(new Error('daemon said no'));
     const screen = await mount(<RuntimeEffortControls {...props({ api })} />);
     await click(byLabel(screen.container, 'Set reasoning effort to medium'));
-    expect(must(screen.container.querySelector('[role="alert"]'), 'the failure').textContent).toContain(
-      'daemon said no',
-    );
+    expect(pageSays('refused')).toEqual(['A ferret’s thinking level was not changed: daemon said no']);
     await screen.unmount();
   });
 
@@ -651,7 +652,7 @@ describe('RuntimeEffortControls', () => {
     await click(byLabel(screen.container, 'Set GPT-5.6 reasoning to Extra high'));
     expect(submitted).toEqual(['pending']);
     expect(sent[0]!.command).toEqual({ action: 'model', model: 'gpt-5.6', effort: 'xhigh' });
-    expect(screen.container.textContent).toContain('Codex confirmed gpt-5.6 · xhigh');
+    expect(pageSays('answer').join()).toContain('Codex confirmed gpt-5.6 · xhigh');
     await screen.unmount();
   });
 
@@ -664,7 +665,7 @@ describe('RuntimeEffortControls', () => {
     );
     await click(byLabel(screen.container, 'Set GPT-5.6 reasoning to Medium'));
     expect(failed).toEqual(['rolled back']);
-    expect(screen.container.textContent).toContain('app-server down');
+    expect(pageSays('refused').join()).toContain('app-server down');
     await screen.unmount();
   });
 
@@ -729,7 +730,7 @@ describe('RuntimeEffortControls', () => {
       />,
     );
     await click(byText(screen.container, 'Use native picker in Terminal'));
-    expect(screen.container.textContent).toContain('No switch is claimed until Codex reports one');
+    expect(pageSays('answer').join()).toContain('No switch is claimed until Codex reports one');
     await screen.unmount();
   });
 
@@ -740,7 +741,7 @@ describe('RuntimeEffortControls', () => {
       <RuntimeEffortControls {...props({ api: recorder(new Error('picker refused')).api, catalogs, view: codex })} />,
     );
     await click(byText(failing.container, 'Use native picker in Terminal'));
-    expect(failing.container.textContent).toContain('picker refused');
+    expect(pageSays('refused').join()).toContain('picker refused');
     await failing.unmount();
   });
 
@@ -752,16 +753,15 @@ describe('RuntimeEffortControls', () => {
     await screen.unmount();
   });
 
-  test('a session switch clears the notice that belonged to the previous session', async () => {
-    const { api } = recorder();
-    const base = props({ api });
-    const screen = await mount(<RuntimeEffortControls {...base} />);
+  test('a refusal that arrives after the picker was shut is said on the page all the same', async () => {
+    let refuse: (reason: Error) => void = () => undefined;
+    const api = { runtime: () => new Promise<never>((_, reject) => (refuse = reject)) } as unknown as RuntimeControlApi;
+    const screen = await mount(<RuntimeEffortControls {...props({ api })} />);
     await click(byLabel(screen.container, 'Set reasoning effort to high'));
-    expect(screen.container.textContent).toContain('Effort set to high');
-
-    await screen.render(<RuntimeEffortControls {...base} view={view({ config: { id: 's-2' } })} />);
-    expect(screen.container.textContent).not.toContain('Effort set to high');
     await screen.unmount();
+    refuse(new Error('daemon said no'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(pageSays('refused')).toEqual(['A ferret’s thinking level was not changed: daemon said no']);
   });
 });
 
@@ -1022,7 +1022,7 @@ describe('pickers on a login with a model catalog', () => {
     ).toBe(false);
     await click(byLabel(screen.container, 'Set reasoning effort to max'));
     expect(sent[0]!.command).toEqual({ action: 'effort', effort: 'max' });
-    expect(screen.container.textContent).toContain('for this session');
+    expect(pageSays('answer').join()).toContain('for this session');
     await screen.unmount();
   });
 

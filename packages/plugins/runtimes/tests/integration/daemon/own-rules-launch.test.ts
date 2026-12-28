@@ -170,6 +170,14 @@ describe("Ferretry's own rules in a ferret's home", () => {
     for (const section of FERRET_SECTIONS(FY))
       expect(occurrences(first, section.text), section.id).toBe(NOT_SAID_AT_LAUNCH.includes(section.id) ? 0 : 1);
     expect(occurrences(first, AGENDA_INSTRUCTION(FY))).toBe(0);
+    // The routing line follows the Pack words in the file (Pack is on by default on a fresh machine).
+    const pack = FERRET_SECTIONS(FY).find(section => section.id === 'pack')?.text ?? '';
+    const afterPack = first.slice(first.indexOf(pack) + pack.length).trimStart();
+    expect(afterPack.length, 'a routing line follows the Pack words').toBeGreaterThan(0);
+    expect(
+      afterPack.startsWith('## ') || afterPack.startsWith(PERSON),
+      'the line is its own, not another section',
+    ).toBe(false);
     await expectNoRuleInArgv();
   });
 

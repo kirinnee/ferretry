@@ -1,4 +1,5 @@
 /** `fy daemon status|start|stop|restart|install|uninstall|logs|which|reset` (§1.4). The daemon starts itself on the first other command (§9.1). */
+import { toolsLine, toolsLineWords } from '@ferretry/std';
 import { DaemonUpdateViewSchema } from '@ferretry/plugin-updates/contract';
 import { z } from 'zod';
 import type { Manifest, PluginClient } from '@ferretry/kernel/manifest';
@@ -51,13 +52,30 @@ async function startLineLines(ctx: ShellContext): Promise<readonly string[]> {
 }
 
 /**
- * The `work` line of `fy daemon status`: why Board and Agenda are off and the one command that cures it, read from
+ * The `tools` line of `fy daemon status`: while tmux is missing, that no ferret can start and where it is put right (the app's first page
+ * says the same sentence, from the same function). NOTHING for every reason the read can fail, as the lines above.
+ */
+async function toolsLines(ctx: ShellContext): Promise<readonly string[]> {
+  try {
+    return toolsLineWords(toolsLine(await ctx.client('onboarding').call('GET /v1/onboarding/tools')));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The `work` line of `fy daemon status`: why Board, Agenda and Topics are off and the one command that cures it, read from
  * `config/plugins.yaml` (the daemon picks its plugins at boot, so a file that already says on needs a restart).
  */
 async function workLines(ctx: ShellContext, off: readonly string[]): Promise<readonly string[]> {
   if (off.length === 0) return [];
   const binary = ctx.world.identity.binary;
-  const titled = (ids: readonly string[]): string => ids.map(id => ctx.surfaces.titles[id] ?? id).join(' and ');
+  const titled = (ids: readonly string[]): string => {
+    const names = ids.map(id => ctx.surfaces.titles[id] ?? id);
+    return names.length < 2
+      ? (names[0] ?? '')
+      : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
+  };
   let file: { readonly text: string; readonly state?: string | undefined } | undefined;
   try {
     file = await readFile(ctx, 'plugins.yaml');
@@ -139,6 +157,7 @@ export const daemonStatus: ShellVerb = async ctx => {
   }
   lines.push(...(await limitsLines(ctx)));
   lines.push(...(await startLineLines(ctx)));
+  lines.push(...(await toolsLines(ctx)));
   const { lines: supervised, remedy } = supervisorLines(supervisor, identity.binary, await readTunnel(ctx));
   io.out(`${[...lines, ...supervised].join('\n')}\n`);
   // Still exit 0: an orphan serves, which is the question a script asks. The remedy is said instead, on the error stream.

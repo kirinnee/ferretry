@@ -1,0 +1,2 @@
+aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn ooo | grep -n own-kill
+(mode type, newline key C-j, width 80)

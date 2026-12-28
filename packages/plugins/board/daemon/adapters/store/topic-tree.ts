@@ -23,7 +23,7 @@ export class TopicTreeRows {
   /** The ids of the tasks on the topic, at most `limit` and one more when there are more (the caller cuts it and says so). */
   async idsOn(topicAskId: string, limit: number): Promise<readonly TaskId[]> {
     const rows = await this.db.read<{ id: TaskId }>(TOPIC_TREE_SQL, [topicAskId, limit + 1]);
-    if (!rows.ok) throw new BoardUnavailableError(`the tasks on ${topicAskId} could not be read (${rows.error.kind})`);
+    if (!rows.ok) throw BoardUnavailableError.fromFailure(rows.error, `the tasks on ${topicAskId} could not be read`);
     return rows.value.map(row => row.id);
   }
 }

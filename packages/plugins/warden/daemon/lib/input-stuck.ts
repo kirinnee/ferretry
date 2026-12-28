@@ -42,6 +42,7 @@
  * Pure: the fleet, the ledgers and the memory arrive through the arguments.
  */
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { isoFromMs, latestInstantMs } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
@@ -78,10 +79,11 @@ const TAKEN_BACK_PATHS = new Set(['turn-file', 'native-file', 'direct', 'native-
 const REVIVE_PATHS = new Set(['revive', 'revive-queue']);
 
 /**
- * The ferrets whose ledgers are worth reading this sweep: autonomous, not a warden's, still running, at their
+ * The ferrets whose ledgers are worth reading this sweep: autonomous — or driven, since the owner's decision of 24 Dec
+ * 2026 (`interactive-gate.ts`, row `own-unsent-text`) — not a warden's, still running, at their
  * prompt for at least `stuckMs` — or (B187) reading `working`, whose ledger can still show a send of ours seen typed in
  * its box: a turn marker the harness wrote while idle pins that reading, and the verified resubmit refuses a pane
- * that really is busy. An interactive session is the owner's own terminal, watched by its owner.
+ * that really is busy. A driven ferret is pressed only behind the screen proof (`driven-press.ts`).
  */
 export function stuckInputCandidates(
   fleet: readonly WardenSessionView[],
@@ -91,7 +93,7 @@ export function stuckInputCandidates(
   const byId = new Map(fleet.map(view => [view.config.id, view]));
   return fleet.filter(view => {
     const { config, state } = view;
-    if (config.mode !== 'auto' || isTerminalStatus(state.status)) return false;
+    if (!drivenMayRun('own-unsent-text', config.mode) || isTerminalStatus(state.status)) return false;
     if (state.turnState === 'working') return !inWardenLineage(view, byId);
     if (state.turnState !== 'your-turn') return false;
     const ended = latestInstantMs(state.turnStateAt);
@@ -160,7 +162,8 @@ export function detectStuckInput(
     const sends = ledgers.get(view.config.id);
     if (sends === undefined) continue;
     const typed = stuckSendOf(sends, nowMs, stuckMs);
-    const takenBack = retracted.get(view.config.id);
+    // A driven ferret is pressed only for a send the ledger still OWES: taken-back text (answered once) is never its case.
+    const takenBack = view.config.mode === 'auto' ? retracted.get(view.config.id) : undefined;
     // A working ferret is flagged only for a send the tracker has seen typed in its box (B187 C3), never for taken-back text.
     const working = view.state.turnState === 'working';
     const stuck = typed ?? (working ? undefined : sends.find(send => send.sendId === takenBack));

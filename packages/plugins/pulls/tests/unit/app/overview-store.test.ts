@@ -98,4 +98,29 @@ describe('the kept overview reading', () => {
     expect(reading.status === 'ready' && reading.stale).toBe('daemon unreachable');
     release();
   });
+
+  it('reads again when a project record changes, so a project just added shows the repositories its scan found without waiting a minute', async () => {
+    let repos: { path: string }[] = [];
+    const listeners: Array<(payload: never) => void> = [];
+    const client: PullsClient = {
+      call: (async (route: string) =>
+        route === 'GET /v1/projects' ? [{ id: 'p1', name: 'harbor', repos }] : overview()) as PullsClient['call'],
+      subscribe: ((_event: unknown, listener: (payload: never) => void) => {
+        listeners.push(listener);
+        return () => undefined;
+      }) as NonNullable<PullsClient['subscribe']>,
+    };
+    const store = overviewStoreOf(client);
+    const hold = store.retain('passive');
+    await settle();
+    const before = store.snapshot();
+    expect(before.status === 'ready' && before.projects.get('p1')?.local).toEqual([]);
+    // The daemon's scan fills the record and says the project changed.
+    repos = [{ path: 'web' }, { path: 'api' }];
+    for (const listener of listeners) listener({ id: 'p1' } as never);
+    await settle();
+    const after = store.snapshot();
+    expect(after.status === 'ready' && after.projects.get('p1')?.local.map(each => each.path)).toEqual(['web', 'api']);
+    hold();
+  });
 });

@@ -31,7 +31,7 @@ function portWithDoor(options: { readonly fileHeld?: boolean } = {}): {
     watch: () => () => undefined,
     fileState: () =>
       options.fileHeld === true
-        ? { state: 'held', inEffect: true, sentences: ['the warden is switched on'] }
+        ? { state: 'held', inEffect: true, sentences: ['The Warden is switched on'] }
         : { state: 'valid', inEffect: true, sentences: [] },
     writeAsOwner: async (_def: unknown, _name: unknown, _edit: ConfigEdit): Promise<ConfigWriteOutcome> =>
       await new Promise<ConfigWriteOutcome>(resolve => {
@@ -173,7 +173,16 @@ describe('warden.yaml refused or moved by the kernel', () => {
 });
 
 describe('warden.yaml as read', () => {
-  const storeHolding = (file: unknown) => new ConfigWardenConfigStore({ file: () => file } as unknown as ConfigPort);
+  /** A port holding `file` in effect (none: no `warden.yaml` at all). */
+  const storeHolding = (file: unknown) =>
+    new ConfigWardenConfigStore({
+      file: () => file,
+      fileState: () => ({
+        state: file === undefined ? 'absent' : 'valid',
+        inEffect: file !== undefined,
+        sentences: [],
+      }),
+    } as unknown as ConfigPort);
 
   it('should read the defaults for a missing file, and the file’s keys laid over them', async () => {
     should(await storeHolding(undefined).read()).eql(DEFAULT_WARDEN_CONFIG);
@@ -231,11 +240,11 @@ describe('an owner’s save while warden.yaml holds another edit (docs/config-fi
       kind: 'held',
       etag: 'e3',
       id: 'warden.yaml@e3',
-      sentences: ['the warden is switched on'],
+      sentences: ['The Warden is switched on'],
     });
 
     should(await store.write({ ...DEFAULT_WARDEN_CONFIG, enabled: true }, { enabled: true } as WardenConfigPatch)).eql([
-      'the warden is switched on',
+      'The Warden is switched on',
     ]);
   });
 

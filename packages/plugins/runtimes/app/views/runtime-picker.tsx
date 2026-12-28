@@ -12,6 +12,7 @@
  * bottom sheet instead (v4's shape): a floating popover over a phone's keyboard-sized composer has no room to be read or tapped.
  */
 
+import { useReadTickets, useReread, whenEvent } from '@ferretry/app';
 import { BottomSheet, Spinner, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -25,9 +26,10 @@ import {
   RuntimeSpeedControls,
 } from '../components/runtime-controls.tsx';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
-import { modelDisplayName } from '../../contract/index.ts';
+import { LoginChanged } from '@ferretry/plugin-logins/contract';
+import { modelWords, RuntimesChanged } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
-import type { LiveRuntimesClient } from '../lib/client.ts';
+import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
 import { readRuntimeSessionView, runtimeControlApi } from '../lib/runtime-switch.ts';
 import {
@@ -76,14 +78,41 @@ type RunsOn = { readonly kind: 'found'; readonly name: string } | { readonly kin
 export const goneRuntimeSentence = (runtime: string): string =>
   `Runtime ${runtime} is not on this machine any more. This ferret keeps running; a restart will ask you to pick a runtime.`;
 
-export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<PanelProps> => {
+/** A first read that failed. Its identity is one failed ask; `times` counts them for this ferret. */
+interface FirstReadFailure {
+  readonly words: string;
+  readonly times: number;
+  /** The daemon answered no: asking again after a while brings the same answer. */
+  readonly refused: boolean;
+}
+
+const failedAgain = (cause: unknown, before: FirstReadFailure | null): FirstReadFailure => {
+  const { status, carrier } = callFailure(cause) ?? {};
+  return {
+    words: cause instanceof Error ? cause.message : String(cause),
+    times: (before?.times ?? 0) + 1,
+    refused: carrier !== true && typeof status === 'number' && status >= 400 && status < 500,
+  };
+};
+
+/** The waits before a first read that got no answer is asked again; the last one repeats. */
+const ASK_AGAIN_MS: readonly number[] = [3_000, 6_000, 12_000, 30_000];
+
+export const createRuntimePicker = (
+  client: LiveRuntimesClient,
+  waits: readonly number[] = ASK_AGAIN_MS,
+): AppComponent<PanelProps> => {
   const api = runtimeControlApi(client);
   const store = new DaemonRuntimeModelCatalogStore();
   const catalogs = { load: (sessionId: string) => store.load(client, sessionId) };
   return function RuntimePicker({ subject }: PanelProps): ReactNode {
     const [view, setView] = useState<RuntimeSessionView | null>(null);
-    const [failure, setFailure] = useState<string | null>(null);
-    // The runtime this ferret runs on, as the roster read it: its words ("Claude · signed in on this machine"), or "gone" when
+    const [failure, setFailure] = useState<FirstReadFailure | null>(null);
+    // Counts the first read's asks: one more starts it again, and the sentence of the last one stays until it answers.
+    const [ask, setAsk] = useState(0);
+    // Set while a failed first read waits to be asked again.
+    const askAgain = useRef<(() => void) | null>(null);
+    // The runtime this ferret runs on, as the roster read it: its name ("Claude"), or "gone" when
     // the roster was read and has no row for it (a login removed, renamed or needing sign-in). Null until the roster is read,
     // and when it cannot be: an unread roster is never taken for a missing runtime, and nothing is guessed.
     const [runsOn, setRunsOn] = useState<RunsOn | null>(null);
@@ -99,6 +128,8 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
     const chip = useRef<HTMLButtonElement | null>(null);
     const panel = useRef<HTMLDivElement | null>(null);
     const refreshNow = useRef<() => void>(() => undefined);
+    /** The name beside the chooser: the first roster read and every event read share one rule (a read counts when it LANDS WELL). */
+    const rosters = useReadTickets();
     const lists = {
       model: useRef<HTMLDivElement | null>(null),
       effort: useRef<HTMLDivElement | null>(null),
@@ -112,9 +143,8 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       if (view === null || chosen === undefined || chosen.settled !== undefined || !answersChoice(view, chosen)) return;
       setChosen({ ...chosen, settled: view.state.observedModel });
     }, [view, chosen]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: another ferret starts from nothing
     useEffect(() => {
-      if (subject === undefined) return;
-      let live = true;
       setView(null);
       setFailure(null);
       setRunsOn(null);
@@ -122,23 +152,29 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       setSection(null);
       setSent({});
       setChosen(undefined);
+    }, [subject]);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `ask` starts the read again
+    useEffect(() => {
+      if (subject === undefined) return;
+      let live = true;
       readRuntimeSessionView(client, subject).then(
         read => {
           if (!live) return;
+          setFailure(null);
           setView(read);
-          // A harness this build has no behaviour for has no model list to ask for.
-          if (isSupportedHarnessKey(read.config.harness))
-            catalogs.load(subject).then(
-              catalog => {
-                if (live) setLabels(catalog);
-              },
-              () => undefined,
-            );
+          // Every agent is asked for the list its runtime serves (the one New ferret shows); one that serves none answers an error, read as no labels.
+          catalogs.load(subject).then(
+            catalog => {
+              if (live) setLabels(catalog);
+            },
+            () => undefined,
+          );
           const wrapper = read.config.runtime;
           if (wrapper === undefined) return;
+          const mine = rosters.start({ restart: true });
           readAccountPickerCatalog(client).then(
             roster => {
-              if (!live) return;
+              if (!live || !rosters.land(mine)) return;
               const found = roster.accounts.find(account => account.wrapper === wrapper);
               setRunsOn(
                 found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
@@ -148,13 +184,70 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
           );
         },
         cause => {
-          if (live) setFailure(cause instanceof Error ? cause.message : String(cause));
+          if (live) setFailure(before => failedAgain(cause, before));
         },
       );
       return () => {
         live = false;
       };
-    }, [subject]);
+    }, [subject, ask]);
+
+    // The runtime's name beside the chooser ("runs on Claude 2") is read once per ferret above; a runtime that appeared later, or one
+    // renamed, is said when the machine says so. Only the roster is read again, in the background: what is chosen stays, and a read
+    // that fails leaves the name as it is.
+    const wrapperNow = view?.config.runtime;
+    const wrapperRef = useRef(wrapperNow);
+    wrapperRef.current = wrapperNow;
+    // ONE read at a time however many events one added login brings (its runtime, the default, the login): useReread, not three reads
+    // side by side where the slowest would win. A background read: quiet, and ended when the chat goes to another computer.
+    useReread(
+      client,
+      [
+        whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0),
+        whenEvent(LoginChanged, changed => changed.change !== 'status'),
+      ],
+      async call => {
+        const wrapper = wrapperRef.current;
+        if (wrapper === undefined) return;
+        const mine = rosters.start();
+        const roster = await readAccountPickerCatalog(client, call);
+        if (call.signal.aborted || wrapperRef.current !== wrapper || !rosters.land(mine)) return;
+        const found = roster.accounts.find(account => account.wrapper === wrapper);
+        setRunsOn(
+          found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
+        );
+      },
+    );
+
+    // A chat opened while the machine was away must not keep that sentence once it is back: the first read is asked again
+    // when the event feed goes live, when the daemon says the ferret changed, and, if nothing answered it, after a wait. No
+    // wait runs while the feed is down: its return is told, and asking until then only spends the relay's dials. One ask at a time.
+    useEffect(() => {
+      if (failure === null) return;
+      const again = (): void => {
+        askAgain.current = null;
+        setAsk(count => count + 1);
+      };
+      askAgain.current = again;
+      const wait = waits[Math.min(failure.times, waits.length) - 1];
+      const timer =
+        failure.refused || client.feed?.isLive() === false || wait === undefined
+          ? undefined
+          : setTimeout(() => askAgain.current?.(), wait);
+      return () => {
+        askAgain.current = null;
+        clearTimeout(timer);
+      };
+    }, [failure]);
+    // Listened to once per ferret, never once per failed read: a plugin's frame is told the state at once by each new listener.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: another ferret starts from nothing
+    useEffect(
+      () =>
+        client.feed?.subscribeLive(live => {
+          if (live) askAgain.current?.();
+        }),
+      [subject],
+    );
 
     // Every list reads the ferret's CURRENT state, not the one read when the page opened: it is read again after each
     // change this picker sends, when the popover opens, and when the daemon says the ferret changed state (a ferret that
@@ -173,7 +266,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       };
       refreshNow.current = refresh;
       const stop = client.subscribe?.(FerretsChanged, changed => {
-        if (changed.ferret === subject) refresh();
+        if (changed.ferret === subject) (askAgain.current ?? refresh)();
       });
       return () => {
         live = false;
@@ -263,6 +356,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       () => ({
         api,
         catalogs,
+        client,
         canControl: true,
         onClose: () => close(true),
         onModelChosen: (model: string) => {
@@ -286,7 +380,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       [close],
     );
     if (subject === undefined) return null;
-    if (failure !== null) return <p role="alert">{failure}</p>;
+    if (failure !== null) return <p role="alert">{failure.words}</p>;
     if (view === null) return null;
     viewRef.current = view;
     const readout = modelReadout(view, chosen);
@@ -306,7 +400,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
       },
     };
     const modelName = (id: string): string =>
-      modelDisplayName(
+      modelWords(
         id,
         (labels?.choices ?? []).map(choice => ({ id: choice.value, label: choice.label })),
       );
@@ -321,6 +415,8 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
           ? undefined
           : parts.model;
     const fast = parts.fast === true;
+    // Speed is the harness's own and offered only where it has one; an agent with no speed shows no speed control at all.
+    const hasSpeed = isSupportedHarnessKey(current.config.harness);
     const chips: readonly {
       readonly key: Section;
       readonly text: string;
@@ -341,20 +437,26 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
         title: 'Change the thinking level',
         icon: <Brain aria-hidden="true" className="shrink-0" size={12} />,
       },
-      {
-        key: 'speed',
-        text: fast ? 'Fast' : 'Normal',
-        title: 'Change the speed',
-        icon: <Zap aria-hidden="true" className="shrink-0" size={12} />,
-      },
+      ...(hasSpeed
+        ? [
+            {
+              key: 'speed' as const,
+              text: fast ? 'Fast' : 'Normal',
+              title: 'Change the speed',
+              icon: <Zap aria-hidden="true" className="shrink-0" size={12} />,
+            },
+          ]
+        : []),
     ];
     const focusFor = (key: Section) => section === key;
     // The thinking level the effort list checks is the one the bar names, so the two always agree.
     const effortProps = parts.effort === undefined ? {} : { claudeEffort: parts.effort };
-    // The same three lists in both shells: the popover above the composer, or on a phone the app's bottom sheet.
+    // The list of the chip that was pressed, and only that one (T1: three chips, three menus), in both shells: the popover above the
+    // composer, or on a phone the app's bottom sheet. "Runs on" belongs to the model's menu.
+    const listName = section === 'effort' ? 'Thinking' : section === 'speed' ? 'Speed' : 'Model';
     const choices = (
       <>
-        {runsOn === null ? null : runsOn.kind === 'gone' ? (
+        {section !== 'model' || runsOn === null ? null : runsOn.kind === 'gone' ? (
           <p className="m-0 px-cell-x pb-2 text-meta leading-base text-warn" data-runtime-runs-on="gone">
             {goneRuntimeSentence(runsOn.runtime)}
           </p>
@@ -363,38 +465,44 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
             Runs on <span className="font-semibold text-fg">{runsOn.name}</span>
           </p>
         )}
-        <div data-runtime-list="model" ref={lists.model}>
-          <div className="kt-label px-cell-x pb-0.5">Model</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('model')}>
-            <RuntimeModelControls {...common} open presentation="popover" view={current} />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
-        <div data-runtime-list="effort" ref={lists.effort}>
-          <div className="kt-label mt-2 px-cell-x pb-0.5">Thinking</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('effort')}>
-            <RuntimeEffortControls {...common} {...effortProps} presentation="popover" view={current} />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
-        <div data-runtime-list="speed" ref={lists.speed}>
-          <div className="kt-label mt-2 px-cell-x pb-0.5">Speed</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('speed')}>
-            <RuntimeSpeedControls
-              {...common}
-              fast={fast}
-              onFastSent={next => {
-                setSent(was => ({ ...was, fast: next }));
-                refreshNow.current();
-              }}
-              presentation="popover"
-              view={current}
-            />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
+        {section !== 'model' ? null : (
+          <div data-runtime-list="model" ref={lists.model}>
+            <div className="kt-label px-cell-x pb-0.5">Model</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('model')}>
+              <RuntimeModelControls {...common} open presentation="popover" view={current} />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
+        {section !== 'effort' ? null : (
+          <div data-runtime-list="effort" ref={lists.effort}>
+            <div className="kt-label px-cell-x pb-0.5">Thinking</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('effort')}>
+              <RuntimeEffortControls {...common} {...effortProps} presentation="popover" view={current} />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
+        {section !== 'speed' || !hasSpeed ? null : (
+          <div data-runtime-list="speed" ref={lists.speed}>
+            <div className="kt-label px-cell-x pb-0.5">Speed</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('speed')}>
+              <RuntimeSpeedControls
+                {...common}
+                fast={fast}
+                onFastSent={next => {
+                  setSent(was => ({ ...was, fast: next }));
+                  refreshNow.current();
+                }}
+                presentation="popover"
+                view={current}
+              />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
       </>
     );
     const popover = (
       <div
-        aria-label="Model, thinking and speed"
+        aria-label={listName}
         className="kt-popover fixed z-50 overflow-y-auto p-2"
         data-runtime-popover=""
         ref={panel}
@@ -416,7 +524,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
     );
     const sheet = (
       <BottomSheet
-        ariaLabel="Model, thinking and speed"
+        ariaLabel={listName}
         closeLabel="Close"
         id="runtime-picker-sheet"
         maxHeight="min(90dvh, calc(var(--app-h, 100dvh) - var(--gap-sm)))"

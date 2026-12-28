@@ -17,9 +17,9 @@
 import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
 import { type ComponentType, type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
+import type { DaemonTransport, TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { type DaemonlessPorts, registeredDaemonless } from '../../../src/connect/provides.ts';
-import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { DaemonList, type PairedDaemon } from '../../../src/daemons/daemon-list.ts';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { DeviceLayoutStore, storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { LayoutOverrides } from '../../../src/layout/layout.ts';
@@ -137,6 +137,14 @@ export interface ShellOptions {
   readonly carriers?: readonly unknown[] | undefined;
   /** The plugin list this device remembers of the machine from an earlier visit (its shape), before the live read answers. */
   readonly remembered?: boolean | undefined;
+  /** The contracts of the machine's plugins where they differ from the app's own: the app and the machine are of two builds. */
+  readonly machineContracts?: Readonly<Record<string, string>> | undefined;
+  /** The machine's fingerprint, for a transport that proves it (`ws` by default). */
+  readonly daemon?: string | undefined;
+  /** How the machine is reached, over this browser's own paired list, in place of the fake transport. */
+  readonly connect?:
+    | ((daemons: DaemonList) => (daemon: PairedDaemon) => Promise<DaemonTransport | undefined>)
+    | undefined;
   /** How long a plugin list that fails on the way stays "loading"; 0 shows the stop screen at the first failure. */
   readonly openingGraceMs?: number;
   /** The look the device has chosen (`studio` by default), for a scene that measures another. */
@@ -168,6 +176,7 @@ export function renderSettingsShellOf(
                   .map(entry => [entry.id, { on: false }])
               : []),
             ...(options.without ?? []).map(id => [id, null]),
+            ...Object.entries(options.machineContracts ?? {}).map(([id, contract]) => [id, { contract }]),
           ]),
         ) as object),
         ...(options.simple === true ? { simpleMode: true } : {}),
@@ -186,9 +195,10 @@ export function renderSettingsShellOf(
   };
   const provision = { handler, Prompts: () => null } as unknown as PasskeyProvision;
   const held = memoryStore();
+  const machine = options.daemon ?? 'ws';
   const list = new DaemonList({ storage: held, now: () => 1 });
   list.add({
-    daemon: 'ws',
+    daemon: machine,
     machine: 'workshop-host',
     deviceId: options.deviceId ?? 'dev',
     address: 'http://127.0.0.1:40245',
@@ -196,9 +206,14 @@ export function renderSettingsShellOf(
   } as never);
   const shape = new ShapeMemory(held);
   if (options.remembered === true)
-    shape.saveInventory('ws', options.deviceId ?? 'dev', {
+    shape.saveInventory(machine, options.deviceId ?? 'dev', {
       kind: 'read',
-      entries: new Map(surfaces.map(entry => [entry.id, { on: true, contract: entry.contract }])),
+      entries: new Map(
+        surfaces.map(entry => [
+          entry.id,
+          { on: true, contract: options.machineContracts?.[entry.id] ?? entry.contract },
+        ]),
+      ),
     });
   const runtime = new ShellRuntime({
     ...(options.openingGraceMs === undefined ? {} : { openingGraceMs: options.openingGraceMs }),
@@ -206,7 +221,7 @@ export function renderSettingsShellOf(
     surfaces,
     daemons: list,
     shape,
-    connect: async () => transport,
+    connect: options.connect?.(list) ?? (async () => transport),
     passkey: () => provision,
     daemonless: {
       views: registeredDaemonless(surfaces, {} as DaemonlessPorts).views,
@@ -233,7 +248,7 @@ export function renderSettingsShellOf(
     /** Takes the app down. */
     unmount: (): void => rendered?.unmount(),
     /** Unpairs the fake machine, so a failed read's retry timer stops (unmounting the view does not). */
-    forget: (): void => list.remove('ws'),
+    forget: (): void => list.remove(machine),
   };
 }
 
@@ -271,13 +286,18 @@ export function WithRegisteredSurfaces({
   daemon?: string;
   blocked?: readonly string[];
 }) {
+  const surfaces = none ? [] : generated.surfaces;
   const runtime = {
-    surfaces: none ? [] : generated.surfaces,
+    surfaces,
+    // As the shell lists them: what the machine turned off is not listed (`usePluginOffered` asks).
+    listedSurfaces: () => surfaces.filter(entry => !blocked.includes(entry.id)),
     standing: (_daemon: string, id: string) =>
       blocked.includes(id) ? { state: 'blocked', reason: 'off' } : { state: 'allowed' },
     // No plugin's app hook is provided here: a surface that reads one (Board's, for the agenda) is drawn without it.
     appHook: (): unknown => undefined,
     deviceSync: (): undefined => undefined,
+    // No machine setting for links here: a link to the outside web is the browser's own.
+    linkProvision: (): undefined => undefined,
     subscribe: () => () => undefined,
   };
   return (

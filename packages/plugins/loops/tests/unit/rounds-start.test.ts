@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import { RoundStartRequestSchema } from '../../contract/index.ts';
+import { FIXER_VERIFIER_GONE, RoundStartRequestSchema } from '../../contract/index.ts';
 import { factsOf } from '../../daemon/lib/rounds/adapters.ts';
 import { CONFIG, rig } from '../support/rounds-rig.ts';
 import { facts } from '../support/rounds-facts.ts';
@@ -76,6 +76,55 @@ describe('putting a task on rounds', () => {
     expect(refused.message).toContain(sentence);
   });
 
+  test('rounds that run already are left alone, and a task with none starts', async () => {
+    const r = await rig();
+    const again = await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'x', 'F12', REQUEST as never);
+    expect(again.state).toBe('active');
+    await r.w.db.exec('DELETE FROM round_runs');
+    const kicks: string[] = [];
+    const row = await r.service(kicks).start({ kind: 'ferret', ferret: 'fy-lead' }, 'z', 'F12', REQUEST as never);
+    expect(row.state).toBe('active');
+    expect(kicks).toEqual(['kick']);
+  });
+
+  test('the owner said "no loop" in their own words: a ferret starts no rounds, nothing is stored and nobody is woken; the owner may', async () => {
+    const r = await rig();
+    await r.w.db.exec('DELETE FROM round_runs');
+    const kicks: string[] = [];
+    const lead = { kind: 'ferret', ferret: 'fy-lead' } as const;
+    for (const [words, said] of [
+      ['no loop for this one', ' (their words: "no loop for this one")'],
+      ['', ''],
+    ] as const) {
+      r.fakes.noLoop = { words };
+      const refused = await refusal(r.service(kicks).start(lead, 'a', 'F12', REQUEST as never));
+      expect(refused.status).toBe(422);
+      expect(refused.message).toBe(
+        `the owner said no loop for F12${said}, so no rounds start: build it, run its checks and report. Only the owner starts one here`,
+      );
+    }
+    expect(await r.run()).toBeUndefined();
+    expect(kicks).toEqual([]);
+    expect(r.fakes.started).toEqual([]);
+
+    const row = await r.service(kicks).start({ kind: 'owner' }, 'b', 'F12', { ...REQUEST, lead: 'fy-lead' } as never);
+    expect(row.state).toBe('active');
+    expect(kicks).toEqual(['kick']);
+    // Rounds that run already are left alone, whoever says it again.
+    expect((await r.service().start(lead, 'c', 'F12', REQUEST as never)).state).toBe('active');
+  });
+
+  test('a Board that cannot be asked for that word starts nothing', async () => {
+    const r = await rig();
+    await r.w.db.exec('DELETE FROM round_runs');
+    r.fakes.noLoop = 'throws';
+    const lead = { kind: 'ferret', ferret: 'fy-lead' } as const;
+    expect((await refusal(r.service().start(lead, 'y', 'F12', REQUEST as never))).status).toBe(503);
+    expect(await r.run()).toBeUndefined();
+    r.fakes.noLoop = undefined;
+    expect((await r.service().start(lead, 'z', 'F12', REQUEST as never)).state).toBe('active');
+  });
+
   test('a missing task is a 404, and a halt or a folder outside the lead is refused', async () => {
     const r = await rig();
     await r.w.db.exec('DELETE FROM round_runs');
@@ -142,6 +191,31 @@ describe('putting a task on rounds', () => {
 });
 
 describe('the request words', () => {
+  test('the refusal of the builder as reviewer names that runtime and says what to do', () => {
+    const refused = RoundStartRequestSchema.safeParse({
+      folder: '/work/x',
+      runtimes: { builder: 'claude-work', reviewers: ['claude-work'] },
+    });
+    expect(refused.success).toBe(false);
+    const message = refused.success ? '' : refused.error.issues.map(issue => issue.message).join('; ');
+    expect(message).toContain('reviewer claude-work is also the builder (claude-work)');
+    expect(message).toContain(
+      'give --reviewer another runtime. `fy runtime ls` shows every runtime that is set up here',
+    );
+    expect(message).toContain('take one that is ready (`fy recommend` may leave one out)');
+    expect(message).toContain('Only if that list has a single one, the owner adds a second in Settings > Runtimes.');
+    // The words of a fixer's and a verifier's runtime are gone: a start that still sends them is refused by one sentence, nothing is written.
+    for (const gone of ['fixer', 'verifier']) {
+      const old = RoundStartRequestSchema.safeParse({
+        folder: '/work/x',
+        runtimes: { builder: 'claude-work', reviewers: ['claude-review'], [gone]: 'claude-other' },
+      });
+      const said = old.success ? '' : old.error.issues.map(issue => issue.message).join('; ');
+      expect(old.success).toBe(false);
+      expect(said).toBe(FIXER_VERIFIER_GONE);
+    }
+  });
+
   test('two reviewers must be two runtimes, and none may be the builder’s', () => {
     const base = { folder: '/work/x', runtimes: { builder: 'a', reviewers: ['b', 'b'] } };
     expect(RoundStartRequestSchema.safeParse(base).success).toBe(false);

@@ -1001,6 +1001,10 @@
         {
           "flag": "--json",
           "help": "print the report as JSON"
+        },
+        {
+          "flag": "--text <part>",
+          "help": "print the text of one part (agenda, work or topics) as this computer has it now"
         }
       ],
       "summary": "which of its own instruction sections this ferret launched with",
@@ -1079,7 +1083,7 @@
           "help": "leave the session running after its result is collected (a settled wait stops it otherwise)"
         }
       ],
-      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
+      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 4 a helper’s turn is over and it never said done, 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
       "verb": "wait <id>"
     },
     {
@@ -1596,6 +1600,24 @@
         "capability": "fleet"
       },
       "guard": {
+        "none": "one fixed sentence of the start line, or a yes or two: no message, no pane, vault or credential text, no id or path"
+      },
+      "key": "GET /v1/ferrets/:ferretId/start-wait",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/start-wait"
+    },
+    {
+      "audit": {
+        "skip": "a ferret read records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
         "none": "a turn count and a context percentage; no text"
       },
       "key": "GET /v1/ferrets/:ferretId/live",
@@ -1690,6 +1712,26 @@
       "naturallyIdempotent": "the handler requires x-fy-request-id and the start gate answers a repeat with the ferret it already started",
       "noStore": true,
       "path": "/v1/ferrets"
+    },
+    {
+      "audit": {
+        "skip": "a preview reads only and records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet",
+        "promptsAsUse": true
+      },
+      "guard": {
+        "none": "one sentence about what auto would use, no secret and no identity"
+      },
+      "key": "POST /v1/ferrets/auto-preview",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a read: it writes and spends nothing, so a repeat answers the same sentence",
+      "noStore": true,
+      "path": "/v1/ferrets/auto-preview"
     },
     {
       "audit": {
@@ -2008,6 +2050,20 @@
     },
     {
       "audit": {
+        "skip": "a read of Ferretry’s own instruction text: it changes nothing"
+      },
+      "caller": "any",
+      "guard": {
+        "none": "Ferretry’s own instruction text for one part; never a value"
+      },
+      "key": "GET /v1/instructions/:part",
+      "method": "GET",
+      "minimum": "authenticated",
+      "noStore": true,
+      "path": "/v1/instructions/:part"
+    },
+    {
+      "audit": {
         "record": "fleet.configured:ferret-settings"
       },
       "caller": "any",
@@ -2042,6 +2098,23 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/signal"
+    },
+    {
+      "audit": {
+        "skip": "a wait polls this every few seconds; the question it may cause is a message in the Mailbox ledger"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": "secrets",
+      "key": "POST /v1/ferrets/:ferretId/waited",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a repeat renews the same lease and reads the same word; a question is claimed once per turn",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/waited"
     },
     {
       "audit": {

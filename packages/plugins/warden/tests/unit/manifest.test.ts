@@ -2,17 +2,20 @@ import { describe, expect, test } from 'bun:test';
 import manifest from '../../manifest.ts';
 
 describe('warden manifest', () => {
-  test('declares the fourteen warden routes; a warden may read but never run, configure, name the Jev key, leave or teach a screen', () => {
+  test('declares the sixteen warden routes; a warden may read but never run, configure, name the Jev key, leave or teach a screen', () => {
     const routes = manifest.actions.routes;
-    expect(routes).toHaveLength(14);
+    expect(routes).toHaveLength(16);
     for (const route of routes) {
       // The owner's two dialog routes read screen titles and rows, so even the read is the owner's (operator, person).
       const reads =
         route.method === 'GET' &&
         route.path !== '/v1/warden/config' &&
         route.path !== '/v1/warden/command-refusals' &&
+        route.path !== '/v1/warden/stops' &&
         !route.path.startsWith('/v1/warden/dialog/');
-      expect(route.minimum).toBe(reads ? 'authenticated' : 'operator');
+      // The list of open stops is the owner's (a person); the ack is the one act a ferret may do, from its own login, for the stop it was asked.
+      const authenticated = reads || route.path === '/v1/warden/stops/ack';
+      expect(route.minimum).toBe(authenticated ? 'authenticated' : 'operator');
     }
   });
   test('the owner’s own acts are person routes', () => {
@@ -26,6 +29,7 @@ describe('warden manifest', () => {
       '/v1/warden/investigate',
       '/v1/warden/jev-key',
       '/v1/warden/leave',
+      '/v1/warden/stops',
     ]);
   });
   test('every body that can carry pane text is declared guarded', () => {
@@ -37,6 +41,8 @@ describe('warden manifest', () => {
       '/v1/warden/report',
       '/v1/warden/run',
       '/v1/warden/status',
+      '/v1/warden/stops',
+      '/v1/warden/stops/ack',
       '/v1/warden/verdicts',
     ]);
   });
@@ -52,6 +58,7 @@ describe('warden manifest', () => {
     expect(Object.keys(manifest.uses)).toEqual([
       'usage',
       'logins',
+      'loginChanges',
       'accounts',
       'board',
       'projects',

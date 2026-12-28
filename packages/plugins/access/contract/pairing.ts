@@ -1,4 +1,4 @@
-import { HOSTED_APP_ORIGIN, TRY_INSTANCE } from '@ferretry/kernel/contract';
+import { HOSTED_APP_ORIGIN, servedAddressWords, TRY_INSTANCE } from '@ferretry/kernel/contract';
 import { durationWords, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { CAPABILITY_NAMES, type CapabilityName, CapabilityGrantsSchema } from '@ferretry/core-gate/contract';
@@ -145,7 +145,7 @@ export function formatPairingFragment(seed: PairingLinkSeed): string {
 }
 
 /** The hosted app's origin: where a pairing link, a catalog and a plan's card link point unless a machine serves its own. Owned by the kernel's hosted-app module. */
-export { HOSTED_APP_ORIGIN };
+export { HOSTED_APP_ORIGIN, servedAddressWords };
 
 export interface AppOriginChoice {
   /** The address to build links on: the machine's own, or the hosted app when it set none or set one that is refused. */

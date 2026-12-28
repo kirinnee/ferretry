@@ -7,6 +7,12 @@
 export const TOPIC_TASKS_SLOT = 'agenda.topic-tasks' as const;
 export const TOPIC_HEALTH_SLOT = 'agenda.topic-health' as const;
 
+/** What the health line is handed: the page has a Tasks tab and a Watches tab only where there is something in them, and this read knows. */
+export interface TopicHealthSlotProps {
+  /** A topic whose tasks cannot be read holds them as far as anybody knows: the tab is there and says why. */
+  readonly onHolds?: (holds: { readonly tasks: boolean; readonly watches: boolean }) => void;
+}
+
 /**
  * The slot of a Decisions row on the topic page, and what the row hands the panel (written out as the Agenda names it in
  * `agenda/contract/slots.ts`, `AgendaDecisionSlotProps`; a test in Agenda pairs the two). Board's panel there is the spec gate: the

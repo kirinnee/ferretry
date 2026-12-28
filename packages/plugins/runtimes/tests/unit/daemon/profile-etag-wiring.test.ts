@@ -15,7 +15,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config as kernelConfig, state as kernelState } from '@ferretry/kernel/host';
 import type { KernelPorts } from '@ferretry/kernel/contract';
-import { PROFILE_ITEMS, RUNTIME_ITEMS, type RuntimesApi } from '../../../contract/index.ts';
+import { PROFILE_ITEMS, RUNTIME_ITEMS, type ProfileLayerOutcome, type RuntimesApi } from '../../../contract/index.ts';
 import { documentRevision } from '../../../daemon/adapters/account-model-files.ts';
 import { fileAssembly } from '../../../daemon/host-assembly.ts';
 import { createProfileLayers } from '../../../daemon/lib/service/profile-layers.ts';
@@ -53,8 +53,12 @@ async function realWorld(world: FleetWorld) {
       { plugin: 'runtimes', def: PROFILE_ITEMS as never },
       { plugin: 'runtimes', def: RUNTIME_ITEMS as never },
     ],
+    // The caller here is the owner: a write by nobody known waits (`contract/agent-hold.ts`).
+    judge: () => true,
   });
   await config.reload();
+  // A file that came by the disk waits (`contract/agent-hold.ts`): the owner says yes, so it is in effect as before.
+  for (const held of config.held()) await config.confirm(held.id);
   const port = config.port('runtimes');
   const kernel = {
     roots: world.roots,
@@ -92,13 +96,14 @@ async function realWorld(world: FleetWorld) {
     api,
     assembly,
     hooks,
-    /** The kernel's config service reloads from disk (what the watcher does after its debounce). */
-    reload: async (): Promise<void> => {
-      await config.reload();
-    },
     /** Someone edits the file behind the service: written to disk, no reload (the watcher's debounce, or no watcher). */
     editBehind: async (name: string, text: string): Promise<void> => {
       await writeFile(join(profiles, `${name}.yaml`), text);
+    },
+    /** The owner says yes to every hand edit that waits (`contract/agent-hold.ts`: the disk cannot say who wrote a file). */
+    allowHandEdits: async (): Promise<void> => {
+      await config.reload();
+      for (const held of config.held()) await config.confirm(held.id);
     },
     /** The etag the kernel's config service reckons for the file, read from the service itself. */
     kernelEtag: async (name: string): Promise<string | undefined> =>
@@ -174,15 +179,27 @@ describe('R2 the profile layers over the kernel’s real config service, nothing
 
   const THEIRS = 'contents:\n  - mcp/one\n  - mcp/theirs\n';
 
+  /** The answer while a hand edit of the file waits: refused by name, so no change is ever built over the edit or carries it in. */
+  const expectWaits = (outcome: ProfileLayerOutcome, profile: string): void => {
+    expect(outcome.kind).toBe('refused');
+    expect(outcome.kind === 'refused' ? outcome.sentence : '').toContain(
+      `profiles/${profile}.yaml has an edit held for the owner`,
+    );
+  };
+
   it('R2 M-1 should keep an on-disk edit the service has not reloaded when a layer is added without an ifMatch', async () => {
     // Arrange — the service loaded `plain`, then someone edited the file; nothing has reloaded it.
     const world = await realWorld(await fleetWorld());
     await world.editBehind('plain', THEIRS);
+    const call = () => world.api.changeProfileLayers({ kind: 'add', profile: 'plain', layer: 'mcp/two' }, owner);
+    expectWaits(await call(), 'plain');
+    expect(await world.onDisk('plain')).toBe(THEIRS);
 
-    // Act
-    const outcome = await world.api.changeProfileLayers({ kind: 'add', profile: 'plain', layer: 'mcp/two' }, owner);
+    // Act — the owner allows the edit; the very same call.
+    await world.allowHandEdits();
+    const outcome = await call();
 
-    // Assert — the edit was read before the write was built: it is still there, and the new layer is on top of it.
+    // Assert — the edit is still there, and the new layer is on top of it.
     expect(outcome).toEqual({ kind: 'written', profiles: ['plain'] });
     expect((await world.onDisk('plain')).split('contents:\n')[1]).toBe('  - mcp/one\n  - mcp/theirs\n  - mcp/two\n');
   });
@@ -191,9 +208,14 @@ describe('R2 the profile layers over the kernel’s real config service, nothing
     // Arrange
     const world = await realWorld(await fleetWorld());
     await world.editBehind('plain', THEIRS);
+    const call = () => world.api.changeProfileLayers({ kind: 'remove-everywhere', layer: 'mcp/one' }, owner);
+    expectWaits(await call(), 'plain');
+    expect(await world.onDisk('plain')).toBe(THEIRS);
+    expect(await world.onDisk('crlf')).toBe(FILES.crlf as string);
 
-    // Act
-    const outcome = await world.api.changeProfileLayers({ kind: 'remove-everywhere', layer: 'mcp/one' }, owner);
+    // Act — the owner allows the edit; the very same call.
+    await world.allowHandEdits();
+    const outcome = await call();
 
     // Assert — only the named layer went from the edited file; their addition survives.
     expect(outcome).toEqual({ kind: 'written', profiles: ['bom', 'crlf', 'plain'] });
@@ -238,13 +260,19 @@ describe('R2 the profile layers over the kernel’s real config service, nothing
     // Arrange
     const world = await realWorld(await fleetWorld());
     await world.editBehind('plain', THEIRS);
+    const list = async () => (await world.api.profiles()).find(profile => profile.name === 'plain');
+    const add = (ifMatch: string | undefined) =>
+      world.api.changeProfileLayers({ kind: 'add', profile: 'plain', layer: 'mcp/two', ifMatch }, owner);
+    // While the edit waits, the layers in effect are listed, and a write pinned to that listing touches nothing.
+    const waiting = await list();
+    expect(waiting?.layers).toEqual(['mcp/one']);
+    expectWaits(await add(waiting?.etag), 'plain');
+    expect(await world.onDisk('plain')).toBe(THEIRS);
 
-    // Act
-    const listed = (await world.api.profiles()).find(profile => profile.name === 'plain');
-    const outcome = await world.api.changeProfileLayers(
-      { kind: 'add', profile: 'plain', layer: 'mcp/two', ifMatch: listed?.etag },
-      owner,
-    );
+    // Act — the owner allows the edit.
+    await world.allowHandEdits();
+    const listed = await list();
+    const outcome = await add(listed?.etag);
 
     // Assert — the listing is not stale layers under a fresh etag: a write pinned to it lands on the edited file.
     expect(listed?.layers).toEqual(['mcp/one', 'mcp/theirs']);
@@ -256,9 +284,14 @@ describe('R2 the profile layers over the kernel’s real config service, nothing
     const world = await realWorld(await fleetWorld());
     const removedBehind = 'contents:\n  - mcp/theirs\n';
     await world.editBehind('plain', removedBehind);
+    const call = () => world.api.changeProfileLayers({ kind: 'add', profile: 'plain', layer: 'mcp/one' }, owner);
+    // While the removal waits the layer is still in effect: nothing to add, and the edit stays as it is.
+    expect(await call()).toEqual({ kind: 'written', profiles: [] });
+    expect(await world.onDisk('plain')).toBe(removedBehind);
 
-    // Act
-    const outcome = await world.api.changeProfileLayers({ kind: 'add', profile: 'plain', layer: 'mcp/one' }, owner);
+    // Act — the owner allows the removal; the very same call.
+    await world.allowHandEdits();
+    const outcome = await call();
 
     // Assert — written on the edited file, not a false "already there"; the owner's own edit is kept.
     expect(outcome).toEqual({ kind: 'written', profiles: ['plain'] });
@@ -339,8 +372,9 @@ describe('R2 the profile layers over the kernel’s real config service, nothing
       const call = () => world.api.changeProfileLayers({ kind: 'add', profile: 'plain', layer: 'mcp/two' }, owner);
       expect((await call()).kind).toBe('refused');
 
-      // Act — the owner fixes the file; the very same call.
+      // Act — the owner fixes the file by hand and allows that edit; the very same call.
       await world.editBehind('plain', FIXED);
+      await world.allowHandEdits();
       const outcome = await call();
 
       // Assert
@@ -357,6 +391,7 @@ describe('R2 the profile layers over the kernel’s real config service, nothing
 
       // Act
       await world.editBehind('crlf', FIXED);
+      await world.allowHandEdits();
       const outcome = await call();
 
       // Assert
@@ -365,14 +400,14 @@ describe('R2 the profile layers over the kernel’s real config service, nothing
     });
   });
 
-  it('R2 M-1 should answer a conflict, and write nothing, when an edit AND a reload land between the value read and the write', async () => {
-    // Arrange — the `ifMatch` pin is the only thing that can see this: after the reload the kernel's own view agrees with
+  it('R2 M-1 should answer a conflict, and write nothing, when an edit AND its yes land between the value read and the write', async () => {
+    // Arrange — the `ifMatch` pin is the only thing that can see this: after the yes the kernel's own view agrees with
     // the disk, so a write without the pin would land on the value read before the edit and lose it.
     const world = await realWorld(await fleetWorld());
     world.hooks.beforeWrite = async () => {
       world.hooks.beforeWrite = undefined;
       await world.editBehind('plain', THEIRS);
-      await world.reload();
+      await world.allowHandEdits();
     };
 
     // Act

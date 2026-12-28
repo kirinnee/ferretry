@@ -10,7 +10,7 @@
 import type { WardenAutoMoveTrigger, WardenConfig } from '../../../wire.ts';
 import type { PickerAccount } from '../../../lib/account-picker.ts';
 import { toggledMoveTarget, WARDEN_FORM_LIMITS, type WardenFormErrors } from '../warden-settings-model.ts';
-import { Check, Fields, loginLabel, NumberField, Rows, Section, Segmented, Switch } from './fields.tsx';
+import { Check, Fields, loginDetail, loginLabel, NumberField, Rows, Section, Segmented, Switch } from './fields.tsx';
 
 // `budget_exceeded` is not offered: Usage never asks the Warden to move a ferret at a hard limit yet (it stops it), so the
 // setting would promise a move nothing makes. A file that names it still reads (see `NOT_ACTIVE_TRIGGERS` in the contract).
@@ -104,37 +104,38 @@ export function MoveToAnotherLogin({
                   <Check
                     key={runtime.wrapper}
                     label={loginLabel(runtime.wrapper, runtimes)}
+                    {...(loginDetail(runtime.wrapper, runtimes) === undefined
+                      ? {}
+                      : { detail: loginDetail(runtime.wrapper, runtimes) })}
                     checked={moving.targets.includes(runtime.wrapper)}
                     onChange={checked => onChange(toggledMoveTarget(value, runtime.wrapper, checked))}
                   />
                 ))}
                 <p className="fy-wf-note">
-                  Tried in this order: {moving.targets.join(' → ')}. A login of another provider is used only when it is
-                  named here; another kind of CLI never is.
+                  Tried in this order: {moving.targets.map(target => loginLabel(target, runtimes)).join(' → ')}. A login
+                  of another provider is used only when it is named here; another kind of CLI never is.
                 </p>
               </fieldset>
             )}
             <Check
-              label="Stop its background jobs if they are in the way (not built yet)"
+              label="Stop its background jobs if they are in the way — not in effect yet"
               detail={
                 moving.forceStopBackground
-                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. It names them and waits until they have ended.'
-                  : 'A ferret’s background jobs are not stopped by the Warden yet. It names them and waits until they have ended.'
+                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
+                  : 'A ferret’s background jobs are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
               }
               checked={moving.forceStopBackground}
               onChange={forceStopBackground => setMoving({ forceStopBackground })}
             />
             <Fields>
-              {!moving.forceStopBackground && (
-                <NumberField
-                  label="Wait for the ferret to stop them (min)"
-                  value={moving.waitMinutes}
-                  error={errors.moveWaitMinutes}
-                  {...WARDEN_FORM_LIMITS.moveWaitMinutes}
-                  step={1}
-                  onChange={waitMinutes => setMoving({ waitMinutes })}
-                />
-              )}
+              <NumberField
+                label="Wait for its background jobs to end on their own (min)"
+                value={moving.waitMinutes}
+                error={errors.moveWaitMinutes}
+                {...WARDEN_FORM_LIMITS.moveWaitMinutes}
+                step={1}
+                onChange={waitMinutes => setMoving({ waitMinutes })}
+              />
               <NumberField
                 label="Moves per ferret per hour"
                 value={moving.maxMovesPerHour}

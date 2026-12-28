@@ -6,8 +6,8 @@ import type { WorkSource, WorkSourceAnswer, WorkSourceExcerpts, WorkSourceSearch
 /** What work search needs of Asks: one page of summary rows at a time. */
 export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show' | 'search'>;
 
-/** A query that is an ask's own reference (`^A12`, `A12`, `!A12`): it names ONE ask. */
-const NAMED = /^[!^]?A([1-9][0-9]{0,8})$/iu;
+/** A query that is an ask's own reference (`^A12`, `A12`, `!A12`, a topic's `#T12`): it names ONE ask. */
+const NAMED = /^(?:[!^]?A|#T)([1-9][0-9]{0,8})$/iu;
 
 /** The states work search lists: every ask the owner may still look for. */
 const STATES = ['open', 'answered', 'dismissed', 'archived'] as const;

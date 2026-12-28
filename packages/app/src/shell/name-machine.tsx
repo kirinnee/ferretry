@@ -25,7 +25,7 @@ export { hostFileIsNamed, readHostFile } from './machine-name-file.ts';
  */
 
 /** What the step decided, for a host that draws it as one page of a flow: it is asking, the machine already has a name of its own, or the person answered (saved or skipped). */
-export type NameDecision = 'asking' | 'named' | 'settled';
+export type NameDecision = 'asking' | 'named' | 'unread' | 'settled';
 
 interface NameThisMachineViewProps {
   /** The host name the field starts with. */
@@ -214,7 +214,7 @@ export function NameThisMachine({
       },
       () => {
         runtime.daemons.nameSettled(daemon);
-        decided.current?.('named');
+        decided.current?.('unread');
       },
     );
   }, [client, daemon, runtime, chosenAtPairing]);

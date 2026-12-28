@@ -186,13 +186,13 @@ const actionsStatus = (): OwnerWardenStatusView =>
 describe('WardenOverview', () => {
   it('should name the daemon it reads in its heading, and leave the heading bare without one', async () => {
     // Arrange
-    const named = await render({ machineName: 'Liftoff EC2' });
+    const named = await render({ machineName: 'Office EC2' });
     const bare = await render();
     try {
       // Assert
-      expect(named.container.querySelector('h2')?.textContent).toBe('Warden · Liftoff EC2');
-      expect(named.container.querySelector('[data-warden-machine]')?.textContent).toBe('Liftoff EC2');
-      expect(named.container.querySelector('[aria-label="Warden on Liftoff EC2"]')).not.toBeNull();
+      expect(named.container.querySelector('h2')?.textContent).toBe('Warden · Office EC2');
+      expect(named.container.querySelector('[data-warden-machine]')?.textContent).toBe('Office EC2');
+      expect(named.container.querySelector('[aria-label="Warden on Office EC2"]')).not.toBeNull();
       expect(bare.container.querySelector('h2')?.textContent).toBe('Warden');
       expect(bare.container.querySelector('[data-warden-machine]')).toBeNull();
     } finally {
@@ -203,10 +203,10 @@ describe('WardenOverview', () => {
 
   it('should say which daemon a failed status is about', async () => {
     // Arrange
-    const view = await render({ machineName: 'Liftoff MBP', status: { status: 'error', reason: 'offline' } });
+    const view = await render({ machineName: 'Office MBP', status: { status: 'error', reason: 'offline' } });
     try {
       // Assert
-      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('Liftoff MBP');
+      expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('Office MBP');
     } finally {
       await view.unmount();
     }
@@ -369,7 +369,9 @@ describe('WardenOverview', () => {
       const text = view.container.textContent ?? '';
 
       // Assert
-      expect(text).toContain('LLM cap hit — flags wait for you until midnight UTC');
+      expect(text).toMatch(
+        /Full checks paused until [A-Z][a-z]{2}, (?:Jul 31|Aug 1), \d+:00 [AP]M [A-Z]+ \(today’s cap is reached\) — new flags wait for you/u,
+      );
       expect(button(view.container, 'Sweeping…').disabled).toBe(true);
     } finally {
       await view.unmount();

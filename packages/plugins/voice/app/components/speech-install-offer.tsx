@@ -15,7 +15,8 @@ const POLL_MS = 1_000;
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
 const reason = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
-type Phase = 'offer' | 'installing' | 'ready' | 'failed';
+/** `lost`: the machine stopped answering while it installed, so whether speech is there is not known. */
+type Phase = 'offer' | 'installing' | 'ready' | 'failed' | 'lost';
 
 export interface SpeechInstallNoticeProps {
   readonly client: VoicePluginClient;
@@ -88,7 +89,7 @@ export function SpeechInstallNotice({
           },
           cause => {
             if (!live) return;
-            setPhase('failed');
+            setPhase('lost');
             setError(reason(cause));
           },
         );
@@ -108,7 +109,11 @@ export function SpeechInstallNotice({
           ? `Speech is ready on ${offer.machine}. ${startsItself?.() === false ? 'Press Talk to start.' : 'Starting voice mode…'}`
           : phase === 'installing'
             ? `Installing speech on ${offer.machine}: ${megabytes(bytes.done)} of ${megabytes(bytes.size)}.`
-            : sentence}
+            : phase === 'failed'
+              ? `Speech is not installed on ${offer.machine}.`
+              : phase === 'lost'
+                ? `${offer.machine} stopped answering while speech was installing.`
+                : sentence}
       </span>
       {phase === 'installing' && (
         <div
@@ -125,7 +130,7 @@ export function SpeechInstallNotice({
       )}
       {error !== null && <span data-voice-install-error="">{error}</span>}
       <div className="fy-voice-mode-notice__actions">
-        {(phase === 'offer' || phase === 'failed') && (
+        {(phase === 'offer' || phase === 'failed' || phase === 'lost') && (
           <button
             className="kt-btn kt-btn--sm"
             data-variant="primary"
@@ -134,7 +139,7 @@ export function SpeechInstallNotice({
             type="button"
           >
             <Download aria-hidden="true" size={14} />{' '}
-            {phase === 'failed' ? 'Try again' : `Install speech (${megabytes(offer.sizeBytes)}) on ${offer.machine}`}
+            {phase === 'offer' ? `Install speech (${megabytes(offer.sizeBytes)}) on ${offer.machine}` : 'Try again'}
           </button>
         )}
         {extra}

@@ -119,9 +119,19 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
             hint={
               view.verification === 'unverified'
                 ? `not yet verified by Ferretry (verified: ${view.verified.version})`
-                : `Ferretry verified ${view.verified.version}`
+                : view.verification === 'older'
+                  ? `This machine has Claude Code ${installedVersion ?? '(version unreadable)'}; Ferretry is tested with ${view.verified.version}. ${
+                      view.plan?.kind === 'self'
+                        ? 'Press Update Claude Code below to use it.'
+                        : 'Update it the way it was installed (see Update below).'
+                    }`
+                  : `Ferretry is tested with ${view.verified.version}`
             }
-            control={() => <Badge tone={verified ? 'ok' : 'warn'}>{verified ? 'Verified' : 'Not verified'}</Badge>}
+            control={() => (
+              <Badge tone={verified ? 'ok' : 'warn'}>
+                {verified ? 'Verified' : view.verification === 'older' ? 'Older' : 'Not verified'}
+              </Badge>
+            )}
           />
           <SettingRow
             name="Latest"

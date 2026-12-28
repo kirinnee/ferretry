@@ -22,6 +22,8 @@ interface World {
   noBoard?: boolean;
   tasks?: GrantTask[];
   autonomy?: Record<string, 'own' | 'ask' | undefined>;
+  /** Ferrets whose Topics are off; `'throws'`: the switch cannot be read. */
+  topicsOff?: string[] | 'throws';
 }
 
 const facts = (world: World = {}): MergeGrantFacts => {
@@ -37,6 +39,10 @@ const facts = (world: World = {}): MergeGrantFacts => {
           },
     task: async id => tasks.find(each => each.id === id),
     autonomy: async topic => (world.autonomy ?? { A1: 'own' })[topic],
+    topicsOn: async ferret => {
+      if (world.topicsOff === 'throws') throw new Error('switch unreadable');
+      return !(world.topicsOff ?? []).includes(ferret);
+    },
     // The judge is proof, not consent (review-proof.test.ts): it never changes a grant.
     judgePassed: async () => false,
   };
@@ -45,6 +51,19 @@ const why = async (world: World): Promise<string> => {
   const grant = await topicGrant(facts(world), REQUEST);
   return grant.granted ? 'GRANTED' : grant.why;
 };
+
+describe('Topics off for the ferret that wants to merge', () => {
+  test('own + on is granted; own + off is not (and the stored own is untouched); unreadable is not', async () => {
+    expect(await why({})).toBe('GRANTED');
+    expect(await why({ topicsOff: ['lead-1'] })).toBe('Topics is off for you: the topic grant does not hold');
+    expect(await why({ topicsOff: 'throws' })).not.toBe('GRANTED');
+  });
+
+  test('another holder with Topics off does not stop the merging lead who has them on', async () => {
+    const tasks = [task('F2', { holders: ['helper-1'], parent: 'F1' }), task('F1', { prs: [] })];
+    expect(await why({ tasks, unit: ['F2'], topicsOff: ['helper-1'] })).toBe('GRANTED');
+  });
+});
 
 describe('a topic grant covers a pull request only when all of it holds', () => {
   test('a granted topic, held by the lead, whatever the judge has said', async () => {

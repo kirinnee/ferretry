@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { DEFAULT_LAYOUT } from '../../../src/layout/layout.ts';
-import { planFrame, viewsOf } from '../../../src/layout/engine.ts';
+import { isPlaceOf, planFrame, viewsOf } from '../../../src/layout/engine.ts';
 import { resolveLayout } from '../../../src/layout/layout.ts';
 import { routeTable } from '../../../src/router/routes.ts';
 import { screenHref } from '../../../src/router/screen-href.ts';
@@ -37,7 +37,7 @@ const ferrets = [
   ferretSummary({
     id: 'f-old',
     name: 'meghan',
-    folder: '/work/nitroso',
+    folder: '/work/lantern',
     state: 'stopped',
     stateAt: '2026-11-01T00:00:00.000Z',
   }),
@@ -63,10 +63,14 @@ const client = {
 const went: string[] = [];
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
-const sourcesOn = (ferret?: string): { readonly sources: CommandBarSource[]; readonly changed: () => number } => {
+/** `off`: the plugins this machine has switched off (none: everything on). */
+const sourcesOn = (
+  ferret?: string,
+  off: readonly string[] = [],
+): { readonly sources: CommandBarSource[]; readonly changed: () => number } => {
   let changes = 0;
   const plugins = buildPluginCommandSources({
-    surfaces: generated.surfaces,
+    surfaces: generated.surfaces.filter(entry => !off.includes(entry.id)),
     daemon: 'dm1',
     clientOf: () => client,
     navigate: href => went.push(href),
@@ -81,7 +85,8 @@ const sourcesOn = (ferret?: string): { readonly sources: CommandBarSource[]; rea
       placeSource({
         daemons: [],
         daemon: 'dm1',
-        screens,
+        // The frame's own rule for which screens are places of this machine.
+        screens: screens.filter(screen => isPlaceOf(screen, 'dm1', (_, plugin) => !off.includes(plugin))),
         routes,
         navigate: href => went.push(href),
       }),
@@ -100,8 +105,7 @@ describe('Ctrl+K at rest', () => {
     const places = found.groups.find(group => group.heading === 'Go to')?.entries ?? [];
     expect(places.map(entry => entry.label)).toEqual([
       'Ferrets',
-      'Agenda',
-      'Waiting on you',
+      'Inbox',
       'Queue',
       'Board',
       'Projects',
@@ -110,6 +114,7 @@ describe('Ctrl+K at rest', () => {
       'Sharing',
       'Subscriptions',
       'Publish skills…',
+      'Status',
       'Insights',
       'Warden',
       'Lessons',
@@ -123,6 +128,26 @@ describe('Ctrl+K at rest', () => {
     expect(places.find(entry => entry.label === 'Board')?.description).toBe(
       'Every task on every machine as lanes: what is moving, stuck or waiting on you',
     );
+  });
+
+  it('offers no list of topics at all (they belong to their ferret), and one Inbox with the Agenda on or off', async () => {
+    const labels = async (off: readonly string[]) => {
+      const { sources } = sourcesOn(undefined, off);
+      commandBarResults(sources, '');
+      await settle();
+      const found = commandBarResults(sources, '');
+      return (found.groups.find(group => group.heading === 'Go to')?.entries ?? []).map(entry => entry.label);
+    };
+    for (const off of [[], ['agenda', 'board'], ['agenda', 'topics']] as const) {
+      const shown = await labels(off);
+      expect(shown, off.join()).not.toContain('Topics');
+      expect(
+        shown.filter(label => label === 'Inbox'),
+        off.join(),
+      ).toHaveLength(1);
+      expect(shown, off.join()).not.toContain('Agenda');
+      expect(shown, off.join()).not.toContain('Waiting on you');
+    }
   });
 
   it('S-0553 S-0554 opens each place at its own address, the Sharing tabs (Subscriptions, Publish skills…) included', async () => {
@@ -167,7 +192,7 @@ describe('Ctrl+K at rest', () => {
     await settle();
     expect(changed()).toBeGreaterThan(0);
     const group = commandBarResults(sources, '').groups.find(one => one.heading === 'Ferrets');
-    expect(group?.entries.map(entry => entry.label)).toEqual(['Fix the command bar', 'nitroso']);
+    expect(group?.entries.map(entry => entry.label)).toEqual(['Fix the command bar', 'lantern']);
     went.length = 0;
     group?.entries[0]?.run();
     expect(went).toEqual(['/d/dm1/ferrets/f-live/chat']);
@@ -204,7 +229,8 @@ describe('typing in Ctrl+K', () => {
     const { sources } = sourcesOn();
     const first = (query: string) => commandBarResults(sources, query).results[0]?.label;
     expect(first('kanban')).toBe('Board');
-    expect(first('inbox')).toBe('Agenda');
+    expect(first('inbox')).toBe('Inbox');
+    expect(first('agenda')).toBe('Inbox');
     expect(first('spend')).toBe('Insights');
     expect(first('failover')).toBe('Warden');
     expect(first('publish')).toBe('Publish skills…');
@@ -218,7 +244,7 @@ describe('typing in Ctrl+K', () => {
       commandBarResults(sources, query)
         .groups.filter(group => group.heading === 'Ferrets')
         .flatMap(group => group.entries.map(entry => entry.label));
-    expect(labels('meghan')).toEqual(['nitroso']);
+    expect(labels('meghan')).toEqual(['lantern']);
     expect(labels('ms-98')).toEqual(['Fix the command bar']);
     expect(labels('ferretry')).toEqual(['Fix the command bar']);
   });
@@ -248,16 +274,30 @@ describe('Board for <ferret> (S-0449)', () => {
 });
 
 describe('the app nav', () => {
-  it('has no Conversations place (O8-12) and carries Projects between Board and Insights, as v4’s bar did', () => {
-    const plan = planFrame(resolveLayout(DEFAULT_LAYOUT, 'wide'), views);
-    expect(plan.nav.entries.map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item))).toEqual([
+  /** The nav of the stock layout on a machine that has `off` switched off, as the rail draws it (`useNavTargets`); no other is paired. */
+  const navWithout = (off: readonly string[]): readonly string[] =>
+    planFrame(
+      resolveLayout(DEFAULT_LAYOUT, 'wide'),
+      viewsOf(generated.surfaces.filter(entry => !off.includes(entry.id))),
+    )
+      .nav.entries.filter(
+        entry => entry.kind !== 'screen' || isPlaceOf(entry.screen, 'dm1', (_, plugin) => !off.includes(plugin)),
+      )
+      .map(entry => (entry.kind === 'screen' ? entry.screen.label : entry.item));
+
+  it('has the one Inbox where the Agenda stood on a machine whose Agenda is off, and no place of a part that is off', () => {
+    expect(navWithout(['agenda', 'board', 'loops'])).toEqual([
       'Ferrets',
-      'Agenda',
-      'Waiting on you',
-      'Board',
+      'Inbox',
       'Projects',
+      'Status',
       'Insights',
       'settings',
     ]);
+    expect(navWithout(['agenda', 'topics'])).not.toContain('Topics');
+  });
+
+  it('has no Conversations place (O8-12), no Board and no second inbox: the bar is Ferrets, Inbox, Projects, Status, Insights, Settings', () => {
+    expect(navWithout([])).toEqual(['Ferrets', 'Inbox', 'Projects', 'Status', 'Insights', 'settings']);
   });
 });

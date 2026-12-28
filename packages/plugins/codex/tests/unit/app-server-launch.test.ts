@@ -3,7 +3,7 @@ import {
   APP_SERVER_WAIT_LOOKS,
   appServerSocketPath,
   configOverrides,
-  protocolPaneCommand,
+  protocolPaneScript,
   protocolWorkspaceArguments,
   remoteAddress,
   shellQuote,
@@ -56,7 +56,7 @@ test('the socket lives in the ferret’s own home, and the TUI is told it as a u
   expect(remoteAddress('/h/ferret/fy/app.sock')).toBe('unix:///h/ferret/fy/app.sock');
 });
 
-describe('protocolPaneCommand (the golden script)', () => {
+describe('protocolPaneScript (the golden script)', () => {
   const argv = [
     '/opt/codex dir/codex',
     'resume',
@@ -68,11 +68,11 @@ describe('protocolPaneCommand (the golden script)', () => {
     '--no-alt-screen',
   ];
 
-  test('is sh -c with one script that quotes every value and bounds the wait', () => {
-    const command = protocolPaneCommand({ argv, home: '/h/f' });
-    expect(command.slice(0, 2)).toEqual(['sh', '-c']);
-    expect(command).toHaveLength(3);
-    const script = command[2] ?? '';
+  test('is one brace group that quotes every value and bounds the wait', () => {
+    const script = protocolPaneScript({ argv, home: '/h/f' });
+    // `sh` reads a FILE piece by piece: only a group is read to its end before its first command.
+    expect(script.startsWith('{\nset +x\n')).toBe(true);
+    expect(script.endsWith('\nexit "$fy_status"\n}\n')).toBe(true);
     expect(script).toContain('trap fy_cleanup EXIT');
     expect(script).toContain('kill -TERM');
     expect(script).toContain('kill -KILL');
@@ -87,7 +87,7 @@ describe('protocolPaneCommand (the golden script)', () => {
 
   test('the wait is bounded: ten seconds by default, and the caller may shorten it', () => {
     expect(APP_SERVER_WAIT_LOOKS * 0.1).toBe(10);
-    expect(protocolPaneCommand({ argv, home: '/h/f', looks: 3 })[2]).toContain('"$fy_looks" -gt 3 ]');
+    expect(protocolPaneScript({ argv, home: '/h/f', looks: 3 })).toContain('"$fy_looks" -gt 3 ]');
   });
 });
 
@@ -183,8 +183,11 @@ describe('the correlation root on a protocol launch', () => {
 
   test('reaches the server after the TUI argv’s overrides, and never the TUI', () => {
     const argv = ['/bin/codex', '--remote', 'unix:///s', '-c', 'a=1'];
-    const script =
-      protocolPaneCommand({ argv, home: '/h/f1', serverOverrides: codexCorrelationServerArguments('/h/f1') })[2] ?? '';
+    const script = protocolPaneScript({
+      argv,
+      home: '/h/f1',
+      serverOverrides: codexCorrelationServerArguments('/h/f1'),
+    });
     expect(script).toContain(
       `app-server --listen 'unix:///h/f1/fy/app.sock' '-c' 'a=1' '-c' 'sandbox_workspace_write.writable_roots=["/h/f1/codex-correlation/unreachable"]' </dev/null`,
     );

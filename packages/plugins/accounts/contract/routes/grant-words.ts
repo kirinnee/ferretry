@@ -16,7 +16,7 @@ import { LoginFieldRoleSchema } from './login-entries.ts';
  */
 export const GRANT_TERMINAL_TOOLS = ['sudo', 'su', 'doas'] as const;
 
-/** Whether a terminal place key (`sudo@kirin-box`) is for a tool a grant may cover. A key with no host is no terminal key. */
+/** Whether a terminal place key (`sudo@studio-box`) is for a tool a grant may cover. A key with no host is no terminal key. */
 const grantCoversTool = (placeKey: string): boolean => {
   const at = placeKey.indexOf('@');
   return (
@@ -174,7 +174,7 @@ export function grantMissLineFor(note: GrantMissNote): string | undefined {
 }
 
 /**
- * THE OWNER'S LINE for a card a standing rule filled, with the place when it is known (`github.com`, `sudo@kirin-box`).
+ * THE OWNER'S LINE for a card a standing rule filled, with the place when it is known (`github.com`, `sudo@studio-box`).
  * A rule fill's agenda card closes in the words a tap fill closes with, because every ferret can read every agenda
  * (C26): this line is drawn on the owner's input card only.
  */

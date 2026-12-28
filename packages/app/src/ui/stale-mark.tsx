@@ -22,6 +22,8 @@ export interface StaleMarkProps {
   readonly refreshed: boolean;
   /** Pins the zone and locale in a test; production passes nothing. */
   readonly clock?: ViewerClock;
+  /** What is missing while the mark stands, as a sentence after the time. */
+  readonly missing?: string;
   /** Placement from the host: the mark has no position of its own. */
   readonly className?: string;
 }
@@ -35,7 +37,7 @@ export function staleMarkText(
   return `As of ${viewerClock(savedAt, clock)}`;
 }
 
-export function StaleMark({ className, clock, ...when }: StaleMarkProps) {
+export function StaleMark({ className, clock, missing, ...when }: StaleMarkProps) {
   const text = staleMarkText(when, clock);
   if (text === null) return null;
   return (
@@ -45,7 +47,7 @@ export function StaleMark({ className, clock, ...when }: StaleMarkProps) {
       data-stale-mark=""
       role="status"
     >
-      {text}
+      {missing === undefined ? text : `${text}. ${missing}`}
     </p>
   );
 }

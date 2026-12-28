@@ -40,8 +40,8 @@ describe('WardenPage across daemons', () => {
   const ec2 = daemonConnection({ daemonId: 'daemon-ec2' });
   const mbp = daemonConnection({ daemonId: 'daemon-mbp' });
   const machines = [
-    { connection: ec2, name: 'Liftoff EC2' },
-    { connection: mbp, name: 'Liftoff MBP' },
+    { connection: ec2, name: 'Office EC2' },
+    { connection: mbp, name: 'Office MBP' },
   ];
   const Overview = ({ connection, machineName }: WardenSurfaceProps) => (
     <div data-surface="overview" data-daemon={connection.daemonId} data-machine={machineName ?? ''}>
@@ -58,9 +58,9 @@ describe('WardenPage across daemons', () => {
     );
     const select = filter(view);
     await openBox(select);
-    expect(optionLabels()).toEqual(['All daemons', 'Liftoff EC2', 'Liftoff MBP']);
+    expect(optionLabels()).toEqual(['All daemons', 'Office EC2', 'Office MBP']);
     expect(shownBy(select)).toBe('All daemons');
-    expect(rendered(view)).toEqual(['Liftoff EC2', 'Liftoff MBP']);
+    expect(rendered(view)).toEqual(['Office EC2', 'Office MBP']);
     await view.unmount();
   });
 
@@ -74,8 +74,8 @@ describe('WardenPage across daemons', () => {
         onRemember={() => {}}
       />,
     );
-    expect(shownBy(filter(view))).toBe('Liftoff MBP');
-    expect(rendered(view)).toEqual(['Liftoff MBP']);
+    expect(shownBy(filter(view))).toBe('Office MBP');
+    expect(rendered(view)).toEqual(['Office MBP']);
     await view.unmount();
   });
 
@@ -90,7 +90,7 @@ describe('WardenPage across daemons', () => {
         onRemember={id => chosen.push(id)}
       />,
     );
-    await choose(filter(view), 'Liftoff EC2');
+    await choose(filter(view), 'Office EC2');
     expect(chosen).toEqual(['daemon-ec2']);
     await view.unmount();
     // Picking All from a remembered daemon reports null (picking what is already shown reports nothing, as a native select did not either).
@@ -122,7 +122,7 @@ describe('WardenPage across daemons', () => {
         onRemember={() => {}}
       />,
     );
-    expect(totalsOf(all)).toBe('Liftoff EC2+Liftoff MBP');
+    expect(totalsOf(all)).toBe('Office EC2+Office MBP');
     await all.unmount();
     const one = await mount(
       <WardenPage

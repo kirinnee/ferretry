@@ -1,5 +1,5 @@
 import { basename, dirname, join } from 'node:path';
-import { BEFORE_SUFFIX } from '../contract/home.ts';
+import { BEFORE_SUFFIX, isOtherHome } from '../contract/home.ts';
 import type { FileIdentity, HostFs } from './adapters/node-fs.ts';
 import type { DoctorLine } from './host.ts';
 
@@ -64,8 +64,7 @@ async function pinnedFolders(fs: HostFs, real: string): Promise<readonly string[
       throw error;
     });
   const [siblings, stateEntries] = await Promise.all([listed(parent), listed(join(real, 'state'))]);
-  for (const entry of siblings)
-    if (entry.startsWith(`${name}-before-`) && BEFORE_SUFFIX.test(entry)) folders.push(join(parent, entry));
+  for (const entry of siblings) if (isOtherHome(name, entry)) folders.push(join(parent, entry));
   for (const entry of stateEntries) if (BEFORE_SUFFIX.test(entry)) folders.push(join(real, 'state', entry));
   for (const folder of HOME_FOLDERS) {
     const place = await fs.realpath(join(real, folder)).catch((error: unknown) => {

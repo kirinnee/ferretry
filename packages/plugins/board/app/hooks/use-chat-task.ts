@@ -5,6 +5,7 @@
  * drawer draw the same task and a change reaches them together.
  */
 
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { useMemo } from 'react';
 import { type BoardChat, chatTasks, chatChip, descendantSessionIds, type FerretLineage } from '../lib/board-chat.ts';
 import { NO_BOARD_FILTERS } from '../lib/board-model.ts';
@@ -67,8 +68,17 @@ export const useChatTask = ({
       ),
     [focus, tasks, status],
   );
+  const newerFile = status === 'error' && board.machines.some(machine => machine.error === NEWER_FILE_WORDS);
   return useMemo(
-    () => ({ chip, cards: tasks, status, refresh: board.refresh, agents, splitsAgents: model.splitsAgents }),
-    [chip, tasks, status, board.refresh, agents, model.splitsAgents],
+    () => ({
+      chip,
+      cards: tasks,
+      status,
+      refresh: board.refresh,
+      agents,
+      splitsAgents: model.splitsAgents,
+      newerFile,
+    }),
+    [chip, tasks, status, board.refresh, agents, model.splitsAgents, newerFile],
   );
 };

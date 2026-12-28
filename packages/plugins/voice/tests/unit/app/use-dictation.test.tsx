@@ -419,19 +419,19 @@ describe('useDictation', () => {
     await view.unmount();
   });
 
-  it('returns to idle when the tab goes to the background', async () => {
-    const provider = fakeRecognitionProvider();
+  it('finishes the take with what was heard when the tab goes to the background: its words wait to be read, nothing listens again', async () => {
+    const provider = fakeRecognitionProvider({ endsOnStop: true });
     const view = await harness({ recognition: provider });
     await record(view, provider);
-    await interact(() => provider.speak('abandoned words'));
+    await interact(() => provider.speak('words said before the lock'));
     await interact(() => provider.hide());
-    expect(view.handle().phase).toBe('idle');
-    expect(view.handle().liveText).toBe('');
-    expect(provider.recognition.aborts).toBe(1);
-
-    // The abandoned take must not be able to reach the draft afterwards.
-    await interact(() => view.handle().stop());
-    expect(view.drafts).toEqual([]);
+    // The microphone closed as Stop closes it, the words stand in the review box (an owner decision of 2026-12-26: a locked phone never throws
+    // away what was said), and the engine was not asked to listen again.
+    expect(provider.recognition.stops).toBe(1);
+    expect(provider.recognition.aborts).toBe(0);
+    expect(view.handle().phase).toBe('review');
+    expect(view.handle().review?.raw).toBe('words said before the lock');
+    expect(provider.created).toBe(1);
     await view.unmount();
   });
 

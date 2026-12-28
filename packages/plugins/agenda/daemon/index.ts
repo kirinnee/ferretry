@@ -1,16 +1,20 @@
 import {
+  AGENDA_PUSH_KIND,
   ASK_REFERENCE_SIGIL,
   AskIdSchema,
   askBuzzPath,
   buzzBody,
   buzzTitle,
+  isOwner,
   REQUEST_PUSH_BODY,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
 } from '@ferretry/core-asks/contract/v2';
+import { isBackground } from '@ferretry/core-ferrets/contract';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { RequestReminderSchema } from '@ferretry/plugin-logins/contract';
+import { carriedNoteId, withoutCarriedNotes } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   AGENDA_CONFIG,
@@ -24,17 +28,30 @@ import {
 import manifest from '../manifest.ts';
 import { StateBuzzLedger } from './adapters/state-buzz-ledger.ts';
 import { StateForgetter } from './adapters/state-forget.ts';
-import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } from './adapters/state-stores.ts';
+import {
+  StateModeStore,
+  StateNoticesStore,
+  StateNudgeStore,
+  StateRestNudgeStore,
+  StateSeenStore,
+} from './adapters/state-stores.ts';
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
-import { agendaLaunchPart } from './lib/launch-parts.ts';
-import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from './lib/buzz-policy.ts';
+import { agendaCompactionParts, agendaLaunchPart } from './lib/launch-parts.ts';
+import { stopBuzzKey, stopBuzzWords, worthABuzz } from './lib/buzz-policy.ts';
 import { BuzzService } from './lib/buzz-service.ts';
 import { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { MachineAgendaView } from './lib/machine-agenda.ts';
+import { Notices } from './lib/notices.ts';
 import { AgendaReferenceMenu } from './lib/reference-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
-import { AGENDA_NUDGE_ID_PREFIX, AgendaTurnNudge, NudgeSendFailure } from './lib/turn-nudge.ts';
+import {
+  AGENDA_NUDGE_ID_PREFIX,
+  AgendaTurnNudge,
+  NudgeSendFailure,
+  sentByOwner,
+  sentSeveral,
+} from './lib/turn-nudge.ts';
 import { AgendaRollup } from './lib/rollup.ts';
 import { AskReads } from './lib/ask-reads.ts';
 import { readRows } from './lib/find-pages.ts';
@@ -88,12 +105,15 @@ export default implementDaemon(manifest, {
     });
 
     const rollup = new AgendaRollup(asks);
-    const reads = new AskReads(asks);
+    const notices = new Notices({ store: new StateNoticesStore(state), asks, now: () => clock.now(), warn });
+    const reads = new AskReads(asks, async rows => await notices.place(rows));
     const clearer = new AgendaAgentClearer(
       {
-        // v4's rule (`config.mode === 'auto'`, the set the app's Agents filter lists): a ferret that is not interactive.
+        // A ferret that works on its own, but for one a person started: the New ferret page starts there by default, and its items are the owner's to answer.
         agentFerrets: async () =>
-          (await ferrets.list()).filter(ferret => ferret.mode === 'auto').map(ferret => ferret.id),
+          (await ferrets.list())
+            .filter(ferret => ferret.mode === 'auto' && ferret.birth !== 'person')
+            .map(ferret => ferret.id),
       },
       asks,
     );
@@ -109,6 +129,18 @@ export default implementDaemon(manifest, {
       },
       write: async (ferret, enabled, at) => await modeStore.write(ferret, enabled, at),
       now: () => String(clock.now()),
+      tell: async (ferret, line, at) => {
+        const kept = await uses.conversation
+          .current()
+          ?.send(
+            ferret as FerretId,
+            { kind: 'agenda', delivery: 'with-next' },
+            { message: line, sendId: carriedNoteId(`agenda-mode-${ferret}`, at) },
+          );
+        if (kept?.ok === false)
+          warn(`agenda could not leave ${ferret} the line about its switch: ${kept.error.message}`);
+        return kept?.ok === true;
+      },
     });
 
     const setMode = async (ferret: FerretId, enabled: boolean) => {
@@ -119,7 +151,7 @@ export default implementDaemon(manifest, {
 
     /** A ferret went idle with asks waiting: ONE buzz for the stop, named by the instant it began. */
     const buzzStop = async (ferret: FerretId): Promise<void> => {
-      const waiting = waitingOnOwner((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows);
+      const waiting = worthABuzz((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows);
       const [first, ...rest] = waiting;
       if (first === undefined) return;
       const name = (await ferrets.get(ferret))?.name ?? ferret;
@@ -158,25 +190,58 @@ export default implementDaemon(manifest, {
               sendId: send.sendId,
               acceptedAt: send.acceptedAt,
               message: send.message,
+              ...(send.turn === undefined ? {} : { turn: send.turn }),
+              owner: sentByOwner(send),
+              ...(sentSeveral(send) ? { several: true as const } : {}),
               agenda:
                 send.by?.feature === 'Agenda' ||
                 send.sendId.startsWith(AGENDA_NUDGE_ID_PREFIX) ||
                 send.sendId.startsWith(AGENDA_REST_NUDGE_ID_PREFIX),
             }));
         },
+        turnDocuments: async ferret =>
+          ((await (await ferrets.turns?.(ferret as FerretId))?.list().catch(() => undefined)) ?? []).map(document => ({
+            turn: document.turn,
+            text: document.text,
+            author:
+              document.by === undefined
+                ? 'unrecorded'
+                : document.by.kind === 'owner' && document.by.feature === undefined
+                  ? 'owner'
+                  : 'other',
+          })),
+        // What the owner TYPED in their answer on one of this ferret's items (Asks' own record: an answer the owner gave, never a picked option).
+        typedOn: async (ferret, item) => {
+          const answered = await readRows(asks, { in: `ferret:${ferret}`, state: ['answered'] }, 1);
+          const row = answered.rows.find(each => each.ref === `^${item}`);
+          const full = row === undefined ? undefined : await asks.show(row.id);
+          const text = (full?.answer as { readonly text?: unknown } | undefined)?.text;
+          return full?.answeredBy !== undefined && isOwner(full.answeredBy) && typeof text === 'string'
+            ? text
+            : undefined;
+        },
         enabled: () => config().agendaNudge,
+        topicsLive: () => kernel.plugins.inventory().some(plugin => plugin.id === 'topics' && plugin.on),
         subject: async ferret => {
           const summary = await ferrets.get(ferret as FerretId);
           if (summary === undefined || summary.state === 'stopped') return undefined;
           return {
             parent: summary.parent !== undefined,
             mode: summary.mode === 'auto' ? 'auto' : 'interactive',
-            agenda: (await modeStore.recorded(ferret)) ?? config().agendaMode,
+            // One that works in the background may raise nothing, so it is never told to.
+            agenda: !isBackground(summary) && ((await modeStore.recorded(ferret)) ?? config().agendaMode),
           };
         },
         tail: async (ferret, limit) => {
           const read = await uses.conversation.current()?.transcriptEvents(ferret as FerretId, { limit });
-          return read?.ok === true ? read.value.events : [];
+          // The line a switch left under a message is not the sender's.
+          return read?.ok === true
+            ? read.value.events.map(event =>
+                event.kind === 'message' && event.role === 'user'
+                  ? { ...event, text: withoutCarriedNotes(event.text) }
+                  : event,
+              )
+            : [];
         },
         send: async (ferret, sendId, message) => {
           const sent = await uses.conversation
@@ -226,6 +291,10 @@ export default implementDaemon(manifest, {
       id: 'rest-nudge',
       schedule: { every: milliseconds(REST_NUDGE_SWEEP_MS) },
       run: async () => {
+        // Since when a notice counts is written by the first minute this rule runs, not by the first look: what comes in between counts.
+        await notices
+          .begin()
+          .catch(error => warn(`agenda could not write since when a notice counts: ${String(error)}`));
         await restNudger.sweep();
       },
     });
@@ -251,6 +320,7 @@ export default implementDaemon(manifest, {
                 tag: `agenda-${key}`.slice(0, 200),
                 title: buzzTitle(message.title),
                 body: buzzBody(message.body),
+                kind: AGENDA_PUSH_KIND,
                 url: '/agenda',
               }
             : {
@@ -268,6 +338,7 @@ export default implementDaemon(manifest, {
       routes: agendaRoutes({
         rollup,
         reads,
+        notices,
         clearer,
         modes,
         machine,
@@ -315,13 +386,19 @@ export default implementDaemon(manifest, {
         // The session archive (Ferrets): whether a ferret's own board holds an open item. Off until the owner names an
         // age; a board that cannot be read keeps that ferret live.
         'session.archive-keeps': () => [{ id: 'agenda', item: agendaArchiveKeeps(asks) }],
+        // Asks refuses a ferret's new item while its agenda is off.
+        'agenda.modes:agenda': {
+          on: async (ferret: string) => (await modeStore.recorded(ferret)) ?? config().agendaMode,
+        },
         // What a launch says about agenda mode: FY_AGENDA follows the ferret's switch (or the machine default).
-        'launch.parts': () => [
-          {
-            id: 'agenda',
-            item: agendaLaunchPart(async ferret => (await modeStore.recorded(ferret)) ?? config().agendaMode),
-          },
-        ],
+        'launch.parts': () => {
+          const enabled = async (ferret: string) => (await modeStore.recorded(ferret)) ?? config().agendaMode;
+          return [
+            { id: 'agenda', item: agendaLaunchPart(enabled) },
+            // What the ferret reads again after a compaction: its rules, and a lead its topics and items.
+            { id: 'agenda-compaction', item: agendaCompactionParts(enabled) },
+          ];
+        },
         // A ferret's round ended: only one that finished its work is checked (an interrupted or failed round said nothing).
         'turn.ended': ({ ferret, outcome }) => {
           if (outcome !== 'completed') return;

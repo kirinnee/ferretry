@@ -1,13 +1,14 @@
 /**
  * A LOADER SITS IN THE MIDDLE OF THE PART IT LOADS, in a real browser over fake data (`fixtures/loading-in-place-scene.tsx`): the
  * owner's "when loading context etc, can you center the loader so it makes sense that each component is properly loading?".
- * ONE test (the browser-test brake allows no more): it walks three boxes at 390 and at 1280, because only a browser can measure a middle.
+ * ONE test line (the browser-test brake counts lines that open a test): it walks three boxes at 390 and at 1280, one row per look, because only a browser can measure a middle.
  *
  *   side    the shown panel of the side column: the loader's middle is the middle of the box, both ways, within 4px; it starts under the
  *           panel's header and fills down to the box's end; the box does not scroll; when the content comes the header stays put
  *   free    a box with no height of its own: the loader holds a small minimum (and no more), is centred across the box, and the box
  *           does not scroll
  *   deep    the loader sits one box DEEPER than the panel's root (a list pane in a column, as Processes and Files draw it): still the middle
+ *   long    a PAGE loader whose wait is long: the sentence and its button come under the words, and nothing above them moves
  *
  * Set `FY_LOADERS_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
  */
@@ -67,8 +68,9 @@ const middleOf = (orb: Box, words: Box) => ({
   y: (orb.y + Math.max(orb.y + orb.h, words.y + words.h)) / 2,
 });
 
-it('a first read is a loader in the middle of its part, at 390 and 1280', async () => {
-  for (const look of LOOKS) {
+// One row per look, each on its own page (`scene.open`): the two looks read nothing from each other, so they run beside each other.
+for (const look of LOOKS) {
+  it.concurrent(`a first read is a loader in the middle of its part, at ${look.name}`, async () => {
     const url = (name: string, extra = '') => `/?theme=studio-${look.scheme}&case=${name}${extra}`;
     await scene.open(look, async (page, run) => {
       // side: the panel of the side column, with a header above the loader.
@@ -138,6 +140,23 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
       expect(whole.scrolls).toBe(false);
       await page.waitForTimeout(700);
       await run.shot(page, `${look.name}-page-loading`);
+
+      // long: the sentence of a long wait hangs under the words, so the mark and the words keep their place to the pixel.
+      await run.goto(url('long'));
+      const still = async () =>
+        await page.evaluate(() =>
+          ['.fy-loading__orb', '.fy-loading__label'].map(part => {
+            const r = document.querySelector(part)?.getBoundingClientRect();
+            return r === undefined ? null : { x: r.x, y: r.y };
+          }),
+        );
+      await page.waitForSelector('[data-loading="page"]');
+      const alone = await still();
+      expect(alone).not.toContain(null);
+      expect(await page.locator('[data-long-wait]').count()).toBe(0);
+      await page.evaluate(() => (window as unknown as { fyLongWait: () => void }).fyLongWait());
+      await page.waitForSelector('[data-long-wait] button');
+      expect(await still()).toEqual(alone);
     });
-  }
-});
+  });
+}

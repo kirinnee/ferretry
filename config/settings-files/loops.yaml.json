@@ -1,0 +1,41 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "concurrentRuns": {
+        "default": 8,
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "queueMax": {
+        "default": 50,
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "runsPerDay": {
+        "default": 150,
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "startsPerMinute": {
+        "default": 2,
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "usdPerDay": {
+        "default": 40,
+        "exclusiveMinimum": 0,
+        "maximum": 1000000,
+        "type": "number"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "loops.yaml",
+  "x-kind": "file"
+}

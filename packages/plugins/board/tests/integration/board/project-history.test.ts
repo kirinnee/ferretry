@@ -168,7 +168,7 @@ describe('the project-wide history on the real store', () => {
       const rig = await open();
       await seed(rig);
       should(flat(await pagesOf(rig, { topic: 'A7' }, 25))).deepEqual(['F1#2', 'F3#1', 'F2#1', 'F1#1']);
-      should(flat(await pagesOf(rig, { topic: '^A8' }, 25))).deepEqual(['F6#1', 'F4#1']);
+      should(flat(await pagesOf(rig, { topic: 'A8' }, 25))).deepEqual(['F6#1', 'F4#1']);
       should(flat(await pagesOf(rig, { topic: 'A70' }, 25))).deepEqual([]);
     });
 

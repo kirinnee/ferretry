@@ -9,6 +9,9 @@
  * `resendAll`, an agent that ignores it); `_ferretry/echo` answers its params, `_ferretry/fail` answers an error, `_ferretry/hang`
  * never answers; `cgroup` is a file the agent writes its own `/proc/self/cgroup` to when it initializes.
  *
+ * `{ permission, proceed: true }` asks and goes on WITHOUT waiting for the answer (an agent whose yes came from somewhere else);
+ * `{ permissions: [p1, p2, ..] }` asks all at once and waits for every answer, each logged as `permissionAnswer` in the order asked.
+ *
  * `resumePermission` is a permission request the agent asks DURING a `session/resume` / `load` and waits on before it answers the handshake
  * (the way dsh / OpenCode can); what it was answered is logged as `resumePermissionAnswer`.
  *
@@ -16,7 +19,7 @@
  * without waiting for it).
  *
  * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], lateReplay?: { after, update }[], journal?: { seq, update }[], resendAll?: boolean, cgroup?: string, stderr?: string, prompts: Step[][] }
- * Step:   { update, seq?, meta? } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
+ * Step:   { update, seq?, meta? } | { permission, proceed? } | { permissions: [..] } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
  */
 import { appendFileSync, closeSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,11 +39,19 @@ interface Script {
   cgroup?: string;
   stderr?: string;
   orphanPid?: string;
+  /** What `session/new` and `resume` list as models (`models` of the answer). */
+  models?: { currentModelId?: string; availableModels?: unknown[] };
+  /** How `session/set_config_option` answers: `echo` the options now current, `empty` an empty result, `other` keep a different model, `error` an error (the default is an empty result). */
+  setAnswer?: 'echo' | 'empty' | 'other' | 'error';
+  /** Milliseconds the agent takes to answer `session/set_config_option`. */
+  setDelayMs?: number;
   prompts: Record<string, unknown>[][];
 }
 const script = JSON.parse(readFileSync(join(process.cwd(), 'script.json'), 'utf8')) as Script;
 const SESSION = script.session ?? 'sess-1';
 let promptIndex = 0;
+/** The options the agent holds now, as `session/set_config_option` answered them. */
+const current: Record<string, string> = {};
 let nextId = 1000;
 let cancel: () => void = () => undefined;
 const waiting = new Map<string | number, (result: unknown) => void>();
@@ -73,7 +84,24 @@ async function runPrompt(id: string | number): Promise<void> {
         method: 'session/update',
         params: { sessionId: SESSION, update: numbered(step.update, step.seq, step.meta) },
       });
-    else if ('permission' in step) {
+    else if ('permissions' in step) {
+      const asked = (step.permissions as object[]).map(permission => {
+        const requestId = nextId++;
+        const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
+        send({ id: requestId, method: 'session/request_permission', params: { sessionId: SESSION, ...permission } });
+        return answered;
+      });
+      // Every answer is logged as it comes, in the order it arrives: Stop answers them all, a refusal comes at once.
+      for (const answered of asked) void answered.then(result => log({ permissionAnswer: result }));
+      const all = await Promise.race([Promise.all(asked), cancelled]);
+      if (all === 'cancelled') return send({ id, result: { stopReason: 'cancelled' } });
+    } else if ('permission' in step && step.proceed === true) {
+      send({
+        id: nextId++,
+        method: 'session/request_permission',
+        params: { sessionId: SESSION, ...(step.permission as object) },
+      });
+    } else if ('permission' in step) {
       const requestId = nextId++;
       const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
       send({
@@ -132,7 +160,8 @@ function handle(message: {
           id,
           error: { code: script.newErrorCode ?? -32000, message: `cannot start: ${JSON.stringify(params)}` },
         });
-      else send({ id, result: { sessionId: SESSION } });
+      else
+        send({ id, result: { sessionId: SESSION, ...(script.models === undefined ? {} : { models: script.models }) } });
       break;
     case 'session/resume':
     case 'session/load':
@@ -156,7 +185,8 @@ function handle(message: {
             () => send({ method: 'session/update', params: { sessionId: SESSION, update: late.update } }),
             late.after,
           );
-      if (script.resumePermission === undefined) send({ id, result: {} });
+      if (script.resumePermission === undefined)
+        send({ id, result: script.models === undefined ? {} : { models: script.models } });
       else {
         const requestId = nextId++;
         const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
@@ -172,9 +202,25 @@ function handle(message: {
         });
       }
       break;
-    case 'session/set_config_option':
-      send({ id, result: {} });
+    case 'session/set_config_option': {
+      const configId = params?.configId as string;
+      const value = params?.value as string;
+      const answer = (): void => {
+        if (script.setAnswer === 'error') send({ id, error: { code: -32601, message: 'method not found' } });
+        else if (script.setAnswer === 'echo' || script.setAnswer === 'other') {
+          current[configId] = script.setAnswer === 'other' && configId === 'model' ? 'kept-model' : value;
+          send({
+            id,
+            result: {
+              configOptions: Object.entries(current).map(([name, held]) => ({ id: name, currentValue: held })),
+            },
+          });
+        } else send({ id, result: {} });
+      };
+      if (script.setDelayMs === undefined) answer();
+      else setTimeout(answer, script.setDelayMs);
       break;
+    }
     case 'session/prompt':
       void runPrompt(id as string | number);
       break;

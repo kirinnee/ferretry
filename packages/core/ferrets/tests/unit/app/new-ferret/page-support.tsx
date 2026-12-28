@@ -1,5 +1,5 @@
 import type { ChosenFerretAccount, NewFerretAccountSlotProps } from '@ferretry/core-ferrets/contract';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactElement, type ReactNode, useEffect } from 'react';
 import { render } from '../support/react.ts';
 import { scripted, type Call } from '../support/client.ts';
 import { NewFerretPage, type NewFerretPageProps } from '../../../../app/features/new-ferret/new-ferret-page.tsx';
@@ -29,9 +29,16 @@ export interface PageOptions {
   /** What the slot's panel does with the props; absent = nothing contributed (the typed fallback shows). */
   readonly panel?: (slot: NewFerretAccountSlotProps) => ReactNode;
   readonly props?: Partial<NewFerretPageProps>;
+  /** More routes the scripted daemon answers. */
+  readonly routes?: Readonly<Record<string, unknown>>;
+  /** Draws the page inside something (a shell's slot panels), as the app does. */
+  readonly wrap?: (page: ReactElement) => ReactElement;
+  /** Open on what the browser kept, as after a reload. Absent, the page opens on a browser that kept nothing. */
+  readonly reloaded?: boolean;
 }
 
 export const page = (options: PageOptions = {}): Harness => {
+  if (options.reloaded !== true) globalThis.localStorage?.clear();
   const navigated: string[] = [];
   const backed: string[] = [];
   const calls: Call[] = [];
@@ -40,6 +47,7 @@ export const page = (options: PageOptions = {}): Harness => {
     {
       'GET /v1/ferrets': options.list ?? [],
       'POST /v1/ferrets': options.start ?? { id: 'new-ferret' },
+      ...options.routes,
     },
     calls,
   );
@@ -48,7 +56,7 @@ export const page = (options: PageOptions = {}): Harness => {
     seen = slot;
     return options.panel === undefined ? fallback : options.panel(slot);
   };
-  const view = render(
+  const tree = (
     <NewFerretPage
       AccountSlot={AccountSlot}
       client={client}
@@ -56,8 +64,9 @@ export const page = (options: PageOptions = {}): Harness => {
       onBack={path => backed.push(path)}
       onNavigate={path => navigated.push(path)}
       {...options.props}
-    />,
+    />
   );
+  const view = render(options.wrap === undefined ? tree : options.wrap(tree));
   return { navigated, backed, calls, view, slot: () => seen };
 };
 

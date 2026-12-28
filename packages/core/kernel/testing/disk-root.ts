@@ -25,8 +25,10 @@ export async function diskRoot(
   parent: string,
   observe: (disk: HostFs) => HostFs = disk => disk,
   declared: Pick<RootsOptions, 'setMode'> = {},
+  /** `sessions`: the one root that takes a file in PIECES, scoped to one ferret's own folder (`<home>/state/ferrets/sessions/f1`); else the `work` root. */
+  as: 'work' | 'sessions' = 'work',
 ): Promise<DiskRoot> {
-  const folder = `${parent}/files`;
+  const folder = as === 'sessions' ? `${parent}/home/state/ferrets/sessions/f1` : `${parent}/files`;
   await mkdir(folder, { recursive: true });
   await mkdir(`${parent}/home/state/vault`, { recursive: true });
   await writeFile(`${parent}/home/state/vault/vault.key`, 'protected-fixture');
@@ -38,7 +40,7 @@ export async function diskRoot(
   const root = rootsPortFor(
     observe(nodeFs(() => 'x')),
     { home: `${parent}/home`, plugin: 'ferrets', worktrees: `${parent}/worktrees` },
-    ['work'],
+    [as],
     () => folders,
     {
       ...declared,
@@ -47,7 +49,7 @@ export async function diskRoot(
         return `t${String(counter)}`;
       },
     },
-  ).root('work', { ferret: 'F1' as FerretId });
+  ).root(as, as === 'sessions' ? { subfolder: 'f1' } : { ferret: 'F1' as FerretId });
   return { root, folder };
 }
 

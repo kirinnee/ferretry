@@ -4,9 +4,8 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ScreenHrefProvider } from '@ferretry/app';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
-import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
+import { TopicPage } from '../../../support/app/topic-page-host.tsx';
 import { agendaLogEntry, topicLogLines } from '../../../../app/features/agenda/topic-log.tsx';
 import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import type { LogEntry } from '../../../../app/lib/places-log.ts';
@@ -445,13 +444,16 @@ describe('the Log tab', () => {
     const world = topicWorld();
     world.history[''] = { entries: [moved('F1', '2026-12-19T12:00:00.000Z')], next: null };
     mounted = await mountShell(
-      <ScreenHrefProvider
+      <TopicPage
         href={(_daemon, plugin, screen, params) =>
           plugin === 'board' && screen === 'card' ? `/board/card/${params?.id ?? ''}` : undefined
         }
-      >
-        <TopicPage now={NOW} onBack={() => undefined} runtime={world.runtime} tab="log" topic="A1" />
-      </ScreenHrefProvider>,
+        now={NOW}
+        onBack={() => undefined}
+        runtime={world.runtime}
+        tab="log"
+        topic="A1"
+      />,
     );
     const root = mounted.container as HTMLElement;
     expect(root.querySelector('[data-task="F1"] a')?.getAttribute('href')).toBe('/board/card/F1');

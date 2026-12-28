@@ -26,6 +26,8 @@ export interface HostedAdapters {
   readonly build: BuildHash;
   /** The harness homes the Tail host may read transcripts from: a file beneath none of them is never opened. */
   readonly transcriptRoots: readonly string[];
+  /** The names a `git` child is given from the daemon's own environment, for a process that runs Git itself. */
+  readonly tools?: Readonly<Record<string, string>>;
   /** Makes the state folder `0700` (and its parents), or says why not. */
   readonly makeFolder: (path: string) => Promise<void>;
 }
@@ -56,7 +58,7 @@ export function mountTails(options: {
   readonly stateFolder: string;
   /** What the process asks the daemon to mask for it (`redaction.mask`). */
   readonly redaction: Pick<Redaction, 'read'>;
-  /** Told each time the process is parked: a chat with no replies must have its reason in the daemon log. */
+  /** Told each time the process ended without being asked to, and when it is parked: a chat with no replies must have its reason in the daemon log. */
   readonly warn: (sentence: string) => void;
 }): MountedTails | undefined {
   const kind = hostedKindForWord('tails');
@@ -82,6 +84,10 @@ export function mountTails(options: {
     methods: { 'redaction.mask': MASK_METHOD },
     handlers: { 'redaction.mask': maskHandler(options.redaction) },
     onState: state => {
+      if (state === 'restarting')
+        options.warn(
+          `the Tail host (fyd ${kind.word}) ended and is started again. ${supervisor.status().lastExit?.sentence ?? ''}`.trim(),
+        );
       if (state === 'parked')
         options.warn(
           `the Tail host (fyd ${kind.word}) keeps ending, so ${TAILS_DOWN}; it is tried again in ${PARKED_RETRY_MS / 60_000} minutes. ${supervisor.status().lastExit?.sentence ?? ''}`.trim(),

@@ -29,6 +29,7 @@
  */
 import type { EnvironmentLoginTemplate, LoginView } from '@ferretry/plugin-logins/contract';
 import type { ModelSetFile, ProfileFile, RuntimeFile } from '../../../contract/index.ts';
+import { suffixedRuntimeName } from '../../../contract/derived-name.ts';
 import { builtinProfileLayers, pinnedProfileName, starterModelSet } from './builtin-autonomous.ts';
 import { supportedKindOfKey, supportedKinds } from '../harness-kind.ts';
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
@@ -66,6 +67,11 @@ export interface DerivedFrom {
    * that is installed, and a login none of whose CLIs is installed gets no runtime. Absent: not known, so the first it drives.
    */
   readonly installed?: readonly HarnessKind[] | undefined;
+  /**
+   * The tool each login's own runtime has in the published list, by login id, while nothing can be said of that tool (its plugin
+   * is off, or the search failed). The runtime stays on it. It says nothing about any other login.
+   */
+  readonly standing?: ReadonlyMap<string, HarnessKind> | undefined;
   /**
    * The environment logins' variable templates by login id; `undefined` when Logins could not give them. An environment
    * login without its templates is NOT derived: the model would hold it as a stand-in, and a runtime on a stand-in is
@@ -120,32 +126,33 @@ export function pinRefusal(
 /** The profile and model set a derived runtime of a harness uses. */
 const defaultProfileName = (harness: HarnessKind): string => `ferretry-${harness}`;
 
-/** A login a person can start a ferret on now: signed in (or about to be refreshed). A key or endpoint is usable too. */
-const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in';
+/**
+ * A login a person can start a ferret on now: signed in (or about to be refreshed). A key or endpoint is usable too.
+ *
+ * A login that ENDED (it WAS signed in and its sign-in was refused: `LoginView.ended`, which a login never signed in does not
+ * carry) keeps its runtime, listed and refused with "needs sign-in" like any runtime whose login needs it. Without it the
+ * ferrets on that login lost their runtime the moment the login ended, so nothing could say "this login ended" about them and
+ * the Warden never moved one (a real login with no runtime file of its own, the usual case, never fired).
+ */
+const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in' || login.ended !== undefined;
 
 /**
  * The CLI a login's derived runtime runs: the first it drives (Claude first) that is installed here. `undefined` when the
  * installed set is KNOWN and none of them is installed: no runtime is derived for it (the login says which CLI it needs), so
- * a ferret is never offered a runtime whose CLI is absent. When the installed set is not known, the first it drives.
+ * a ferret is never offered a runtime whose CLI is absent. When the installed set is not known, the first it drives. `stands` is
+ * the tool its runtime has while nothing can be said of it (`DerivedFrom.standing`): it stays that.
  */
-function harnessToRun(login: LoginView, installed: readonly HarnessKind[] | undefined): HarnessKind | undefined {
+function harnessToRun(
+  login: LoginView,
+  installed: readonly HarnessKind[] | undefined,
+  stands: HarnessKind | undefined,
+): HarnessKind | undefined {
   // A harness Runtimes has no behaviour for is skipped here: a login that drives only that one derives no runtime, and is never
   // handed Claude's.
   const drives = login.harnesses.flatMap(key => supportedKindOfKey(key) ?? []);
+  if (stands !== undefined && drives.includes(stands)) return stands;
   if (installed === undefined) return drives[0] ?? supportedKindOfKey(login.harness);
   return drives.find(harness => installed.includes(harness));
-}
-
-/** The longest a runtime name may be (`RuntimeNameSchema`). */
-export const MAX_NAME = 64;
-
-/** Five lowercase base-36 characters from a 32-bit FNV-1a of `text`: short, stable, and the same on every machine. */
-export function stableSuffix(text: string): string {
-  let hash = 0x811c9dc5;
-  for (const char of text) {
-    hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193) >>> 0;
-  }
-  return hash.toString(36).padStart(5, '0').slice(-5);
 }
 
 /**
@@ -158,7 +165,7 @@ export function stableSuffix(text: string): string {
 export function derivedRuntimeName(id: string, isTaken: (name: string) => boolean): string | undefined {
   if (!isRuntimeName(id)) return undefined;
   if (!isTaken(id)) return id;
-  const suffixed = `${id.slice(0, MAX_NAME - 6)}-${stableSuffix(id)}`;
+  const suffixed = suffixedRuntimeName(id);
   return isRuntimeName(suffixed) && !isTaken(suffixed) ? suffixed : undefined;
 }
 
@@ -198,7 +205,7 @@ export function deriveRuntimes(from: DerivedFrom): Derived {
   );
   for (const login of wanting) {
     const id = login.id as string;
-    const harness = harnessToRun(login, from.installed);
+    const harness = harnessToRun(login, from.installed, from.standing?.get(id));
     if (harness === undefined) continue;
     const name = derivedRuntimeName(
       id,

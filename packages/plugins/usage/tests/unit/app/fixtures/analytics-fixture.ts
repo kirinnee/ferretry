@@ -1,6 +1,6 @@
 /**
  * A realistic two-machine analytics fleet for review captures: 30 days of sessions ending 16 Oct 2026
- * on `AMER-D22HXVF42W` and `kirin-box`, across four runtimes, five models and four projects, with
+ * on `AMER-D22HXVF42W` and `studio-box`, across four runtimes, five models and four projects, with
  * cache reads and writes, active and wall time, a few empty days, some session trees with children, and
  * a model no catalog prices — so the unpriced gap is on screen.
  *
@@ -25,7 +25,7 @@ export const ANALYTICS_FIXTURE_NOW = new Date('2026-10-16T15:00:00Z');
 /** The two machines, by the harness daemon ids. */
 export const ANALYTICS_FIXTURE_MACHINES = [
   { daemonId: 'harness-daemon', name: 'AMER-D22HXVF42W' },
-  { daemonId: 'harness-other-daemon', name: 'kirin-box' },
+  { daemonId: 'harness-other-daemon', name: 'studio-box' },
 ] as const;
 
 const DAY_MS = 86_400_000;
@@ -65,12 +65,12 @@ const PER_DAY = [
   [5, 2],
 ] as const;
 
-const RUNTIMES = ['claude-auto-loge', 'claude-auto-liftoff', 'claude-auto-atomi', 'codex-sol'] as const;
+const RUNTIMES = ['claude-auto-loge', 'claude-auto-office', 'claude-auto-acorn', 'codex-sol'] as const;
 const PROJECTS = [
-  '/home/kirin/Workspace/personal/ferretry',
-  '/home/kirin/.config/home-manager',
-  '/home/kirin/Workspace/atomi/diene',
-  '/home/kirin/Workspace/atomi/nitroso',
+  '/home/sam/Workspace/personal/ferretry',
+  '/home/sam/.config/home-manager',
+  '/home/sam/Workspace/acorn/meadow',
+  '/home/sam/Workspace/acorn/lantern',
 ] as const;
 const LABELS = [
   'Fix transcript scrolling',
@@ -203,7 +203,7 @@ export const ANALYTICS_FIXTURE_ROWS: readonly AnalyticsRawSession[] = (() => {
     const day = new Date(start + offset * DAY_MS).toISOString().slice(0, 10);
     ANALYTICS_FIXTURE_MACHINES.forEach((machine, which) => {
       for (let n = 0; n < counts[which]!; n += 1) {
-        const id = `${machine.name === 'kirin-box' ? 'kb' : 'am'}-${day.slice(5)}-${n}`;
+        const id = `${machine.name === 'studio-box' ? 'kb' : 'am'}-${day.slice(5)}-${n}`;
         rows.push(session({ id, day, machine }));
         // Every fourth session spawned a child or two.
         if (n % 4 === 1)

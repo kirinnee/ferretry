@@ -8,6 +8,7 @@
 
 import type {
   WardenAccount,
+  WardenAction,
   WardenAnomalyKind,
   WardenCap,
   WardenFailoverAccountView,
@@ -101,10 +102,25 @@ export const wardenLoginProblem = (
  */
 const SAID_ELSEWHERE = 'unattended_question' satisfies WardenAnomalyKind;
 
+/**
+ * Whether a held act waits on the owner NOW: a flag of the same ferret AND kind stands (the daemon's own rule, `heldActions` and
+ * `wardenOwnerRoutes`). Every other held row ("waits because the computer is busy; goes on by itself", a move not made, a ferret that
+ * has ended, a flag since cleared) carries no word for the owner and stays in Recent actions only.
+ */
+export const wardenHeldOnStandingFlag = (
+  status: Pick<WardenStatusView, 'flags'>,
+  action: Pick<WardenAction, 'ferret' | 'outcome' | 'anomalyKind'>,
+): boolean =>
+  action.outcome === 'held' &&
+  action.anomalyKind !== undefined &&
+  status.flags.some(flag => flag.ferret === action.ferret && flag.kind === action.anomalyKind);
+
 export const wardenNeedsYouFerrets = (status: WardenStatusView): readonly string[] => {
   const watched = new Set(status.investigations.filter(entry => entry.state !== 'done').map(entry => entry.target));
   const blessed = new Set(status.blessings.map(blessing => blessing.ferret));
-  const ferrets = new Set(status.actions.filter(entry => entry.outcome === 'held').map(entry => entry.ferret));
+  const ferrets = new Set(
+    status.actions.filter(entry => wardenHeldOnStandingFlag(status, entry)).map(entry => entry.ferret),
+  );
   for (const flag of status.flags)
     if (flag.kind !== SAID_ELSEWHERE && !watched.has(flag.ferret) && !blessed.has(flag.ferret))
       ferrets.add(flag.ferret);
@@ -125,4 +141,15 @@ export const wardenPacedUntil = (
   return spend.pacedUntil === undefined
     ? 'the next hour'
     : zonedWords(Date.parse(spend.pacedUntil), viewerZoneName(clock));
+};
+
+const DAY_MS = 86_400_000;
+
+/**
+ * When a cap reached for the DAY is back — the next 00:00 UTC after the spend's own day — in the DEVICE's zone with the
+ * weekday (`Thu, Dec 24, 4:00 PM PST`). A day that cannot be read is "tomorrow".
+ */
+export const wardenCapBackAt = (spend: { readonly day: string }, clock: ViewerClock = {}): string => {
+  const start = Date.parse(`${spend.day}T00:00:00Z`);
+  return Number.isFinite(start) ? zonedWords(start + DAY_MS, viewerZoneName(clock), true) : 'tomorrow';
 };

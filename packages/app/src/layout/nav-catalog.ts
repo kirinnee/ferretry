@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useShell } from '../shell/context.tsx';
 import { navIconName } from '../shell/icons.tsx';
-import { type NavEntry, navCatalogEntries, viewsOf } from './engine.ts';
+import { type NavEntry, navCatalogEntries, pluginOfPlace, viewsOf } from './engine.ts';
 
 /**
  * THE FIXED SET OF PLACES A NAV CAN SHOW: what the Layout tab lists to reorder and hide, so nobody types a name. It is
@@ -56,8 +56,21 @@ export function useAbsentPanels(slot: string): ReadonlySet<string> {
   }, [runtime, views, slot]);
 }
 
-/** The installed nav places (screens that declare a nav entry, and Settings), label and icon and default order. */
+/**
+ * The installed nav places (screens that declare a nav entry, and Settings), label and icon and default order. A place that stands in for
+ * another plugin's is no row of its own while some paired machine has that plugin on: there is nothing to reorder there.
+ */
 export function useNavCatalog(): readonly NavCatalogItem[] {
   const { views } = useShell();
-  return useMemo(() => navCatalogItems(navCatalogEntries(views)), [views]);
+  return useMemo(() => {
+    const plugins = new Set([...views.screens.values()].map(screen => screen.plugin));
+    return navCatalogItems(
+      navCatalogEntries(views).filter(
+        entry =>
+          entry.kind !== 'screen' ||
+          entry.screen.insteadOf === undefined ||
+          !plugins.has(pluginOfPlace(entry.screen.insteadOf)),
+      ),
+    );
+  }, [views]);
 }

@@ -3,7 +3,7 @@
  *
  * A ferret's reader opens the conversation the record names, and only a LAUNCH writes that name. When the harness itself
  * goes on in ANOTHER conversation while running (Claude's "Copy and continue" screen, `/clear`), Ferretry kept reading the
- * old file: a sent message never counted as read and was typed again, up to four times, and the ferret looked stalled.
+ * old file: a sent message never counted as read, could be typed a second time (`DELIVERY_RESENDS`), and the ferret looked stalled.
  *
  * The harness's own hook reports the id it is in (`conversation-seen`, `FerretSignalRequestSchema`). Here that report is
  * JUDGED, never believed:
@@ -58,8 +58,12 @@ export interface FollowedConversationDeps {
     change: FollowedRecordChange,
   ) => Promise<boolean>;
   readonly history: (ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
+  /** Whether this ferret's own journal says it was in `conversation` (a `session.conversation_followed` from it or to it). */
+  readonly heldBefore: (ferret: FerretId, conversation: string) => Promise<boolean>;
   /** The injected clock: a wait of this many milliseconds. */
   readonly sleep: (ms: number) => Promise<void>;
+  /** What Ferretry typed into the ferret's pane lately (`TypedTexts.recent`), handed to the harness as the proof of whose file a new one is. */
+  readonly typed?: (ferret: FerretId) => readonly { readonly text: string; readonly atMs: number }[];
   readonly warn?: (sentence: string) => void;
 }
 
@@ -137,6 +141,11 @@ export class FollowedConversations {
       await this.#refuse(ferret, reported, proof.why);
       return 'not-followed';
     }
+    // "The held one came from it" is not "it was this ferret's": the source of a fork is another ferret's conversation.
+    if (proof.back === true && !(await this.deps.heldBefore(ferret, reported).catch(() => false))) {
+      await this.#refuse(ferret, reported, 'nothing says that this ferret was in that earlier conversation');
+      return 'not-followed';
+    }
     return await this.deps.exclusive(
       ferret,
       async () => await this.#switch(ferret, reported, first, harness, { cleared: proof.cleared, size: proof.size }),
@@ -150,7 +159,7 @@ export class FollowedConversations {
     first: FerretRecord,
     harness: Pick<Harness, 'followedConversation'>,
   ): Promise<
-    | { readonly proved: true; readonly cleared: boolean; readonly size: number }
+    | { readonly proved: true; readonly cleared: boolean; readonly size: number; readonly back?: true }
     | { readonly proved: false; readonly why: string }
   > {
     // Ends inside: after the last wait of FOLLOW_RETRY_MS there is no `wait` left, and the answer is returned as it is.
@@ -164,6 +173,7 @@ export class FollowedConversations {
           ferret,
           reported,
           bound: first.harnessConversation as string,
+          typed: this.deps.typed?.(ferret) ?? [],
         })) ?? { proved: false, why: 'the harness gives no proof' };
       } catch {
         return { proved: false, why: 'the harness could not prove it' };

@@ -68,7 +68,7 @@ describe('a Work board', () => {
   it('draws the nine fixed lanes in board order, empty ones too', () => {
     const model = mergeBoardAt([data([laned('F1', 'doing')])], NO_BOARD_FILTERS);
     expect(model.groups[0]?.lanes.map(lane => lane.name)).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',
@@ -113,7 +113,7 @@ describe('a Work board', () => {
       'backlog',
     ]);
     expect(phoneLanes(model.groups[0] as never, true).map(lane => lane.name)).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',
@@ -163,7 +163,7 @@ describe('a Work board', () => {
       ],
       NO_BOARD_FILTERS,
     );
-    // 2 read + 5 unread in the page that feeds Doing; Todo was read and has no more pages, so New is what it shows.
+    // 2 read + 5 unread in the page that feeds Doing; Todo was read and has no more pages, so Triage is what it shows.
     expect(laneOf(paged, 'doing')?.total).toBe(7);
     expect(laneOf(paged, 'doing')?.more).toBe(true);
     expect(laneOf(paged, 'new')?.total).toBe(0);
@@ -189,7 +189,7 @@ describe('a Work board', () => {
         ],
         NO_BOARD_FILTERS,
       );
-    // Only the Doing page was read: the New chip still says what the daemon holds, with or without the read set.
+    // Only the Doing page was read: the Triage chip still says what the daemon holds, with or without the read set.
     for (const model of [phone(new Set([laneKeyOf(PROJECT, 'doing')])), phone(undefined)]) {
       const chips = phoneLanes(model.groups[0] as never, true);
       expect(chips.find(chip => chip.id === 'new')?.count).toBe(3);
@@ -199,6 +199,57 @@ describe('a Work board', () => {
     // A lane that WAS read and came back empty adds nothing above what it shows.
     const read = phone(new Set([laneKeyOf(PROJECT, 'doing'), laneKeyOf(PROJECT, 'new')]));
     expect(laneOf(read, 'new')?.total).toBe(0);
+  });
+
+  it('does not count a task twice that arrived live into a lane nothing read: 3 live cards and a count of 3 make 3', () => {
+    const live = ['F1', 'F2', 'F3'].map(id => laned(id, 'new', { laneId: 'new', lane: 'new' }));
+    const model = mergeBoardAt(
+      [
+        data(live, {
+          laneCounts: new Map([[PROJECT, new Map([['new', 3]])]]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'doing')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(model, 'new')?.total).toBe(3);
+    // And with more still to read behind them the number stays the daemon's: 3 live of 10.
+    const behind = mergeBoardAt(
+      [
+        data(live, {
+          laneCounts: new Map([[PROJECT, new Map([['new', 10]])]]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'doing')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(behind, 'new')?.total).toBe(10);
+  });
+
+  it('says a lane with a page unread whose daemon count is not known has an unknown count', () => {
+    const cards = [laned('F1', 'new', { laneId: 'new', lane: 'new' })];
+    const unknown = mergeBoardAt(
+      [
+        data(cards, {
+          moreLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(unknown, 'new')?.countUnknown).toBe(true);
+    const counted = mergeBoardAt(
+      [
+        data(cards, {
+          laneCounts: new Map([[PROJECT, new Map([['new', 30]])]]),
+          moreLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(counted, 'new')?.countUnknown).toBeUndefined();
+    expect(laneOf(counted, 'new')?.total).toBe(30);
   });
 
   it('applies the lane filter by Work lane id or name', () => {
@@ -233,14 +284,32 @@ describe('what a Work task face says', () => {
     const task = laned('F1', 'doing', make('work'));
     const segments = taskSegments(task, { names, now: NOW, category: 'active', machine: null });
     expect(segments.slice(0, 3).map(segment => segment.key)).toEqual(['ref', 'kind', 'stage']);
-    expect(segments[1]).toMatchObject({ text: 'make', tone: 'accent' });
+    expect(segments[1]).toMatchObject({ text: 'Make', tone: 'accent' });
     expect(segments[2]).toMatchObject({ text: 'work' });
   });
 
-  it('says "find out" for a find-out task and keeps a stalled task\'s stage', () => {
+  it('says where the work of an answered Discovery goes on, never plain done, for as long as a task that came from it is open', () => {
+    const ended = (open: number, next: readonly string[]) =>
+      taskSegments(
+        laned('F1', 'done', { work: { kind: 'find-out', stage: 'done', next }, goesOn: { open, total: next.length } }),
+        { names, now: NOW, category: 'closed', machine: null },
+      ).find(segment => segment.key === 'stage')?.text;
+    expect(ended(1, ['F13'])).toBe('Goes on in &F13');
+    expect(ended(2, ['F13', 'F14', 'F15'])).toBe('Goes on in 2 tasks');
+    expect(ended(1, ['F13', 'F14'])).toBe('Goes on in 1 task');
+    expect(ended(0, ['F13'])).toBe('done');
+  });
+
+  it('says "Discovery" once for a Discovery at the stage of that name', () => {
+    const task = laned('F1', 'doing', { work: { kind: 'find-out', stage: 'discovery' } });
+    const texts = taskSegments(task, { names, now: NOW, category: 'active', machine: null }).map(({ text }) => text);
+    expect(texts.filter(text => text.toLowerCase() === 'discovery')).toEqual(['Discovery']);
+  });
+
+  it('says "Discovery" for a find-out task and keeps a stalled task\'s stage', () => {
     const task = laned('F1', 'ready', { work: { kind: 'find-out', stage: 'stalled' }, badges: ['stalled'] });
     const segments = taskSegments(task, { names, now: NOW, category: 'backlog', machine: null });
-    expect(segments.find(segment => segment.key === 'kind')?.text).toBe('find out');
+    expect(segments.find(segment => segment.key === 'kind')?.text).toBe('Discovery');
     expect(segments.find(segment => segment.key === 'stage')?.text).toBe('stalled');
     expect(segments.find(segment => segment.key === 'badge-stalled')?.text).toBe('waiting for a slot');
   });

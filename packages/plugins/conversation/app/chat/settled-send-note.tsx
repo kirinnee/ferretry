@@ -7,6 +7,7 @@
 
 import { ChevronDown, X } from 'lucide-react';
 import { clockOfInstant } from '@ferretry/app';
+import { useOwnMessageFiles } from './handoff-message.tsx';
 import { peerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { sendReceipt } from './send-receipt-model.ts';
@@ -28,7 +29,11 @@ export function SettledSendNote({ record, onDismiss, onExpand }: SettledSendNote
   const receipt = sendReceipt(record);
   const { body } = peerFrom(record.message);
   const clock = clockOfInstant(record.acceptedAt, { now: Date.now() });
-  const said = body.replace(/\s+/gu, ' ').trim();
+  // The words without the list the machine wrote under them, and how many files the message carries: never the paths.
+  const files = useOwnMessageFiles(body, record);
+  const words = (files?.message ?? body).replace(/\s+/gu, ' ').trim();
+  const count = files?.attachments.length ?? 0;
+  const said = count === 0 ? words : `${words === '' ? '' : `${words} · `}${count} ${count === 1 ? 'file' : 'files'}`;
   return (
     <div className="fy-settled-note" data-send-id={record.sendId} data-settled-note={receipt.kind}>
       <button

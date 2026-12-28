@@ -53,8 +53,8 @@ const NOW = Date.parse(CREATED) + HOUR;
 
 const pins = {
   accountKey: KEY,
-  account: 'GITHUB_KIRINNEE',
-  username: 'kirinnee',
+  account: 'GITHUB_SAM_OSS',
+  username: 'sam-oss',
   placeKeys: ['github.com'],
   recipeVersion: 2,
   identities: ['0123456789abcdef'],
@@ -77,12 +77,12 @@ const body = (overrides: Partial<SignInRuleBody> = {}): SignInRuleBody => ({
   ...overrides,
 });
 
-/** A terminal rule for sudo on kirin-box: the password only, a day. */
+/** A terminal rule for sudo on studio-box: the password only, a day. */
 const sudoBody = (overrides: Partial<SignInRuleBody> = {}): SignInRuleBody =>
   body({
     surface: 'terminal',
     fields: ['password'],
-    pins: { ...pins, username: 'kirin', placeKeys: ['sudo@kirin-box'] },
+    pins: { ...pins, username: 'sam', placeKeys: ['sudo@studio-box'] },
     expiresAt: '2026-11-02T14:00:00.000Z',
     ...overrides,
   });
@@ -112,8 +112,8 @@ const view = {
   id: RULE,
   revision: 1,
   signIn: SIGN_IN,
-  account: { id: 'GITHUB_KIRINNEE', label: 'GitHub' },
-  username: 'kirinnee',
+  account: { id: 'GITHUB_SAM_OSS', label: 'GitHub' },
+  username: 'sam-oss',
   place: { kind: 'site', domains: ['github.com'], match: [] },
   fields: ['username', 'password'],
   totp: false,
@@ -131,12 +131,12 @@ const staged = {
   rule: RULE,
   revision: 1,
   signIn: SIGN_IN,
-  account: { id: 'GITHUB_KIRINNEE', label: 'GitHub' },
+  account: { id: 'GITHUB_SAM_OSS', label: 'GitHub' },
   place: { kind: 'site', domains: ['github.com'], match: [] },
   does: 'Ferretry signs in to github.com as GitHub for any ferret, without asking.',
   rows: [
     { label: 'Site', value: 'github.com' },
-    { label: 'Account', value: 'GitHub · kirinnee' },
+    { label: 'Account', value: 'GitHub · sam-oss' },
     { label: 'Types', value: 'username, password and 2FA code' },
     { label: 'Who', value: 'Any ferret on this machine' },
     { label: 'Until', value: '2026-12-01 14:00 UTC' },
@@ -169,7 +169,7 @@ const bodyChanges = (base: SignInRuleBody): Readonly<Record<string, SignInRuleBo
     surface: 'terminal',
     fields: ['password'],
     codes: undefined,
-    pins: { ...base.pins, placeKeys: ['sudo@kirin-box'], factor: undefined },
+    pins: { ...base.pins, placeKeys: ['sudo@studio-box'], factor: undefined },
     expiresAt: '2026-11-02T14:00:00.000Z',
   },
   'fields: no username': { ...base, fields: ['password', 'totp'] },
@@ -182,7 +182,7 @@ const bodyChanges = (base: SignInRuleBody): Readonly<Record<string, SignInRuleBo
   'codes absent': { ...base, codes: undefined },
   'pins.accountKey': { ...base, pins: { ...base.pins, accountKey: `L${'B'.repeat(24)}` } },
   'pins.account': { ...base, pins: { ...base.pins, account: 'GITHUB_WORK' } },
-  'pins.username': { ...base, pins: { ...base.pins, username: 'kirin' } },
+  'pins.username': { ...base, pins: { ...base.pins, username: 'sam' } },
   'pins.username absent': { ...base, pins: { ...base.pins, username: undefined } },
   'pins.placeKeys': { ...base, pins: { ...base.pins, placeKeys: ['github.com', 'api.github.com'] } },
   'pins.recipeVersion': { ...base, pins: { ...base.pins, recipeVersion: 3 } },
@@ -254,7 +254,7 @@ const cases: SchemaCase[] = [
     schema: SignInRuleViewSchema,
     value: {
       ...view,
-      place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+      place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
       fields: ['password'],
       flags: ['root'],
     },
@@ -280,8 +280,8 @@ const cases: SchemaCase[] = [
     schema: SignInRuleStagedSchema,
     value: {
       ...staged,
-      place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
-      rows: [{ label: 'Machine', value: 'kirin-box' }, ...staged.rows.slice(2, 6)],
+      place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
+      rows: [{ label: 'Machine', value: 'studio-box' }, ...staged.rows.slice(2, 6)],
       fields: ['password'],
       totp: false,
       root: true,
@@ -319,7 +319,7 @@ const cases: SchemaCase[] = [
   {
     name: 'account rules revoked',
     schema: rules.SignInRuleAccountRevokedSchema,
-    value: { account: 'GITHUB_KIRINNEE', revoked: 2 },
+    value: { account: 'GITHUB_SAM_OSS', revoked: 2 },
   },
 ];
 
@@ -371,7 +371,7 @@ describe('standing sign-in rules: the wire', () => {
       {
         name: 'a terminal rule with no identity: root keeps the owner’s own sign-in',
         schema: SignInRuleBodySchema,
-        value: sudoBody({ pins: { ...pins, username: 'kirin', placeKeys: ['sudo@kirin-box'], identities: [] } }),
+        value: sudoBody({ pins: { ...pins, username: 'sam', placeKeys: ['sudo@studio-box'], identities: [] } }),
       },
       {
         name: 'an identity twice',
@@ -487,18 +487,18 @@ describe('standing sign-in rules: the wire', () => {
     const at = (placeKeys: string[]): SignInRuleBody => sudoBody({ pins: { ...sudoBody().pins, placeKeys } });
 
     // Act / Assert
-    for (const key of ['sudo@kirin-box', 'su@kirin-box', 'doas@kirin-box'])
+    for (const key of ['sudo@studio-box', 'su@studio-box', 'doas@studio-box'])
       should(SignInRuleBodySchema.safeParse(at([key])).success).be.true();
     assertRejects([
       { name: 'a terminal rule for ssh', schema: SignInRuleBodySchema, value: at(['ssh@prod.example.com']) },
-      { name: 'a terminal rule for npm', schema: SignInRuleBodySchema, value: at(['npm@kirin-box']) },
-      { name: 'a terminal rule for passwd', schema: SignInRuleBodySchema, value: at(['passwd@kirin-box']) },
+      { name: 'a terminal rule for npm', schema: SignInRuleBodySchema, value: at(['npm@studio-box']) },
+      { name: 'a terminal rule for passwd', schema: SignInRuleBodySchema, value: at(['passwd@studio-box']) },
       { name: 'a terminal rule with no host', schema: SignInRuleBodySchema, value: at(['sudo']) },
       { name: 'a terminal rule at a web host', schema: SignInRuleBodySchema, value: at(['github.com']) },
       {
         name: 'a terminal rule at two terminal keys',
         schema: SignInRuleBodySchema,
-        value: at(['sudo@kirin-box', 'su@kirin-box']),
+        value: at(['sudo@studio-box', 'su@studio-box']),
       },
       {
         name: 'a terminal rule typing a username',
@@ -513,12 +513,12 @@ describe('standing sign-in rules: the wire', () => {
       {
         name: 'a page rule pinned to sudo on this machine',
         schema: SignInRuleBodySchema,
-        value: body({ pins: { ...pins, placeKeys: ['sudo@kirin-box'] } }),
+        value: body({ pins: { ...pins, placeKeys: ['sudo@studio-box'] } }),
       },
       {
         name: 'a page rule with a web host beside a terminal key',
         schema: SignInRuleBodySchema,
-        value: body({ pins: { ...pins, placeKeys: ['github.com', 'su@kirin-box'] } }),
+        value: body({ pins: { ...pins, placeKeys: ['github.com', 'su@studio-box'] } }),
       },
       {
         name: 'a surface this build does not know',
@@ -526,9 +526,9 @@ describe('standing sign-in rules: the wire', () => {
         value: { ...body(), surface: 'ssh' },
       },
     ]);
-    should(rules.signInRuleKeysFit('terminal', ['sudo@kirin-box'])).be.true();
+    should(rules.signInRuleKeysFit('terminal', ['sudo@studio-box'])).be.true();
     should(rules.signInRuleKeysFit('terminal', [])).be.false();
-    should(rules.signInRuleKeysFit('page', ['sudo@kirin-box'])).be.false();
+    should(rules.signInRuleKeysFit('page', ['sudo@studio-box'])).be.false();
   });
 
   it('should sign the surface: a terminal rule’s bytes say so, and no page bytes ever read as a terminal rule', () => {
@@ -565,14 +565,14 @@ describe('standing sign-in rules: the wire', () => {
 
   it('should flag a terminal rule root, and only a terminal rule, in the view and the stage (secrev-1268 N1)', () => {
     // Arrange
-    const sudoPlace = { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } as const;
+    const sudoPlace = { kind: 'terminal', tool: 'sudo', host: 'studio-box' } as const;
     const sudoStaged = {
       ...staged,
       place: sudoPlace,
       fields: ['password'],
       totp: false,
       root: true,
-      rows: [{ label: 'Machine', value: 'kirin-box' }, ...staged.rows.slice(2, 6)],
+      rows: [{ label: 'Machine', value: 'studio-box' }, ...staged.rows.slice(2, 6)],
     };
     const sudoView = { ...view, place: sudoPlace, fields: ['password'], flags: ['root'] };
 
@@ -594,7 +594,10 @@ describe('standing sign-in rules: the wire', () => {
       {
         name: 'an ssh stage',
         schema: SignInRuleStagedSchema,
-        value: { ...sudoStaged, place: { kind: 'terminal', tool: 'ssh', host: 'kirin-box', dest: 'prod.example.com' } },
+        value: {
+          ...sudoStaged,
+          place: { kind: 'terminal', tool: 'ssh', host: 'studio-box', dest: 'prod.example.com' },
+        },
       },
       { name: 'a sudo view not flagged root', schema: SignInRuleViewSchema, value: { ...sudoView, flags: [] } },
       { name: 'a page view flagged root', schema: SignInRuleViewSchema, value: { ...view, flags: ['root'] } },
@@ -1041,7 +1044,7 @@ describe('standing sign-in rules: what the owner sees and sends', () => {
       {
         name: 'a terminal place',
         schema: SignInRuleViewSchema,
-        value: { ...view, place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } },
+        value: { ...view, place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' } },
       },
       { name: 'a staged code the totp flag hides', schema: SignInRuleStagedSchema, value: { ...staged, totp: false } },
       {
@@ -1139,14 +1142,14 @@ describe('standing sign-in rules: review fixes (secrev-1271)', () => {
       {
         name: 'a staged rule for a terminal, typing a username and a code',
         schema: SignInRuleStagedSchema,
-        value: { ...staged, place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' }, root: true },
+        value: { ...staged, place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' }, root: true },
       },
       {
         name: 'a stage view for a terminal, typing a username and a code',
         schema: rules.SignInRuleStageViewSchema,
         value: {
           ...staged,
-          place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+          place: { kind: 'terminal', tool: 'sudo', host: 'studio-box' },
           root: true,
           state: 'waiting',
         },
@@ -1154,7 +1157,7 @@ describe('standing sign-in rules: review fixes (secrev-1271)', () => {
       {
         name: 'an account with no label',
         schema: SignInRuleStagedSchema,
-        value: { ...staged, account: { id: 'GITHUB_KIRINNEE' } },
+        value: { ...staged, account: { id: 'GITHUB_SAM_OSS' } },
       },
     ]);
   });
@@ -1243,26 +1246,26 @@ describe('standing sign-in rules: review fixes (secrev-1271)', () => {
 const words = (extra: Partial<rules.SignInRuleWordsFacts> = {}): ReturnType<typeof rules.signInRuleWords> =>
   rules.signInRuleWords({
     fields: ['username', 'password'],
-    account: { id: 'GITHUB_KIRINNEE', label: 'GitHub' },
+    account: { id: 'GITHUB_SAM_OSS', label: 'GitHub' },
     place: { kind: 'site', domains: ['github.com', 'login.github.com'], match: [] },
     scope: { kind: 'any' },
     expiresAt: EXPIRES,
     revision: 1,
     ...extra,
   });
-const sudo = { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } as const;
+const sudo = { kind: 'terminal', tool: 'sudo', host: 'studio-box' } as const;
 const labels = (result: ReturnType<typeof words>): string[] => result.rows.map(row => row.label);
 
 describe('standing sign-in rules: the words of a rule', () => {
   it('should say a page rule in one plain line and the facts the passkey binds, in order', () => {
     // Act
-    const result = words({ username: 'kirinnee' });
+    const result = words({ username: 'sam-oss' });
 
     // Assert
     should(result.does).equal('Ferretry signs in to github.com as GitHub for any ferret, without asking.');
     should(result.rows).deepEqual([
       { label: 'Site', value: 'github.com, login.github.com' },
-      { label: 'Account', value: 'GitHub · kirinnee' },
+      { label: 'Account', value: 'GitHub · sam-oss' },
       { label: 'Types', value: 'username and password' },
       { label: 'Who', value: 'Any ferret on this machine' },
       { label: 'Until', value: '2026-12-01 14:00 UTC' },
@@ -1272,27 +1275,27 @@ describe('standing sign-in rules: the words of a rule', () => {
 
   it('should name the account of a page rule by label and username, so two accounts of one label read apart', () => {
     // Act
-    const one = words({ username: 'kirinnee', account: { id: 'GITHUB_ONE', label: 'GitHub' } });
-    const other = words({ username: 'work@atomi.cloud', account: { id: 'GITHUB_TWO', label: 'GitHub' } });
+    const one = words({ username: 'sam-oss', account: { id: 'GITHUB_ONE', label: 'GitHub' } });
+    const other = words({ username: 'work@acorn.example', account: { id: 'GITHUB_TWO', label: 'GitHub' } });
     const unnamed = words();
 
     // Assert
-    should(one.rows.find(row => row.label === 'Account')?.value).equal('GitHub · kirinnee');
-    should(other.rows.find(row => row.label === 'Account')?.value).equal('GitHub · work@atomi.cloud');
+    should(one.rows.find(row => row.label === 'Account')?.value).equal('GitHub · sam-oss');
+    should(other.rows.find(row => row.label === 'Account')?.value).equal('GitHub · work@acorn.example');
     should(unnamed.rows.find(row => row.label === 'Account')?.value).equal('GitHub');
-    should(labels(words({ place: sudo, fields: ['password'], username: 'kirin' }))).not.containEql('Account');
+    should(labels(words({ place: sudo, fields: ['password'], username: 'sam' }))).not.containEql('Account');
   });
 
   it('should say a terminal rule as the password of the tool on the machine, yours or the account’s', () => {
     // Act
     const mine = words({ fields: ['password'], place: sudo, expiresAt: '2026-11-02T09:55:00.000Z' });
-    const theirs = words({ fields: ['password'], place: sudo, username: 'kirin' });
+    const theirs = words({ fields: ['password'], place: sudo, username: 'sam' });
 
     // Assert
-    should(mine.does).equal('Ferretry types your sudo password for any ferret on kirin-box, without asking.');
-    should(theirs.does).equal("Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.");
+    should(mine.does).equal('Ferretry types your sudo password for any ferret on studio-box, without asking.');
+    should(theirs.does).equal("Ferretry types sam's sudo password for any ferret on studio-box, without asking.");
     should(mine.rows.slice(0, 2)).deepEqual([
-      { label: 'Machine', value: 'kirin-box' },
+      { label: 'Machine', value: 'studio-box' },
       { label: 'Types', value: 'the sudo password' },
     ]);
     should(mine.rows.find(row => row.label === 'Until')).deepEqual({ label: 'Until', value: '2026-11-02 09:55 UTC' });
@@ -1309,7 +1312,7 @@ describe('standing sign-in rules: the words of a rule', () => {
     );
     should(project.rows.find(row => row.label === 'Who')?.value).equal(`Ferrets in board project ${PROJECT}`);
     should(session.does).equal(
-      "Ferretry types your sudo password for one session's ferrets on kirin-box, without asking.",
+      "Ferretry types your sudo password for one session's ferrets on studio-box, without asking.",
     );
     should(session.rows.find(row => row.label === 'Who')?.value).equal('Session mvx-1');
   });
@@ -1350,9 +1353,9 @@ describe('standing sign-in rules: the words of a rule', () => {
     const long = 'G'.repeat(400);
 
     // Act
-    const result = words({ account: { id: 'GITHUB_KIRINNEE', label: messy } });
+    const result = words({ account: { id: 'GITHUB_SAM_OSS', label: messy } });
     const clipped = words({
-      account: { id: 'GITHUB_KIRINNEE', label: long },
+      account: { id: 'GITHUB_SAM_OSS', label: long },
       scope: { kind: 'session', session: long },
     });
 
@@ -1393,7 +1396,7 @@ describe('standing sign-in rules: the 2FA key a listed rule names', () => {
 describe('standing sign-in rules: the rows the passkey binds are strict', () => {
   const without = (label: string): typeof staged.rows => staged.rows.filter(row => row.label !== label);
   const sudoStagedRows = [
-    { label: 'Machine', value: 'kirin-box' },
+    { label: 'Machine', value: 'studio-box' },
     { label: 'Types', value: 'the sudo password' },
     { label: 'Who', value: 'Any ferret on this machine' },
     { label: 'Until', value: '2026-12-01 14:00 UTC' },
@@ -1405,7 +1408,7 @@ describe('standing sign-in rules: the rows the passkey binds are strict', () => 
     fields: ['password'],
     totp: false,
     root: true,
-    does: 'Ferretry types your sudo password for any ferret on kirin-box, without asking.',
+    does: 'Ferretry types your sudo password for any ferret on studio-box, without asking.',
     rows: sudoStagedRows,
   };
 
@@ -1427,7 +1430,7 @@ describe('standing sign-in rules: the rows the passkey binds are strict', () => 
       {
         name: 'a Machine row on a page rule',
         schema: SignInRuleStagedSchema,
-        value: { ...staged, rows: [{ label: 'Machine', value: 'kirin-box' }, ...staged.rows.slice(1)] },
+        value: { ...staged, rows: [{ label: 'Machine', value: 'studio-box' }, ...staged.rows.slice(1)] },
       },
       {
         name: 'a Site row on a terminal rule',
@@ -1437,7 +1440,7 @@ describe('standing sign-in rules: the rows the passkey binds are strict', () => 
       {
         name: 'both a Site and a Machine row',
         schema: SignInRuleStagedSchema,
-        value: { ...staged, rows: [{ label: 'Machine', value: 'kirin-box' }, ...staged.rows] },
+        value: { ...staged, rows: [{ label: 'Machine', value: 'studio-box' }, ...staged.rows] },
       },
       {
         name: 'three notes',
@@ -1470,7 +1473,7 @@ describe('standing sign-in rules: the rows the passkey binds are strict', () => 
       {
         name: 'an Account row on a terminal rule',
         schema: SignInRuleStagedSchema,
-        value: { ...sudoStaged, rows: [...sudoStagedRows, { label: 'Account', value: 'kirin' }] },
+        value: { ...sudoStaged, rows: [...sudoStagedRows, { label: 'Account', value: 'sam' }] },
       },
       {
         name: 'a code rule with no Code key row',

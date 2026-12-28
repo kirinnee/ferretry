@@ -89,12 +89,7 @@ export { FY_RENDER_LIMITS, FY_RENDER_SANDBOX_LIMITS };
 export { FY_RENDER_IMAGE_MIMES, FY_RENDER_MEDIA_TYPES } from '../../contract/fy-render.ts';
 export type { FyRenderImageMime, FyRenderMediaType } from '../../contract/fy-render.ts';
 
-/**
- * The attribute on the `<code>` of the fence node the hypermedia reader hands the fence door (`fences.tsx`): the only
- * mark the door trusts. The reader decides a fence is exactly `fy-render` (CommonMark's own boundaries,
- * `hypermedia/fence-boundaries.ts`) before it makes the node.
- */
-export const FY_RENDER_FENCE_ATTRIBUTE = 'data-fy-render-fence';
+export { FY_RENDER_FENCE_ATTRIBUTE } from './fy-render-attribute.ts';
 
 /**
  * Where a media block's bytes live, and nothing else.

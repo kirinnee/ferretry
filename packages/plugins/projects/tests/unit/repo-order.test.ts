@@ -11,8 +11,8 @@ import {
 
 describe('repoAddressOf', () => {
   test.each([
-    ['https://github.com/AtomiCloud/Zinc', 'atomicloud/zinc'],
-    ['https://github.com/AtomiCloud/zinc.git', 'atomicloud/zinc'],
+    ['https://github.com/AcmeHarbor/Zinc', 'acmeharbor/zinc'],
+    ['https://github.com/AcmeHarbor/zinc.git', 'acmeharbor/zinc'],
     ['https://github.com/o/n/', 'o/n'],
   ])('reads owner/name from %s', (remote, address) => expect(repoAddressOf(remote)).toBe(address));
 
@@ -76,5 +76,17 @@ describe('the repo order in a project settings file', () => {
 
   test('widens nothing, so no edit of it waits for the owner', () => {
     expect(projectSettingsLoosens({}, { repos: { order: ['o/a', 'o/b'] } })).toEqual([]);
+  });
+
+  test('a merge order lists at most 100 repositories, in a request and in the settings file, and says what happens to the rest', () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, n) => `o/r${String(n)}`);
+    expect(SetRepoOrderRequestSchema.safeParse({ order: lines(100) }).success).toBe(true);
+    const over = SetRepoOrderRequestSchema.safeParse({ order: lines(101) });
+    expect(over.success).toBe(false);
+    expect(over.error?.issues[0]?.message).toBe(
+      'A merge order lists at most 100 repositories; the others merge in the order they were found.',
+    );
+    expect(ProjectSettingsSchema.safeParse({ repos: { order: lines(100) } }).success).toBe(true);
+    expect(ProjectSettingsSchema.safeParse({ repos: { order: lines(101) } }).success).toBe(false);
   });
 });

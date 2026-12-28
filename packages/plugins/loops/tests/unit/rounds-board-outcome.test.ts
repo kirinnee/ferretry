@@ -9,8 +9,11 @@ import { workSpecOf } from '../../../board/contract/index.ts';
 import { boardTask, NOW } from '../../../board/tests/support/board.ts';
 import { roundWork, workWorld } from '../../../board/tests/support/work.ts';
 import { triage } from '../../../board/tests/unit/work/fixtures.ts';
+import { heldAskKey, loopsAskCardOf } from '../../contract/index.ts';
 import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
+import { tripKey } from '../../daemon/lib/rounds/breaker.ts';
 import { judgePassedOn } from '../../daemon/lib/rounds/judged.ts';
+import { itemsRig } from '../support/items-rig.ts';
 import { HEAD_A, HEAD_B, HEAD_C, SPEC } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
@@ -51,6 +54,9 @@ async function composed(over: object = {}, setup?: Setup) {
   return { run, world, stage, adapter };
 }
 
+/** The Board's own key of the trip the helper below makes: the third round, the first run. */
+const TRIP_KEY = 'loops.trip:F12:g1:3';
+
 const trip = async (run: Awaited<ReturnType<typeof composed>>['run']) => {
   for (const [index, head] of [HEAD_A, HEAD_B, HEAD_C].entries()) {
     const round = index + 1;
@@ -72,22 +78,24 @@ describe('a judged pass builds the task on the real Board', () => {
     expect((await run.run())?.state).toBe('passed');
     expect(run.fakes.warnings.filter(message => message.includes('could not be delivered'))).toEqual([]);
     expect(await stage()).toBe('built');
-    expect(run.fakes.sent.find(each => each.sendId.endsWith(':pass'))?.message).toContain('is moved to built');
+    expect(run.fakes.sent.find(each => each.sendId.endsWith(':pass'))?.message).toContain('The task is built.');
     const verdicts = await run.rounds.verdicts('F12', 1);
     expect(verdicts.length).toBeGreaterThan(0);
   });
 });
 
 describe('a breaker trip stalls the task and keeps it stalled', () => {
-  test('the trip stalls the Board task, raises ONE Inbox item and a second round start is refused', async () => {
+  test('the trip stalls the Board task, tells the lead, raises no Inbox item itself, and a second round start is refused', async () => {
     const { run, stage, world } = await composed();
     await trip(run);
 
     expect((await run.run())?.state).toBe('tripped');
-    expect(run.fakes.asked.size).toBe(1);
     expect(await stage()).toBe('stalled');
     const hold = world.store.cards.get('F12' as never)?.work.ownerHold;
-    expect(hold?.ask).toBe([...run.fakes.asked.keys()][0]);
+    expect(hold?.ask).toBe(TRIP_KEY);
+    expect(run.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message).toContain(
+      'the owner has one item (More rounds | New spec | Drop it)',
+    );
 
     // a start of rounds again is refused until the owner's disposition: the task is not at work
     const request = { folder: '/work/lead', runtimes: CONFIG.runtimes, repo: CONFIG.repo, branch: CONFIG.branch };
@@ -110,6 +118,49 @@ describe('a breaker trip stalls the task and keeps it stalled', () => {
   });
 });
 
+describe('a loop that broke reaches the owner for every kind of task', () => {
+  const KINDS = [
+    ['F12', 'feature'],
+    ['B12', 'bug'],
+    ['I12', 'infra'],
+    ['C12', 'chore'],
+  ] as const;
+  for (const [id, kind] of KINDS)
+    test(`${id}: from the trip to the item to the owner's answer`, async () => {
+      const { adapter, world } = await composed({ id, kind });
+      const ask = tripKey(id, 1, 2);
+      expect(await adapter.stage(id, { stage: 'stalled', words: 'Two rounds did not finish.', ask })).toEqual({
+        moved: true,
+      });
+
+      const { items, itemsList, told, world: played } = itemsRig();
+      const look = async () => {
+        const hold = await adapter.hold(id);
+        if (hold !== undefined) played.holds.set(id, hold);
+        await items.reconcile();
+      };
+      played.tripped = [{ task: id, generation: 1, lead: 'fy-lead' }];
+      played.leads.set(id, 'fy-lead');
+      await look();
+      const [item] = itemsList();
+      expect(item).toMatchObject({ key: heldAskKey(id, 1, 2), state: 'open' });
+      const card = loopsAskCardOf(item?.key);
+      if (card?.kind !== 'held') throw new Error('the item draws no buttons');
+
+      await world.work.hold(id as never, { ask: card.hold, choice: 'more-rounds' }, { kind: 'owner' });
+      await look();
+      expect(world.store.cards.get(id as never)?.work).toMatchObject({ stage: 'work' });
+      expect(itemsList().map(each => each.state)).toEqual(['answered']);
+      expect(told.map(each => each.ferret)).toEqual(['fy-lead']);
+    });
+
+  test('a trip the board cannot read is refused in words, never with the schema of it', async () => {
+    const { adapter } = await composed();
+    const refused = await adapter.stage('F12', { stage: 'stalled', words: 'same needs', ask: 'loops.trip:X12:g1:2' });
+    expect(refused).toEqual({ moved: false, reason: 'the board cannot read the trip: it does not know this ask' });
+  });
+});
+
 describe('a breaker trip is applied to the Board once, whatever is delivered again', () => {
   const OWNER = { kind: 'owner' } as const;
 
@@ -128,20 +179,20 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
 
     expect((await run.run())?.state).toBe('tripped');
     expect(await stage()).toBe('stalled');
-    expect(world.store.cards.get('F12' as never)?.work.ownerHold?.ask).toBe([...run.fakes.asked.keys()][0]);
+    expect(world.store.cards.get('F12' as never)?.work.ownerHold?.ask).toBe(TRIP_KEY);
   });
 
-  test('an Inbox answer lost after the owner resumed the task does not stall it again', async () => {
+  test('a lead who could not be told while the owner resumed the task does not see the task stalled again', async () => {
     let lost = true;
     const { run, stage, world } = await composed({}, (fakes, held) => {
-      fakes.inbox = {
-        raise: async ask => {
-          fakes.asked.set(ask.key, ask);
-          if (!lost) return;
+      const real = fakes.wake;
+      fakes.wake = {
+        send: async (ferret, sendId, message) => {
+          if (!lost) return await real.send(ferret, sendId, message);
           lost = false;
-          // the Inbox saved the item, the owner chose "more rounds" and freed the task, and then the response was lost
+          // the Board was moved and the hold put on, the owner chose "more rounds" and freed the task, and then the send failed
           await held.work.move('F12' as never, { stage: 'work', reason: 'owner: more rounds' }, OWNER);
-          throw new Error('the Inbox answer was lost');
+          return false;
         },
       };
     });
@@ -151,11 +202,14 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     expect(lost).toBe(false);
     expect(await stage()).toBe('work');
     expect(world.store.cards.get('F12' as never)?.work.ownerHold).toBeUndefined();
-    expect(run.fakes.asked.size).toBe(1);
-    expect(run.fakes.warnings.filter(message => message.includes('could not be delivered'))).toHaveLength(1);
+    // Two moves, never three: the trip stalled it once, the owner freed it, and the late delivery did not stall it again.
+    const moves = world.store.cards.get('F12' as never)?.history.filter(event => event.type === 'staged') ?? [];
+    expect(moves.map(event => ('to' in event ? event.to : undefined))).toEqual(['stalled', 'work']);
+    // R2-1b: the owner had already answered (the hold is gone) when the lead came back, so "wait for his answer" is no longer told.
+    expect(run.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(0);
   });
 
-  test('a trip refused after the task reached Built tells the Inbox the Board refusal without a stalled command', async () => {
+  test('a trip refused after the task reached Built tells the lead the Board refusal, and no hold is claimed', async () => {
     const { run, stage } = await composed({}, (fakes, held, adapter) => {
       fakes.board = {
         ...adapter,
@@ -167,19 +221,9 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     });
     await trip(run);
     expect(await stage()).toBe('built');
-    const ask = [...run.fakes.asked.values()][0];
-    expect(ask?.why).not.toContain('fy task stage');
-    expect(ask?.context).not.toContain('The task is stalled');
-    expect(ask?.context).toContain('at built');
-    expect(run.fakes.asked.size).toBe(1);
-  });
-
-  test('the trip tells the owner how to free the task, with the real task id', async () => {
-    const { run } = await composed();
-    await trip(run);
-
-    const ask = [...run.fakes.asked.values()][0];
-    expect(ask?.context).toContain('run `fy task stage F12 work`');
+    const told = run.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message;
+    expect(told).toContain('F12 was NOT moved to stalled');
+    expect(told).not.toContain('held for the owner');
   });
 });
 

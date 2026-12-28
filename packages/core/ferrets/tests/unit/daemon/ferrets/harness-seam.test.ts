@@ -152,15 +152,15 @@ describe('harness-refusals: deliver ANSWERS a closed refusal taxonomy instead of
 });
 
 describe('ruling #45 (b): a long queued message with nowhere to be written is refused, never pasted inline', () => {
-  test('ruling #45 no session folder bound: a 1001-char queue answers plugin_unavailable and types nothing; 1000 still goes inline', async () => {
+  test('ruling #45 no session folder bound: a 501-char queue answers plugin_unavailable and types nothing; 500 still goes inline', async () => {
     const f = await running();
-    expect(await f.seam.queue('z'.repeat(1_001), { sendId: 'send-1' })).toEqual({
+    expect(await f.seam.queue('z'.repeat(501), { sendId: 'send-1' })).toEqual({
       ok: false,
       error: { refused: 'plugin_unavailable' },
     });
     expect(f.runner.queued).toEqual([]);
-    expect(await f.seam.queue('z'.repeat(1_000))).toEqual({ ok: true, value: 'held' });
-    expect(f.runner.queued.map(entry => entry.text)).toEqual(['z'.repeat(1_000)]);
+    expect(await f.seam.queue('z'.repeat(500))).toEqual({ ok: true, value: 'held' });
+    expect(f.runner.queued.map(entry => entry.text)).toEqual(['z'.repeat(500)]);
   });
 
   test('ruling #45 a file that cannot be written is a refusal that typed nothing, quoting nothing of the message', async () => {
@@ -294,7 +294,13 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'transcript',
     'transcriptBytes',
   ]);
-  expect(Object.keys(f.seam.transcript).sort()).toEqual(['find', 'follow', 'read', 'readCovering']);
+  expect(Object.keys(f.seam.transcript).sort()).toEqual([
+    'find',
+    'follow',
+    'newerConversations',
+    'read',
+    'readCovering',
+  ]);
 });
 
 test('decision 18: a ferret that stopped since has no pane to act on', async () => {
@@ -351,6 +357,29 @@ test('decision 18: a harness with no readCovering reads the whole conversation, 
     covered: true,
   });
   expect(reads).toEqual([[f.id]]);
+});
+
+test('a harness’s own newerConversations is bound to this ferret, and one that has none names no conversation', async () => {
+  const f = await running();
+  const since = '2026-11-07T00:00:00.000Z' as never;
+  const asked: unknown[][] = [];
+  (f.harness as { transcript: unknown }).transcript = {
+    read: async () => [],
+    newerConversations: async (...args: unknown[]) => {
+      asked.push(args);
+      return ['conv-2'];
+    },
+    follow: async function* () {},
+    find: async () => undefined,
+  };
+  expect(await f.seam.transcript.newerConversations?.(since)).toEqual(['conv-2']);
+  expect(asked).toEqual([[f.id, since]]);
+  (f.harness as { transcript: unknown }).transcript = {
+    read: async () => [],
+    follow: async function* () {},
+    find: async () => undefined,
+  };
+  expect(await f.seam.transcript.newerConversations?.(since)).toEqual([]);
 });
 
 test('decision 18: a ferret’s own seam reads only ITS OWN transcript, never another ferret’s', async () => {

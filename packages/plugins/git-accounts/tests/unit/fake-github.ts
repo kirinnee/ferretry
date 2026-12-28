@@ -38,6 +38,10 @@ export class FakeGithub {
   deleteThrows = new Set<string>();
   /** When set, every answer carries a `Retry-After` of this text (a secondary limit asking a caller to wait). */
   retryAfter: string | undefined = undefined;
+  /** What `/user/repos` answers (one page); undefined = the catch-all answer. */
+  repos: unknown[] | undefined = undefined;
+  /** What a GET of a repository's things answers, by path; one that is not here gets the catch-all. */
+  readonly things = new Map<string, unknown>();
   #polls = 0;
 
   readonly fetch = async (url: URL, init?: RequestInit): Promise<Response> => {
@@ -100,6 +104,11 @@ export class FakeGithub {
     }
     if (this.reflect && url.host === 'api.github.com' && url.pathname === '/html')
       return new Response(`<p>${headers.get('authorization')}</p>`, { headers: { 'content-type': 'text/html' } });
+    // The repository list: plain arrays with no next page, when a test sets them.
+    if (url.host === 'api.github.com' && url.pathname === '/user/repos' && this.repos !== undefined)
+      return new Response(JSON.stringify(this.repos), { headers: { 'content-type': 'application/json' } });
+    if (url.host === 'api.github.com' && url.pathname === '/user/orgs' && this.repos !== undefined)
+      return new Response('[]', { headers: { 'content-type': 'application/json' } });
     if (url.host === 'api.github.com' && url.pathname === '/user' && init?.method !== 'DELETE')
       return json(this.user, this.userStatus);
     if (url.host === 'api.github.com' && init?.method === 'DELETE' && this.deleteThrows.has(url.pathname))
@@ -116,6 +125,10 @@ export class FakeGithub {
       });
     }
     if (url.host === 'productionresultssa1.blob.core.windows.net') return new Response(this.logText);
+    if (url.host === 'api.github.com' && this.things.has(url.pathname)) {
+      const thing = this.things.get(url.pathname);
+      return thing === null ? json({ message: 'Not Found' }, 404) : json(thing);
+    }
     if (url.host === 'api.github.com') return json({ ok: true, path: url.pathname });
     return new Response('not found', { status: 404 });
   };

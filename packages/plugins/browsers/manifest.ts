@@ -1,6 +1,7 @@
 import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb } from '@ferretry/kernel/manifest';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { AgentControlPort, FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { browsersLoosens } from './contract/config-loosens.ts';
 import { InputTargets, VaultPort } from '@ferretry/core-vault/contract';
@@ -92,6 +93,11 @@ export default definePlugin({
     remotes: RemotesPort,
     /** The proxy pool (X3): off or unbound, no identity uses the pool and a launch goes as it did before; one that asked for the pool refuses. */
     proxies: ProxiesPort,
+    /**
+     * The owner's agenda: ONE item when a ferret finds no Chrome ("Install Google Chrome on <computer>?"), closed by the daemon when
+     * Chrome is there. Off or unbound, the ferret keeps today's sentence and no item is raised.
+     */
+    asks: AsksPortV2,
   },
   /**
    * The Vault: input requests raised from a page (`browser_request_input`), and what a ferret did to a page and where
@@ -753,6 +759,8 @@ export default definePlugin({
       panel('ferrets.list-row-mark', { id: 'page-opened', order: 30 }),
       // Settings › This device › Open links in (S-0519): where a tap on an external link opens.
       panel('device.settings', { id: 'open-links-in', order: 25 }),
+      // Settings › This device › Picture in Browser: Automatic, Sharp, Smooth or Save data, for how the browser tab is drawn on this device.
+      panel('device.settings', { id: 'browser-picture', order: 26 }),
     ],
     settings: [settingsTab('browser', { icon: 'globe', group: 'tools', label: 'Browser', order: 55 })],
     renderers: [renderer('reference', { prefix: '%browser' })],

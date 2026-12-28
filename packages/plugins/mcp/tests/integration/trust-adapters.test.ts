@@ -8,8 +8,10 @@ import {
   type McpCatalogStateFile,
   type McpTrustConfig,
   orgLoosening,
+  orgLooseningBefore,
 } from '../../contract/index.ts';
 import { gitRepoFacts } from '../../daemon/adapters/git-repo-facts.ts';
+import { coversOf } from '../../daemon/lib/catalog/trust.ts';
 import { ConfigTrustOrgs } from '../../daemon/adapters/trust-orgs.ts';
 import { repoIdentity } from '../../daemon/lib/catalog/repo-identity.ts';
 import { McpCatalog } from '../../daemon/lib/catalog/service.ts';
@@ -57,7 +59,7 @@ beforeAll(async () => {
   await mkdir(join(scratch, 'plain'));
   await mkdir(join(scratch, 'app'));
   await run(['init', '-b', 'main'], join(scratch, 'app'));
-  await run(['remote', 'add', 'origin', 'git@github.com:Liftoff/app.git'], join(scratch, 'app'));
+  await run(['remote', 'add', 'origin', 'git@github.com:Office/app.git'], join(scratch, 'app'));
   await commit(join(scratch, 'app'));
   await run(['worktree', 'add', '-b', 'feature/x', join(scratch, 'app-wt')], join(scratch, 'app'));
   await run(['worktree', 'add', '--detach', join(scratch, 'app-detached')], join(scratch, 'app'));
@@ -69,6 +71,20 @@ afterAll(async () => {
 });
 
 describe('what git says about a folder', () => {
+  test('FINDING (open, for the owner of the trust rule): a folder with a MADE-UP remote that names a trusted organization is covered by it', async () => {
+    // Nobody checks the remote against GitHub: `git init` and one `git remote add` is all it takes, so the organization's yes reaches
+    // a folder the organization never owned. The held sentence says so ("every folder whose GitHub remote names O").
+    const made = join(scratch, 'made-up');
+    await mkdir(made);
+    await run(['init', '-b', 'main'], made);
+    await run(['remote', 'add', 'origin', 'https://github.com/Example-Org/not-theirs.git'], made);
+
+    const identity = repoIdentity(await gitRepoFacts(spawn, realpath)(made));
+
+    expect(coversOf({}, identity, ['example-org']).map(cover => cover.scope)).toEqual(['org']);
+    expect(coversOf({}, identity, ['acme'])).toEqual([]);
+  });
+
   test('a clone is its common directory, its origin and its branch; a worktree shares the first two', async () => {
     const facts = gitRepoFacts(spawn, realpath);
     const main = await facts(join(scratch, 'app'));
@@ -77,7 +93,7 @@ describe('what git says about a folder', () => {
     expect(main).toEqual({
       common: join(scratch, 'app', '.git'),
       top: join(scratch, 'app'),
-      origin: 'git@github.com:Liftoff/app.git',
+      origin: 'git@github.com:Office/app.git',
       branch: 'main',
     });
     expect(worktree).toMatchObject({
@@ -87,7 +103,7 @@ describe('what git says about a folder', () => {
       branch: 'feature/x',
     });
     expect(repoIdentity(worktree).key).toBe(repoIdentity(main).key);
-    expect(repoIdentity(main).key).toBe('github.com/liftoff/app');
+    expect(repoIdentity(main).key).toBe('github.com/office/app');
   });
 
   test('a detached worktree has no branch, a repository with no origin has none, and a folder git does not know is its own', async () => {
@@ -104,7 +120,7 @@ describe('what git says about a folder', () => {
     const facts = gitRepoFacts(spawn, realpath);
     const app = join(scratch, 'app');
     const own = await facts(app);
-    expect(own.origin).toBe('git@github.com:Liftoff/app.git');
+    expect(own.origin).toBe('git@github.com:Office/app.git');
 
     // `gitdir: <clone>/.git`: git then answers with the clone's common directory, origin and branch.
     const forged = join(scratch, 'forged');
@@ -256,26 +272,31 @@ function fakeConfig(initial: McpTrustConfig | undefined) {
       state = 'held';
       heldSentences = orgs.map(orgLoosening);
     },
+    /** A change already waiting when this build opened the home: it carries the words the earlier build held it under. */
+    holdUnderOldWords: (...orgs: readonly string[]) => {
+      state = 'held';
+      heldSentences = orgs.map(orgLooseningBefore);
+    },
   };
 }
 
 describe('the organization allowlist through the config port', () => {
   test('reads what is in effect: the organizations listed, none when there is no file', () => {
-    expect(new ConfigTrustOrgs(fakeConfig({ orgs: ['liftoff', 'Other'] }).port).effective()).toEqual([
-      'liftoff',
+    expect(new ConfigTrustOrgs(fakeConfig({ orgs: ['office', 'Other'] }).port).effective()).toEqual([
+      'office',
       'Other',
     ]);
     expect(new ConfigTrustOrgs(fakeConfig(undefined).port).effective()).toEqual([]);
   });
 
   test('adding writes only the orgs key, in effect or held for the owner; listing it again replaces its entry', async () => {
-    const config = fakeConfig({ orgs: ['Liftoff'] });
+    const config = fakeConfig({ orgs: ['Office'] });
     const orgs = new ConfigTrustOrgs(config.port);
 
     expect(await orgs.add('other')).toBe('in-effect');
-    expect(config.writes.at(-1)).toEqual({ orgs: ['Liftoff', 'other'] });
-    expect(await orgs.add('liftoff')).toBe('in-effect');
-    expect(config.writes.at(-1)).toEqual({ orgs: ['other', 'liftoff'] });
+    expect(config.writes.at(-1)).toEqual({ orgs: ['Office', 'other'] });
+    expect(await orgs.add('office')).toBe('in-effect');
+    expect(config.writes.at(-1)).toEqual({ orgs: ['other', 'office'] });
 
     config.answer({ kind: 'held', etag: 'e2', id: 'h1', sentences: ['x'] });
     expect(await orgs.add('third')).toBe('held');
@@ -283,7 +304,18 @@ describe('the organization allowlist through the config port', () => {
     expect(orgs.held('third')).toBe(true);
     // Only the organization whose addition is held waits (the sentence names it, in any letter case).
     expect(orgs.held('Third')).toBe(true);
-    expect(orgs.held('liftoff')).toBe(false);
+    expect(orgs.held('office')).toBe(false);
+  });
+
+  test('an addition that was already waiting under the earlier words is still seen as waiting (the update loses no hold)', () => {
+    const config = fakeConfig({ orgs: [] });
+    const orgs = new ConfigTrustOrgs(config.port);
+
+    config.holdUnderOldWords('third');
+
+    expect(orgs.held('third')).toBe(true);
+    expect(orgs.held('Third')).toBe(true);
+    expect(orgs.held('acme')).toBe(false);
   });
 
   test('taking an organization out is a write of the narrower list', async () => {
@@ -300,7 +332,7 @@ describe('the organization allowlist through the config port', () => {
     const orgs = new ConfigTrustOrgs(config.port);
 
     config.answer({ kind: 'conflict' });
-    await expect(orgs.add('liftoff')).rejects.toThrow('changed while it was being written');
+    await expect(orgs.add('office')).rejects.toThrow('changed while it was being written');
     config.answer({
       kind: 'refused',
       reason: 'schema',

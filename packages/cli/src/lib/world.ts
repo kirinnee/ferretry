@@ -79,12 +79,19 @@ export interface CliWorld {
   /** Starts the daemon now (`fy daemon start`). */
   launch(): Promise<LaunchResult>;
   /**
+   * Why this `fy` may not work with its home (a folder of an older Ferretry, refused by the kernel's `decideHome`) with the way
+   * back for how this program was installed, or `undefined` when the home is fine. Reads only. Absent in a world that has no home to look at.
+   */
+  foreignHome?(options?: { readonly actsHere: boolean }): Promise<string | undefined>;
+  /**
    * The daemon's process control (`fy daemon stop|restart|install|uninstall|logs|which|reset`), built (and loaded) for one verb.
    * The verb hands in the two reads that need a connection; this world opens none of its own for them.
    */
   daemon?(reads: DaemonControlReads): Promise<{ readonly controller: DaemonController; exitCode(): number }>;
   /** Asks a person one question on the terminal and reads the line they type. Never used off a terminal. */
   readonly prompt?: IDaemonPrompt;
+  /** Whether standard error, where a question is written, is a terminal. Absent: the world cannot say, and `io.isTty` decides. */
+  readonly stderrIsTty?: boolean;
   /**
    * Reads one line typed at the terminal without echoing it (`fy secret set`): `undefined` when standard input is not a
    * terminal. The value goes to the caller and nowhere else.

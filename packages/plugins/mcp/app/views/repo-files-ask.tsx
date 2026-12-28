@@ -33,6 +33,12 @@ const Saved = ({ context }: { readonly context: string | undefined }) =>
     </pre>
   );
 
+/**
+ * What a person reads after approving while no ferret started at that moment. This ask is open, and it closes only when its
+ * ferret started or stopped waiting, so a ferret still waits: the daemon starts it by itself as soon as it can.
+ */
+const WAITING_WORDS = 'Approved. The ferret starts by itself in a moment. If it does not, open it and press Resume.';
+
 const Said = ({
   children,
   role = 'status',
@@ -64,13 +70,7 @@ export function RepoFilesAskView({
   } = useRead(call => readRepoFiles(client, ferretId, call), [client, ferretId]);
   const { writing, failure, done, approve } = useRepoFilesApprove({ client, ferretId, machineName, refresh });
   if (done !== undefined)
-    return (
-      <Said>
-        {done.resumed === 0
-          ? 'Approved for this repository. No waiting ferret was started just now.'
-          : repoFilesApprovedWords(done.resumed)}
-      </Said>
-    );
+    return <Said>{done.resumed === 0 ? WAITING_WORDS : repoFilesApprovedWords(done.resumed)}</Said>;
   if (unread !== undefined && read === undefined) {
     if (refusalCode(unread) === 'not-found')
       return (
@@ -93,7 +93,32 @@ export function RepoFilesAskView({
     );
   }
   if (read === undefined) return <Said>Reading the files…</Said>;
-  if (read.state === 'approved') return <Said>These files are already approved. The ferret can start.</Said>;
+  // This ask is still open, so a ferret still waits for it: the same approve (same digest) starts it, and changes nothing else.
+  if (read.state === 'approved')
+    return (
+      <section className="kt-panel flex min-w-0 flex-col gap-sm p-panel" data-repo-files-ask="">
+        <p className="m-0 break-words text-meta text-fg" role="status">
+          These files are already approved. The ferret can start.
+        </p>
+        {failure === undefined ? null : <PlainFailureText failure={failure} spot="repo-files" />}
+        {canControl && read.digest !== undefined ? (
+          <div className="flex flex-wrap gap-xs">
+            <Button
+              busy={writing}
+              busyLabel="Starting…"
+              data-repo-files-start=""
+              disabled={writing}
+              onClick={() => void approve(read)}
+              size="sm"
+              type="button"
+              variant="primary"
+            >
+              Start the waiting ferret
+            </Button>
+          </div>
+        ) : null}
+      </section>
+    );
   if (!repoFilesNeedsYou(read)) return <Said>Nothing in this repository’s files needs approval now.</Said>;
   if (read.state === 'unreadable')
     return (
@@ -118,9 +143,7 @@ export function RepoFilesAskView({
           list.
         </p>
       ) : null}
-      <p className="m-0 break-words text-meta text-warn" data-repo-files-line="">
-        {read.line}
-      </p>
+      {/* The ask's own text above this card already says what waits and why; saying it again here would read twice. */}
       <RepoFilesReview read={read} />
       {failure === undefined ? null : <PlainFailureText failure={failure} spot="repo-files" />}
       <p className="m-0 text-meta text-muted" data-repo-files-declined="">
@@ -138,7 +161,7 @@ export function RepoFilesAskView({
             type="button"
             variant="primary"
           >
-            {repoFilesApproveLabel(read.entries.length)}
+            {repoFilesApproveLabel(read.entries)}
           </Button>
         </div>
       ) : (

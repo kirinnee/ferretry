@@ -36,13 +36,13 @@ describe('pairing screen', () => {
     const lines = actual.split('\n');
 
     // Assert
-    should(lines[0]).equal("Scan this with your phone's camera — it opens Ferretry ready to pair.");
-    should(lines[2]).equal('PAIRING CODE');
-    should(lines[3]).equal(`  ${CODE}`);
-    should(actual).containEql('Or scan this compact QR:');
+    should(lines.slice(0, 4)).deepEqual(['At this computer? Open this link:', '', LINK, '']);
+    should(lines[4]).equal("On your phone? Scan this with the phone's camera — it opens Ferretry ready to pair.");
+    should(lines[6]).equal('PAIRING CODE');
+    should(lines[7]).equal(`  ${CODE}`);
+    should(actual).containEql('Scan this compact QR:');
     should(actual).containEql(`  ${QR.split('\n')[0]}`);
-    should(actual).containEql('Or open this link — copy the complete line below:');
-    should(actual).containEql(LINK);
+    should(actual.split(LINK)).have.length(2);
     should(actual).containEql('Expires in 2:00; the code works once.');
     // The code must appear ready to be dictated as well as read.
     should(actual).containEql('  aloud: seven foxtrot three kilo · quebec two november delta');
@@ -56,13 +56,12 @@ describe('pairing screen', () => {
       offer: { kind: 'local-only', link: LOCAL_LINK, notice: localOnlyNotice('http://127.0.0.1:7431') },
     });
 
-    should(actual).not.containEql("Scan this with your phone's camera");
-    should(actual).not.containEql('Or scan this compact QR:');
+    should(actual).not.containEql('On your phone?');
+    should(actual).not.containEql('Scan this compact QR:');
     should(actual).not.containEql(QR.split('\n')[0]);
-    should(actual.split('\n')[0]).containEql('Only a browser on this machine can redeem this link');
+    should(actual.split('\n').slice(0, 3)).deepEqual(['At this computer? Open this link:', '', LOCAL_LINK]);
+    should(actual).containEql('Only a browser on this machine can redeem this link');
     should(actual).containEql('http://127.0.0.1:7431');
-    should(actual).containEql('Open this link in a browser on THIS machine');
-    should(actual).containEql(LOCAL_LINK);
     // Never a dead end: the audience comes with the supported way to pair a phone. Flattened, since the
     // remedy's own wrapping is not what this test is about.
     const flattened = actual.replace(/\s+/gu, ' ');
@@ -90,10 +89,12 @@ describe('pairing screen', () => {
       },
     });
 
-    should(actual.split('\n')[0]).equal("Scan this with your phone's camera — it opens Ferretry ready to pair.");
-    should(actual).containEql('Or scan this compact QR:');
+    should(actual.split('\n')[4]).equal(
+      "On your phone? Scan this with the phone's camera — it opens Ferretry ready to pair.",
+    );
+    should(actual).containEql('Scan this compact QR:');
     should(actual).containEql(`  ${QR.split('\n')[0]}`);
-    should(actual).containEql('Or open this link — copy the complete line below:');
+    should(actual.split('\n')[0]).equal('At this computer? Open this link:');
     should(actual).containEql(LOCAL_LINK);
     // The disclosure: the rendezvous is named and what it can and cannot see.
     should(actual).containEql('wss://relay.example');
@@ -222,11 +223,19 @@ describe('pairing screen', () => {
   });
 
   it('should distinguish a code nobody used from a code whose fate is unknown', () => {
-    should(renderExpired('fy')).equal('The code expired unused. Run `fy pair` for a new one.');
-    const unconfirmed = renderUnconfirmed('fetch failed', 'fy');
+    should(renderExpired('fy pair', 'link')).equal(
+      'The link and its code expired: nobody used them in time. For new ones, run `fy pair`.',
+    );
+    should(renderExpired('fy pair', 'code')).equal(
+      'The code expired: nobody used it in time. For a new one, run `fy pair`.',
+    );
+    should(renderExpired('fy pair --host', 'code')).equal(
+      'The code expired: nobody used it in time. For a new one, run `fy pair --host`.',
+    );
+    const unconfirmed = renderUnconfirmed('fetch failed', 'fy pair');
     should(unconfirmed).containEql('whether anything used it is unknown: fetch failed');
     should(unconfirmed).containEql('Treating it as unpaired');
-    should(unconfirmed).not.containEql('expired unused');
+    should(unconfirmed).not.containEql('nobody used them');
   });
 });
 
@@ -244,8 +253,7 @@ describe('pairing screen, what the new device will hold', () => {
     should(flattened).containEql('`foo pair --limited`');
     should(actual).not.containEql('LIMITED:');
     should(actual).not.containEql('fy ');
-    should(before(actual, 'Or scan this compact QR:')).be.true();
-    should(before(actual, LINK)).be.true();
+    should(before(actual, 'Scan this compact QR:')).be.true();
   });
 
   it('should say a phone code asks for no unlock, from the form the daemon echoed, and name --phone', () => {
@@ -253,7 +261,7 @@ describe('pairing screen, what the new device will hold', () => {
     const flattened = actual.replace(/\s+/gu, ' ');
     should(flattened).containEql('is a PHONE: it is asked for no unlock');
     should(flattened).containEql('`foo pair --phone`');
-    should(actual.indexOf('PHONE')).be.below(actual.indexOf('Or scan this compact QR:'));
+    should(actual.indexOf('PHONE')).be.below(actual.indexOf('Scan this compact QR:'));
   });
 
   it('should say a laptop code unlocks with a passkey, and an echo that names no form reads as a laptop', () => {
@@ -273,7 +281,6 @@ describe('pairing screen, what the new device will hold', () => {
     );
     should(flattened).containEql('`foo device grant`');
     should(flattened).not.containEql('can do anything');
-    should(actual.indexOf('LIMITED:')).be.below(actual.indexOf('Or scan this compact QR:'));
-    should(actual.indexOf('LIMITED:')).be.below(actual.indexOf(LINK));
+    should(actual.indexOf('LIMITED:')).be.below(actual.indexOf('Scan this compact QR:'));
   });
 });

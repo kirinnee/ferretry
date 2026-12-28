@@ -1,5 +1,5 @@
 /**
- * What `config/plugins.yaml` says about the work plugins (Board and Agenda), read by the three places that tell a person
+ * What `config/plugins.yaml` says about the work plugins (Board, Agenda and Topics), read by the three places that tell a person
  * why one is off: `fy plugin on`, `fy daemon status` and the client guard. The daemon picks its plugins at boot, so a
  * file that says "on" and a daemon that says "off" are different facts with different cures (restart, not "turn Work on").
  */

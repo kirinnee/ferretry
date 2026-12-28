@@ -46,11 +46,32 @@ export interface BoardTaskEnv {
 }
 
 /** The last row of a lane (or a list) that has another page: one press reads it. */
-export function ShowMore({ onMore, what }: { readonly onMore: () => void; readonly what: string }) {
+export function ShowMore({
+  onMore,
+  what,
+  count,
+  page,
+  variant = 'ghost',
+}: {
+  readonly onMore: () => void;
+  readonly what: string;
+  /** How many are still to show, when that is known: the button then says "Show 66 more". */
+  readonly count?: number | undefined;
+  /** How many one press reads (50 on a computer, 25 on a phone): with more left than that, the button says so and does not promise them all. */
+  readonly page?: number | undefined;
+  readonly variant?: 'ghost' | 'secondary';
+}) {
+  const known = count !== undefined && count > 0;
+  // One press reads one page: with more left than that the button says the page and what is left, never all of it.
+  const label = known
+    ? page !== undefined && count > page
+      ? `Show ${String(page)} more, ${String(count)} left`
+      : `Show ${String(count)} more`
+    : `Show more${what === '' ? '' : ` ${what}`}`;
   return (
     <li className="fy-board-lane__more" data-show-more="">
-      <button className="kt-btn" data-variant="ghost" onClick={onMore} type="button">
-        Show more{what === '' ? '' : ` ${what}`}
+      <button className="kt-btn" data-variant={variant} onClick={onMore} type="button">
+        {label}
       </button>
     </li>
   );
@@ -94,6 +115,8 @@ export interface KanbanViewProps {
   readonly hideClosed: boolean;
   /** The page's project filter, so a project's heading can narrow the board to it and back. */
   readonly focus?: BoardProjectFocus | undefined;
+  /** False inside a project (its own page names it): no row "name N tasks" over the lanes. */
+  readonly headed?: boolean;
 }
 
 function KanbanBoard({
@@ -109,12 +132,15 @@ function KanbanBoard({
   return (
     <div className="fy-board-kanban">
       {lanes.map(lane => (
-        <BoardLane category={lane.category} count={lane.total} density="page" key={lane.id} name={lane.name}>
-          {lane.cards.length === 0 ? (
-            <li className="fy-board-lane__empty">Nothing here</li>
-          ) : (
-            lane.cards.map(task => <PlacedTask card={task} env={env} key={task.key} />)
-          )}
+        <BoardLane
+          category={lane.category}
+          count={lane.total}
+          density="page"
+          empty={lane.cards.length === 0 && lane.total === 0}
+          key={lane.id}
+          name={lane.name}
+        >
+          {lane.cards.length === 0 ? null : lane.cards.map(task => <PlacedTask card={task} env={env} key={task.key} />)}
           {lane.more && env.loadMore !== undefined ? (
             <ShowMore onMore={() => env.loadMore?.(group, lane.id)} what="" />
           ) : null}
@@ -125,7 +151,7 @@ function KanbanBoard({
 }
 
 /** One headed row of lanes per project (and machine): the project is always named, however few there are. */
-export function KanbanView({ model, env, projectName, hideClosed, focus }: KanbanViewProps) {
+export function KanbanView({ model, env, projectName, hideClosed, focus, headed = true }: KanbanViewProps) {
   const several = model.groups.length > 1;
   return (
     <div className="fy-board-rows">
@@ -137,6 +163,7 @@ export function KanbanView({ model, env, projectName, hideClosed, focus }: Kanba
           machine={model.multiMachine ? group.machine : null}
           name={projectName(group)}
           projectId={group.projectId}
+          headed={headed}
           several={several}
         >
           <KanbanBoard env={env} group={group} hideClosed={hideClosed} />

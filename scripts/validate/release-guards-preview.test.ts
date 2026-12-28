@@ -70,14 +70,17 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
 
   test('the app and the public build move together: found before the deploy, public only after it', async () => {
     const message = 'publish-build must be the one writer';
-    const needs = 'needs: [gate, public-build, deploy]';
+    const needs = 'needs: [gate, public-build, verify, deploy]';
     for (const [from, to] of [
       // Published beside the deploy, after a failed one, or whatever a red deploy step said.
-      [needs, 'needs: [gate, public-build]'],
+      [needs, 'needs: [gate, public-build, verify]'],
       [`${needs}\n    if: `, `${needs}\n    if: ${"github.ref == 'refs/heads/rebuild/preview' && always() && "}`],
       ['    name: Deploy PWA\n', '    name: Deploy PWA\n    continue-on-error: true\n'],
       // An app deployed without its build.
-      ['needs: [gate, build, sign, project, verify, public-build]', 'needs: [gate, build, sign, project, verify]'],
+      [
+        'needs: [gate, build, sign, project, verify, public-build, wait-release]',
+        'needs: [gate, build, sign, project, verify, wait-release]',
+      ],
       // More rights than it needs, a secret, an environment, another artifact.
       ['      contents: write\n', '      contents: write\n      actions: write\n'],
       ['BUILD_SHA: ${{ needs.public-build.outputs.sha }}', 'BUILD_SHA: ${{ secrets.SOMETHING }}'],
@@ -86,6 +89,37 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
       ['checked: ${{ steps.checked.outputs.artifact-id }}', 'checked: ${{ steps.find.outputs.artifact }}'],
     ] as const)
       await refused(directory => edit(directory, app, from, to), message);
+  });
+
+  test('the build download is cut at two minutes and tried once more, never left to hang', async () => {
+    const message = 'token job publish-build has an unreviewed execution surface';
+    // The limit, the hand-over to the second try, and the check that makes the job red when both fail.
+    await refused(directory => edit(directory, app, '        timeout-minutes: 2\n', ''), message);
+    await refused(directory => edit(directory, app, '        continue-on-error: true\n', ''), message);
+    // Half a build that the action called a success must not go on to the publish: the job judges it, not the action.
+    await refused(
+      directory =>
+        edit(
+          directory,
+          app,
+          '          ./scripts/release/preview.sh check preview-out "${BUILD_SHA}" "${BUILD_RUN}" || {',
+          '          true || {',
+        ),
+      message,
+    );
+    await refused(
+      directory => edit(directory, app, "steps.whole.outcome != 'success'", "steps.download.outcome != 'success'"),
+      message,
+    );
+  });
+
+  test('without a build it publishes only the release that is live now', async () => {
+    const skipped = "needs.public-build.result == 'skipped' && needs.verify.outputs.serves == github.sha";
+    for (const to of ["needs.public-build.result == 'skipped'", 'needs.verify.outputs.serves == github.sha'])
+      await refused(
+        directory => edit(directory, app, skipped, to),
+        'publish-build only with its build or for a release',
+      );
   });
 
   test('any other edit of the writer is refused until it is reviewed and pinned again', async () => {

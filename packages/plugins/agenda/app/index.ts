@@ -3,12 +3,15 @@ import type { AppComponent, PanelProps, PluginClient, ScreenProps, SettingsProps
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { agendaCommands } from './command-bar.ts';
+import { notifySettingBindings } from './features/chat-settings/setting-bindings.ts';
 import { referenceProofHooks } from './reference-proof-hooks.ts';
 import { lazyComponent } from './lazy.ts';
 import type { RuntimeClient } from './lib/agenda-runtime.ts';
 import { inboxBadgeOf } from './lib/agenda-nav-badge.ts';
 import { fleetIn } from './lib/agenda-fleet.ts';
+import { deviceFilterStore } from './lib/device-filter-store.ts';
 import { needsYouOf } from './lib/needs-you-hook.ts';
+import { openItemsOf } from './lib/open-items-hook.ts';
 
 type Surfaces = {
   readonly screens: Record<string, AppComponent<ScreenProps>>;
@@ -50,13 +53,12 @@ const half = implementApp(manifest, {
       );
       return surfaces;
     };
-    const screen = (id: 'agenda' | 'agenda-ask' | 'agenda-topic') =>
+    const screen = (id: 'agenda' | 'agenda-ask') =>
       lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
     return {
       screens: {
         agenda: screen('agenda'),
         'agenda-ask': screen('agenda-ask'),
-        'agenda-topic': screen('agenda-topic'),
       },
       panels: {
         'notification-mute': notDrawnPerDaemon,
@@ -71,6 +73,16 @@ const half = implementApp(manifest, {
         ),
         'home-needs': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['home-needs'] as AppComponent<PanelProps>,
+        ),
+        'topic-decisions': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['topic-decisions'] as AppComponent<PanelProps>,
+        ),
+        'topic-log': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['topic-log'] as AppComponent<PanelProps>,
+        ),
+        // Conversation's `conversation.row-body` slot: the owner's reply on an item drawn as its card instead of its words.
+        'agenda-message': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['agenda-message'] as AppComponent<PanelProps>,
         ),
         // Drawn from `shell.navPanels` below (no machine), never from a machine's half.
         'needs-you': () => null,
@@ -143,7 +155,12 @@ export default provideToShell(half, {
   // closed session, which a relay can forge). The roll-up this device holds of that machine is the shell's to wipe (the
   // device's sealed held store goes on an unpair and on a `4403`), so nothing of it is dropped here; the answer outbox
   // NEVER goes on a refusal (an answer the person gave is not lost to one, which a relay can forge).
-  forget: daemon => import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
+  // His half-filled forms for that machine go too (hooks/use-kept.ts), as the message box's drafts do.
+  forget: daemon =>
+    Promise.all([
+      import('./lib/agenda-fleet.ts').then(({ fleetIn }) => fleetIn(fleet).answers.outbox.wipe(daemon)),
+      import('./hooks/use-kept.ts').then(({ forgetKeptFor }) => forgetKeptFor(daemon)),
+    ]).then(([wiped]) => wiped),
   // Ferrets' list gathers the ferrets that wait on the owner (`ferrets.needs-you`); which they are is this half's fact.
   hooks: {
     // Over the device's one ask store (the nav panel and the badge read the same list), so the list is read once.
@@ -153,6 +170,13 @@ export default provideToShell(half, {
           .runtimeOf(client as RuntimeClient)
           .names.learn(titles),
       ),
+    // A person who stops a ferret is asked whether its open items are closed too: Ferrets asks, this half counts and closes them.
+    'ferrets.open-items': ({ client }) =>
+      openItemsOf(client as RuntimeClient, () =>
+        fleetIn(fleet)
+          .runtimeOf(client as RuntimeClient)
+          .refresh(),
+      ),
     ...referenceProofHooks,
   },
   // The count on the Agenda nav entry: this machine's share of the Inbox page's own number (`lib/inbox-count.ts`),
@@ -161,4 +185,6 @@ export default provideToShell(half, {
   navPanels: { 'needs-you': needsYouPanel },
   // Settings › This device (S4): one Mute per machine, next to Access's Notifications panel. No machine, no client.
   deviceSettings: { 'notification-mute': deviceSetting('notification-mute') },
+  // What a person asks a ferret for ("stop pinging me at night"), bound to this device's one notification filter.
+  settings: () => notifySettingBindings(deviceFilterStore()),
 });

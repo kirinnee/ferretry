@@ -81,6 +81,12 @@ Under `<FY_HOME>/fleet/`:
 | `ids.json`             | each runtime's opaque id                                                    |
 | `manifest.json`        | the runtimes Ferretry published, which launches read                        |
 
+**A restart changes no row and no id.** A search for a tool that has no answer (its plugin has not started yet, is off, or the
+search failed) is not "not installed": the runtimes made from a login for that tool stay in the published list, and are published
+again when the tool answers. Until then a login's runtime keeps the tool it has, no other login is moved to that tool, and the
+runtime's own command in a terminal refuses in a sentence. Only a runtime made by hand whose tool was looked for and is not there
+keeps the plain command (`claude`, `codex`), because its owner's terminal may find what the daemon does not. A tool that is really gone, or a login that needs signing in, still takes them out.
+
 A change is a reviewed **proposal**: the person or agent proposes it, reads what it would do, and
 applies it. No route, command or log line ever returns a credential value
 ([secrets.md](secrets.md)).
@@ -99,8 +105,8 @@ change, like every other. There are three ways to choose, and they ask the same 
   there, and returns to the step; the import then reuses that login. Skipping both ends on "Nothing
   is set up on _machine_ yet", with the way back.
 - **`fy daemon setup`** asks the same questions in a terminal, one at a time. With no terminal it
-  refuses and names `fy daemon import`.
-- **`fy daemon import claude|codex`** imports one tool with no questions, for scripts, under
+  refuses and names `fy runtime link`.
+- **`fy runtime link claude|codex`** imports one tool with no questions, for scripts, under
   `--name <runtime>` or the suggested name (`claude-default`).
 
 A `setup.import` may carry `skip`: item ids (`claude-code:mcp:notes`, `codex:skill:review`,
@@ -127,15 +133,15 @@ Machine. The link is `#machines/<name>/<tab>`.
 
 | Verb                                                                                                                                                                       | Does                                                                                                    |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `fy daemon setup` / `fy daemon import claude\|codex [--name <runtime>]`                                                                                                    | the first run and "import again", asked; or one tool, unasked                                           |
+| `fy daemon setup` / `fy runtime link claude\|codex [--name <runtime>]`                                                                                                     | the first run and "import again", asked; or one tool, unasked                                           |
 | `fy machine` / `fy machine set default-runtime\|agent-control\|auto-resume\|agenda-mode …` / `fy machine install <tool…>\|all`                                             | facts, installing any tool the machine lists (`all` skips opt-in ones such as dsh, which must be named) |
 | `fy machine export` / `fy machine clone <file> [--dry-run] [--replace\|--alongside] [--theirs\|--mine\|--remove\|--skip <item...>]` / `fy machine clone --forget <source>` | copy a setup to another machine (a sign-in is never copied: an empty slot)                              |
 | `fy runtimes` / `fy runtime add\|show\|set\|rename\|disable\|enable\|rm`                                                                                                   | runtimes                                                                                                |
-| `fy credentials` / `fy credential add\|check\|signin\|signout\|label\|disable\|enable\|rm`                                                                                 | logins, their status and usage (`fy logins` / `fy login …` too)                                         |
+| `fy login ls` / `fy login add\|check\|signin\|signout\|label\|disable\|enable\|rm`                                                                                         | logins, their status and usage                                                                          |
 | `fy profiles` / `fy profile ls\|show\|build\|edit\|rm`                                                                                                                     | profiles, each with its scope                                                                           |
 | `fy components [kind]` / `fy component show\|add\|edit\|rm <kind>/<name>`                                                                                                  | components                                                                                              |
 | `fy start --agent <runtime>`                                                                                                                                               | launch an agent runtime                                                                                 |
-| `fy fleet recommend <task…>`                                                                                                                                               | which agent suits a piece of work (the only `fleet` verb)                                               |
+| `fy recommend <task…>`                                                                                                                                                     | which agent suits a piece of work                                                                       |
 
 ## Renaming and removing a runtime
 
@@ -181,6 +187,11 @@ offers that picker inline. Past sessions stay in history.
 **Browser:** every login's row and its own page carry a red **Remove**, a `fleet.configure` act
 ([grants.md](grants.md)): a device that may not make it sees it disabled with the reason.
 **Terminal:** `fy login rm <id>`, refused while a runtime file still uses the login (a runtime derived from it goes with it).
+
+A paired device confirms it with one passkey, bound to that change, before anything is written: a budget may count on
+the login. Not asked: the same device taking back, within the hour, a login it had just added under a new name, while nobody
+changed the file, no budget names it and no ferret runs on it (a key typed wrong, say). A ferret cannot remove one. A `logins/<id>.yaml` deleted by hand waits for the owner, and the login stays in
+effect until then ([config-files.md](config-files.md)).
 
 Both use one `credential.remove` change. **Sign out keeps the login but it needs sign-in again. Remove
 deletes it.** They are different acts and the app says so beside the button.

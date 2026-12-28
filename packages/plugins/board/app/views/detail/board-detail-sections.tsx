@@ -5,9 +5,10 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 import { type ProseTerm, WorkProse } from '@ferretry/app';
-import { Loading } from '@ferretry/app/ui';
+import { ItemNumber, Loading, TextLink } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import {
@@ -140,42 +141,57 @@ export function HowToTest({ text, renderProse }: { readonly text: string; readon
   );
 }
 
-type Prose = (text: string) => ReactNode;
-
-export function AskSection({
+/** Who asked, when, and the chat it was said in: one quiet line. `mine`: the card already says whose ask it is, so only who wrote the task is left to say. */
+export function AskOrigin({
   task,
   names,
   now,
   onOpenSession,
-  renderProse = taskProse,
+  mine = false,
 }: {
   readonly task: TaskView;
   readonly names: FerretNames;
   readonly now: number;
   readonly onOpenSession: (sessionId: string) => void;
-  readonly renderProse?: ProseRenderer;
+  readonly mine?: boolean;
 }) {
   const origin = askOrigin(task, names, ageLabel(task.createdAt, now));
+  const who = mine ? (origin.who === 'you' ? null : `written by ${origin.who}`) : `from ${origin.who}`;
+  const via = origin.via === null ? null : `via ${origin.via}`;
+  const said = [[who, via].filter(part => part !== null).join(' '), origin.age].filter(
+    part => part !== null && part !== '',
+  );
+  return (
+    <span data-kind="ask-origin">
+      {said.join(' · ')}
+      {origin.sessionId === null ? null : (
+        <>
+          {said.length === 0 ? null : ' · '}
+          <button
+            className="fy-board-detail__link"
+            onClick={() => onOpenSession(origin.sessionId as string)}
+            type="button"
+          >
+            {origin.chat}
+          </button>
+        </>
+      )}
+    </span>
+  );
+}
+
+export function AskSection({
+  task,
+  names,
+  renderProse = taskProse,
+}: {
+  readonly task: TaskView;
+  readonly names: FerretNames;
+  readonly renderProse?: ProseRenderer;
+}) {
   return (
     <>
       <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text))}</blockquote>
-      <p className="fy-board-detail__quiet" data-kind="ask-origin">
-        from {origin.who}
-        {origin.via === null ? null : ` via ${origin.via}`}
-        {origin.age === null ? null : ` · ${origin.age}`}
-        {origin.sessionId === null ? null : (
-          <>
-            {' · '}
-            <button
-              className="fy-board-detail__link"
-              onClick={() => onOpenSession(origin.sessionId as string)}
-              type="button"
-            >
-              {origin.chat}
-            </button>
-          </>
-        )}
-      </p>
       {task.clarifications.length === 0 ? null : (
         <ul className="fy-board-detail__list" data-kind="clarifications">
           {task.clarifications.map(clarification => (
@@ -240,7 +256,13 @@ export function ChildrenList({
       {lines.map(({ task, laneName }) => (
         <li key={task.id}>
           <button className="fy-board-detail__link" onClick={() => onOpen(task.id)} type="button">
-            {formatTaskRef({ id: task.id })} {task.title}
+            {task.title}{' '}
+            <ItemNumber
+              facts={taskNumberFacts(task, laneName)}
+              kind="task"
+              text={formatTaskRef({ id: task.id })}
+              within
+            />
           </button>
           <span className="fy-board-detail__quiet">
             {' '}
@@ -289,24 +311,12 @@ export function DependencyChips({ task, onOpen }: { readonly task: TaskView; rea
   );
 }
 
-/** What the task waits on and what waits on it, or one line saying nothing. Read-only: the owner edits no dependency. */
-export function DependsLine({ task, onOpen }: { readonly task: TaskView; readonly onOpen: (id: string) => void }) {
-  const none = task.dependsOn.length === 0 && task.blocks.length === 0;
-  return none ? (
-    <p className="fy-board-detail__quiet" data-kind="no-dependencies">
-      Nothing.
-    </p>
-  ) : (
-    <DependencyChips onOpen={onOpen} task={task} />
-  );
-}
-
 const Anchor = ({ value }: { readonly value: string }) =>
   isWebLink(value) ? (
-    <a className="fy-board-detail__anchor" href={value} rel="noreferrer" target="_blank">
+    <TextLink className="fy-board-detail__anchor" href={value}>
       {linkLabel(value)}
       <ExternalLink aria-hidden="true" size={10} />
-    </a>
+    </TextLink>
   ) : (
     <code>{value}</code>
   );
@@ -339,9 +349,9 @@ export function LinksSection({
         return (
           <li data-tone={line.tone} key={pr.url}>
             <BoardIcon name={prIconName(pr)} />{' '}
-            <a className="fy-board-detail__anchor" href={pr.url} rel="noreferrer" target="_blank">
+            <TextLink className="fy-board-detail__anchor" href={pr.url}>
               {pr.repo}#{pr.number}
-            </a>
+            </TextLink>
             <span className="fy-board-detail__quiet">
               {' '}
               · {line.state}
@@ -439,6 +449,24 @@ export function HistorySection({
   );
 }
 
+/** One row of the asks: a button that opens the ask where the Agenda is offered, else the same words with nothing to open. */
+function AskRow({
+  id,
+  onOpen,
+  children,
+}: {
+  readonly id: string;
+  readonly onOpen: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  if (onOpen === undefined) return <span className="fy-board-detail__askrow">{children}</span>;
+  return (
+    <button className="fy-board-detail__askrow" data-ask-open={id} onClick={onOpen} type="button">
+      {children}
+    </button>
+  );
+}
+
 /**
  * The task's asks, one row each: blocking first, then open, then answered. A list is only a list: a row opens the
  * ask in the Agenda (the same view a `!A5` click opens), where it is answered; nothing is answered here.
@@ -450,44 +478,34 @@ export function AsksList({
 }: {
   readonly asks: TaskAsks;
   readonly names: FerretNames;
-  /** Open one ask in the Agenda, by the ferret whose agenda holds it. */
-  readonly onOpen: (ferret: string, id: string) => void;
+  /** Open one ask in the Agenda, by the ferret whose agenda holds it. Absent where the Agenda is not offered: the rows are plain words. */
+  readonly onOpen?: ((ferret: string, id: string) => void) | undefined;
 }) {
   if (asks.open.length === 0 && asks.resolved.length === 0) {
     return asks.reading ? (
-      <Loading kind="bar" label="Reading the asks…" />
+      <Loading kind="bar" label="Reading the questions…" />
     ) : (
-      <p className="fy-board-detail__quiet">No asks have been raised.</p>
+      <p className="fy-board-detail__quiet">No questions yet.</p>
     );
   }
   return (
     <ul className="fy-board-detail__list" data-kind="asks">
       {asks.open.map(row => (
         <li data-state={row.blocking ? 'blocking' : 'open'} key={`${row.ferret}/${row.id}`}>
-          <button
-            className="fy-board-detail__askrow"
-            data-ask-open={row.id}
-            onClick={() => onOpen(row.ferret, row.id)}
-            type="button"
-          >
+          <AskRow id={row.id} onOpen={onOpen === undefined ? undefined : () => onOpen(row.ferret, row.id)}>
             <strong>{row.blocking ? 'Blocking' : 'Open'}</strong> ·{' '}
             {row.item === null ? `${row.id} from ${names(row.ferret)}` : askHeading(row.item)}
-          </button>
+          </AskRow>
         </li>
       ))}
       {asks.resolved.map(({ sessionId, item }) => (
         <li data-state="resolved" key={`${sessionId}/${item.id}:${item.resolvedAt}`}>
-          <button
-            className="fy-board-detail__askrow"
-            data-ask-open={item.id}
-            onClick={() => onOpen(sessionId, item.id)}
-            type="button"
-          >
+          <AskRow id={item.id} onOpen={onOpen === undefined ? undefined : () => onOpen(sessionId, item.id)}>
             <strong>{item.disposition === 'dismissed' ? 'Dismissed' : 'Answered'}</strong> · {askHeading(item)}
             {item.resolutionNote === null ? null : (
               <span className="fy-board-detail__quiet"> · {item.resolutionNote}</span>
             )}
-          </button>
+          </AskRow>
         </li>
       ))}
     </ul>

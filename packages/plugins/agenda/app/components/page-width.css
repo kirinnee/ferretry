@@ -1,0 +1,13 @@
+/* THE AGENDA'S WIDTH (`use-page-width.ts`): the chat's own measures (`.kt-chat-surface` in the design system), the column in the middle of its place,
+   the head line and the message box with it. Full, the standard, leaves it all the width there is. */
+[data-page-width='readable'] {
+  --page-column: var(--chat-measure-readable, 720px);
+}
+[data-page-width='balanced'] {
+  --page-column: var(--chat-measure-balanced, 1200px);
+}
+:is(.fy-ask-page, .fy-places)[data-page-width]:not([data-page-width='full']) {
+  width: 100%;
+  max-width: var(--page-column);
+  margin-inline: auto;
+}

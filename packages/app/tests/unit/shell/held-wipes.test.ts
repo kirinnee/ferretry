@@ -3,7 +3,7 @@
  * or re-paired; it refuses this device (`4403`); the daemon at its address is not the one paired (`4405`); and a plugin's
  * standing there changes. A standing that did not change wipes nothing.
  */
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
@@ -19,9 +19,26 @@ import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtu
 const board = surface('board');
 (board.manifest as unknown as { actions: { routes: unknown[] } }).actions.routes = [
   { key: 'GET /v1/ferrets', keep: true },
+  { key: 'GET /v1/board/projects', keep: true },
 ];
 const surfaces: SurfaceEntry[] = [...CORE, board];
 const READ = '["GET /v1/ferrets",[],[],[]]';
+/** The Board's kept project names: gone at every moment the ferret list is. */
+const NAMES = '["GET /v1/board/projects",[],[],[]]';
+
+/**
+ * EVERY CLIENT THIS FILE MAKES IS STOPPED WHEN ITS TEST ENDS. A runtime that connected holds a `DaemonClient`, which dials its event feed again
+ * and again until it is stopped, so a client left running fired its re-read inside the NEXT file. Removing the machine from the list is how the
+ * app itself ends a connection (`runtime.#drop`: the client and its transport stop).
+ */
+const lists: DaemonList[] = [];
+const track = (list: DaemonList): DaemonList => {
+  lists.push(list);
+  return list;
+};
+afterEach(() => {
+  for (const list of lists.splice(0)) for (const daemon of ['d1', 'other']) list.remove(daemon);
+});
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
@@ -31,7 +48,7 @@ function rig(answer: ConstructorParameters<typeof FakeTransport>[0]) {
   const backing = new MemoryHeldBacking();
   const held = new HeldStores(backing, () => 1);
   const transport = new FakeTransport(answer);
-  const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+  const daemons = track(new DaemonList({ storage: memoryStore(), now: () => 1 }));
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
   const runtime = new ShellRuntime({
     appVersion: '5.0.0',
@@ -44,11 +61,18 @@ function rig(answer: ConstructorParameters<typeof FakeTransport>[0]) {
   /** The device already holds one read of this machine, and of another one. */
   const seed = async (): Promise<void> => {
     for (const daemon of ['d1', 'other']) {
-      await held.for(daemon).get(READ);
-      await held.for(daemon).put(READ, { etag: '"e1"', body: { rows: [daemon] } });
+      for (const read of [READ, NAMES]) {
+        await held.for(daemon).get(read);
+        await held.for(daemon).put(read, { etag: '"e1"', body: { rows: [daemon] } });
+      }
     }
   };
-  const holds = async (daemon: string): Promise<boolean> => (await held.for(daemon).get(READ)) !== undefined;
+  const holds = async (daemon: string): Promise<boolean> => {
+    const [read, names] = [await held.for(daemon).get(READ), await held.for(daemon).get(NAMES)];
+    // They go together: a machine whose names stayed while its ferrets went is a fault, never "held".
+    if ((read === undefined) !== (names === undefined)) throw new Error('one kept read went without the other');
+    return read !== undefined;
+  };
   return { backing, held, transport, daemons, runtime, seed, holds };
 }
 
@@ -146,7 +170,7 @@ describe('the device wipes what a machine said', () => {
 
   test('without a store the client holds nothing on the device', async () => {
     const transport = new FakeTransport(live);
-    const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    const daemons = track(new DaemonList({ storage: memoryStore(), now: () => 1 }));
     daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
     const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces, daemons, connect: async () => transport });
     runtime.connection('d1');
@@ -176,7 +200,7 @@ function device() {
         ? (plugins?.() ?? json(inventoryOf(surfaces, overrides)))
         : json({ protocol: 1, version: '5.0.0' }),
     );
-    const daemons = new DaemonList({ storage, now: () => 1 });
+    const daemons = track(new DaemonList({ storage, now: () => 1 }));
     const runtime = new ShellRuntime({
       appVersion: '5.0.0',
       surfaces,
@@ -188,10 +212,16 @@ function device() {
     runtime.connection('d1');
     await settle();
     const seed = async (): Promise<void> => {
-      await held.for('d1').get(READ);
-      await held.for('d1').put(READ, { etag: '"e1"', body: { rows: ['d1'] } });
+      for (const read of [READ, NAMES]) {
+        await held.for('d1').get(read);
+        await held.for('d1').put(read, { etag: '"e1"', body: { rows: ['d1'] } });
+      }
     };
-    const holds = async (): Promise<boolean> => (await held.for('d1').get(READ)) !== undefined;
+    const holds = async (): Promise<boolean> => {
+      const [read, names] = [await held.for('d1').get(READ), await held.for('d1').get(NAMES)];
+      if ((read === undefined) !== (names === undefined)) throw new Error('one kept read went without the other');
+      return read !== undefined;
+    };
     return { runtime, seed, holds };
   };
   return { open };

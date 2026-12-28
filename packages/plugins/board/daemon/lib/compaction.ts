@@ -14,6 +14,7 @@ export const BOARD_COMPACTION: CompactionExtras = {
     'Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
   keep: 'your task id and its status (now, done so far, next)',
   reread: 'the task',
+  order: 10,
 };
 
 /** What Board adds to every launch's compaction texts: the same lines for a lead and a sub-ferret. */

@@ -151,3 +151,37 @@ describe('PackService.recommend', () => {
     should(answer.available).be.empty();
   });
 });
+
+describe('PackService --auto start', () => {
+  it('should say Auto is off, in recommend and before a start, when Pack mode is off', async () => {
+    // Arrange
+    const { subject } = build({ config: packConfig({ enabled: false }) });
+
+    // Act + Assert
+    should((await subject.recommend({})).autoSummary).equal('Auto is off: Pack mode is off.');
+    should(await subject.preview({ by: 'owner' })).eql({ ready: false, sentence: 'Auto is off: Pack mode is off.' });
+  });
+
+  it('should refuse a start with Pack mode off, naming the way on by hand', async () => {
+    // Act
+    const answer = await build({ config: packConfig({ enabled: false }) }).subject.choose({ by: 'ferret' });
+
+    // Assert
+    should(answer.ok).be.false();
+    if (!answer.ok) should(answer.sentence).containEql('Pack mode is off').and.containEql('--runtime');
+  });
+
+  it('should show the sentence before a start, and start on the first ready model the prompt names', async () => {
+    // Arrange
+    const { subject } = build();
+
+    // Act
+    const preview = await subject.preview({ by: 'owner' });
+    const answer = await subject.choose({ by: 'ferret' });
+
+    // Assert
+    should(preview.ready).be.true();
+    should(preview.sentence).startWith('Auto will use');
+    should(answer).containEql({ ok: true, runtime: 'claude-main', model: 'opus', effort: 'high' });
+  });
+});

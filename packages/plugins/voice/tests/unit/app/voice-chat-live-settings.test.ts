@@ -33,7 +33,8 @@ describe('defaults', () => {
       replyOnPhone: false,
       pauseStyle: 'quick',
       replyRoute: 'direct',
-      speakerLock: true,
+      lockToMyVoice: false,
+      lockLevel: 'normal',
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -79,9 +80,27 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       replyOnPhone: true,
       pauseStyle: 'thinker',
       replyRoute: 'loopback',
-      speakerLock: false,
+      lockToMyVoice: true,
+      lockLevel: 'strict',
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
+  });
+
+  test('the old speakerLock key is ignored: a stored true is OFF now, and a rewrite drops the old key', () => {
+    expect(DEFAULT_LIVE_VOICE_SETTINGS.lockToMyVoice).toBe(false);
+    const stored = JSON.stringify({ ...DEFAULT_LIVE_VOICE_SETTINGS, speakerLock: true, rate: 1.4 });
+    const parsed = parseLiveVoiceSettings(stored);
+    expect(parsed.lockToMyVoice).toBe(false);
+    expect(parsed.rate).toBe(1.4);
+    expect('speakerLock' in parsed).toBe(false);
+    const area = memory({ [LIVE_VOICE_SETTINGS_KEY]: stored });
+    const store = new LiveVoiceSettingsStore(area);
+    expect(store.get().lockToMyVoice).toBe(false);
+    store.update({ rate: 1.5 });
+    const written = JSON.parse(area.data.get(LIVE_VOICE_SETTINGS_KEY) ?? '{}');
+    expect(written.format).toBe(1);
+    expect('speakerLock' in written).toBe(false);
+    expect(written.lockToMyVoice).toBe(false);
   });
 
   test('each bad field falls back by itself and the good ones are kept', () => {
@@ -97,8 +116,8 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(mixed.rate).toBe(1.1);
   });
 
-  test('rate is clamped to 0.8 – 2.0', () => {
-    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: 9 })).rate).toBe(2);
+  test('rate is clamped to 0.8 – 4.0', () => {
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: 9 })).rate).toBe(4);
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: 0.1 })).rate).toBe(0.8);
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: -4 })).rate).toBe(0.8);
   });
@@ -143,6 +162,8 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(Object.keys(parsed).sort()).toEqual([
       'autoRead',
       'format',
+      'lockLevel',
+      'lockToMyVoice',
       'maxSeconds',
       'pauseStyle',
       'rate',
@@ -150,7 +171,6 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'replyOnPhone',
       'replyRoute',
       'speakProgress',
-      'speakerLock',
       'voiceId',
       'voiceModeSounds',
       'whatToRead',
@@ -158,7 +178,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
   });
 
   test('normalise clamps what a caller hands in', () => {
-    expect(normaliseLiveVoiceSettings({ ...DEFAULT_LIVE_VOICE_SETTINGS, rate: 50 }).rate).toBe(2);
+    expect(normaliseLiveVoiceSettings({ ...DEFAULT_LIVE_VOICE_SETTINGS, rate: 50 }).rate).toBe(4);
   });
 
   test('readOptionsOf is the voice, the rate and the length', () => {
@@ -198,7 +218,7 @@ describe('LiveVoiceSettingsStore', () => {
     const storage = memory();
     const store = new LiveVoiceSettingsStore(storage);
     store.update({ rate: 99, maxSeconds: 5 });
-    expect(store.get().rate).toBe(2);
+    expect(store.get().rate).toBe(4);
     expect(store.get().maxSeconds).toBe(60);
   });
 

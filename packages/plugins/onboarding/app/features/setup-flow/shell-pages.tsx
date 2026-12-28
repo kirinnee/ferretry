@@ -7,12 +7,15 @@ import { type NameDecision, NameThisMachine } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback } from 'react';
 
-/** The machine's name. A machine that already has one of the owner's skips the page; saving or skipping moves on. */
 /** What the name step's decision means to the flow: asking shows the page, an already-named machine skips it, an answer moves on. */
 export function routeNameDecision(step: StepHost, decision: NameDecision): void {
   if (decision === 'asking') step.ready();
   else if (decision === 'named') step.skip('already-set');
-  else {
+  else if (decision === 'unread') {
+    // What could not be read is not set: the save says so, and the step is left for later instead of being called found.
+    step.commit(() => Promise.reject(new Error('This machine did not say whether it has a name.')));
+    step.ready();
+  } else {
     step.done();
     step.next();
   }

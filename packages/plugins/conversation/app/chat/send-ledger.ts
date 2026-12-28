@@ -23,6 +23,7 @@
 
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import type { z } from 'zod';
+import { isCarriedNoteSend } from '@ferretry/core-mailbox/contract';
 import type {
   SendCancelEffectSchema,
   SendFate,
@@ -426,6 +427,9 @@ const supersedes = (incoming: LedgerSendRecord, existing: LedgerSendRecord): boo
   return FATE_RANK[incoming.fate] >= FATE_RANK[existing.fate];
 };
 
+/** The time a row is sorted by: when the person said it if the queue says so (a spoken line tried again is accepted again), else when it was accepted. */
+const sortTime = (record: LedgerSendRecord): number => Date.parse(record.queue?.saidAt ?? record.acceptedAt) || 0;
+
 /**
  * Folds snapshots by sendId and returns them newest-first.
  *
@@ -456,7 +460,10 @@ export const foldLedgerSendRecords = (...groups: readonly (readonly LedgerSendRe
       byId.set(record.sendId, record);
     }
   }
-  return [...byId.values()]
-    .filter(record => record.withdrawn !== true)
-    .sort((a, b) => (Date.parse(b.acceptedAt) || 0) - (Date.parse(a.acceptedAt) || 0));
+  return (
+    [...byId.values()]
+      // A note that goes with the next message is told to the agent there: it is no message of its own in the chat.
+      .filter(record => record.withdrawn !== true && !isCarriedNoteSend(record))
+      .sort((a, b) => sortTime(b) - sortTime(a))
+  );
 };

@@ -66,6 +66,10 @@ function world() {
       trace.push(`notice ${from} ${sendId}`);
       if (failNotice) throw new Error('invented notice failure');
     },
+    arrived: async (from: string, sendId: string, _row: LedgerRecord) => {
+      trace.push(`arrived ${from} ${sendId}`);
+      if (failNotice) throw new Error('invented notice failure');
+    },
     returnRefused: async () => {
       trace.push('return');
       return returned;
@@ -143,6 +147,31 @@ test('a late proof corrects an uncertain fate without sending a second failure n
   expect(w.row()?.fate).toBe('delivered');
   expect(w.row()?.unaccountedReason).toBeUndefined();
   expect(w.trace.filter(line => line.startsWith('notice '))).toHaveLength(1);
+});
+
+test('a late proof tells each sender once that it did arrive, and a correction that fails stays owed', async () => {
+  const w = world();
+  await projectAttemptFate(entry('unconfirmed'), w.deps);
+  w.failNotice(true);
+  await expect(projectAttemptFate(entry('proven'), w.deps)).rejects.toThrow('notice failure');
+  expect(w.row()?.fate).toBe('delivered');
+  expect(w.row()?.noticesOwed).toEqual([{ from: 'invented-sender', sendId: 'invented-send' }]);
+  w.failNotice(false);
+  await projectAttemptFate(entry('proven'), w.deps);
+  await projectAttemptFate(entry('proven'), w.deps);
+  expect(w.trace.filter(line => line.startsWith('arrived '))).toEqual([
+    'arrived invented-sender invented-send',
+    'arrived invented-sender invented-send',
+  ]);
+  expect(w.row()?.noticesOwed).toBeUndefined();
+  // Proven at once, or a person's own: nobody is told.
+  const first = world();
+  await projectAttemptFate(entry('proven'), first.deps);
+  const human = world();
+  human.change({ senderKind: 'human', from: undefined });
+  await projectAttemptFate(entry('unconfirmed'), human.deps);
+  await projectAttemptFate(entry('proven'), human.deps);
+  expect([...first.trace, ...human.trace].filter(line => line.startsWith('arrived '))).toEqual([]);
 });
 
 test('a failed public write performs no effect and leaves projection debt with its owner', async () => {
@@ -248,4 +277,31 @@ test('a different published canonical record or failed alias publication keeps p
   ).rejects.toThrow('aliases could not be published');
   expect(w.row()?.evidenceAliases).toEqual(['invented-old-proof']);
   expect(w.trace.filter(line => line === 'received')).toHaveLength(1);
+});
+
+test('a member told by another look meanwhile is skipped, and a row that left its fate keeps the projection debt', async () => {
+  const w = world();
+  w.change({
+    batch: [
+      { from: 'invented-first', queueId: 'invented-q1' },
+      { from: 'invented-second', queueId: 'invented-q2' },
+    ],
+  });
+  await projectAttemptFate(entry('unconfirmed'), {
+    ...w.deps,
+    notify: async (from, sendId, row) => {
+      await w.deps.notify(from, sendId, row);
+      // Another look paid both while this one waited for the first.
+      w.change({ noticesOwed: undefined });
+    },
+  });
+  expect(w.trace.filter(line => line.startsWith('notice '))).toEqual(['notice invented-first invented-q1']);
+
+  const moved = world();
+  await expect(
+    projectAttemptFate(entry('unconfirmed'), {
+      ...moved.deps,
+      notify: async () => moved.change({ fate: 'cancelled' }),
+    }),
+  ).rejects.toThrow('lost its public row');
 });

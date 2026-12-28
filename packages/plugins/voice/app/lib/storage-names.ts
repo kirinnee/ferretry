@@ -11,6 +11,8 @@ export const STT_SETTINGS_STORAGE_KEY = 'fy:voice:stt-settings';
 export const LIVE_VOICE_STORAGE_KEY = 'fy:voice:live-settings';
 /** localStorage: this device has seen (and tapped past) the one-time "Talk to this ferret" hint over the Voice mode icon. */
 export const VOICE_MODE_HINT_STORAGE_KEY = 'fy:voice:voice-mode-hint';
+/** localStorage: the machine and size the "Switch to the fast voice" notice was put away for (`Not now`), so another size or machine shows it again. */
+export const VOICE_FAST_OFFER_STORAGE_KEY = 'fy:voice:fast-voice-offer';
 /** localStorage: the dictation debug switch. */
 export const DICTATION_DEBUG_STORAGE_KEY = 'fy:voice:dictation-debug';
 

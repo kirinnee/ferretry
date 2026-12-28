@@ -254,7 +254,7 @@ describe('order, stacks and conflicts', () => {
     expect(members(w)).toEqual([1, 3, 4]);
     expect(w.comments.get(2)?.[0]).toContain('conflicts with rebuild/5.0-after + #1');
     expect(lastLine(w.comments.get(2)?.[0])).toBe(
-      'Next: `git fetch origin && git rebase origin/rebuild/5.0-after && git push --force-with-lease`',
+      'Next: `git fetch origin && git merge origin/rebuild/5.0-after && git push`',
     );
     expect(w.prs.get(2)?.labels.has('ready')).toBe(true);
     expect(w.comments.get(6)?.[0]).toContain('#2');

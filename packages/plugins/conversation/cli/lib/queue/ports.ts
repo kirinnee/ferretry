@@ -9,6 +9,8 @@ export interface QueueOutput {
 export interface QueueGateway {
   /** Every message the ferret's durable queue holds, oldest first. */
   messages(ferret: string): Promise<readonly QueuedMessage[]>;
+  /** Why the ferret has not started, from the start line; `undefined` when it is not waiting there or the daemon cannot say (never throws). */
+  startWait?(ferret: string): Promise<string | undefined>;
   /** New words for a message that is still waiting. */
   edit(ferret: string, messageId: string, text: string): Promise<QueuedMessage>;
   /** Takes back a message that is still waiting. */

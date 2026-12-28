@@ -413,4 +413,12 @@ export const READS = (data: MachineData = DATA): Record<string, unknown> => ({
   'GET /v1/runtimes/profiles': data.profiles,
   'GET /v1/runtimes/components': data.components,
   'GET /v1/runtimes/machine': machine(),
+  /** What each tool takes, in the daemon's own fields: Claude Code a Claude account, Codex a ChatGPT account. */
+  'GET /v1/logins/presets': {
+    presets: [],
+    tools: [
+      { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic'] },
+      { key: 'codex', label: 'Codex', accepts: ['openai'] },
+    ],
+  },
 });

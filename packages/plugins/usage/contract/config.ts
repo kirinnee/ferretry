@@ -1,6 +1,6 @@
 import { defineConfig, type Loosens } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { BUDGET_PERIODS, BudgetSchema, TimeZoneSchema } from './budget.ts';
+import { BUDGET_PERIODS, BudgetSchema, TimeZoneSchema, usdWords } from './budget.ts';
 
 /**
  * `config/usage.yaml` (§9.2): budgets per login, plus the two machine facts the feed and the days of a budget need.
@@ -17,8 +17,40 @@ export const UsageFileSchema = z.strictObject({
 });
 export type UsageFile = z.infer<typeof UsageFileSchema>;
 
-const raised = (before: number, after: number, what: string): readonly string[] =>
-  after > before ? [`${what} goes up from ${String(before)} to ${String(after)}`] : [];
+/** `$5.00`: two decimals when that is the exact amount, else the number as written (`$5.004`, `$1e-21`), so rounding never hides a change. */
+const amountWords = (amount: number): string => {
+  const fixed = amount.toFixed(2);
+  return Number(fixed) === amount ? usdWords(amount) : `$${String(amount)}`;
+};
+
+/**
+ * One budget change in plain words, one short sentence with no full stop (a reader puts it in a list or in brackets), true for
+ * every combination (docs/budgets.md): past the trigger nothing new starts, past the hard limit everything stops and nothing new
+ * starts either. `now` absent: the limit is gone; `left` is what the OTHER level of the same period is in the new file. The
+ * login id is never changed: the app compares these sentences exactly.
+ */
+const budgetChangeWords = (
+  who: string,
+  period: (typeof BUDGET_PERIODS)[number],
+  level: 'trigger' | 'hard',
+  was: number,
+  now: number | undefined,
+  left: number | undefined,
+): string => {
+  const unit = period === 'daily' ? 'a day' : 'a week';
+  const old = `(was ${amountWords(was)})`;
+  if (now !== undefined)
+    return level === 'hard'
+      ? `${who}: everything on it stops once ${amountWords(now)} ${unit} is spent ${old}`
+      : `${who}: no new ferrets start once ${amountWords(now)} ${unit} is spent ${old}`;
+  if (level === 'trigger')
+    return left === undefined
+      ? `${who}: new ferrets are no longer held back by a ${period} limit ${old}`
+      : `${who}: new ferrets may start until the ${period} hard limit of ${amountWords(left)} ${old}`;
+  return left === undefined
+    ? `${who}: no ${period} limit stops it any more ${old}`
+    : `${who}: running ferrets are no longer stopped by a ${period} limit ${old}`;
+};
 
 /**
  * A budget loosens when a limit goes up or goes away (a period dropped, a login's budget removed), ANY change of the time zone
@@ -36,10 +68,11 @@ export const usageLoosens: Loosens<UsageFile> = (before, after) => {
       for (const level of ['trigger', 'hard'] as const) {
         const had = was[period]?.[level];
         if (had === undefined) continue;
-        const what = `login "${id}"'s ${period} ${level === 'hard' ? 'hard limit' : 'trigger'} in dollars`;
         const has = now?.[period]?.[level];
-        if (has === undefined) sentences.push(`${what} is removed (was ${String(had)})`);
-        else sentences.push(...raised(had, has, what));
+        if (has === undefined || has > had) {
+          const left = now?.[period]?.[level === 'hard' ? 'trigger' : 'hard'];
+          sentences.push(budgetChangeWords(`Login ${id}`, period, level, had, has, left));
+        }
       }
   }
   // A zone moves when every budget's day and week begin, so ANY change is held (v4's rule, word for word): the first

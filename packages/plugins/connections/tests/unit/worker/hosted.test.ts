@@ -82,9 +82,9 @@ describe('hosted relay runtime configuration', () => {
 
   guarantee(['R153'], "should size the default byte ceilings for a working day of one person's machines", () => {
     const gibibyte = 1024 * 1024 * 1024;
-    // The connection and census ceilings, not only the byte ones: 16 sockets per machine, 512 in all, 10 000 rows.
+    // The connection and census ceilings, not only the byte ones: 24 sockets per machine, 512 in all, 10 000 rows.
     should(DEFAULT_HOSTED_RELAY_LIMITS).match({
-      maxConcurrentConnectionsPerDaemon: 16,
+      maxConcurrentConnectionsPerDaemon: 24,
       maxConcurrentConnectionsGlobal: 512,
       maxTrackedDaemons: 10_000,
     });

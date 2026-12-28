@@ -5,6 +5,7 @@ import type { HarnessKey, LoginKindKey, RunnerKey } from '../ids.ts';
 import type { HarnessHistorySource } from '../history.ts';
 import type { LaunchSpec } from './launch.ts';
 import type { AdoptedConversation, PortableConversation } from './portable-conversation.ts';
+import type { HarnessDirectSwitch } from './direct-switch.ts';
 import type { HarnessRuntimeSwitch, RuntimeSwitchPane } from './runtime-switch.ts';
 import type {
   HarnessScreenReader,
@@ -17,6 +18,7 @@ import type {
 } from './runner.ts';
 import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
 import type { ChannelKind } from '../tail/send.ts';
+import type { HarnessBackground } from './harness-background.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -116,6 +118,14 @@ export interface TranscriptReader {
    * harness reads the whole conversation, so a read is always covered.
    */
   readCovering?(ferret: FerretId, since: Instant): Promise<TranscriptCoverage>;
+  /**
+   * Additive (the send tracker's evidence, after a `/clear`): the ids of conversations in this ferret's OWN conversation
+   * folder that are not the one it is bound to, were written since `since`, and are not held by another ferret of this
+   * machine. A send is not provably ABSENT while one stands: the harness may have gone on in it (`/clear`), and the bound
+   * conversation's file then never shows the message. A look that cannot be made answers nothing (a doubt is not proof).
+   * Absent: the harness never moves to another conversation by itself.
+   */
+  newerConversations?(ferret: FerretId, since: Instant): Promise<readonly string[]>;
   follow(ferret: FerretId, signal: AbortSignal): AsyncIterable<TranscriptEntry>;
   find(ferret: FerretId, entry: string): Promise<TranscriptEntry | undefined>;
 }
@@ -128,6 +138,8 @@ export interface BoundTranscriptReader {
   read(after?: string, limit?: number): Promise<readonly TranscriptEntry[]>;
   /** {@link TranscriptReader.readCovering}, for this ferret. Absent: the harness reads the whole conversation. */
   readCovering?(since: Instant): Promise<TranscriptCoverage>;
+  /** {@link TranscriptReader.newerConversations}, for this ferret. Absent: the harness never moves by itself. */
+  newerConversations?(since: Instant): Promise<readonly string[]>;
   follow(signal: AbortSignal): AsyncIterable<TranscriptEntry>;
   find(entry: string): Promise<TranscriptEntry | undefined>;
 }
@@ -336,12 +348,9 @@ export interface HarnessFacts {
   readonly transcriptFormat: TranscriptFormatId;
   /** The key of this harness's half in a model catalog file (`claude`, `codex`): the catalog side's name for it. */
   readonly catalogHalf: string;
-  /**
-   * The conversation-history pool the harness writes its conversations to, as the conversation lease names it (`claude`,
-   * `codex`). Absent: the harness has no pool the daemon can name, so a ferret on it launches nothing that can be leased.
-   */
+  /** The history pool the harness writes to, as the conversation lease names it (`claude`, `codex`). Absent: none the daemon can name, so nothing is leased. */
   readonly historyPool?: string;
-  /** Whether the harness's pane footer reports background terminals (only Codex's does). Absent: it does not, and none is counted. */
+  /** Whether the pane footer reports background terminals (only Codex's does). Absent: none is counted. */
   readonly paneReportsBackgroundTerminals?: boolean;
   /**
    * The protocol this harness can be talked to over, and what was MEASURED of it. Absent: the harness offers none (Claude
@@ -440,7 +449,7 @@ export type HarnessLaunchSettings =
   | { readonly kind: 'unknown' };
 
 /** The value of `harnesses:<key>` (§4.3). */
-export interface Harness {
+export interface Harness extends HarnessBackground {
   /** Registered native reader, also used when adopting a persisted pane after a restart. */
   readonly screenReader?: HarnessScreenReader;
   readonly key: HarnessKey;
@@ -516,6 +525,15 @@ export interface Harness {
    */
   hasConversation?(spec: LaunchSpec, harnessConversation: string): Promise<boolean | undefined>;
   /**
+   * Additive (a move asks first): whether the launch that resumes `harnessConversation` under `spec` would REFUSE it, the very
+   * judgment the launch makes (the account the conversation belongs to, a subagent whose transcript cannot be copied, a size
+   * past the copy bound, a conversation that cannot be found), asked READ-ONLY, so it can be asked BEFORE a live pane is
+   * stopped. Answers the refusal's own plain sentence, or `undefined` when the resume would go. Writes and starts nothing. A
+   * caller treats a question that throws as a refusal, never as a yes. Absent: the harness has no such judgment and the launch
+   * keeps its own check.
+   */
+  resumeRefusal?(spec: LaunchSpec, harnessConversation: string): Promise<string | undefined>;
+  /**
    * Additive (shared history, copy-on-link): copies ONE conversation of the OWNER'S OWN history into this harness's shared
    * history pool, at the same relative path, so a ferret started on it resumes the copy (`hasConversation` finds it there).
    * The harness reads the owner's history through its own read-only `harness-history` root and writes only its own pool:
@@ -524,6 +542,13 @@ export interface Harness {
    * id, a file too large to copy, or a harness whose pool is off. Absent: the harness cannot hold a copy.
    */
   importConversation?(input: ConversationImport): Promise<Result<void, { readonly reason: string }>>;
+  /**
+   * Additive (a start that continues a past conversation was refused before anything was written): takes back the pool copy
+   * {@link importConversation} made of this conversation, so the next try copies the owner's file as it is then. Only a copy THIS
+   * daemon made since its boot, that no launch has resumed and nobody has written since; any other name in the pool stays, and
+   * the owner's original is never touched. Absent: the copy stays.
+   */
+  takeBackImport?(harnessConversation: string): Promise<void>;
   /**
    * Additive (codex-resume-id): the conversation this ferret's LAST launch is PROVED to have written, for a harness that
    * names its own conversation after launch (Codex), so Ferrets can record it and a later resume names it. Proved means
@@ -549,6 +574,13 @@ export interface Harness {
     readonly ferret: FerretId;
     readonly reported: string;
     readonly bound: string;
+    /**
+     * Texts Ferretry itself typed into this ferret's pane lately, each with the time it was typed (epoch ms; newest last; Ferrets keeps
+     * them in memory for ten minutes).
+     * A harness whose new file names no origin (Claude without a `derived-from` record, after a `/clear`) may take a file that
+     * holds one of them, written only after the held conversation stopped, as this ferret's own. Absent or empty: nothing to go on.
+     */
+    readonly typed?: readonly { readonly text: string; readonly atMs: number }[];
   }): Promise<ConversationFollowProof>;
   /**
    * Additive (conversation-followed): makes this ferret's harness READ and RESUME `conversation` from now on (Claude: its
@@ -698,6 +730,8 @@ export interface Harness {
    * is `422 runtime_control_unsupported`.
    */
   runtimeSwitch?(pane: RuntimeSwitchPane): HarnessRuntimeSwitch;
+  /** Additive (model in chat): how an agent with no pane is told a new model or effort while it runs; see {@link HarnessDirectSwitch}. */
+  readonly directSwitch?: HarnessDirectSwitch;
   readonly transcript: TranscriptReader;
   readonly usage: UsageReader;
   readonly dialogs?: DialogReader;
@@ -718,6 +752,11 @@ export type ConversationFollowProof =
       readonly proved: true;
       /** A `/clear` stands between the held conversation and the new one. */
       readonly cleared: boolean;
+      /**
+       * The proof goes the other way round: the HELD conversation came from this one. That says nothing about whose it was (a
+       * fork's source is another ferret's), so Ferrets follows it only when this ferret's own journal says it was in it.
+       */
+      readonly back?: true;
       /** The new conversation's size in bytes when it was proved: where what was carried into it ends. */
       readonly size: number;
     }

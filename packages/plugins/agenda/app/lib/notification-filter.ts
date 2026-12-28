@@ -83,9 +83,13 @@ export const NOTIFICATION_CATEGORY_COPY: Record<
   NotificationCategory,
   { readonly label: string; readonly description: string }
 > = {
-  'needs-you': { label: 'Needs you', description: 'A session is waiting on you — a prompt or a question.' },
-  finished: { label: 'Finished', description: 'A session completed its task.' },
-  failed: { label: 'Failed', description: 'A session failed, stalled, or could not be stopped.' },
+  'needs-you': {
+    label: 'Needs you',
+    description:
+      'A plan, a question or a result waits for you. A request still rings: its ferret stands still until you act.',
+  },
+  finished: { label: 'Finished', description: 'A ferret completed its task.' },
+  failed: { label: 'Failed', description: 'A ferret failed, stalled, or could not be stopped.' },
   'new-device': { label: 'New device', description: 'Another browser was paired with this machine.' },
   'prs-ci': { label: 'PRs & CI', description: 'CI failed, a review was asked of you, or a PR of yours changed.' },
 };
@@ -322,6 +326,7 @@ export class DeviceNotificationFilterStore {
   readonly #mirror: NotificationFilterMirrorWriter | null;
   readonly #listeners = new Set<() => void>();
   #snapshot: DeviceNotificationFilterPreferences;
+  #persisted: boolean;
 
   constructor(storage: NotificationFilterStorage | null = null, mirror: NotificationFilterMirrorWriter | null = null) {
     this.#storage = storage;
@@ -333,6 +338,12 @@ export class DeviceNotificationFilterStore {
       // Denied storage is an ordinary browser mode; memory state still works.
     }
     this.#snapshot = parseNotificationFilterPreferences(raw);
+    this.#persisted = storage !== null;
+  }
+
+  /** `false` once the browser refused a write (or has no storage): what this page holds is then more than what is kept. */
+  get persisted(): boolean {
+    return this.#persisted;
   }
 
   /** Bound so it can be handed straight to `useSyncExternalStore`. */
@@ -347,6 +358,27 @@ export class DeviceNotificationFilterStore {
     this.mirrorNow();
     for (const listener of [...this.#listeners]) listener();
     return next;
+  }
+
+  /**
+   * Takes on what storage holds NOW, without writing it back: another tab of this browser may have changed it, and a `set`
+   * over an older copy would write that copy's other keys back over the change. A write the person means to undo reads first.
+   */
+  reload(): void {
+    // After a refused write this page holds the only copy: what storage still has is older.
+    if (this.#storage === null || !this.#persisted) return;
+    let raw: string | null = null;
+    try {
+      raw = this.#storage.getItem(NOTIFICATION_FILTER_PREFERENCES_KEY);
+    } catch {
+      return;
+    }
+    // Nothing stored: a browser that refuses writes holds the person's choice in memory only, and that stays.
+    if (raw === null) return;
+    const next = parseNotificationFilterPreferences(raw);
+    if (JSON.stringify(next) === JSON.stringify(this.#snapshot)) return;
+    this.#snapshot = next;
+    for (const listener of [...this.#listeners]) listener();
   }
 
   /**
@@ -368,8 +400,10 @@ export class DeviceNotificationFilterStore {
     if (this.#storage === null) return;
     try {
       this.#storage.setItem(NOTIFICATION_FILTER_PREFERENCES_KEY, JSON.stringify({ version: 1, ...value }));
+      this.#persisted = true;
     } catch {
       // Private mode and exhausted quota must not break the live store.
+      this.#persisted = false;
     }
   }
 }

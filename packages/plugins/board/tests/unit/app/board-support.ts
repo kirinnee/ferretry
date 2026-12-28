@@ -1,3 +1,4 @@
+import { BoardViewMemory } from '../../../app/lib/board-view-memory.ts';
 import { type BoardResponse, type TaskView, CardViewSchema } from '../../../contract/index.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { isPrivateTask } from '../../../app/lib/board-human.ts';
@@ -173,6 +174,7 @@ export const fakePort = (
       return { counts: COUNTS, lanes: {}, version: 1, quarantined: [] };
     },
     peekCounts: async () => undefined,
+    peekProjectNames: async () => [],
     history: async (_daemon, _id) => ({ events: [], before: null }),
     card: async (daemon, id) => {
       calls.push(`card:${daemon.daemonId}:${id}`);
@@ -200,6 +202,18 @@ export const fakePort = (
     specState: async () => null,
     approveSpec: async () => {
       throw new Error('approveSpec was not expected');
+    },
+    designOf: async () => null,
+    designPart: async () => {
+      throw new Error('designPart was not expected');
+    },
+    designComments: async () => null,
+    commentDesign: async () => {
+      throw new Error('commentDesign was not expected');
+    },
+    readDesignPage: async () => undefined,
+    approveDesign: async () => {
+      throw new Error('approveDesign was not expected');
     },
     ...rest,
   };
@@ -402,3 +416,7 @@ export const fakeDaemon = (initial: readonly TaskView[] = [], options: { readonl
   };
   return { port, on, calls };
 };
+
+/** A device that chose the Board on this page: a phone then draws lanes, not the List it would start on when it never chose. */
+export const kanbanMemory = (): BoardViewMemory =>
+  new BoardViewMemory({ getItem: () => 'kanban', setItem: () => undefined });

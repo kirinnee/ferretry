@@ -134,3 +134,42 @@ describe('useAccountCatalog follows the machine', () => {
     await page.view.unmount();
   });
 });
+
+describe('useAccountCatalog: an event during the first read', () => {
+  /** The first read of the profiles is held; `release` lets it answer. */
+  const heldFirst = (fixture: ReturnType<typeof machineFixture>): (() => Promise<void>) => {
+    let release: () => void = () => undefined;
+    fixture.state.holds.set(1, new Promise<void>(resolve => (release = resolve)));
+    return async () => {
+      release();
+      await settle();
+    };
+  };
+
+  it('the event read answers FIRST: its catalogue stands, and the older first answer never lands over it', async () => {
+    const fixture = machineFixture();
+    const releaseFirst = heldFirst(fixture);
+    const page = await mountCatalog(fixture);
+    expect(page.shown()).toBe('loading');
+    fixture.state.profiles = profilesNamed('Default', 'Review');
+    await fixture.move(['profiles']);
+    await settle();
+    expect(page.shown()).toBe('Default,Review');
+    await releaseFirst();
+    expect(page.shown()).toBe('Default,Review');
+    await page.view.unmount();
+  });
+
+  it('the event read FAILS while the first is on its way: the first answer is drawn (red before: loading for good)', async () => {
+    const fixture = machineFixture();
+    const releaseFirst = heldFirst(fixture);
+    const page = await mountCatalog(fixture);
+    fixture.state.failFrom = 2;
+    await fixture.move(['profiles']);
+    await settle();
+    expect(page.shown()).toBe('loading');
+    await releaseFirst();
+    expect(page.shown()).toBe('Default');
+    await page.view.unmount();
+  });
+});

@@ -26,7 +26,7 @@ describe('attention listing', () => {
     const actual = renderAgendaList(snapshot([]));
 
     // Assert
-    should(actual).equal('Nothing on the agenda.');
+    should(actual).equal('Nothing on the agenda.\nItems you raised yourself are listed by fy agenda all.');
   });
 
   it('should head the listing with a singular count for one item', () => {
@@ -283,6 +283,7 @@ describe('attention listing', () => {
     // Assert
     should(row(actual, 0)).containEql('Warning: 1 entry on this agenda');
     should(row(actual, 1)).equal('Nothing on the agenda.');
+    should(row(actual, 2)).equal('Items you raised yourself are listed by fy agenda all.');
   });
 
   it('should elide a subject longer than the row budget', () => {

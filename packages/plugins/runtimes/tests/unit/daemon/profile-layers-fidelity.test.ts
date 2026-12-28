@@ -55,9 +55,13 @@ async function realWorld(files: Readonly<Record<string, string | Uint8Array>>) {
       { plugin: 'runtimes', def: PROFILE_ITEMS as never },
       { plugin: 'runtimes', def: RUNTIME_ITEMS as never },
     ],
+    // The caller here is the owner: a write by nobody known waits (`contract/agent-hold.ts`).
+    judge: () => true,
   });
   for (const [name, content] of Object.entries(files)) fs.seed(`${PROFILES}/${name}.yaml`, content);
   await config.reload();
+  // A file that came by the disk waits (`contract/agent-hold.ts`): the owner says yes, so it is in effect as before.
+  for (const held of config.held()) await config.confirm(held.id);
   const port = config.port('runtimes');
   // The kernel's own answer for Runtimes' own file: the etag the writer below compares an `ifMatch` with.
   const etagOf = async (name: string): Promise<string> => await port.etag(PROFILE_ITEMS as never, name);

@@ -1,0 +1,91 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "dockerSignIn": {
+        "type": "boolean"
+      },
+      "folders": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "propertyNames": {
+            "maxLength": 320,
+            "pattern": "^(?:[a-z0-9][a-z0-9._+-]{0,63}@)?[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?$",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "propertyNames": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^(?:~|~\\/[^\\p{Cc}]*|\\/[^\\p{Cc}]*)$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "projects": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*$",
+            "type": "string"
+          },
+          "propertyNames": {
+            "maxLength": 320,
+            "pattern": "^(?:[a-z0-9][a-z0-9._+-]{0,63}@)?[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?$",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "propertyNames": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "signInApproval": {
+        "enum": ["app", "passkey", "off"],
+        "type": "string"
+      },
+      "sites": {
+        "additionalProperties": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "type": "string"
+        },
+        "propertyNames": {
+          "maxLength": 320,
+          "pattern": "^(?:[a-z0-9][a-z0-9._+-]{0,63}@)?[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "switches": {
+        "additionalProperties": {
+          "enum": ["ask-first", "auto", "never"],
+          "type": "string"
+        },
+        "propertyNames": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "type": "string"
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "accounts.yaml",
+  "x-kind": "file"
+}

@@ -7,6 +7,7 @@
  * The page exposes `window.fixture`:
  *   - `sent`: every message the viewer sent on the stream, parsed
  *   - `show(pageId)`: the status now names that page as the active one
+ *   - `fit()`: the page is drawn into its box, as it is on a phone, instead of 1:1
  *   - `frame(pageId, name)`: a frame for that page ARRIVES on the stream, its image at `/frames/<name>.svg`
  */
 
@@ -94,14 +95,14 @@ const encodeFrame = (pageId: string): ArrayBuffer => {
 const createObjectUrl = (): string => `/frames/${names.shift() ?? 'a'}.svg`;
 const revokeObjectUrl = (): void => undefined;
 const root = createRoot(document.getElementById('root') as HTMLElement);
-const draw = (activePageId: string): void =>
+const draw = (activePageId: string, fit = false): void =>
   root.render(
     <RemoteBrowserViewer
       daemon={daemon}
       scope={scope}
       status={statusOf(activePageId)}
       interactive
-      fit={false}
+      fit={fit}
       showHeader={false}
       socketFactory={socketFactory}
       createObjectUrl={createObjectUrl}
@@ -113,6 +114,7 @@ Object.assign(window, {
   fixture: {
     sent,
     show: (pageId: string) => draw(pageId),
+    fit: () => draw('work-p1', true),
     frame: (pageId: string, name: string) => {
       names.push(name);
       for (const listener of listeners.get('message') ?? [])

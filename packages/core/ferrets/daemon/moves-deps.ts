@@ -57,7 +57,10 @@ function unboundFn<T extends (...args: never[]) => unknown>(what: string): T {
 /** What `index.ts` hands over: the one storage the moves share, opened over the kernel's state port. */
 /** What Ferrets binds of the MOVE's own needs (the rest stay fail-closed skeletons; see the GAP list above). */
 type MoveOwn = Partial<
-  Pick<SessionMoveNeeds, 'sessions' | 'preflight' | 'pane' | 'restart' | 'login' | 'paneIdentity' | 'transcripts'>
+  Pick<
+    SessionMoveNeeds,
+    'sessions' | 'preflight' | 'pane' | 'restart' | 'login' | 'paneIdentity' | 'transcripts' | 'agentState'
+  >
 >;
 
 export interface MovesOwn {

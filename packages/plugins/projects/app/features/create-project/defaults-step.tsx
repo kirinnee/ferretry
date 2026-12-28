@@ -17,6 +17,8 @@ export interface DefaultsStepProps {
   /** The runtime picked, `''` for the machine's default. */
   readonly runtime: string;
   readonly onRuntimeChange: (runtime: string) => void;
+  /** The name the picked choice shows: the page after this one says the same. */
+  readonly onRuntimeName?: (name: string) => void;
   /** The runtime the project's file names right now (what the step opened with). */
   readonly saved: string;
   readonly onLoaded: (saved: string) => void;
@@ -31,6 +33,7 @@ export function DefaultsStep({
   progress,
   runtime,
   onRuntimeChange,
+  onRuntimeName,
   saved,
   onLoaded,
   onAdopted,
@@ -81,6 +84,7 @@ export function DefaultsStep({
           {...(daemon === undefined ? {} : { daemon })}
           value={runtime}
           onChange={onRuntimeChange}
+          {...(onRuntimeName === undefined ? {} : { onChosenName: onRuntimeName })}
           onLoaded={onLoaded}
           onAdopted={onAdopted}
           onBusy={setAdopting}

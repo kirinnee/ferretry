@@ -141,7 +141,7 @@ describe('POST /v1/voice/kept/:turn/send and /drop', () => {
     const r = rig();
     r.keepFor();
     expect(bodyOf(await r.post('send', '1'))).toEqual({ state: 'sent' });
-    expect(r.sent).toEqual([{ ferretId: 'id-of-desk', message: '(voice) check the build', sendId: 'abc123:1' }]);
+    expect(r.sent).toEqual([{ ferretId: 'id-of-desk', message: '(voice) check the build', sendId: 'abc123-1' }]);
     expect(r.audited).toEqual(['id-of-desk']);
   });
 
@@ -162,7 +162,7 @@ describe('POST /v1/voice/kept/:turn/send and /drop', () => {
     await expect(r.post('send', '1')).rejects.toMatchObject({ status: 502, code: 'send_refused' });
     expect(r.registry.kept.peek('d1', 'id-of-desk', r.now())?.state).toBe('kept');
     await expect(r.post('send', '1')).rejects.toBeInstanceOf(ApiError);
-    expect(r.sent.map(item => item.sendId)).toEqual(['abc123:1', 'abc123:1']);
+    expect(r.sent.map(item => item.sendId)).toEqual(['abc123-1', 'abc123-1']);
     expect(r.audited).toEqual([]);
   });
 
@@ -217,7 +217,7 @@ describe('POST /v1/voice/kept/:turn/send and /drop', () => {
     expect(r.sent).toEqual([]);
     // The matching pair sends, under Y's own id.
     expect(bodyOf(await r.post('send', '1', { ferretId: 'desk', streamId: 'streamY' }))).toEqual({ state: 'sent' });
-    expect(r.sent).toEqual([{ ferretId: 'id-of-desk', message: '(voice) B', sendId: 'streamY:1' }]);
+    expect(r.sent).toEqual([{ ferretId: 'id-of-desk', message: '(voice) B', sendId: 'streamY-1' }]);
   });
 
   test('Drop deletes the words, is idempotent, and only the named turn', async () => {

@@ -213,6 +213,16 @@ for (const mode of [
         expect(runner.starts).toBe(launches);
         expect(JSON.parse(h.state('warden').raw(WARDEN_BOOT_RECOVERY)!).owed).toEqual([]);
         await Bun.sleep(20);
+        // The owner is told through the stop ladder's one joint item, which looks every ten seconds (never inside the sweep).
+        const disarm = subsystem.arm();
+        try {
+          for (let elapsed = 0; elapsed < 70_000; elapsed += 5_000) {
+            await h.clock.advance(5_000);
+            await h.settle();
+          }
+        } finally {
+          disarm();
+        }
         const words = JSON.stringify(
           await Promise.all((await asks.find({ state: ['open'] })).rows.map(row => asks.show(row.id))),
         );

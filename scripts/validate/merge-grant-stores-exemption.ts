@@ -50,6 +50,11 @@ const TESTS: Readonly<Record<string, Readonly<Record<string, Allowed>>>> = {
       '@ferretry/plugin-loops': LOOPS_JUDGE,
     },
   },
+  '@ferretry/plugin-topics': {
+    // The Topics switch holds back a topic's word on merging: asked by the real Asks through the kernel's own hook table, whose missing line a
+    // stand-in had hidden (off refused nothing). Asks' daemon half alone.
+    'tests/unit/topics-mode-real-asks.test.ts': { '@ferretry/core-asks': ['daemon/index.ts'] },
+  },
   '@ferretry/plugin-loops': {
     // A round's outcome (passed, tripped) lands on a real Board task.
     'tests/unit/rounds-board-outcome.test.ts': { '@ferretry/plugin-board': BOARD_FACTS },
@@ -60,9 +65,16 @@ const TESTS: Readonly<Record<string, Readonly<Record<string, Allowed>>>> = {
   },
 };
 
+/**
+ * Loops is ONE thing with two switches: the plugin `loops` holds the rows, the runner and the watches, and the plugin `rounds` is the door to
+ * the loops half (its verbs, its panels, its manifest). A proof over both imports the real other half; a stand-in for it would prove nothing.
+ */
+const LOOPS_AND_ROUNDS: ReadonlySet<string> = new Set(['@ferretry/plugin-loops', '@ferretry/plugin-rounds']);
+
 export function mergeGrantStoresExemption(edge: ImportEdge): boolean {
   const { toPkg } = edge;
   if (edge.fromArea !== 'tests' || toPkg === undefined) return false;
+  if (LOOPS_AND_ROUNDS.has(edge.fromPkg.name) && LOOPS_AND_ROUNDS.has(toPkg.name)) return true;
   const tests = TESTS[edge.fromPkg.name] ?? {};
   const test = Object.keys(tests).find(path => edge.from === resolve(edge.fromPkg.dir, path));
   if (test === undefined) return false;

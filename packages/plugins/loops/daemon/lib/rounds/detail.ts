@@ -1,6 +1,7 @@
 /** The task's review picture projects recorded decisions and the runner's read-only gates. Pure. */
 import {
   RoundDetailSchema,
+  smallNotesOf,
   type Finding,
   type RoundDetail,
   type RoundRunRow,
@@ -9,7 +10,7 @@ import {
 } from '../../../contract/index.ts';
 import type { RoundRecord } from '../round-store.ts';
 import type { NeedsLedger } from './assess.ts';
-import { liftHoldWords, tripAsk } from './breaker.ts';
+import { tripAsk } from './breaker.ts';
 import type { DesignDecision } from './design-store.ts';
 import type { PendingEntry } from './ledger.ts';
 import { currentVerdicts } from './snapshot.ts';
@@ -75,7 +76,11 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
   const board =
     decision?.built == null ? { moved: false } : (JSON.parse(decision.built) as { moved: boolean; reason?: string });
   const ask =
-    run?.state === 'tripped' && message?.type === 'trip' && decision !== undefined
+    run?.state === 'tripped' &&
+    message?.type === 'trip' &&
+    decision !== undefined &&
+    board.moved &&
+    message.stage === 'stalled'
       ? tripAsk({
           task: decision.task,
           generation: decision.generation,
@@ -91,7 +96,11 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
       input.queue.toStart.some(next => next.id === finding.id) ||
       input.queue.pending.includes(pendingName(verifySlot(finding.id))),
   );
+  // The small notes of the EARLIER rounds stay on the page: a second round does not make them disappear.
+  const shown = new Set([...(current?.notes ?? []), ...(current?.needs ?? [])].map(finding => finding.issue));
+  const earlierSmall = smallNotesOf(ledger.rounds.slice(0, -1)).filter(note => !shown.has(note.issue));
   const notes: readonly Finding[] = [
+    ...earlierSmall,
     ...(current?.notes ?? []),
     ...(current?.verify ?? []).filter(finding => !verify.includes(finding)),
   ];
@@ -131,8 +140,7 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
             choices: [...ask.options],
             askKey: ask.key,
             askId: input.askId,
-            hold:
-              board.moved && message?.type === 'trip' && message.stage === 'stalled' ? liftHoldWords(ask.task) : null,
+            hold: null,
           },
     stepBack:
       input.stepBack === undefined

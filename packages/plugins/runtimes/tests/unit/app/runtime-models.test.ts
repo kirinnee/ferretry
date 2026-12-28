@@ -120,6 +120,13 @@ describe('runtime model catalog parsing', () => {
     should(() => requireRuntimeModelCatalogHarness(claude, 'codex')).throw(/not Codex/u);
   });
 
+  it('should take the list of an agent with no words row when it is named by that agent’s own key', () => {
+    const agy: RuntimeModelCatalog = { harness: 'antigravity', source: 'wrapper-inventory', choices: [] };
+    should(requireRuntimeModelCatalogHarness(agy, 'antigravity')).deepEqual(agy);
+    should(() => requireRuntimeModelCatalogHarness(agy, 'kiro')).throw(/belongs to another assistant/u);
+    should(() => requireRuntimeModelCatalogHarness(agy, 'claude-code')).throw(/not Claude Code/u);
+  });
+
   it('should say what went wrong, whatever was thrown', () => {
     should(runtimeModelCatalogErrorMessage(new Error('other'))).equal('other');
     should(runtimeModelCatalogErrorMessage('other')).equal('other');

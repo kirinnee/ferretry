@@ -13,12 +13,14 @@ import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import {
   CarriersChanged,
+  ACCEPTED_HOSTED_APP_ORIGINS,
   HOSTED_APP_ORIGIN,
   HOSTED_RELAY_DIRECTORY_ORIGIN,
   isLoopbackHost,
   type ConnectionAdvertisement,
   type ConnectionsConfig,
   type RelayLeg,
+  type TunnelProgramApi,
   type TunnelStatusView,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
@@ -73,6 +75,8 @@ export interface OtherConnections {
   readonly webrtc: Carrier;
   readonly tunnelStatus: () => Promise<TunnelStatusView>;
   readonly tunnelChange: RouteHandler;
+  /** The tunnel's program, for Onboarding's port; absent in a suite that scripts the carriers only. */
+  readonly tunnelProgram?: TunnelProgramApi;
   readonly webrtcOffer: RouteHandler;
 }
 class UnavailableCarrier implements Carrier {
@@ -387,7 +391,7 @@ export function buildConnections(
    */
   const allowedOrigins = (): readonly string[] =>
     browserOrigins({
-      corsOrigins: bindings?.corsOrigins ?? [HOSTED_APP_ORIGIN],
+      corsOrigins: bindings?.corsOrigins ?? ACCEPTED_HOSTED_APP_ORIGINS,
       host: bindings?.host ?? config?.direct?.host ?? '127.0.0.1',
       ...(bindings?.publicUrl === undefined ? {} : { publicUrl: bindings.publicUrl }),
       ...((bindings?.port ?? config?.direct?.port) === undefined
@@ -618,6 +622,10 @@ export function buildConnections(
         tunnel: () =>
           other?.tunnelStatus() ??
           Promise.reject(new ApiError(503, 'the tunnel carrier is unavailable', 'plugin_unavailable')),
+      },
+      tunnelProgram: {
+        read: async () => await (other?.tunnelProgram?.read() ?? unavailable()),
+        install: async () => await (other?.tunnelProgram?.install() ?? unavailable()),
       },
     },
     hooks: {

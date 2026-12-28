@@ -267,7 +267,10 @@ export interface JevBeforeInvestigationInput {
  */
 export function jevBeforeInvestigation(input: JevBeforeInvestigationInput): WardenJevBefore {
   if (input.kind === 'owner_request') return { verdict: 'not_asked', why: 'owner_request' };
-  if (input.last !== undefined) return input.last;
+  // `busy` (Jev was not asked because the daemon was busy) is the page's word for a flag, never an investigation's: an older build
+  // reads an investigation record with a `why` it does not know as damage and drops the whole list. It falls through to what the
+  // investigation would have said without it.
+  if (input.last !== undefined && input.last.why !== 'busy') return input.last;
   if (!input.jevOn) return { verdict: 'off' };
   if (input.force) return { verdict: 'not_asked', why: 'forced' };
   return { verdict: 'not_asked', why: 'no_record' };

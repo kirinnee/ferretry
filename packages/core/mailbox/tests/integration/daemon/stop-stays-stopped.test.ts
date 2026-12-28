@@ -32,6 +32,9 @@ function world() {
   const resumed: { from: unknown; text: string }[] = [];
   const typed = new Map<string, string[]>();
   let state: 'working' | 'stopped' = 'working';
+  let cause: { readonly kind: string } | undefined;
+  /** Why Ferrets refuses a relaunch now (its login has ended), or `undefined`: it goes. */
+  let refusesRelaunch: string | undefined;
   let seconds = 0;
   const clock = { now: () => new Date(T0 + seconds++ * 1_000).toISOString() as Instant };
   const store: SessionQueueStore = {
@@ -49,6 +52,7 @@ function world() {
     state: id === TARGET ? state : 'idle',
     mode: 'auto',
     harness: 'claude-code',
+    ...(id === TARGET && state === 'stopped' && cause !== undefined ? { cause } : {}),
   });
   const ferrets = {
     get: async (id: string) => summary(id),
@@ -58,6 +62,8 @@ function world() {
       text: string,
       options: { origin: unknown; onCarried?: (typed: { text: string; turn: number; file: string }) => void },
     ) => {
+      if (refusesRelaunch !== undefined)
+        return { ok: false, error: { code: 'login_unavailable', reason: refusesRelaunch } };
       resumed.push({ from: options.origin, text });
       state = 'working';
       options.onCarried?.({ text, turn: 2, file: '/state/turn-002.md' });
@@ -74,6 +80,7 @@ function world() {
               : { alive: true, dead: false, promptReady: true, activeWork: false },
       }),
       deliver: async ({ text }: { text: string }) => {
+        if (id === TARGET && state === 'stopped') return { ok: false, error: { refused: 'no_pane' } };
         typed.set(id, [...(typed.get(id) ?? []), text]);
         return { ok: true, value: { typed: true } };
       },
@@ -115,6 +122,15 @@ function world() {
     typed,
     stop: (): void => {
       state = 'stopped';
+    },
+    /** The agent died on a login that has ended; `signIn` is the person signing that login in again. */
+    dieOnEndedLogin: (): void => {
+      state = 'stopped';
+      cause = { kind: 'login_ended' };
+      refusesRelaunch = 'the login codex-work has ended; sign it in again';
+    },
+    signIn: (): void => {
+      refusesRelaunch = undefined;
     },
     stopped: (): boolean => state === 'stopped',
   };
@@ -235,5 +251,61 @@ describe('stop stays stopped, for every way a message could wake it', () => {
       senderSessionId: SENDERS[0],
     });
     should(queued().find(entry => entry.id === 'later')?.state).not.equal('failed');
+  });
+});
+
+describe('a ferret whose agent died on a login that has ended', () => {
+  it('should refuse the owner message in one clear sentence while the login is ended, and type it nowhere', async () => {
+    const { send, queued, resumed, typed, dieOnEndedLogin } = world();
+    dieOnEndedLogin();
+    let refusal: unknown;
+
+    await send
+      .submit(TARGET, { sendId: 'before', message: 'carry on', origin: PERSON })
+      .catch((error: unknown) => (refusal = error));
+
+    should(String(refusal)).containEql('the login codex-work has ended; sign it in again');
+    should(queued().map(entry => [entry.id, entry.state])).deepEqual([['before', 'failed']]);
+    should(resumed).deepEqual([]);
+    should(typed.get(TARGET) ?? []).deepEqual([]);
+  });
+
+  it('should start it once with the owner message after the sign-in, and never bring the refused one back', async () => {
+    const { send, resumed, typed, dieOnEndedLogin, signIn } = world();
+    dieOnEndedLogin();
+    await send.submit(TARGET, { sendId: 'before', message: 'too early', origin: PERSON }).catch(() => undefined);
+
+    signIn();
+    await send.submit(TARGET, { sendId: 'after', message: 'carry on', origin: PERSON });
+    await send.deliverer.changed(TARGET);
+
+    should(resumed).deepEqual([{ from: PERSON, text: 'carry on' }]);
+    should(typed.get(TARGET) ?? []).deepEqual([]);
+  });
+
+  it('should not start it for a ferret, the Warden or a notice, before or after the sign-in', async () => {
+    const { send, resumed, dieOnEndedLogin, signIn } = world();
+    dieOnEndedLogin();
+    signIn();
+
+    for (const [sendId, flags] of [
+      ['ferret', { senderSessionId: SENDERS[0]! }],
+      ['warden', { warden: true }],
+      ['notice', { notice: true }],
+    ] as const)
+      await send
+        .submit(TARGET, { sendId, message: sendId, origin: agent(SENDERS[0]!), ...flags })
+        .catch(() => undefined);
+
+    should(resumed).deepEqual([]);
+  });
+
+  it('should type the owner message into a ferret that still lives, whatever its login says, and start nothing', async () => {
+    const { send, resumed, typed } = world();
+
+    await send.submit(SENDERS[0]!, { sendId: 'live', message: 'carry on', origin: PERSON });
+
+    should(typed.get(SENDERS[0]!)).deepEqual(['carry on']);
+    should(resumed).deepEqual([]);
   });
 });

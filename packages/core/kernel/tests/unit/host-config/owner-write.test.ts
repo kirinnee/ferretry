@@ -20,7 +20,7 @@ const PATH = `${HOME}/config/caps.yaml`;
 
 function harness(verdict = true) {
   const fs = createMemoryHostFs();
-  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[] }[] = [];
+  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[]; ownSave?: true }[] = [];
   const files = createConfigFiles({
     home: HOME,
     fs,
@@ -85,7 +85,7 @@ describe('ConfigPort.writeAsOwner: the owner’s patch is made to BOTH versions 
     await h.holdRaise();
     const outcome = await h.port.writeAsOwner(capsDef, undefined, { patch: { capB: 7 } });
     expect(h.asked).toEqual([
-      { plugin: 'caps', path: 'caps.yaml', removal: false, sentences: ['raises capB from 5 to 7'] },
+      { plugin: 'caps', path: 'caps.yaml', removal: false, sentences: ['raises capB from 5 to 7'], ownSave: true },
     ]);
     expect(outcome).toMatchObject({ kind: 'written', loosened: ['raises capB from 5 to 7'] });
     expect(h.port.file(capsDef)).toEqual({ capA: 5, capB: 7 });

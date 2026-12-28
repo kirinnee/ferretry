@@ -2,6 +2,8 @@ import type { FerretId } from '@ferretry/kernel/contract';
 import type { HarnessLaunchSettings } from '@ferretry/core-ferrets/contract';
 import { CODEX_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { compareCodexLaunchSettings, codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
+import { settingsDocument, settingsFlags } from '../../lib/settings.ts';
+import { providerFlags, recordedProviderFlags } from '../../lib/provider-flags.ts';
 import { PLAIN_FERRET, type HarnessPart } from './context.ts';
 
 /** A launch record is two fingerprints (~180 bytes); one larger than this is not one, and is never read. */
@@ -14,6 +16,7 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
   permissionModeNow,
   settingsNow,
   hooksNow,
+  options,
 }) => {
   return {
     /**
@@ -28,13 +31,23 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
         if (size === undefined || size > MAX_LAUNCH_RECORD_BYTES) return UNKNOWN_LAUNCH;
         const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
         if (!recorded.ok || recorded.value === undefined) return UNKNOWN_LAUNCH;
+        const items = await settingsNow(recorded.value.runtime);
+        // The login's own provider, as a launch would build it now: an unreadable one is unknown, never "current".
+        const login = await options.loginProvider?.(undefined, recorded.value.runtime);
+        const provider =
+          login?.kind === 'provider' || login?.kind === 'secrets'
+            ? providerFlags(login, { document: settingsDocument(items), flags: settingsFlags(items) }, undefined)
+            : undefined;
         return compareCodexLaunchSettings(
           recorded.value,
           codexLaunchSettingsRecord(
             permissionModeNow(),
-            await settingsNow(recorded.value.runtime),
+            items,
             await hooksNow(recorded.value.runtime),
             recorded.value.runtime,
+            undefined,
+            undefined,
+            recordedProviderFlags(provider),
           ),
         );
       } catch {

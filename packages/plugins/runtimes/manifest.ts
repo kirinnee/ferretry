@@ -1,4 +1,5 @@
 import { appAction, definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import importWizard from './manifest/generated/actions.ts';
 import {
   LoginChanged,
   LoginChangesPort,
@@ -6,6 +7,8 @@ import {
   LoginsPort,
   LoginsUsedBy,
   MISSING_TOOL_SLOT,
+  ModelsChanged,
+  REMOVE_IN_USE_SLOT,
   WORKS_WITH_SLOT,
 } from '@ferretry/plugin-logins/contract';
 import { LoginPaused, LoginResumed, UsagePort } from '@ferretry/plugin-usage/contract';
@@ -442,28 +445,7 @@ export default definePlugin({
         label: 'Read a machine’s API key names for a copy',
         calls: 'GET /v1/secrets',
       }),
-      // The import wizard reads this machine's scan (names only) and each tool's installed version.
-      appAction('runtimes.import-scan', {
-        on: 'daemon',
-        label: 'Look at this machine’s Claude Code and Codex setup',
-        calls: 'GET /v1/runtimes/setup/scan',
-      }),
-      appAction('runtimes.import-claude-version', {
-        on: 'daemon',
-        label: 'Read the installed Claude Code version',
-        calls: 'GET /v1/claude-code/update',
-      }),
-      appAction('runtimes.import-codex-version', {
-        on: 'daemon',
-        label: 'Read the installed Codex version',
-        calls: 'GET /v1/codex/update',
-      }),
-      // The import wizard answers the first-run steps its tools settle (`stepsSettledBy`).
-      appAction('runtimes.setup-step-done', {
-        on: 'daemon',
-        label: 'Mark a first-run step done',
-        calls: 'POST /v1/onboarding/steps/:plugin/:stepId',
-      }),
+      ...importWizard.app,
     ],
   },
 
@@ -519,9 +501,9 @@ export default definePlugin({
       panel(MISSING_TOOL_SLOT, { id: 'missing-tool', order: 10 }),
       // On a login's own page (Logins offers the slot): which harnesses can use it.
       panel(WORKS_WITH_SLOT, { id: 'works-with', order: 10 }),
+      panel(REMOVE_IN_USE_SLOT, { id: 'remove-in-use', order: 10 }),
       // The first-run "Bring your setup over?" page (Onboarding's steps screen offers this slot): what Claude Code and Codex
-      // hold on this computer (one choice per ticked tool) and, first, a copy from another machine. "Agent controls" is in
-      // Settings only (r10 O8, decision D1).
+      // hold on this computer (one choice per ticked tool) and, first, a copy from another machine; "Agent controls" is in Settings only (r10 O8, D1).
       panel('onboarding.step', { id: 'onboarding-your-setup', order: 10 }),
       // The Add runtime form with no page around it, for another page to place (setup's Advanced).
       panel('settings', { id: 'add-runtime', order: 20 }),
@@ -536,7 +518,8 @@ export default definePlugin({
     // An ended Codex ferret's runtime has its app-server pair stopped, and a Codex that could not start offline says so.
     // A login switched off or on moves the disable-until timer (docs/disabling.md).
     // A login its spend budget starts or stops holding is published unavailable or runnable again (docs/budgets.md).
-    subscribes: [FerretsChanged, LoginChanged, LoginPaused, LoginResumed],
+    // Other model catalogs in effect: what each runtime offers and is launched with is published again (docs/model-catalog.md).
+    subscribes: [FerretsChanged, LoginChanged, LoginPaused, LoginResumed, ModelsChanged],
     // `items` stays empty: it lists items this package SHIPS. Runtimes are items the owner (or a catalog) installs.
   },
 

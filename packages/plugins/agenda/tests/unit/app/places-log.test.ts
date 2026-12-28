@@ -15,7 +15,10 @@ describe('a Log entry', () => {
       detail: 'Answered',
       open: { ask: 'A1', ferret: 'ferret-1' },
     });
-    expect(closedEntry(row(2, { state: 'dismissed' })).detail).toBe('Dismissed');
+    // A Got it he acknowledged reads "Acknowledged" (the one word, from `closedWord`); every other answer reads "Answered".
+    expect(closedEntry(row(5, { state: 'answered', type: 'notice' })).detail).toBe('Acknowledged');
+    // A row carries no close reason (only the whole item does): a closed row without an answer reads plain "Closed".
+    expect(closedEntry(row(2, { state: 'dismissed' })).detail).toBe('Closed');
     expect(closedEntry(row(3, { state: 'archived' })).detail).toBe('Closed');
   });
 

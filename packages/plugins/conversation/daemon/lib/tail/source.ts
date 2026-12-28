@@ -24,8 +24,15 @@ export interface ConversationSourceDeps {
   /**
    * Whether the Tail host is down. A tail that holds nothing while it is down is NOT an empty conversation: the object is gone (the
    * chat says so and asks again), never a page that reads "the beginning". Rows already held stay readable.
+   * `ready`: a daemon that has just started has no tail of this ferret YET; until it resolves nobody is told the object is gone.
+   * `late`: that wait ran out before the ferret's rows were in: gone too, not empty.
    */
-  readonly host?: { down(): boolean; onDown(listener: () => void): () => void };
+  readonly host?: {
+    down(): boolean;
+    onDown(listener: () => void): () => void;
+    readonly ready?: ((ferret: string) => Promise<void>) | undefined;
+    readonly late?: ((ferret: string) => boolean) | undefined;
+  };
 }
 
 /** A tail that holds nothing yet. No record has epoch 0, so the first one to arrive makes a follower take a fresh page. */
@@ -41,13 +48,20 @@ function changeOf(record: TailRecord, held: readonly TailRecord[]): SyncChange {
 
 export function conversationSource(deps: ConversationSourceDeps): SyncSource {
   const tailOf = (id: string): HeldTail | undefined => {
-    const tail = deps.tail(ferretOf(id));
-    return deps.host?.down() === true && tail?.all().length === 0 ? undefined : tail;
+    const ferret = ferretOf(id);
+    const tail = deps.tail(ferret);
+    const unread = deps.host?.down() === true || deps.host?.late?.(ferret) === true;
+    return unread && tail?.all().length === 0 ? undefined : tail;
   };
   const headOf = (records: readonly TailRecord[]): SyncVersion => records.at(-1)?.version ?? NOTHING;
 
   return {
     kind: CONVERSATION_SYNC_KIND,
+    // Read at each use: a source whose host has no standing yet answers at once.
+    get ready() {
+      const ready = deps.host?.ready;
+      return ready === undefined ? undefined : async (id: string) => await ready(ferretOf(id));
+    },
     allows: (id, request) => deps.mayRead(ferretOf(id), request) && tailOf(id) !== undefined,
     head: id => {
       const tail = tailOf(id);

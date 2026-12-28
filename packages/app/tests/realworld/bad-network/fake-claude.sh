@@ -22,6 +22,9 @@ done
 config="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
 dir="${config}/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
 mkdir -p "${dir}"
+# The pane's own credential (a made-up token of a throwaway home) is left beside the config, for a test that calls the agent
+# tools AS this ferret; the daemon hands it to the pane only, and writes it nowhere else.
+[ -z "${FY_SESSION_TOKEN:-}" ] || (umask 077 && printf '%s' "${FY_SESSION_TOKEN}" >"${config}/talk-token")
 transcript="${dir}/${sid}.jsonl"
 # The daemon sends to a busy pane with Ctrl+X Ctrl+S. On a plain terminal Ctrl+S stops all output, and the daemon then waits
 # for a screen that never comes: here it ends the line, as Enter does.

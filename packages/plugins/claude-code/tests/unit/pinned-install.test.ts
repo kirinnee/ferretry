@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { installPinnedProgram, type PinnedRelease } from '@ferretry/core-ferrets/contract';
-import { pinnedClaude } from '../../daemon/adapters/pinned-claude.ts';
+import { pinnedClaude, START_GRACE_MS, SWEEP_EVERY_MS } from '../../daemon/adapters/pinned-claude.ts';
 import { CLAUDE_MEMBER, CLAUDE_PROGRAM, CLAUDE_VERSION } from '../../daemon/lib/release.ts';
 
 const archive = new TextEncoder().encode('synthetic claude tarball');
@@ -25,6 +25,10 @@ interface Options {
   existing?: boolean;
   /** A version of the pin that an earlier Ferretry installed, still on disk after a bump. */
   older?: string;
+  /** The clock the sweep reads (milliseconds), moved by the test. */
+  clock?: { now: number };
+  /** What the process table says about a folder: a yes, a no, or `undefined` (cannot say). Asked folders are recorded. */
+  running?: { answer: boolean | undefined; asked: string[] };
 }
 
 function world(options: Options = {}) {
@@ -81,7 +85,16 @@ function world(options: Options = {}) {
       },
     },
   } as unknown as KernelPorts;
-  return { pinned: pinnedClaude(kernel, install), files, spawned };
+  const clock = options.clock ?? { now: 0 };
+  const running = options.running ?? { answer: false, asked: [] };
+  const ports = {
+    now: () => clock.now,
+    runningFrom: async (folder: string) => {
+      running.asked.push(folder);
+      return running.answer;
+    },
+  };
+  return { pinned: pinnedClaude(kernel, install, ports), files, spawned, clock, running };
 }
 
 describe('the pinned Claude Code release', () => {
@@ -195,7 +208,6 @@ describe('after a pin bump (an earlier version is still on disk)', () => {
     await w.pinned.refreshed();
     expect(w.spawned.filter(program => program === 'uname')).toHaveLength(1);
     expect(w.files.has(BINARY)).toBe(true);
-    expect(w.files.has(OLDER_PATH)).toBe(false);
     expect(await w.pinned.installer.installed()).toBe(BINARY);
   });
 
@@ -220,5 +232,72 @@ describe('after a pin bump (an earlier version is still on disk)', () => {
     expect(await w.pinned.located()).toBe(BINARY);
     await w.pinned.refreshed();
     expect(w.spawned).toEqual([BINARY]);
+  });
+});
+
+describe('nothing is removed under a running ferret or a start under way', () => {
+  const OLDER_VERSION = '2.1.337';
+  const OLDER_PATH = `/downloads/claude-code/${OLDER_VERSION}/${CLAUDE_MEMBER}`;
+  const OLDER_FOLDER = `/downloads/claude-code/${OLDER_VERSION}`;
+  const versions = { [OLDER_PATH]: OLDER_VERSION, [CANDIDATE]: CLAUDE_VERSION, [BINARY]: CLAUDE_VERSION };
+
+  test('a start under way keeps the earlier folder: the copy a lookup just handed out is not removed when the download ends', async () => {
+    const w = world({ older: OLDER_VERSION, versions });
+    expect(await w.pinned.located()).toBe(OLDER_PATH);
+    await w.pinned.refreshed();
+    expect(w.files.has(BINARY)).toBe(true);
+    expect(w.files.has(OLDER_PATH)).toBe(true);
+    // The grace is over and nothing runs from the folder: the next look removes it.
+    w.clock.now += START_GRACE_MS + 1;
+    expect(await w.pinned.located()).toBe(BINARY);
+    await w.pinned.refreshed();
+    expect(w.files.has(OLDER_PATH)).toBe(false);
+    expect(w.running.asked).toEqual([OLDER_FOLDER]);
+  });
+
+  test('a live process that runs from the earlier folder keeps it, however long ago the last start was', async () => {
+    const w = world({ older: OLDER_VERSION, versions, running: { answer: true, asked: [] } });
+    expect(await w.pinned.located()).toBe(OLDER_PATH);
+    w.clock.now += START_GRACE_MS * 10;
+    await w.pinned.refreshed();
+    w.clock.now += SWEEP_EVERY_MS + 1;
+    expect(await w.pinned.located()).toBe(BINARY);
+    await w.pinned.refreshed();
+    expect(w.files.has(OLDER_PATH)).toBe(true);
+    expect(w.running.asked.length).toBeGreaterThan(0);
+    // The ferret ends: a later look, no sooner than the sweep interval, removes the folder.
+    w.running.answer = false;
+    w.clock.now += SWEEP_EVERY_MS + 1;
+    expect(await w.pinned.located()).toBe(BINARY);
+    await w.pinned.refreshed();
+    expect(w.files.has(OLDER_PATH)).toBe(false);
+  });
+
+  test('a process table that cannot be read keeps the folder', async () => {
+    const w = world({ older: OLDER_VERSION, versions, running: { answer: undefined, asked: [] } });
+    expect(await w.pinned.located()).toBe(OLDER_PATH);
+    w.clock.now += START_GRACE_MS + 1;
+    await w.pinned.refreshed();
+    w.clock.now += SWEEP_EVERY_MS + 1;
+    expect(await w.pinned.located()).toBe(BINARY);
+    await w.pinned.refreshed();
+    expect(w.files.has(OLDER_PATH)).toBe(true);
+  });
+
+  test('the next daemon start looks again: the new pin on disk, an earlier folder left, nobody running from it', async () => {
+    const w = world({ older: OLDER_VERSION, existing: true, versions });
+    expect(await w.pinned.located()).toBe(BINARY);
+    await w.pinned.refreshed();
+    expect(w.files.has(OLDER_PATH)).toBe(false);
+    expect(w.spawned.filter(program => program === 'uname')).toHaveLength(0);
+  });
+
+  test('a folder is looked at no more than once per interval while a process holds it', async () => {
+    const w = world({ older: OLDER_VERSION, existing: true, versions, running: { answer: true, asked: [] } });
+    for (let look = 0; look < 5; look += 1) {
+      expect(await w.pinned.located()).toBe(BINARY);
+      await w.pinned.refreshed();
+    }
+    expect(w.running.asked).toHaveLength(1);
   });
 });

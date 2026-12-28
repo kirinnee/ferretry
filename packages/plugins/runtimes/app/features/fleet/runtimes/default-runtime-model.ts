@@ -8,7 +8,7 @@
  */
 
 import { keyRefused, type LoginView } from '@ferretry/plugin-logins/contract';
-import type { RuntimeWords } from '../../../lib/runtime-words.ts';
+import type { RuntimeWords } from '../../../../contract/index.ts';
 import { type MachineView, type RuntimeView, terminalSignInWords } from '../../../../contract/index.ts';
 import { untilWords } from '../shell/disable-model.ts';
 import { harnessInstalled } from './runtimes-model.ts';

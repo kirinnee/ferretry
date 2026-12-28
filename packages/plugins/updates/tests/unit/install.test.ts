@@ -18,6 +18,7 @@ import {
   parseGitHubLatestRelease,
   parseGitHubNewestRelease,
   parseGitHubNewestTag,
+  parseGitHubStableReleases,
   planUpdate,
   releaseDownloadBase,
   RELEASE_OWNER,
@@ -95,6 +96,22 @@ const cases: SchemaCase[] = [
   { name: 'config', schema: update.UpdatesConfigSchema, value: { autoInstall: false } },
   { name: 'settings patch', schema: update.DaemonUpdateSettingsPatchSchema, value: { autoInstall: true } },
   { name: 'restart answer', schema: update.DaemonRestartAnswerSchema, value: { restarting: true } },
+  {
+    name: 'copies of the data',
+    schema: update.UpdateCopiesViewSchema,
+    value: {
+      copies: [{ stamp: '20261227-121100', kilobytes: 5, older: true }],
+      back: '20261227-121100',
+      unfinishedKilobytes: 0,
+      deleting: false,
+      failed: false,
+    },
+  },
+  {
+    name: 'copies to delete',
+    schema: update.DeleteUpdateCopiesRequestSchema,
+    value: { stamps: ['20261227-121100'] },
+  },
 ];
 
 describe('daemon update schemas', () => {
@@ -268,9 +285,11 @@ describe('planUpdate', () => {
       'fy daemon restart',
     ]);
     should(plan({ kind: 'homebrew', cask: 'ferretry' })).have.property('rollback', 'none');
-    should(commands({ kind: 'nix-profile', element: 'ferretry' })[0]).equal('nix profile upgrade ferretry');
+    should(commands({ kind: 'nix-profile', element: 'ferretry' })[0]).equal(
+      'nix --extra-experimental-features "nix-command flakes" profile upgrade ferretry',
+    );
     should(commands({ kind: 'nix-shell', storePath: STORE })).deepEqual([
-      'nix profile install github:kirinnee/ferretry',
+      'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry',
       'fy daemon install',
     ]);
     should(commands({ kind: 'nix-module', manager: 'home-manager' })[1]).equal('home-manager switch --flake .');
@@ -505,6 +524,58 @@ describe('parseNixProfileList', () => {
   });
 });
 
+describe('parseNixProfileList hands on where the entry came from', () => {
+  const MINE = '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ferretry-5.0.0';
+  const OTHER = '/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-ferretry-5.0.0';
+  const PREVIEW = 'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview';
+
+  it('finds the entry by its store path among several, whatever it is called', () => {
+    for (const name of ['v5', 'ferretry', 'my-fy']) {
+      const list = {
+        version: 3,
+        elements: {
+          other: { storePaths: [OTHER], originalUrl: 'github:someone/else' },
+          [name]: { storePaths: [MINE], originalUrl: PREVIEW },
+        },
+      };
+      should(update.parseNixProfileList(list, [`${MINE}/bin/fyd`])).deepEqual({
+        element: name,
+        originalUrl: PREVIEW,
+        homeManager: false,
+      });
+    }
+  });
+
+  it('with two Ferretry entries takes the one that holds the program, and its own address', () => {
+    const list = {
+      elements: {
+        old: { storePaths: [OTHER], originalUrl: 'github:kirinnee/ferretry' },
+        v5: { storePaths: [MINE], originalUrl: PREVIEW },
+      },
+    };
+    should(update.parseNixProfileList(list, [`${MINE}/bin/fyd`])).match({ element: 'v5', originalUrl: PREVIEW });
+    should(update.parseNixProfileList(list, [`${OTHER}/bin/fyd`])).match({
+      element: 'old',
+      originalUrl: 'github:kirinnee/ferretry',
+    });
+  });
+
+  it('gives none, never a guess, when the list has no originalUrl, a bad one, or the older array shape', () => {
+    should(update.parseNixProfileList({ elements: { v5: { storePaths: [MINE] } } }, [MINE])).deepEqual({
+      element: 'v5',
+      homeManager: false,
+    });
+    should(update.parseNixProfileList({ elements: { v5: { storePaths: [MINE], originalUrl: 7 } } }, [MINE])).deepEqual({
+      element: 'v5',
+      homeManager: false,
+    });
+    should(update.parseNixProfileList({ elements: [{ storePaths: [MINE] }] }, [MINE])).deepEqual({
+      element: '0',
+      homeManager: false,
+    });
+  });
+});
+
 describe('parseNixProfileList and the link chain', () => {
   const OUTER = '/nix/store/c2shzv960i5hnnspql90apvg2f2d7bah-ferretry';
   const INNER = '/nix/store/xlkmzv960i5hnnspql90apvg2f2d7bah-fyd-4.31.0';
@@ -591,7 +662,7 @@ describe('the preview channel (a pre-release build follows pre-releases)', () =>
   });
 
   it('names the release list address and tells a pre-release build from a stable one', () => {
-    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10');
+    should(releasesApiUrl()).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=20');
     should(isPrereleaseVersion('5.0.0-rc.1')).be.true();
     should(isPrereleaseVersion('4.296.2')).be.false();
     should(isPrereleaseVersion('dev')).be.false();
@@ -665,5 +736,93 @@ describe('a test build is unsigned, so a standalone install is never promised a 
     should(planUpdate({ kind: 'nix-profile', element: 'ferretry' }, { ...context, target: '5.0.0-rc.2' }).kind).equal(
       'self',
     );
+  });
+});
+
+describe('the held 5.x channel', () => {
+  const list = (...items: { tag: string; prerelease?: boolean; draft?: boolean }[]) =>
+    items.map(({ tag, prerelease = false, draft = false }) => ({
+      tag_name: tag,
+      html_url: `https://github.com/kirinnee/ferretry/releases/tag/${tag}`,
+      prerelease,
+      draft,
+    }));
+
+  it('recognises the 5.x Homebrew cask and names it in full', () => {
+    should(classifyInstallMethod(facts({ resolvedPath: '/opt/homebrew/Caskroom/ferretry@5/5.0.0/fyd' }))).deepEqual({
+      kind: 'homebrew',
+      cask: 'kirinnee/ferretry/ferretry@5',
+    });
+    should(classifyInstallMethod(facts({ resolvedPath: '/opt/homebrew/Caskroom/ferretry@50/5.0.0/fyd' })).kind).equal(
+      'standalone',
+    );
+  });
+
+  it('upgrades a ferretry@5 machine with its own cask', () => {
+    const plan = planUpdate(
+      { kind: 'homebrew', cask: 'kirinnee/ferretry/ferretry@5' },
+      { product: 'ferretry', clientName: 'fy' },
+    );
+    should(plan.kind === 'self' && plan.steps[0]?.command).equal('brew upgrade --cask kirinnee/ferretry/ferretry@5');
+  });
+
+  it('offers 5.0.1 to 5.0.0 when GitHub latest is 4.297.4, and never 4.x', () => {
+    const held = list({ tag: 'v5.0.1' }, { tag: 'v5.0.0' }, { tag: 'v4.297.4' });
+    should(parseGitHubStableReleases(held, '5.0.0').own?.version).equal('5.0.1');
+  });
+
+  it('never offers a pre-release or a draft to a stable build', () => {
+    const only = list({ tag: 'v5.1.0-rc.1', prerelease: true }, { tag: 'v5.0.2', draft: true }, { tag: 'v5.0.0' });
+    should(parseGitHubStableReleases(only, '5.0.0').own?.version).equal('5.0.0');
+  });
+
+  it('tells of 6.0.0 without offering it', () => {
+    const six = list({ tag: 'v6.0.0' }, { tag: 'v5.0.0' });
+    const found = parseGitHubStableReleases(six, '5.0.0');
+    should(found.newerMajor?.version).equal('6.0.0');
+    should(found.own?.version).equal('5.0.0');
+    should(isUpdateAvailable('5.0.0', found.newerMajor)).equal(false);
+  });
+
+  it('finds nothing of this major when the list holds only others', () => {
+    const others = list({ tag: 'v4.297.4' }, { tag: 'v4.297.3' });
+    const found = parseGitHubStableReleases(others, '5.0.0');
+    should(found.own).be.undefined();
+    should(found.published).equal(true);
+  });
+
+  it('reads stable from the tag itself: no pre-release part, a v, and a draft or a flagged pre-release never counts', () => {
+    const odd = [
+      { ...list({ tag: 'v5.1.0-rc.1' })[0], prerelease: false },
+      ...list({ tag: '5.9.0' }, { tag: 'v5.0.3', prerelease: true }, { tag: 'v5.0.4', draft: true }),
+      ...list({ tag: 'v5.0.1' }),
+    ];
+    should(parseGitHubStableReleases(odd, '5.0.0').own?.version).equal('5.0.1');
+  });
+
+  it('says whether the list held any published release at all, so garbage and drafts keep the old sentence', () => {
+    should(parseGitHubStableReleases([], '5.0.0').published).equal(false);
+    should(parseGitHubStableReleases(list({ tag: 'v5.0.0', draft: true }), '5.0.0').published).equal(false);
+    should(parseGitHubStableReleases('nope', '5.0.0').published).equal(false);
+  });
+
+  it('gives a package install the package file of exactly that release, before and after the switch', () => {
+    const apt = planUpdate(
+      { kind: 'system-package', manager: 'apt' },
+      { product: 'ferretry', clientName: 'fy', target: '5.0.1' },
+    );
+    const dnf = planUpdate(
+      { kind: 'system-package', manager: 'dnf' },
+      { product: 'ferretry', clientName: 'fy', target: '5.0.1' },
+    );
+    const text = (plan: ReturnType<typeof planUpdate>) => ('steps' in plan ? plan.steps.map(step => step.command) : []);
+    should(text(apt).slice(0, 2)).deepEqual([
+      "curl -fsSLO https://github.com/kirinnee/ferretry/releases/download/v5.0.1/fy_5.0.1_linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').deb",
+      "sudo apt-get install ./fy_5.0.1_linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').deb",
+    ]);
+    should(text(dnf)[1]).match(/^sudo dnf install \.\/fy_5\.0\.1_linux_.*\.rpm$/u);
+    should(
+      text(planUpdate({ kind: 'system-package', manager: 'apt' }, { product: 'ferretry', clientName: 'fy' }))[0],
+    ).match(/--only-upgrade/u);
   });
 });

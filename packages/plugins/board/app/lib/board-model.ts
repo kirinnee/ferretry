@@ -493,6 +493,8 @@ interface BoardLane {
   readonly total: number;
   /** The lane has another page to read. */
   readonly more: boolean;
+  /** Its count is not known (see `WorkColumn.countUnknown`): a number drawn for it says "N+". */
+  readonly countUnknown?: boolean;
 }
 
 /**
@@ -562,7 +564,7 @@ const withoutTasks = (
   );
 
 /** The task's place in its lane: ordered tasks first (by `order`), then the longest-untouched first. */
-const compareTasks = (left: BoardTask, right: BoardTask): number => {
+export const compareTasks = (left: BoardTask, right: BoardTask): number => {
   const a = left.task.order;
   const b = right.task.order;
   if (a !== null && b !== null && a !== b) return a - b;

@@ -46,10 +46,21 @@ test('M3 get answers the home rule’s view of a ferret: origin, mode, project, 
     origin: 'human',
     projectId: 'proj-1',
     updatedAt: lead.stateAt,
+    background: false,
     live: true,
   });
   expect(await ctx.get('done')).toMatchObject({ id: 'done', parent: 'lead', mode: 'auto', live: false });
   expect(await ctx.get('ghost')).toBeUndefined();
+});
+
+test('get says which ferret works in the background: `auto`, and not started by a person', async () => {
+  const ctx = context([
+    { ...record('agent'), birth: 'agent' },
+    { ...record('person'), birth: 'person' },
+    record('unsaid'),
+  ]);
+  const seen = await Promise.all(['agent', 'person', 'unsaid'].map(async id => (await ctx.get(id))?.background));
+  expect(seen).toEqual([true, false, false]);
 });
 
 test('M3 every answer waits for the registry to load first (a read before then would see no ferret)', async () => {

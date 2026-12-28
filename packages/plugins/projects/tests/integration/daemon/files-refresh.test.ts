@@ -6,6 +6,7 @@ import { type ProjectFilesAnswer, type ProjectInfo, ProjectRemoved } from '../..
 import type { ProjectIndex } from '../../../daemon/features/files/build.ts';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
 import { implementProjects } from '../../../daemon/index.ts';
+import { EVERYTHING } from '../../unit/daemon/files-lists-support.ts';
 import { fakeMachine } from '../../unit/daemon/support.ts';
 
 const INDEX: ProjectIndex = {
@@ -31,6 +32,7 @@ const start = async () => {
           return INDEX;
         },
         place: { home: async () => '/work', resolve: async path => path },
+        look: EVERYTHING,
       }),
     ],
     uses: {
@@ -147,6 +149,7 @@ describe('what names a folder again or changes what it holds refreshes the file 
             built.push(path);
             return INDEX;
           },
+          look: EVERYTHING,
           place: {
             home: async () => '/work',
             resolve: async path => (path === '/work/alpha/link' ? '/work/beta' : path),
@@ -189,6 +192,7 @@ describe('what names a folder again or changes what it holds refreshes the file 
               return INDEX;
             },
             place: { home: async () => '/work', resolve: async path => path },
+            look: EVERYTHING,
           },
         ),
       ],

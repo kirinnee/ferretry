@@ -11,6 +11,12 @@ export const AGENDA_PLUGIN = 'agenda';
 /** The one consumer that may speak as the loops runner (a round's wake or nudge). */
 export const LOOPS_PLUGIN = 'loops';
 
+/** The one consumer that may speak as the Board (a reminder, an alert, a red-PR notice); it never starts a stopped ferret. */
+export const BOARD_PLUGIN = 'board';
+
+/** The one consumer besides Agenda that may leave a switch's note for a ferret's next message (`{ kind: 'agenda', delivery: 'with-next' }`, and nothing else of Agenda's voice). */
+export const TOPICS_PLUGIN = 'topics';
+
 /** The one consumer that may send Terminals' notice (a terminal the owner closed). */
 export const TERMINALS_PLUGIN = 'terminals';
 
@@ -21,6 +27,7 @@ export const TERMINALS_PLUGIN = 'terminals';
  * - `{ kind: 'agenda' }` on `send` is accepted only from Agenda's own plugin, by the same rule.
  * - `{ kind: 'loops' }` on `send` is accepted only from the loops plugin, by the same rule.
  * - `{ kind: 'terminals' }` on `send` is accepted only from the terminals plugin, by the same rule.
+ * - `{ kind: 'board' }` on `send` is accepted only from the board plugin, by the same rule.
  * - `{ kind: 'warden' }` on `send` and `resubmitStuck` is accepted only from the Warden's own plugin. Any other
  *   consumer naming it is refused `forbidden` BEFORE the core is called, so nothing is typed, recorded or read, and a
  *   plugin can never have its words ledgered as the daemon's.
@@ -35,8 +42,11 @@ export const TERMINALS_PLUGIN = 'terminals';
 export function conversationFor(consumer: string, core: ConversationApi): ConversationApi {
   const warden = consumer === WARDEN_PLUGIN;
   const agenda = consumer === AGENDA_PLUGIN;
+  // Work and Topics leave their switch's note the same way Agenda does; any other word in Agenda's voice stays Agenda's own.
+  const noteCarrier = agenda || consumer === BOARD_PLUGIN || consumer === TOPICS_PLUGIN;
   const loops = consumer === LOOPS_PLUGIN;
   const terminals = consumer === TERMINALS_PLUGIN;
+  const board = consumer === BOARD_PLUGIN;
   const resubmit = core.resubmitStuck?.bind(core);
   // A tool call's input is the Warden's alone: any other consumer's view has no `pendingToolUse` at all.
   const { pendingToolUse: _pending, ...shared } = core;
@@ -48,7 +58,7 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
     send: (ferret, caller, request) =>
       caller.kind === 'warden' && !warden
         ? Promise.resolve(refused('speak as the Warden'))
-        : caller.kind === 'agenda' && !agenda
+        : caller.kind === 'agenda' && !(agenda || (noteCarrier && caller.delivery === 'with-next'))
           ? Promise.resolve(err({ code: 'forbidden', message: "only Ferretry's Agenda may speak as the Agenda" }))
           : caller.kind === 'loops' && !loops
             ? Promise.resolve(
@@ -56,7 +66,9 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
               )
             : caller.kind === 'terminals' && !terminals
               ? Promise.resolve(err({ code: 'forbidden', message: 'only the terminals plugin may speak as Terminals' }))
-              : core.send(ferret, caller, request),
+              : caller.kind === 'board' && !board
+                ? Promise.resolve(err({ code: 'forbidden', message: 'only the board plugin may speak as the Board' }))
+                : core.send(ferret, caller, request),
     ...(resubmit === undefined
       ? {}
       : {

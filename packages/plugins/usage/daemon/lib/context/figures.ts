@@ -1,4 +1,5 @@
 import type { ContextCost } from '../../../contract/index.ts';
+import { mostMendableWhy } from './call-cost.ts';
 import type { FerretFold } from './fold-state.ts';
 
 /**
@@ -9,11 +10,12 @@ import type { FerretFold } from './fold-state.ts';
 export function costOfFolds(folds: readonly Pick<FerretFold, 'totals'>[]): ContextCost {
   let usdMicros = 0;
   let unpricedCalls = 0;
-  let why: string | undefined;
+  const reasons: (string | undefined)[] = [];
   for (const { totals } of folds) {
     usdMicros += totals.costMicros;
     unpricedCalls += totals.unpricedCalls;
-    why ??= totals.costWhy;
+    reasons.push(totals.costWhy);
   }
+  const why = mostMendableWhy(reasons);
   return { usdMicros, unpricedCalls, ...(why === undefined ? {} : { why }) };
 }

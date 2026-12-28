@@ -40,7 +40,12 @@ describe('a ferret’s new topic that repeats one of its own open topics', () =>
     const id = (jsonBody(first) as { id: string }).id;
     const again = await create(agentIn('f-near-1'), 'The release five checklist');
     expect(again.status).toBe(400);
-    expect(JSON.stringify(again.body)).toContain(`fy topic put ${id} --file f`);
+    // Named as fy takes a topic: `T12`, never the number it is kept under.
+    const word = `T${id.slice(1)}`;
+    expect(JSON.stringify(again.body)).toContain(`This looks like #${word} `);
+    expect(JSON.stringify(again.body)).toContain(
+      `fy topic show ${word} --yaml > f; edit f; fy topic put ${word} --file f`,
+    );
     expect(
       (await create(agentIn('f-near-1'), 'The release five checklist', { newItem: { reason: 'for Asia' } })).status,
     ).toBe(200);

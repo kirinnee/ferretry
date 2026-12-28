@@ -18,12 +18,17 @@ import {
   type RestartResult,
   type RestartStatus,
   startFingerprintText,
+  WAITED_ROUTE,
+  type WaitedAnswer,
+  WaitedAnswerSchema,
 } from '../../contract/index.ts';
 import { EVENT_PAGE } from './events/ports.ts';
 import type { IRestartGateway } from './restart/ports.ts';
 import type { ListedFerret } from './session/display.ts';
 import type { PinnedView, ISessionPinGateway } from './session/pin-agent.ts';
 import type {
+  AutoPreviewAnswer,
+  FerretPromptRead,
   ISessionApi,
   RenameChange,
   SignalAnswer,
@@ -50,12 +55,16 @@ export const FERRET_ROUTES = {
   lastScreen: 'GET /v1/ferrets/:ferretId/last-screen',
   /** What a finished ferret reported (`signal done`): masked and bounded by the daemon. */
   result: 'GET /v1/ferrets/:ferretId/result',
+  /** A wait renews its lease and reads "over without done" (`WAITED_ROUTE`). */
+  waited: WAITED_ROUTE,
   get: 'GET /v1/ferrets/:ferretId',
   events: 'GET /v1/ferrets/:ferretId/events',
   live: 'GET /v1/ferrets/:ferretId/live',
   /** Who started, stopped and revived a ferret and why. */
   causes: 'GET /v1/ferrets/:ferretId/causes',
   start: 'POST /v1/ferrets',
+  /** What `--auto` would use, said before it starts (reads only). */
+  autoPreview: 'POST /v1/ferrets/auto-preview',
   recoverStart: 'GET /v1/ferrets/by-request/:requestId',
   stop: 'POST /v1/ferrets/:ferretId/stop',
   resume: 'POST /v1/ferrets/:ferretId/resume',
@@ -207,6 +216,17 @@ export class ClientSessionApi
     return parsed.success ? parsed.data.causes : undefined;
   }
 
+  /** The ferret's stored prompt (the read the chat's card is filled from), or `undefined` when the daemon cannot say: a detail line is never a failure. */
+  async prompt(reference: string): Promise<FerretPromptRead | undefined> {
+    const answer = await this.client
+      .call<unknown>('GET /v1/ferrets/:ferretId/prompt', { ...at(reference), quiet: true })
+      .catch(() => undefined);
+    const parsed = z
+      .looseObject({ turnState: z.string().optional(), turnStateAt: z.string().optional() })
+      .safeParse(answer);
+    return parsed.success ? parsed.data : undefined;
+  }
+
   /** The ferret's turns and context fill, or `undefined` when the daemon cannot say: a detail line is never a failure. */
   async live(reference: string): Promise<FerretLiveRead | undefined> {
     const answer = await this.client
@@ -235,9 +255,27 @@ export class ClientSessionApi
     return FerretResultReadSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
   }
 
+  /** Renews this wait’s lease and reads the word "over without done". */
+  async waited(reference: string, forSeconds: number, signal?: AbortSignal): Promise<WaitedAnswer> {
+    const call = this.client.call<unknown>(FERRET_ROUTES.waited, {
+      ...at(reference),
+      body: { forSeconds },
+      quiet: true,
+    });
+    return WaitedAnswerSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
+  }
+
   async suggestNames(count: number): Promise<string[]> {
     const answer = await this.client.call<unknown>(FERRET_ROUTES.names, { query: { count: String(count) } });
     return Array.isArray(answer) ? answer.filter((name): name is string => typeof name === 'string') : [];
+  }
+
+  async autoPreview(body: {
+    readonly model?: string;
+    readonly harness?: string;
+    readonly effort?: string;
+  }): Promise<AutoPreviewAnswer> {
+    return await this.client.call<AutoPreviewAnswer>(FERRET_ROUTES.autoPreview, { body });
   }
 
   async start(body: StartBody, given?: string): Promise<StartAnswer> {

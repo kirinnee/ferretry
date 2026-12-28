@@ -129,7 +129,7 @@ describe('scoring', () => {
       ...decide(segment.kind),
       outcomeUnit: unit(segment.endS) + 20,
       outcomeAt: 0,
-      sendId: `s:${String(index + 1)}`,
+      sendId: `s-${String(index + 1)}`,
     }));
     return {
       label: 't',

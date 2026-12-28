@@ -1,5 +1,5 @@
 /**
- * The board is opt-in (`opt-in.ts`): a ferret's task on a board that is off needs a live parent it holds on that
+ * A task on a board that is off (`opt-in.ts`): a ferret's needs a live parent it holds on that
  * board, or the owner's Yes (`named`, judged here; `carried` when the task already rests on one), else it is
  * refused with what to do instead. Answers the approval a NEW task rests on, when that is what let it through;
  * nobody but a ferret is asked.
@@ -43,5 +43,5 @@ export async function requireLicence(
   if (licence === 'approval' && named !== undefined) return { ferret: caller.ferret, id: named };
   if (licence !== null) return undefined;
   const board = await optIn.nameOf(projectId).catch(() => projectId);
-  throw new BoardError('forbidden', offBoardRefusal(board, problem));
+  throw new BoardError('forbidden', offBoardRefusal(board, problem, optIn.agendaOn?.() ?? true));
 }

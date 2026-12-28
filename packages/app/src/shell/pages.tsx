@@ -10,7 +10,9 @@ import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
+import { computerStateOf, livingOther, stateWords } from './dead-computer.tsx';
 import { SettingsNav } from './settings-nav.tsx';
+import { SettingsLines, settingsViewOf, useReopenedPage } from './settings-back.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
 import {
   APPEARANCE_TAB,
@@ -22,9 +24,10 @@ import {
   type ShellPage,
 } from './settings-tab.ts';
 import { Loading } from '../ui/loading.tsx';
+import { InTitleBar } from '../ui/in-title-bar.tsx';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { PluginView, ShellLine } from './views.tsx';
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { useListStacked } from './use-list-stacked.ts';
 
 export { Link };
@@ -54,10 +57,17 @@ export function DaemonListPage() {
   // real selection goes straight to that machine. Reaching the list on purpose ("All daemons", the picker) pushes an
   // entry on top of another, so it is never bounced away from the list it asked for.
   const opened = router.previousPath === undefined;
+  // THE START COMPUTER IS DEAD: with a living one beside it the app opens that one; with only dead ones it shows the list (state and
+  // Remove on every row) instead of opening a page that can only wait. A single computer is still opened: its page says what is wrong.
+  // Dead means said so (silent past the grace, refused, replaced); a computer still connecting is not.
+  const startDead =
+    entry.kind === 'fleet' && ['silent', 'refused', 'replaced'].includes(computerStateOf(runtime, entry.daemonId).kind);
+  const living = entry.kind === 'fleet' && startDead ? livingOther(runtime, entry.daemonId) : undefined;
+  const crowdedStart = startDead && living === undefined && snapshot.daemons.length > 1;
   const sendTo =
     entry.kind === 'fleet'
-      ? opened
-        ? daemonHomeHref(entry.daemonId)
+      ? opened && !crowdedStart
+        ? daemonHomeHref(living?.daemon ?? entry.daemonId)
         : undefined
       : entry.kind === 'onboarding' && pair !== undefined
         ? routes.href(pair, {})
@@ -93,6 +103,8 @@ export function DaemonListPage() {
             {group.daemons.map(daemon => (
               <li key={daemon.daemon}>
                 <Link to={daemonHomeHref(daemon.daemon)}>{distinctDaemonName(daemon, snapshot.daemons)}</Link>
+                {' · '}
+                <span data-state-words="">{stateWords(computerStateOf(runtime, daemon.daemon), Date.now())}</span>
                 {' · '}
                 <Link to={daemonSettingsHref(daemon.daemon)}>Settings</Link>
               </li>
@@ -138,7 +150,7 @@ export function DaemonHomePage({ daemon }: { readonly daemon: string }) {
  * through it, so that is Back (the history goes back; it does not grow); a deep link into a panel has no list behind it, so
  * the list REPLACES the panel. Either way a browser Back from the list never returns to the panel just left.
  */
-function SettingsBackLink({ to }: { readonly to: string }) {
+function SettingsBackLink({ to, children }: { readonly to: string; readonly children: ReactNode }) {
   const router = useRouter();
   const leave = useAskBeforeLeaving();
   const onClick = (event: MouseEvent<HTMLAnchorElement>): void => {
@@ -159,8 +171,8 @@ function SettingsBackLink({ to }: { readonly to: string }) {
     });
   };
   return (
-    <a href={to} onClick={onClick} className="fy-settings-back">
-      ‹ Settings
+    <a href={to} onClick={onClick} className="fy-settings-back" aria-label="Back to Settings">
+      ‹ {children}
     </a>
   );
 }
@@ -212,6 +224,9 @@ export function DaemonSettingsPage({
     tabId !== undefined ? undefined : tab === DEVICE_TAB ? 'device' : tab === APPEARANCE_TAB ? 'appearance' : undefined;
   const shellEntry = SHELL_PAGES.find(entry => entry.page === shellPage);
   const active = choice.kind === 'tab' && !listOnly && shellPage === undefined ? choice.tab : undefined;
+  // A machine page of an away machine: the shell's one line stands over it and no loader turns under the line (`shell.css`), once it has been away a moment: a machine still being connected to is not away yet.
+  const back = useReopenedPage(daemon, active, online);
+  const { away } = back;
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.
@@ -243,8 +258,15 @@ export function DaemonSettingsPage({
       data-list-stacked={listStacked ? '' : undefined}
     >
       <header className="fy-settings-head">
-        {/* A phone's way back from a panel to the list of them (hidden wherever the list is beside the panel). */}
-        <SettingsBackLink to={daemonSettingsHref(daemon)} />
+        {/* A phone's way back from a panel to the list of them: J14, it stands IN THE TITLE BAR ("‹ Logins"), where the bar's own name was.
+            Wherever the list is beside the panel there is no way back to draw. */}
+        {named === undefined || viewport !== 'phone' ? null : (
+          <InTitleBar>
+            <SettingsBackLink to={daemonSettingsHref(daemon)}>
+              {shellEntry !== undefined ? shellEntry.label : choice.kind === 'tab' ? choice.tab.label : 'Settings'}
+            </SettingsBackLink>
+          </InTitleBar>
+        )}
         <h1>Settings</h1>
         {paired === undefined ? null : (
           <p className="fy-settings-machine">
@@ -280,11 +302,19 @@ export function DaemonSettingsPage({
         ) : choice.kind === 'missing' ? (
           <ShellLine>{`There is no settings tab called "${choice.name}" on this daemon. Pick one from the list.`}</ShellLine>
         ) : listOnly ? null : (
-          <section ref={pageRef} className="fy-settings-page" aria-label={choice.tab.label} tabIndex={-1}>
+          <section
+            ref={pageRef}
+            className="fy-settings-page"
+            aria-label={choice.tab.label}
+            tabIndex={-1}
+            data-machine-offline={away ? '' : undefined}
+            {...back.touch}
+          >
             {/* The shell owns the panel's heading, for EVERY tab at EVERY width: one h2 from the tab's own label (a tab draws none). */}
             <h2 className="fy-settings-title">{choice.tab.label}</h2>
+            <SettingsLines paired={paired} away={away} back={back} retry={() => runtime.retryReads()} />
             <PanelTitleContext.Provider value={choice.tab.label}>
-              <PluginView daemon={daemon} plugin={choice.tab.plugin} section="settings" id={choice.tab.id} props={{}} />
+              <PluginView key={back.round} {...settingsViewOf(daemon, choice.tab)} />
             </PanelTitleContext.Provider>
           </section>
         )}

@@ -124,7 +124,7 @@ const skipHeredocBodies = (source: string, from: number, pending: readonly Pendi
  * REDIRECTIONS ARE NOT ARGUMENTS. `2>&1`, `> /dev/null`, `>>log`, `&>out`, `< in`, `<<< "text"` and a
  * heredoc (`<<EOF … EOF`) are dropped — operator and target both — so `fy send tanna "hi" 2>&1` has the
  * words `fy send tanna hi`. A bare number is a file descriptor only when it touches the operator
- * (`2>`); `fy send tanna 2 > out` keeps its `2`.
+ * (`2>`); `fy send tanna 2 > out` keeps its `2`. A comment is dropped too.
  */
 export const simpleCommands = (script: string): readonly (readonly Word[])[] => {
   const { script: source, bodies } = expandHeredocs(script);
@@ -188,7 +188,11 @@ export const simpleCommands = (script: string): readonly (readonly Word[])[] => 
       }
       index += 1;
     } else if (character === ' ' || character === '\t') end();
-    else if (found !== undefined) {
+    else if (character === '#' && !open) {
+      // A comment runs to the end of its line, and only a `#` that starts a word starts one (`issue#4` does not).
+      const newline = source.indexOf('\n', index);
+      index = (newline === -1 ? source.length : newline) - 1;
+    } else if (found !== undefined) {
       if (open && bare && /^\d+$/u.test(text)) {
         text = '';
         open = false;
@@ -243,7 +247,7 @@ export interface SentMessage {
 const VALUE_FLAGS = new Set(['-f', '--file', '--message-file', '--until', '--kind']);
 
 /** How Codex's exec tool says a command failed. */
-const CODEX_EXIT = /Process exited with code (\d+)/u;
+export const CODEX_EXIT = /Process exited with code (\d+)/u;
 
 const failureReason = (text: string): string => {
   const output = text.split(/\nOutput:\n/u).at(-1) ?? text;

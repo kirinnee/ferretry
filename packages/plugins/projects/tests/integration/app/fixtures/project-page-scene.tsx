@@ -3,7 +3,7 @@
  * with the other plugins' hooks stood in by small fakes (a plugin's tests may not import another plugin's views; the real
  * Board and PRs panels are proved in their own suites). No network.
  *
- *   ?tab=<board|prs|ferrets|files|runs|more>   the tab the address names
+ *   ?tab=<overview|prs|ci|board|files|ferrets|issues|releases|settings>   the tab the address names
  *   ?needs=<both|asks|failed|none>             which "needs you" sources answer (default both); failed: the PRs read failed
  *   ?plugins=<all|none>                        whether Board and PRs & CI are provided (default all)
  *   ?theme=<family>-<mode>
@@ -16,8 +16,10 @@ import {
   ProjectInfoSchema,
   PROJECTS_BOARD_HOOK,
   PROJECTS_INSIGHTS_HOOK,
+  PROJECTS_ISSUES_HOOK,
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
+  PROJECTS_RELEASES_HOOK,
   PROJECTS_RUNS_HOOK,
   type ProjectsNeedsSourceProps,
 } from '../../../../contract/index.ts';
@@ -32,8 +34,8 @@ const plugins = params.get('plugins') ?? 'all';
 const ID = '00000000-0000-4000-8000-000000000001';
 const PROJECT = ProjectInfoSchema.parse({
   id: ID,
-  name: 'nitroso',
-  path: '/fake/nitroso',
+  name: 'lantern',
+  path: '/fake/lantern',
   source: 'existing-folder',
   createdAt: '2026-08-01T10:00:00.000Z',
   lastActivity: new Date(Date.now() - 40_000).toISOString(),
@@ -55,7 +57,7 @@ const client = {
           id: 'f1',
           name: 'hayden',
           harness: 'claude',
-          folder: '/fake/nitroso',
+          folder: '/fake/lantern',
           state: 'working',
           stateAt: '2026-08-06T10:00:00.000Z',
         },
@@ -63,7 +65,7 @@ const client = {
           id: 'f2',
           name: 'a-ferret-with-a-rather-long-callsign-for-the-row',
           harness: 'codex',
-          folder: '/fake/nitroso',
+          folder: '/fake/lantern',
           state: 'idle',
           stateAt: '2026-08-06T10:00:00.000Z',
         },
@@ -117,7 +119,9 @@ const provided: Record<string, unknown> = {
     ? {
         [PROJECTS_BOARD_HOOK]: rows('Board'),
         [PROJECTS_INSIGHTS_HOOK]: rows('PRs & CI'),
-        [PROJECTS_RUNS_HOOK]: rows('Runs'),
+        [PROJECTS_RUNS_HOOK]: rows('CI'),
+        [PROJECTS_ISSUES_HOOK]: rows('Issues'),
+        [PROJECTS_RELEASES_HOOK]: rows('Releases'),
       }
     : {}),
   ...(needs === 'none' || plugins === 'none'

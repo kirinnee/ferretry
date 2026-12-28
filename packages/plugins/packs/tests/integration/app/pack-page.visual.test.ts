@@ -3,7 +3,7 @@
  * box, no text on a card is under 12 px at the size the tree opens with, and the pictures are taken (the folded tree, a branch
  * open, 20 helpers, a phone, dark). A unit test has no boxes to measure (jsdom gives every box zero size); only a real browser does.
  *
- * ONE test on ONE page: Chrome starts once, and each case only changes the width, the colour scheme and the address. NOT covered
+ * One page per row: Chrome starts once, and each case only changes the width, the colour scheme and the address. NOT covered
  * here: touch gestures (the canvas has its own tests), and how fast the tree moves.
  */
 import { describe, expect, it } from 'bun:test';
@@ -62,40 +62,46 @@ const SHOTS: readonly Shot[] = [
 const TOUCH = { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } as const;
 
 describe('the Pack page, built', () => {
-  for (const touch of [false, true]) {
-    it(
-      `draws the tree with nothing cut, at every width and look, and takes the pictures (${touch ? 'touch' : 'mouse'})`,
-      () =>
-        scene.open(
-          { width: touch ? 390 : 1280, scheme: 'light' },
-          async (page, run) => {
-            for (const shot of SHOTS.filter(one => (one.touch === true) === touch)) {
-              await page.setViewportSize({ width: shot.width, height: touch ? 844 : 900 });
-              await page.emulateMedia({ colorScheme: shot.scheme });
-              await run.goto(`/?${shot.query}`);
-              await ready(page);
-              const folds = page.locator('[data-pack-fold]', { hasText: '+' });
-              for (let i = 0; i < Math.min(shot.push ?? 0, await folds.count()); i += 1) {
-                await folds.nth(i).click();
-                await page.waitForTimeout(500);
+  // The two cases each open their own context and page (`scene.open`) and read nothing the other writes, so their waits run beside each other.
+  // Each shot sets its own width, colour scheme and address, so the shots of one kind of screen are dealt into PARTS rows, each on its own page.
+  const PARTS = 3;
+  for (const touch of [false, true])
+    for (let part = 0; part < PARTS; part += 1) {
+      const mine = SHOTS.filter(one => (one.touch === true) === touch).filter((_, at) => at % PARTS === part);
+      if (mine.length === 0) continue;
+      it.concurrent(
+        `draws the tree with nothing cut, at every width and look, and takes the pictures (${touch ? 'touch' : 'mouse'}, part ${part + 1})`,
+        () =>
+          scene.open(
+            { width: touch ? 390 : 1280, scheme: 'light' },
+            async (page, run) => {
+              for (const shot of mine) {
+                await page.setViewportSize({ width: shot.width, height: touch ? 844 : 900 });
+                await page.emulateMedia({ colorScheme: shot.scheme });
+                await run.goto(`/?${shot.query}`);
+                await ready(page);
+                const folds = page.locator('[data-pack-fold]', { hasText: '+' });
+                for (let i = 0; i < Math.min(shot.push ?? 0, await folds.count()); i += 1) {
+                  await folds.nth(i).click();
+                  await page.waitForTimeout(500);
+                }
+                await run.shot(page, shot.name, { fullPage: true });
+                const seen = await trouble(page);
+                expect({ shot: shot.name, ...seen, cards: seen.cards > 0 }).toEqual({
+                  shot: shot.name,
+                  sideways: 0,
+                  outOfBox: [],
+                  small: [],
+                  cards: true,
+                });
+                // Line four (turns · tokens · context) is on every card that has figures, on a touch screen too.
+                expect(await page.locator('.fy-tc-l4:visible').count()).toBeGreaterThan(0);
               }
-              await run.shot(page, shot.name, { fullPage: true });
-              const seen = await trouble(page);
-              expect({ shot: shot.name, ...seen, cards: seen.cards > 0 }).toEqual({
-                shot: shot.name,
-                sideways: 0,
-                outOfBox: [],
-                small: [],
-                cards: true,
-              });
-              // Line four (turns · tokens · context) is on every card that has figures, on a touch screen too.
-              expect(await page.locator('.fy-tc-l4:visible').count()).toBeGreaterThan(0);
-            }
-            expect(run.errors).toEqual([]);
-          },
-          touch ? { context: TOUCH } : undefined,
-        ),
-      120_000,
-    );
-  }
+              expect(run.errors).toEqual([]);
+            },
+            touch ? { context: TOUCH } : undefined,
+          ),
+        120_000,
+      );
+    }
 });

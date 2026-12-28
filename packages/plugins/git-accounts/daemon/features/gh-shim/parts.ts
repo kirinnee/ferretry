@@ -4,6 +4,9 @@ import type { GhShimFolders } from './shim.ts';
 
 const PLUGIN = 'git-accounts';
 
+/** What a person reads when the closed `gh` config could not be made ready (a part that fails closed on purpose): no path, no error text. */
+const GH_SETTINGS_REFUSAL = 'This ferret was not started: its GitHub settings could not be made ready. Start it again.';
+
 /** What a ferret is told about `gh` (one instruction part; the shim's own refusals say the rest). */
 export const GH_INSTRUCTION =
   "`gh` here is Ferretry's. In a project linked to GitHub it acts as the linked account (@login). It refuses `auth`, `config`, extensions, aliases, codespaces and any command that checks out or clones: use `git`, which already pushes and signs as @login over SSH. Outside a linked project it says so and does nothing.";
@@ -26,7 +29,9 @@ export function ghShimLaunchParts(
       // An older shim may already be in the inherited PATH. Closed config alone cannot disable it.
       if (ready === undefined) {
         if (await needsGithub(spec.folder)) throw new LaunchRefusal('GitHub client unavailable');
-        return [{ kind: 'pane-env', plugin: PLUGIN, env: { GH_CONFIG_DIR: await closeConfig() } }];
+        const closed = await closeConfig().catch(() => undefined);
+        if (closed === undefined) throw new LaunchRefusal(GH_SETTINGS_REFUSAL);
+        return [{ kind: 'pane-env', plugin: PLUGIN, env: { GH_CONFIG_DIR: closed } }];
       }
       return [
         { kind: 'pane-env', plugin: PLUGIN, env: { GH_CONFIG_DIR: ready.paneConfig }, pathPrepend: [ready.shims] },

@@ -87,6 +87,8 @@ export interface RuntimesConfigSources {
   readonly prime?: (model: AccountModel | undefined) => Promise<void>;
   /** The harnesses installed here, as of the last `prime`: which CLI a login that drives both gets its derived runtime on. */
   readonly installed?: () => readonly HarnessKind[];
+  /** The tool each login's runtime has while nothing can be said of that tool, as of the last `prime`. */
+  readonly standing?: () => ReadonlyMap<string, HarnessKind>;
 }
 
 /**
@@ -162,6 +164,7 @@ export function runtimesConfigFiles(sources: RuntimesConfigSources): RuntimesCon
         ...(catalogs === undefined ? {} : { catalogs }),
         ...(pinned.state === 'read' ? { pins: pinned.pins } : { pinsUnreadable: pinned.file }),
         installed: sources.installed?.(),
+        standing: sources.standing?.(),
         kits,
       });
     } catch (error) {

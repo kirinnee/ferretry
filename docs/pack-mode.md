@@ -13,7 +13,7 @@ This page is the contract. The wire shapes are `packages/protocol/src/lib/pack.t
 
 | Switch          | Where                                                               | Default |
 | --------------- | ------------------------------------------------------------------- | ------- |
-| The machine's   | `pack.yaml` `enabled`; Settings › Pack mode                         | on      |
+| The machine's   | `packs.yaml` `enabled`; Settings › Pack mode                        | on      |
 | One ferret's    | `config.pack` on its session document (absent = on); `PATCH …/pack` | on      |
 | What it is told | `FY_PACK=1` or `0` in its launch environment, written at its start  | —       |
 
@@ -128,12 +128,12 @@ far above a server's text. The runtime wrapper composes it per ferret at exec ti
 called `fy`:
 
 ```text
-Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Prefer them to built-in subagents for real work; do small things yourself. Pick models by the Routing line.
+Pack mode: hand self-contained parts to sub-ferrets, never to built-in helpers; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.
 1. `fy recommend` lists usable models, most quota first, with start commands.
-2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). Always pass `--name` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.
+2. `fy new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"` starts one (`fy new --auto "<brief>"`: Ferretry chooses). `--name`: 2–5 Title Case words. The brief is all it knows: what to do, where, what to report, and to ask you when a fact is missing.
 3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.
 4. `fy wait <id>` prints its result; check it, then combine. Done ends a helper; to go on: `fy resume <id> "<message>"`. Label sends: `--kind blocker|action|fyi` (fyi rarely).
-Check your children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.
+Check children with `fy status --subtree` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.
 Stop unneeded sub-ferrets: `fy stop children <your id> --yes`.
 ```
 
@@ -148,7 +148,7 @@ double quote becomes a single one, and a backslash or control character is delet
 only when `FY_PACK=1`, and deletes any quote, backslash or control character again first, so a value nobody
 checked cannot break either harness's quoting.
 
-Built-in subagents are **discouraged, not blocked**: nothing is taken away from the harness.
+Built-in helpers are **off while Pack mode is on** (owner, 2026-12-26: "just disable sub-agents all together when pack mode is enabled"): `FY_PACK=1`, set at every launch, is the one switch, and each harness's launch reads it. **Claude Code**: its `--disallowed-tools` flag is ONE list, `AskUserQuestion` always plus `Task`, `Agent` and `Workflow` (the helper tools: `Task` is the name in 2.1.353, `Agent` the newer one) — measured on 2.1.353, the tool list then has no helper tool and keeps `WebFetch` and `WebSearch`; a person's own `--disallowed-tools` adds to it, never replaced. **Codex**: `-c agents.enabled=false -c features.multi_agent_v2=false`, both (the `agents` table's `enabled` key, read in the source of tag rust-v0.174.0; a person's own `features.multi_agent_v2 = true` makes Codex skip `agents.enabled`, so the second one closes that). MEASURED with `codex debug prompt-input` on codex-cli 0.174.0, the release Ferretry installs on a new computer (`CODEX_VERSION`), and on 0.170.0, the tests' pin: `spawn_agent`, `wait_agent`, `followup_task`, `interrupt_agent`, `list_agents`, `send_message` and `collaboration` are gone and `exec` stays. With a `config.toml` that switches `multi_agent_v2` on (plain key or as a table) `agents.enabled=false` alone leaves the tools and the pair removes them. The features `multi_agent` and `multi_agent_v2` alone do NOT remove them, so they are never used alone. **Oldest Codex that takes it: 0.145.0** (also 0.156.1 and 0.166.0 tried: they start and lose the tools). **0.140.0 and older refuse to read their settings with it** (`invalid type: boolean false, expected struct AgentRoleToml in agents`) while they start without it, so a Pack ferret on such a Codex does not start. **A Codex older than 0.145.0 does not start in Pack mode: update it** (`fy harness <claude-code|codex> update codex`, or the update dot on Settings › Machines). No version gate: a Codex that old is updated. **Other agents**: see the table below. A running ferret hears it at its next launch, never by force. Pack off = exactly as before. **Page reading:** a chat that has no `WebFetch` of its own (Claude Code can hand it to a built-in `web-fetch` helper, which refusing helpers removes) uses Ferretry's browser pages, `browser_open` then `browser_read`; shown working on example.com in such a chat. What the program does with `WebFetch` when the helper tool is refused in such a chat is **not known** (not tried: it needs a paid run). A skill with `context: fork` under the refusal: **not known**. Some chats of Claude Code read pages through a helper (seen in the chats of three ferrets on Opus 5.6: no `WebFetch`, and a built-in helper named `web-fetch` stands in for it; the cause is not known); with the helpers off they use Ferretry's browser pages. A ferret that is already running keeps its helpers until its next restart; Ferretry does not mark it. A ferret that may not start sub-ferrets any more (the limit is reached) does the work itself then.
 
 **Size.** Every Ferretry instruction together is at most about 8 KB (≈ 2,000 tokens) with every section on
 and the longest routing prompt:
@@ -156,12 +156,12 @@ and the longest routing prompt:
 | Section                                  | Characters | ≈ tokens | When                        |
 | ---------------------------------------- | ---------- | -------- | --------------------------- |
 | Tools (terminals, browser pages)         | 1,294      | 324      | every agent runtime         |
-| Ferretry settings (short "Set up" skill) | 493        | 123      | every agent runtime         |
+| Ferretry settings (short "Set up" skill) | 576        | 144      | every agent runtime         |
 | Notify (`fy notify`, the Inbox)          | 303        | 76       | every agent runtime         |
 | Board (opt-in; `fy task`, tasks)         | 757        | 189      | every agent runtime         |
 | Agenda (`fy agenda`, with answer shapes) | 1,289      | 322      | `FY_AGENDA=1`               |
 | Hypermedia                               | 1,320      | 330      | `FY_HYPERMEDIA=1`           |
-| Pack mode                                | 1,038      | 260      | `FY_PACK=1`                 |
+| Pack mode                                | 1,109      | 277      | `FY_PACK=1`                 |
 | Its routing line                         | ≤ 1,210    | ≤ 303    | `FY_PACK=1`                 |
 | Lessons                                  | 238        | 60       | `FY_LEARNING_PASSIVE=1`     |
 | The tools server's MCP instructions      | 112        | 28       | always — one line, no rules |
@@ -176,7 +176,7 @@ summary to the whole prompt when the use-case guide became one routing prompt, s
 exactly what Jev is told. The agenda-first model (2026-11-03) rewrote the Agenda section to teach what an agenda
 is — one channel of the owner's attention, the three-part test, search-check-open, the states, the type stages,
 splitting and chat discussion — and the Board section to say a task shows progress only, its asks ride its agenda,
-and there are no umbrella tasks. It was paid for by the Board section's gate words and its full `fy task create`
+and there are no umbrella tasks. It was paid for by the Board section's gate words and its full `fy task new`
 example, and by tightening the Agenda section's own wording: agenda 1,237 → 1,285, board 802 → 638, the measured total
 7,841 → 7,725. That leaves 125 characters under the cap for the agenda verbs that ship next (`answer`, `rest`, `log`,
 `split`, `merge`), which join the section when they exist. Review round 1 restored the owner's two standing rules —
@@ -186,7 +186,7 @@ paid for by tightening the Agenda section's other lines: agenda 1,285 → 1,276,
 separators). The agenda body rule (keep the body a one-screen summary; link the full report) then took the agenda
 section 1,276 → 1,319 (cap 1,290 → 1,330). With the send-label rule that took Pack to 1,026, the measured total is 7,814
 (7,828 counting the separators), leaving 36 characters under the 7,850 cap (22 counting the separators). The
-pack-status rule (`fy status --subtree`, screenshot review by a sub-agent) then took Pack to 1,166 and the total to 7,954, over both
+pack-status rule (`fy status --subtree`, screenshot review by a sub-ferret) then took Pack to 1,166 and the total to 7,954, over both
 caps; the Pack wording was tightened (1,166 → 1,046, no rule dropped), so the measured total is 7,834 (7,848 counting the
 separators), leaving 16 characters under the 7,850 cap (2 counting the separators). The merge of that with the agenda model tightened
 the Agenda section's own wording (the repeated "unsure: closest", `done <id>` → `done`, `"<the ask>"` → `"<ask>"`, the form's
@@ -242,21 +242,24 @@ the lead's total, and the sub-ferret prompt (2,631) stays smaller than the lead'
 
 The owner's rule "agents should always rebase before pushing" (C58 O17, 2026-11-16) added one sentence to Tools. Since 2026-12-23 it reads: "Before every push, bring your branch up to the latest base: rebase if it was never pushed, otherwise merge the base in. Never force-push a branch somebody has read." (the first version also ordered `--force-with-lease`, which breaks a branch a reader has read: the sha only moves forward). The rest of the wording is pinned by tests, so the **whole-prompt cap went `8_000` → `8_250`** and the Tools cap 1,300 → 1,530: 8,232 measured. The `pre-push` gate that backs it is in [Linting](standards/linting/index.md#pushing-a-branch-that-is-behind-its-base).
 
+The owner's own routing text has its **own room**, apart from all of the above: the size test holds the Pack section's FIXED text (everything but the `Routing:` line) under 7,041 characters, exactly the room it had when the routing limit was 1,200 (8,250 minus the 1,209 that limit took), and the fixed text must not grow into the owner's room. The routing text rides WHOLE in a started ferret's instructions, Claude and Codex, up to its limit of 4,000: a test starts both with a 4,000-character line and finds it unchanged at the end of the instructions.
+
 ## The routing prompt
 
-ONE setting says which model runs which kind of sub-task: `prompt` in `config/models-guide.yaml`, plain text of
-at most **1,200 characters**. Both deciders read the same text, in either mode:
+ONE setting says which model runs which kind of sub-task: `routing` › `prompt` in `config/packs.yaml`, plain text of
+at most **4,000 characters** (one constant, `MAX_ROUTING_PROMPT_CHARS`, which the ban reader reads to as well; it was 1,200 until 2026-12-25). Both deciders read the same text, in either mode:
 
 - **The asking ferret** reads it whole in the Pack section of its system prompt, and again in `fy recommend`.
-- **Jev** is given it as its guidance when Jev decides.
-- **`fy new --auto`** tries the models it **names**, in the order it names them.
+- **Jev** is given it as its guidance once Jev is connected (it is not today).
+- **`fy new --auto`** starts on the first ready model it **names**, in the order it names them, and on no other: a model the prompt never names, or says "never" about (the prompt is read by clause — a clause ends at a semicolon, a full stop or a line that does not lead into a list — and every model or family after a negation such as never, not, no, cannot, any "n't", avoid, without or except is ruled out until a word that gives permission again, so "never Astra models" rules them out; a name with a negation after it ("X: never", "X is too expensive, don't use it") is ruled out too, while "never at max" and "if X is not ready" rule out nothing. In doubt a name is ruled out. The reading is a help, not a proof: look at the line `fy recommend` and `fy new --auto` show first, which names what auto will use, what it never uses and what it did not understand. Known limits, deliberately left: "X is too expensive" and "Y rather than X" do not rule X out. A condition Auto cannot meet by itself — "only with my yes", "needs my approval", "with my approval", "ask me first", "only if I say so", "only when I ask", "only on my request" — ties the model (or family) to the owner's yes. It ties the list of names (models and family words, joined by a comma, "and" or "or") right BEFORE the words, or, when the words lead straight to a name ("ask me first before X", "only with my yes X"), the list right after them; standing alone in a sentence of its own ("Use X. Only with my yes.") it ties to the last names of the sentence before; in the turned order ("Before you use X, ask me") it ties the names between the two; words that only lead to the name ("you use", "before taking", "if you want to") do not end the list, but a bare "use Y" right after the words, with a name already before them, is a new permission; tied to nothing it is told as not understood and Auto starts nothing ("Not understood: \"ask me first\" (it ties to no model), so Auto starts nothing."). With it: Auto never takes it and the line says why (`GPT-6 Astra: the prompt asks for your yes first, so Auto does not take it.`); a person who names the model starts it as before. A dashed word that names no model here ("nova-9-old") bans only the models that carry ALL its parts, and is told as not understood when none does. The prompt is read whole or not at all: one longer than the limit (an old or hand-made text; a saved one cannot be) makes `--auto` start nothing and say so — "The prompt is longer than 4,000 characters, so Auto cannot read all of it. Shorten it, or name a model." — while a start that NAMES a model is not touched), is never started by it, only listed by `fy recommend` with its command. The daemon asks Packs (the `start.choose` hook); `--model`, `--harness` and `--effort` only narrow that choice and are never changed, `--login` is refused with it, and nothing ready is a refusal that says why: it never falls back to the default runtime. When the runtime it chose is refused for its own sake (no quota, a login that needs signing in, a model not offered), the NEXT model the prompt names is tried, each once, only before anything is written or launched, and the answer lists every one it skipped and why. A refusal about the caller, the project or the run (a limited helper, a budget, a money stop, a grant) ends the start at once with its own sentence, as does a check that failed or timed out. A model is tried on the one runtime with the most quota left; the same model on another login is not tried before the next named model (use `--runtime` to pick that one by hand). The default prompt a machine gets lists everyday coding first, so `--auto` takes the balanced model unless the owner writes a prompt of their own.
 
 ```yaml
-# yaml-language-server: $schema=.schema/modelsGuide.json
-prompt: |
-  Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
-  Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
-  When claude-work is low on quota, prefer glm-5.3.
+# yaml-language-server: $schema=schemas/packs.json
+routing:
+  prompt: |
+    Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
+    Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
+    When claude-work is low on quota, prefer glm-5.3.
 ```
 
 - **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-6`, `Claude Opus 5.6` —
@@ -275,28 +278,13 @@ prompt: |
 - **Where it came from.** `suggested: {by, via, at, acceptedAt, mode?}` records the model that rewrote an accepted
   clean-up, or wrote one (`mode: generate`); `fy recommend` and the settings page say so. Saving the prompt by hand drops it — the text is the
   owner's own words again.
-- **Tolerant read, strict write.** A prompt longer than 1,200 characters does not check, and the last good
-  version stays in effect. A routing prompt never loosens anything (it widens nothing a ferret may do or
+- **Tolerant read, strict write.** A prompt longer than 4,000 characters does not check, and the last good
+  version stays in effect. An OLDER build (limit 1,200) that reads a text over 1,200 characters does not check the WHOLE `packs.yaml`, and its last good copy is the same long text: nothing of the file is in effect there, so every Pack setting falls back to its default (Pack mode on, 20 / 4 / depth 2) until the text is shortened to 1,200 characters or the build is updated, and the app cannot save a Pack setting there meanwhile. The file itself stays whole. Shorten a long routing prompt before going back a version. A routing prompt never loosens anything (it widens nothing a ferret may do or
   spend), so an edit is never held.
 
-### Migration
+### Older files
 
-The prompt replaced a **models guide** of use cases (each with ranked candidates, keywords and reasons),
-per-model descriptions, the builder's `routingPreferences` in `pack.yaml` and a one-line `routing.short`. The
-first daemon start with this version renders an old guide into one prompt, **once**:
-
-1. Both files are copied whole, as they were, into `state/pack-routing-migration-<when>.json` — first, so
-   nothing is lost even if a write after it fails.
-2. `models-guide.yaml` gets `prompt`: the old use cases, each with its first three candidates and their
-   efforts, best first (a guide that named none ran on the catalogs' guide, so the default prompt stands in),
-   then the old routing prompt, then the routing preferences. When that is longer than 1,200 characters the
-   use cases are kept whole and the prose is cut at a sentence, and the daemon's log says so. The old keys
-   (`useCases`, `routing`, `models`) and the old `suggested` are removed.
-3. `pack.yaml` loses `routingPreferences`.
-
-Until it runs, an old file still loads (the old keys are read, never written) and is rendered the same way on
-the fly. A start that finds none of the old keys does nothing. An undo kept from an accepted use-case guide no
-longer reads and is dropped. Clean up turns a migrated prompt into a short one.
+5.0 reads only `packs.yaml`. A `models-guide.yaml` or `pack.yaml` from before is not read and not converted: say the routing prompt again under `routing` › `prompt`.
 
 ## `fy recommend ["<task>"]`
 
@@ -338,7 +326,7 @@ call and no extra request:
   the prompt's order, then the tier, then the label break a tie.
 - Of the runtimes that could serve one model, the one with the most headroom is chosen.
 - A window whose **reset time has passed** since it was measured counts as fresh, so a login that ran out is
-  offered again once its window resets, without anybody reading its usage again. (The older `fy fleet recommend` — a team recommender over a routing
+  offered again once its window resets, without anybody reading its usage again. (Version 4's `fy fleet recommend` — a team recommender over a routing
   catalog an operator writes — is unchanged and separate.)
 
 ## `fy new`
@@ -365,9 +353,9 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
 1. **Admission**: Pack mode on for the machine and the parent; the parent's limits (below).
 2. **Order**: the named runtime — checked as `recommend` checks it — or, with `--auto`, the ready models the
    routing prompt **names, in the order it names them** (each at the effort written after it, unless
-   `--effort` says otherwise), then the ready model with the most headroom it does not name — or **Jev's**
+   `--effort` says otherwise), and none that it forbids or leaves unnamed — or, once Jev is connected, **Jev's**
    order when Jev decides.
-3. **Probe — always, in both modes.** Each candidate in turn is asked to "Reply with exactly: OK" — a real round
+3. **Planned, not built yet (PENDING.md) — Probe, always, in both modes.** Each candidate in turn is asked to "Reply with exactly: OK" — a real round
    trip to the model, not a check that a CLI exists — through its
    own wrapper — resolved exactly as the start resolves it, the published absolute launcher in
    `$FY_HOME/fleet/bin` and never a name looked up on `PATH`, with the same login environment — in its CLI's one-shot mode (`claude -p` with the start's own `--model` and `--effort`, `codex exec` at `low`
@@ -375,7 +363,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    `probe.timeoutSeconds` (45 s). A probe spends a token or two, and only when a ferret asked for a start —
    never on a timer. A **pass** is kept per runtime, model and effort for `probe.cacheSeconds` (180 s) and probes
    already running are shared, so twenty sub-ferrets started at once probe once; a failure is not kept, so the
-   next start asks again. A failed probe refuses that candidate and the next is tried; nothing is launched for
+   next start asks again. A failed probe will refuse that candidate and the next will be tried; nothing is launched for
    it. The CLI's own words say which failure it was — `out_of_quota`, `not_logged_in` or `model_unavailable` —
    and anything else is `probe_failed`; the words themselves are never repeated. The start line shows the
    check: `started claude-work (probe OK 640 ms)`, `(probe OK, cached)`, `refused … (probe failed 3436 ms)`.
@@ -384,7 +372,7 @@ fy new --auto --name "Fix Login Redirect" "<complete brief>"   # the decision mo
    sub-ferret gets a **board task** with the session when the lead's board is on, or when the lead holds a task
    to put it under (the brief names it, or the lead's focus) or hands one over (`--task`): owned by the lead,
    assigned to the child, and the footer names it (`Your task is &F413 on the Ferretry board`). On a board that
-   is off ([board.md](board.md#the-board-is-opt-in)) and with no task in hand, the child starts with none and
+   is off ([board.md](board.md#a-projects-board-is-on-unless-you-turn-it-off)) and with no task in hand, the child starts with none and
    `fy new` says so. The start no longer forces board access
    `none`: authority on the board is ownership and lineage. A board failure never fails the start; `fy new`
    prints what it could not do. A
@@ -413,11 +401,11 @@ refusal (a failure of the command itself is 1).
 
 ## Who decides
 
-`pack.yaml` `decision`:
+`packs.yaml` `decision`:
 
 - **`agent`** (default) — the asking ferret picks, reading the routing prompt in its system prompt and the live
   list from `fy recommend`, and names `--runtime/--model/--effort`. `--auto` takes the routing prompt's order.
-- **`jev`** — `fy new --auto` asks Jev (TypeSafe AI's System One model, the Warden's guard) to rank the ready
+- **`jev`** — once Jev is connected, `fy new --auto` will ask Jev (TypeSafe AI's System One model, the Warden's guard) to rank the ready
   models for the task, **guided by the same routing prompt**: one cheap question per start, only when a ferret asks, within `jev.usdPerDay`
   (default $0.25 per UTC day, counted at the Warden's `guard.usdPerMillionInputTokens` (default $0.042 per million), separate from the
   Warden's own cap). Jev sees the task text (bounded), the routing prompt, and up to twelve ready models — the prompt's
@@ -442,7 +430,7 @@ adopting a conversation, a Warden investigation or a run with `spawn`, a learnin
 ([agent-tools.md](agent-tools.md#who-a-ferret-may-be-every-route-says)). A sub-ferret never inherits its
 parent's credential: it is minted its own.
 
-| Limit                                           | `pack.yaml`                  | Default |
+| Limit                                           | `packs.yaml`                 | Default |
 | ----------------------------------------------- | ---------------------------- | ------- |
 | Running sub-ferrets of an interactive ferret    | `limits.interactiveChildren` | 20      |
 | Running sub-ferrets of an unattended ferret     | `limits.autoChildren`        | 4       |
@@ -468,10 +456,90 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   is cut (a masking that fails is a 503 and no text), cut to **65,536 characters** with a last line that says how many more there were and to ask the ferret,
   never cached, and a read changes nothing: it brings no archived ferret back. A ferret revived after it said done, or
   stopped by its owner, has no result, whatever `summary.md` still holds. Pack mode's own `PacksApi.result` stays for Clean up.
-- A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when the ferret
-  asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`);
+- A wait keeps going through a ferret that is merely idle between turns. It ends early, **exit 3**, when an
+  interactive ferret asks for a person (`fy signal help`: the question is printed on stderr and journaled as `interaction.help`;
+  an autonomous ferret, and so every helper, is STOPPED by `signal help`, and the wait ends with 1);
   a question journaled before the wait began is not re-raised. The other exits: 0 finished, 1 ended without done,
-  69 daemon lost, 124 `--timeout`.
+  **4 its turn is over and it never said done**, 69 daemon lost, 124 `--timeout`.
+- **A helper whose turn ended without done.** An idle helper is between turns, not finished, so a wait goes on. But a helper
+  that forgot `fy signal done` would hold its lead until the deadline, so the wait itself tells the daemon that somebody
+  waits (`POST /v1/ferrets/:ferretId/waited` with `{"forSeconds": 20}` on every poll: a lease that lives in memory and just
+  runs out when the terminal is gone). The route answers chat text, so it carries the `secrets` guard like the message reads; a
+  ferret may call it for itself or for a helper of its own, and a ferret that waits for one that is not its helper is refused on
+  each poll and waits as it always did. Only while that lease holds, and only for a helper (it has a parent, mode `auto`, on this
+  machine), does the daemon ask ONE question for each piece of new work, through `ferrets.wake` (Mailbox delivers it): "Your turn
+  is over and nothing of yours is running. Finished: `fy signal done "<result>"`. Need an answer or a decision from your lead: write it
+  here as your last words and end your turn without a signal, your lead gets them. Waiting for something that comes by itself:
+  `fy signal waiting --on "<what>" --until <how long, like 45m>`. Otherwise go on." So a helper that needs its lead ends the lead's wait with **exit 4** and its question, stays
+  alive, and goes on at the lead's `fy send`.
+  **A wait that names nothing ends it too.** A helper that said `fy signal waiting` with no `--until`, no `--on` and no `--peer` (or
+  with its own lead as the peer) waits for nothing that could come, while its lead waits for it. With every fact below as for a
+  question, the lead's wait ends at once with **exit 4** and the helper's last words, and the helper is asked nothing. A job of its
+  own, or one nobody can rule out, is what it waits for: then the wait goes on. `fy resume` of a living ferret with words refuses
+  and names `fy send`: the words were lost before. It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
+  state has been `idle` for 5 s without a break, no declared wait or long work, no question, permission, dialog, usage limit or
+  unsent draft on its screen, no message queued or being typed (Mailbox's answer), no live helper of its own at any depth (one
+  that cannot be read counts as live), and nothing running in the background. **A fact that cannot be read means no question
+  and the wait goes on as before.** The expensive reads (the pane, the helpers, the harness) are made last, and only when the
+  cheap ones already allow a question or a word; "something runs" and "cannot tell" are kept for 30 s unless a turn ended or
+  began meanwhile.
+  **Is the present turn over?** Only when a turn end was REPORTED (`turn-done` of this launch) and it is later than the newest
+  message typed into the ferret (the judge's own question aside; Mailbox says when it was TYPED, never when it was later
+  proved), than the newest sign that a turn began (a begin the harness reported itself, exact; or the registry's `working`
+  stamp, which lags the real begin by up to 2 s and counts as a later turn only when it is stamped more than 3 s after the end),
+  and the registry says idle. A turn a person interrupted sends no report and is not over by itself, and neither is a helper
+  after a daemon restart or in a launch without hooks.
+  **One question for each piece of new work.** The stored record (`over-asked.json`) has two parts, one for each asker, and each
+  writes only its own, so the Warden's claim never wipes the judge's question and the same work is never asked twice. The
+  judge's own part is spent when a message that is work (not the Warden's question; a monitor's wake IS work, it comes after
+  a `fy signal waiting`, which is a right answer, and the turn that follows is asked once more if it ends without done; a
+  passive notice was never typed and counts for nothing) was typed after it; when Mailbox refused it and the
+  ferret's present idle began after the refusal (one try for each idle, never a storm); or when the answer's end said
+  something ran in the background and a later end came. Nothing else spends it: no count of turn ends, so a Stop hook that
+  blocks once changes nothing, and the answer to a question never leads to a second one. A stopped ferret is never asked and
+  never started by it. The Warden's claim and this one are never both for the same idle: each claims first
+  (`FerretsApi.claimTurnQuestion`, written down before it is answered), the one that comes second stays quiet (the Warden's own earlier
+  claim is always its to take again, so a question that did not go out is tried at the next tick, and a done check told "not
+  yours this idle" writes nothing and looks again). The Warden may claim as soon as the ferret's present idle BEGAN (the registry's
+  `stateAt`, which survives a restart) after the judge's question was delivered, else refused, else claimed (a question whose
+  delivery nobody saw never blocks it for the whole launch); its part holds a new judge question back until an idle began after it.
+  What is kept in memory of a ferret (its turn ends, its background word) is dropped at the next turn end once it is stopped or gone.
+  **The stored record can fail.** One that cannot be READ asks nothing and says nothing is over (the Warden's claim answers
+  `unknown`), with one log line for each ferret, not for each poll. One that is read and is no JSON or not the schema (damaged)
+  is written anew as if the judge's question had just been refused: nothing is asked in this idle, one question may be in the
+  next (the Warden too), so it gets well by itself and never storms; a write that fails is unreadable. **A question typed and
+  not proved yet** (`unconfirmed`) is not a refusal: while it sits in the box the wake is `queued`, otherwise it is `delivered`
+  at the instant it was typed, and a send that timed out in the queue was never typed and counts for nothing. Mailbox is read
+  only when an end was reported and no later turn began since. The Warden may claim again once an idle began after the judge's
+  question was handed over, or a turn end was reported after it (a very short answer turn moves no registry time).
+  **A Claude helper started before this change** still has the old `Stop` command in its launch settings: it sends no background
+  word, so nothing is ever asked of it (an unknown is never asked) until it is started again (Restart CLI). Every running Claude
+  ferret then differs from a new launch in the `fixed-layer` digest of its record, and the app shows **nothing** for that:
+  the fixed layer is Ferretry's own and never marks a ferret (`outdatedReasons` in `launch-basis.ts`), so there is
+  no "Restart needed" mark for it.
+  **Over.** The turn that answers it ending without `signal done` is **over**: the LAST turn end after the question began to
+  be typed (Mailbox's receipt names that instant, not the later one at which its queue called it delivered: a quick answer can end
+  between the two; an end before it is the old turn's late report and counts for nothing), with every fact above true again. The wait then ends with **exit 4**: `<name>’s turn ended without done. Its last words: …` and the two
+  commands to go on (`fy send`, `fy stop`). The helper is **not stopped**. The last words are the newest text the AGENT said,
+  read from its transcript through its harness (never from the screen, whose last lines are an input box and a grey
+  suggestion), masked like every other read and cut to 2,000 UTF-16 units **from the start**, saying so, never inside a
+  character; words that cannot be read, masked or fitted are left out and the wait names `fy transcript <id> --tail`. `fy signal
+waiting` makes the wait go on; a message typed after that end takes the word away at once, and its turn's end allows one new
+  question. A question Mailbox **refuses** was never put: it is not "over". If the wait's route is refused ten times in a row
+  (a 4xx or 5xx) `fy wait` says so once on stderr and goes on without it.
+  **Who can cause it.** Anyone who may read that ferret can, by polling `waited`, make this one question happen (the poll renews
+  the lease): a person with `fleet.use`, the ferret itself and its lead. The question is the same fixed words every time, once
+  for each piece of new work, only when every fact above reads clean, and nothing in the poll body but the seconds is used. The
+  judge is `daemon/lib/over/judge.ts`; the rounds read the same word through `FerretsApi.waited`.
+  **What it cannot see (declared limits).** No `turn-done` report means no "over": a launch without the hooks (a Codex launch in
+  the daemon's first seconds, a person's own hook settings) and a daemon that restarted after the turn ended wait as before
+  until the next end of a turn; if the answer's end falls into a restart, the wait goes on as it did. A turn that began by itself
+  within 3 s of an end and was interrupted by a person can be asked once. What Claude reports about work inside itself
+  (`background_tasks`, `session_crons`) belongs to ONE end of a turn and is kept in memory only: a report without the two lists,
+  or an older one than the last sign of a new turn, is unknown and nobody is asked. What runs in the background is a fact of the
+  harness (`Harness.backgroundWork`, one optional method; absent = unknown): a harness that cannot say is unknown, and for such
+  a helper **the wait goes on until it is done**. Somebody merely watching the screen is no reason not to ask (Mailbox has its
+  own gates before it types).
 - A **daemon restart** does not end a wait that has already read its ferret: it keeps looking for up to 3 minutes from the
   first failed look (never past `--timeout`) and goes on, with its journal cursor kept, so a `fy signal help` raised around
   the restart still ends it with exit 3. Away longer than that, or back on another build, it exits **69**: the last state
@@ -533,7 +601,7 @@ cy       gpt-6.1-sol  ended 25m  &F768 Done       #320 merged      [25m] merged;
   `last`, `endedAt`).
 
 The route is `fleet.use` ([grants.md](grants.md)). The lead's instruction line is: check your children with
-`fy status --subtree` instead of asking them; delegate screenshot review to a sub-agent and keep only its verdict.
+`fy status --subtree` instead of asking them; delegate screenshot review to a sub-ferret and keep only its verdict.
 
 ## Sub-ferret limits
 
@@ -546,6 +614,15 @@ to report back. Enforced by the daemon from the caller's session identity, not b
   `fy notify`, every task verb except the three below, and editing a project's lanes. The message reads
   `You are a sub-ferret, so you can't <this>. You may <what it may>. For anything else ask your lead: fy send <lead-callsign> "…"`.
   For a `move`, `focus` or commit/doc `link` on a task its lead holds the last sentence is "Your lead holds this task: claim it first: fy task claim <id>": `fy task claim` takes the task (only from an ancestor, never a sibling's or cousin's), and the holder may then do exactly those, not `drop` or re-plan it ([board.md](board.md#claiming-a-task-your-lead-holds)). A sub-ferret that leads a subtree may still `drop` and `assign` tasks in it ([board.md](board.md#authority)).
+- **A refused item or notice reaches the lead for certain** (owner, 2026-12-26: background ferrets open nothing on the agenda). The daemon
+  itself hands the whole words on, once, as the sub-ferret's own message (never as the owner's), and the refusal says so; the lead decides,
+  or asks in its own name. It never starts a stopped lead: with one that has ended, the refusal tells the sub-ferret to say it in its own
+  result. The same words tried again are the same message.
+- **A ferret with no lead that works in the background** (`mode: auto`, and its recorded `birth` is `agent` or `daemon`) may put nothing
+  before the owner either (`409 background`): its question stands in its own chat and result, and its first texts say that in place of
+  every text about the agenda. A ferret a **person** started is never refused, also in `auto` (the New ferret page starts there), nor is a
+  record that does not say who started it. What blocks a ferret (a Request, a value to type, an approval), what the program raises itself, and items
+  that are open already stay as they are. The rule is one file: `packages/core/asks/daemon/lib/background-raise.ts`.
 - **Allowed:** `fy send` to the lead and to a sibling (and peers it names); `fy task note`, and `fy task link --pr` / `--branch`, on a task;
   `fy task edit <id>` naming only the status (`--status-now|--status-done|--status-next|--status-file`) and How to test
   (`--how-to-test`), on the task it holds;
@@ -614,7 +691,7 @@ folder then also holds `idea.txt` (empty when none was given) and `rough.txt` ho
 (the `prompt` sent, else the saved one; empty when only the built-in default is in effect, because a default
 is not the owner's to build on). The brief (`generateBrief`, same fixed text but for three file paths) tells the
 ferret to read the idea, the current prompt if any and the inventory, then write a COMPLETE prompt of at most
-1,200 characters: it follows the idea, defaults where the idea is silent (the strongest model at its highest
+4,000 characters: it follows the idea, defaults where the idea is silent (the strongest model at its highest
 effort for planning, review and the hardest code; a balanced one for everyday coding; a fast one at its lowest
 effort for chores; another family for a second opinion), names only real model ids with READY runtimes first,
 gives each kind of work a fallback, and states a quota rule ("when <login> is low, use <model>"). An empty idea
@@ -623,8 +700,8 @@ the accept and the undo — is Clean up's, unchanged. The job and the accepted `
 `mode: "generate"` (absent means clean-up), so the source line says "Written by" rather than "Cleaned up by".
 
 **The check.** The rewrite was written by a model, so it is data (`cleanup/draft.ts`): its prompt is trimmed,
-a double quote becomes a single one and a backslash is deleted; one over 1,200 characters is cut at a sentence
-and a `cut` note says so; an empty one fails the run. The ferret's own notes are kept as `suggestion`s (at most
+a double quote becomes a single one and a backslash is deleted; one over 4,000 characters is cut at a sentence
+and a `cut` note says so (the rewrite is a proposal: it is asked to fit, and one that does not is shown with its number, never cut in silence); an empty one fails the run. The ferret's own notes are kept as `suggestion`s (at most
 twelve, each cut to length). Then the daemon adds notes of its own from the rewrite's words, with the editor's
 recogniser: a model-like word no catalog lists (`unknown_model`) and a listed model no runtime here runs
 (`absent_model`).
@@ -656,7 +733,7 @@ Settings › Pack mode (phone first): the switch, who decides, the limits and th
   saved prompt); disabled with the reason when no runtime can start a ferret;
 - a text area in which model names are recognised as you type: a model any catalog in the fleet lists is
   highlighted (muted when no runtime here offers it), an unknown model-like word is red and underlined, and an
-  autocomplete offers every model across every runtime and provider; a counter against 1,200 characters;
+  autocomplete offers every model across every runtime and provider; a counter of the characters LEFT of 4,000 (a text that is too long says how many too many, and is refused with that number, never cut);
 - **Clean up** (sends the text area as it is; disabled with the reason when no runtime can start a ferret; a
   running clean-up shows its name, runtime and elapsed time with a link to its session, and the page looks at
   the run every few seconds only while it is open), **Save** (writes `prompt` through the configuration-file

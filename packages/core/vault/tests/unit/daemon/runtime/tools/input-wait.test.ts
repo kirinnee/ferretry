@@ -10,6 +10,7 @@ import {
 } from '../../../../../contract/index.ts';
 import { InputRequestError } from '../../../../../daemon/lib/inputs/errors.ts';
 import type { InputRequestService } from '../../../../../daemon/lib/inputs/service.ts';
+import { RUN_SENTENCES } from '../../../../../daemon/lib/sign-in-run/run.ts';
 import type { InputAgentView } from '../../../../../daemon/lib/inputs/wire.ts';
 import { inputTools } from '../../../../../daemon/lib/runtime/tools/input-wait.ts';
 
@@ -121,7 +122,9 @@ describe('the input_wait tool: what it asks and refuses', () => {
     ]) {
       const answer = await tools.input_wait(callOf(), input);
       should(answer.isError).be.true();
-      should(answer.text).equal('input_wait takes an input id like ^A7 and an optional timeoutMs');
+      should(answer.text).equal(
+        'input_wait takes an input id like ^A7 (or its request number) and an optional timeoutMs',
+      );
     }
     should(asked).eql([]);
   });
@@ -215,7 +218,138 @@ describe('the input_wait tool: a phone approval is waited on through the service
     const { answer } = await waitOn(provider, { id: 'pa_short' });
 
     should(answer.isError).be.true();
-    should(answer.text).equal('input_wait takes an input id like ^A7 and an optional timeoutMs');
+    should(answer.text).equal(
+      'input_wait takes an input id like ^A7 (or its request number) and an optional timeoutMs',
+    );
     should(asked).eql([]);
+  });
+});
+
+describe('the secret_request tool', () => {
+  const ROWS = [
+    { id: 'a', kind: 'secret', name: 'DEMO_ALPHA', why: 'the demo alpha service' },
+    { id: 'q', kind: 'text', label: 'Anything else?' },
+  ];
+  const raising = (answer: Partial<InputAgentView> | Error) => {
+    const raised: unknown[] = [];
+    const service = {
+      raise: async (ferret: string, raise: unknown) => {
+        raised.push({ ferret, raise });
+        if (answer instanceof Error) throw answer;
+        return { id: 'A9', ...answer } as unknown as InputAgentView;
+      },
+    } as unknown as InputRequestService;
+    return { service, raised };
+  };
+  const owner = {
+    actor: 'admin-cli',
+    credential: { kind: 'authenticated', tokenClass: 'admin' },
+  } as unknown as CallContext;
+
+  it('should raise one request with the rows and tell the ferret where to wait, counting the questions', async () => {
+    const { service, raised } = raising({ state: 'pending' });
+    const answer = await inputTools(service).secret_request(callOf(), { prompt: 'I need these', rows: ROWS });
+
+    should(answer.isError).not.be.true();
+    should(answer.text).containEql('^A9 asks the owner for 1 secret and 1 question');
+    should(raised.length).equal(1);
+  });
+
+  it('should say the plural when there are several secrets and no question', async () => {
+    const { service } = raising({ state: 'pending' });
+    const more = [...ROWS.slice(0, 1), { id: 'b', kind: 'secret', name: 'DEMO_BRAVO', why: 'the bravo service' }];
+    const answer = await inputTools(service).secret_request(callOf(), { prompt: 'I need these', rows: more });
+
+    should(answer.text).containEql('asks the owner for 2 secrets on ONE request');
+  });
+
+  it('should refuse a call that is not a ferret’s own, a body that does not parse and a raise the contract refuses, asking nothing', async () => {
+    const { service, raised } = raising({ state: 'pending' });
+    const tools = inputTools(service);
+
+    should((await tools.secret_request(owner, { prompt: 'x', rows: ROWS })).isError).be.true();
+    const bad = await tools.secret_request(callOf(), { prompt: '', rows: ROWS });
+    should(bad.isError).be.true();
+    should(bad.text).containEql('secret_request:');
+    const refused = await tools.secret_request(callOf(), {
+      prompt: 'x',
+      rows: [{ id: 'q', kind: 'text', label: 'Only a question' }],
+    });
+    should(refused.isError).be.true();
+    should(raised).eql([]);
+  });
+
+  it('should hand the service’s refusal to the ferret and let any other failure through', async () => {
+    const refusing = raising(new InputRequestError('bad_request', 'the store could not be looked at'));
+    const answer = await inputTools(refusing.service).secret_request(callOf(), { prompt: 'x', rows: ROWS });
+    should(answer).eql({ text: 'the store could not be looked at', isError: true });
+
+    const failing = raising(new Error('boom'));
+    let thrown: unknown;
+    await inputTools(failing.service)
+      .secret_request(callOf(), { prompt: 'x', rows: ROWS })
+      .catch((cause: unknown) => {
+        thrown = cause;
+      });
+    should((thrown as Error).message).equal('boom');
+  });
+
+  it('should say a request with some rows saved still waits', async () => {
+    const answer = await waitFor({ state: 'pending', results: [{ id: 'a', status: 'saved' }] });
+
+    should(answer.text).containEql('some rows are saved, the rest are not');
+  });
+});
+
+describe('the input_wait tool: the words of a sign-in and of a page', () => {
+  const signIn = (state: InputAgentView['state'], note?: string) =>
+    waitFor({ kind: 'sign-in', state, ...(note === undefined ? {} : { note }) });
+
+  it('should say a sign-in that worked is done and the profile is signed in, for either door', async () => {
+    should((await signIn('delivered', 'saved a note nobody reads')).text).equal(
+      '^A7: the sign-in is done and this browser profile is signed in. Read your page of the site, or open it with browser_open.',
+    );
+  });
+
+  it('should say every other end of a sign-in in the run’s own sentence', async () => {
+    should((await signIn('cancelled', RUN_SENTENCES.stoppedByOwner)).text).equal('^A7: You stopped the sign-in.');
+    should((await signIn('cancelled', RUN_SENTENCES.notWorked)).text).equal(
+      '^A7: Ferretry could not see whether the sign-in worked. Read the page.',
+    );
+    should((await signIn('refused', RUN_SENTENCES.refusedThrice)).text).equal(
+      '^A7: The site did not take the sign-in three times, so Ferretry stopped.',
+    );
+    should((await signIn('expired', RUN_SENTENCES.time)).text).equal(
+      '^A7: The sign-in took too long, so it stopped and nothing was kept.',
+    );
+    should((await signIn('cancelled')).text).equal('^A7: the sign-in ended (cancelled).');
+  });
+
+  it('should say a sign-in that goes on is waiting, with the sentence of why, never the terminal', async () => {
+    should((await signIn('pending', 'The owner is signing in on this tab (A7).')).text).equal(
+      '^A7: The owner is signing in on this tab (A7). Wait again with input_wait.',
+    );
+    should((await signIn('pending', 'Look at the page, then press.')).text).equal(
+      '^A7: Look at the page, then press. Wait again with input_wait.',
+    );
+    should((await signIn('delivering', 'The owner is signing in on this tab (A7).')).text.includes('terminal')).equal(
+      false,
+    );
+  });
+
+  it('should say "the page" for a request on a page, and keep "the terminal" for any other', async () => {
+    const page = (answer: Partial<InputAgentView>) => waitFor({ kind: 'page', ...answer });
+    should((await page({ state: 'delivered', submitted: true })).text).equal(
+      '^A7: the owner typed the value and pressed Enter. Read the page to see what happened.',
+    );
+    should((await page({ state: 'delivered', source: 'sealed' })).text).equal(
+      '^A7: the secure copy was pasted. Read the page at once.',
+    );
+    should((await page({ state: 'refused' })).text).equal(
+      '^A7 was refused: the value was not typed. Look at the page, then raise a new request if it is still needed.',
+    );
+    should((await waitFor({ state: 'delivered' })).text).equal(
+      '^A7: the owner typed the value. Read the terminal to see what happened.',
+    );
   });
 });

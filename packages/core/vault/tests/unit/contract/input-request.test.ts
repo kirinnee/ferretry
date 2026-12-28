@@ -54,7 +54,7 @@ const TERMINAL_FACTS = {
   foreground: { pid: 4121, pgid: 4121, comm: 'sudo', argv: 'sudo nixos-rebuild switch' },
   echo: 'off',
   cursorRow: 14,
-  promptLine: '[sudo] password for kirin:',
+  promptLine: '[sudo] password for sam:',
   promptLineDigest: DIGEST,
   program: 'sudo',
   recognisedConsumer: true,
@@ -137,7 +137,7 @@ describe('raising an input request', () => {
 
     // Act / Assert — the hint is Accounts' id, carried opaque and bounded by the Vault (Accounts parses it, and it is
     // only ever a hint): an account handle and a sign-in id both ride; an empty or unbounded one does not.
-    should(InputRaiseSchema.safeParse({ ...raise, secretHint: 'SUDO_KIRIN_BOX' }).success).be.true();
+    should(InputRaiseSchema.safeParse({ ...raise, secretHint: 'SUDO_STUDIO_BOX' }).success).be.true();
     should(InputRaiseSchema.safeParse({ ...raise, secretHint: 'si_0123456789abcdef' }).success).be.true();
     for (const hint of ['', 'x'.repeat(129)])
       should(InputRaiseSchema.safeParse({ ...raise, secretHint: hint }).success).be.false();
@@ -235,10 +235,10 @@ describe('a card of several fields', () => {
 
   it('should keep a confirmed username only with the owner’s new-or-update choice (secrev-1331 M2)', () => {
     const head = { deliveryId: DELIVERY, observedDigest: DIGEST, submit: true, padded: padInputValue('a-password-1') };
-    const save = { entry: 'GOOGLE_ERNEST', label: 'Google · ernest@atomi.tech' };
+    const save = { entry: 'GOOGLE_SAM', label: 'Google · sam@acorn.example' };
 
     should(
-      InputDeliverBodySchema.safeParse({ ...head, save: { ...save, username: 'ernest@atomi.tech' } }).success,
+      InputDeliverBodySchema.safeParse({ ...head, save: { ...save, username: 'sam@acorn.example' } }).success,
     ).be.false();
     for (const mode of ['new', 'update'])
       should(
@@ -341,19 +341,19 @@ describe('an input request', () => {
   });
 
   it('should name the saved login of an outcome by its handle only', () => {
-    const outcome = { at: AT, by: { kind: 'host' }, submitted: true, source: 'saved', entry: 'SUDO_KIRIN_BOX' };
+    const outcome = { at: AT, by: { kind: 'host' }, submitted: true, source: 'saved', entry: 'SUDO_STUDIO_BOX' };
 
     should(InputOutcomeSchema.safeParse(outcome).success).be.true();
     should(InputOutcomeSchema.safeParse({ ...outcome, entry: 'hunter2 with spaces' }).success).be.false();
-    should(InputOutcomeSchema.safeParse({ ...outcome, secretName: 'SUDO_KIRIN_BOX' }).success).be.false();
+    should(InputOutcomeSchema.safeParse({ ...outcome, secretName: 'SUDO_STUDIO_BOX' }).success).be.false();
   });
 
   it('I17 should tell the agent where it stands without a value, a length or a saved secret name', () => {
     const view = { id: 'A7', state: 'delivered', submitted: true, source: 'saved', screen: 'building…' };
 
     should(InputAgentViewSchema.safeParse(view).success).be.true();
-    should(InputAgentViewSchema.safeParse({ ...view, secretName: 'SUDO_KIRIN_BOX' }).success).be.false();
-    should(InputAgentViewSchema.safeParse({ ...view, entry: 'SUDO_KIRIN_BOX' }).success).be.false();
+    should(InputAgentViewSchema.safeParse({ ...view, secretName: 'SUDO_STUDIO_BOX' }).success).be.false();
+    should(InputAgentViewSchema.safeParse({ ...view, entry: 'SUDO_STUDIO_BOX' }).success).be.false();
     should(InputAgentViewSchema.safeParse({ ...view, saved: { offers: [] } }).success).be.false();
     should(InputAgentViewSchema.safeParse({ ...view, length: 8 }).success).be.false();
   });
@@ -387,7 +387,7 @@ describe('the events and the audit detail', () => {
     };
 
     should(InputAuditDetailSchema.safeParse(detail).success).be.true();
-    should(InputAuditDetailSchema.safeParse({ ...detail, prompt: '[sudo] password for kirin:' }).success).be.false();
+    should(InputAuditDetailSchema.safeParse({ ...detail, prompt: '[sudo] password for sam:' }).success).be.false();
   });
 
   it('should record a miss under a standing rule by its closed reason, and refuse a plan', () => {
@@ -501,7 +501,7 @@ describe('a card a standing sign-in rule filled, or tried to', () => {
       signInRule: RULE,
       revision: 2,
       signIn: 'si_0123456789abcdef',
-      entry: 'GITHUB_KIRINNEE',
+      entry: 'GITHUB_SAM_OSS',
       factor: 'tf_0123456789ab',
       submitted: true,
     };
@@ -537,7 +537,7 @@ describe('delivering', () => {
 
   it('should allow saving only a typed value', () => {
     should(
-      InputDeliverBodySchema.safeParse({ ...body, save: { entry: 'SUDO_KIRIN_BOX', label: 'sudo on kirin-box' } })
+      InputDeliverBodySchema.safeParse({ ...body, save: { entry: 'SUDO_STUDIO_BOX', label: 'sudo on studio-box' } })
         .success,
     ).be.true();
     should(InputDeliverBodySchema.safeParse({ ...body, save: { entry: 'sudo', label: 'x' } }).success).be.false();
@@ -555,23 +555,23 @@ describe('delivering', () => {
 
   it('should take a sign-in in a deliver only with the saved account it is one of', () => {
     // Arrange
-    const tapped = { deliveryId: DELIVERY, observedDigest: DIGEST, entry: 'GITHUB_KIRINNEE', submit: true };
+    const tapped = { deliveryId: DELIVERY, observedDigest: DIGEST, entry: 'GITHUB_SAM_OSS', submit: true };
     const { entry: _entry, ...typed } = { ...tapped, padded: 'x' };
 
     // Act / Assert — that it is the account's own sign-in is the daemon's check (service.test.ts), before anything is typed
     should(InputDeliverBodySchema.safeParse({ ...tapped, signIn: 'si_0123456789abcdef' }).success).be.true();
     should(InputDeliverBodySchema.safeParse({ ...typed, signIn: 'si_0123456789abcdef' }).success).be.false();
-    should(InputDeliverBodySchema.safeParse({ ...tapped, signIn: 'GITHUB_KIRINNEE' }).success).be.false();
+    should(InputDeliverBodySchema.safeParse({ ...tapped, signIn: 'GITHUB_SAM_OSS' }).success).be.false();
   });
 
   it('should name a 2FA key only with the saved account it belongs to', () => {
     // Arrange
-    const tapped = { deliveryId: DELIVERY, observedDigest: DIGEST, entry: 'GITHUB_KIRINNEE', submit: true };
+    const tapped = { deliveryId: DELIVERY, observedDigest: DIGEST, entry: 'GITHUB_SAM_OSS', submit: true };
 
     // Act / Assert
     should(InputDeliverBodySchema.safeParse({ ...tapped, factor: 'tf_000000000001' }).success).be.true();
     should(InputDeliverBodySchema.safeParse({ ...body, factor: 'tf_000000000001' }).success).be.false();
-    should(InputDeliverBodySchema.safeParse({ ...tapped, factor: 'GITHUB_KIRINNEE' }).success).be.false();
+    should(InputDeliverBodySchema.safeParse({ ...tapped, factor: 'GITHUB_SAM_OSS' }).success).be.false();
   });
 
   it('should refuse a delivery id that is not a UUID and a body with a plain value field', () => {

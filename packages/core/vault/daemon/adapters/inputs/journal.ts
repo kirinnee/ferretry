@@ -3,7 +3,11 @@ import {
   type InputRaise,
   InputRequestFiles,
   type InputRequestRecord,
+  InputSetFiles,
+  InputSignInFiles,
+  InputSignInRecordSchema,
   InputRequestRecordSchema,
+  InputSetRecordSchema,
 } from '../../../contract/index.ts';
 import type { InputJournal } from '../../lib/inputs/ports.ts';
 import type { InputCardState } from './asks.ts';
@@ -32,6 +36,14 @@ const TYPE_OF_STATE: Readonly<Record<InputRequestRecord['state'], InputEvent['ty
 
 /** The request as the record keeps it: what the ferret asked for, with the card's own words and no value. */
 function raiseOf(request: InputRequest): InputRaise {
+  // A card of rows names them in its target, nothing else: its fields are those rows, never a second list.
+  if (request.target.kind === 'secrets')
+    return {
+      target: request.target,
+      prompt: request.prompt,
+      submit: request.submit,
+      ...(request.chain === undefined ? {} : { chain: request.chain }),
+    };
   return {
     target: request.target,
     prompt: request.prompt,
@@ -57,7 +69,19 @@ export class InputStateJournal implements InputJournal {
     private readonly restoreCard?: (requestId: string) => Promise<AgendaId | undefined>,
     /** A request ended (any final state, however it ended): make the producer's pieces match, whether or not its card closed. */
     private readonly ended?: (requestId: string) => Promise<void>,
+    /** One line for a record that was skipped: its name, never what it held. */
+    private readonly log: (line: string) => void = () => undefined,
   ) {}
+
+  /**
+   * The ferret of every stored request, for the machine's list of sessions that ever raised one. An unreadable record of the two
+   * older folders fails the walk (as it always did); an unreadable sign-in record is skipped.
+   */
+  async ferrets(): Promise<readonly string[]> {
+    const ferrets: string[] = [];
+    for await (const record of this.records()) ferrets.push(record.ferret);
+    return ferrets;
+  }
 
   async publish(sessionId: string, event: InputEvent, request?: InputRequest): Promise<void> {
     const current = await this.record(event.requestId);
@@ -80,12 +104,15 @@ export class InputStateJournal implements InputJournal {
       ferret: sessionId,
       raise,
       state: event.state,
+      ...(request?.results === undefined && current?.results === undefined
+        ? {}
+        : { results: request?.results ?? current?.results }),
       ...(event.reason === undefined ? {} : { reason: event.reason }),
       raisedAt: (current?.raisedAt ?? request?.raisedAt ?? event.at) as InputRequestRecord['raisedAt'],
       expiresAt: (event.expiresAt ?? current?.expiresAt ?? event.at) as InputRequestRecord['expiresAt'],
       ...(card === undefined ? {} : { card }),
     };
-    await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), event.requestId);
+    await this.put(record);
     this.#cards.delete(event.requestId);
     if (card !== undefined && record.state !== 'pending') this.#requestOfCard.delete(card.id as AgendaId);
     // Every way a request ends is journalled here, so the one-off agenda is reconciled for each (an owner's dismissal closes no card of
@@ -140,20 +167,16 @@ export class InputStateJournal implements InputJournal {
   async rememberCard(state: InputCardState): Promise<void> {
     const current = await this.record(state.card.requestId);
     if (current !== undefined)
-      await this.state.write(
-        InputRequestFiles,
-        {
-          ...current,
-          card: {
-            id: state.id,
-            generation: state.card.generation ?? 0,
-            title: state.card.title,
-            ask: state.card.ask,
-            blocking: state.card.blocking,
-          },
+      await this.put({
+        ...current,
+        card: {
+          id: state.id,
+          generation: state.card.generation ?? 0,
+          title: state.card.title,
+          ask: state.card.ask,
+          blocking: state.card.blocking,
         },
-        state.card.requestId,
-      );
+      });
     this.#cards.set(state.card.requestId, state);
   }
 
@@ -202,16 +225,37 @@ export class InputStateJournal implements InputJournal {
 
   /** The boot-only producer-record stream, shared by history replay and desired-key reconciliation. */
   private async *records(): AsyncGenerator<InputRequestRecord> {
-    for (const name of await this.state.list(InputRequestFiles)) {
-      const record = await this.record(name);
-      if (record !== undefined) yield record;
-    }
+    for (const files of [InputRequestFiles, InputSetFiles, InputSignInFiles])
+      for (const name of await this.state.list(files)) {
+        const record = await this.record(name);
+        if (record !== undefined) yield record;
+      }
+  }
+
+  /** A card of rows and a sign-in are each kept in their own folder: a build that does not know the kind never reads it. */
+  private async put(record: InputRequestRecord): Promise<void> {
+    if (record.raise.target.kind === 'sign-in')
+      await this.state.write(InputSignInFiles, InputSignInRecordSchema.parse(record), record.id);
+    else if (record.raise.target.kind === 'secrets')
+      await this.state.write(InputSetFiles, InputSetRecordSchema.parse(record), record.id);
+    else await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), record.id);
   }
 
   private async record(id: string): Promise<InputRequestRecord | undefined> {
     const read = await this.state.read(InputRequestFiles, id);
     if (!read.ok) throw new Error('input request record cannot be read');
-    return read.value;
+    if (read.value !== undefined) return read.value;
+    const set = await this.state.read(InputSetFiles, id);
+    if (!set.ok) throw new Error('input request record cannot be read');
+    if (set.value !== undefined) return set.value;
+    const signIn = await this.state.read(InputSignInFiles, id);
+    // A sign-in's record is worth nothing after a restart (its values were RAM only): a file that cannot be read is left behind,
+    // never a reason to close the whole Vault.
+    if (!signIn.ok) {
+      this.log(`vault: a sign-in record could not be read and was skipped: ${id}`);
+      return undefined;
+    }
+    return signIn.value;
   }
 }
 

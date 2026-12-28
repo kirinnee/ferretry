@@ -91,7 +91,12 @@ test("the first page counts only the owner's QUESTIONS: a card, a sign-in task, 
   await raise(4, { kind: 'permission' });
   await raise(5, { kind: 'task' });
   await raise(6, { kind: 'notice' });
-  // A one-off request (an approval on the phone): the notice it is, and its own small agenda.
+  // A login that ended: stored as a notice, and a request all the same.
+  await rig
+    .service()
+    .view('logins')
+    .raise(draft('notice', 7) as never, { requestId: 'owner-7', raiseKey: 'logins.login-ended:box:1' as never });
+  // What an older build made beside a request: a small agenda of its own.
   const topics = new TopicsService({
     store: rig.store(),
     asks: rig.service(),
@@ -117,8 +122,8 @@ test("the first page counts only the owner's QUESTIONS: a card, a sign-in task, 
   await source.load();
   const page = source.snapshot(AGENDA_OBJECT, 10_000)?.page as { kinds: Record<string, number> };
   // Conversation raises a question as a form (or a reply when no form holds it); a prompt it stopped at is a task.
-  expect(page.kinds).toMatchObject({ form: 1, reply: 1, yesno: 3, permission: 1, task: 1, notice: 2, oneoff: 1 });
+  expect(page.kinds).toMatchObject({ form: 1, reply: 1, yesno: 3, permission: 1, task: 1, notice: 2, oneoff: 2 });
   // What the first page makes of it: questions (form, reply, yesno here) and the other asks that are not notices (a prompt a
   // ferret stopped at is `task`, a permission is `permission`): never 0 while those wait.
-  expect(countsOf({ owner: 9, kinds: page.kinds })).toEqual({ questions: 5, others: 2, oneOffs: 1 });
+  expect(countsOf({ owner: 10, kinds: page.kinds })).toEqual({ questions: 5, others: 2, oneOffs: 2 });
 });

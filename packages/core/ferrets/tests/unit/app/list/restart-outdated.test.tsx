@@ -1,10 +1,10 @@
 /**
  * S-0320 "Restart outdated (N)" in the ferret list (v4 `features/restart-outdated`): the outdated mark on a row, the press in
- * the list's ⋯ menu with a count badge, and the answer line under the list head — over a scripted daemon.
+ * the list's ⋯ menu with a count badge, and the answer on the page's own line — over a scripted daemon.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { RouterProvider } from '@ferretry/app/testing';
-import { deviceControls, type ScreenRef } from '@ferretry/app';
+import { forgetPageLines, PageLines, pageSays, RouterProvider } from '@ferretry/app/testing';
+import { deviceControls, ScreenHrefProvider, type ScreenRef } from '@ferretry/app';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import type { FerretSummary, RestartResult } from '../../../../contract/index.ts';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
@@ -45,6 +45,7 @@ beforeEach(() => localStorage.clear());
 afterEach(async () => {
   await mounted?.unmount();
   mounted = undefined;
+  forgetPageLines();
   window.history.pushState(null, '', '/');
 });
 
@@ -63,10 +64,16 @@ interface Posted {
   readonly body: unknown;
 }
 
+/** Usage's Insights screen, as the shell would address it; with Usage off nothing answers. */
+const INSIGHTS = (daemon: string, plugin: string, screen: string): string | undefined =>
+  plugin === 'usage' && screen === 'insights' ? `/d/${daemon}/insights` : undefined;
+const NO_INSIGHTS = (): string | undefined => undefined;
+
 const draw = async (
   restart: (() => Promise<RestartResult> | RestartResult) | undefined,
   posted: Posted[] = [],
   ferrets: readonly FerretSummary[] = FERRETS,
+  insights = true,
 ): Promise<HTMLElement> => {
   deviceControls().setDeviceControls({ sessionsMode: 'all' });
   window.history.pushState(null, '', '/d/alpha/ferrets');
@@ -82,7 +89,10 @@ const draw = async (
   };
   mounted = await mount(
     <RouterProvider screens={SCREENS}>
-      <FerretList client={daemon.client} />
+      <ScreenHrefProvider href={insights ? INSIGHTS : NO_INSIGHTS}>
+        <FerretList client={daemon.client} />
+        <PageLines />
+      </ScreenHrefProvider>
     </RouterProvider>,
   );
   await settle();
@@ -148,17 +158,15 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     await click(options(root), 'the options button');
     await click(menuItem(), 'Restart outdated');
     expect(posted).toEqual([{ body: { scope: 'outdated' } }]);
-    expect(root.querySelector('[data-restart-outdated-result]')?.textContent).toContain(
-      '1 ferret restarted now, 1 ferret queued for their next idle moment.',
-    );
+    expect(pageSays('answer').join()).toContain('1 ferret restarted now, 1 ferret queued for their next idle moment.');
     // The restarted ferret drops its mark; the queued one reads Queued in muted ink; the count stops counting both.
     expect(mark(root, 'idle-1')).toBeNull();
     expect(mark(root, 'busy-1')?.getAttribute('data-outdated-mark')).toBe('queued');
     // Nothing is left to restart, so the badge goes (the ⋯ stays: Show stopped lives in it).
     expect(options(root)?.querySelector('[data-sbar-options-badge]')).toBeNull();
     // Dismiss clears the line and the overlay: the daemon's own word is the truth again.
-    await click(root.querySelector('.fy-restart-outdated__dismiss'), 'Dismiss');
-    expect(root.querySelector('[data-restart-outdated-result]')).toBeNull();
+    await click(document.querySelector('[data-page-lines] [aria-label="Dismiss"]'), 'Dismiss');
+    expect(pageSays()).toEqual([]);
     expect(mark(root, 'idle-1')).not.toBeNull();
   });
 
@@ -168,9 +176,29 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     });
     await click(options(root), 'the options button');
     await click(menuItem(), 'Restart outdated');
-    expect(root.querySelector('[data-restart-outdated-failed]')?.textContent).toContain(
-      'Could not restart: the daemon is busy.',
-    );
+    expect(pageSays('refused')).toEqual(['Could not restart: the daemon is busy.']);
     expect(options(root)?.querySelector('[data-sbar-options-badge]')?.textContent).toBe('2');
+  });
+
+  it('ends with one quiet "What is left" row after a separator, which closes the menu and opens Insights', async () => {
+    const root = await draw(undefined);
+    await click(options(root), 'the options button');
+    const rows = [...document.body.querySelectorAll<HTMLElement>('[data-context-menu] [role="menuitem"]')];
+    expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining('Restart outdated (2)'), 'What is left']);
+    const last = must(rows.at(-1), 'the last row');
+    expect(last.previousElementSibling?.hasAttribute('data-menu-separator')).toBe(true);
+    await click(last, 'What is left');
+    expect(window.location.pathname).toBe('/d/alpha/insights');
+    expect(document.body.querySelector('[data-context-menu]')).toBeNull();
+  });
+
+  it("opens the computer's first page where Usage has no Insights", async () => {
+    const root = await draw(undefined, [], FERRETS, false);
+    await click(options(root), 'the options button');
+    await click(
+      [...document.body.querySelectorAll<HTMLElement>('[data-context-menu] [role="menuitem"]')].at(-1) ?? null,
+      'What is left',
+    );
+    expect(window.location.pathname).toBe('/d/alpha');
   });
 });

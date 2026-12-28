@@ -48,6 +48,7 @@ export function bindingOf(facts: InputTargetFacts): string {
       recognisedConsumer: facts.recognisedConsumer,
       trustedProgram: facts.trustedProgram === true,
     });
+  if (facts.kind === 'secrets') return digestValue(facts);
   return digestValue({
     kind: facts.kind,
     name: facts.name,

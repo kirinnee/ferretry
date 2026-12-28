@@ -98,7 +98,7 @@ export function routeRequestClient(
           ...(init.pressed === true ? { quiet: false } : init.quiet === true ? { quiet: true } : {}),
         });
       } catch (reason) {
-        if (isRefusal(reason)) throw new FyHttpError(reason.message, reason.status, reason.code, reason.body);
+        if (isRefusal(reason)) throw new FyHttpError(reason.message, reason.status, reason.code, reason.body, reason);
         throw reason;
       }
       return schema.parse(answer);

@@ -12,6 +12,7 @@ import { ferretOf, isFerretCall, isHumanAdminActor } from '@ferretry/core-gate/c
 import { type EndpointHandlers, serveEndpoints } from '@ferretry/kernel/manifest';
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
 import {
+  BROWSER_NO_CHROME_CODE,
   BrowserIdentityKeySchema,
   type BrowserLoginAction,
   BrowsersEndpoints,
@@ -32,6 +33,7 @@ import {
 } from '../sealed/gate.ts';
 import { BrowserControlError, type BrowserLoginLifecycle, type BrowserLoginStatus } from '../worker/control/index.ts';
 import { BrowserTransportError } from '../worker/protocol.ts';
+import { lookingActOf } from '../tools/counted-act.ts';
 import { acted, maskedSnapshot, maskedStatus, opOfAction, targetOfAction, writeAct } from './acts.ts';
 import { ferretAnswer, ferretStatus, withoutFavicon } from './agent-view.ts';
 import { DOCUMENT_REPLACED_REFUSAL, type ProtectionWindows, pairingScreenGuard } from './pairing-screen-guard.ts';
@@ -291,6 +293,9 @@ const WORKER_REFUSAL = 'The browser could not do that.';
 const WORKER_SILENCE =
   'The browser did not answer in time. It may still have done it: look at the page before trying again.';
 
+/** The refusals of a launch on ANOTHER computer: a handler turns its failure into one of these before {@link guarded} sees it. */
+const remoteLaunchRefusals = new WeakSet<object>();
+
 /** Every failure a handler of this file can end in, as the transport's own refusal (never masked here: see {@link guarded}). */
 export function refusalOf(error: unknown): unknown {
   if (error instanceof BrowserControlError) return refusal(error);
@@ -307,7 +312,9 @@ export function refusalOf(error: unknown): unknown {
       upstream_failed: 502,
     } as const
   )[error.code];
-  return new ApiError(status, error.message, error.code);
+  const refused = new ApiError(status, error.message, error.code);
+  if (error.remote) remoteLaunchRefusals.add(refused);
+  return refused;
 }
 
 /** Translates a browser session's refusal into the transport's, unmasked: {@link guarded} masks it on its way out. */
@@ -323,14 +330,28 @@ function browserFailure(error: unknown): never {
 export function guarded<Call, Answer>(
   redaction: Redaction,
   handler: (call: Call) => Promise<Answer>,
+  noChrome?: () => boolean,
 ): (call: Call) => Promise<Answer> {
   return async call => {
     try {
       return await handler(call);
     } catch (error) {
-      throw await maskedRefusal(redaction, refusalOf(error));
+      throw await maskedRefusal(redaction, asNoChrome(refusalOf(error), noChrome));
     }
   };
+}
+
+/**
+ * A launch refused for want of a browser, when the look made right now (`noChrome`: the launch's own look, no program named) finds no
+ * Chrome here, carries its own code: the same words and status, so only a panel that knows the code does more.
+ */
+function asNoChrome(refused: unknown, noChrome: (() => boolean) | undefined): unknown {
+  return refused instanceof ApiError &&
+    refused.code === 'launch_failed' &&
+    !remoteLaunchRefusals.has(refused) &&
+    noChrome?.() === true
+    ? new ApiError(refused.status, refused.message, BROWSER_NO_CHROME_CODE)
+    : refused;
 }
 
 /** The ferret a path names, refused when it could name anything but one ferret. */
@@ -578,7 +599,10 @@ async function browserAction(
     );
     return leaves(answerBody as BrowserActionResult);
   }
-  await writeAct(kernel.act, target, op, async () => await act());
+  // A PERSON's resize and page switch are a look at the tab, not an act on it: a sign-in run watching the tab must not be ended by them.
+  // A ferret's own resize stays a write like any other.
+  const looks = caller === undefined && (action.action === 'resize' || action.action === 'activate-page');
+  await writeAct(looks ? lookingActOf(kernel.act) : kernel.act, target, op, async () => await act());
   const afterAll = await browser.status(sessionId, viewer).catch(browserFailure);
   const after =
     caller === undefined ? afterAll : ferretStatus(afterAll, await guard.owned(caller, sessionId, afterAll.pages));
@@ -603,6 +627,7 @@ export function pageRoutes(
   ferretGuard: FerretBrowserGuard,
   protection: ProtectionWindows,
   gate?: SealedGate,
+  noChrome?: () => boolean,
 ) {
   const handlers: EndpointHandlers<typeof rows> = {
     loginStatus: async ({ call }) => await answer(async () => await window.status(loginIdentity(call))),
@@ -615,7 +640,7 @@ export function pageRoutes(
   // Every failure leaves by one exit, translated and masked (see {@link guarded}), a refused body's sentence included.
   const served = serveEndpoints(rows, handlers);
   return Object.fromEntries(
-    Object.entries(served).map(([key, handler]) => [key, guarded(kernel.redaction, handler)]),
+    Object.entries(served).map(([key, handler]) => [key, guarded(kernel.redaction, handler, noChrome)]),
   ) as typeof served;
 }
 

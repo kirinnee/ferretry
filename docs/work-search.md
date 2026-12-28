@@ -1,7 +1,7 @@
 # Work search
 
 One search over every **board task** and every **agenda item**, across all projects and sessions. The PWA
-finder, `fy search`, the `search_work` agent tool and the related check that `fy task create` and
+finder, `fy search`, the `search_work` agent tool and the related check that `fy task new` and
 `fy agenda add` run before filing all ask the same daemon index, so they agree on what matches and what
 counts as a duplicate.
 
@@ -21,7 +21,7 @@ member's session never reaches this route table at all. Both answers are `no-sto
 The related check is a `POST` only because a title and an ask do not fit in a URL. It reads and changes
 nothing.
 
-`fy task create` lists the weaker related tasks it finds ([board.md § One task, one outcome](board.md#one-task-one-outcome)); `fy agenda add` does not call the check. The daemon itself asks it when
+`fy task new` lists the weaker related tasks it finds ([board.md § One task, one outcome](board.md#one-task-one-outcome)); `fy agenda add` does not call the check. The daemon itself asks it when
 it raises an input, to link it to the open agenda it strongly matches.
 
 Daemons that have these routes report `work.search.1` in `GET /v1/health` features. Against an older daemon,
@@ -121,7 +121,7 @@ for one bounded batch (see the fill benches). **Every step of the job costs one 
 BEFORE anything is weighed (the next ids from the partial index of `stale = 1`, then of `stale = 0`, each an ordered walk that stops at the limit: no scan and no sort of the dirty
 table, which an EXPLAIN gate pins for both stores), only those rows are then weighed, and a reseed marks the rows a batch of ids at a time and records the new identity
 LAST (until then the stored one is the old one, so a search says `building` and a crash starts the reseed again). The asks fill bench runs it on 100,000 asks and on 600,000
-(500,000 archived) and holds a point read, a `since=` delta and a raise to p99 <= 50 ms while it runs. A batch that fails stops the job, said in the log, and a later search or write (at least 30 s on) starts it again. The
+(500,000 archived) and holds a point read, a `since=` delta and a raise to p90 <= 50 ms, no call at 10x it, while it runs. A batch that fails stops the job, said in the log, and a later search or write (at least 30 s on) starts it again. The
 Board's tail reads no task, so a file whose old tasks are odd or damaged still OPENS; the job reads every shape of body as stored (a clarification may be a bare string, an
 object or anything else; a body that is not JSON is not indexed). Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none),
 one number per task id, so no two ids ever share a row.
@@ -132,7 +132,7 @@ one number per task id, so no two ids ever share a row.
   objects, so it answers as it did before topics existed). `--kind topic` is by the row's real kind: an old item used as a topic host is an
   `agenda` hit and is found by `--topic`. A hit still says `ask`. `state` is `open`, `closed`
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
-  window) and the paging below are the other filters. `--topic A12` finds the topic itself AND every agenda written on it
+  window) and the paging below are the other filters. `topic=A12` (`--topic T12` in the command) finds the topic itself AND every agenda written on it
   (`ask_objects.topic_id`); `lead/A12` also names the ferret whose board holds the topic.
   A bare id also finds the topic's tasks whatever ferret's key they name it under (the board seeks them by the ask id alone, then walks their children); a qualified key finds only the tasks naming that key.
   **What is indexed of the two objects:** a topic's title, premise, context and **every tab** (title and body, from its document,
@@ -203,8 +203,8 @@ one number per task id, so no two ids ever share a row.
 - **Masked.** The index holds MASKED text, so what it matched is what a reader may read; a hit is masked once more for display (a short title or summary a row
   hands over as stored), and "alert staging" finds "Alerts staging".
 - **Plan.** Every statement names the FTS table (`MATCH`); the tests fail on a scan of `tasks` or `asks`. At 5,000 tasks and 2,000 agenda
-  items the p99 of the WHOLE query (both stores, rows read, masked, scored, ranked; a mix that includes an exact id, a topic and a
-  deep page) is under 50 ms (`board/tests/perf/work/work-search.perf.test.ts`, with a bench per store beside it).
+  items the WHOLE query (both stores, rows read, masked, scored, ranked; a mix that includes an exact id, a topic and a
+  deep page) has a p90 under 50 ms for each kind of query, and no answer is cut short (`board/tests/perf/work/work-search.perf.test.ts`, with a bench per store beside it).
 
 The in-memory index below still serves the **related check** (it needs every item's words to say how rare each is) and any
 source that has no index of its own (a test stub). **Declared gaps:** the related check lists the whole agenda, so a ferret is offered

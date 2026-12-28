@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { defineState } from '../../contract/define.ts';
+import { isNewerFile } from '../../contract/newer-file.ts';
 import type { StoreDamagedError } from '../state/errors.ts';
 import type { SettlingWorkerDb } from '../../worker-db/client.ts';
 
@@ -29,7 +30,9 @@ export function receiptTrouble(error: unknown): string {
   const damage = (error as Partial<StoreDamagedError> | null)?.damage;
   return damage === undefined
     ? `${RECEIPT_FILE_NAME} cannot be opened (${error instanceof Error ? error.message : 'unknown error'}). ${RECEIPT_REMEDY}`
-    : `${damage.sentence}. ${RECEIPT_REMEDY}`;
+    : isNewerFile(damage)
+      ? `${RECEIPT_FILE_NAME} was built by another version of Ferretry, so this one will not use it. ${RECEIPT_REMEDY}`
+      : `${damage.sentence}. ${RECEIPT_REMEDY}`;
 }
 
 /** `Held.until` of a row nobody can read: never expires, so it stays unknown. */

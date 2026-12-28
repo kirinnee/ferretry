@@ -11,6 +11,7 @@ import { type PeerFrom, peerFrom } from './peer-message.ts';
 import { EMPTY_SEND_VIEW, type SendViewState } from './send-dismissals.ts';
 import { foldLedgerSendRecords, type LedgerSendRecord, RECORD_CLOCK_SLACK_MS } from './send-ledger.ts';
 import { anchorSendRow, isHeldByHarness, type SendAnchors } from './send-anchors.ts';
+import { withoutTakenBackRows } from './taken-back-rows.ts';
 import type { SettledForm, TranscriptEntry } from './transcript-entries.ts';
 
 /**
@@ -205,6 +206,14 @@ const distance = (entry: TranscriptEntry, record: LedgerSendRecord, texts: Reado
   return Math.abs(entry.at - (instant(record.evidence?.observedAt) ?? accepted));
 };
 
+/** The words a row may show for this send. */
+const textsOf = (record: LedgerSendRecord): ReadonlySet<string> =>
+  new Set([norm(record.message), norm(bodyOf(record))]);
+
+/** Whether this row can be this send's message at all. */
+const carries = (entry: TranscriptEntry, record: LedgerSendRecord): boolean =>
+  distance(entry, record, textsOf(record)) !== undefined;
+
 /** Which user row wears which send, and which sends are inside a row another send wears. */
 interface Wearing {
   readonly worn: ReadonlyMap<number, LedgerSendRecord>;
@@ -293,7 +302,7 @@ const wearSends = (entries: readonly TranscriptEntry[], records: readonly Ledger
   const candidates = records.filter(wearable);
   const pairs: { readonly index: number; readonly record: LedgerSendRecord; readonly distance: number }[] = [];
   for (const record of candidates) {
-    const texts = new Set([norm(record.message), norm(bodyOf(record))]);
+    const texts = textsOf(record);
     entries.forEach((entry, index) => {
       if (entry.kind !== 'user') return;
       const away = distance(entry, record, texts);
@@ -473,13 +482,14 @@ const ownBubble = (record: LedgerSendRecord): TranscriptEntry => ({
  * `replied` (`markReplies`) — the answer is often a hand-off whose sender only its send names.
  */
 export const placeLedgerRows = (
-  entries: readonly TranscriptEntry[],
+  loaded: readonly TranscriptEntry[],
   records: readonly LedgerSendRecord[],
   nowMs: number = Date.now(),
   view: SendViewState = EMPTY_SEND_VIEW,
   anchors: SendAnchors = new Map(),
 ): readonly TranscriptEntry[] => {
   const folded = foldLedgerSendRecords(records);
+  const entries = withoutTakenBackRows(loaded, folded, carries);
   const { worn, inside, turns, kept } = wearSends(entries, folded);
   const shown = new Set([
     ...[...worn.values()].map(record => record.sendId),

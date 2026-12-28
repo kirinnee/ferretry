@@ -60,7 +60,7 @@ const HELD_PRICE = '# the owner’s caps\nenabled: true\ncaps:\n  daily: 5 # per
 function harness(verdict = true) {
   const fs = createMemoryHostFs();
   const log = captureLog();
-  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[] }[] = [];
+  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[]; ownSave?: true }[] = [];
   const files = createConfigFiles({
     home: HOME,
     fs,
@@ -174,7 +174,7 @@ describe('writeAsOwner within: the judge, the loosening hold and the owner check
       within: ['caps'],
     });
     expect(h.asked).toEqual([
-      { plugin: 'warden', path: 'warden.yaml', removal: false, sentences: ['raises the daily cap'] },
+      { plugin: 'warden', path: 'warden.yaml', removal: false, sentences: ['raises the daily cap'], ownSave: true },
     ]);
     expect(outcome).toMatchObject({ kind: 'written', loosened: ['raises the daily cap'] });
     expect(h.port.file(wardenDef)).toEqual({ ...DEFAULTS, caps: { daily: 8, price: 2 } });

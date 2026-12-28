@@ -31,10 +31,11 @@ export const releaseTapUrl = (): string => `https://github.com/${RELEASE_SLUG}`;
 export const latestReleaseApiUrl = (): string => `https://api.github.com/repos/${RELEASE_SLUG}/releases/latest`;
 
 /**
- * The GitHub API address of the most recent releases, pre-releases included — what a test build reads, because
- * `releases/latest` never names a pre-release (so an rc would never hear of the next rc).
+ * The GitHub API address of the 20 most recent releases, newest first, pre-releases included. A test build reads it because
+ * `releases/latest` never names a pre-release; a stable 5.x reads it because, while 5.x is held, `releases/latest` stays on
+ * 4.x. Measured 2026-12-23: one release is about 17 KB, so 20 are about 420 KB (100 would be 1.7 MB, over the 1 MiB cap).
  */
-export const releasesApiUrl = (): string => `https://api.github.com/repos/${RELEASE_SLUG}/releases?per_page=10`;
+export const releasesApiUrl = (): string => `https://api.github.com/repos/${RELEASE_SLUG}/releases?per_page=20`;
 
 /** The GitHub API address of the most recent tags — newer than the latest release while one is publishing. */
 export const releaseTagsApiUrl = (): string => `https://api.github.com/repos/${RELEASE_SLUG}/tags?per_page=30`;
@@ -132,4 +133,48 @@ export function parseGitHubNewestRelease(value: unknown, current: string): Lates
     if (newest === undefined || compareVersions(release.version, newest.version) === 1) newest = release;
   }
   return newest;
+}
+
+/** What one read of the release list says to a stable build. */
+export interface StableReleases {
+  /** The newest stable release of the RUNNING major (a draft, a pre-release and another major never count). */
+  readonly own: LatestRelease | undefined;
+  /** The newest stable release of a LATER major: told of, never offered. */
+  readonly newerMajor: LatestRelease | undefined;
+  /** Whether the list holds ANY published release (not a draft, tagged `v<semver>`): false for garbage, an empty list, drafts only. */
+  readonly published: boolean;
+}
+
+/** A stable tag is spelled `vX.Y.Z`: the `v`, three numbers and no pre-release part. GitHub's own flag is not trusted alone. */
+const STABLE_TAG = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u;
+
+/**
+ * For a stable build: the newest stable release of its own major, and the newest of a later major, from a GitHub
+ * `releases` list. While 5.x is held `releases/latest` names 4.x, so the list is the only place 5.0.1 can be found.
+ * A release of an EARLIER major is ignored. STABLE means the tag itself is `vX.Y.Z` (no `v` or a pre-release part
+ * never counts, whatever GitHub's flag says) AND GitHub says neither draft nor pre-release.
+ *
+ * Only the first page of the list is read (20 releases, newest first): that is enough because the newest releases of
+ * a major that is being released are of that major, and 100 would be 1.7 MB.
+ */
+export function parseGitHubStableReleases(value: unknown, current: string): StableReleases {
+  const list = GitHubReleaseListSchema.safeParse(value);
+  const major = majorOfVersion(current);
+  if (!list.success || major === undefined) return { own: undefined, newerMajor: undefined, published: false };
+  let own: LatestRelease | undefined;
+  let newerMajor: LatestRelease | undefined;
+  let published = false;
+  for (const item of list.data) {
+    published ||= parseGitHubRelease(item) !== undefined;
+    const tag = GitHubReleaseSchema.safeParse(item);
+    const release = tag.success && STABLE_TAG.test(tag.data.tag_name) ? parseGitHubLatestRelease(item) : undefined;
+    const releaseMajor = release === undefined ? undefined : majorOfVersion(release.version);
+    if (release === undefined || releaseMajor === undefined || releaseMajor < major) continue;
+    if (releaseMajor === major) {
+      if (own === undefined || compareVersions(release.version, own.version) === 1) own = release;
+    } else if (newerMajor === undefined || compareVersions(release.version, newerMajor.version) === 1) {
+      newerMajor = release;
+    }
+  }
+  return { own, newerMajor, published };
 }

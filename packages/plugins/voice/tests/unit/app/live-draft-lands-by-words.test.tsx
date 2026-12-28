@@ -37,7 +37,7 @@ const tree = (props: LiveDraftProps): ReactElement => <LiveDraftBubbles now={() 
 
 describe('a grey line goes the moment its message is in the chat', () => {
   test('a message with the same words, tied to no send, takes the line away (a harness the chat cannot tie)', async () => {
-    const drafts = [draft(1, 'Okay.', { sendId: 'stream-1:1' })];
+    const drafts = [draft(1, 'Okay.', { sendId: 'stream-1-1' })];
     mounted = await mount(tree({ drafts, rows: [], sends: [] }));
     expect(lines()).toEqual(['Okay.']);
     await mounted.render(tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 2_000)], sends: [] }));
@@ -52,13 +52,13 @@ describe('a grey line goes the moment its message is in the chat', () => {
   });
 
   test('a message from BEFORE the line began is not its message', async () => {
-    const drafts = [draft(3, 'Okay.', { sendId: 'stream-1:3' })];
+    const drafts = [draft(3, 'Okay.', { sendId: 'stream-1-3' })];
     mounted = await mount(tree({ drafts, rows: [spoken('old', 'Okay.', T0 - 10 * 60_000)], sends: [] }));
     expect(lines()).toEqual(['Okay.']);
   });
 
   test('the same sentence said twice: one message takes one line, the second message the other', async () => {
-    const drafts = [draft(1, 'Okay.', { sendId: 's:1' }), draft(2, 'Okay.', { sendId: 's:2', seenAt: T0 + 5_000 })];
+    const drafts = [draft(1, 'Okay.', { sendId: 's-1' }), draft(2, 'Okay.', { sendId: 's-2', seenAt: T0 + 5_000 })];
     mounted = await mount(tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 1_000)], sends: [] }));
     expect(lines()).toEqual(['Okay.']);
     await mounted.render(
@@ -74,11 +74,11 @@ describe('a grey line goes the moment its message is in the chat', () => {
   });
 
   test('a send the chat already tied by id still takes its line, with different words in the row', async () => {
-    const drafts = [draft(1, 'check the logs', { sendId: 's:1' })];
+    const drafts = [draft(1, 'check the logs', { sendId: 's-1' })];
     mounted = await mount(
       tree({
         drafts,
-        rows: [{ id: 'send:s:1', kind: 'user', text: 'something else', send: { sendId: 's:1' } }],
+        rows: [{ id: 'send:s-1', kind: 'user', text: 'something else', send: { sendId: 's-1' } }],
         sends: [],
       }),
     );
@@ -88,28 +88,37 @@ describe('a grey line goes the moment its message is in the chat', () => {
   test('a message the chat tied to another send still takes a line whose sent word never came', async () => {
     const drafts = [draft(1, 'Okay.')];
     mounted = await mount(
-      tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 'stream-1:1' } })], sends: [] }),
+      tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 'stream-1-1' } })], sends: [] }),
     );
     expect(lines()).toEqual([]);
     // ...but a message tied to some OTHER turn's send is not this line's.
     await mounted.render(
-      tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 'stream-1:7' } })], sends: [] }),
+      tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 'stream-1-7' } })], sends: [] }),
     );
     expect(lines()).toEqual(['Okay.']);
   });
 
+  test('a machine not updated yet names the send with a colon: its row takes the line the same way', async () => {
+    const drafts = [draft(1, 'Okay.')];
+    const row = (sendId: string) => [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId } })];
+    mounted = await mount(tree({ drafts, rows: row('stream-1:1'), sends: [] }));
+    expect(lines()).toEqual([]);
+    await mounted.render(tree({ drafts, rows: row('stream-1:7'), sends: [] }));
+    expect(lines()).toEqual(['Okay.']);
+  });
+
   test('a line already tied to its own message takes no second one: the second sentence keeps its line', async () => {
-    const drafts = [draft(1, 'Okay.', { sendId: 's:1' }), draft(2, 'Okay.', { sendId: 's:2', seenAt: T0 + 5_000 })];
+    const drafts = [draft(1, 'Okay.', { sendId: 's-1' }), draft(2, 'Okay.', { sendId: 's-2', seenAt: T0 + 5_000 })];
     mounted = await mount(
       tree({
         drafts,
-        rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 's:1' } }), spoken('r2', 'Okay.', T0 + 6_000)],
+        rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 's-1' } }), spoken('r2', 'Okay.', T0 + 6_000)],
         sends: [],
       }),
     );
     expect(lines()).toEqual([]);
     await mounted.render(
-      tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 's:1' } })], sends: [] }),
+      tree({ drafts, rows: [spoken('r1', 'Okay.', T0 + 1_000, { send: { sendId: 's-1' } })], sends: [] }),
     );
     expect(lines()).toEqual(['Okay.']);
   });
@@ -125,15 +134,15 @@ describe('a grey line goes the moment its message is in the chat', () => {
   });
 
   test('after a reconnect (turns count from 0 again) an older stream’s row with the same words is not the line of a send that knows its own id', async () => {
-    const drafts = [draft(1, 'Okay.', { sendId: 's2:1' })];
+    const drafts = [draft(1, 'Okay.', { sendId: 's2-1' })];
     mounted = await mount(
-      tree({ drafts, rows: [spoken('old', 'Okay.', T0 + 1_000, { send: { sendId: 's1:1' } })], sends: [] }),
+      tree({ drafts, rows: [spoken('old', 'Okay.', T0 + 1_000, { send: { sendId: 's1-1' } })], sends: [] }),
     );
     expect(lines()).toEqual(['Okay.']);
   });
 
   test('a message of a peer ferret with the same words is not the person’s', async () => {
-    const drafts = [draft(1, 'Okay.', { sendId: 's:1' })];
+    const drafts = [draft(1, 'Okay.', { sendId: 's-1' })];
     mounted = await mount(tree({ drafts, rows: [spoken('p', 'Okay.', T0 + 1_000, { peer: true })], sends: [] }));
     expect(lines()).toEqual(['Okay.']);
   });
@@ -141,7 +150,7 @@ describe('a grey line goes the moment its message is in the chat', () => {
 
 describe('words are never lost', () => {
   test('a line whose message never comes stays and says so once it has waited', async () => {
-    const drafts = [draft(1, 'Please check.', { sendId: 's:1' })];
+    const drafts = [draft(1, 'Please check.', { sendId: 's-1' })];
     mounted = await mount(tree({ drafts, rows: [], sends: [], now: () => T0 + 5_000 }));
     expect(lines()).toEqual(['Please check.']);
     await mounted.render(tree({ drafts, rows: [], sends: [], now: () => T0 + 90_000 }));

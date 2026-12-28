@@ -6,14 +6,26 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   ensureDom,
+  forgetPageLines,
   installManualClock,
   interact,
   type ManualClock,
   type Mounted,
   mount,
+  must,
+  pageSays,
+  QuoteSelection,
+  settleUntil,
   WithAppHooks,
 } from '@ferretry/app/testing';
-import { ScreenHrefProvider } from '@ferretry/app';
+import {
+  clearForegroundPinScope,
+  registerComposerQuoteTarget,
+  ScreenHrefProvider,
+  setForegroundPinScope,
+} from '@ferretry/app';
+import { CloseOverlayProvider } from '@ferretry/app/testing/router';
+import { useRouter } from '../../../app/shell.ts';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AGENDA_ITEM_OPENED_HOOK } from '../../../contract/app-hooks.ts';
@@ -64,6 +76,88 @@ const screenProps = (params: Record<string, string> = {}): ScreenProps => ({ par
 
 const world = () => askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' })]) });
 
+/** Marks the first words of the item's page and presses Quote; the message box in front as it is then. */
+const quotedFrom = async (root: HTMLElement): Promise<string> => {
+  const scope = { daemonId: DAEMON, ferretId: 'ferret-1' };
+  let draft = '';
+  const dispose = registerComposerQuoteTarget({
+    ...scope,
+    draft: () => draft,
+    replaceDraft: next => {
+      draft = next;
+    },
+  });
+  setForegroundPinScope(scope);
+  const settle = async () => {
+    await interact(() => clock.advance(100));
+    await spin();
+  };
+  try {
+    const walker = document.createTreeWalker(
+      must(root.querySelector('[data-ask-page]'), 'the item'),
+      NodeFilter.SHOW_TEXT,
+    );
+    let words = walker.nextNode();
+    while (
+      words !== null &&
+      ((words.textContent ?? '').trim() === '' || words.parentElement?.closest('button') != null)
+    )
+      words = walker.nextNode();
+    const range = document.createRange();
+    range.selectNodeContents(must(words, 'words of the item'));
+    const selection = must(window.getSelection(), 'a selection');
+    await interact(() => {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await settle();
+    const quote = must(document.querySelector<HTMLButtonElement>('[data-quote-button="box"]'), 'the Quote button');
+    await interact(() => quote.click());
+    await settle();
+    // The page says where the quote went one frame later: waited for, and cleared, or the next test file reads it.
+    await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
+    return draft;
+  } finally {
+    window.getSelection()?.removeAllRanges();
+    clearForegroundPinScope(scope);
+    dispose();
+    forgetPageLines();
+  }
+};
+
+describe('words marked in an item are quoted with its reference', () => {
+  const itemWorld = () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
+    return tableOf(w, DAEMON);
+  };
+
+  it('on the item’s own page', async () => {
+    const Screen = createAgendaAskScreen(itemWorld().runtime);
+    const root = await draw(
+      <>
+        <Screen {...screenProps({ ask: 'A1', ferret: 'ferret-1' })} />
+        <QuoteSelection />
+      </>,
+    );
+    expect(await quotedFrom(root)).toMatch(/^\^A1\n> \S/u);
+  });
+
+  it('and on the Agenda’s page that ?ask= opens', async () => {
+    const table = itemWorld();
+    goTo('/d/x/agenda?ask=A1');
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(
+      <>
+        <Screen {...screenProps()} />
+        <QuoteSelection />
+      </>,
+    );
+    expect(await quotedFrom(root)).toMatch(/^\^A1\n> \S/u);
+  });
+});
+
 describe('the Agenda screen', () => {
   it('draws the list, and a tap tells the provider the ask was opened and goes to the ask’s own page', async () => {
     const table = tableOf(world(), DAEMON);
@@ -89,6 +183,35 @@ describe('the Agenda screen', () => {
     await click(root, '[data-ask-close]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
     expect(root.querySelector('[data-asks-page]')).not.toBeNull();
+  });
+
+  it('a Request read here from a cold link: its X goes to the Inbox, where the Requests stand first', async () => {
+    const w = world();
+    w.daemon.asks.A9 = full(9, { type: 'permission', raisedBy: 'daemon', request: 'own' });
+    const table = tableOf(w, DAEMON);
+    goTo('/d/x/agenda?ask=A9');
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />);
+    expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Back to the inbox');
+    await click(root, '[data-ask-close]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('a Request opened over a page goes back to that page', async () => {
+    const w = world();
+    w.daemon.asks.A9 = full(9, { type: 'permission', raisedBy: 'daemon', request: 'own' });
+    const table = tableOf(w, DAEMON);
+    goTo('/d/x/agenda?ask=A9');
+    const closed: string[] = [];
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(
+      <CloseOverlayProvider value={() => void closed.push('closed')}>
+        <Screen {...screenProps()} />
+      </CloseOverlayProvider>,
+    );
+    expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Close');
+    await click(root, '[data-ask-close]');
+    expect(closed).toEqual(['closed']);
   });
 
   it('draws the list for a malformed ?ask=', async () => {
@@ -127,6 +250,18 @@ describe('the ask screen', () => {
     expect(told).toEqual(['ferret-1/A1']);
   });
 
+  it('a topic is no item: an old link to one goes on to its ferret’s chat with the topic open, and adds no step', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { type: 'topic', from: 'lead' });
+    const Screen = createAgendaAskScreen(tableOf(w, DAEMON).runtime);
+    goTo(`/d/${DAEMON}/agenda/lead/A1`);
+    const steps = window.history.length;
+    const root = await draw(<Screen {...props('lead', 'A1')} />);
+    expect(here()).toBe(`/d/${DAEMON}/ferrets/lead/chat?topic=A1`);
+    expect(window.history.length).toBe(steps);
+    expect(root.querySelector('[data-ask-page]')).toBeNull();
+  });
+
   it('its X goes to the Agenda page', async () => {
     const w = world();
     w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
@@ -135,6 +270,83 @@ describe('the ask screen', () => {
     const root = await draw(<Screen {...props('ferret-1', 'A1')} />);
     await click(root, '[data-ask-close]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  describe('drawn over a page (the Agenda as an overlay)', () => {
+    const overlay = async (
+      path: string[],
+      close: () => void,
+      ask: Parameters<typeof full>[1] = { from: 'ferret-1' },
+    ) => {
+      const w = world();
+      w.daemon.asks.A1 = full(1, ask);
+      const table = tableOf(w, DAEMON);
+      const Screen = createAgendaAskScreen(table.runtime);
+      let go: ((to: string) => void) | undefined;
+      const Walk = () => {
+        go = useRouter().navigate;
+        return null;
+      };
+      goTo(`/d/${DAEMON}/page`);
+      mounted = await mount(
+        <Shell screens={AGENDA_SCREENS}>
+          <CloseOverlayProvider value={close}>
+            <Walk />
+            <Screen {...props('ferret-1', 'A1')} />
+          </CloseOverlayProvider>
+        </Shell>,
+      );
+      await spin();
+      for (const step of path) await interact(() => go?.(step));
+      await spin();
+      return mounted.container;
+    };
+    const entries = (): number => window.history.length;
+
+    it('takes ONE real step back to the list when the list is the entry behind it, adding none', async () => {
+      const closed: number[] = [];
+      const root = await overlay([`/d/${DAEMON}/agenda`, `/d/${DAEMON}/agenda/ferret-1/A1`], () => void closed.push(1));
+      const before = entries();
+      await click(root, '[data-ask-close]');
+      await spin();
+      expect(here()).toBe(`/d/${DAEMON}/agenda`);
+      expect(entries(), 'no entry added').toBe(before);
+      expect(closed).toHaveLength(0);
+    });
+
+    const REQUEST = { type: 'permission', raisedBy: 'daemon', request: 'own' } as const;
+    it('a Request opened from the Inbox goes ONE step back to it, never past it to the page under it', async () => {
+      const closed: number[] = [];
+      const root = await overlay(
+        [`/d/${DAEMON}/agenda`, `/d/${DAEMON}/agenda/ferret-1/A1`],
+        () => void closed.push(1),
+        REQUEST,
+      );
+      const before = entries();
+      expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Back to the inbox');
+      await click(root, '[data-ask-close]');
+      await spin();
+      expect(here()).toBe(`/d/${DAEMON}/agenda`);
+      expect(entries(), 'no entry added').toBe(before);
+      expect(closed).toHaveLength(0);
+    });
+
+    it('a Request opened from the page itself closes to that page', async () => {
+      const closed: number[] = [];
+      const root = await overlay([`/d/${DAEMON}/agenda/ferret-1/A1`], () => void closed.push(1), REQUEST);
+      expect(root.querySelector('[data-ask-close]')?.getAttribute('aria-label')).toBe('Close');
+      await click(root, '[data-ask-close]');
+      expect(closed).toHaveLength(1);
+    });
+
+    it('closes the overlay (its own steps out) when the page is the entry behind it', async () => {
+      const closed: number[] = [];
+      const root = await overlay([`/d/${DAEMON}/agenda/ferret-1/A1`], () => void closed.push(1));
+      const before = entries();
+      await click(root, '[data-ask-close]');
+      expect(closed).toHaveLength(1);
+      expect(entries(), 'no entry added').toBe(before);
+    });
   });
 
   it('its X goes back to the ferret’s chat when the chat opened it', async () => {
@@ -160,7 +372,8 @@ describe('the ask screen', () => {
   });
 
   it('goes back to the ferret’s chat by itself once an answer is in: no second press', async () => {
-    const w = world();
+    // The only item that needs him: with another one the page goes on to that (`features/answer-at-once.test.tsx`).
+    const w = askWorld({ '': page([row(1, { from: 'ferret-1' })]) });
     w.daemon.asks.A1 = full(1, { from: 'ferret-1', type: 'yesno' });
     const table = tableOf(w, DAEMON);
     goTo(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
@@ -209,12 +422,15 @@ describe('the surfaces', () => {
     const table = tableOf(world(), DAEMON);
     const holder = {};
     const surfaces = createSurfaces(table.runtime.client as unknown as PluginClient, holder);
-    expect(Object.keys(surfaces.screens)).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
+    expect(Object.keys(surfaces.screens)).toEqual(['agenda', 'agenda-ask']);
     expect(Object.keys(surfaces.panels)).toEqual([
       'ferret-agenda',
       'ferret-agenda-line',
       'ferret-agenda-mode',
+      'agenda-message',
       'home-needs',
+      'topic-decisions',
+      'topic-log',
     ]);
     expect(Object.keys(surfaces.settings)).toEqual(['agenda']);
     // Every machine built with the same holder shares one fleet: its runtime for this client is the one the views read.
@@ -235,16 +451,15 @@ describe('the surfaces', () => {
   });
 });
 
-describe('the Agenda screen’s places', () => {
-  it('names the place in the address: a tab is a replace of ?place=, and the Inbox is the bare page', async () => {
+describe('the Agenda screen’s one page', () => {
+  it('is one page: no tab, and an old ?place= address (topics or log) is the Inbox, the address left as it was', async () => {
+    goTo(`/d/${DAEMON}/agenda?place=topics`);
     const table = tableOf(world(), DAEMON);
     const Screen = createAgendaScreen(table.runtime);
     const root = await draw(<Screen {...screenProps()} />);
-    await click(root, '[data-places-nav] [data-place="log"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda?place=log`);
-    expect(root.querySelector('[data-current-place="log"]')).not.toBeNull();
-    await click(root, '[data-places-nav] [data-place="inbox"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+    expect(root.querySelector('[data-places-nav]')).toBeNull();
+    expect(root.querySelector('[data-current-place="inbox"]')).not.toBeNull();
+    expect(here()).toBe(`/d/${DAEMON}/agenda?place=topics`);
   });
 
   it('opens a task a search found only when Board is installed', async () => {
@@ -269,6 +484,7 @@ describe('the Agenda screen’s places', () => {
     const table = tableOf(w, DAEMON);
     const Screen = createAgendaScreen(table.runtime);
     const root = await draw(<Screen {...screenProps()} />);
+    await click(root, '[data-search-toggle]');
     await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'task');
     await interact(() => clock.advance(260));
     await spin();

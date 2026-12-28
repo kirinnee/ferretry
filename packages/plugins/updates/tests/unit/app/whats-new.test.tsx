@@ -63,6 +63,17 @@ describe('the What’s new sheet', () => {
     });
   }
 
+  it('sends the reader to the release that has a page of its own, and never calls it fixes only', async () => {
+    view = await mount(sheet([{ ...release('5.0.0', false), ownPage: true }, release('4.9.0', false)], 'sheet'));
+    const block = (version: string) =>
+      must(view?.container.ownerDocument.querySelector(`[data-whats-new-release="${version}"]`) ?? null, version);
+    const link = must(block('5.0.0').querySelector('a'), 'link');
+    expect(link.textContent).toBe('Read what is new in 5.0.0');
+    expect(link.getAttribute('href')).toBe('https://github.com/o/r/releases/tag/v5.0.0');
+    expect(block('5.0.0').textContent).not.toContain('fixes only');
+    expect(block('4.9.0').textContent).toContain('Behind-the-scenes fixes only.');
+  });
+
   it('marks only the fresh versions with a New chip', async () => {
     view = await mount(sheet([release('4.2.0'), release('4.1.0')], 'dialog', new Set(['4.2.0'])));
     const doc = view.container.ownerDocument;

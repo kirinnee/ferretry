@@ -3,7 +3,7 @@ import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/te
 import { ApiError } from '@ferretry/kernel/contract';
 import { device, ferret, fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { CiJobLogSchema, PULLS_CODES } from '../../contract/index.ts';
+import { CiJobLogSchema, JOB_LOG_STEP_MAX, PULLS_CODES } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { splitJobLog, stripAnsi } from '../../daemon/features/ci/log-parse.ts';
 import { GitAccountDisconnected } from '@ferretry/plugin-git-accounts/contract';
@@ -56,6 +56,8 @@ describe('splitJobLog', () => {
       'bun test\nFAIL math.test.ts\n    expected 2 got 3\n##[error]Process completed with exit code 1.',
     );
     expect(steps[2]?.text).toBe('Cleaning up');
+    // A part of one step says one number.
+    expect(steps.some(step => 'numbers' in step)).toBe(false);
   });
 
   test('without step times it falls back to the ##[group] sections and marks the one with an error', () => {
@@ -85,7 +87,8 @@ describe('splitJobLog', () => {
     ].join('\n');
     const split = splitJobLog(grouped, both, true);
     expect(split).toHaveLength(1);
-    expect(split[0]).toMatchObject({ number: 1, name: 'Lint + Cleanup', failed: true });
+    expect(split[0]).toMatchObject({ number: 1, numbers: [1, 2], name: 'Lint + Cleanup', failed: true });
+    expect(CiJobLogSchema.shape.steps.safeParse(split).success).toBe(true);
     expect(split[0]?.text).toContain('lint broke');
     expect(split[0]?.text).toContain('cleaned');
     // One group per step in order gives no more evidence: still one part.
@@ -117,6 +120,8 @@ describe('splitJobLog', () => {
       true,
     );
     expect(three[0]?.name).toBe('B + A + C + 1 more');
+    // Every step it belongs to is told by its number, in the order they ran, also the ones the name leaves out.
+    expect([three[0]?.number, three[0]?.numbers]).toEqual([2, [1, 2, 3, 4]]);
     expect(three[0]?.failed).toBe(true);
   });
 
@@ -173,8 +178,14 @@ const project = {
 } as ProjectInfo;
 
 /** `realGate`: the host's own admission (a ferret or a device is judged as it would be), not a stand-in that admits the owner. */
-async function boot(github: FakeGithub, jobLog: (...args: unknown[]) => Promise<unknown>, realGate = false) {
+async function boot(
+  github: FakeGithub,
+  jobLog: (...args: unknown[]) => Promise<unknown>,
+  realGate = false,
+  more: Pick<Parameters<typeof testHost>[0], 'redaction'> = {},
+) {
   return await testHost({
+    ...more,
     plugins: [daemon],
     ...(realGate ? {} : { gate: new StandInAdmission(() => ownerStanding()) }),
     clock: fixedClock(new Date(T0 + 300_000).toISOString()),
@@ -227,6 +238,80 @@ describe('GET …/jobs/:jobId/log', () => {
     expect(calls).toHaveLength(1);
   });
 
+  test('a value this machine keeps secret leaves as a mark, one saved after the log was read too, and never past the bound', async () => {
+    const github = new FakeGithub();
+    github.set('/repos/octo/hello/actions/jobs/55', job({ conclusion: 'failure' }));
+    let calls = 0;
+    let mask = (text: string): string => text;
+    const host = await boot(
+      github,
+      async () => {
+        calls += 1;
+        return { text: LOG, truncated: false, endMissing: false, totalBytes: 1 };
+      },
+      false,
+      { redaction: { read: async fn => await fn({ text: (text: string) => mask(text) } as never) } },
+    );
+    const read = async () => CiJobLogSchema.parse((await host.request('GET', path(55), { as: owner() })).json());
+    expect(JSON.stringify(await read())).toContain('expected 2 got 3');
+    mask = text => text.replaceAll('2 got 3', '[secret:PUMP]').replaceAll('Run tests', '[secret:NAME]');
+    const later = await read();
+    expect(calls).toBe(1);
+    expect(JSON.stringify(later)).not.toContain('2 got 3');
+    expect(later.steps.find(step => step.failed)?.name).toBe('[secret:NAME]');
+    expect(later.steps.find(step => step.failed)?.text).toContain('expected [secret:PUMP]');
+    mask = text => `${'#'.repeat(JOB_LOG_STEP_MAX)}${text}`;
+    const long = await read();
+    expect(long.steps[1]?.text).toHaveLength(JOB_LOG_STEP_MAX);
+    expect(long.steps[1]?.text.endsWith('exit code 1.')).toBe(true);
+  });
+
+  test('a step’s name is masked whole and cut after: a value that stands across the cut is hidden too', async () => {
+    const github = new FakeGithub();
+    github.set('/repos/octo/hello/actions/jobs/55', { ...job({ conclusion: 'failure' }), steps: [] });
+    const hidden = 'the green door by the pond';
+    const lead = 'x'.repeat(490);
+    const host = await boot(
+      github,
+      async () => ({
+        text: [stamp(1, `##[group]${lead}${hidden}`), stamp(2, 'ran'), stamp(3, '##[error]no')].join('\n'),
+        truncated: false,
+        endMissing: false,
+        totalBytes: 1,
+      }),
+      false,
+      {
+        redaction: {
+          read: async fn => await fn({ text: (text: string) => text.replaceAll(hidden, '[secret:PUMP]') } as never),
+        },
+      },
+    );
+    const log = CiJobLogSchema.parse((await host.request('GET', path(55), { as: owner() })).json());
+    const name = log.steps.find(step => step.name.startsWith('xxx'))?.name;
+    expect(name).toBe(`${lead}[secret:PUMP]`.slice(0, 500));
+    expect(JSON.stringify(log)).not.toContain('the green');
+  });
+
+  test('a masker that cannot answer refuses the log', async () => {
+    const github = new FakeGithub();
+    github.set('/repos/octo/hello/actions/jobs/55', job({ conclusion: 'failure' }));
+    const host = await boot(
+      github,
+      async () => ({ text: LOG, truncated: false, endMissing: false, totalBytes: 1 }),
+      false,
+      {
+        redaction: {
+          read: async () => {
+            throw new Error('the vault is shut');
+          },
+        },
+      },
+    );
+    const answer = await host.request('GET', path(55), { as: owner() });
+    expect(answer.status).toBeGreaterThanOrEqual(500);
+    expect(String(answer.body)).not.toContain('got 3');
+  });
+
   test('a job still running is read again every time', async () => {
     const github = new FakeGithub();
     github.set('/repos/octo/hello/actions/jobs/55', job({ status: 'in_progress', conclusion: null }));
@@ -254,7 +339,11 @@ describe('GET …/jobs/:jobId/log', () => {
     const missing = await host.request('GET', path(55), { as: owner() });
     expect([missing.status, missing.json<{ code?: string }>().code]).toEqual([404, PULLS_CODES.notFound]);
     status = 403;
-    expect((await host.request('GET', path(55), { as: owner() })).status).toBe(502);
+    const denied = await host.request('GET', path(55), { as: owner() });
+    expect([denied.status, denied.json<{ code?: string }>().code]).toEqual([502, PULLS_CODES.denied]);
+    // Which permission is missing, for which repository, and where it is given.
+    for (const words of ['“repo” permission', 'octo/hello', 'Settings › GitHub accounts'])
+      expect(denied.body).toContain(words);
     status = 500;
     expect((await host.request('GET', path(55), { as: owner() })).status).toBe(502);
   });

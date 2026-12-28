@@ -183,6 +183,36 @@ describe('the line under the title', () => {
     expect(parkedOnPerson(ferret('a', { waiting: { condition: 'CI' } }))).toBe(false);
   });
 
+  it('does not count a helper that waits in the start line as waiting for the person, whatever number or reason it shows', () => {
+    // The line's words speak about the helper ("2 ahead of it"); an old "ahead of you" / "you are next" read as a wait for the person.
+    for (const condition of [
+      'waits for memory, 2 ahead of it, starts by itself',
+      'waits for memory, it is next, starts by itself',
+      'waits for disk space, 200 ahead of it, starts by itself',
+      'waits for the machine to be less busy, it is next, starts by itself',
+      'waits for Ferretry to free its memory, 1 ahead of it, starts by itself',
+      'waits for the machine to catch up, 4 ahead of it, starts by itself',
+    ]) {
+      const queued = ferret('q', { state: 'starting', parent: 'lead', waiting: { condition } });
+      expect(parkedOnPerson(queued), condition).toBe(false);
+      expect(homeFerrets([queued], nobody, new Map(), NOW).counts, condition).toMatchObject({ needYou: 0 });
+      // its own words, first letter large, never "Waiting: waits …"
+      expect(lineOf(queued, 'nova', nobody, undefined), condition).toBe(condition.replace(/^w/u, 'W'));
+    }
+    // The words it had before, which this row would have counted as a wait for the owner.
+    expect(
+      parkedOnPerson(ferret('q', { state: 'starting', waiting: { condition: 'waiting for memory: 2 ahead of you' } })),
+    ).toBe(true);
+  });
+
+  it('keeps "Waiting: …" for a DECLARED wait, which says nothing of itself', () => {
+    const declared = ferret('d', { waiting: { peerName: 'freddie', condition: 'CI to go green' } });
+    expect(lineOf(declared, 'ledger', nobody, undefined)).toBe('Waiting for freddie: CI to go green');
+    expect(lineOf(ferret('d', { waiting: { condition: 'CI to go green' } }), 'ledger', nobody, undefined)).toBe(
+      'Waiting: CI to go green',
+    );
+  });
+
   it('wants a doing line for a working ferret, lead or helper, that does not need the person', () => {
     expect(wantsDoingLine(ferret('a', { parent: 'lead' }), nobody)).toBe(true);
     expect(wantsDoingLine(ferret('a'), nobody)).toBe(true);

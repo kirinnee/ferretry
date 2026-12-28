@@ -44,6 +44,8 @@ export interface TransitionContext {
   readonly resumeTo: CardPhase | null;
   /** The task was started without triage (a quick start): it has no spec step and goes from triage straight to work. */
   readonly quick: boolean;
+  /** It holds no plan with a yes (absent: not said). At work that is a task the owner let begin without one. */
+  readonly unplanned?: boolean;
 }
 
 export type MoveRefusalCode =
@@ -144,6 +146,14 @@ export const nextPhase = (from: CardPhase, ctx: TransitionContext): CardPhase | 
   }
 };
 
+/**
+ * The one way back: a make task that stands at work with NO approved plan (it was tiny, nobody triaged it, or the owner let it begin
+ * without one) and turns out to need it.
+ * With an approved spec there is none: that plan is superseded, with the owner's words.
+ */
+const backToPlan = (from: CardPhase, ctx: TransitionContext): boolean =>
+  from === 'work' && ctx.kind === 'make' && (ctx.quick || ctx.unplanned === true) && pastDiscovery(ctx);
+
 /** Every stage a task at `from` may move to under `ctx`, in a stable order: forward first, then the side states. */
 export const allowedMoves = (from: CardStage, ctx: TransitionContext): readonly CardStage[] => {
   if (isTerminalStage(from)) return [];
@@ -153,6 +163,7 @@ export const allowedMoves = (from: CardStage, ctx: TransitionContext): readonly 
     const forward = next !== null && isAfterDiscovery(next) && !pastDiscovery(ctx) ? null : next;
     return [
       ...(forward === null ? [] : [forward]),
+      ...(backToPlan(from, ctx) ? (['spec'] as const) : []),
       ...(ACTIVE_PHASES.includes(from) ? (['parked'] as const) : []),
       ...(SCHEDULABLE_PHASES.includes(from) ? (['stalled'] as const) : []),
       ...(ACTIVE_PHASES.includes(from) ? (['failed', 'superseded', 'dropped'] as const) : []),

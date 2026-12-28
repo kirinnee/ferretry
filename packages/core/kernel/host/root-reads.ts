@@ -2,6 +2,7 @@
  * The limits every root read lives under (CORE-1): a byte cap that makes a cut an error unless the caller opted in, and a
  * deadline that makes a slow read an error instead of a stall. `roots.ts` composes its readers from these.
  */
+import { createHash } from 'node:crypto';
 import type { FolderRefusal } from '../contract/bound.ts';
 import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import type { RootReadLimits, RootReadWindow } from '../contract/ports.ts';
@@ -25,13 +26,17 @@ export type RootRefusal =
   | 'no_descriptor_reach'
   | 'not_empty'
   | 'too_large'
-  | 'timed_out';
+  | 'timed_out'
+  /** A renewed sign-in file stands where the link belongs, and an agent of this home may run, or none could be proved not to. */
+  | 'agent_may_run'
+  /** What stands where the link belongs is not a plain file this kernel may move aside. */
+  | 'sign_in_not_plain';
 
 export class RootError extends Error {
   constructor(
     readonly refusal: RootRefusal,
     /** What to do about it; never a path (a root's error carries none). */
-    detail?: string,
+    readonly detail?: string,
   ) {
     super(detail === undefined ? `root refused: ${refusal}` : `root refused: ${refusal}: ${detail}`);
     this.name = 'RootError';
@@ -49,6 +54,24 @@ export const windowOk = (offset: number, length: number): boolean =>
   Number.isSafeInteger(length) &&
   length >= 0 &&
   length <= MAX_ROOT_WINDOW_BYTES;
+
+/** How much of a file {@link sha256Of} holds at once. */
+const HASH_WINDOW_BYTES = 1024 * 1024;
+
+/** The SHA-256 (hex) of everything the held file reads now, one window at a time in one buffer: never the whole file in memory. */
+export async function sha256Of(file: OpenedFile): Promise<string> {
+  const hash = createHash('sha256');
+  const buffer = new Uint8Array(HASH_WINDOW_BYTES);
+  for (let offset = 0; ; ) {
+    const window =
+      file.readInto === undefined
+        ? (await file.readWindow(offset, HASH_WINDOW_BYTES)).bytes
+        : buffer.subarray(0, await file.readInto(buffer, offset));
+    if (window.byteLength === 0) return hash.digest('hex');
+    hash.update(window);
+    offset += window.byteLength;
+  }
+}
 
 /**
  * One whole-file read under a byte cap: asks for one byte more than the cap, so a file past it is KNOWN to be cut. A cut is

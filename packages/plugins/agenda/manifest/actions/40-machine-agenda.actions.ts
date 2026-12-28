@@ -1,4 +1,5 @@
 /** The daemon's own agenda (what the machine itself has to tell the owner): read the roll-up and one notice, and act on one. */
+import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
 import { manifestFragment, route } from '@ferretry/kernel/manifest';
 import { MACHINE_AGENDA_ACTED_AUDIT } from '../../contract/index.ts';
 
@@ -25,6 +26,7 @@ export default manifestFragment({
       noStore: true,
       audit: { record: MACHINE_AGENDA_ACTED_AUDIT },
       guard: { none: 'answers the acted notice' },
+      capability: ANSWER_RIGHT,
       // An answer is applied once per request id, replayed a week later as the same answer (CORE-6b).
       idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/machine/agenda' },
     }),

@@ -18,6 +18,7 @@ import {
   type WatchStats,
 } from '../../../contract/index.ts';
 import { LoopsStoreError } from '../store.ts';
+import { DAY_MS, FOLDED, heardReason, HELD, TOLD, TOLD_HEARD } from './step.ts';
 import { type EndWrite, insertEnd } from './window-end-store.ts';
 
 export interface WatchRecord {
@@ -108,6 +109,8 @@ export interface CheckWrite {
 
 /** The wakes one watch may hold unsent: the newest are kept. */
 const MAX_UNSENT_WAKES = 20;
+/** A Log line that was a message to the lead ({@link TOLD}). */
+const WAS_TOLD = `(reason LIKE '%${TOLD}' OR reason LIKE '%${TOLD_HEARD}')`;
 
 const CountSchema = z.object({ n: z.number().int() });
 
@@ -216,16 +219,26 @@ export class WatchStore {
     return answer === 'stale' ? 'exists' : 'started';
   }
 
-  /** The owner's approval of exactly the spec whose digest is `digest`. `stale` when the watch is gone, stopped or another spec now. */
-  async approve(caller: string, requestId: string, task: string, digest: string): Promise<'approved' | 'stale'> {
+  /**
+   * The owner's approval of exactly the digest they read, for exactly the watch they read: it lands only while the watch is still
+   * the SAME one (its generation), so a stop and a new start between the read and the press can never carry an approval over.
+   * `stale` when the watch is gone, stopped or another start now.
+   */
+  async approve(
+    caller: string,
+    requestId: string,
+    task: string,
+    digest: string,
+    generation: number,
+  ): Promise<'approved' | 'stale'> {
     const answer = await this.stamped(
       caller,
       requestId,
-      { op: 'approve', task, digest },
+      { op: 'approve', task, digest, generation },
       [
         {
-          sql: `UPDATE watches SET approved_digest = ?, approved_by = ? WHERE task = ? AND state = 'active'`,
-          params: [digest, caller, task],
+          sql: `UPDATE watches SET approved_digest = ?, approved_by = ? WHERE task = ? AND state = 'active' AND generation = ?`,
+          params: [digest, caller, task, generation],
           expectChanges: 1,
         },
       ],
@@ -265,9 +278,11 @@ export class WatchStore {
           expectChanges: 1,
         },
         {
+          // The messages of the last 24 hours outlive the Log's own bound: they are what the limit of a day is counted from.
           sql: `DELETE FROM checks WHERE task = ? AND tick_at < coalesce(
-                  (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)`,
-          params: [task, task, MAX_WATCH_LOG - 1],
+                  (SELECT tick_at FROM checks WHERE task = ? ORDER BY tick_at DESC LIMIT 1 OFFSET ?), 0)
+                  AND NOT (tick_at > ? AND ${WAS_TOLD})`,
+          params: [task, task, MAX_WATCH_LOG - 1, tick - DAY_MS],
         },
         ...(write.unsent === undefined
           ? []
@@ -309,6 +324,41 @@ export class WatchStore {
       task,
     );
     return answer === 'stale' ? 'stale' : 'consumed';
+  }
+
+  /**
+   * Forgets what the lead was told, and nothing else: the newest Log line (when it woke) is marked as heard, and a broken probe counts as
+   * not reported. The spec, the approval, the counter and the place on the grid stay. `stale`: the watch is gone, stopped or another start now.
+   */
+  async heard(
+    caller: string,
+    requestId: string,
+    before: Pick<WatchRecord, 'task' | 'generation'>,
+  ): Promise<'heard' | 'stale'> {
+    const { task, generation } = before;
+    const [last] = await this.recent(task, 1);
+    const answer = await this.stamped(
+      caller,
+      requestId,
+      { op: 'heard', task, generation },
+      [
+        {
+          sql: `UPDATE watches SET broken_reported = 0 WHERE task = ? AND state = 'active' AND generation = ?`,
+          params: [task, generation],
+          expectChanges: 1,
+        },
+        ...(last?.outcome === 'wake'
+          ? [
+              {
+                sql: 'UPDATE checks SET reason = ? WHERE task = ? AND tick_at = ?',
+                params: [heardReason(last.reason), task, epochMs(last.tickAt)],
+              },
+            ]
+          : []),
+      ],
+      task,
+    );
+    return answer === 'stale' ? 'stale' : 'heard';
   }
 
   /** Moves an active watch to `stopped` or `ended` with the counter Part D computed, guarded like {@link record}. */
@@ -353,13 +403,62 @@ export class WatchStore {
     );
   }
 
-  /** The wake was sent: it is not kept. */
-  async sent(task: string, tickAt: number): Promise<void> {
+  /** Whether a wake of this watch still waits to be sent: one older than `notBeforeMs` never is ({@link unsent}). */
+  async owes(task: string, notBeforeMs: number): Promise<boolean> {
+    const rows = await this.db.page<{ task: string }>(
+      'SELECT task FROM unsent_wakes WHERE task = ? AND tick_at >= ? LIMIT 1',
+      [task, notBeforeMs],
+    );
+    return unwrap(rows).length > 0;
+  }
+
+  /**
+   * What a new message has to know: how many this watch sent after `sinceMs`, and how many findings wait in the Log since the last one. `but` are the checks
+   * whose message is being written now. `more`: the Log is full, so older ones may be gone.
+   */
+  async messages(
+    task: string,
+    sinceMs: number,
+    but: readonly number[] = [],
+  ): Promise<{ readonly told: number; readonly waiting: number; readonly more: boolean }> {
+    const sent = unwrap(
+      await this.db.page<{ tickAt: number }>(
+        `SELECT tick_at AS tickAt FROM checks WHERE task = ? AND ${WAS_TOLD} ORDER BY tick_at DESC LIMIT ?`,
+        [task, MAX_WATCH_LOG],
+      ),
+    )
+      .map(row => row.tickAt)
+      .filter(at => !but.includes(at));
+    const held = unwrap(
+      await this.db.page<{ n: number; kept: number }>(
+        `SELECT count(CASE WHEN tick_at > ? AND reason LIKE '%${HELD}' THEN 1 END) AS n, count(*) AS kept FROM checks WHERE task = ? LIMIT 1`,
+        [sent[0] ?? 0, task],
+      ),
+    )[0];
+    return {
+      told: sent.filter(at => at > sinceMs).length,
+      waiting: held?.n ?? 0,
+      more: (held?.kept ?? 0) >= MAX_WATCH_LOG,
+    };
+  }
+
+  /** The wake was sent: it is not kept. `folded`: it went out in the message of a later one, so its Log line is no message of its own. */
+  async sent(task: string, tickAt: number, folded = false): Promise<void> {
     await this.stamped(
       SELF_CALLER,
       `sent:${task}:${String(tickAt)}`,
       { op: 'sent', task, tickAt },
-      [{ sql: 'DELETE FROM unsent_wakes WHERE task = ? AND tick_at = ?', params: [task, tickAt] }],
+      [
+        { sql: 'DELETE FROM unsent_wakes WHERE task = ? AND tick_at = ?', params: [task, tickAt] },
+        ...(folded
+          ? [
+              {
+                sql: `UPDATE checks SET reason = substr(reason, 1, length(reason) - ${String(TOLD.length)}) || '${FOLDED}' WHERE task = ? AND tick_at = ? AND reason LIKE '%${TOLD}'`,
+                params: [task, tickAt],
+              },
+            ]
+          : []),
+      ],
       task,
     );
   }

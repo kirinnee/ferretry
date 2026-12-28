@@ -1,9 +1,19 @@
 /** Which of its own prompt sections this ferret launched with: the `instructions` tool and `fy instructions`. */
-import { tool, verb } from '@ferretry/kernel/manifest';
+import { route, tool, verb } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { fragment } from '../kit.ts';
 
 export default fragment({
+  routes: [
+    // The text of one part (agenda, work, topics), for a ferret started without it: `fy instructions --text <part>`.
+    route('GET /v1/instructions/:part', {
+      minimum: 'authenticated',
+      caller: 'any',
+      noStore: true,
+      audit: { skip: 'a read of Ferretry’s own instruction text: it changes nothing' },
+      guard: { none: 'Ferretry’s own instruction text for one part; never a value' },
+    }),
+  ],
   agentTools: [
     // Today's `instructions` tool: which of its own system-prompt sections THIS ferret launched with. The launch parts own
     // those sections, so Ferrets answers it, for the ferret the session credential names.
@@ -21,7 +31,13 @@ export default fragment({
     verb('instructions', {
       summary: 'which of its own instruction sections this ferret launched with',
       args: [],
-      options: [{ flag: '--json', help: 'print the report as JSON' }],
+      options: [
+        { flag: '--json', help: 'print the report as JSON' },
+        {
+          flag: '--text <part>',
+          help: 'print the text of one part (agenda, work or topics) as this computer has it now',
+        },
+      ],
     }),
   ],
 });

@@ -59,8 +59,11 @@ export function MovePage({ client, ferret, slot, onClose }: MovePageProps) {
 
   return (
     <main aria-labelledby={headingId} className="flex min-h-0 flex-1 flex-col bg-surface" data-move-page="">
-      <div className="shrink-0 border-b border-border-soft px-panel pb-row-y pt-4">
-        <div className="flex items-center gap-sm">
+      {/* On a phone the menu button hangs over the start of this first row (the frame's `--chat-menu-w`, `--chat-head-h`):
+          the first row (icon and name) leaves room for it; the line under it keeps the page's own gutter. Wider than a phone
+          nothing changes. */}
+      <div className="shrink-0 border-b border-border-soft px-panel pb-row-y pt-4 max-[767.98px]:pt-0">
+        <div className="flex items-center gap-sm max-[767.98px]:min-h-[var(--chat-head-h,0px)] max-[767.98px]:ps-[max(0px,calc(var(--chat-menu-w,0px)-var(--pad-panel)))]">
           <ServerCog aria-hidden="true" className="text-accent" size={16} />
           <h1 id={headingId} className="m-0 font-display text-title font-semibold tracking-display text-fg">
             Move {summary === null ? 'ferret' : summary.name}

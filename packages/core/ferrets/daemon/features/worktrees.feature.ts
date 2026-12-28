@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { gitAdvice, PACKAGE_MANAGER_PROGRAMS } from '@ferretry/std';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { createKernelWorktreeHostIo } from '../adapters/worktrees/kernel-host-io.ts';
 import { liveTerminalRoots, withTerminalRemoval } from '../lib/worktrees/terminal-roots.ts';
@@ -44,6 +45,17 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         .filter(hasLocalFolder)
         .map(ferret => ({ id: ferret.id, folder: ferret.folder })),
     spawn: kernel.spawn,
+    // Git is missing: name the line of the package manager that IS here (looked up by name, never run).
+    gitAdvice: async () => {
+      const there = new Set<string>();
+      for (const program of PACKAGE_MANAGER_PROGRAMS)
+        if ((await kernel.paths.which(program).catch(() => undefined)) !== undefined) there.add(program);
+      const platform = kernel.hostFacts.platform;
+      return gitAdvice(
+        program => there.has(program),
+        platform === 'linux' || platform === 'darwin' ? platform : 'other',
+      );
+    },
   };
   const worktreeIo = createKernelWorktreeHostIo(hostInputs);
   const worktrees = buildWorktrees({

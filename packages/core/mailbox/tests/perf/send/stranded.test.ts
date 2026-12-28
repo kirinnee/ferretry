@@ -16,7 +16,7 @@ import { at } from '../../support/instant.ts';
  */
 describe('a 20,000-send lead’s box', () => {
   it('is looked at in well under a second', () => {
-    const home = '/Users/erng/.ferretry/state/sessions';
+    const home = '/Users/sam/.ferretry/state/sessions';
     const size = 20_154;
     const start = Date.parse('2026-11-07T00:00:00.000Z');
     const records: SendRecord[] = Array.from({ length: size }, (_, index) => ({

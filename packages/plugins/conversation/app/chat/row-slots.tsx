@@ -9,12 +9,14 @@ import {
   CONVERSATION_ROW_BODY_SLOT,
   type ConversationRowBodyProps,
   type ConversationRowEntry,
+  type ConversationRowFyCommand,
   type ConversationRowProps,
   type ConversationRowToolCall,
   type ConversationSlot,
   ROW_TOOL_TEXT_LIMIT,
 } from '../../contract/index.ts';
 import { shellCommandOf } from './peer-delivery.ts';
+import { fyCommandsOf } from './fy-commands.ts';
 import { isSoleClientCommand } from './slot-command.ts';
 import { ConversationBodyContext, type ConversationBodyControl } from './conversation-rest.tsx';
 import type { ToolCall, TranscriptEntry } from './transcript-entries.ts';
@@ -50,7 +52,8 @@ export function RowSlotProvider({
  * masked in the text). A `ledger` row is this device's own record of a send that has not landed, or never will (a
  * refused send stays in the outbox): its text is what was typed here, before any daemon masked it, so it is never
  * offered to a slot. A live-draft row that waits for its message (`awaitsMessage`) is not offered either: its message is. A `tool` row also offers the shell calls whose whole script is one `fy` command (`rowSlotTools`): the
- * script and the text of its answer, from the same redacted reading, and nothing of any other tool or script. Nothing
+ * script and the text of its answer, from the same redacted reading, and nothing of any other tool or script. It offers the
+ * words, and only the words, of the commands that ask for a card, from any script (`fyCommandsOf`). Nothing
  * else of the row (the send, the ledger record, the peer, the other tools' inputs) leaves this file.
  */
 export function rowSlotEntry(
@@ -59,6 +62,7 @@ export function rowSlotEntry(
 ): ConversationRowEntry | null {
   if (entry.kind === 'ledger' || entry.awaitsMessage === true) return null;
   const tools = rowSlotTools(entry, control);
+  const fyCommands = rowFyCommands(entry);
   return {
     id: entry.id,
     kind: entry.kind,
@@ -69,8 +73,15 @@ export function rowSlotEntry(
     ...(entry.peer === undefined ? {} : { peer: true as const }),
     ...(entry.speechId === undefined ? {} : { speechId: entry.speechId }),
     ...(tools.length === 0 ? {} : { tools }),
+    ...(fyCommands.length === 0 ? {} : { fyCommands }),
   };
 }
+
+/** The commands of a `tool` row that ask for a card (`fy-commands.ts`); a row that stands for a sent message has none. */
+export const rowFyCommands = (entry: TranscriptEntry): readonly ConversationRowFyCommand[] =>
+  entry.kind !== 'tool' || entry.sent !== undefined
+    ? []
+    : (entry.tools ?? []).flatMap(call => fyCommandsOf(call, CLIENT_NAME));
 
 /** The tools whose input IS a command line; only these are ever offered (never a Write, Edit or Read input). */
 const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'exec_command', 'shell', 'local_shell']);
@@ -138,11 +149,16 @@ export function RowBodySlot({
   id,
   text,
   onItsWay = false,
+  by,
+  frame,
   fallback,
 }: {
   readonly id: string;
   readonly text: string;
   readonly onItsWay?: boolean;
+  /** Who wrote the text when it is not the person (`ConversationRowBodyProps`). */
+  readonly by?: 'board';
+  readonly frame?: (body: ReactNode) => ReactNode;
   readonly fallback: ReactNode;
 }) {
   const place = useContext(RowSlotContext);
@@ -150,6 +166,8 @@ export function RowBodySlot({
   const props: Omit<ConversationRowBodyProps, 'fallback'> = {
     entry: { id, kind: 'user', text },
     ...(onItsWay ? { onItsWay: true } : {}),
+    ...(by === undefined ? {} : { by }),
+    ...(frame === undefined ? {} : { frame: frame as (body: unknown) => unknown }),
   };
   return (
     <PanelReplace
@@ -174,5 +192,5 @@ export function RowSlot({ slot, entry }: { readonly slot: ConversationSlot; read
   );
   if (place === null || offered === null) return null;
   const props: ConversationRowProps = { entry: offered };
-  return <PanelSlot daemon={place.daemon} props={{ ...props }} slot={slot} subject={place.ferret} />;
+  return <PanelSlot daemon={place.daemon} props={{ ...props }} quietWhenOff slot={slot} subject={place.ferret} />;
 }

@@ -26,6 +26,7 @@ function register({
     ferretRequestCoachPorts(
       {
         offlineNow: async () => (await late.outage?.offlineNow()) ?? false,
+        agendaOn: () => kernel.plugins.inventory().some(plugin => plugin.id === 'agenda' && plugin.on),
         asks,
         conversation,
         fleet: fleetNow,

@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
   OLDER_HOME_REMEDY,
+  OLDER_HOME_REMEDY_BY_INSTALLER,
   closeAck,
   decideHome,
   insideFence,
+  isOtherHome,
   type MintedIds,
   type OpaqueId,
 } from '../../contract/index.ts';
@@ -58,6 +60,21 @@ describe('decideHome (§9.3)', () => {
     expect(decision.kind === 'refuse' && decision.sentence).toContain(OLDER_HOME_REMEDY);
     expect(decision.kind === 'refuse' && decision.sentence).toContain('will not use or change it');
   });
+  test('the install line and Homebrew say the same words as fy and fyd except the last step (fy is still 4 when they refuse)', () => {
+    const shared = OLDER_HOME_REMEDY.slice(0, OLDER_HOME_REMEDY.indexOf('then `fy daemon install`'));
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.installLine.startsWith(shared)).toBe(true);
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew.startsWith(shared)).toBe(true);
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.installLine).toContain(
+      'then run this install line again, and Ferretry starts empty.',
+    );
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew).toContain(
+      'then run this Homebrew command again, then `fy daemon install`, and Ferretry starts empty.',
+    );
+    // The first step needs `fy`, and a person who removed Ferretry 4 to install 5 has none: seen on a Mac, 2026-12-24.
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew).toContain(
+      '`brew install --cask kirinnee/ferretry/ferretry@4` brings it back',
+    );
+  });
   test('a lower, higher or unreadable home.json is refused', () => {
     const at = '2026-11-06T09:00:00Z';
     for (const text of [
@@ -75,8 +92,30 @@ describe('insideFence (§7.7)', () => {
     expect(insideFence('/u/.ferretry', '/u/.ferretry/state/vault/vault.json')).toBe(true);
     expect(insideFence('/u/.ferretry', '/u/.ferretry-before-2026-11-06-0900/state')).toBe(true);
   });
+  test('every folder an update or a way back leaves beside the home is fenced, by the name of THIS home', () => {
+    for (const home of ['/u/.ferretry', '/srv/one/data'])
+      for (const behind of [
+        '-before-20260102-030405',
+        '-before-20260102-030405.part',
+        '-newer-20260102-030405',
+        '-back-20260102-030405',
+      ]) {
+        expect(insideFence(home, `${home}${behind}`)).toBe(true);
+        expect(insideFence(home, `${home}${behind}/state/vault/vault.json`)).toBe(true);
+        expect(
+          isOtherHome(home.slice(home.lastIndexOf('/') + 1), `${home.slice(home.lastIndexOf('/') + 1)}${behind}`),
+        ).toBe(true);
+      }
+    // A name that is only half there is refused; it is not taken for a whole home, whose rights the start would set.
+    expect(insideFence('/u/.ferretry', '/u/.ferretry-newer-2026')).toBe(true);
+    expect(isOtherHome('.ferretry', '.ferretry-newer-2026')).toBe(false);
+    // The home of another daemon beside this one is that daemon's own to guard.
+    expect(insideFence('/u/.ferretry', '/u/.other-newer-20260102-030405')).toBe(false);
+  });
   test('the worktrees folder and the owner work are not', () => {
     expect(insideFence('/u/.ferretry', '/u/.ferretry-worktrees/x')).toBe(false);
     expect(insideFence('/u/.ferretry', '/u/work/repo')).toBe(false);
+    for (const own of ['notes', 'newer-ideas', 'back-office', 'backup', 'newer'])
+      expect(insideFence('/u/ferretry', `/u/ferretry-${own}/x`)).toBe(false);
   });
 });

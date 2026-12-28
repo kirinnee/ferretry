@@ -7,6 +7,7 @@ import {
   analyticsOverview,
   analyticsRangeDays,
   durationAxisTicks,
+  figureSign,
   formatAxisDuration,
   formatAxisUsd,
   formatCount,
@@ -18,6 +19,7 @@ import {
   formatUsd,
   formatWeek,
   metricReading,
+  OVERVIEW_METRICS,
   type OverviewMachine,
   overviewGroups,
   overviewRow,
@@ -44,7 +46,7 @@ import { dayAggregate, rawResponse, rawRow } from '../support/analytics-rows.ts'
 
 const NOW = new Date('2026-10-16T23:30:00Z');
 const HERE: OverviewMachine = { daemonId: 'daemon-a', name: 'studio-mac' };
-const THERE: OverviewMachine = { daemonId: 'daemon-b', name: 'kirin-box' };
+const THERE: OverviewMachine = { daemonId: 'daemon-b', name: 'studio-box' };
 const row = (overrides: Parameters<typeof rawRow>[0], machine: OverviewMachine = HERE) =>
   overviewRow(rawRow(overrides), machine);
 
@@ -83,7 +85,7 @@ describe('overviewRow', () => {
       id: 'a',
       agent: 'claude-auto-loge',
       machine: 'hostname-the-daemon-stamped',
-      cwd: '/home/kirin/Workspace/ferretry/',
+      cwd: '/home/sam/Workspace/ferretry/',
       inputTokens: 300,
       cachedInputTokens: 600,
       cacheWriteInputTokens: 100,
@@ -116,8 +118,8 @@ describe('overviewRow', () => {
   });
 
   it('names a project by its last path segment', () => {
-    expect(projectName('/home/kirin/Workspace/ferretry/')).toBe('ferretry');
-    expect(projectName('C:\\work\\atomi')).toBe('atomi');
+    expect(projectName('/home/sam/Workspace/ferretry/')).toBe('ferretry');
+    expect(projectName('C:\\work\\acorn')).toBe('acorn');
     expect(projectName('/')).toBeNull();
     expect(projectName(null)).toBeNull();
   });
@@ -161,6 +163,48 @@ describe('overviewTotals', () => {
   });
 });
 
+describe('figures that are not final', () => {
+  const old = row({ id: 'old', countedOldWay: true });
+  const floor = row({ id: 'floor', atLeast: true });
+
+  it('counts the sessions to be counted again and the costs that are a floor, by either mark', () => {
+    const totals = overviewTotals([old, floor, row({ id: 'long', costFloor: 'long_prompt' }), row({ id: 'exact' })]);
+    expect(totals).toMatchObject({ sessions: 4, oldCounts: { waiting: 1, kept: 0 }, costFloors: 2 });
+    // A floor with no price adds nothing to the cost, so it is no floor in it.
+    expect(overviewTotals([row({ id: 'none', atLeast: true, equivalentApiCostUsdMicros: null })]).costFloors).toBe(0);
+  });
+
+  it('puts "~" before every figure that holds an old count (it may be too high), "≥" before a cost that is only a floor', () => {
+    const signs = (rows: Parameters<typeof overviewTotals>[0]): string[] =>
+      OVERVIEW_METRICS.map(metric => figureSign(overviewTotals(rows), metric));
+    expect(signs([old, floor])).toEqual(['~', '~', '~', '']);
+    expect(signs([floor])).toEqual(['≥ ', '', '', '']);
+    expect(signs([row({ id: 'gone', countedOldWay: true, keepsOldPrice: true })])).toEqual(['~', '~', '~', '']);
+    expect(signs([row({ id: 'exact' })])).toEqual(['', '', '', '']);
+  });
+
+  it('counts those a busy day could not list from the daemon’s own count of the day, and no day outside the period', () => {
+    const window = ['2026-10-13', '2026-10-14'];
+    const listed = [
+      row({ id: 'old', day: '2026-10-13', countedOldWay: true }),
+      row({ id: 'gone', day: '2026-10-13', countedOldWay: true, keepsOldPrice: true }),
+    ];
+    const partial = (day: string, oldCounts?: { waiting: number; kept: number }) => ({
+      day,
+      daemonId: 'daemon-a',
+      sessions: 120,
+      unpriced: 0,
+      ...(oldCounts === undefined ? {} : { oldCounts }),
+    });
+    const of = (...days: ReturnType<typeof partial>[]) => analyticsOverview(window, listed, days).oldCounts;
+    expect(of()).toEqual({ waiting: 1, kept: 1 });
+    expect(of(partial('2026-10-13', { waiting: 40, kept: 3 }))).toEqual({ waiting: 40, kept: 3 });
+    expect(of(partial('2026-10-14', { waiting: 7, kept: 2 }))).toEqual({ waiting: 8, kept: 3 });
+    // A daemon that does not say, and a day that is not in the period, add nothing.
+    expect(of(partial('2026-10-13'), partial('2026-09-01', { waiting: 9, kept: 9 }))).toEqual({ waiting: 1, kept: 1 });
+  });
+});
+
 describe('analyticsOverview', () => {
   const days = analyticsRangeDays(3, NOW);
 
@@ -186,7 +230,7 @@ describe('analyticsOverview', () => {
       row({ id: 'same', day: '2026-10-15' }, THERE),
     ]);
     expect(overview.rows).toHaveLength(2);
-    expect(overview.topSessions.map(session => session.machine)).toEqual(['studio-mac', 'kirin-box']);
+    expect(overview.topSessions.map(session => session.machine)).toEqual(['studio-mac', 'studio-box']);
   });
 
   it('counts a partly listed day from each machine’s own count and marks it', () => {
@@ -235,7 +279,7 @@ describe('splits and top sessions', () => {
   it('groups by each label, largest first, an unknown group named and a fully unknown one last', () => {
     expect(overviewGroups(rows, 'model', 'cost').map(group => group.key)).toEqual(['opus', 'unknown model', 'astra']);
     expect(overviewGroups(rows, 'runtime', 'cost').map(group => group.key)).toEqual(['unknown runtime', 'Marin']);
-    expect(overviewGroups(rows, 'machine', 'turns').map(group => group.key)).toEqual(['studio-mac', 'kirin-box']);
+    expect(overviewGroups(rows, 'machine', 'turns').map(group => group.key)).toEqual(['studio-mac', 'studio-box']);
     expect(overviewGroups(rows, 'project', 'cost').map(group => group.key)).toEqual(['ferretry', 'no project']);
     // What a ferret was started for splits too: a session that named none is Unlabelled, and the groups hold every session.
     const purposed = [
@@ -383,8 +427,8 @@ describe('readAnalyticsWindow', () => {
     expect(queries).toContain('{day="2026-10-14"}');
     expect(read.rows.map(row => row.id).sort()).toEqual(['a', 'b']);
     expect(read.partial).toEqual([
-      { day: '2026-10-15', sessions: 140, unpriced: 3 },
-      { day: '2026-10-16', sessions: 0, unpriced: 0 },
+      { day: '2026-10-15', sessions: 140, unpriced: 3, oldCounts: { waiting: 0, kept: 0 } },
+      { day: '2026-10-16', sessions: 0, unpriced: 0, oldCounts: { waiting: 0, kept: 0 } },
     ]);
   });
 
@@ -471,7 +515,9 @@ describe('readMachineWindow', () => {
       ['2026-10-16'],
       THERE,
     );
-    expect(read.rows.map(entry => [entry.id, entry.machine])).toEqual([['a', 'kirin-box']]);
-    expect(read.partial).toEqual([{ day: '2026-10-16', daemonId: 'daemon-b', sessions: 9, unpriced: 0 }]);
+    expect(read.rows.map(entry => [entry.id, entry.machine])).toEqual([['a', 'studio-box']]);
+    expect(read.partial).toEqual([
+      { day: '2026-10-16', daemonId: 'daemon-b', sessions: 9, unpriced: 0, oldCounts: { waiting: 0, kept: 0 } },
+    ]);
   });
 });

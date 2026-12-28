@@ -13,9 +13,7 @@ import {
   type BoardResult,
   boardErr,
   boardOk,
-  type CardPhase,
   type CardStage,
-  CARD_PHASES,
   discoveryDone,
   formatTaskRef,
   isDone,
@@ -34,10 +32,13 @@ import {
   type WorkDiscoveryRecord,
   type WorkKind,
   type WorkOrigin,
+  WORK_SIZES,
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
+import { isTinyAtWork, stillTinySentence } from './outgrown.ts';
 import { hasProvenCheck } from './spec-facts.ts';
+import { isCut, isPhase, rank } from './step-back.ts';
 
 /** A refusal: the board's own code and the sentence the caller reads, saying what to do instead. */
 export interface WorkRefusal {
@@ -58,10 +59,37 @@ export interface TriagedWork {
 export interface TriageFacts {
   /** The task has live children: triage already made one, or somebody put work under it. */
   readonly hasChildren: boolean;
+  /** The owner writes it himself: only he may make a task smaller than it was once it had a plan or was at work. */
+  readonly byOwner?: boolean;
 }
 
-/** The kind of task each route makes. */
-const ORIGIN_KIND: Readonly<Record<WorkOrigin['kind'], WorkKind>> = { mitigation: 'act', scoping: 'find-out' };
+const LEVELS: readonly TriageRecord['risk']['level'][] = ['low', 'medium', 'high'];
+
+/**
+ * Why `record` may not take the place of the one the task has: a task that had a plan or was at work and went back to triage would need
+ * neither plan nor yes nor review once somebody called it tiny, or an answer to find. So a ferret's new triage makes it bigger, never smaller.
+ */
+const smaller = (task: Task, record: TriageRecord): string | undefined => {
+  const had = task.work.triage;
+  if (had === undefined) return undefined;
+  const began =
+    isCut(task) ||
+    task.history.some(event => event.type === 'staged' && isPhase(event.to) && rank(event.to) >= rank('work'));
+  if (task.work.spec === undefined && !began) return undefined;
+  const less = [
+    ...((had.kind === 'make' || had.kind === 'act') && record.kind !== had.kind ? [`kind ${had.kind}`] : []),
+    ...(WORK_SIZES.indexOf(record.size) < WORK_SIZES.indexOf(had.size) ? [`size ${had.size}`] : []),
+    ...(LEVELS.indexOf(record.risk.level) < LEVELS.indexOf(had.risk.level) ? [`risk ${had.risk.level}`] : []),
+    ...had.risk.tags.filter(tag => !record.risk.tags.includes(tag)).map(tag => `risk tag ${tag}`),
+    ...(record.emergency && !had.emergency ? ['no emergency'] : []),
+  ];
+  return less.length === 0
+    ? undefined
+    : `&${task.id} had a plan or was at work already, so a new triage may make it bigger, never smaller: keep ${less.join(', ')}. Only the owner makes it smaller`;
+};
+
+/** The kind of task each route makes; a part and a next task of a Discovery are no route's, and keep the kind their own record says. */
+const ORIGIN_KIND: Readonly<Partial<Record<WorkOrigin['kind'], WorkKind>>> = { mitigation: 'act', scoping: 'find-out' };
 
 /** The facts a new triage replaces; everything else on the block (priority, deadline, topic, spec) is kept. */
 const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof: _p, made: _m, ...rest }: WorkBlock) =>
@@ -71,7 +99,7 @@ const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof:
  * The block a triage record gives a task (its kind, stage `triage`, the record, discovery's tracked list started from
  * triage's assumptions). A task is born at stage `triage` with a bare block. A task already triaged is
  * triaged again only while it still stands at `triage` and triage made nothing under it: past that, a change of mind is
- * a new spec, not a new record.
+ * a new spec, not a new record. A tiny task at work that grew stands at `triage` again when it comes here (`outgrown.ts`).
  */
 export const triagedWork = (
   task: Task,
@@ -80,14 +108,20 @@ export const triagedWork = (
 ): BoardResult<TriagedWork, WorkRefusal> => {
   if (task.dropped !== null)
     return refuse(`&${task.id} is dropped: a finished task is not triaged (a new task is a new task)`);
-  if (task.work.stage !== 'triage')
+  // A ferret may put a task nobody triaged where it stands; its first record is still written there.
+  const late = task.work.triage === undefined && (task.work.stage === 'discovery' || task.work.stage === 'spec');
+  if (task.work.stage !== 'triage' && !late)
     return refuse(
-      `&${task.id} is at ${task.work.stage}: triage is written while a task stands at triage; a change of mind is a new spec version`,
+      isTinyAtWork(task)
+        ? stillTinySentence(task)
+        : `&${task.id} is at ${task.work.stage}: triage is written while a task stands at triage; a change of mind is a new spec version`,
     );
   if (task.work.triage !== undefined && facts.hasChildren)
     return refuse(
       `&${task.id} was triaged and work was made under it, so it is not triaged again: change the plan with the lead of that work`,
     );
+  const less = facts.byOwner === true ? undefined : smaller(task, record);
+  if (less !== undefined) return refuse(less);
   // One text is one assumption: discovery settles an assumption by its text, so two with the same text would be one settlement
   // reading two entries (and one could say it blocks while the other says it does not).
   const repeated = record.assumptions.find((a, at) => record.assumptions.findIndex(b => b.text === a.text) !== at);
@@ -103,13 +137,20 @@ export const triagedWork = (
   // A task a route made keeps the kind the route gave it, whatever its own record says: a mitigation is an `act`, a scoping
   // is a `find-out` (the holds on its parent read it as done only by that kind's own finish).
   const origin = task.work.origin;
-  const kind = origin === undefined ? record.kind : ORIGIN_KIND[origin.kind];
+  const kind = (origin === undefined ? undefined : ORIGIN_KIND[origin.kind]) ?? record.kind;
+  // A plan nobody had to say yes to was let through for what the task was then: what it is now is judged on its next version.
+  const { spec } = task.work;
+  const plan =
+    spec?.approved !== undefined && spec.approved.via !== 'owner'
+      ? (({ approved: _old, ...rest }) => rest)(spec)
+      : spec;
   const work: WorkBlock = {
     ...withoutTriageFacts(task.work),
     // A task made for an agenda of a topic is put on that topic when it is triaged (a child reads its top task's).
     ...(task.work.topic === undefined && task.topic !== undefined && task.parent === null ? { topic: task.topic } : {}),
     kind,
-    stage: 'triage',
+    stage: task.work.stage,
+    ...(plan === undefined ? {} : { spec: plan }),
     triage: { ...withoutQuick(record), kind },
     discovery: { outcome: null, assumptions: [...tracked.value] },
     ...(record.emergency || mitigation ? { emergency: true } : {}),
@@ -127,14 +168,12 @@ export const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readon
 });
 
 /** The stages a caller may never name: each has its own verb or owner. */
-const NOT_BY_STAGE: Readonly<Partial<Record<CardStage, string>>> = {
+export const NOT_BY_STAGE: Readonly<Partial<Record<CardStage, string>>> = {
   failed:
     'failed is written only by the scheduler when a deadline passes; to give a task up, drop it with `fy task drop`',
   superseded: 'superseded is written by a new spec version that replaces an approved one, never by a stage move',
   dropped: 'a task is dropped with `fy task drop <id> --reason`, which keeps the reason',
 };
-
-const isPhase = (stage: CardStage): stage is CardPhase => (CARD_PHASES as readonly string[]).includes(stage);
 
 /** The discovery facts after a record: assumptions settled and found, and how it ended. */
 export const recordedDiscovery = (
@@ -274,6 +313,7 @@ export const stagedWork = (
   }
   const context = phaseContextOf(work.triage, {
     ...specFactsOf(work),
+    unplanned: work.spec?.approved === undefined,
     resumeTo: work.resumeTo ?? null,
     assumptions: discovery.assumptions,
     discoveryOutcome: discovery.outcome,
@@ -281,6 +321,9 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
+  const planned = from === 'work' && to === 'spec';
+  if (planned && (reason ?? '').trim() === '')
+    return refuse(`say why &${task.id} needs a plan after all: fy task stage ${task.id} spec --reason "…"`);
   // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).
   if (from === 'spec' && (to === 'plans' || to === 'work') && work.spec?.approved === undefined)
     return refuse(
@@ -324,11 +367,16 @@ export const stagedWork = (
       return refuse(`a ${kindWord(work.kind)} is done after it is built (and proven, when the spec says so)`);
   }
   // A live proof is only ever on a built task, and a move always leaves the stage it stood at: the proof ends with it.
-  const { proof: _ends, resumeTo: _returned, milestones: _old, ownerHold: held, ...rest } = work;
+  const { proof: _ends, resumeTo: _returned, milestones: _old, ownerHold: held, ...kept } = work;
+  // A done its helper signalled was about the change without a plan.
+  const { doneSignalledAt: _signalled, ...unsignalled } = kept;
+  const rest = planned ? unsignalled : kept;
   const parkedFrom = to === 'parked' || to === 'stalled' ? (isPhase(from) ? from : work.resumeTo) : undefined;
   const next: WorkBlock = {
     ...rest,
     stage: to,
+    // Back to its plan it is no quick task any more: it takes a spec, the yes and its rounds like every other.
+    ...(planned ? { triage: withoutQuick(work.triage) } : {}),
     discovery,
     ...(Object.keys(milestones).length === 0 ? {} : { milestones }),
     ...(parkedFrom === undefined ? {} : { resumeTo: parkedFrom }),
@@ -401,7 +449,7 @@ export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRou
 };
 
 /** A person's or ferret's triage never sets the Board's own `quick` mark: only a quick start does. */
-const withoutQuick = (record: TriageRecord): TriageRecord => {
+export const withoutQuick = (record: TriageRecord): TriageRecord => {
   const { quick: _quick, ...rest } = record;
   return rest;
 };

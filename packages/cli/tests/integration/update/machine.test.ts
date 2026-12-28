@@ -188,6 +188,26 @@ describe('the update machine a person’s fy builds', () => {
     should(await (await machineIn(await aHome(await deadPort()))).machine.deps.lifecycle.probe()).be.undefined();
   });
 
+  it('should find no daemon for a NAMED home with no run record, whatever answers at the well-known address', async () => {
+    const h = await aHome();
+    const named = { ...h, environment: { ...h.environment, FY_HOME: h.home } };
+    should(await (await machineIn(named)).machine.deps.lifecycle.probe()).be.undefined();
+  });
+
+  it('should ask a daemon at the SAVED address, with no run record at all, and nothing when it is down, unwell or garbled', async () => {
+    const at = (port: number) => ({ host: '127.0.0.1', port, pid: 4242 });
+    const serving = standInDaemon(() => Response.json({ ...HEALTH, pid: 4242 }));
+    const { machine } = await machineIn(await aHome());
+    should(await machine.deps.lifecycle.probe(undefined, at(serving.port))).containEql({ version: '5.0.0', pid: 4242 });
+    should(serving.seen.map(request => request.path)).eql(['/healthz']);
+
+    const unwell = standInDaemon(() => new Response('', { status: 503 }));
+    should(await machine.deps.lifecycle.probe(undefined, at(unwell.port))).be.undefined();
+    const garbled = standInDaemon(() => Response.json({ nope: true }));
+    should(await machine.deps.lifecycle.probe(undefined, at(garbled.port))).be.undefined();
+    should(await machine.deps.lifecycle.probe(undefined, at(await deadPort()))).be.undefined();
+  });
+
   it('should write an update report privately, creating the folder it goes in', async () => {
     const h = await aHome();
     const { machine } = await machineIn(h);
@@ -195,6 +215,19 @@ describe('the update machine a person’s fy builds', () => {
     await machine.deps.reports.writePrivate(path, '{"outcome":"failed"}\n');
     should(await readFile(path, 'utf8')).equal('{"outcome":"failed"}\n');
     should(((await stat(path)).mode & 0o777).toString(8)).equal('600');
+  });
+
+  it('should never give another home, restarted by recovery, the FY_PORT of this shell', async () => {
+    const port = await deadPort();
+    const was = { host: '127.0.0.1', port: 1, pid: 1 };
+    const current = await aHome(port);
+    const here = { ...current, environment: { ...current.environment, FY_PORT: String(port) } };
+    const { machine } = await machineIn(here);
+    const named = `fyd port 1 -> ${String(port)} (named by FY_PORT in this shell)`;
+    should(await machine.deps.lifecycle.movedFrom?.(was)).equal(named);
+    should(await machine.deps.lifecycleForHome(current.home).movedFrom?.(was)).equal(named);
+    const other = machine.deps.lifecycleForHome((await aHome(port)).home);
+    should(await other.movedFrom?.(was)).equal(`fyd port 1 -> ${String(port)}`);
   });
 
   it('should resolve recovery health from the journal home instead of this invocation home', async () => {

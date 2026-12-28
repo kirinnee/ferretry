@@ -107,7 +107,7 @@ describe('route parity', () => {
     const response = await host.request('PATCH', '/v1/warden/config', { body: { enabled: true }, as: owner() });
 
     expect(response.status).toBe(200);
-    expect(response.json<{ held?: string[] }>().held).toEqual(['the warden is switched on']);
+    expect(response.json<{ held?: string[] }>().held).toEqual(['The Warden is switched on']);
     expect(response.json<{ config: { enabled: boolean } }>().config.enabled).toBe(false);
     expect(
       (await host.request('GET', '/v1/warden/config', { as: owner() })).json<{ config: { enabled: boolean } }>(),
@@ -135,7 +135,7 @@ describe('route parity', () => {
     expect(view.config).toMatchObject({ enabled: false, caps: { investigationUsdPerDay: 1 } });
     expect(real.port.fileState(WARDEN_CONFIG)).toMatchObject({
       state: 'held',
-      sentences: ['the warden is switched on'],
+      sentences: ['The Warden is switched on'],
     });
     expect(await real.text()).toContain('enabled: true');
     expect(await real.text()).toContain('investigationUsdPerDay: 1');
@@ -247,7 +247,7 @@ describe('route parity', () => {
     expect(real.port.fileState(WARDEN_CONFIG)).toMatchObject({
       state: 'held',
       inEffect: true,
-      sentences: ['the warden is switched on'],
+      sentences: ['The Warden is switched on'],
     });
     expect(await real.text()).toContain('enabled: true');
     const journal = host.logs.filter(entry => entry.message === 'fleet.warden_config_changed');

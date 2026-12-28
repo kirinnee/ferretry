@@ -120,8 +120,18 @@ export interface SendTarget {
  *
  * The three the resume domain calls terminal, for its reason: nothing is monitoring whatever pane
  * survived, so a message typed there is simply lost. A send to one of these becomes a revive.
+ *
+ * And `login_ended`, which here is only ever a STOPPED ferret whose agent died on an ended login ({@link statusOf}, from its
+ * end cause). A LIVE ferret whose login ended keeps its pane and reads by its state (`running`, `awaiting_user`), so it is
+ * still typed into and never started a second time. Ferrets' own copy of this set is read against the state document, where
+ * the word also marks live ferrets, so it does not hold it.
  */
-export const TERMINAL_SEND_STATUSES: ReadonlySet<SessionStatus> = new Set(['failed', 'stopped', 'completed']);
+export const TERMINAL_SEND_STATUSES: ReadonlySet<SessionStatus> = new Set([
+  'failed',
+  'stopped',
+  'completed',
+  'login_ended',
+]);
 
 /**
  * Statuses that are idle by their own account, whatever the composer looks like.

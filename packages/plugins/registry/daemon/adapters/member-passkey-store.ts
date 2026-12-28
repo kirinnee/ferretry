@@ -33,6 +33,11 @@ const documentSchemas = (owner: z.ZodType<string>) => {
   return { record, document: z.strictObject({ schemaVersion: z.literal(1), passkeys: z.array(record) }) };
 };
 
+/** The schemas of this file, built once (the document is named by `scripts/validate/store-schemas.ts`). */
+const SCHEMAS = documentSchemas(RegistryMemberKeyIdSchema);
+/** The document this file holds (named by `scripts/validate/store-schemas.ts`). */
+export const MemberPasskeysDocumentSchema = SCHEMAS.document;
+
 /** The passkey document could not be read as passkeys. A state to report, never an empty list. */
 class PasskeyStoreDamaged extends Error {
   constructor(message: string) {
@@ -50,7 +55,7 @@ export class StatePasskeyStore implements PasskeyStore {
     private readonly state: StatePort,
     private readonly file: StateFileDef,
   ) {
-    this.schemas = documentSchemas(RegistryMemberKeyIdSchema);
+    this.schemas = SCHEMAS;
   }
 
   snapshot(keyId: string): readonly StoredPasskey[] | undefined {

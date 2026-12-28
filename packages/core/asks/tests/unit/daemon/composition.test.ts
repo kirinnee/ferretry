@@ -1,11 +1,26 @@
 import { expect, test } from 'bun:test';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
-import { AsksPortV2 } from '../../../contract/v2/index.ts';
+import { AsksPortV2, TopicsLive } from '../../../contract/v2/index.ts';
 import asks from '../../../daemon/index.ts';
 
+/** The Topics plugin as far as Asks can see it: while it takes `topics.live`, a topic's permission is read and applied. */
+const topicsOn = implementDaemon(
+  definePlugin({
+    id: 'topics',
+    title: 'Topics',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: TopicsLive, key: 'topics' }] },
+  }),
+  { build: () => ({ hooks: { 'topics.live:topics': { live: true as const } } }) },
+);
+
 test('the composed startup, held-delivery and archive jobs retain an ask by reference', async () => {
-  const host = await testHost({ plugins: [asks], fakes: { gate: new FakeGate() }, everyDirectory: true });
+  const host = await testHost({ plugins: [asks, topicsOn], fakes: { gate: new FakeGate() }, everyDirectory: true });
   try {
     await host.runJob('topics-reconcile');
     await host.runJob('topics-reconcile-tick');
@@ -44,8 +59,8 @@ test('the composed startup, held-delivery and archive jobs retain an ask by refe
     );
     await transport.answer(
       approval,
-      { effect: 'choose', choice: 'Keep going on its own' },
-      { requestId: 'composition-answer', by: 'host' },
+      { effect: 'choose', choice: 'Keep going on its own', version: 1 },
+      { requestId: 'composition-answer', by: 'device:phone' },
     );
     const answer = (await transport.answers({ ask: approval })).rows[0];
     if (answer === undefined) throw new Error('no composed owner answer');

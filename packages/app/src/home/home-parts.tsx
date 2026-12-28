@@ -2,7 +2,7 @@
  * THE PARTS A COMPUTER'S FIRST PAGE IS DRAWN WITH (`home.css`). The page owns the places; the plugins own the facts and draw them
  * with these, so a login, a check and an update read as one page. Each part says one thing. None of them reads anything.
  */
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect } from 'react';
 import { RouteLink } from '../ui/route-link.tsx';
 import { type NeedTone, useNeedLine } from './needs-board.tsx';
 import './home.css';
@@ -20,7 +20,7 @@ export function HomeCard({
   readonly children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="fy-hm">
+    <section aria-label={title} className="fy-home-card">
       <div className="fy-hm__head">
         <h2 className="fy-hm__title">
           {title}
@@ -37,6 +37,21 @@ export function HomeCard({
   );
 }
 
+/**
+ * A line is a WHOLE ROW on a phone (home.css, J15) when its only action just OPENS something: exactly one real button or link, not disabled or
+ * busy, and not marked as one that ACTS (`data-need-acts`: "Try again", or `data-install-dismiss`: a touch while scrolling must never do
+ * that). Decided here once, so the stylesheet has one short place to look: `.fy-need[data-whole-row]`.
+ */
+const opensOnly = (row: HTMLElement): boolean => {
+  const actions = row.querySelector(':scope > .fy-need__act')?.children;
+  const only = actions?.length === 1 ? actions[0] : undefined;
+  return (
+    only !== undefined &&
+    only.matches('button, a') &&
+    !only.matches(':disabled, [aria-disabled="true"], [aria-busy="true"], [data-need-acts], [data-install-dismiss]')
+  );
+};
+
 /** One thing that needs the person: what, why in plain words, and its own button. */
 export function NeedLine({
   tone,
@@ -49,21 +64,29 @@ export function NeedLine({
   readonly tone: NeedTone;
   readonly icon: ReactNode;
   readonly title: ReactNode;
-  readonly why: ReactNode;
+  /** Absent when there is nothing to add to the title (a notice whose words only repeat it). */
+  readonly why?: ReactNode;
   /** Never folded away on a busy day: a device the person may not know. */
   readonly keep?: boolean;
   /** The button (or two) that settles it. */
   readonly children: ReactNode;
 }) {
   const { ref, hidden } = useNeedLine(tone, keep);
+  // After every render: the button may have become busy or disabled.
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (row === null) return;
+    if (opensOnly(row)) row.setAttribute('data-whole-row', '');
+    else row.removeAttribute('data-whole-row');
+  });
   return (
     <div className="fy-need" data-tone={tone} hidden={hidden} ref={ref}>
       <span aria-hidden="true" className="fy-need__icon">
         {icon}
       </span>
-      <span>
+      <span className="fy-need__words">
         <span className="fy-need__title">{title}</span>
-        <span className="fy-need__why">{why}</span>
+        {why === undefined ? null : <span className="fy-need__why">{why}</span>}
       </span>
       <span className="fy-need__act">{children}</span>
     </div>

@@ -87,7 +87,18 @@ describe('the Voice mode button', () => {
     );
     await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-voice-mode-start]')?.click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
-    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm']);
+    // The notice of the fast voice reads the machine's two engines once, as the call opens (`fast-voice.tsx`).
+    expect(calls).toEqual([
+      FERRET_READ,
+      'GET /v1/voice/engine',
+      // How fast the reply is spoken, for the button beside Mute (`reply-speed-control.tsx`).
+      'GET /v1/config/file',
+      'GET /v1/voice/engine',
+      'GET /v1/voice/reply-voice',
+      'POST /v1/voice/warm',
+      // The call itself asks once whether the machine has a reply voice (one voice for the whole call).
+      'GET /v1/voice/reply-voice',
+    ]);
     expect(store.get('ferret-1')).toMatchObject({ active: true });
     expect(sockets).toBe(0);
     // It is the call's: once the call ends, nothing of it waits on (for an unlock) or is sent again.
@@ -98,7 +109,8 @@ describe('the Voice mode button', () => {
 
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {
     const { calls, store } = await press(async () => view());
-    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
+    // The last one is the speed button's, once the call is on.
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'GET /v1/config/file']);
     expect(store.get('ferret-1')).toEqual({
       active: true,
       machine: 'desk',
@@ -229,7 +241,8 @@ describe('the Voice mode button', () => {
     const withdraw = publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
     try {
       const { calls, store } = await press(async () => view());
-      expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
+      // The last one is the speed button's, once the call is on.
+      expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'GET /v1/config/file']);
       expect(store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
     } finally {
       withdraw();

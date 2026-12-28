@@ -7,7 +7,8 @@
  * loads. Whether a browser would have RUN anything is a real-engine question, answered in
  * `tests/integration/fy-render-fragment.security.test.ts` under the app's real policy.
  */
-import { afterAll, afterEach, describe, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import should from 'should';
 import { ensureDom, interact, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 
@@ -182,8 +183,12 @@ describe('FyRenderFragment', () => {
   const realCreate = URL.createObjectURL;
   const realRevoke = URL.revokeObjectURL;
   const roots: ShadowRoot[] = [];
+  let putAttachBack: () => void = () => {};
+  beforeEach(() => {
+    putAttachBack = rememberOwn(HTMLElement.prototype, 'attachShadow');
+  });
   afterEach(() => {
-    HTMLElement.prototype.attachShadow = realAttach;
+    putAttachBack();
     URL.createObjectURL = realCreate;
     URL.revokeObjectURL = realRevoke;
     roots.length = 0;

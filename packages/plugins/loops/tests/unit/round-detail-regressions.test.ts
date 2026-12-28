@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import { RoundDetailService } from '../../daemon/lib/rounds/detail-service.ts';
-import { HEAD_A, HEAD_B, SPEC, facts } from '../support/rounds-facts.ts';
+import { HEAD_A, HEAD_B, HEAD_C, SPEC, facts } from '../support/rounds-facts.ts';
 import { NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 const service = (r: Rig) =>
@@ -110,7 +110,7 @@ test('a finished verifier with no proof is a note, not a to-do', async () => {
   }
 });
 
-test('a deadline trip before the restarted generation opens its first round links the real Inbox ask', async () => {
+test('a deadline trip before the restarted generation opens its first round has no breaker block and no ask', async () => {
   const r = await rig();
   try {
     await r.ticks(1);
@@ -126,9 +126,10 @@ test('a deadline trip before the restarted generation opens its first round link
     r.fakes.task = facts({ deadlineMs: r.fakes.now });
     await r.ticks(2);
     expect((await r.run())?.state).toBe('tripped');
-    const actual = [...r.fakes.asked.keys()][0];
     const detail = await service(r).show('F12');
-    expect(detail.breaker?.askKey).toBe(actual);
+    // the task failed on its deadline: nothing is held, so no question is shown and none is looked up
+    expect(detail.breaker).toBeNull();
+    expect(detail.judge).toMatchObject({ outcome: 'stop' });
   } finally {
     await r.w.host.stop();
   }
@@ -189,7 +190,7 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
   } finally {
     await passed.w.host.stop();
   }
-  // Tripped: the recorded decision and its four choices, with the persisted ask key.
+  // Tripped on the deadline: the recorded decision, with nothing offered to the owner.
   const tripped = await rig();
   try {
     await tripped.ticks(1);
@@ -198,8 +199,8 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
     const stopped = await service(tripped).show('F12');
     expect(stopped.run?.state).toBe('tripped');
     expect(stopped.judge?.outcome).toBe('stop');
-    expect(stopped.breaker?.choices).toHaveLength(4);
-    expect(stopped.breaker?.askKey).toBe([...tripped.fakes.asked.keys()][0]);
+    // A deadline stop is FAILED, not stalled: the Board is not asked to hold it, so there is no item and no choices.
+    expect(stopped.breaker).toBeNull();
   } finally {
     await tripped.w.host.stop();
   }
@@ -214,5 +215,45 @@ test('lifecycle: active, waiting, passed, tripped, stopped, a moved head and an 
     expect(gone.judge && 'reason' in gone.judge ? gone.judge.reason : '').toContain('the lead stopped it');
   } finally {
     await ended.w.host.stop();
+  }
+});
+
+test('a stalled trip shows the owner’s item found by the real key loops.held:F12:g1:<round>, and no other', async () => {
+  const r = await rig();
+  try {
+    const looked: string[] = [];
+    const heads = [HEAD_A, HEAD_B, HEAD_C];
+    for (let n = 1; n <= 3; n += 1) {
+      const head = heads[n - 1] as string;
+      r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: head, status: 'pass' }] };
+      const reviewer = await toReviewing(r, head, n);
+      await review(r, reviewer, n, head, 'blocked', [n === 1 ? NEED : { ...NEED, issue: 'iss-1' }]);
+      await r.ticks(2);
+    }
+    await r.ticks(2);
+    expect((await r.run())?.state).toBe('tripped');
+    const detail = await new RoundDetailService({
+      rounds: r.rounds,
+      runs: r.runs,
+      ledger: r.ledger,
+      board: r.fakes.board,
+      git: r.fakes.git,
+      ci: r.fakes.ci,
+      ferrets: r.fakes.ferrets,
+      limits: r.fakes.limits,
+      nowMs: () => r.fakes.now,
+      watch: async () => {
+        throw new ApiError(404, 'no watch', 'not-found');
+      },
+      ask: async key => {
+        looked.push(key);
+        return key === 'loops.held:F12:g1:3' ? '!17' : null;
+      },
+    }).show('F12');
+    expect(detail.breaker?.askKey).toBe('loops.held:F12:g1:3');
+    expect(detail.breaker?.askId).toBe('!17');
+    expect(looked).toEqual(['loops.held:F12:g1:3']);
+  } finally {
+    await r.w.host.stop();
   }
 });

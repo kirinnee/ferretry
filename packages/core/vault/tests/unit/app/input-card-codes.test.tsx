@@ -280,7 +280,7 @@ describe('the codes slot', () => {
   });
 
   it('is not offered on a card that asks a password, one that is no longer pending, or one with no saved facts', async () => {
-    const password = await inShell(terminalRequest({ saved: { match: 'sudo@kirin-box', offers: [] } }));
+    const password = await inShell(terminalRequest({ saved: { match: 'sudo@studio-box', offers: [] } }));
     try {
       expect(password.container.querySelector('[data-fill]')).toBeNull();
     } finally {

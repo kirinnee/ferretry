@@ -1,4 +1,9 @@
-import type { FerretPaneLimit } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretPaneLimit,
+  isRecordedHarness,
+  type RecordedFamily,
+  recordedFamilyOfKey,
+} from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi, UsageHeadroomApi, UsageSteadyReading } from '../../contract/others.ts';
 import type { FleetCredentialView, PackFleetFacts } from '../lib/foreign-pack.ts';
@@ -26,6 +31,12 @@ export class WardenFleetFacts {
     private readonly staleAfterMs: () => Promise<number | undefined> = async () => undefined,
     /** The runtimes of the ferrets working now: their logins are the BUSY ones Usage reads every 15 s. */
     private readonly busyRuntimes: () => Promise<readonly string[]> = async () => [],
+    /**
+     * When each live ferret's state last changed (its `stateAt`, an ISO instant), by ferret id: the instant a limited ferret's
+     * turn ended on its limit. The same source Packs reads (the Ferrets list). A ferret not in it has no known start, so its
+     * limit HOLDS.
+     */
+    private readonly ferretStates: () => Promise<ReadonlyMap<string, string>> = async () => new Map(),
   ) {}
 
   async facts(): Promise<PackFleetFacts> {
@@ -36,12 +47,13 @@ export class WardenFleetFacts {
     if (logins === undefined)
       throw new FactsUnavailableError('the logins are not available, so no login can be chosen');
     const usage = this.usage();
-    const [catalog, tools, read, panes, ferrets] = await Promise.all([
+    const [catalog, tools, read, panes, ferrets, states] = await Promise.all([
       runtimes.catalog(),
       runtimes.tools(),
       readLogins(logins),
       usage?.paneLimits === undefined ? [] : settle(async () => (await usage.paneLimits?.()) ?? [], []),
       settle(async () => await this.ferretLimits(), []),
+      settle(async () => await this.ferretStates(), new Map<string, string>()),
     ]);
     // A busy set that cannot be read is NOT an empty one: that would demote every working login to idle, so Usage is not
     // asked at all and the rows stay exactly as Logins gave them.
@@ -56,19 +68,42 @@ export class WardenFleetFacts {
       busyNames === undefined ? read : await withSteadyReadings(read, usage, busyLogins(catalog, busyNames), now);
     // A limit is the LOGIN's, whichever runtime's ferret hit it; a ferret that names no login is known by its runtime.
     const paneLimits = new Map<string, PaneLimit>();
-    const add = (login: string, limit: PaneLimit): void => {
-      if (!paneLimits.has(login)) paneLimits.set(login, limit);
-    };
-    for (const limit of [...ferrets, ...panes]) {
+    const loginOf = (limit: { readonly login?: string | undefined; readonly runtime?: string | undefined }) =>
+      limit.login ??
+      (limit.runtime === undefined ? undefined : catalog.find(r => r.name === limit.runtime)?.credential.id);
+    for (const limit of ferrets) {
+      const login = loginOf(limit);
+      if (login === undefined) continue;
+      const kept = paneLimits.get(login);
+      const startedAt = Date.parse(states.get(limit.ferret) ?? '');
       const found: PaneLimit = {
         notice: limit.notice,
         spend: limit.spend,
         ...(limit.retryAt === undefined ? {} : { retryAt: limit.retryAt }),
+        ...(Number.isFinite(startedAt) ? { since: startedAt } : {}),
       };
-      const login =
-        limit.login ??
-        (limit.runtime === undefined ? undefined : catalog.find(r => r.name === limit.runtime)?.credential.id);
-      if (login !== undefined) add(login, found);
+      if (kept === undefined) paneLimits.set(login, found);
+      else if (kept.retryAt === undefined && found.retryAt === undefined) {
+        // Two live ferrets, two limits with no time on one login: one limit, as new as the newer start, a spend limit if
+        // either is, held for good when either start is unknown.
+        const newest =
+          kept.since === undefined || found.since === undefined ? undefined : Math.max(kept.since, found.since);
+        paneLimits.set(login, {
+          notice: kept.notice,
+          spend: kept.spend || found.spend,
+          ...(newest === undefined ? {} : { since: newest }),
+        });
+      }
+    }
+    // Usage's feed knows no start (so its row HOLDS) and never replaces or merges into what the live ferrets said.
+    for (const limit of panes) {
+      const login = loginOf(limit);
+      if (login !== undefined && !paneLimits.has(login))
+        paneLimits.set(login, {
+          notice: limit.notice,
+          spend: limit.spend,
+          ...(limit.retryAt === undefined ? {} : { retryAt: limit.retryAt }),
+        });
     }
     const staleAfterMs = await settle(async () => await this.staleAfterMs(), undefined);
     // The start's own resolution, per agent runtime: a runtime a start would refuse is not ready.
@@ -82,18 +117,31 @@ export class WardenFleetFacts {
           : [[runtime.wrapper, resolved.sentence] as const];
       }),
     );
-    return {
-      runtimes: catalog,
+    // TWO WORDS FOR ONE PROGRAM: a ferret's own record says the FAMILY (`claude`), the login list the plugin KEY (`claude-code`). The move compares
+    // the ferret's word with each login's (`auto-move.ts`) and a login's with its tool's, so both lists speak the family, here, together.
+    const runtimeRows = catalog.map(runtime => ({ ...runtime, harness: familyWord(runtime.harness) }));
+    const toolRows = tools.map(tool => ({ ...tool, harness: familyWord(tool.harness) }));
+    const result: PackFleetFacts = {
+      runtimes: runtimeRows,
       credentials,
-      tools,
+      tools: toolRows,
       unlaunchable: Object.fromEntries(refusals.flat()),
       paneLimits,
       now,
       ...(staleAfterMs === undefined ? {} : { staleAfterMs }),
       reportedZone,
-    } as PackFleetFacts;
+    };
+    return result;
   }
 }
+
+/**
+ * The family a harness word stands for: a plugin KEY (`claude-code`) is its family (`claude`), a family word is itself. A word the
+ * family table has no row for (a third harness) stays as it is: it can never equal a family word, so no move is judged for it and it
+ * is never read as Claude. The one cast here is on that one branch, which cannot be typed.
+ */
+const familyWord = (word: string): RecordedFamily =>
+  recordedFamilyOfKey(word) ?? (isRecordedHarness(word) ? word : (word as RecordedFamily));
 
 /** What a provider answers, or `fallback` when it cannot answer. */
 async function settle<T>(read: () => Promise<T>, fallback: T): Promise<T> {

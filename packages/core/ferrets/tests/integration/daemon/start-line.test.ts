@@ -69,7 +69,9 @@ test('a helper the machine cannot take waits in line, the line keeps its order w
     const second = await port.start(helper, AGENT_ORIGIN);
     if (!first.ok || !second.ok) throw new Error('a helper was refused instead of waiting');
     expect(runner.starts).toBe(1);
-    expect((await port.get(second.value))?.waiting?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect((await port.get(second.value))?.waiting?.condition).toBe(
+      'waits for memory, 1 ahead of it, starts by itself',
+    );
 
     await host.runJob(START_QUEUE_JOB); // the first look only rebuilds the line
     await host.runJob(START_QUEUE_JOB);
@@ -85,8 +87,8 @@ test('a helper the machine cannot take waits in line, the line keeps its order w
     expect(runner.starts).toBe(2);
     expect((await port.get(first.value))?.waiting).toBeUndefined();
     // the first left the line: the second is now at its head, the third behind it
-    expect((await port.get(second.value))?.waiting?.condition).toBe('waiting for memory: you are next');
-    expect((await port.get(third.value))?.waiting?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect((await port.get(second.value))?.waiting?.condition).toBe('waits for memory, it is next, starts by itself');
+    expect((await port.get(third.value))?.waiting?.condition).toBe('waits for memory, 1 ahead of it, starts by itself');
     await host.runJob(START_QUEUE_JOB);
     await host.runJob(START_QUEUE_JOB);
     expect(runner.starts).toBe(4);

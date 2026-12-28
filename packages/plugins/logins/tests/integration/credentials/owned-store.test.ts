@@ -267,10 +267,10 @@ test('S175 owned store metadata reaches the actual daemon list: status, email, p
     expect(JSON.stringify(list.logins.find(l => l.id === 'codex-host')?.signIn)).toContain('sign in or out with codex');
     // Said as true as each harness is: Claude's file is checked for expiry, Codex's is not read at all.
     expect(JSON.stringify(list.logins.find(l => l.id === 'codex-host')?.signIn)).toContain(
-      'does not read or change it',
+      'only reads what is left on it and never changes it',
     );
     expect(JSON.stringify(list.logins.find(l => l.id === 'host')?.signIn)).toContain(
-      'only checks that it has not expired',
+      'only reads whether it has expired and what is left on it and never changes it',
     );
     const wire = JSON.stringify({ list, logs: host.logs, events: host.published });
     expect(wire.includes(TOKEN) || wire.includes(REFRESH)).toBe(false);

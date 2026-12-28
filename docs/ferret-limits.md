@@ -17,11 +17,11 @@ a file on the same disk, so a thrashing fleet saturated the disk too, and the da
 ## The budget
 
 The **memory budget** is `min(physical RAM, every finite memory.max and memory.high on the daemon's own
-ancestor cgroups)`, read once at boot from `/proc/self/cgroup` and `/sys/fs/cgroup`. It is _not_ the RAM: a
+ancestor cgroups, the root group of a container included)`, read once at boot from `/proc/self/cgroup` and `/sys/fs/cgroup`. It is _not_ the RAM: a
 fleet sized from 61 GiB would fill a 48 GiB cap and the daemon would stall again. The status says what set
 it. Nothing is hard-coded: if the owner raises the user slice's cap, the next daemon start sees it.
 
-The daemon keeps a **fixed 4 GiB reserve** (owner decision) for itself and the system; never more than half
+The daemon keeps a **fixed 4 GiB reserve** (owner decision) for itself, its helper processes (`fyd tails`, at most 2 GiB; `fyd work`, at most 1 GiB) and the system; never more than half
 of a small budget.
 
 ## What is enforced
@@ -67,7 +67,8 @@ mq-deadline by class only, and on `none` (most NVMe) or kyber it does **nothing*
 best-effort class at the lowest level (`-c2 -n7`), not idle: idle can starve a ferret outright under BFQ.
 
 If the user's systemd manager does not answer (a system service, a container, a plain `su`) or the host is not
-cgroup v2, ferrets launch directly as before and the status says **`limits not enforced: <reason>`**. A launch
+cgroup v2, ferrets launch without a limit (their place in the end order stays, below) and the computer's first page, Settings › Ferret limits and
+`fy daemon status` say **`Ferrets have no memory limit on this computer`**, the last two with why and what to do. A launch
 that fails re-checks (at most every 30 s). If you wrote `enabled: true` yourself, a ferret that cannot be limited
 **fails to start** instead — you asked for a guarantee.
 
@@ -97,14 +98,10 @@ terminal creation is supported: a terminal in another session still uses its **o
 The Warden exemption follows the opener, never the target session. A terminal the owner opens from the app or
 on the host stays outside: it is the person's shell.
 
-**Shared agent Chrome and its worker share a separate allowance.** Both new children run in their own
-scopes below `<product>_fleet-browser.slice`, inside the fleet ceiling. Together they get one allowance
-from `perFerret`: by default 25% of the budget soft, 30% hard, 4096 processes, CPU weight 100, and any
-configured per-ferret CPU quota. This is a shared browser cap, not a cap per page or per caller. The scope
-wrapper execs in place: Chrome keeps its real PID on the profile lease, its DevTools pipe and its teardown
-semantics. The worker keeps its own stdio and PID too. A scope setup failure uses the same warning and
-unconfined fallback as a ferret (or refuses on Linux with explicit `enabled: true`). The owner's own browser
-is outside this allowance. Existing browser children join only when relaunched.
+**The agents' shared Chrome is NOT fenced yet (declared gap).** Its launch is written (`browserCommand`: one allowance from
+`perFerret` in `<product>_fleet-browser.slice`, below the fleet's ceiling), but nothing hands it to the browser plugin, so Chrome and its
+worker run in the daemon's own group without a cap. What does hold: when memory runs out they are ended before the daemon, and
+their end does not stop it (next section).
 
 **A daemon stop stops no pane.** tmux puts each pane it spawns in a `tmux-spawn-*.scope` that is
 `PartOf=` the unit the tmux server runs in, and the daemon's server is born inside the daemon's own unit. So
@@ -116,7 +113,7 @@ into `<product>-tmux-<nonce>.scope` in its own slice, then waits until the move 
 is therefore `PartOf=` that scope, which lives as long as the server, and a daemon stop or restart stops none of them. The
 daemon names the manager's bus itself (`busctl --address=…`, from its own `DBUS_SESSION_BUS_ADDRESS` or
 `XDG_RUNTIME_DIR`), because a child of the daemon is given neither variable, and Terminals' manifest declares `busctl` for
-exactly this one call (`StartTransientUnit` with `PIDs=`). The limits tick still looks every 30 s as a backstop, and a
+exactly these calls (`StartTransientUnit` with `PIDs=`, and `AttachProcessesToUnit`). The limits tick still looks every 30 s as a backstop, and a
 server it cannot move is said in the daemon log and in the doctor (`tmux-scope`) with the reason, because then a daemon stop
 WOULD stop its panes. A failed move is believed for 60 s (two ticks): a wedged user manager costs one wait a minute, not the
 10 s `busctl` timeout on every pane, job and ferret open, and the pane still starts meanwhile. The guard is in place from the
@@ -124,6 +121,26 @@ first instant of boot (a command that starts the server before the host's facts 
 no bus (a container: neither variable), nothing is started or moved and the doctor row says so instead of warning. Declared gaps: the server now outlives its last pane (an idle empty server is the price of never
 having a pane born before the move), and a server reborn by a path that does not go through the terminal port is in the
 daemon's unit until the next tick.
+
+**A pane tmux took out of its ferret's group is put back, or said.** tmux built with systemd support gives each pane a
+`tmux-spawn-*.scope` of its own, and our wrapper (`systemd-run --scope --slice=<the ferret's slice>`) puts the same pane in the
+ferret's scope: the later of the two wins. About 1 pane in 100 on a busy computer ended in tmux's scope, outside the ferret's
+memory cap, CPU share and own kill, and nothing said so. The wrapper cannot know whether the tmux in use does this, so the START
+looks, in the pane's own cgroup file: first it waits while the pane still runs the launch wrapper (`env`, then `systemd-run`, the
+same process number) and looks every 250 ms, 60 s at most, because a slow wrapper is not a stray (after 60 s the pane is "not
+known" and one line goes to the daemon log); then it looks, and again 1.5 s later. Only a pane that stands in a `tmux-spawn-*.scope`
+is ever moved; any other foreign group is left where it is. A pane in tmux's scope is moved with the user manager's own call (`StartTransientUnit` with `PIDs=`, into a NEW scope of the same slice, so the same limits hold), the pane
+ALONE, so a child that ended meanwhile cannot make the manager refuse it. The pane's start time is read at the first look and
+every later read must match, so a reused number is never moved. Once the pane stands in its new scope the answer is always
+"moved": the processes under it that are still in the old group are attached afterwards (`AttachProcessesToUnit`; a refused call
+is tried once per child) and what cannot follow is one line in the daemon log, never a stray. The pane is looked at again after the call, for up to 10 s because the manager does the move as a job: an accepted call proves
+nothing, only the cgroup file does. A stop then reads the
+NEW scope. A pane that is still not in its scope is said in the daemon log and as a warning on the `tmux-scope` doctor row, naming
+the ferret (a ferret that does not run any more is left out: only a later start clears it); a pane that ended meanwhile is not said; a place that cannot be read is "not known", never "ok". Nothing is killed
+or restarted. Where limits are off, or the system is not Linux with cgroup v2, no pane is wrapped and nothing is looked at.
+Declared gaps: only a ferret's own pane is looked at (an agent's terminal and a job are not yet), and the look takes place after
+the start returns and is made ONCE (tmux asks for a pane's own scope once, so a pane taken out again seconds after the look was made would stay out and nothing would say it), so for about a second and a half a stray pane is outside its group, a ferret that strayed before an update is
+seen only at its next start, and a daemon restarted during the look leaves the pane where it is until that ferret's next start.
 
 ### macOS (no cgroups)
 
@@ -197,6 +214,62 @@ by systemd when the ferret ends (an empty slice stays active). Two things keep t
   name maps to a ferret **this** daemon knows and knows to be ended — an older daemon's, or a stranger's, never — and never the
   fleet's or the browser's. The ferret's launch lock is shared with the launch planner, and a launch in the last ten minutes
   blocks removal (the real scope starts just after the plan). A refusal is retried after 5 minutes, doubling to an hour.
+
+## Who is ended first
+
+Limits keep ferrets below what you can spend. This is the second net, for when memory runs out all the same: something outside the
+limits grew, limits are off, or the computer cannot enforce them. Linux then ends one process, the one with the highest score: its
+share of the memory in thousandths, plus its number in `/proc/<pid>/oom_score_adj`. Under systemd's user manager everything begins
+at 200, the daemon and the ferrets alike, so the biggest was ended, and that is often the daemon. The numbers now (`END_ORDER` in
+`packages/std/src/end-order.ts`):
+
+| Who                                                        | Number      | Set by                                                                         |
+| ---------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------ |
+| speech (the voice host)                                    | 1000        | itself, at its start; the next use starts it again                             |
+| a ferret, its terminals and jobs, the daemon's children    | 800         | `choom -n 800` in front of the command; the daemon for a child it starts       |
+| a terminal or job a person opened                          | 500         | `choom -n 500` in front of the shell                                           |
+| the daemon's helpers (`fyd tails`, `fyd work`)             | 300         | the daemon, when it starts them                                                |
+| the daemon, and the terminal server that holds the ferrets | 100 or less | the daemon lowers itself at its start (never up: by hand from a shell it is 0) |
+
+- **It needs no sudo, no systemd and no cgroups**, so it also holds in a container, for `fyd` started by hand, and with
+  `enabled: false` (it is not a limit). A number that cannot be set changes nothing and fails nothing.
+- **Everything a process starts inherits its number.** The Warden keeps the daemon's.
+- **Ferrets that ran before an update** get it from the new daemon at its first look, half a minute after it starts, with everything
+  under their pane. Terminals, jobs, Chrome and ferrets without a pane (the ACP runner) that ran already get it at their next start.
+- **A container with a number of its own** (`--oom-score-adj`) allows nothing below it. Each number is proven before it is used, so a shell
+  that may not have 500 starts without one.
+- **A `fyd` that a ferret starts for a test** lowers itself too and then stands beside the real one. That is only for people who build Ferretry.
+- **It is an order, not a lock.** A program of the same user may lower its own number again (down to 100 under systemd). Chrome does it
+  for its page processes: they stand at 300, still before the daemon.
+- **One program's end no longer ends the ferret.** Its scope says `OOMPolicy=continue` too, so a test that runs out of memory ends with 137 and
+  the agent goes on and reads it. A scope takes that word from systemd 253 on; an older one refuses it, so it is proven first and left out.
+- **Nor does it end all ferrets.** The scope of the terminal server says the same: a program a ferret started in its first instant can stay
+  in that scope, and systemd stopped the server, and every ferret with it, when such a program was ended. A server that ran before an
+  update keeps its old scope until the computer is started again: it lives on without ferrets, so stopping them all does not help.
+- **With limits off, a ferret's pane has only tmux's own scope**, which keeps systemd's rule: a test that is ended there can end that one ferret.
+- **A helper's end no longer stops the daemon.** systemd's own rule for a unit is `OOMPolicy=stop`: when one process of it is ended for
+  lack of memory, the whole unit is stopped. Speech and Chrome are such processes, so the unit says `OOMPolicy=continue`. A daemon that is
+  itself ended is started again by `Restart=always`.
+- **Ubuntu's desktop also runs `systemd-oomd`**, which ends whole groups under memory pressure and does not look at these numbers. The unit
+  says `ManagedOOMPreference=avoid`, which it honours for memory pressure. For a full swap it honours that only from root's units: declared gap.
+- **`fyd.service` is written anew at every `fy daemon install`, start and update**, as before. Your own lines belong in a drop-in
+  (`systemctl --user edit fyd`): that is never touched, and it wins.
+- **Not there:** macOS has no such number; a Linux without `choom` (util-linux) starts ferrets as before.
+
+## When the disk is nearly full
+
+New ferrets that nobody pressed for (a helper, a loop, the board) wait while **both** are true of the disk Ferretry's state lives on: under
+**5 %** of it is free, and under **20 GB**. They go on when 6 % **or** 24 GB are free again. So a big disk is judged by the room it has (5 % of
+1.9 TB would be 95 GB), a small one by its share. A ferret you start yourself always starts, and one that runs is left alone.
+
+| disk   | they wait under | they go on at |
+| ------ | --------------- | ------------- |
+| 100 GB | 5 GB            | 6 GB          |
+| 400 GB | 20 GB           | 24 GB         |
+| 1.9 TB | 20 GB           | 24 GB         |
+
+The refusal, the notice and Usage's System page say what is free and what they wait for ("19 GB free, new ferrets wait for 24 GB"). A disk that
+cannot be read holds nothing. The rule is `packages/core/kernel/host/lib/disk-start-hold.ts`.
 
 ## Worked example
 
@@ -329,12 +402,13 @@ as "waiting for the machine to be less busy". The file is read off the main thre
 A ferret in line:
 
 - it gets its real id and callsign at once, and `fy new` answers at once with
-  `queued nova (<id>): waiting for memory: 2 ahead of you`;
+  `nova waits for memory, 2 ahead of it. It starts by itself, and you are told when it does.` (the last half only when the
+  ferret has a lead, which is who the line tells), then how to wait for it or cancel it;
 - the line is **first come, first served**; every 5 seconds the daemon looks at the load guard and, when it is no
   longer holding starts, starts the **oldest** one (one per look, so the guard has re-read the machine before the next);
 - when it starts, the ferret that asked gets **one message**: `nova started after waiting 6 min for memory.`;
 - `fy stop <id>` cancels it before anything launches; its lead ending cancels it too (it would report to nobody);
-- it is visible as the words **waiting for memory: 2 ahead of you** in `fy new`, `fy ps`, `fy status <id>`, the
+- it is visible as the words **waits for memory, 2 ahead of it, starts by itself** in `fy new`, `fy ps`, `fy status <id>`, the
   app's ferret list and `fy daemon status` (`start line  3 waiting …`);
 - it survives a daemon restart (its request is a `start-queue.json` beside its record, `0600`; the line is rebuilt
   from those files and a restart releases nothing by itself);
@@ -344,6 +418,170 @@ A ferret in line:
 and the Warden's, the board's and loops' starts are **never** put in line either: they keep today's behaviour. At most 200 starts wait; the 201st is refused as before. The per-lead limit (`limit_reached`) and
 `depth_exceeded` are still refusals. The plan this was cut from, and what v1 left out, is
 [design/ferret-capacity.md](design/ferret-capacity.md).
+
+## pkill and killall
+
+A ferret that cleans up with `pkill -f nothing` used to end other ferrets' processes: the real `pkill` judges the whole
+computer. Every ferret now finds Ferretry's own `pkill` and `killall` first, with the gaps below. They ask the real `pgrep` which processes match,
+look at **each match's own cgroup**, and send the signal only to those in **this ferret's own slice**
+(`ferretry_fleet-<escaped id>.slice`, compared as one whole path step, so ferret `a1` is not `a10`). Who the ferret is comes from
+the script's own cgroup, never from an environment variable. What it leaves, it says:
+
+> Sent TERM to 2 of yours. Left 19 that are not yours: 17 belong to other ferrets, 2 are not a ferret's. If one of them really
+> has to end, name its number to the person and ask.
+
+"Sent" is not "ended": a signal can be ignored, and the real `pkill` does not wait either. The exit code is 0 only when a signal
+went out, none failed and nothing was left; with no match it is silent and 1, like the real one (`killall` says
+`<name>: no process found`, silent with `-q`).
+
+**How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
+own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
+their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
+Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
+the person's breaks the other form) to the environment file Claude names (`CLAUDE_ENV_FILE`), and two small functions.
+`_fy_own_front` puts our folder first on `PATH` when it is not first and remembers what `PATH` was and what it made of it: called
+once, and under zsh added LAST to `chpwd_functions`, so it runs again at every `cd` inside a command. `_fy_own_back` is added
+FIRST: when `PATH` is still exactly what `_fy_own_front` made, it gives the old one back, so the person's functions (a direnv helper)
+look at the `PATH` they would see without us; a `PATH` anyone changed since is never touched. Both stand back when the `cd` comes from
+inside another `chpwd` function (a name on `funcstack` is in `chpwd_functions`: the helper runs `cd` in a subshell to ask direnv, and
+would otherwise cache our `PATH`); a ferret's own `cd`, also in `( cd )`, `$( cd )`, a function of its own or an `eval`, is acted on.
+That sign needs zsh's `zsh/parameter` module, tried silently. A zsh that is installed where it was built for loads it (a system zsh, a Nix one);
+where it cannot load (a zsh that was unpacked and not installed, so its module folder is not where it looks) they act as if they had no sign, and one ordinary
+`cd` row, `cd B && cd A && cd B` in one command, then costs more direnv reloads (24 against 12 measured): only slower, nothing breaks and
+the other rows are equal. A helper that is the function `chpwd` itself, not an entry in `chpwd_functions`, runs before
+ours and may reload more often. Each is there once however often the
+file is read. A function is not inherited by a new shell, so without this a
+`bash -c`, a script or a `bun`/`make` task would find a person's own `procps` first (a Nix wrapper's, or a project's through direnv).
+The order is a fact about Claude, not something we arrange: it writes one file per start hook and reads them in order, the person's
+own settings hooks before the ones of `--settings` (measured 20 of 20 starts with Claude 2.1.353, also with a slow hook of the
+person's and on resume), so at the start ours runs after a person's direnv helper, and at a `cd` our `_fy_own_back` runs before the helper and
+`_fy_own_front` after it: the helper reloads exactly as often as without us (counted, not timed: 20 commands in the start project,
+20 `cd B && …`, 20 alternating, `cd B && cd A && cd B` in one command, and leaving a project for a folder with no `.envrc` and
+back, from outside and in one command — equal with and without us, 0 where it is 0 without us). A helper that adds itself to
+`chpwd_functions` after this file was read comes after `_fy_own_front`, sees our `PATH` and may reload more often: that is not
+cured. If ours ever came first, only a `cd` into another direnv project falls back to what it was before; nothing breaks. `PATH` afterwards is our folder and exactly what
+was there, in the same order, none lost and none twice; a folder that is gone leaves it as it is; the function and its variable
+carry our `_fy_` prefix. Only our own folder and that one per-session file are written; the person's `.zshrc`, `.bashrc`,
+`.profile`, `.envrc`, `~/.claude` and `~/.codex` are never touched.
+
+**Terminals and jobs a ferret opens.** The same files come first on the `PATH` of a terminal or job an **agent** opens (a
+limited job), through the one member `ownKillFolder` of Ferrets' port: Ferrets owns the files and names the folder, Terminals
+keeps no copy. The `PATH` is composed as a pane's is: ours, then the `PATH` of `terminals.yaml` if it sets one, else the daemon's.
+A person's own terminal is never touched. If Ferrets cannot make sure of the files the terminal still opens, with one log
+line. Terminals already open keep what they have.
+
+**Behind a start file that rebuilds `PATH`.** A terminal or job an agent opens is a login shell, and a profile that builds `PATH`
+from nothing (Debian's `/etc/profile` does) would put the real tools first again. So these also carry the two functions bash reads
+from its environment, `BASH_FUNC_pkill%%` and `BASH_FUNC_killall%%`: a function is found before any `PATH`, so a `bash -c`, a script
+or a nested bash below the login shell still takes ours (a bash script, not a `#!/bin/sh` one). One function in Ferrets writes the text (a folder with a space or a quote
+is quoted), and the open never fails because of it. A terminal gets them through `tmux new-session -e`; a job's wrapper runs under
+`/bin/sh`, which can be `dash` and drops such names from its environment, so the job gets them as two words and its login shell is
+started through `env`. Nothing of this is set for a person's own terminal or job, in the daemon's
+own environment, or in a ferret's own pane (its start passes through a `/bin/sh` that would drop them).
+
+**Never sent a signal, although own:** the script, its helpers and the shells above it (neither counted nor said); the harness,
+found from its **group**: the oldest process of each harness scope of the ferret's own slice whose parent is the `tmux: server`
+(the pane's process is started by tmux; a leftover of an older scope after Restart CLI was handed to systemd and is not a harness,
+so it can be ended). From the harness's process down the chain, the first process that is not a shell is the harness proper
+(a wrapper script that does not `exec` is a shell): it and everything it runs for itself that is not a shell (MCP servers, the
+Codex app-server, `fy mcp serve`) are spared, and only the shell directly below it is a tool command that may end. Every
+`tmux: server`; this home's daemon (by number and start time) and what it started that stands in its own cgroup (the voice host).
+These are said once as "Left 1 that keeps this ferret running." When the harness is above the script and a signal went out, it is
+not said (a common word on its command line would report it every time); when nothing went out, it is. A harness that is started through a
+launcher runs as `node` (or `bun`, `MainThread`) then `codex` or `claude` (npm's Codex launcher, 0.170.0, replaces node with the native binary through `process.execve` where Node has it (22.15 and later): measured on Node 24, the harness is plain `codex`; on an older Node the launcher spawns it and stays as its parent, which is the case this rule is for, tested with stand-ins only): when the first non-shell is one of those three and the next
+process's name begins with `codex` or `claude`, that one is the harness. Only below a node-like process is a name matched: a Nix
+copy is called `.claude-unwrapp` and is found by its parent, not by its name.
+
+**When no harness can be named, nothing is sent.** If the harness scopes list processes we can see but none has the tmux server as its
+parent, and no entry is `0`, the harness itself would count as the ferret's own, so the script says "this ferret's own harness could
+not be found, so nothing was sent" and stops. Codex in auto mode (workspace-write) runs commands in its own process namespace:
+`cgroup.procs` there lists `0` for what it cannot see (measured: `0 0 0 1 2 3 10 0 39 40 41`, the zeros being Codex itself), so the
+harness cannot be hit, a dev server the command started ends, and another ferret's process with the same word is not even visible.
+Codex's sandbox needs bubblewrap: without it Codex 0.170.0 refuses every command (exit 101, "bubblewrap is unavailable"), so there is
+no run without a namespace in that mode. With sandboxing off (`danger-full-access`, the skip mode) the harness is visible as
+`codex` under the tmux server, a tool command is `sh` below a `bash` below it, and the dev server ends.
+
+**Options.** An exact list, everything else (a shortened long option included) is refused by name and nothing is sent: for
+`pkill` `-f -x -i -u -U -g -G -P -t -s -r`, their long forms, `--`, one pattern and a signal (`-9`, `-TERM`, `-SIGTERM`,
+`--signal`); for `killall` `-q -r -e -I -u -s --` and a signal. `-v`, `--inverse`, `--cgroup`, `--ns`, `-c`, `-l`, `-a`, `-d`,
+`-n` and `-o` are refused: they turn the choice round, change what `pgrep` prints, or pick "the newest of all". A `pgrep` line
+that is not digits only refuses everything. Signals are the usual names and numbers up to 99.
+
+**With limits off, on a Mac, without Terminals:** there is no slice, so nothing is sent and it says so.
+
+**Plain `kill` (Claude's own shell).** The same hook appends one more function, `function kill`, that stays in the shell (job words such as `%1`
+live only there) and asks a small `sh` program of ours, `kill-look` (in a folder of its own, `state/agent-homes/kill-look`, never the `PATH`
+one), which of the NUMBERS of the line it must leave alone; then it runs the shell's own `builtin kill` on the rest, words and order
+unchanged (when something is left out, what stays always gets the signal named, TERM when none was written, and a `--`, so a later `-9`
+can never become the signal). The program only reads and prints. It protects: systemd (found by what the process is, never by its number), every `tmux: server`,
+this home's daemon (number and start time) with what it started in its own cgroup (the voice host), **every process in another ferret's
+group** (its shells, servers, tests, harness and Codex: the one group rule `pkill` uses, one text in `group-rule.ts`), the operand `-1`,
+and a process group that holds any of these. A ferret's own group and background jobs, a person's own shell and a process in no ferret's
+group are free. A process whose group cannot be read is refused only when its environment names another ferret (`FY_SESSION_ID`,
+compared and never printed). Only the signal place is read for a skip: a first word `-X`, or `-s X` / `-n X`, then one optional `--`;
+signal 0 and `-l` / `-L` there never ask, and neither does a line of job words. Every other word that holds a digit and is no job word goes
+to the program, which reads it as bash does (blanks round it, a plus or zeros in front, e.g. `"   1181"` from `$(ps -o ppid= -p …)`) and
+answers with the word's place in the line (`R 3`), never its text. One look per line however many numbers (120 numbers,
+100 protected, all 100 stay), limited to 3 seconds where `timeout` exists. A mixed line runs for what is free and says, in one line,
+whose the others are and the way (`fy stop <id>` for your own child, else your lead or the agenda), and the exit code is 1:
+
+> kill: left 1 alone: 4242 (ferret my0x-abc). A ferret that is your own child: fy stop <its id>; any other: ask your lead or the agenda.
+
+In doubt (the program is missing, fails, is slower, or its answer was read in part) the real kill runs and one line says the look could not
+be made. Linux only (it reads `/proc`); a ferret without a slice of its own (the Warden, limits off) is told from other ferrets by the
+`FY_SESSION_ID` of its shell, so the rule about other ferrets holds for it too. A process group is read with the real `pgrep -g` where
+there is one that knows it, else by a pass over `/proc`.
+**Not covered, said so:** a child that calls `kill` itself, `/bin/kill`, `env kill`, `xargs kill`, `sh -c` and scripts, and Codex.
+
+**What it does not stop** (it stops accidents, not intent): `/usr/bin/pkill` by its path, `sudo`, a plain `kill` of any other shell (Claude's own is covered above),
+`kill $(pgrep …)`, `systemctl`, `tmux kill-server`, docker. A second command of the same ferret that only _mentions_ a word
+(`bash -c` holds the whole command text, so `pkill -f vite` matches another own `bash -c "…vite…"`) is own and is sent the
+signal. A program in the ferret's own `tmux new -d` may sit outside the slice and is left, called "not a ferret's". Under
+Claude, on a computer where `claude` comes through a Nix wrapper that puts another `procps` first, or in a project whose direnv puts
+its own first, a new shell (`bash -c`, a script file, `bun`/`make` tasks, `xargs`, `timeout`) takes OURS, because the hook puts our
+folder first on `PATH`; `command pkill` and `env pkill` look on `PATH`, so they take OURS too; only a path (`/usr/bin/pkill`)
+takes the one it names. Codex: the pane's `PATH` carries ours only where the launch pins it; elsewhere a person's own shell file that
+rebuilds `PATH` wins. For the terminals and jobs a ferret opens (a login shell), the functions above hold with bash behind a profile
+that rebuilds `PATH`. **Still open, and said so:** in a terminal or job an agent opens, a program that looks on `PATH`, or starts
+`pkill` itself, behind a rebuilt `PATH`, in bash too (`command pkill`, `env pkill`, `xargs`, `timeout`: a function is not seen by
+them); zsh as the login shell on Debian (zsh ignores the variable and its start file rebuilds `PATH`); `sh -c` and a script with
+`#!/bin/sh` there (dash does not read the variable); under Claude, `bash -l` behind a start file that rebuilds `PATH`, `nix develop
+-c` and `direnv exec` (they build a `PATH` of their own below the hook); Codex when a person's start file puts another folder with a
+`pkill` first; a person's own function or alias called `pkill` (theirs wins, rightly); a terminal opened before the daemon had the
+folder keeps what it has. An agent a person starts by hand with a runtime's command in their own terminal is refused `pkill` and
+`killall` there, because the runtime's own settings keep the ban and that agent is not a ferret, so it has no Ferretry `pkill` to use.
+
+**A start never gets a poorer `PATH` because of this.** The part puts our folder first and the daemon's own search path behind it. When the daemon's own search path cannot be read or is empty, the part is left out (no `PATH` is set by it, one log line says so) and the ferret starts exactly as it would without this feature, with the real `pkill`. The terminals and jobs a ferret opens follow the same rule: with no `PATH` to put behind our folder, nothing is put first. The folder holds `pkill`, `killall` and `fy` and nothing else. The third file is named by the identity's client name (`fy`) and is two lines that `exec` the client this daemon belongs to by its absolute path: the one BESIDE the running daemon, the install's link and not the store path behind it, and never one found on a `PATH` (a computer with version 4 beside 5.0 would give the wrong one, and a daemon started inside a ferret has our own folder on its `PATH`). A ferret therefore never runs another client that stands earlier on its `PATH`. It is written at boot and at each launch, so a ferret that lives on follows an update. Where no client lies beside the daemon (one run from source), the two others only are written, with one log line; where a file of ours already stands, it says on standard error that the client is not installed beside the daemon any more and ends 127 (never a dead path, never another client).
+
+**What is ours and what is not, behind another `procps` (a Nix wrapper's, a project's through direnv, or a person's start file).**
+
+| the call                                                             | Claude, zsh or bash tool shell | Codex, when a start file or a helper puts another `pkill` first |
+| -------------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------- |
+| `pkill` typed                                                        | ours (function)                | **the real one**                                                |
+| `bash -c "pkill …"`, a `#!/bin/bash` or `#!/usr/bin/env bash` script | ours (`PATH`)                  | **the real one**                                                |
+| a `#!/bin/sh` script, `sh -c`, a `bun` or `make` task                | ours (`PATH`)                  | **the real one**                                                |
+| `cd other-project && …` in the same command                          | ours (zsh follows the `cd`)    | **the real one**                                                |
+| the person's own function or alias `pkill`                           | theirs wins, rightly           | theirs                                                          |
+
+Still the real one, not a Claude tool shell: `bash -l` behind a start file that rebuilds `PATH`, `nix develop -c`, `direnv exec`.
+Codex stays open: it has no session file to write to, and its login shell reads the person's start files after ours.
+
+**Doctor.** The `own-kill` row of Ferrets' doctor runs nothing and reads no start file. It says ok, with the same sentence as
+the doctor shows (ours first under Claude, also behind a Nix wrapper or direnv; where a start file or a program builds `PATH` from
+nothing the real ones can come first again); warns, with the reason and what to do, when the folder is not a plain folder only the person can change or a
+file cannot be written; and is not applicable when ferret limits are off, or on a computer that is not Linux ("only on Linux:
+a ferret has no group of its own here, so they send nothing").
+
+**Measured, and not.** Run on test servers with real systemd scopes named as Ferretry names them, a stand-in `tmux: server` as the
+harness's parent (a real ferret's was read: parent `tmux: server`, harness `.claude-unwrapp` under Nix, `claude` from npm), a real
+tmux in a `t` scope as the agent terminal, an MCP server of the harness, and a second ferret in its own slice: Claude Code 2.1.327
+and 2.1.353 under bash and under zsh, five rows each (a dev server started with `&` ends; the harness and its MCP server live; the
+other ferret lives; a program in the agent terminal ends when asked from Claude's Bash; the harness lives when asked from the
+terminal): all pass. Codex 0.170.0 in auto mode, with the sandbox off, and installed with npm. With the real `procps` first on `PATH` (a Nix wrapper's doing) and the
+product hook on, our function still wins in bash and zsh for `pkill` typed in Claude's Bash; a new shell (`bash -c "pkill
+…"`) took the real one before `_fy_own_front` and takes ours with it, measured in the five ways of the table below. The
+harness's parent was a stand-in called `tmux: server`; the real parent was only read on a live ferret. Not measured: a
+nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex TUI, a Debian image.
 
 ## Declared gaps
 

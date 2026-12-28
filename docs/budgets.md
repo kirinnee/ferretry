@@ -7,8 +7,9 @@ A login can carry a **daily and/or weekly budget in US dollars**, each with two 
   auto-resume or migration onto it. Ferrets already running on it keep going.
 - **Hard limit** — once they have spent at least this much, the daemon also **stops the ferrets running
   on it**: each is interrupted, then stopped with its turn saved, so it can be resumed after the reset or
-  moved to another login. The owner gets **one** notification with a ping per login per period (an agenda notice
-  naming the login, the limit, the ferrets stopped and how to go on), and each stopped ferret's **lead** is told once.
+  moved to another login. The owner gets **one** notification with a ping per login per period per hard limit (an agenda notice
+  naming the login, the limit, the ferrets stopped and how to go on), and each stopped ferret's **lead** is told once. The
+  notice **closes itself** when it is no longer true (below).
 
 A day resets at local midnight and a week at Monday 00:00, in the budget's owner-approved time zone.
 
@@ -47,14 +48,20 @@ ever moves it (the next section's last paragraph).
 ```yaml
 # config/usage.yaml
 budgets:
-  claude-liftoff:
+  claude-office:
     daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
     weekly: { trigger: 150, hard: 200 } # either period may be left out
 timeZone: America/Los_Angeles # IANA; absent: the host's own zone
 ```
 
 `fy config check` refuses a period with neither level, a hard limit below its trigger, an amount that is not
-positive, and a zone `Intl` does not know. A budget can sit on any login. On a subscription login (Claude
+positive, and a zone `Intl` does not know. **Limits live in one place: this file.** A `budget` key in a login's own file (`config/logins/<id>.yaml`) is still allowed by
+its schema, but nothing measures it: the meter reads `usage.yaml` only. So a save that puts or changes one is **refused**, at every door
+that writes for somebody (a ferret's config tool, `fy config`, Settings › Files, the Logins and Runtimes routes), by one rule in the
+kernel's config service (a def's `refuses`); the sentence names the login and the exact lines to write here. A login file that
+**already** has one keeps loading and everything else in it is in effect; `fy config check` and Settings show one warning, "This limit is
+not in effect", with the same lines and the fix (write it here, then take `budget` out of the login file). Taking it out, or leaving it
+untouched in a save, is accepted and loosens nothing, so it never waits for the owner. A login that arrives by a copy from another computer or by the import of this machine's own setup comes without limits (a copied login travels as a descriptor of harness, label and email, and the import writes only the environment), so no copy is ever refused for one. A budget can sit on any login. On a subscription login (Claude
 Max, Codex plans) the amount is what the same requests would cost at API prices, so it works as a usage
 throttle rather than a bill.
 
@@ -87,6 +94,13 @@ form in the app does the same: its fields are what is in effect, and a waiting v
 when a call failed. Exit 0 when what was asked IS in effect (a problem elsewhere in the file is said first and does not fail
 it); 1 when it is held or a call failed.
 
+**Run by a ferret**, the same verb reads `GET /v1/usage/budgets` through the schemas (the owner's view, else the ferret's
+`{budgets:[{login, paused}]}`, which carries no limit and no etag). Any change (`--clear`, a level, `--time-zone`, also with
+`--dry-run`) sends nothing and says "Only the owner can change a budget. Nothing was changed." with one way on (exit 1). A plain
+read says only paused or not, and for a login that is not in its answer that a ferret sees only the budgeted logins its own
+ferrets run on, never an amount, a limit or "no budget"; `--json` carries `login`, `seen` and (when seen) `paused`. An answer
+of neither shape is a plain sentence and exit 1. The owner's output and exit codes are unchanged.
+
 **"In effect" is what the kernel says, never the meter.** `GET /v1/usage/budgets` answers `limits` (and `timeZone`, `publicFeed`)
 from the version of `usage.yaml` in effect, with the `etag` of the text on disk they were read with, and `budgets`, the METER
 (spend, level, pause: the last measurement, which lags a save). A save is built on `limits`, never on the meter, and always
@@ -97,20 +111,22 @@ a stale copy. **One case is left open:** a confirm puts a waiting text into effe
 ### Who may change it
 
 Lowering or adding a limit **tightens** spending and applies at once. Raising a limit, removing one,
-removing a period or the whole `budget`, and **any** change to the budget's `timeZone` **loosen** it: the
+removing a period or the whole `budget` of `usage.yaml` (a `budget` in a login file is no limit: it loosens nothing), and **any** change to the budget's `timeZone` **loosen** it: the
 edit is held and the tighter version stays in effect until the owner confirms it (`fy config confirm`, or a
 passkey in the app), exactly like every other loosening
 ([config-files.md](config-files.md#how-a-file-is-read)). The first budget zone set, one changed and one removed
 are all held: moving a reset boundary could otherwise lift an over-budget day's hold. A device report writes
 no config file at all and cannot do that.
 
-A budget can also be taken away without touching `budget:`, so these are held as removals too:
+A budget can also be taken away without touching `budget:`, so this is held as a removal too:
 
-- **deleting the login file** of a login with a budget (with or without its runtimes) — and a login made
-  again under the same id is judged against the one still in effect, so delete-then-recreate cannot drop it;
-- **moving a runtime off a budgeted login** — its `credential` re-pointed, or its file deleted. A budget
-  counts the spend of the runtimes on its login and stops their ferrets, so a runtime that leaves takes its
-  week of spend and its running ferrets out of the budget's reach.
+- **moving a runtime off a login** (any login: the file judge cannot see which logins have limits, so it fails closed) — its
+  `credential` re-pointed, or its file deleted. A budget counts the spend of the runtimes on its login and stops their ferrets, so a
+  runtime that leaves takes its week of spend and its running ferrets out of the budget's reach.
+
+**Deleting a login's file** waits for the owner as well, every time: the file judge cannot see whether `usage.yaml` names a limit for
+it. The limit itself stays in `usage.yaml` attached to that id (the meter goes by the stored id), and applies to a login made again with
+the same id.
 
 The owner's own reviewed changes (`fy login rm`, `fy runtime rm`, a runtime's login changed in the app) are
 acknowledged as they are applied and are not asked about again.
@@ -209,7 +225,7 @@ request in flight: each check judges what the check before it asked to be read. 
 | ------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `fy new`, `fy start`, resume, revive, auto-resume | Refused: the login is published unavailable, with the reason         | Same                                                                        |
 | `fy recommend`, Pack routing                      | Skipped; a Pack start that names it is refused with `over_budget`    | Same                                                                        |
-| Warden autoMigrate, `fy fleet recommend`          | Skip it                                                              | Same                                                                        |
+| Warden autoMigrate, `fy recommend`                | Skip it                                                              | Same                                                                        |
 | Ferrets already running on it                     | Keep running                                                         | Interrupted, then stopped with their turn saved                             |
 | The owner                                         | Sees the state on the login (app, `fy login check`)                  | One notification with a ping, naming the ferrets stopped                    |
 | The leads of the ferrets stopped                  | Nothing                                                              | One line per lead per login per period; none for a ferret with no live lead |
@@ -220,14 +236,24 @@ A login held by its budget uses the same "published unavailable, with a reason" 
 reason names the limit and the reset, never the running amount, so a fleet is republished only when a login's
 standing changes.
 
-**What the owner is told, once.** The hard-limit notice is ONE Asks notice (raised once per login per period under the
-key `budget:<login>:<period>:<reset>`, so a restart or a second tick never raises it again) with a ping. It names the login,
+**What the owner is told, once.** The hard-limit notice is ONE Asks notice (raised once per login per period per hard limit under the
+key `budget:<login>:<period>:<reset>:h<limit in cents>`, so a restart or a second tick never raises it again, and a second,
+different limit reached in the same period is a new notice) with a ping. It names the login,
 what it spent against which limit, the ferrets stopped, when the period resets (in the budget's time zone) and the ways on:
 start the same work on another login, wait for the reset and `fy resume <id>`, or raise the limit with
 `fy login budget <id> --daily-hard <amount>` (or `--weekly-hard`; a raise waits for the owner's confirmation).
 
+**The notice closes itself.** Every tick Usage reads its own open limit notices and closes (as withdrawn, telling nobody) each one
+whose limit no longer holds: that login is no longer past THAT hard limit for THAT period because the limit was raised and is in
+effect, was removed, the period reset, or the login has no budget any more. Passing the new limits' trigger does not keep it open.
+Nothing is closed on missing data: a login not measured completely (a ferret not read, a pause restored after a restart, no read yet),
+a configuration that cannot be read, or Asks being off leaves the notice as it is, and an item the owner answered or dismissed is never
+touched. A raise that still waits for the owner's confirmation changes nothing here. Told keys written before the limit was part of
+the key (`login|period|start`) are not carried over (the owner is told once more at an update, at worst, and the file is never reset), so an old key never hides a later, different limit; an open item of an earlier build (no amount in its key) closes as soon as the item of this build stands for the same period. A usage.yaml that is not in effect (no file) closes nothing, and one that is broken with no version ever accepted skips the tick (the budget keeps what it holds).
+Known limit: raising a limit and then going back to the earlier one in the same period does not tell the earlier hit again.
+
 **What each lead is told, once.** The Warden hears `usage.budget-reached` and tells every stopped ferret's live autonomous
-lead ONE line per lead per login per period, naming that lead's stopped ferrets, the limit and the reset (the Warden's
+lead ONE line per lead per login per period per hard limit, naming that lead's stopped ferrets, the limit and the reset (the Warden's
 lead-telling, deduplicated and kept across a restart). A ferret with no live lead (a top-level ferret, an interactive lead, a
 lead that has finished) is skipped: the owner already has the notice above, and no second owner notice is raised for it.
 
@@ -260,11 +286,57 @@ same work on another login (it names one that is not held), or wait for the rese
 who wants an existing ferret on another login moves it with `fy ferret move <id> -a <runtime>`. A ferret stopped for its budget is not
 a crash: the Warden does not revive it and auto-resume after a restart skips it.
 
-The budget check runs on its **own timer**, not the Warden sweep, so it holds with the Warden switched off, and
-the hard stop never waits on the publish: a fleet that will not publish (a broken runtime elsewhere) does not
-keep a login's ferrets running past their hard limit. A check whose inputs cannot be read — the published
-manifest, the sessions, the prices — is skipped whole: the last standing and holds stay, rather than reading as
-nothing spent and lifting every hold.
+The budget check runs on its **own timer**, not the Warden sweep, so it holds with the Warden switched off.
+
+**The check never hangs.** One step a minute, and every wait inside it has a time limit on the kernel's clock, so one thing that never
+answers can never hold the next minute (a second call used to join the running one, so a stuck wait stopped every later minute until a
+restart). The limits are numbers with a reason: a polite stop takes at most about 12 s today (5 s of grace for the session to end by itself,
+then two steps of 2 s for what is left of its tree), so a stop gets 20 s; the configuration 5 s; the measure 15 s as a whole; the publish
+10 s; no new stop of a login starts after 20 s; every wait is cut to what is left of the step, which ends before 58 s whatever answers. The step runs in this order:
+
+1. **Read the configuration.** One that is late or refuses leaves the LAST limits in force (and nothing is closed on it).
+2. **Measure.** The meter limits each of its own waits (the list of ferrets, the read of the cells, 5 s each; the login histories of every ferret that
+   needs one are asked BESIDE each other within ONE limit of 5 s together, so forty that hang cost 5 s, not 200). A wait that is late is NOT
+   "nothing spent": what was held stays and every login is still counted on. **Before the first whole refresh after a start nothing is measured: every
+   amount reads "at least" and every restored pause stays**, so a first list that is slow, or never comes, can never open a login that was stopped. A list that
+   did not come marks that refresh only (the next one that answers makes every login what it was, no restart needed); a history that did not come leaves
+   what was known and is asked again next time. A measure that is late as a whole is the same: **the old spend stays, but the limits, the periods and the
+   clock are those of now.** A raise by the owner takes effect at once; a period that is over stops nobody on its old spend.
+3. **Stop, and publish beside it.** Every login past its hard limit is stopped at the same time, each login on its own, with 4 workers per login MINUS the stops of
+   that login that never ended (but never fewer than one, so a few stuck stops cannot switch the limit off for the rest), and the publish of the holds runs beside the
+   stops (remember and republish are two waits of their own). A stop that is late counts as not stopped yet for this minute ("could not stop yet") and is looked at again
+   next minute; a ferret the 20 s of starting stops did not reach is NOT counted as failed: it is asked next minute. A wait that ACTS is never started a second time beside one that
+   still runs: a ferret is never asked to stop twice at once, a raise or a publish is never repeated beside itself, the meter never refreshes twice at once.
+4. **Tell the owner, outside the step.** What the stops found is kept, and a telling pass tells one login at a time after the step has ended, each wait (the told
+   record, the last session, the alternative, the raise) within its limit. The one notice goes once every ferret has been asked to stop, or after 3 minutes at the latest
+   (a notice never says "could not be stopped" for a ferret that had only not been asked yet). A ferret stopped in an earlier minute before the notice went is still named.
+   The raise of an item that lands after the minute gave up on it counts as told; a repeated raise that Asks refuses as "this request id was used with other words" (the words
+   change every minute) means the item stands, and the Warden's event and the told record go on from there. The told record has ONE writer at a time, is never reset, and
+   keeps its 14-day clean-up. A told record that does not answer is not "not told": nothing is raised until it does.
+5. **Close old items**, after the telling (a new item first, then the old ones), each wait within its limit, as before.
+
+**A read that never answers is let go.** A wait that only READS (the configuration, the list of what runs on a login, the list of ferrets, the cells, a login history, the
+told record, the list and roster of open notices) is limited per call, and a read that has been out for 3 minutes is let go: its key is free, its late answer is never used,
+and it is asked anew. At most 3 dead ones per key; then one try every 10 minutes; the count goes back to zero with the first answer. Every hang is said once in the daemon
+log ("the wait … has had no answer for N min; it is let go and asked anew") and so is its end ("… answers again"), so a check that went blind is not silent. Without this one
+read that never settles would keep its key busy for ever and the check would be blind (the spend of every login standing still, or nothing on a login ever stopped again)
+until a restart.
+
+**A read that always answers a little too late is not a read that never answers.** Under load a read may answer every time, but after its limit. For what only MEASURES (the
+configuration, the list of ferrets, the read of the cells, a login history) an answer that came late is KEPT and used the next minute when the same question is late again — never one
+older than 3 minutes, and never over a newer one (amounts only grow within a period; the limits, the periods and the clock are still those of now). The list of what runs on one login
+is never taken from an old answer (a ferret may have moved to another login): it gets 15 s instead, which is free inside the minute because it holds only its own login. The
+third late answer in a row of one key is said in the log once, for EVERY wait (the list of one login too: there it says that nothing of it is used). The two reads of the telling
+(the told record and the last session of a login) keep a late answer as well: only this process writes the told record, so a late answer of it is safe, and without it an owner would never
+be told while those reads are slow. A history used from a kept answer is asked again next minute (the ferret may have moved since). A late answer, and a read that refuses, both end the
+count of let-go reads of a key: it is asked every minute again, not once in ten. Without this a check that is always a second too slow would never see a spend and nobody would be stopped.
+
+What is left running after a step (a late stop, a late raise) holds nothing: the daemon's shutdown does not wait for it. Declared: a stop that never ends keeps its ferret out of
+later stops and takes one of the 4 workers of its login until it does (never the last one); a raise that never answers keeps the owner from being told until a restart (the
+stops go on, and no second raise is made beside it).
+
+A check whose configuration cannot be read in time keeps the last limits; one whose sessions or prices cannot be read leaves the last standing
+and holds, rather than reading as nothing spent and lifting every hold.
 Which (login, period) the owner was told about is kept in `<FY_HOME>/state/budget-told.json`, so a restart
 never sends a notice twice, and the daemon also remembers them itself, so a record it cannot write does not
 turn one notice into one a minute. The holds last published are kept in `<FY_HOME>/state/budget-holds.json` and read
@@ -272,11 +344,11 @@ back at boot, so a fleet published before the first count of the week finishes c
 
 ## Where to see it
 
-- `fy login ls`, `fy login check <id>` and `fy credentials` print each budget: spent today and this week on this machine
+- `fy login ls` and `fy login check <id>` print each budget: spent today and this week on this machine
   against the limits, the zone, any unpriced requests, and what holds the login and until when.
 - The app's Settings › Machines › Sign-ins shows the same, with an editor — on a machine that keeps budgets
   (its `/v1/health` lists `login.budget.1`). A machine older than budgets refuses `budget` and `timeZone` as
-  unknown keys, so there the app offers no editor and says the machine needs `fy daemon update`.
+  unknown keys, so there the app offers no editor and says the machine needs `fy update`.
 - `GET /v1/fleet/credentials`: each login's `budget` (`FleetCredentialBudgetSchema`).
 
 ## Code

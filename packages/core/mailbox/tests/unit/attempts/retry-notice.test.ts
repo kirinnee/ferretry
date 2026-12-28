@@ -19,6 +19,7 @@ test('retry notice deduplication is private while the words identify the actual 
       read: async () => ({ id: recipient, teammate: 'Invented Recipient' }),
     } as unknown as ConstructorParameters<typeof AgentSendFailureNotifier>[1],
     'fy',
+    async () => true,
   );
   const row: LedgerRecord = {
     sendId: 'invented-child',

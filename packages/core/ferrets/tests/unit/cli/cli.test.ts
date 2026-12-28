@@ -249,7 +249,7 @@ describe('the ferrets cli half', () => {
     });
     const before = calls.length;
     expect(await verb('new [words...]', ['look'], { auto: true, runtime: 'codex-beta' })).toBe(2);
-    expect(err.at(-1)).toContain('--auto picks the runtime');
+    expect(err.at(-1)).toContain('--auto picks the runtime and the login');
     expect(await verb('new [words...]', ['look'], { cwd: '/abs' })).toBe(2);
     expect(err.at(-1)).toContain('name a --runtime, or pass --auto');
     expect(calls).toHaveLength(before);
@@ -285,10 +285,11 @@ describe('the ferrets cli half', () => {
   test('D-51 fy new --parent <id> sends the parent, as fy start does', async () => {
     const { verb, calls } = run({ [FERRET_ROUTES.start]: { id: 'kid' }, [FERRET_ROUTES.get]: ferret });
     expect(await verb('new [words...]', ['look'], { auto: true, cwd: '/abs', parent: 'lead' })).toBe(0);
-    expect(sentBody(calls[0])?.parent).toBe('lead');
+    const started = (list: typeof calls) => list.find(call => call.route === FERRET_ROUTES.start);
+    expect(sentBody(started(calls))?.parent).toBe('lead');
     const none = run({ [FERRET_ROUTES.start]: { id: 'kid' }, [FERRET_ROUTES.get]: ferret });
     expect(await none.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(0);
-    expect(sentBody(none.calls[0])).not.toHaveProperty('parent');
+    expect(sentBody(started(none.calls))).not.toHaveProperty('parent');
   });
 
   test('V-0447 a bare stop prints its modes and is a usage error', async () => {
@@ -340,7 +341,7 @@ describe('the ferrets cli half', () => {
       [FERRET_ROUTES.rename]: ferret,
       [FERRET_ROUTES.names]: ['ash'],
       [FERRET_ROUTES.resume]: { id: 'lead' },
-      [FERRET_ROUTES.get]: ferret,
+      [FERRET_ROUTES.get]: { ...ferret, state: 'stopped' },
     });
     expect(await verb('rename <session> [name]', ['lead', 'wren'])).toBe(0);
     expect(await verb('name', [], { n: '3' })).toBe(0);
@@ -352,6 +353,7 @@ describe('the ferrets cli half', () => {
       { route: 'GET /v1/names', init: { query: { count: '3' } } },
       { route: 'POST /v1/ferrets/:ferretId/resume', init: { params: { ferretId: 'wren' } } },
       { route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'lead' } } },
+      { route: 'GET /v1/ferrets/:ferretId', init: { params: { ferretId: 'wren' } } },
       {
         route: 'POST /v1/ferrets/:ferretId/resume',
         init: { params: { ferretId: 'wren' }, body: { message: 'carry on' } },

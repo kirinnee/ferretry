@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import { executeThroughServerExit } from './server-race.ts';
 import {
   capturePaneArguments,
   captureRowsArguments,
@@ -65,6 +66,8 @@ export class TmuxController {
     private readonly commands: TmuxCommandPort,
     private readonly guard?: TmuxLaunchGuard,
     private readonly screenReader?: HarnessScreenReader,
+    /** Waits between the asks of a listing that met the server exiting; none by default (nothing in the daemon lists through this class). */
+    private readonly pause: (milliseconds: number) => Promise<void> = async () => undefined,
   ) {}
 
   async alive(session: string): Promise<boolean> {
@@ -72,7 +75,7 @@ export class TmuxController {
   }
 
   async listSessions(): Promise<readonly string[]> {
-    const result = await this.commands.execute(listSessionsArguments());
+    const result = await executeThroughServerExit(this.commands, listSessionsArguments(), this.pause);
     if (result.code !== 0) return [];
     return result.stdout
       .split('\n')

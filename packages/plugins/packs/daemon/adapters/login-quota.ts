@@ -13,6 +13,11 @@ import type { PackCredentialFacts, PackQuotaSource, PaneLimit } from '../../cont
  * `rate_limited` (`FerretPrompt.limit`). Live, nothing remembered: it ends the moment the last such ferret is released or
  * its reset passes. A read that fails is no limit, never a failed recommend: pane evidence only ever ADDS a limit the
  * provider did not say.
+ *
+ * Each limit carries `since`, the instant its ferret's turn ended on it (the ferret's `stateAt`): Claude gives the limit
+ * no time, so a ferret that sits at it after the reset would keep the whole login "exhausted" for ever; `quotaOf` lets
+ * the limit give way once the login has a reading taken AFTER `since`. Where several ferrets share a login and none of
+ * their limits has a time, the NEWEST start is the one that counts, and one with no known start keeps it held.
  */
 export class LoginQuotaFacts implements PackQuotaSource {
   constructor(
@@ -41,17 +46,34 @@ export class LoginQuotaFacts implements PackQuotaSource {
     const asked = await Promise.all(
       live.map(async ferret => [ferret, await ask(ferret.id).catch(() => undefined)] as const),
     );
+    const startOf = (stateAt: string | undefined): number | undefined => {
+      const at = stateAt === undefined ? Number.NaN : Date.parse(stateAt);
+      return Number.isFinite(at) ? at : undefined;
+    };
     for (const [ferret, prompt] of asked) {
       const found = prompt?.limit;
       if (found === undefined || ferret.login === undefined) continue;
       const retryAt = found.retryAt;
       if (retryAt !== undefined && retryAt <= now) continue;
+      const since = startOf(ferret.stateAt);
       const limit: PaneLimit = {
         notice: found.notice,
         spend: found.spend,
         ...(retryAt === undefined ? {} : { retryAt }),
+        ...(since === undefined ? {} : { since }),
       };
       const kept = limits.get(ferret.login);
+      if (kept !== undefined && kept.retryAt === undefined && retryAt === undefined) {
+        // Two limits with no time on one login: one limit, as new as the newer, a spend limit if either is, held for good
+        // when either start is unknown.
+        const newest = kept.since === undefined || since === undefined ? undefined : Math.max(kept.since, since);
+        limits.set(ferret.login, {
+          notice: kept.notice,
+          spend: kept.spend || found.spend,
+          ...(newest === undefined ? {} : { since: newest }),
+        });
+        continue;
+      }
       // Where several ferrets share a login, the latest reset wins.
       if (kept === undefined || (kept.retryAt !== undefined && (retryAt === undefined || retryAt > kept.retryAt)))
         limits.set(ferret.login, limit);

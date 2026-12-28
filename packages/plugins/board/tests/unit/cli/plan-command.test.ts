@@ -57,7 +57,11 @@ describe('fy board plan', () => {
     const lines = body(
       report({
         plan: {
-          assign: [{ card: 'F1', to: 'helper' }],
+          assign: [
+            { card: 'F1', to: 'helper', frees: 5 },
+            { card: 'F6', to: 'lead', frees: 1 },
+            { card: 'F7', to: 'helper' },
+          ],
           preempt: [{ pause: 'F2', for: 'F3' }],
           stalled: [{ card: 'F4', code: 'spend', why: 'spend limit: $5.50 of $5.00 today' }],
           failed: [{ card: 'F5', why: 'deadline passed' }],
@@ -65,7 +69,9 @@ describe('fy board plan', () => {
       }),
     );
     expect(lines).toEqual([
-      'would start &F1 with a helper',
+      'would start &F1 with a helper (frees 5 tasks)',
+      'would start &F6 with a lead (frees 1 task)',
+      'would start &F7 with a helper',
       'would pause &F2 for &F3',
       '&F4 waits: spend limit: $5.50 of $5.00 today',
       '&F5 failed: deadline passed',
@@ -95,6 +101,11 @@ describe('fy board plan', () => {
   });
 
   test('says when today’s spend is unknown, and which stalled tasks stay stalled because of it', () => {
+    const unpriced = (count: number) => body(report({ noPrice: { count, ferrets: [], uncertain: 0 } }))[0];
+    expect(unpriced(1)).toBe(
+      'limit unchecked: 1 ferret has no known price, so nothing starts by itself under a spend limit until you say "Go on for today" on the agenda',
+    );
+    expect(unpriced(2)).toContain('2 ferrets have no known price');
     expect(body(report({ spendUnread: true, kept: ['F7'] }))).toEqual([
       "spend unknown: today's spend could not be read, so the plan has no spend limit applied",
       '&F7 stays stalled: spend unknown',

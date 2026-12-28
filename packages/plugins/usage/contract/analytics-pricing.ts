@@ -32,6 +32,9 @@ export const ANALYTICS_PRICING_PROVIDERS = [
   'zai',
   'minimax',
   'alibaba',
+  'google',
+  'mistral',
+  'xai',
 ] as const;
 export const AnalyticsPricingProviderSchema = z.enum(ANALYTICS_PRICING_PROVIDERS);
 export type AnalyticsPricingProvider = z.infer<typeof AnalyticsPricingProviderSchema>;
@@ -228,6 +231,11 @@ export const AnalyticsPricingSourceSchema = z.discriminatedUnion('kind', [
     longContext: z
       .strictObject({ aboveInputTokens: z.number().int().positive(), rates: AnalyticsPricingRatesSchema })
       .optional(),
+    /**
+     * Two lists state DIFFERENT prices for this model and no maker's row settles it. The numbers on the rate are one of them, kept
+     * only so the row can be seen; every reader that prices a session refuses a rate that carries this and says why instead.
+     */
+    conflict: z.literal(true).optional(),
   }),
 ]);
 export type AnalyticsPricingSource = z.infer<typeof AnalyticsPricingSourceSchema>;
@@ -258,6 +266,9 @@ const CanonicalAnalyticsPricingRateSchema = z.strictObject({
 });
 
 type CanonicalAnalyticsPricingRate = z.infer<typeof CanonicalAnalyticsPricingRateSchema>;
+
+/** `validFrom` of a price that has always applied: what a built-in list price carries, and an owner's price with no day chosen. */
+export const PRICE_FROM_ALWAYS = '1970-01-01T00:00:00.000Z';
 
 export const AnalyticsPricingRateSchema = CanonicalAnalyticsPricingRateSchema.superRefine((rate, context) => {
   if (rate.validThrough !== null && Date.parse(rate.validThrough) < Date.parse(rate.validFrom)) {

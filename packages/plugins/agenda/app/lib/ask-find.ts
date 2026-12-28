@@ -9,6 +9,7 @@
  * ONE {@link pageInit}, so the two always name the same key.
  */
 
+import { ASK_KINDS } from '@ferretry/core-asks/contract/v2';
 import { peekHeld, type HeldReadInit } from '@ferretry/kernel/manifest';
 import {
   AGENDA_CHILD_PAGE,
@@ -35,21 +36,46 @@ export interface AskQuery {
   readonly state?: readonly AskStateName[];
   readonly type?: readonly string[];
   readonly in?: string;
+  /** `only` the owner's Requests, or `none` of them; absent: both. */
+  readonly requests?: 'only' | 'none';
   readonly sort?: '-at' | 'at' | '-urgency';
   readonly limit?: number;
   readonly cursor?: string;
 }
 
-/** The first screen's one query: every open ask, urgent first, one page of 25 (PLAN §8). */
-export const AGENDA_QUERY: AskQuery = { state: ['open'], sort: '-urgency', limit: AGENDA_FIRST_PAGE };
+/**
+ * Every kind but a topic: a topic asks for nothing, so it is no item of the Agenda (owner, 25 Dec 2026). Left out where the rows are READ, so
+ * topics never fill the page an item should stand on, nor make a count say "n+".
+ */
+const ITEM_KINDS = ASK_KINDS.filter(kind => kind !== 'topic');
+
+/** The first screen's one query: every open item, urgent first, one page of 25 (PLAN §8). */
+export const AGENDA_QUERY: AskQuery = {
+  state: ['open'],
+  type: ITEM_KINDS,
+  requests: 'none',
+  sort: '-urgency',
+  limit: AGENDA_FIRST_PAGE,
+};
 
 /** What waits on the owner right now (the nav badge, the Needs you panel and `ferrets.needs-you`): one page, newest first. */
-export const ME_QUERY: AskQuery = { state: ['open'], in: 'me', sort: '-at', limit: AGENDA_FIRST_PAGE };
+export const ME_QUERY: AskQuery = {
+  state: ['open'],
+  in: 'me',
+  requests: 'none',
+  sort: '-at',
+  limit: AGENDA_FIRST_PAGE,
+};
 
-/** One ferret's open asks, for its panel. */
+/** The Requests that wait on the owner right now, for the number on the Inbox: a list of their own, never mixed into the items. */
+export const ME_REQUESTS_QUERY: AskQuery = { ...ME_QUERY, requests: 'only' };
+
+/** One ferret's open items, for its panel. */
 export const ferretQuery = (ferret: string): AskQuery => ({
   state: ['open'],
+  type: ITEM_KINDS,
   in: `ferret:${ferret}`,
+  requests: 'none',
   sort: '-urgency',
   limit: AGENDA_FIRST_PAGE,
 });
@@ -60,6 +86,7 @@ const queryStringOf = (query: AskQuery): Readonly<Record<string, string>> => {
   if (query.cursor !== undefined) out.cursor = query.cursor;
   if (query.in !== undefined) out.in = query.in;
   if (query.limit !== undefined) out.limit = String(query.limit);
+  if (query.requests !== undefined) out.requests = query.requests;
   if (query.sort !== undefined) out.sort = query.sort;
   if (query.state !== undefined) out.state = query.state.join(',');
   if (query.type !== undefined) out.type = query.type.join(',');

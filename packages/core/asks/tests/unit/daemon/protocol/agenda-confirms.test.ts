@@ -56,20 +56,19 @@ describe('a confirmation on the agenda', () => {
     should(parsed.data?.confirms).deepEqual(CONFIRMS);
   });
 
-  it('should accept an add naming the file alone', () => {
+  it('should refuse an add that names a file to confirm: the field is gone, never taken with it passed over', () => {
     // Arrange / Act
     const parsed = AgendaActionRequestSchema.safeParse(ADD);
 
     // Assert
-    should(parsed.success).be.true();
-    should(parsed.data).containDeep({ action: 'add', confirms: 'warden.yaml' });
+    should(parsed.success).be.false();
   });
 
-  it('should refuse an add that confirms and also sets the card’s own ask, answers, kind, questions or notice', () => {
+  it('should say what a confirmation may not carry', () => {
     // Arrange
     const clashing = {
-      ...ADD,
-      notice: true,
+      confirms: 'warden.yaml',
+      notice: true as const,
       ask: { kind: 'permission' },
       answers: [{ direction: 'right', label: 'Approve', does: 'approve' }],
       kind: 'permission',
@@ -77,11 +76,10 @@ describe('a confirmation on the agenda', () => {
     };
 
     // Act
-    const parsed = AgendaActionRequestSchema.safeParse(clashing);
+    const problems = agendaConfirmsProblems(clashing);
 
     // Assert
-    should(parsed.success).be.false();
-    should(parsed.error?.issues.map(issue => issue.message)).containDeep([
+    should(problems).containDeep([
       'a confirmation is answered, so it is not a notice',
       'a confirmation has no ask of its own: its answers are Allow, Deny and Discard change',
       'a confirmation has no answers of its own: they are Allow, Deny and Discard change',

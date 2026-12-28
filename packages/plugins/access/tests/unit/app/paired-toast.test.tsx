@@ -112,4 +112,11 @@ describe('PairedToast', () => {
       globalThis.setTimeout = realSet;
     }
   });
+
+  it('is spoken, not drawn, on the computer’s own Home (its title says whose page it is): the same rule as on a step page', async () => {
+    const css = await Bun.file(new URL('../../../app/styles.css', import.meta.url)).text();
+    const rule = css.match(/body:has\(\.fy-home\) \.fy-pair-toast,?\s*\{[^}]*\}/u)?.[0] ?? '';
+    expect(rule).toContain('clip: rect(0 0 0 0)');
+    expect(css).toContain('body:has(.fy-home) .fy-pair-toast__close');
+  });
 });

@@ -1,6 +1,6 @@
 /** Account facts and the API on an account's behalf: the path allow-list, and removal that deletes keys first. */
 import { ApiError } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
+import { MAX_PICTURE_BYTES, milliseconds, readPicture } from '@ferretry/std';
 import {
   GIT_ACCOUNT_CODES,
   GIT_JOB_LOG_DEFAULT_BYTES,
@@ -18,13 +18,21 @@ import {
   type GitProvider,
   type GitApiAnswer,
   type GitApiCall,
+  type GitFileRef,
   type GitJobLog,
   type GitJobRef,
+  type GitPicture,
   type GitRunResult,
+  type GhRow,
   type GitRunSpec,
+  GITHUB_DOOR_BODY_MAX_CHARS,
+  type GhRules,
+  rulesOnceAsked,
+  START_RULES,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
+import { AskPasses } from '../features/gh-ask/passes.ts';
 import { checkGhArgs, scrubCut, scrubToken } from './gh-guard.ts';
 import { ENQUEUE_MUTATION, mergeMutation, mergeShaped } from './merge-shape.ts';
 import type { GithubHttp } from './github-http.ts';
@@ -33,7 +41,7 @@ import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
 import { fitLeftOnProvider } from './left-on-provider.ts';
 
-const MAX_BODY_BYTES = 256 * 1024;
+const MAX_BODY_BYTES = GITHUB_DOOR_BODY_MAX_CHARS;
 
 /** The provider an id names (`github-1` is GitHub's): all a stranded token has to say where it came from. */
 const providerOfId = (id: GitAccountId): GitProvider => {
@@ -67,6 +75,10 @@ export class GitAccountsService {
     /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
     private readonly ghProgram: () => Promise<GhLaunch>,
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
+    /** The rules a FERRET's `gh` is judged by, read from the config file in effect at each call (never cached, never from a request). */
+    private readonly rules: () => GhRules,
+    /** The passes of commands the person said yes to. A service that shares them with nobody lets none through. */
+    private readonly passes: AskPasses = new AskPasses(),
   ) {}
 
   async list(): Promise<readonly GitAccount[]> {
@@ -92,6 +104,11 @@ export class GitAccountsService {
     this.#newEpoch(id);
     this.#refused.delete(id);
     this.#signInChanged(id, false);
+  }
+
+  /** How many times this account's token was replaced or removed: a held read is only good for the count it began under. */
+  signInEpoch(id: GitAccountId): number {
+    return this.#epochOf(id);
   }
 
   #epochOf(id: GitAccountId): number {
@@ -203,6 +220,42 @@ export class GitAccountsService {
     throw new ApiError(502, 'GitHub could not give that log', GIT_ACCOUNT_CODES.providerRefused);
   }
 
+  /** One picture at one commit (see `GitAccountsApi.picture`): the address is built here, and only a picture leaves. */
+  async picture(id: GitAccountId, file: GitFileRef): Promise<GitPicture> {
+    const plain = /^[A-Za-z0-9._-]{1,100}$/u;
+    const dots = (part: string): boolean => part === '' || part === '.' || part === '..';
+    const parts = file.path.split('/');
+    if (
+      !plain.test(file.owner) ||
+      !plain.test(file.repo) ||
+      dots(file.owner) ||
+      dots(file.repo) ||
+      file.path.length > 4096 ||
+      parts.some(dots) ||
+      !file.path.isWellFormed() ||
+      !/^[0-9a-f]{40,64}$/u.test(file.commit)
+    )
+      throw new ApiError(403, 'that is not a file Git accounts reads', GIT_ACCOUNT_CODES.invalidRequest);
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    const epoch = this.#epochOf(id);
+    const token = await this.#tokenOf(id);
+    const answer = await this.http.fileBytes({
+      url: `${forge.apiBase}/repos/${file.owner}/${file.repo}/contents/${parts.map(encodeURIComponent).join('/')}?ref=${file.commit}`,
+      bearer: token,
+      maxBytes: MAX_PICTURE_BYTES,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
+    });
+    if (answer.status === 200) {
+      if (answer.bytes === undefined) return { kind: 'too_large' };
+      const read = readPicture(answer.bytes);
+      return read.kind === 'picture' ? { ...read, bytes: answer.bytes } : read;
+    }
+    if (answer.status === 404) return { kind: 'absent' };
+    if (answer.status === 401 || answer.status === 403)
+      throw new ApiError(403, 'GitHub would not show that file to this account', GIT_ACCOUNT_CODES.providerRefused);
+    throw new ApiError(502, 'GitHub could not give that file', GIT_ACCOUNT_CODES.providerRefused);
+  }
+
   /** The one PUT there is: a pull request's merge. Owner, name and sha are checked here, so no other path can be built. */
   async mergePull(id: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer> {
     const forge = forgeFor((await this.#accountOf(id)).provider);
@@ -266,7 +319,12 @@ export class GitAccountsService {
   async help(args: readonly string[]): Promise<GitRunResult> {
     if (ghHelpArgs(args) === undefined)
       throw new ApiError(403, 'Only gh help or --version runs without an account.', GIT_ACCOUNT_CODES.invalidRequest);
-    return this.#run(undefined, { program: 'gh', args });
+    return this.#run(undefined, { program: 'gh', args, forFerret: false });
+  }
+
+  /** A ferret's rules are read now, with the rows a yes opened; the person's own `fy gh` keeps the start values. */
+  #rulesFor(spec: GitRunSpec, asked: readonly GhRow[]): GhRules {
+    return spec.forFerret ? rulesOnceAsked(this.rules(), asked) : START_RULES;
   }
 
   async #run(id: GitAccountId | undefined, spec: GitRunSpec): Promise<GitRunResult> {
@@ -274,7 +332,8 @@ export class GitAccountsService {
       throw new ApiError(403, 'only gh runs with an account', GIT_ACCOUNT_CODES.invalidRequest);
     const help = ghHelpArgs(spec.args);
     const { argv, filter } = splitGhFormat(help ?? spec.args);
-    if (help === undefined) checkGhArgs(argv);
+    if (help === undefined)
+      checkGhArgs(argv, this.#rulesFor(spec, this.passes.rowsOf(spec.pass, id, spec.args)), spec.forFerret);
     // Which program runs is settled BEFORE the token is read: a `gh` that cannot be trusted never sees one.
     const launch = await this.ghProgram();
     const { program, path, verify } = launch;
@@ -336,6 +395,10 @@ export class GitAccountsService {
           'GitHub client unavailable: gh or git changed since selection.',
           GIT_ACCOUNT_CODES.invalidRequest,
         );
+      // The last look before the send: the run may have waited (a lock, the scratch folder, the program check) while the person changed a row.
+      // A yes is used up here, whatever comes of the send.
+      if (help === undefined)
+        checkGhArgs(argv, this.#rulesFor(spec, this.passes.spend(spec.pass, id, spec.args)), spec.forFerret);
       const result = await this.spawn.runBytes(program, [...argv], {
         env,
         sealed: true,

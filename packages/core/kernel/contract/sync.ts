@@ -55,12 +55,12 @@ export interface SyncSource {
   /** The id prefix this source serves: `ferret` serves `ferret:<anything>`. Lowercase letters, digits and `-`. */
   readonly kind: string;
   /**
-   * Optional: resolves once the source can answer at all (its first load is in). The kernel waits for it BEFORE it asks
-   * `allows` or `head` of any of this source's objects, so an object that is only not loaded yet is never called gone. It
-   * does not reject: a source whose load fails tries again by itself and says why once. An unsubscribe, a closed socket
-   * or a grant taken away ends the wait. A source without it answers at once.
+   * Optional: resolves once the source can answer for this object (its first load is in). The kernel waits for it BEFORE it
+   * asks `allows` or `head` of the object, so one that is only not loaded yet is never called gone; no object waits for
+   * another one. It does not reject: a source whose load fails tries again by itself and says why once. An unsubscribe, a
+   * closed socket or a grant taken away ends the wait. A source without it answers at once.
    */
-  ready?(): Promise<void>;
+  ready?(id: string): Promise<void>;
   /**
    * The per-object guard: whether THIS caller may see THIS object now. Asked on `sync-subscribe`, again before every
    * frame is written, and when a lease renews or a grant changes. A throw is a no. An object that does not exist answers

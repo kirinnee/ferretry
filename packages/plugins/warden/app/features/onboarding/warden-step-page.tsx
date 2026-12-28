@@ -94,6 +94,9 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
       step?.ready();
     } catch (cause) {
       setFailed(reasonOf(cause));
+      // Ready, so nobody waits for a page that has nothing to ask; but with no save the setup would record it done with nothing
+      // written. What could not be read is not set: the save says so, and the step is left for later.
+      step?.commit(() => Promise.reject(new Error(reasonOf(cause))));
       step?.ready();
     }
   }, [deps, step]);

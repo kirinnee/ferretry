@@ -1,4 +1,13 @@
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { type FramePlan, planFrame, type Views, viewsOf } from '../layout/engine.ts';
 import type { DeviceLayoutStore } from '../layout/device-layout.ts';
 import {
@@ -23,7 +32,8 @@ import {
 } from '../theme/preferences.ts';
 import { DEFAULT_PALETTE, DEFAULT_STYLE, isPaletteId, isStyleId, type PaletteId } from '../theme/catalog.ts';
 import type { ScrollMemory } from '../scroll/scroll-memory.ts';
-import { applyThemeItem, type ThemeItem } from '../theme/tokens.ts';
+import { pageReadability } from '../theme/contrast-floor.ts';
+import { applyThemeItem, type ThemeItem, type ThemeToken } from '../theme/tokens.ts';
 import type { OwnerLayout } from '../layout/daemon-layout.ts';
 import type { BuildStanding, ShellRuntime } from './runtime.ts';
 import { useViewPlace } from './view-place.tsx';
@@ -88,14 +98,14 @@ const noVersion = (): number => 0;
  */
 export function useAppBuildStanding(): BuildStanding | undefined {
   const runtime = useOptionalShell()?.runtime;
-  const machine = useViewPlace()?.machine;
+  const daemon = useViewPlace()?.daemon;
   // Re-read when the runtime changes (a health read lands after the first draw).
   useSyncExternalStore(
     runtime?.subscribe ?? noSubscription,
     runtime?.version ?? noVersion,
     runtime?.version ?? noVersion,
   );
-  return runtime === undefined || machine === undefined ? undefined : runtime.buildStanding(machine);
+  return runtime === undefined || daemon === undefined ? undefined : runtime.buildStanding(daemon);
 }
 
 export function useShell(): ShellModel {
@@ -166,12 +176,20 @@ function applyWindowColour(document: ShellWindow['document'], palette: PaletteId
   if (color && meta.content !== color) meta.content = color;
 }
 
+/** The values of the owner's theme that were left out so the page stays readable (`theme/contrast-floor.ts`): Settings says so. */
+const ThemeLeftOutContext = createContext<readonly ThemeToken[]>([]);
+
+export function useThemeLeftOut(): readonly ThemeToken[] {
+  return useContext(ThemeLeftOutContext);
+}
+
 function useAppliedTheme(
   browser: ShellWindow,
   preference: ThemePreference,
   dark: boolean,
   density: string,
   ownerTheme: ThemeItem | undefined,
+  setLeftOut: (left: readonly ThemeToken[]) => void,
 ): void {
   useEffect(() => {
     const root = browser.document.documentElement;
@@ -196,9 +214,15 @@ function useAppliedTheme(
     applyThemeAxes(root, look, resolved);
     root.dataset.density = density;
     applyTextScale(root, preference.textScale);
-    applyThemeItem(root, ownerTheme, resolved);
+    const left = applyThemeItem(
+      root,
+      ownerTheme,
+      resolved,
+      ownerTheme === undefined ? undefined : pageReadability(root),
+    );
+    setLeftOut(left);
     applyWindowColour(browser.document, look.palette, resolved);
-  }, [browser, dark, density, preference, ownerTheme]);
+  }, [browser, dark, density, preference, ownerTheme, setLeftOut]);
 }
 
 /** Settings › This device › Motion: `reduced` stills every animation (`<html data-motion="reduced">`, styles/index.css). */
@@ -296,7 +320,13 @@ export function ShellProvider({
   );
   const viewport: Viewport = phone ? 'phone' : 'wide';
   const plan = useMemo(() => planFrame(resolveLayout(layout.layout, viewport), views), [layout, viewport, views]);
-  useAppliedTheme(browser, preference, dark, plan.density, served?.theme);
+  const [themeLeftOut, setThemeLeftOut] = useState<readonly ThemeToken[]>([]);
+  // The same list again is not news: no render for it.
+  const keepLeftOut = useCallback(
+    (left: readonly ThemeToken[]) => setThemeLeftOut(before => (before.join() === left.join() ? before : left)),
+    [],
+  );
+  useAppliedTheme(browser, preference, dark, plan.density, served?.theme, keepLeftOut);
   useAppliedMotion(browser);
   useAppliedTexture(browser);
   // The device context sits ABOVE the shell context, so `WithoutShell` (which hides only the shell) never hides it.
@@ -331,7 +361,9 @@ export function ShellProvider({
   );
   return (
     <DeviceProvider value={device}>
-      <ShellContext.Provider value={model}>{children}</ShellContext.Provider>
+      <ThemeLeftOutContext.Provider value={themeLeftOut}>
+        <ShellContext.Provider value={model}>{children}</ShellContext.Provider>
+      </ThemeLeftOutContext.Provider>
     </DeviceProvider>
   );
 }

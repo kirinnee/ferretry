@@ -127,6 +127,23 @@ that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). Add a devic
 says it at a terminal (default `--laptop`); each paired device's row in Settings › Devices holds its own unlock switch, and
 turning it off asks for the passkey.
 
+**`fy pair` at a terminal asks ONE question and prints only the answer** (owner decision 2026-12-26: "it should ask do they need the
+code, QR or link and print accordingly"). The question is asked BEFORE the code is minted (it lives two minutes), so Ctrl-C leaves nothing
+behind: **1** a link, for a browser on this computer (Enter), **2** a QR code, for a phone's camera; another answer is asked once more, then
+the link. It asks only when stdin AND stdout are terminals and none of `--link --qr --code --open --large --host --worker` was given. The
+screen is then the link alone (or the QR with one line above it), ONE live line that says the code is a key (`Works once, and only for you.
+Waiting, 1:58 left`; with `--no-wait`: `Works once, and only for you, for 1:58.`), and the ending, which keeps the NAME the device chose
+(`<device> is paired with <computer>.`) because that is how the owner sees that a stranger used it. `--phone` and `--limited` keep ONE
+line, decided by what the daemon applied: "This device will not ask for a passkey." / "This device may only read and chat." Choosing QR
+never makes it a phone (that would take the unlock away). A problem is one line, said INSTEAD of the thing that cannot work: a QR when no
+other device can reach this computer (the link is given for this computer), a window too narrow (the columns needed, or `fy pair --link`),
+no address at all, and a daemon that did not apply `--limited`: when `--limited` was asked and the mint does not answer `grants: "limited"`, the screen stops FIRST, before anything else is written, with exactly "Read and chat only was asked, but this daemon gave full access. No link is shown. Update Ferretry, then try again." (no link, no QR, `--open` opens nothing, exit 1; the same for `--link`, `--qr`, `--code` and the question). The long screen of a pipe is as it was. The relay explanation, the spelled-out code and the rights text live in
+`fy pair --help` and here, not on the screen. `--code` says "A code alone cannot connect a browser. Use this link, or --qr:" and gives the
+link (a line that already leads to the link takes the place of "Open this link:", which is then not said twice): the app's page takes a pasted link or a QR, never a typed code, and a code is typed only by `fy pair --host` on another machine, which
+stays as it was and is not in the question. `--open` at a terminal ALWAYS shows the link ("Opening your browser. If nothing opens, use this link:"): the opener answers "opened" before its launcher has failed, so a computer with no browser would otherwise say "opened" and show nothing; when the opener itself says no, "No browser could be opened here. Use this link:". A QR is judged for the window only after the mint (its size depends on the link), so a window too narrow ends with exit 1 and a code that lives on unused. **Without a terminal nothing is asked and the screen is byte for byte the full one** (scripts read
+it: `scripts/local/try/lib.ts`, `install.sh` without a terminal, `fy setup` in a pipe); `--link`, `--qr` and `--code` in a pipe print the
+short form without a question. `install.sh` hands the keyboard to `fy pair` at a terminal, and runs `fy pair --link` under `FY_INSTALL_YES=1`.
+
 **`fy pair --limited`** mints a code whose redemption gives the device `fleet.use` only: it can read the
 fleet and work with sessions (send, stop, resume, rename, signal, pin), and terminals, files, the browser, secrets,
 the warden, pairing and every `configure` axis start off — so it cannot start, fork, move, hand over, revoke or restart a ferret
@@ -239,6 +256,25 @@ and the mint response carries that answer rather than making each renderer infer
   the fix for **that** reason. A refusal never carries a `discoveredRelayUrl` — the supported
   invariant, enforced by the schema, is that **a disclosed rendezvous only ever rides beside a link**:
   there is no address to disclose one beside, and no link to draw.
+
+### `/start`: install and pair in one stepper
+
+A device with no machine yet, and no Ferretry on the computer it will pair with, opens **`/start`** (Access, daemon-less, no menu around
+it, like `/pair`): one question at a time in the app's own step frame. Computer (Mac, Ubuntu or Debian, Fedora, another Linux; "I use Nix"
+small under them) → Install (ONE line, Copy, Next) → Start (only for Homebrew and Nix, which install and stop: `fy setup`) → Pair, which is
+`/pair`'s own scanner, paste field and confirm page given the stepper's bar. The script's own end starts the daemon and shows the code, so
+with the script there is no Start step. The lines come from `packages/std/src/install-lines.ts` (`installPlan`) and from nowhere else;
+`INSTALLATION.md` is pinned to them. On a phone, where a copied line cannot reach the computer, the install step shows the short address
+(this page's host and `/start`) to open there, and the line only as the second way (Share, or Copy).
+
+The step and the computer chosen are kept on this device (one small versioned key, `fy.start.v1`, in local storage: **never a code, a link
+or an address**) and cleared when a pairing worked; the step is also in the address (`?step=`), so a reload keeps it and the browser's Back
+is one step back. `/start` takes **no link**: a pairing link goes to `/pair`, and `arrival.js` drops a fragment that lands on `/start`
+like on any undeclared path. After a pairing from the stepper the labels of the steps walked wait in the tab's session storage
+(`@ferretry/std` `start-walk`; labels only) and the setup flow that opens by itself draws its bar with them in front ("Step 5 of 9"); a
+setup opened any other way looks as it did. `/get-started/` stays an address only: a static page that forwards to `/start`
+(`public/start-forward.js`) and, with no JavaScript, shows the install line of each computer as text. `/pair` keeps one quiet button,
+"Ferretry isn't on that computer yet", that opens `/start`.
 
 ### The code leaves the address bar before anything else loads
 
@@ -405,9 +441,9 @@ connect link on his agenda and use it when he gets to it (`fy-try link`, [script
   `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
 - **The 5.0 preview is a test build too (owner order, 2026-12-11).** The owner's `fy5` test install (`https://ferretry-v5.pages.dev`, port 7457,
   `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and an app connected to it says "TEST INSTANCE · PREVIEW · no passkey".
-  The define is set by the preview's daemon compile only (`FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev
-FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package); `hosted-app-origin.sh` honours it on exactly that origin or a
-  try origin. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
+  The define is set by the preview's daemon compile only (`FY_TRY_INSTANCE=1 ./scripts/release/compile.sh --preview-test-build`; the script refuses the switch on the default address without that argument, and beside any release tag, or the nix `#preview` package);
+  `hosted-app-origin.sh` honours it on exactly the default origin (which IS the preview's address: Ferretry 5 keeps one) or a try origin. **A test build
+  is known by its switch, never by the address**: without it the same address is a real build, and no default route carries the switch. **The hosted preview app is NOT built with it** (owner, 2026-12-12): it also serves real `v5.0.0-rc.N` daemons, which keep their passkey,
   so each daemon tells the app on `/v1/health` whether it is a test instance. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
   field refuses with a sentence naming it. A release build never sets the define, and the daemon says no `tryInstance` on `/v1/health` (there is no pull request).
 - **Real logins are a try build too (owner order, 2026-12-11).** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
@@ -546,7 +582,8 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   **Console and network reads keep the lifetime refusal**: their worker buffers span document loads and may still hold
   records from the pairing document. A new document authorizes only current-document content, never those older logs.
   The non-secret, pending "Name this machine" offer stays with the paired machine across this document load until the
-  offer first shows or is settled. Showing it consumes the stored flag while keeping the open form in memory, so
+  offer first shows or is settled. By itself it shows on that machine's Home only, never over a chat or another page (pressed for
+  beside the machine switcher, it opens where the person is). Showing it consumes the stored flag while keeping the open form in memory, so
   subsequent loads do not offer it again.
   **A document a pairing link opened is refused on ANY origin, while it is the page’s current document** (`NavigationEvidence.linked`, v4
   #1598): the daemon cannot know every deployment’s app origin (another daemon’s app, a self-hosted one), and a link-entered page
@@ -591,6 +628,15 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   touched the app; a switched-off Registry plugin makes every app-origin read refuse while it is off (an absent provider is
   unknown, and unknown is live); the text of a JavaScript dialog an app page has open (`browser_dialog`: the page is frozen
   while it is open, so nothing can be asked of it first); and a marker inside a shadow root or a cross-site frame is not searched for.
+
+## When no code could be redeemed
+
+A computer holds at most 32 devices and takes at most 10 new ones an hour on each way in. A redeemer who meets either limit is given
+the one answer a wrong code gets, so a stranger learns nothing. The person MAKING the code is told instead, before a code is made and
+before a passkey proof is spent (`409 pairing_not_possible`, `mintBlock`): "This computer has 32 devices, the most it can hold. Remove
+one first: …" naming the device unused longest, or "10 devices were added in the last hour, the most this computer takes. Try again in
+N minutes." The hourly sentence is said only when both ways in are spent; a computer reached by one way alone hears nothing when that
+way is spent, and the code fails as it did before. A device past its idle time is ended first, so it never counts toward the 32.
 
 ## Revoking
 

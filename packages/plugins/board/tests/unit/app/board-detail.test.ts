@@ -134,7 +134,7 @@ describe('history', () => {
       [2, 'ferret abc'],
       [1, 'You'],
     ]);
-    expect(rows[2]).toMatchObject({ text: 'opened it in New', detail: null, minor: false, type: 'created', at: AT });
+    expect(rows[2]).toMatchObject({ text: 'opened it in Triage', detail: null, minor: false, type: 'created', at: AT });
   });
 
   it('names a move on the admin token as the token, never as you', () => {
@@ -186,7 +186,7 @@ describe('history', () => {
     });
     expect(rowOf('spec-approved', { version: 2, via: 'owner' })).toMatchObject({
       text: 'approved spec version 2',
-      detail: 'by the owner',
+      detail: 'approved by you',
     });
     expect(rowOf('spec-approved', { version: 1, via: 'none' })).toMatchObject({ detail: 'needed no yes' });
     expect(rowOf('superseded', { fromVersion: 2, toVersion: 3, words: 'sqlite' })).toMatchObject({

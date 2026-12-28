@@ -14,6 +14,8 @@ import {
   InputSavedLogins,
   InputSecureCopies,
   InputRequestFiles,
+  InputSetFiles,
+  InputSignInFiles,
   ScriptRecordFile,
   InputTargets,
   OutputGuardPort,
@@ -25,6 +27,7 @@ import {
   SecretCloneParts,
   SecretScopes,
   SecretsChanged,
+  InputsChanged,
   VaultConfigFile,
   MintsFile,
   VaultFile,
@@ -108,6 +111,13 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
         naturallyIdempotent:
           "deliveries are keyed on the body's deliveryId: a repeat returns the first delivery and types nothing again",
+        ...INPUT_PERSON,
+        capability: INPUT_USE_TERMINAL,
+        audit: INPUT_BY_SERVICE,
+      }),
+      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/save', {
+        naturallyIdempotent:
+          'a second answer finds no question open and is refused; the typed values are kept at most once and are gone after the first',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
@@ -231,6 +241,15 @@ export default definePlugin({
       }),
     ],
     agentTools: [
+      tool('secret_request', {
+        minimum: 'authenticated',
+        caller: 'any',
+        capability: INPUT_USE_TERMINAL,
+        audit: { skip: 'it only raises a request for the owner; the request, its answer and every write are audited' },
+        guard: 'secrets',
+        summary:
+          'ask the owner for several secrets (and a few ordinary answers) in ONE go: they type each, it goes straight to the Vault, you never see a value',
+      }),
       tool('input_wait', {
         minimum: 'authenticated',
         caller: 'any',
@@ -343,10 +362,12 @@ export default definePlugin({
       MintsFile,
       EveryTerminalFile,
       InputRequestFiles,
+      InputSetFiles,
+      InputSignInFiles,
       InputAnswersCursorFile,
       ScriptRecordFile,
     ],
-    publishes: [SecretsChanged, HoldsChanged],
+    publishes: [SecretsChanged, HoldsChanged, InputsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },
   hooks: {

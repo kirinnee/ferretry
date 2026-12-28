@@ -1,32 +1,11 @@
-import type { DisplaySpan, PostProcessingTarget } from '@ferretry/kernel/manifest';
-import type { LoadedPlugin } from '../loading/daemon-loader.ts';
+import type { DisplaySpan } from '@ferretry/kernel/manifest';
 import { HOOK_LIMIT_MS, type HookBus } from './bus.ts';
+import type { Processor } from './processors.ts';
 
 /** All the plugins on one text together get this long; past it the original is drawn. One batched trip is about 2 ms. */
 const POST_PROCESS_BUDGET_MS = 400;
-/** The most processors one text goes through, and the longest text a plugin is asked about. */
-export const MAX_PROCESSORS = 4;
+/** The longest text a plugin is asked about. */
 export const MAX_TEXT_FOR_PLUGIN = 20_000;
-
-export interface Processor {
-  readonly plugin: string;
-  readonly decl: string;
-}
-
-/** The processors that declared `target` on this daemon, in their declared order, then plugin, then id. */
-export function processorsFor(plugins: readonly LoadedPlugin[], target: PostProcessingTarget): readonly Processor[] {
-  return plugins
-    .flatMap(plugin => {
-      const { described, resolution, entry } = plugin;
-      if (resolution.kind !== 'fetched' || described === undefined || 'failed' in described) return [];
-      return (described.hooks?.postProcessing ?? [])
-        .filter(decl => decl.on === target)
-        .map(decl => ({ plugin: entry.id, decl: decl.id, order: decl.order ?? 0 }));
-    })
-    .sort((a, b) => a.order - b.order || a.plugin.localeCompare(b.plugin) || a.decl.localeCompare(b.decl))
-    .slice(0, MAX_PROCESSORS)
-    .map(({ plugin, decl }) => ({ plugin, decl }));
-}
 
 const sameSpans = (a: readonly DisplaySpan[], b: readonly DisplaySpan[]): boolean =>
   a.length === b.length &&

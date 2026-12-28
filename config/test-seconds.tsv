@@ -1,3 +1,5 @@
+# The two Inbox browser files (burrell, Dec 26): the one-Inbox checks run as steps INSIDE one existing case of each file, so the file's junit seconds are its whole run, build included, not the 0.4 and 12.6 the cases alone showed. Three runs on a server on the same sha: places.visual 2.8 2.8 2.9, and with the steps of an open item (samantha, Dec 26) 4.0 4.7 3.8; mobile-pages.visual 17.8 (cold build, what a fresh runner pays) 12.4 12.5.
+# The three files of PR 4577 (mcp-app.mount 5.5, mcp-app.security 15.3, plugin-frame.security 6.9) are the median of 7 green train rounds that hold the cut (GitHub runs 51454965767 51459629616 51464569389 51467256857 51470612282 51480203655 51490643076), counted with the repo's own junitSeconds (daven, Dec 24): their cases run beside each other now; their sum is 27.7 s against 44.6 s before.
 # Measured test seconds per file: tier <TAB> seconds <TAB> file. scripts/ci/test-seconds.ts reads it.
 # A group's wall time is the sum of its files' test seconds (one bun process runs them one after another), so the groups of
 # config/test-groups.json are balanced on these numbers and group-files.sh FAILS a group over 780 s, naming it.
@@ -70,6 +72,8 @@ unit	0.0	packages/app/tests/unit/connect/member.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list-unpaired.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list.test.ts
 unit	0.0	packages/app/tests/unit/daemons/machine-names.test.ts
+unit	0.2	packages/app/tests/unit/diff/block-colour.test.tsx
+unit	0.0	packages/app/tests/unit/diff/diff-hunks.test.ts
 unit	0.0	packages/app/tests/unit/fy-render/html-kit.test.ts
 unit	0.0	packages/app/tests/unit/get-started-page.test.ts
 unit	0.1	packages/app/tests/unit/hooks/bus.test.ts
@@ -427,7 +431,6 @@ unit	0.0	packages/cli/tests/unit/plugin-context.test.ts
 unit	0.1	packages/cli/tests/unit/plugin-switch.test.ts
 unit	0.0	packages/cli/tests/unit/purge-verb.test.ts
 unit	0.0	packages/cli/tests/unit/reads.test.ts
-unit	0.0	packages/cli/tests/unit/renamed-verbs.test.ts
 unit	0.0	packages/cli/tests/unit/request.test.ts
 unit	0.0	packages/cli/tests/unit/restart.test.ts
 unit	0.1	packages/cli/tests/unit/run.test.ts
@@ -436,7 +439,6 @@ unit	0.0	packages/cli/tests/unit/s6-small.test.ts
 unit	0.0	packages/cli/tests/unit/send-files.test.ts
 unit	0.0	packages/cli/tests/unit/send-refusal-exit.test.ts
 unit	0.0	packages/cli/tests/unit/setup.test.ts
-unit	0.0	packages/cli/tests/unit/shell-aliases.test.ts
 unit	0.0	packages/cli/tests/unit/sleep.test.ts
 unit	0.0	packages/cli/tests/unit/slim-entry.test.ts
 unit	0.0	packages/cli/tests/unit/socket-client.test.ts
@@ -588,7 +590,6 @@ unit	0.0	packages/core/ferrets/tests/unit/app-hooks-list-scope.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/ask-owners.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/command-bar.test.ts
 unit	0.1	packages/core/ferrets/tests/unit/app/files/address-file.test.tsx
-unit	0.0	packages/core/ferrets/tests/unit/app/files/diff-syntax.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-draft-notice.test.tsx
 unit	0.8	packages/core/ferrets/tests/unit/app/files/file-drafts-device.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-drafts-follow.test.ts
@@ -1502,6 +1503,7 @@ unit	0.2	packages/core/kernel/tests/unit/host/doctor-route.test.ts
 unit	0.0	packages/core/kernel/tests/unit/host/embedded-worker.test.ts
 unit	0.0	packages/core/kernel/tests/unit/host/exit-with-parent.test.ts
 unit	0.1	packages/core/kernel/tests/unit/host/fence-departed-marker.test.ts
+unit	0.3	packages/core/kernel/tests/unit/host/stored-forms.test.ts
 unit	1.5	packages/core/kernel/tests/unit/host/fence-departed.test.ts
 unit	0.0	packages/core/kernel/tests/unit/host/fence-index-age.test.ts
 unit	0.1	packages/core/kernel/tests/unit/host/fence-overlay.test.ts
@@ -2508,6 +2510,7 @@ unit	0.0	packages/plugins/board/tests/unit/app/board-detail-sections.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-detail.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-human.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-model.test.ts
+unit	0.1	packages/plugins/board/tests/unit/app/board-page-newer-file.test.tsx
 unit	0.1	packages/plugins/board/tests/unit/app/board-page-pinned.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-phone.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-present.test.ts
@@ -2714,6 +2717,7 @@ unit	0.5	packages/plugins/board/tests/unit/work/reconciler.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/repos.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/roster-holds.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/round-outcome.test.ts
+unit	0.0	packages/plugins/board/tests/unit/work/round-spec.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/scheduler.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/spec-approval-facts.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/spec-events.test.ts
@@ -3962,12 +3966,12 @@ unit	0.1	packages/plugins/logins/tests/unit/app/harness-sign-in-embed.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/index.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/keys-lock-tool.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/local-models.test.ts
-unit	0.0	packages/plugins/logins/tests/unit/app/locked-summary.test.tsx
 unit	0.2	packages/plugins/logins/tests/unit/app/login-changes.test.tsx
 unit	1.4	packages/plugins/logins/tests/unit/app/login-sign-in.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/login-test.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/logins-api.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/app/logins-view.test.ts
+unit	0.0	packages/plugins/logins/tests/unit/app/one-key-field.test.tsx
 unit	0.1	packages/plugins/logins/tests/unit/app/other-tools.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/app/paste-model.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/app/paste-variables.test.tsx
@@ -4094,6 +4098,7 @@ unit	0.0	packages/plugins/logins/tests/unit/models/sources.test.ts
 unit	0.4	packages/plugins/logins/tests/unit/models/suggestions-source.test.ts
 unit	0.1	packages/plugins/logins/tests/unit/models/suggestions.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/models/view.test.ts
+unit	0.0	packages/plugins/logins/tests/unit/one-key-copilot-glm.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/opencode-login.test.ts
 unit	0.1	packages/plugins/logins/tests/unit/opencode-provider-login.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/parity/host-claude-list.test.ts
@@ -4134,7 +4139,6 @@ unit	0.0	packages/plugins/loops/tests/unit/contract/effective.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/ids.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/limits.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/loop-file.test.ts
-unit	0.0	packages/plugins/loops/tests/unit/contract/round-spec.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/round/classify.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/round/dampener.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/round/judge-plan.test.ts
@@ -4659,7 +4663,6 @@ unit	0.0	packages/plugins/proxies/tests/unit/resolver.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/status.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/wire.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/worker-approvals.test.ts
-unit	0.2	packages/plugins/pulls/tests/unit/app/block-colour.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-check-link.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-format.test.ts
 unit	0.2	packages/plugins/pulls/tests/unit/app/ci-job-log.test.tsx
@@ -4707,7 +4710,6 @@ unit	0.0	packages/plugins/pulls/tests/unit/content-route.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/contract.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/daemon.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/detail.test.ts
-unit	0.0	packages/plugins/pulls/tests/unit/diff-hunks.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pr-cli.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pull.test.ts
 unit	0.1	packages/plugins/pulls/tests/unit/files-route.test.ts
@@ -5431,7 +5433,6 @@ unit	0.0	packages/plugins/terminals/tests/unit/daemon/every-terminal-environment
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/launch-line.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/line-cursor.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/outbox.test.ts
-unit	0.0	packages/plugins/terminals/tests/unit/daemon/held-pipes/pump.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/host-fs-importers.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/i73-publication-gate.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/inputs/recognised.test.ts
@@ -5520,6 +5521,7 @@ unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/runner-look.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/runner-pane-of.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/script.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/server-commands.test.ts
+unit	0.1	packages/plugins/terminals/tests/unit/daemon/tmux/server-launch.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-name-format-safety.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-scrub.test.ts
 unit	0.0	packages/plugins/terminals/tests/unit/daemon/tmux/session-stop-safety.test.ts
@@ -6487,25 +6489,25 @@ unit	0.0	packages/std/tests/unit/slice-clock.test.ts
 unit	0.1	packages/std/tests/unit/yaml-text-depth.test.ts
 unit	0.4	packages/std/tests/unit/yaml-text.test.ts
 int	1.3	packages/app/tests/integration/bad-network-shaper.test.ts
-int	3.4	packages/app/tests/integration/command-bar-parity.visual.test.ts
+int	2.8	packages/app/tests/integration/command-bar-parity.visual.test.ts
 int	0.0	packages/app/tests/integration/durian-bundle.test.ts
 int	3.6	packages/app/tests/integration/durian-worker-dev.test.ts
 int	2.1	packages/app/tests/integration/early-arrival/early-arrival.test.ts
 int	2.0	packages/app/tests/integration/ferret-asks.visual.test.ts
-int	6.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
+int	5.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	1.1	packages/app/tests/integration/home-hooks-app.visual.test.ts
-int	8.9	packages/app/tests/integration/loading-in-place.visual.test.ts
+int	5.3	packages/app/tests/integration/loading-in-place.visual.test.ts
 int	2.1	packages/app/tests/integration/machine-stop.visual.test.ts
-int	12.6	packages/app/tests/integration/mobile-pages.visual.test.ts
+int	17.8	packages/app/tests/integration/mobile-pages.visual.test.ts
 int	4.8	packages/app/tests/integration/notification-open.test.ts
 int	7.5	packages/app/tests/integration/onboarding-e2e-pair-end.visual.test.ts
 int	17.8	packages/app/tests/integration/onboarding-e2e.visual.test.ts
 int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
-int	13.2	packages/app/tests/integration/phone-list-scroll.visual.test.ts
-int	11.7	packages/app/tests/integration/plugin-frame.security.test.ts
+int	9.6	packages/app/tests/integration/phone-list-scroll.visual.test.ts
+int	5.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
 int	1.1	packages/app/tests/integration/public-testing-entry.test.ts
@@ -6514,7 +6516,7 @@ int	0.5	packages/app/tests/integration/real-registry/device-refused-page.test.ts
 int	0.8	packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx
 int	0.2	packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx
 int	16.2	packages/app/tests/integration/real-registry/paired-device-opens.test.ts
-int	11.7	packages/app/tests/integration/release-reload.test.ts
+int	8.5	packages/app/tests/integration/release-reload.test.ts
 int	0.5	packages/app/tests/integration/retry-press.visual.test.ts
 int	0.2	packages/app/tests/integration/select-box.visual.test.ts
 int	7.2	packages/app/tests/integration/settings-forms.visual.test.ts
@@ -6587,7 +6589,7 @@ int	0.0	packages/core/asks/tests/integration/daemon/topics-closed-at.test.ts
 int	0.0	packages/core/asks/tests/integration/daemon/topics-previous-routes.test.ts
 int	0.1	packages/core/ferrets/tests/integration/acp-harnesses.test.ts
 int	0.5	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
-int	15.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
+int	11.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
 int	1.0	packages/core/ferrets/tests/integration/app/start-here.visual.test.ts
 int	0.2	packages/core/ferrets/tests/integration/cli/events-stream-daemon.test.ts
 int	0.0	packages/core/ferrets/tests/integration/cli/history/history-claim-verb.test.ts
@@ -7031,7 +7033,6 @@ int	0.0	packages/core/mailbox/tests/integration/daemon/stop-stays-stopped.test.t
 int	0.4	packages/core/vault/tests/integration/app/paste-scope.visual.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/answer-feed.test.ts
 int	0.2	packages/core/vault/tests/integration/daemon/inputs/asks-adapter.test.ts
-int	0.0	packages/core/vault/tests/integration/daemon/inputs/asks-hand-over-failure.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/asks-sweep-race.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/asks.test.ts
 int	0.0	packages/core/vault/tests/integration/daemon/inputs/audit.test.ts
@@ -7145,7 +7146,7 @@ int	0.3	packages/plugins/acp/tests/integration/tail-proof.test.ts
 int	0.0	packages/plugins/acp/tests/integration/transcript-hold.test.ts
 int	0.0	packages/plugins/acp/tests/integration/vault-redaction.test.ts
 int	0.9	packages/plugins/acp/tests/integration/written.test.ts
-int	0.4	packages/plugins/agenda/tests/integration/app/places.visual.test.ts
+int	4.7	packages/plugins/agenda/tests/integration/app/places.visual.test.ts
 int	0.5	packages/plugins/agenda/tests/integration/daemon/agenda.test.ts
 int	0.8	packages/plugins/agenda/tests/integration/daemon/forget.test.ts
 int	0.0	packages/plugins/agenda/tests/integration/daemon/state-adapters.test.ts
@@ -7168,7 +7169,7 @@ int	0.9	packages/plugins/board/tests/integration/board/task-search.test.ts
 int	0.9	packages/plugins/board/tests/integration/board/topic-activity.test.ts
 int	0.6	packages/plugins/board/tests/integration/board/topic-archive-probes.test.ts
 int	1.3	packages/plugins/board/tests/integration/board/topic-attach.test.ts
-int	0.9	packages/plugins/board/tests/integration/board/work-dispatch-loops.test.ts
+int	0.9	packages/plugins/loops/tests/integration/work-dispatch-loops.test.ts
 int	3.5	packages/plugins/board/tests/integration/board/work-dispatch.test.ts
 int	0.6	packages/plugins/board/tests/integration/board/work-join.test.ts
 int	0.1	packages/plugins/board/tests/integration/board/work-lane-pages.test.ts
@@ -7209,6 +7210,7 @@ int	0.0	packages/plugins/board/tests/integration/daemon/conversation-adapters.te
 int	0.7	packages/plugins/board/tests/integration/daemon/daemon.test.ts
 int	0.5	packages/plugins/board/tests/integration/daemon/ferret-done.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/home-link.test.ts
+int	0.0	packages/plugins/board/tests/integration/daemon/newer-file-words.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/planning-skill-home.test.ts
 int	0.3	packages/plugins/board/tests/integration/daemon/project-needs-route.test.ts
 int	0.9	packages/plugins/board/tests/integration/daemon/project-needs.test.ts
@@ -7251,7 +7253,7 @@ int	4.9	packages/plugins/browsers/tests/integration/worker/agent-browser-stealth
 int	1.6	packages/plugins/browsers/tests/integration/worker/agent-browser-webrtc-proxy.test.ts
 int	1.2	packages/plugins/browsers/tests/integration/worker/agent-browser-window.test.ts
 int	12.7	packages/plugins/browsers/tests/integration/worker/captcha-solver-chrome.test.ts
-int	15.9	packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts
+int	10.0	packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts
 int	1.1	packages/plugins/browsers/tests/integration/worker/capture-frame-time-chrome.test.ts
 int	18.0	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
 int	3.2	packages/plugins/browsers/tests/integration/worker/client.test.ts
@@ -7393,20 +7395,20 @@ int	0.0	packages/plugins/connector/tests/integration/real-daemon-app.test.ts
 int	1.4	packages/plugins/connector/tests/integration/real-daemon.test.ts
 int	3.4	packages/plugins/conversation/tests/integration/app/chat-history.visual.test.ts
 int	2.4	packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts
-int	1.0	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
+int	3.8	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
-int	6.9	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
+int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	27.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
-int	3.8	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
-int	1.1	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
+int	26.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
+int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts
-int	13.6	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
-int	19.3	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
+int	5.5	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
+int	14.0	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/new-ferret-continue.visual.test.ts
 int	0.3	packages/plugins/conversation/tests/integration/app/question-drawer.visual.test.ts
 int	1.2	packages/plugins/conversation/tests/integration/app/send-handover.visual.test.ts
@@ -7472,7 +7474,7 @@ int	11.1	packages/plugins/conversation/tests/integration/daemon/tail-delivery-h1
 int	0.2	packages/plugins/copilot/tests/integration/routed-readers.test.ts
 int	0.5	packages/plugins/copilot/tests/integration/session-store.test.ts
 int	0.1	packages/plugins/copilot/tests/integration/tail-file.test.ts
-int	8.2	packages/plugins/devices/tests/integration/app/phone-tab.visual.test.ts
+int	5.5	packages/plugins/devices/tests/integration/app/phone-tab.visual.test.ts
 int	0.1	packages/plugins/devices/tests/integration/phone-link.test.ts
 int	0.0	packages/plugins/devices/tests/integration/worker-phones-emulator.test.ts
 int	5.0	packages/plugins/devices/tests/integration/worker-phones.test.ts
@@ -7607,8 +7609,8 @@ int	1.6	packages/plugins/mcp/tests/integration/wrapper-restart.test.ts
 int	4.6	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts
 int	0.0	packages/plugins/onboarding/tests/integration/onboarding-host.test.ts
 int	0.1	packages/plugins/opencode/tests/integration/session-store.test.ts
-int	4.3	packages/plugins/packs/tests/integration/app/pack-messages.visual.test.ts
-int	9.1	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
+int	3.8	packages/plugins/packs/tests/integration/app/pack-messages.visual.test.ts
+int	5.7	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/adapters.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/guide-config.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/guide-snapshot.test.ts
@@ -7659,6 +7661,7 @@ int	3.0	packages/plugins/proxies/tests/integration/forwarder.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/proxies.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/worker-approval.test.ts
 int	0.4	packages/plugins/pulls/tests/integration/app/pr-page.visual.test.ts
+int	1.6	packages/plugins/pulls/tests/integration/app/project-ci.visual.test.ts
 int	0.5	packages/plugins/pulls/tests/integration/app/pulls-list.visual.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/branch-pulls-loopback.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/cache-disk.test.ts
@@ -7811,14 +7814,19 @@ int	0.0	packages/plugins/terminals/tests/integration/daemon/cgroups/runner-pane-
 int	0.0	packages/plugins/terminals/tests/integration/daemon/cgroups/server-survives-unit-stop.test.ts
 int	0.3	packages/plugins/terminals/tests/integration/daemon/held-pipes/argv.test.ts
 int	0.4	packages/plugins/terminals/tests/integration/daemon/held-pipes/discovery.test.ts
+int	3.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/environment.test.ts
 int	0.1	packages/plugins/terminals/tests/integration/daemon/held-pipes/fast-exit.test.ts
+int	6.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/format-erase.test.ts
 int	0.2	packages/plugins/terminals/tests/integration/daemon/held-pipes/generations.test.ts
 int	4.3	packages/plugins/terminals/tests/integration/daemon/held-pipes/held-pipes.test.ts
 int	2.7	packages/plugins/terminals/tests/integration/daemon/held-pipes/lifecycle-errors.test.ts
+int	25.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/limits.test.ts
 int	1.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/round-one.test.ts
 int	5.3	packages/plugins/terminals/tests/integration/daemon/held-pipes/round-two.test.ts
+int	2.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/slice.test.ts
 int	3.1	packages/plugins/terminals/tests/integration/daemon/held-pipes/stop.test.ts
-int	0.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/worker-errors.test.ts
+int	30.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/watcher.test.ts
+int	12.0	packages/plugins/terminals/tests/integration/daemon/held-pipes/writer.test.ts
 int	0.1	packages/plugins/terminals/tests/integration/daemon/jobs/executable-identity.test.ts
 int	0.0	packages/plugins/terminals/tests/integration/daemon/jobs/harness-ancestry.test.ts
 int	0.0	packages/plugins/terminals/tests/integration/daemon/jobs/job-attachments.test.ts
@@ -8006,8 +8014,9 @@ int	0.4	packages/plugins/warden/tests/integration/mcp-behind.test.ts
 int	0.1	packages/plugins/warden/tests/integration/mcp-token-expiry-real.test.ts
 int	0.1	packages/plugins/warden/tests/integration/move-approval-veto.test.ts
 int	0.2	packages/plugins/warden/tests/integration/offline-ci.test.ts
+int	14.7	packages/plugins/warden/tests/integration/offline-silent.test.ts
 int	0.0	packages/plugins/warden/tests/integration/offline-teller.test.ts
-int	27.3	packages/plugins/warden/tests/integration/offline.test.ts
+int	16.4	packages/plugins/warden/tests/integration/offline.test.ts
 int	0.5	packages/plugins/warden/tests/integration/one-dialog-raiser.test.ts
 int	0.3	packages/plugins/warden/tests/integration/outage-adapters.test.ts
 int	0.0	packages/plugins/warden/tests/integration/paced-time-zone.test.ts
@@ -8157,6 +8166,7 @@ scripts	0.0	scripts/train/regressions.test.ts
 scripts	0.0	scripts/train/round2.test.ts
 scripts	0.1	scripts/train/train.test.ts
 scripts	0.1	scripts/validate/after-merge.test.ts
+scripts	0.5	scripts/validate/browser-keys.test.ts
 scripts	5.2	scripts/validate/bun-deps-hash.test.ts
 scripts	0.6	scripts/validate/conflict-markers.test.ts
 scripts	0.1	scripts/validate/doc-paths.test.ts
@@ -8186,7 +8196,10 @@ scripts	9.7	scripts/validate/release-guards.test.ts
 scripts	24.0	scripts/validate/repo-move.test.ts
 scripts	0.0	scripts/validate/security-index.test.ts
 scripts	0.2	scripts/validate/settle-before-match.test.ts
+scripts	4.0	scripts/validate/settings-files.test.ts
 scripts	0.5	scripts/validate/store-schemas.test.ts
+scripts	0.5	scripts/validate/stored-files.test.ts
+scripts	1.5	scripts/validate/surface.test.ts
 scripts	0.5	scripts/validate/try-instance.test.ts
 scripts	0.5	scripts/validate/unit-budgets.test.ts
 scripts	0.0	scripts/validate/unreached-validators.test.ts

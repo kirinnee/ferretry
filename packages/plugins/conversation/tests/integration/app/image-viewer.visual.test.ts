@@ -53,11 +53,16 @@ afterAll(async () => {
 });
 
 const PHONE = { name: '390', width: 390, height: 844, phone: true } as const;
+const DESK = { width: 1280, height: 900 } as const;
 
 const TRIGGER = 'button[data-fy-render-zoom-trigger]';
 const VIEWER = '[data-testid="image-viewer"]';
 
-const withScene = async (viewport: typeof PHONE, ctx: 'chat', run: (tab: Page) => Promise<void>): Promise<void> => {
+const withScene = async (
+  viewport: typeof PHONE,
+  ctx: 'chat&slow=1',
+  run: (tab: Page) => Promise<void>,
+): Promise<void> => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: 'dark',
@@ -91,13 +96,42 @@ const withScene = async (viewport: typeof PHONE, ctx: 'chat', run: (tab: Page) =
 const readout = (tab: Page): Promise<string> =>
   tab.locator('[data-testid="image-viewer-readout"]').innerText({ timeout: 5_000 });
 
+/** "Opening the picture…" while the viewer's code is on its way: a small box in the middle of the screen. */
+const expectSmallBox = async (
+  tab: Page,
+  screen: { readonly width: number; readonly height: number },
+): Promise<void> => {
+  const box = await tab.locator('[data-picture-opening] [role="status"]').boundingBox();
+  if (box === null) throw new Error('the box has no size');
+  expect(box.height).toBeLessThan(160);
+  expect(box.width).toBeLessThan(300);
+  expect(Math.abs(box.x + box.width / 2 - screen.width / 2)).toBeLessThan(2);
+  expect(Math.abs(box.y + box.height / 2 - screen.height / 2)).toBeLessThan(2);
+};
+
 describe('the image viewer, opened from a picture in a message', () => {
-  it('opens full-screen over the chat, says the picture’s resolution, and closes with Escape (390)', async () => {
-    await withScene(PHONE, 'chat', async tab => {
+  it('says it is opening in a small box that moves nothing, opens full-screen, says the resolution, closes with Escape (390)', async () => {
+    await withScene(PHONE, 'chat&slow=1', async tab => {
+      const picture = tab.locator(`${TRIGGER} img`).first();
+      const before = await picture.boundingBox();
       await tab.locator(TRIGGER).first().click();
+      const words = tab.locator('[data-picture-opening] [role="status"]');
+      await words.waitFor({ state: 'visible' });
+      expect(await words.innerText()).toContain('Opening the picture…');
+      await expectSmallBox(tab, PHONE);
+      expect(await picture.boundingBox()).toEqual(before);
+      // A second tap goes through the box to the picture and changes nothing; the box is as small on a wide screen (the same page).
+      await tab.locator(TRIGGER).first().click();
+      await tab.setViewportSize(DESK);
+      await expectSmallBox(tab, DESK);
+      await tab.setViewportSize({ width: PHONE.width, height: PHONE.height });
+      expect(await tab.locator(VIEWER).count()).toBe(0);
+      await tab.evaluate(() => (window as unknown as { viewerArrives: () => void }).viewerArrives());
       await tab.waitForSelector(VIEWER, { state: 'visible' });
       await tab.waitForSelector('[data-testid="image-viewer-readout"]');
       expect(await readout(tab)).toMatch(/· 1800×1200$/u);
+      expect(await tab.locator(VIEWER).count()).toBe(1);
+      expect(await tab.locator('[data-picture-opening]').count()).toBe(0);
       const box = await tab.locator(VIEWER).boundingBox();
       expect(box?.width).toBe(PHONE.width);
       expect(box?.height).toBe(PHONE.height);

@@ -38,17 +38,16 @@ describe('the pane file stores', () => {
   test('hand the pane the question file and the media folder, making only the media folder', async () => {
     const log: string[] = [];
     const variables = await paneVariables(paneFileStores(folders(log)), ferretId('f1'));
-    expect(variables).toEqual({
-      FY_QUESTION_FILE: '/sessions/f1/question-asked.json',
-      FY_MEDIA_DIR: '/sessions/f1/media',
-    });
+    expect(variables).toEqual(
+      ok({ FY_QUESTION_FILE: '/sessions/f1/question-asked.json', FY_MEDIA_DIR: '/sessions/f1/media' }),
+    );
     expect(log).toEqual(['ensure f1']);
   });
 
   test('a name that cannot be resolved sets that variable only, and a media folder is not made for it', async () => {
     const log: string[] = [];
     const variables = await paneVariables(paneFileStores(folders(log, 'media')), ferretId('f1'));
-    expect(variables).toEqual({ FY_QUESTION_FILE: '/sessions/f1/question-asked.json' });
+    expect(variables).toEqual(ok({ FY_QUESTION_FILE: '/sessions/f1/question-asked.json' }));
     expect(log).toEqual([]);
   });
 
@@ -62,6 +61,6 @@ describe('the pane file stores', () => {
     const [, media] = paneFileStores(failing);
     expect(await media?.locate(ferretId('f1')).catch((error: Error) => error.message)).toBe('FIXTURE_SECRET disk full');
     const variables = await paneVariables(paneFileStores(failing), ferretId('f1'));
-    expect(variables).toEqual({ FY_QUESTION_FILE: '/sessions/f1/question-asked.json' });
+    expect(variables).toEqual(ok({ FY_QUESTION_FILE: '/sessions/f1/question-asked.json' }));
   });
 });

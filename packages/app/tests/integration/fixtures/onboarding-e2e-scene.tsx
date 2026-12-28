@@ -62,7 +62,7 @@ const PROJECT_STEPS: readonly FakeStep[] =
           side: 'client',
           group: 'Projects',
         },
-        { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 91, side: 'client', group: 'Projects' },
+        { plugin: 'projects', id: 'github', title: 'Connect GitHub', order: 89, side: 'client', group: 'Projects' },
       ]
     : [];
 // A paused plugin offers the machine no steps (a switched-off plugin's steps are not listed).
@@ -167,7 +167,7 @@ const daemonlessPorts: DaemonlessPorts = {
   hostedRelay: async () => ({ kind: 'undetermined', reason: 'this scene reads no relay directory' }),
 };
 const passkey = registeredPasskey(surfaces, {
-  clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+  clientOf: (daemon, plugin) => runtime.passkeyClient(daemon, plugin),
   daemons: list,
   origin: window.location.origin,
   credentials: {

@@ -48,6 +48,14 @@ codex: # what Codex is given, the same shape without tiers
   only for now: no preset or picker reads them until the harness plugins land. Registry that only have a newer
   half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `kiro` (`kiro:`, only `auto`: Kiro's own list needs a sign-in), `xai` and
   `mistral` (`opencode:`).
+- **The `fable` slot is read, not written.** Claude Code asks for `fable` under Claude's own name unless
+  `ANTHROPIC_DEFAULT_FABLE_MODEL` says otherwise, so a login on a list that is not Claude's pins it: to the list's own
+  Fable when it holds one (the first model that is a Claude Fable by its name, as OpenRouter and Vercel list one), else to the
+  model of its `opus` tier, else its `sonnet` one, unless that is itself a Claude name: then no line is written, as before,
+  because Opus is never given in silence. The catalog file names no `fable` tier, so an older version reads the same
+  file. Claude's own key and the three clouds that serve it get no line. A person's own `fable` always wins; their own `opus`
+  moves `fable` only where `fable` is the opus model. A list from the net (or a person's own file) that is older than the
+  program names no Fable, so there no line is written, as before, until a list with it is read.
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
   says**; an id nobody could confirm is left out, never guessed. Each catalog's `docs:` is its source.
 - **Context windows.** `context:` is the model's FULL window in tokens and the one place a listed number is written. Every
@@ -92,6 +100,12 @@ manifest, the wrapper and the runtime list can never disagree:
 - **The models** are exactly the catalog's for the runtime's CLI. The profile's model set no longer
   chooses the list (a profile is shared by logins on different providers), but **its default wins** when
   it names one of the catalog's models, by id or by a tier alias (`opus`).
+- **Which default wins on Claude's own models** (a sign-in, or a key of Claude's maker): a model a `--model` flag or an
+  `ANTHROPIC_MODEL` of the login or the profile fixes, shown exactly as written; then the model set the person chose for the
+  runtime; then the `model` in their own Claude settings; then the model set Ferretry ships. The winner is the published default,
+  by the exact name a start uses. A `[1m]` in a model set or the settings is dropped where the list says the model holds a million
+  tokens by itself (the window stays the same, and Claude Code sends no beta switch); where the window is smaller or not stated,
+  the marked name is a row beside the plain one. A model the list does not know gets a row of its own.
 - **The tier pins** are set in the wrapper's environment (`ANTHROPIC_DEFAULT_OPUS_MODEL`,
   `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`). A pin
   REPLACES the login file's value for that variable — that is how a login made before a model changed
@@ -101,10 +115,16 @@ manifest, the wrapper and the runtime list can never disagree:
 - **The launch** hands these names on for Claude Code on another company's key (`packages/plugins/runtimes/daemon/lib/launch-model.ts`):
   every start, helper, copy, resume and restart carries the runtime's own model as `ANTHROPIC_MODEL` and the tier pins above, as
   variables, never in the ferret's record. A model the ferret names (`--model`) wins, and so does `ANTHROPIC_MODEL` on the login
-  or in the profile. A resumed conversation stays on the listed model it was switched to. A sign-in, a key of Claude's own
-  maker and Claude on a cloud (Bedrock, Vertex, Foundry) are left to Claude Code. The names come from the published fleet, which is
+  or in the profile. A resumed conversation stays on the listed model it was switched to. The names come from the published fleet, which is
   published again when a tool was installed (a key can be saved before its tool is there). A start on another company's key whose
   runtime is still not published is refused in a sentence and asks for a publish; it never goes out without a model.
+- **A new ferret on Claude's own models** starts on exactly the default the list shows: Ferretry writes it as the `model` of the
+  settings file it makes for that ferret. It is not a variable, because one would beat a project's own `.claude/settings.json` and
+  move a resumed conversation. So a model named for the ferret wins, then a project's settings, then this default; a resume or
+  a restart is handed none and stays on its model. Left alone, Claude Code reads `opus` as the version IT knows: 2.1.353 ran Opus 5.5
+  where the list said 5.6. Ferretry does not know which models a sign-in may use, so a refused model is
+  said by Claude Code itself in the conversation, and nothing is put in its place. Claude on a cloud (Bedrock, Vertex, Foundry)
+  is left to Claude Code.
 - **The efforts** a picker offers follow the model in force: its `efforts`, or none at all for a model
   that has none. A Warden investigation offers the Warden's levels (`low`, `medium`, `high`) that the
   model takes. A login with no catalog keeps Claude Code's own levels.
@@ -113,8 +133,16 @@ manifest, the wrapper and the runtime list can never disagree:
 
 The daemon republishes the fleet — rewrites the wrappers and the manifest, writes no configuration file —
 whenever what a catalog makes the runtimes offer would change: when it starts with a newer built-in
-catalog, and whenever the configuration files are reloaded. A manifest that would read the same is left
-alone.
+catalog, when another published catalog or local model list is in effect (`logins.models-changed`), and whenever the
+configuration files are reloaded. A manifest that would read the same is left alone.
+
+**The first moment after a start.** The daemon publishes at once, before the published catalog has been read: until then only
+the built-in catalogs are known, and they may name models a login does not have. So for 3 seconds at the most, a publish the
+daemon makes takes a runtime's model values (its list, default and tier pins) from its last published row wherever the login
+still reads that row's catalog and only the built-in one is known (`daemon/lib/models/last-row.ts`). All else is written fresh:
+the login, its address, the settings, and every model a file names. A runtime with no row, a login that became another
+company's and a catalog file of the machine's own are derived as at any other time. An Apply in that moment writes the rows it
+showed. An automatic resume after a restart waits for the first publish, so it runs on what was edited while the daemon was off.
 
 ## Codex's own picker
 
@@ -198,10 +226,10 @@ A model list changes without a release: Ferretry publishes the catalogs with the
 paired daemon follows them.
 
 **Publishing.** The hosted app's build (Logins' `packages/plugins/logins/scripts/publish-model-catalog.ts`, chained by `packages/app`'s `bun run build` and run by
-`pwa-pages.yaml` on every push to `main`) writes two files beside the app:
+`pwa-pages-v5.yaml` on every push to `rebuild/preview`) writes two files beside the app:
 
-- `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
-- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
+- `https://ferretry-v5.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
+- `https://ferretry-v5.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
   every `packages/plugins/logins/daemon/data/models/*.yaml` as JSON, with each model's price moved into `prices` (§ Prices),
   the catalogs with a newer half in `catalogsV2` and a trimmed models.dev snapshot in `suggestions` (§ Suggestions).
 
@@ -215,7 +243,7 @@ so `catalog/models.json` carries the same Ed25519 signature the app's own files 
 - **both equal** — nothing else is downloaded;
 - **different, or no digest** — it reads `catalog/models.json`, `release-manifest.json` and `release-manifest.sig`,
   and takes the catalog only if the signature verifies with the release key compiled into the daemon
-  (`packages/pwa/release-signing-key.pub`) and the signed list names the catalog's exact SHA-256. A
+  (`packages/app/release-signing-key.pub`) and the signed list names the catalog's exact SHA-256. A
   catalog in it that does not check is left out on its own; anything else wrong refuses the whole
   update, and the catalog held — or the built-in one — stays in effect.
 
@@ -225,13 +253,15 @@ either curated catalogs or discovery. Missing or invalid proof is refused with a
 available. The daemon then republishes the fleet, so every runtime's models, default and
 tier pins move with it.
 
+**GAP:** the 5.0 daemon keeps the catalog in `state/logins/models.json` WITHOUT its proof, so a restart refuses it and starts
+from the built-in catalogs until it has read the published one again; with no network it stays on them.
+
 **When it checks.** At boot, and then every hour (Logins' `logins.catalog-check` job, which replaced the lazy six-hour
-check a read of the catalogs used to start). `fy models refresh` checks now. A check is plain GETs with no credential and
+check a read of the catalogs used to start). `fy login models refresh` checks now. A check is plain GETs with no credential and
 no inference.
 
 **Precedence.** `config/models/<id>.yaml` > the published catalog > the built-in one, per id.
-`fy models list` shows which is in effect for each, and `fy models list --login <id>` the one a login
-reads.
+`fy login models list` shows which is in effect for each model, and the one a login reads is the one it shows.
 
 **Switches.** `FY_MODEL_CATALOG=off` follows no published catalog; `FY_MODEL_CATALOG_ORIGIN=<origin>`
 reads it from another origin (a self-hosted app built from this repository). Every test tier runs with
@@ -247,7 +277,7 @@ daemon and makes it exit once the test process is gone, even if that process was
 2. `bun test packages/fleet/tests/unit/models.test.ts` — every preset must still have a catalog with
    models, exactly one default per CLI, and tier pins that name its models.
 3. Merge to `main`. The Pages deploy publishes the new version within minutes; each daemon takes it at
-   its next check (at most an hour, or now with `fy models refresh`). The next release also builds it
+   its next check (at most an hour, or now with `fy login models refresh`). The next release also builds it
    in.
 
 ## The signed model feed
@@ -290,7 +320,7 @@ The three environments (`model-feed`, `model-feed-clock`, `pwa-deploy-try`) admi
 **Following.** The Feed plugin's kernel job reads `feed.json` at boot and every hour; Refresh joins the same read.
 A feed is taken only when a compiled public key signed exactly that document, its sequence is not lower than the one held, and
 it has not expired. Anything else keeps the feed already held and says why in one sentence ("model feed unverified: …; kept
-the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Updates & models**
+the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Model list**
 shows the last read, its age and that sentence beside a **Refresh** button. Refresh also checks the published catalog, and
 where the caller may configure the machine it reads each login's own keyed list again (the existing forced read).
 
@@ -409,7 +439,7 @@ exactly that, and a negotiated discount, a batch discount or a free tier is not 
 - id: claude-opus-5-6
   label: Opus 5.6
   price:
-    provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba
+    provider: anthropic # whose billing rules apply: anthropic | openai | deepseek | moonshot | zai | minimax | alibaba | google | mistral | xai
     input: 4 # USD per million tokens, to six decimals
     output: 20
     cacheRead: 0.2
@@ -434,13 +464,18 @@ price:
 ```
 
 The live session cost (Usage, `GET /v1/usage/cost`) prices each call at its own tier. Insights prices a whole session, so it still uses the short
-rates and a long-context session is under-counted THERE (the catalog's `unverified:` says so). Not for Anthropic, whose cache writes are priced by lifetime.
+rates, so a finished session whose prompts could hold a long request is under-counted THERE (the catalog's `unverified:` says so) and
+says "at least": the row carries `costFloor: long_prompt` and a total that holds one is shown with `≥`. A price that changed while a
+session ran is the same: the lower price stands and the row says `price_changed`. Not for Anthropic, whose cache writes are priced by lifetime.
 
-**Every shipped model is priced**, or its catalog's `unverified:` says why not (`gpt-oss` on Ollama runs
-locally and has no per-token price; MiniMax-M2.7 is not on MiniMax's pricing page) —
-`packages/fleet/tests/unit/models-prices.test.ts` refuses a model that is neither. Every assumption a
-price makes is in `unverified:` too: a long-prompt tier priced at its lower rate, a cache write charged as
-input where a provider lists no cache-write price, a regional premium.
+**Every shipped model is priced, or says why not in one sentence.** A model with no list price carries `noPrice:` (a person reads it:
+`gpt-oss` on Ollama "runs on your own computer"; Kiro Auto "bills credits"; a Mistral `-latest` alias "moves to the newest model"),
+never both. Prices are read for ALL harness halves (`claude`, `codex`, `gemini`, `copilot`, `kiro`, `opencode`) and merged by model
+identity, the maker's catalog first, so the same model in a gateway's or Copilot's list is not priced twice. Claude ids spelled with a
+dot (`claude-opus-5.5`, GitHub Copilot's spelling) are aliases of the dashed id. `usage/tests/unit/analytics/default-models-priced-or-reasoned.test.ts`
+refuses a model that is neither. Every assumption a price makes is in `unverified:` too: a long-prompt tier priced at its lower rate,
+a cache write charged as input where a provider lists no cache-write price, an introductory price with an end date, a regional premium.
+Copilot bills premium requests, not tokens: its models show the maker's list price as a value ("worth $4.10 at list price").
 
 ### Why every session read "Unpriced" before this
 

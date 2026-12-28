@@ -11,9 +11,9 @@ import type { AccountAuthMode, SessionQuota } from './types.ts';
  * mode is genuinely unknown is given both paths rather than a confident guess.
  */
 export function authFailureRemedy(authMode?: AccountAuthMode): string {
-  if (authMode === 'oauth') return "sign this runtime's login in again with `fy credential signin <login>`";
+  if (authMode === 'oauth') return "sign this runtime's login in again with `fy login signin <login>`";
   if (authMode === 'api-key') return "replace the secret this runtime's login reads with `fy secret set <NAME>`";
-  return 'for a login from the environment replace its secret with `fy secret set <NAME>`; for any other login run `fy credential signin <login>`';
+  return 'for a login from the environment replace its secret with `fy secret set <NAME>`; for any other login run `fy login signin <login>`';
 }
 
 const percent = (value: unknown): number | undefined =>

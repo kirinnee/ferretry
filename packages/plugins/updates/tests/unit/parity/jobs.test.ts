@@ -25,6 +25,10 @@ const refusingHost: UpdateHostPort = {
     throw new Error('updates did not declare permissions.updateHost.');
   },
   launchUpdate: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
+  launchPreview: async () => ({ kind: 'started' }),
+  previewRun: async () => undefined,
+  homeCopies: async () => ({ copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false }),
+  deleteOlderCopies: async () => ({ kind: 'started' }),
   launchRestart: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
 };
 
@@ -80,7 +84,7 @@ describe('the update check loop', () => {
     const signal = new AbortController().signal;
     await jobs[0]?.run(signal);
     await jobs[1]?.run(signal);
-    expect(asked).toEqual(['https://api.github.com/repos/kirinnee/ferretry/releases/latest']);
+    expect(asked).toEqual(['https://api.github.com/repos/kirinnee/ferretry/releases?per_page=20']);
   });
 
   test('J-0024 without the host seam the armed loop asks GitHub nothing', async () => {

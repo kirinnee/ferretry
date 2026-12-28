@@ -31,6 +31,9 @@ const SPEC = [
     name === 'Decisions' ? '- as it was [rule]' : 'said',
     '',
   ]),
+  '## Fits with the open work',
+  '- nothing fits: these tests are about something else',
+  '',
 ].join('\n');
 const owner = { headers: as('owner') };
 
@@ -137,7 +140,7 @@ describe('board daemon half: the spec and its yes (Work E3p)', () => {
     expect(stored?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
   });
 
-  test('an agent-origin spec on a topic left to run on its own runs on with no ask; a topic with no word is asked once', async () => {
+  test('an agent-origin spec on a topic left to run on its own runs on with no ask; a topic with no word is not asked with the plan (the word follows the second yes)', async () => {
     const topic = { ferret: 'f1', id: 'A7' };
     const word: { autonomy: 'own' | 'ask' | undefined } = { autonomy: 'own' };
     const world = await boot({ through: through(word) });
@@ -154,7 +157,7 @@ describe('board daemon half: the spec and its yes (Work E3p)', () => {
     expect(asked.json<Answer>().approval.reasons.map(reason => reason.code)).toEqual(['topic-asks']);
     await write(world, second);
     const keys = world.openAsks().map(ask => ask.raiseKey);
-    expect(keys.filter(key => key === 'board.autonomy:A7')).toHaveLength(1);
+    expect(keys.filter(key => key === 'board.autonomy:A7')).toHaveLength(0);
   });
 
   test('a change of mind returns the task to spec at the next version and asks about the new one', async () => {

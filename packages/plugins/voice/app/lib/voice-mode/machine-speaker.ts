@@ -19,10 +19,12 @@
  * WHAT IT TELLS THE CONTROLLER
  *
  *   - `unavailable` BEFORE any sound was heard, only when the machine's voice is gone (no reply voice, or a line failed with
- *     `reply_voice_absent` / `reply_voice_slow`): the controller then reads the same words in the device's own voice.
+ *     `reply_voice_absent` / `reply_voice_slow`) AND the call decided for the phone's voice (`deviceMayRead`): the controller then reads
+ *     the same words in the device's own voice. In a call that kept the machine's voice (one voice, always) it is `failed` instead: the
+ *     words stay in the chat, nothing is spoken, and the next reading tries the machine's voice again.
  *   - `failed` when the voice goes after sound was heard, or when every line was refused for another reason (`reply_voice_failed`)
  *     and nothing was heard: never read again by another voice. One line failing that way is only skipped; the rest still play.
- *   - `segment` when a caption's first sound arrives, `end` once all of it has arrived AND been played, `stopped` after
+ *   - `segment` when a caption begins to be HEARD (its sound arrives up to two seconds before that), `end` once all of it has arrived AND been played, `stopped` after
  *     `stop()` (the person's own "stop", or barge-in).
  *
  * A NEW READING QUEUES BEHIND THE ONE BEING SAID (owner call 2026-12-20: "even if it sends a voice block back, it doesn't speak it").
@@ -60,6 +62,12 @@ export interface MachineSpeakerDeps {
   readonly onWaiting?: (waiting: boolean) => void;
   /** Runs `fn` once after `ms` unless the returned function is called first. A suite supplies its own clock. */
   readonly after?: (fn: () => void, ms: number) => () => void;
+  /**
+   * Whether a reading the machine's voice cannot make (its voice is gone) may be handed to another voice (`unavailable`: the
+   * controller then reads it in the phone's own voice). Absent: yes. Voice mode says no unless the call chose the phone's voice: a
+   * broken machine voice ends the reading `failed`, speaks nothing, and the next message tries it again.
+   */
+  readonly deviceMayRead?: () => boolean;
 }
 
 /** The word the person's ears are on, in a line the machine is speaking. */
@@ -149,6 +157,8 @@ interface Reading {
   /** `onWaiting(true)` was told and not yet cleared. */
   waiting: boolean;
   caption: number;
+  /** Lines of a later caption whose sound is here and not yet heard, in order: each is told when the ears reach it. */
+  arrived: { readonly line: number; readonly caption: number }[];
   /** Stream line id → its words in order, as the pieces' captions arrive. */
   timed: LineTimings;
   stopTick: (() => void) | null;
@@ -234,6 +244,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     reading.lines.clear();
     reading.begun.clear();
     reading.at = undefined;
+    reading.arrived = [];
     reading.timed = createLineTimings();
     reading.hold = 0;
     reading.via = stream;
@@ -279,10 +290,26 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     reading.hold = REQUEUE_TICKS;
   };
 
+  /** Names the caption the ears are in now: the newest one whose sound has begun to play (all of them once everything `played`). */
+  const follow = (reading: Reading, played = false): void => {
+    const at = deps.player.position?.();
+    const begun = (line: number): boolean =>
+      played || (at !== undefined && (line < at.id || (line === at.id && at.samples > 0)));
+    let now: number | undefined;
+    for (let next = reading.arrived[0]; next !== undefined && begun(next.line); next = reading.arrived[0]) {
+      now = next.caption;
+      reading.arrived.shift();
+    }
+    if (now === undefined || now === reading.caption) return;
+    reading.caption = now;
+    reading.onEvent({ type: 'segment', index: now });
+  };
+
   /** Everything was handed over, all its sound arrived and the player has played it: the reading is over. */
   const settle = (reading: Reading): void => {
     if (reading.todo.length > 0 || [...reading.lines.values()].some(line => !line.finished)) return;
     if (deps.player.remainingMs() > 0) return;
+    follow(reading, true);
     finish(reading, reading.heard || !reading.skipped ? { type: 'end' } : { type: 'error', reason: 'failed' }, 'none');
   };
 
@@ -292,12 +319,16 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     if (next !== undefined) begin(next.request, next.onEvent);
   }
 
+  /** What a reading says when the machine's voice is gone: the phone's voice may take it (`unavailable`) only when the call allows it. */
+  const goneReason = (heard: boolean): 'unavailable' | 'failed' =>
+    heard || deps.deviceMayRead?.() === false ? 'failed' : 'unavailable';
+
   /** Starts a reading now: nothing is being said. */
   function begin(request: SpeakRequest, onEvent: (event: SpeakerEvent) => void): void {
     const todo = request.segments.flatMap((text, caption) => (text.trim() === '' ? [] : [{ caption, start: 0, text }]));
     // Gone is the machine's voice being absent. No stream right now is a reconnect, not a gone voice: the reading waits for it.
     if (deps.replyState() === 'absent' || todo.length === 0) {
-      onEvent({ type: 'error', reason: 'unavailable' });
+      onEvent({ type: 'error', reason: todo.length === 0 ? 'unavailable' : goneReason(false) });
       beginNext();
       return;
     }
@@ -315,6 +346,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
       hold: 0,
       waiting: false,
       caption: -1,
+      arrived: [],
       timed: createLineTimings(),
       stopTick: null,
       stopWaiting: null,
@@ -328,7 +360,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
       if (current !== reading) return;
       if (deps.replyState() === 'absent') {
         // The voice went while the reading waited: the device reads it if none of it was heard.
-        finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
+        finish(reading, { type: 'error', reason: goneReason(reading.heard) }, 'flush');
         return;
       }
       const heard = heardWord();
@@ -336,6 +368,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
         const line = reading.lines.get(heard.line);
         if (line !== undefined) reading.at = { line: heard.line, charEnd: heard.charEnd - line.start };
       }
+      follow(reading);
       if (reading.hold > 0) reading.hold -= 1;
       feed(reading);
       settle(reading);
@@ -431,14 +464,17 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
         reading.heard = true;
         reading.begun.add(event.id);
         settleWaiting(reading);
-        if (line.caption !== reading.caption) {
+        // The first caption is heard as it arrives; a later one's sound is here up to two seconds before it plays.
+        if (reading.caption !== -1 && deps.player.position?.() !== undefined)
+          reading.arrived.push({ line: event.id, caption: line.caption });
+        else if (line.caption !== reading.caption) {
           reading.caption = line.caption;
           reading.onEvent({ type: 'segment', index: line.caption });
         }
       } else if (event.event === 'failed') {
         if (isVoiceGone(event.code)) {
           // The machine's voice is gone: another voice may read it all if nothing was heard, else the rest is not said.
-          finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
+          finish(reading, { type: 'error', reason: goneReason(reading.heard) }, 'flush');
           return;
         }
         if (event.code === QUEUE_FULL) requeue(reading, event.id);

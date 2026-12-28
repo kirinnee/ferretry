@@ -1,5 +1,6 @@
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
+import { executeThroughServerExit } from '../../lib/tmux/server-race.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import type { JobRuntimePort, RunningJob } from '../../lib/jobs/contracts.ts';
 import {
@@ -9,6 +10,7 @@ import {
   jobPaneArgv,
   jobTmuxSessionName,
 } from '../../lib/jobs/policy.ts';
+import { NO_OWN_KILL, type OwnKillPath } from '../../lib/terminal/own-kill-path.ts';
 import type { AgentEnvironment, OpenEnvironment, TerminalLimiter } from '../terminal/tmux-terminal-runtime.ts';
 
 const SEPARATOR = '\t';
@@ -37,20 +39,32 @@ export class TmuxJobRuntime implements JobRuntimePort {
       await new Promise(resolve => setTimeout(resolve, ms)),
     /** Added over {@link environment} for a job an AGENT started (`limited`), and for no other. */
     private readonly agentEnvironment: AgentEnvironment = async () => ({}),
+    /** Ferretry's own `pkill` and `killall` first on the `PATH` of a limited job (an agent's); never refuses a start. */
+    private readonly ownKill: OwnKillPath = NO_OWN_KILL,
   ) {}
 
   async start(input: Parameters<JobRuntimePort['start']>[0]): Promise<RunningJob> {
     const tmuxSession = jobTmuxSessionName(input.owner, input.id);
     const exact = `=${tmuxSession}`;
     const shell = await this.loginShell.shell();
-    const wrapper = jobPaneArgv({ dir: input.dir, shell, command: input.command, cwd: input.cwd });
+    // The proxy's environment first: the marked-secrets snapshot is the last thing waited on before tmux is asked.
+    const agent = input.limited ? await this.agentEnvironment() : {};
+    const folder = input.limited ? await this.ownKill.ask() : undefined;
+    const own = Object.entries(this.ownKill.functions(folder)).map(([name, value]) => `${name}=${value}`);
+    // The pairs are handed to the wrapper as words: its `/bin/sh` (dash) would drop them from an environment.
+    const wrapper = jobPaneArgv({
+      dir: input.dir,
+      shell,
+      command: input.command,
+      cwd: input.cwd,
+      ...(own[0] === undefined || own[1] === undefined ? {} : { ownKill: [own[0], own[1]] as const }),
+    });
     const argv =
       input.limited && this.limits !== undefined
         ? await this.limits.command(input.owner, wrapper, { terminal: true })
-        : wrapper;
-    // The proxy's environment first: the marked-secrets snapshot is the last thing waited on before tmux is asked.
-    const agent = input.limited ? await this.agentEnvironment() : {};
-    const environment = { ...(await this.environment()), ...agent };
+        : ((await this.limits?.personCommand?.(wrapper)) ?? wrapper);
+    const base = { ...(await this.environment()), ...agent };
+    const environment = this.ownKill.into(folder, base);
     const result = await this.tmux.execute([
       'new-session',
       '-d',
@@ -100,22 +114,13 @@ export class TmuxJobRuntime implements JobRuntimePort {
     return jobs;
   }
 
-  /**
-   * The server lives only while a session does, so the moment the last job ends it exits — and a listing that reached it
-   * as it went answers `server exited unexpectedly`. That is a race, not a failure: asked again, the server is gone and
-   * holds nothing. A few tries, each a moment apart, settle it; a server that keeps saying it is still a real failure.
-   */
+  /** The last job ending can make the server exit as the listing asks: see {@link executeThroughServerExit}. */
   private async listSessions(): Promise<TmuxCommandResult> {
-    let result: TmuxCommandResult;
-    for (let attempt = 0; ; attempt += 1) {
-      result = await this.tmux.execute([
-        'list-sessions',
-        '-F',
-        ['#{session_name}', `#{${JOB_OWNER_OPTION}}`, `#{${JOB_ID_OPTION}}`].join(SEPARATOR),
-      ]);
-      if (result.code === 0 || !/server exited unexpectedly/iu.test(result.stderr) || attempt >= 4) return result;
-      await this.pause(40);
-    }
+    return await executeThroughServerExit(
+      this.tmux,
+      ['list-sessions', '-F', ['#{session_name}', `#{${JOB_OWNER_OPTION}}`, `#{${JOB_ID_OPTION}}`].join(SEPARATOR)],
+      this.pause,
+    );
   }
 
   async kill(job: RunningJob): Promise<void> {

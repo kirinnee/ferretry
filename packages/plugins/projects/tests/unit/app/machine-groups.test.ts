@@ -81,8 +81,8 @@ describe('a repository from elsewhere takes part in the same-project match', () 
   });
 
   it('puts the same project on two machines in ONE row when they share only a repository from elsewhere', () => {
-    const laptop = withExtras('nitroso', ['https://github.com/o/nitroso']);
-    const box = project('nitroso-box', ['https://github.com/O/nitroso.git']);
+    const laptop = withExtras('lantern', ['https://github.com/o/lantern']);
+    const box = project('lantern-box', ['https://github.com/O/lantern.git']);
     const rows = groupProjects([machine('box', [box]), machine('laptop', [laptop])], 'laptop');
     expect(rows).toHaveLength(1);
     expect(rows[0]?.chips.map(chip => chip.daemon)).toEqual(['laptop', 'box']);
@@ -97,8 +97,8 @@ describe('a repository from elsewhere takes part in the same-project match', () 
 
 describe('groupProjects', () => {
   it('draws the same project on two machines as ONE row with a chip each, this machine first', () => {
-    const laptop = project('nitroso', ['https://github.com/o/nitroso']);
-    const box = project('nitroso-box', ['https://github.com/O/nitroso.git']);
+    const laptop = project('lantern', ['https://github.com/o/lantern']);
+    const box = project('lantern-box', ['https://github.com/O/lantern.git']);
     const rows = groupProjects([machine('box', [box]), machine('laptop', [laptop])], 'laptop');
 
     expect(rows).toHaveLength(1);

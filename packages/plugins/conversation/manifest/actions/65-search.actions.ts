@@ -22,8 +22,8 @@ export default fragment({
         { flag: '--project <name>', help: "only this project's tasks (agenda items are kept)" },
         { flag: '--all', help: 'also find closed, dropped and addressed work older than 30 days' },
         {
-          flag: '--topic <agenda id>',
-          help: 'only the work of one topic: lead/A12, or A12 when the id alone names it (the topic itself, its agendas and its tasks)',
+          flag: '--topic <topic>',
+          help: 'only the work of one topic: lead/T12, or T12 when the number alone names it (the topic itself, its agendas and its tasks)',
         },
         { flag: '--limit <n>', help: 'at most this many hits (default 20)' },
         { flag: '--cursor <cursor>', help: 'the next page of the same search (the answer prints it)' },

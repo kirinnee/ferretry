@@ -2,21 +2,21 @@
 set -euo pipefail
 
 # OWNER-RUN, ONCE, BEFORE THE FIRST `pwa-pages-v5.yaml` RUN: prepares the GitHub side of the 5.0 preview app
-# (https://ferretry-v5.pages.dev). The owner runs it; an agent never does.
+# (Ferretry 5's one hosted app address). The owner runs it; an agent never does.
 #
 #   scripts/local/setup-pwa-release-v5.sh [--dry-run] [--rules-only] [--repo <owner/name>] [--force]
 #
 #   --dry-run  print every step and call nothing: no gh, no openssl, no key, no prompt.
 #   --repo     the repository; default: the one `gh repo view` reports for this checkout.
 #   --rules-only  do step 1 only: set the deployment-branch rule and stop. No terminal prompt, no key, no secret.
-#              Idempotent: safe to repeat, and the way an already-set-up repository gains `rebuild/preview`.
+#              Idempotent: safe to repeat, and the way an already-set-up repository gains `rebuild/preview` and the release tags `v*.*.*`.
 #   --force    replace a signing key that is already set. Without it the script stops, because replacing the key
 #              strands every installed copy of the preview app until it is reinstalled (docs/pwa-release-signing.md).
 #
 # WHAT IT DOES (workflow: .github/workflows/pwa-pages-v5.yaml)
-#   1. Creates two GitHub environments, each with a deployment-branch rule that allows `rebuild/preview`
-#      and NOTHING ELSE (the preview app deploys only when the owner's slot moves that ref, see the workflow header),
-#      BEFORE the first run can ask for them. Re-running it is how an existing environment gains `rebuild/preview` and loses `rebuild/5.0` / `rebuild/5.0-after`:
+#   1. Creates two GitHub environments, each with deployment rules that allow the branch `rebuild/preview` and the tags `v*.*.*`
+#      and NOTHING ELSE (the hosted app deploys from a push of that ref or a stable release tag, see the workflow header),
+#      BEFORE the first run can ask for them. Re-running it is how an existing environment gains those two rules and loses `rebuild/5.0` / `rebuild/5.0-after`:
 #      the rules are only added or removed to match, never widened beyond that one, and no secret is touched
 #      (`--rules-only`, below, stops after this step with no prompt, key or Cloudflare value): `pwa-release-v5` (the signing key) and `pwa-deploy-v5` (the Cloudflare credentials).
 #      They are two environments so the job that signs never holds the Cloudflare token and the job that deploys never
@@ -31,7 +31,7 @@ set -euo pipefail
 #      CLOUDFLARE_PAGES_V5_ACCOUNT_ID) that no repository-level secret has, so the deploy job can never run
 #      rebuild/5.0's wrangler holding production's account token. Make the token in the Cloudflare dashboard with
 #      ONLY "Account > Cloudflare Pages > Edit", limited to the one account; it is not production's token.
-#   4. Prints the PUBLIC key and the one next step: commit it as packages/app/release-signing-key.preview.pub on
+#   4. Prints the PUBLIC key and the one next step: commit it as packages/app/release-signing-key.pub on
 #      rebuild/5.0 (the build refuses without it, so the preview cannot ship unsigned or under the wrong key).
 #
 # It reads no credential file. `gh` finds its own login; this script never opens it.
@@ -57,6 +57,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 branches=(rebuild/preview)
+# Tags a stable release is cut from: the hosted app follows them (pwa-pages-v5.yaml). The rule is a name pattern, kind "tag".
+tag_patterns=("v*.*.*")
 signing_env="pwa-release-v5"
 deploy_env="pwa-deploy-v5"
 key_secret="PWA_RELEASE_SIGNING_KEY"
@@ -101,32 +103,32 @@ fi
 
 # ─── 1. the environments, restricted to the preview ref before anything can run ─────────────────
 for environment in "${signing_env}" "${deploy_env}"; do
-  echo "⚙️  environment ${environment}: deployment branches limited to ${branches[*]}"
+  echo "⚙️  environment ${environment}: deployment limited to the branch ${branches[*]} and the tags ${tag_patterns[*]}"
   if [[ ${dry_run} -eq 1 ]]; then
     echo "   [dry-run] gh api --method PUT repos/${repo}/environments/${environment} --input - <<< '${policy}'"
-    echo "   [dry-run] gh api repos/${repo}/environments/${environment}/deployment-branch-policies  (delete any rule but ${branches[*]}, add each if absent)"
+    echo "   [dry-run] gh api repos/${repo}/environments/${environment}/deployment-branch-policies  (delete any rule but ${branches[*]} and ${tag_patterns[*]}, add each if absent)"
     continue
   fi
   gh api --method PUT "repos/${repo}/environments/${environment}" --input - <<<"${policy}" >/dev/null
-  policies="$(gh api "repos/${repo}/environments/${environment}/deployment-branch-policies" --jq '.branch_policies[] | "\(.id)\t\(.name)"')"
+  policies="$(gh api "repos/${repo}/environments/${environment}/deployment-branch-policies" --jq '.branch_policies[] | "\(.id)\t\(.type // "branch"):\(.name)"')"
   present=" "
   while IFS=$'\t' read -r id name; do
     [[ -n ${id} ]] || continue
-    if [[ " ${branches[*]} " == *" ${name} "* ]]; then
+    if [[ " ${branches[*]/#/branch:} ${tag_patterns[*]/#/tag:} " == *" ${name} "* ]]; then
       present+="${name} "
     else
-      echo "🔁 removing the rule for '${name}' from ${environment}"
+      echo "🔁 removing the rule for '${name#*:}' (${name%%:*}) from ${environment}"
       gh api --method DELETE "repos/${repo}/environments/${environment}/deployment-branch-policies/${id}" >/dev/null
     fi
   done <<<"${policies}"
-  for branch in "${branches[@]}"; do
-    if [[ ${present} != *" ${branch} "* ]]; then
-      echo "➕ adding the rule for '${branch}' to ${environment}"
+  for kind_name in "${branches[@]/#/branch:}" "${tag_patterns[@]/#/tag:}"; do
+    if [[ ${present} != *" ${kind_name} "* ]]; then
+      echo "➕ adding the ${kind_name%%:*} rule for '${kind_name#*:}' to ${environment}"
       gh api --method POST "repos/${repo}/environments/${environment}/deployment-branch-policies" \
-        --input - <<<"{\"name\":\"${branch}\",\"type\":\"branch\"}" >/dev/null
+        --input - <<<"{\"name\":\"${kind_name#*:}\",\"type\":\"${kind_name%%:*}\"}" >/dev/null
     fi
   done
-  echo "✅ ${environment}: only ${branches[*]} may deploy to it"
+  echo "✅ ${environment}: only ${branches[*]} and the tags ${tag_patterns[*]} may deploy to it"
 done
 
 if [[ ${rules_only} -eq 1 ]]; then
@@ -180,5 +182,5 @@ fi
 # ─── 4. the public key and the next step ───────────────────────────────────────────────────────
 echo "📝 the preview's PUBLIC release key:"
 echo "${public_key}"
-echo "📝 NEXT STEP: save it as packages/app/release-signing-key.preview.pub on rebuild/5.0-after, commit and push."
-echo "   The first push of the rebuild/preview ref after that (the sweep kit's upgrade-v5 / reset-v5 does it) builds, signs and deploys https://ferretry-v5.pages.dev."
+echo "📝 NEXT STEP: save it as packages/app/release-signing-key.pub on rebuild/5.0-after, commit and push."
+echo "   The first push of the rebuild/preview ref after that (the sweep kit's upgrade-v5 / reset-v5 does it) builds, signs and deploys the hosted app (the default address in packages/core/kernel/contract/hosted-app.ts)."

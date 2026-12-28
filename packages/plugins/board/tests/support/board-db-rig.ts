@@ -9,6 +9,7 @@ import { bunWorkers, systemClock, workersFor, state } from '@ferretry/kernel/hos
 import type { StateFileDef, WorkersPort } from '@ferretry/kernel/contract';
 import type { CallOptions } from '@ferretry/kernel/worker-db';
 import { BoardDbFile } from '../../contract/board-db.ts';
+import { DesignPartsState, DesignsDbFile } from '../../contract/designs-db.ts';
 import { type BoardDb, type LazyBoardDb, lazyBoardDb } from '../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from '../../daemon/adapters/store/sqlite-task-store.ts';
 import { KeyedSerial } from '../../daemon/lib/projects/index.ts';
@@ -40,7 +41,7 @@ export async function boardDbRig(
     home,
     pluginId: 'board',
     fs: state.createMemoryHostFs(),
-    files: [BoardDbFile as unknown as StateFileDef],
+    files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
   });
   const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
   const calls: string[] = [];
@@ -108,6 +109,9 @@ export async function boardDbRig(
  * Real worker threads over a fresh temp home, for a test that boots the whole daemon half (the test host starts no
  * workers), and a store over the SAME file for the test to seed and read through. The threads are never stopped:
  * `bun test` ends the process, and the temp folder is the OS's to sweep.
+ *
+ * The test's store is a SECOND writer on that file, which no daemon has: while the half still writes, sqlite may refuse a write of the test as
+ * locked. Nothing was written then, so it is tried again, a few times. Every other failure is answered as it is.
  */
 export function boardTestDb(): {
   readonly workers: WorkersPort;
@@ -119,10 +123,21 @@ export function boardTestDb(): {
     home,
     pluginId: 'board',
     fs: state.createMemoryHostFs(),
-    files: [BoardDbFile as unknown as StateFileDef],
+    files: [BoardDbFile, DesignsDbFile, DesignPartsState] as unknown as StateFileDef[],
   });
   const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
-  const db = lazyBoardDb({ workers, clock: systemClock() });
+  const lazy = lazyBoardDb({ workers, clock: systemClock() });
+  const db: BoardDb = {
+    ...lazy,
+    mutate: async (mutation, options) => {
+      for (let tries = 1; ; tries += 1) {
+        const answer = await lazy.mutate(mutation, options);
+        const locked = !answer.ok && answer.error.kind === 'failed' && answer.error.message === 'database is locked';
+        if (!locked || tries === 20) return answer;
+        await Bun.sleep(10);
+      }
+    },
+  };
   const store = new SqliteTaskStore({
     db,
     serial: new KeyedSerial(),

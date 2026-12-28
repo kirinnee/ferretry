@@ -222,7 +222,7 @@ export const AUDIT_KINDS: { readonly [K in AuditKindName]: AuditKindRef<K> } = O
 ) as { readonly [K in AuditKindName]: AuditKindRef<K> };
 
 /** The kinds kept past rotation (today's `AUDIT_KEPT_EVENTS`). */
-export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switched')[] = [
+export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switched' | 'update.started')[] = [
   'device.paired',
   'device.revoked',
   'device.expired',
@@ -257,6 +257,7 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
   'security.changed',
   'warden.configured',
   'browser.stealth.switched', // a plugin's kind (browsers): a security-setting change, kept past rotation
+  'update.started', // a plugin's kind (updates): a press on "Update now" was kept as `security.changed` before it had a kind of its own
 ];
 
 // ─── step-up acts (closed lists) ──────────────────────────────────────────────────────────────────────────────────
@@ -291,6 +292,7 @@ export const STEP_UP_ACT_NAMES = [
   'export-accounts',
   'import-accounts',
   'copy-accounts',
+  'delete-older-copies',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -334,6 +336,7 @@ export const STEP_UP_ACTS = {
   exportAccounts: act('export-accounts'),
   importAccounts: act('import-accounts'),
   copyAccounts: act('copy-accounts'),
+  deleteOlderCopies: act('delete-older-copies'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -521,6 +524,8 @@ export function cap(
   options: {
     readonly narrowing?: true;
     readonly promptsAsUse?: true;
+    readonly grantOnly?: true;
+    readonly limitedWords?: string;
     readonly boundProof?: true;
     readonly act?: StepUpActRef;
   } = {},
@@ -529,6 +534,8 @@ export function cap(
   readonly axis: CapabilityAxis;
   readonly narrowing?: true;
   readonly promptsAsUse?: true;
+  readonly grantOnly?: true;
+  readonly limitedWords?: string;
   readonly boundProof?: true;
   readonly act?: StepUpActRef;
 } {

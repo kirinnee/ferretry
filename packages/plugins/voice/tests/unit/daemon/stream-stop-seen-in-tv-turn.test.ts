@@ -92,7 +92,7 @@ describe('a turn the judge ACCEPTS: his stop inside it still ends the work, once
     }
     expect(w.r.snapshot().last).toMatchObject({ outcome: 'sent' }); // accepted, not dropped
     expect(w.ferret.state.interrupts).toBe(1); // the stop ended the work (not a queued message)
-    expect(w.r.sentIds.filter(id => id.includes(':stop:'))).toHaveLength(1);
+    expect(w.r.sentIds.filter(id => id.includes('-stop-'))).toHaveLength(1);
     expect(w.told).toEqual([]); // the page left the work stop to the machine (one turn, one interrupt)
   });
 });
@@ -131,7 +131,7 @@ describe('a TV word is never taken for his', () => {
       w.d.pump();
     }
     expect(w.ferret.state.interrupts).toBe(0);
-    expect(w.r.sentIds.filter(id => id.includes(':stop:'))).toHaveLength(0);
+    expect(w.r.sentIds.filter(id => id.includes('-stop-'))).toHaveLength(0);
   });
 
   test('his window holds only part of the TV’s stop word: nothing ends the work', async () => {
@@ -172,6 +172,6 @@ describe('one turn, one stop', () => {
     }
     expect(w.r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });
     expect(w.ferret.state.interrupts).toBe(1);
-    expect(w.r.sentIds.filter(id => id.includes(':stop:'))).toHaveLength(1); // every attempt counts, a retry of the same id too
+    expect(w.r.sentIds.filter(id => id.includes('-stop-'))).toHaveLength(1); // every attempt counts, a retry of the same id too
   });
 });

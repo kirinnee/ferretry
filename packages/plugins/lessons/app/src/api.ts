@@ -1,5 +1,5 @@
 /** What every Lessons screen reads through: the lesson routes of the daemon on screen, and how a failure is said. */
-import { DaemonCallError } from '@ferretry/app';
+import { DaemonCallError, daemonOfClient } from '@ferretry/app';
 import { type EndpointsClient, endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { LESSONS_APPLY_CONFLICT_CODE, LessonsEndpoints } from '../../contract/index.ts';
 
@@ -7,11 +7,14 @@ export interface LessonsConnection {
   /** A stable identity for the daemon on screen: a switch of daemon starts a view from nothing. */
   readonly key: string;
   readonly api: EndpointsClient<typeof LessonsEndpoints>;
+  /** The machine this connection reaches, for the page's line to lead to its ferret. */
+  readonly daemon?: string | undefined;
 }
 
 export const lessonsConnection = (key: string, client: Pick<PluginClient, 'call'>): LessonsConnection => ({
   key,
   api: endpointsClient(LessonsEndpoints, client),
+  daemon: daemonOfClient(client),
 });
 
 /** The daemon refused an apply because the file moved since its preview. */

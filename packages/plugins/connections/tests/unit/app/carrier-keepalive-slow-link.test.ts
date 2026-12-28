@@ -9,6 +9,7 @@ import type { RelayCarrierSocket } from '../../../app/adapters/browser-relay-dia
 import {
   KEEPALIVE_DEADLINE_MS,
   KEEPALIVE_INTERVAL_MS,
+  type ScopedSocket,
   walkingDial,
   type WalkObserver,
 } from '../../../app/carriers/carrier-socket.ts';
@@ -61,6 +62,7 @@ async function session(
     exhausted: () => ({ code: 4400, reason: 'exhausted' }),
     ...(knownRtt === undefined ? {} : { knownRtt: typeof knownRtt === 'number' ? () => knownRtt : knownRtt }),
   };
+  const held: ScopedSocket[] = [];
   const events: CarrierSocketEvents = {
     onText: () => undefined,
     onBinary: () => undefined,
@@ -76,12 +78,19 @@ async function session(
       };
     },
     observer,
-    { stale: () => undefined, pairingEnded: () => undefined, track: () => () => undefined },
+    {
+      stale: () => undefined,
+      pairingEnded: () => undefined,
+      track: socket => {
+        held.push(socket);
+        return () => undefined;
+      },
+    },
   )(events);
   await new Promise(resolve => setTimeout(resolve, 0));
   link.onText?.('fy-pong');
   adapted.accepted?.();
-  return { clock, link, closes };
+  return { clock, link, closes, held };
 }
 
 describe('the keepalive on a slow link', () => {
@@ -95,6 +104,18 @@ describe('the keepalive on a slow link', () => {
   test('a 2 s link that loses a segment (one pong 8 s after its ping) is not closed once its median is known', async () => {
     // Three answers at 2 s make 2 s the median; the fourth pong is 8 s late, past the old 5 s deadline.
     const { clock, link, closes } = await session(ping => (ping === 3 ? 8_000 : 2_000));
+    clock.runTo(120_000);
+    expect(link.closedAt).toBeUndefined();
+    expect(closes).toEqual([]);
+  });
+
+  test('asked for a sign of life because another session was lost, a 3 s link may take 5 s once', async () => {
+    // Pings 0-2 are answered in 3 s; the one it is asked for out of turn takes 5 s.
+    const { clock, link, closes, held } = await session(ping => (ping === 3 ? 5_000 : 3_000));
+    clock.runTo(19_000);
+    expect(link.pings).toBe(3);
+    held[0]?.askForLife();
+    expect(link.pings).toBe(4);
     clock.runTo(120_000);
     expect(link.closedAt).toBeUndefined();
     expect(closes).toEqual([]);

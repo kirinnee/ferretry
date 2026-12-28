@@ -4,14 +4,23 @@ import type { BrowserCapture } from '../../../daemon/worker/capture/index.ts';
 import { Screencasts } from '../../../daemon/worker/screencasts.ts';
 
 /** A tab whose first-frame scan can be held open, and whose Chrome session counts its listeners. */
-function rig(options: { refuseStart?: boolean } = {}) {
+function rig(options: { refuseStart?: boolean; refuseLastFrameOption?: boolean } = {}) {
   const tab = { closed: false, broken: false, instant: false, shown: false, resizes: 0 };
+  const clock = { now: 0 };
   const sent: string[] = [];
+  const starts: Record<string, unknown>[] = [];
   const events: Array<{ readonly type: string; readonly pageId?: unknown }> = [];
   const listeners = new Set<unknown>();
   const session = {
-    send: async (method: string) => {
+    send: async (method: string, params?: Record<string, unknown>) => {
       sent.push(method);
+      if (method === 'Page.startScreencast') starts.push(params ?? {});
+      if (
+        method === 'Page.startScreencast' &&
+        options.refuseLastFrameOption === true &&
+        params?.['sendLastFrame'] !== undefined
+      )
+        throw new Error('Invalid parameters');
       if (method === 'Page.startScreencast' && options.refuseStart === true) throw new Error('Target closed');
     },
     on: (_: string, listener: unknown) => void listeners.add(listener),
@@ -24,15 +33,15 @@ function rig(options: { refuseStart?: boolean } = {}) {
   const capture = {
     write: async (_: Page, work: () => Promise<void>) => await work(),
     prepareFrames: async () => await new Promise<void>(resolve => (tab.instant ? resolve() : scans.push(resolve))),
-    frame: async () => {
+    frame: async (_page: Page, data: string) => {
       if (!tab.shown) throw new Error('withheld');
-      return 'pixels';
+      return data;
     },
     paintsOwnPixels: () => false,
     framesEnded: (page: Page) => void ended.push(page),
   } as unknown as BrowserCapture;
   const casts = new Screencasts({
-    now: () => 0,
+    now: () => clock.now,
     timers: {
       set: (work, milliseconds) => {
         const timer = { work, milliseconds, cleared: false };
@@ -80,7 +89,24 @@ function rig(options: { refuseStart?: boolean } = {}) {
     for (const listener of listeners) (listener as (event: unknown) => void)({ data: 'pixels', metadata: {} });
     for (let n = 0; n < 20; n += 1) await Promise.resolve();
   };
+  /** Chrome hands the cast one picture: its data, the id to acknowledge, and the stamp it put on it. */
+  const picture = async (data: string, sessionId: number, timestamp?: number) => {
+    for (const listener of listeners)
+      (listener as (event: unknown) => void)({
+        data,
+        sessionId,
+        metadata: timestamp === undefined ? {} : { timestamp },
+      });
+    for (let n = 0; n < 20; n += 1) await Promise.resolve();
+  };
+  const pictures = () =>
+    events
+      .filter(event => event.type === 'screencast-frame')
+      .map(event => (event as unknown as { dataBase64: string }).dataBase64);
   return {
+    starts,
+    picture,
+    pictures,
     casts,
     page,
     tab,
@@ -93,12 +119,162 @@ function rig(options: { refuseStart?: boolean } = {}) {
     fire,
     watch,
     withheldFrame,
+    clock,
+    /** Chrome hands the cast one frame, with the id it wants acknowledged. */
+    frame: async (sessionId: number) => {
+      for (const listener of listeners)
+        (listener as (event: unknown) => void)({ data: `pixels-${sessionId}`, sessionId, metadata: {} });
+      for (let n = 0; n < 20; n += 1) await Promise.resolve();
+    },
+    acks: () => sent.filter(method => method === 'Page.screencastFrameAck').length,
     events,
     stops,
   };
 }
 
 const VIEWPORT = { width: 390, height: 700 };
+
+describe('Screencasts — the start of a cast', () => {
+  it('asks Chrome to keep its newest picture for the next acknowledgement', async () => {
+    const r = rig();
+    await r.watch();
+    expect(r.starts).toHaveLength(1);
+    expect(r.starts[0]?.['sendLastFrame']).toBe(true);
+    expect(r.starts[0]?.['format']).toBe('jpeg');
+  });
+
+  it('starts again without the option when Chrome does not know it, and the cast works', async () => {
+    const r = rig({ refuseLastFrameOption: true });
+    await r.watch();
+    expect(r.starts).toHaveLength(2);
+    expect(r.starts[1]?.['sendLastFrame']).toBeUndefined();
+    expect(r.casts.has('page-1')).toBe(true);
+  });
+
+  it('fails the start when Chrome refuses it with and without the option, as it always did', async () => {
+    const r = rig({ refuseStart: true });
+    r.tab.instant = true;
+    await expect(r.casts.start(r.page, VIEWPORT)).rejects.toThrow('Target closed');
+    expect(r.starts).toHaveLength(2);
+    expect(r.casts.has('page-1')).toBe(false);
+  });
+});
+
+describe('Screencasts — a picture that Chrome hands over late', () => {
+  it('ends on the newer picture when an older one overtakes inside Chrome, and acknowledges both', async () => {
+    // Arrange: the small red picture (stamp 2) is ready before the big scroll one (stamp 1) that was taken first
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    r.sent.length = 0;
+    // Act
+    await r.picture('red', 1, 2);
+    await r.picture('scroll', 2, 1);
+    // Assert
+    expect(r.pictures()).toEqual(['red']);
+    expect(r.sent.filter(method => method === 'Page.screencastFrameAck')).toHaveLength(2);
+  });
+
+  it('takes a picture with no stamp, or with the same stamp, as today', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('one', 1, 5);
+    await r.picture('two', 2, 5);
+    await r.picture('three', 3);
+    expect(r.pictures()).toEqual(['one', 'two', 'three']);
+  });
+
+  it('starts a new line when the stamp steps far back (the clock was set back), so the picture never freezes', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('before', 1, 1_000_000);
+    // ten minutes back
+    await r.picture('after', 2, 1_000_000 - 600);
+    await r.picture('later', 3, 1_000_000 - 599);
+    expect(r.pictures()).toEqual(['before', 'after', 'later']);
+  });
+
+  it('keeps no stamp from one cast to the next: a restarted cast takes its first picture whatever it says', async () => {
+    const r = rig();
+    r.tab.shown = true;
+    await r.watch();
+    await r.picture('first', 1, 100);
+    await r.casts.start(r.page, VIEWPORT);
+    await r.picture('again', 2, 99);
+    expect(r.pictures()).toEqual(['first', 'again']);
+  });
+});
+
+describe('Screencasts — the pace Chrome is held to', () => {
+  it('acknowledges every frame at once until the daemon says a pace', async () => {
+    const r = rig();
+    await r.watch();
+    await r.frame(1);
+    await r.frame(2);
+    await r.frame(3);
+    expect(r.acks()).toBe(3);
+  });
+
+  it('holds the acknowledgement of a frame until the pace is due, and lets it go then', async () => {
+    const r = rig();
+    await r.watch();
+    r.casts.setPace('page-1', 200);
+    await r.frame(1);
+    await r.frame(2);
+    expect(r.acks()).toBe(1);
+    r.clock.now += 200;
+    await r.fire();
+    expect(r.acks()).toBe(2);
+  });
+
+  it('lets what waits go at once when the pace is taken back, and says nothing for a page it does not cast', async () => {
+    const r = rig();
+    await r.watch();
+    r.casts.setPace('page-1', 5_000);
+    await r.frame(1);
+    await r.frame(2);
+    expect(r.acks()).toBe(1);
+    r.casts.setPace('page-1', 0);
+    expect(r.acks()).toBe(2);
+    expect(() => r.casts.setPace('nobody', 200)).not.toThrow();
+  });
+
+  it('keeps the pace through a restart of the cast, a resize or a viewer that joins, and releases what waited under the old cast', async () => {
+    const r = rig();
+    await r.watch();
+    r.casts.setPace('page-1', 5_000);
+    await r.frame(1);
+    await r.frame(2);
+    expect(r.acks()).toBe(1);
+    // the page's cast starts again (a restart after a withheld frame, a resize, another viewer): the old cast hands back what it held
+    await r.casts.start(r.page, VIEWPORT);
+    expect(r.acks()).toBe(2);
+    // the new cast is paced as the old one was: its first frame goes at once, the next waits
+    await r.frame(3);
+    await r.frame(4);
+    expect(r.acks()).toBe(3);
+  });
+
+  it('forgets the pace and what waits when the last viewer leaves, so the next cast of the page starts unpaced', async () => {
+    const r = rig();
+    await r.watch();
+    r.casts.setPace('page-1', 5_000);
+    await r.frame(1);
+    await r.frame(2);
+    // Chrome is never left holding a frame: what waited is acknowledged as the cast ends
+    await r.casts.stop('page-1');
+    expect(r.acks()).toBe(2);
+    r.clock.now += 10_000;
+    await r.fire();
+    expect(r.acks()).toBe(2);
+    await r.watch();
+    await r.frame(3);
+    await r.frame(4);
+    expect(r.acks()).toBe(4);
+  });
+});
 
 describe('Screencasts', () => {
   it('registers nothing for a tab that closed while its cast was prepared', async () => {

@@ -180,7 +180,7 @@ GET ws(s)://<daemon address>/v1/rendezvous/<daemonId>/client      (WebSocket upg
   whose device, member or linked-machine signature was checked hands its place back and counts under a roof of 300 proved
   sessions a minute per address instead, because an app opens one session per live stream; the roof is checked at the
   upgrade, so sockets still proving can pass it by at most 16), at
-  most **2 unproven sockets per remote address** (the host's loopback is exempt: every tab on it shares
+  most **2 unproven sockets per remote address**, 6 on the built-in tunnel, where a household is one address (the host's loopback is exempt: every tab on it shares
   one), and at most **16 unproven and 64 direct sessions** in all — a full cap closes the OLDEST
   unproven socket for the newcomer, so a squatter must out-race honest arrivals. The per-address exemption for the host's own tabs applies only on a host-proven carrier (a loopback-only bind): behind a proxy on a wildcard bind, every remote caller arrives from `127.0.0.1` and shares one bounded address. Declared: a proxy in front of a loopback-only bind still shares the exemption, so that deployment is exposed to a cheap denial of direct sessions (the relay is unaffected). The slot is taken when the upgrade is
   admitted, not when the socket attaches, so a burst of concurrent upgrades cannot all pass the check
@@ -350,10 +350,10 @@ for a while an updated app meets an old `fyd` and an old (cached) app meets an u
 case may surface as a generic connection error. Each is **one plain sentence naming the side to
 update and how**:
 
-| who is newer | what is observed                                                                                                    | the sentence the person reads                                                                                                                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the app      | the daemon closes the handshake with `4426`, or answers a direct socket upgrade with no session, or `hs2` says `/1` | "This machine is running an older Ferretry than this app. Update it on the machine (brew upgrade --cask ferretry, nix profile upgrade, your apt or dnf upgrade, or the install script again), then run fy daemon restart and pair this device again." |
-| the daemon   | an old app's plain-HTTP request carrying an `fy_device_` bearer token, or an old `hs1` naming `/1`                  | "This app is older than the machine it is talking to. Reload the page (or reopen the installed app) to update it, then pair again."                                                                                                                   |
+| who is newer | what is observed                                                                                                    | the sentence the person reads                                                                                                                                                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the app      | the daemon closes the handshake with `4426`, or answers a direct socket upgrade with no session, or `hs2` says `/1` | "This machine is running an older Ferretry than this app. Update it on the machine (brew upgrade --cask for the cask you installed from, nix profile upgrade, the package file of that release for apt or dnf, or that release's install script again), then run fy daemon restart and pair this device again." |
+| the daemon   | an old app's plain-HTTP request carrying an `fy_device_` bearer token, or an old `hs1` naming `/1`                  | "This app is older than the machine it is talking to. Reload the page (or reopen the installed app) to update it, then pair again."                                                                                                                                                                             |
 
 The second row is the daemon's job, because an old app cannot learn new words: an HTTP request with
 a bearer that looks like a pre-key device token is answered `426 Upgrade Required` with that sentence
@@ -491,7 +491,7 @@ challenge is single-use and bound to one device and `appSession`).
   with a fixed input shape and every dependency on this path is attack surface.
 
 **A passkey belongs to one app origin.** WebAuthn binds a credential to its relying-party id, which
-is the host of the page that created it: a passkey made in the hosted app (`ferretry.pages.dev`)
+is the host of the page that created it: a passkey made in the hosted app (`ferretry-v5.pages.dev`)
 cannot be used by a self-hosted copy (`ferretry.example.com`), a local development server
 (`localhost`) or a preview deploy, and vice versa — browsers refuse to offer it, by design. So:
 

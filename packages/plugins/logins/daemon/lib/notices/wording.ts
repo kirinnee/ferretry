@@ -27,6 +27,9 @@ const REASON: Readonly<Record<LoginEndedReason, string>> = {
   rejected: 'The provider refused this sign-in.',
 };
 
+/** The login kept in the person's own terminal is signed in again in that terminal: Ferretry holds no sign-in button for it. */
+const TERMINAL_SIGN_IN = 'Sign in again in your terminal: run claude there and sign in.';
+
 const ferrets = (count: number): string => `${count} ${count === 1 ? 'ferret' : 'ferrets'}`;
 
 /** "claude-4 needs signing in again": the name takes at most 27 characters, so the whole title is at most 50. */
@@ -35,28 +38,39 @@ export function endedSubject(row: Pick<LoginNoticeRow, 'id' | 'label'>): string 
 }
 
 /** The first line: what to do, and how many ferrets wait for it. */
-export function endedWhy(row: Pick<LoginNoticeRow, 'waiting'>): string {
-  const head = 'Sign it in again in Settings › Logins.';
+export function endedWhy(row: Pick<LoginNoticeRow, 'waiting' | 'terminal'>): string {
+  const head = row.terminal === true ? TERMINAL_SIGN_IN : 'Sign it in again in Settings › Logins.';
   return row.waiting !== undefined && row.waiting > 0
     ? `${head} ${ferrets(row.waiting)} ${row.waiting === 1 ? 'is' : 'are'} waiting for it.`
     : head;
 }
 
-/** The details, one point per line: why it ended, and what happens to the ferrets waiting. */
-export function endedContext(row: Pick<LoginNoticeRow, 'id' | 'label'>, reason: LoginEndedReason): string {
-  return [whole(row), REASON[reason], 'Ferrets waiting for it carry on by themselves once it works again.'].join('\n');
+/**
+ * What the ferrets waiting for a login need after it works again: nothing starts them, the person does, from their chat. A
+ * stopped one goes on with the button only (its message box is shut); a running one with either, and may show no button.
+ */
+const GO_ON = 'Then open the chat of each ferret waiting for it and press Go on, or send it a message.';
+
+/** The details, one point per line: why it ended, and what the ferrets waiting need. */
+export function endedContext(row: Pick<LoginNoticeRow, 'id' | 'label' | 'terminal'>, reason: LoginEndedReason): string {
+  return [whole(row), REASON[reason], ...(row.terminal === true ? [TERMINAL_SIGN_IN] : []), GO_ON].join('\n');
 }
 
-export const ENDED_HOW_TO_RESOLVE =
-  'Sign it in again from Settings › Logins. Ferrets waiting for it carry on by themselves.';
+export const ENDED_HOW_TO_RESOLVE = `Sign it in again from Settings › Logins, or from a chat that waits for it. ${GO_ON}`;
 
-/** What the item says as it closes: "claude-4 is signed in again", with how many ferrets carry on. */
-export function restoredWords(row: Pick<LoginNoticeRow, 'id' | 'label'>, resumed: number | undefined): LoginWords {
+/** How to resolve an ended login: the one in the person's terminal is signed in there; every other one as before. */
+export const endedHowTo = (row: Pick<LoginNoticeRow, 'terminal'>): string =>
+  row.terminal === true
+    ? `${TERMINAL_SIGN_IN} Ferretry sees it work again and closes this by itself. ${GO_ON}`
+    : ENDED_HOW_TO_RESOLVE;
+
+/** What the item says as it closes: "claude-4 is signed in again", with how many ferrets were waiting and wait for a word. */
+export function restoredWords(row: Pick<LoginNoticeRow, 'id' | 'label'>, waited: number | undefined): LoginWords {
   return {
     subject: `${name(row, 28)} is signed in again`,
     why:
-      resumed !== undefined && resumed > 0
-        ? `Nothing to do. ${ferrets(resumed)} ${resumed === 1 ? 'carries' : 'carry'} on.`
+      waited !== undefined && waited > 0
+        ? `${ferrets(waited)} waited for it. Open ${waited === 1 ? 'its chat' : 'their chats'} and press Go on, or send a message.`
         : 'Nothing to do. It works again.',
     context: whole(row),
   };

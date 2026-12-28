@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { parseUnifiedDiff } from '../../../../app/features/files/files-model.ts';
 import type { FsChange, FsEntry, FsFile } from '../../../../app/features/files/wire.ts';
@@ -14,6 +14,8 @@ import {
   SourceLines,
 } from '../../../../app/features/files/files-views.tsx';
 import { langFromPath } from '../../../../app/features/files/seams.tsx';
+import { diffView } from '@ferretry/app/ui';
+import { settleUntil } from '@ferretry/app/testing';
 import { interact, mount, must } from '../support/dom.ts';
 
 const byLabel = (container: HTMLElement, label: string): HTMLElement =>
@@ -144,6 +146,8 @@ describe('the directory listing', () => {
 });
 
 describe('the diff body', () => {
+  beforeEach(() => diffView.forget());
+
   it('numbers both sides, signs additions and removals, and leaves headers unnumbered', async () => {
     const parsed = parseUnifiedDiff(
       [
@@ -156,29 +160,24 @@ describe('the diff body', () => {
         '\\ No newline at end of file',
       ].join('\n'),
     );
-    const view = await mount(<DiffBody parsed={parsed} />);
-    const rows = [...view.container.querySelectorAll('.kt-fs-diff-line')];
-    const kinds = rows.map(row => row.getAttribute('data-kind'));
-    expect(kinds).toContain('hunk');
-    expect(kinds).toContain('add');
-    expect(kinds).toContain('del');
-    expect(kinds).toContain('ctx');
-    const added = must(
-      rows.find(row => row.getAttribute('data-kind') === 'add'),
-      'the added row',
-    );
-    expect(must(added.querySelector('.kt-fs-sign'), 'the sign').textContent).toBe('+');
-    const removed = must(
-      rows.find(row => row.getAttribute('data-kind') === 'del'),
-      'the removed row',
-    );
-    expect(must(removed.querySelector('.kt-fs-sign'), 'the sign').textContent).toBe('-');
-    // A hunk header is not a code row: no gutters, no sign.
-    const hunk = must(
-      rows.find(row => row.getAttribute('data-kind') === 'hunk'),
-      'the hunk header',
-    );
-    expect(hunk.querySelectorAll('.kt-fs-gutter')).toHaveLength(0);
+    const view = await mount(<DiffBody parsed={parsed} path="a.txt" />);
+    const rows = [...view.container.querySelectorAll('[data-diff-line]')];
+    expect(rows.map(row => row.getAttribute('data-diff-line'))).toEqual(['context', 'del', 'add', 'context']);
+    const numbers = (row: Element | undefined) =>
+      [...(row?.querySelectorAll('[data-gutter]') ?? [])].map(each => each.textContent);
+    expect(rows.map(numbers)).toEqual([
+      ['1', '1'],
+      ['2', ''],
+      ['', '2'],
+      ['3', '3'],
+    ]);
+    expect(rows.map(row => row.querySelector('.fy-diff-sign')?.textContent)).toEqual([' ', '−', '+', ' ']);
+    // An empty line holds a space, so a copy keeps it; Git's word about the last line stands beside it, not in it.
+    expect(rows[3]?.querySelector('[data-diff-text]')?.textContent).toBe(' ');
+    expect(rows[3]?.textContent).toContain('no newline at end of file');
+    expect(view.container.querySelector('[data-diff-hunk]')?.textContent).toBe('@@ -1,3 +1,3 @@');
+    // Git's own plumbing is never shown.
+    expect(view.container.textContent).not.toContain('diff --git');
     await view.unmount();
   });
 
@@ -189,29 +188,43 @@ describe('the diff body', () => {
         '\n',
       ),
     );
-    const plain = await mount(<DiffBody parsed={parsed} />);
-    const coloured = await mount(<DiffBody parsed={parsed} lang="typescript" />);
+    const plain = await mount(<DiffBody parsed={parsed} path="notes" />);
+    const coloured = await mount(<DiffBody parsed={parsed} path="a.ts" />);
     expect(plain.container.querySelectorAll('.hljs-keyword')).toHaveLength(0);
-    const rows = (view: typeof plain) => [...view.container.querySelectorAll('.kt-fs-diff-line')];
+    const rows = (view: typeof plain) => [...view.container.querySelectorAll('[data-diff-line]')];
     expect(coloured.container.querySelectorAll('.hljs-keyword').length).toBeGreaterThanOrEqual(3);
     // Same rows, same text, same signs and numbers: only spans are added.
     expect(rows(coloured).map(row => row.textContent)).toEqual(rows(plain).map(row => row.textContent));
-    expect(rows(coloured).map(row => row.getAttribute('data-kind'))).toEqual(
-      rows(plain).map(row => row.getAttribute('data-kind')),
-    );
     await plain.unmount();
     await coloured.unmount();
   });
 
-  it('sizes both number columns for the largest number, never under four digits', async () => {
-    const big = await mount(
-      <DiffBody parsed={parseUnifiedDiff(['@@ -123456,1 +123457,1 @@', '-a', '+b'].join('\n'))} />,
+  it('says what changed about the file itself, and draws the hunks of a merge, whose header has another form', async () => {
+    const parsed = parseUnifiedDiff(
+      ['diff --cc a.txt', 'old mode 100644', 'new mode 100755', '@@@ -1,1 -1,1 +1,2 @@@', '  both', '++mine'].join(
+        '\n',
+      ),
     );
-    expect(big.container.querySelector('.kt-fs-diff')?.getAttribute('style')).toContain('--kt-fs-digits: 6');
-    await big.unmount();
-    const small = await mount(<DiffBody parsed={parseUnifiedDiff(['@@ -1,1 +1,1 @@', '-a', '+b'].join('\n'))} />);
-    expect(small.container.querySelector('.kt-fs-diff')?.getAttribute('style')).toContain('--kt-fs-digits: 4');
-    await small.unmount();
+    const view = await mount(<DiffBody parsed={parsed} path="a.txt" />);
+    expect([...view.container.querySelectorAll('.kt-fs-diff-note')].map(each => each.textContent)).toContain(
+      'new mode 100755',
+    );
+    expect(view.container.querySelectorAll('[data-diff-line]')).toHaveLength(2);
+    await interact(() => diffView.set({ wrap: false }));
+    expect(view.container.querySelectorAll('[data-diff-line]')).toHaveLength(2);
+    await view.unmount();
+  });
+
+  it('reads the device’s one choice: wrap off keeps every line on its own row', async () => {
+    const view = await mount(
+      <DiffBody parsed={parseUnifiedDiff(['@@ -1,1 +1,1 @@', '-a', '+b'].join('\n'))} path="a.txt" />,
+    );
+    expect(view.container.querySelector('[data-diff-pane]')).toBeNull();
+    await interact(() =>
+      must(view.container.querySelector<HTMLInputElement>('input[type="checkbox"]'), 'Wrap').click(),
+    );
+    expect(view.container.querySelectorAll('[data-diff-pane] [data-diff-line]')).toHaveLength(2);
+    await view.unmount();
   });
 });
 
@@ -392,6 +405,25 @@ describe('the file body', () => {
     await view.render(<FileBody file={file()} path="src/a.ts" raw />);
     expect(view.container.querySelector('code')).toBeNull();
     expect(must(view.container.querySelector('pre'), 'the raw block').textContent).toBe('const a = 1;');
+    await view.unmount();
+  });
+
+  it('colours a file and a diff whose language comes late (Kotlin) when it is here, with the same text before and after', async () => {
+    const parsed = parseUnifiedDiff(['@@ -1,1 +1,1 @@', '-val a = 1', '+val a = 2'].join('\n'));
+    const view = await mount(
+      <>
+        <FileBody file={file({ content: 'val a = 1' })} path="src/A.kt" />
+        <DiffBody parsed={parsed} path="src/A.kt" />
+      </>,
+    );
+    const text = view.container.textContent;
+    const coloured = (part: string) => view.container.querySelectorAll(`${part} .hljs-keyword`).length;
+    await settleUntil(
+      () => coloured('.kt-fs-pre') === 1 && coloured('[data-diff-line]') === 2,
+      () => `the colours of both: ${view.container.innerHTML}`,
+      interact,
+    );
+    expect(view.container.textContent).toBe(text);
     await view.unmount();
   });
 

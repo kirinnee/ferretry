@@ -1,6 +1,4 @@
-/** The Retry button of a notice: what pressing Talk does, with the same question first when another call is on. */
-import type { CallBoard } from '../features/call/call-board.ts';
-import { useOneCall } from '../features/call/use-one-call.tsx';
+/** The Retry button of a notice: what pressing Talk does. */
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import type { VoiceModeStore } from '../lib/voice-mode/voice-mode-state.ts';
 import type { VoicePluginClient } from '../shell-voice.ts';
@@ -11,28 +9,18 @@ export interface RetryTalkButtonProps {
   readonly store: VoiceModeStore;
   readonly client: Pick<VoicePluginClient, 'call' | 'socket'>;
   readonly createPlayer: () => ReplyPlayer;
-  readonly board?: CallBoard | undefined;
 }
 
-export function RetryTalkButton({ ferretId, store, client, createPlayer, board }: RetryTalkButtonProps) {
-  const { start, ask } = useOneCall({
-    board,
-    ferretId,
-    store,
-    begin: () => void beginVoiceMode({ store, ferretId, client, createPlayer }),
-  });
+export function RetryTalkButton({ ferretId, store, client, createPlayer }: RetryTalkButtonProps) {
   return (
-    <>
-      {ask}
-      <button
-        className="kt-btn kt-btn--sm"
-        data-variant="primary"
-        data-voice-mode-retry=""
-        onClick={start}
-        type="button"
-      >
-        Retry
-      </button>
-    </>
+    <button
+      className="kt-btn kt-btn--sm"
+      data-variant="primary"
+      data-voice-mode-retry=""
+      onClick={() => void beginVoiceMode({ store, ferretId, client, createPlayer })}
+      type="button"
+    >
+      Retry
+    </button>
   );
 }

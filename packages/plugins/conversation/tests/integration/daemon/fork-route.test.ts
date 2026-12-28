@@ -16,6 +16,7 @@ import { device, fixedClock, owner, type TestHost, testHost } from '@ferretry/ke
 import { err, ok, type Result } from '@ferretry/std';
 import { CONVERSATION_STATE, type ForkResult, type TranscriptPage } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
+import { largeStaySentence } from '../../../daemon/fork/fork-route.ts';
 import { GovernedAdmission } from '../../support/governed-admission.ts';
 import { memoryStatePort } from '../../support/state.ts';
 
@@ -464,5 +465,12 @@ describe('POST /v1/ferrets/:ferretId/fork', () => {
 
     expect(response.status).toBe(503);
     expect(response.json<{ code: string }>().code).toBe('plugin_unavailable');
+  });
+});
+
+describe('what a fork says about large files', () => {
+  test('they are not copied, and the notice says how many stay with the first chat', () => {
+    expect(largeStaySentence(2, 6_400_000_000)).toBe('2 large files (6.4 GB) stay with the first chat.');
+    expect(largeStaySentence(1, 40_000_000)).toBe('1 large file (40 MB) stays with the first chat.');
   });
 });

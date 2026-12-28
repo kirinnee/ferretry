@@ -6,10 +6,41 @@
 // ledger rows, so one message is one bubble for its whole life.
 
 import { DaemonCallError } from '@ferretry/app';
+import type { UploadedFile } from '../chat/own-message-files.ts';
+import { z } from 'zod';
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
+import { readVoiceMessage } from '../../contract/voice-markers.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
-import { type OutboxEntry, type OutboxPhase, type SendOutbox, WAITING_REASON } from '../composer/send-outbox.ts';
+import { markTakenBack } from './taken-back.ts';
+import {
+  type OutboxEntry,
+  type OutboxFile,
+  type OutboxPhase,
+  type SendOutbox,
+  WAITING_REASON,
+} from '../composer/send-outbox.ts';
+
+/**
+ * A queue message as the page holds it: the daemon's answer, plus — only while it waits for a ferret that is still starting —
+ * the start line's own sentence for why (`GET /v1/ferrets/:ferretId/start-wait`, asked once per read). The answer itself is never
+ * changed: an older daemon says nothing more, and the words stay "still starting".
+ */
+export type QueuedForPage = QueuedMessage & { readonly startWait?: string };
+
+const StartWaitSchema = z.object({ note: z.string().min(1).max(300) });
+
+/** The start line's sentence for a ferret, or `undefined` for nothing waiting, an older daemon (404), a refusal or any shape nobody knows. */
+const readStartWait = async (client: Pick<PluginClient, 'call'>, ferretId: string): Promise<string | undefined> => {
+  try {
+    const parsed = StartWaitSchema.safeParse(
+      await client.call('GET /v1/ferrets/:ferretId/start-wait', { params: { ferretId } }),
+    );
+    return parsed.success ? parsed.data.note : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** The half's client, as far as the queue uses it. */
 type QueueClient = Pick<PluginClient, 'call' | 'conditional'>;
@@ -32,6 +63,8 @@ export interface QueueView {
   readonly stateAt: string;
   readonly revision: number;
   readonly waitReason?: NonNullable<QueuedMessage['waitReason']>;
+  /** Beside `launching`: the start line's own reason the ferret has not started, when it said one. */
+  readonly startWait?: string;
   readonly failure?: string;
   /** Who sent it, when the daemon says (`QueuedMessage.by`). */
   readonly by?: QueueSender;
@@ -40,6 +73,11 @@ export interface QueueView {
    * turn: the oldest member's. Only set on a message that is NOT that send itself.
    */
   readonly deliveredAs?: string;
+  /**
+   * When the person SAID this spoken line (the queue's `enqueuedAt`, which never changes), set only on their own spoken words
+   * that still wait. A line tried again is accepted again, so the ledger's time moves; lines that wait are sorted by this one.
+   */
+  readonly saidAt?: string;
 }
 
 /** Which page of the queue a read asks for: none is the daemon's window (the newest page and every open message). */
@@ -78,7 +116,16 @@ export const readFerretQueuePage = async (
       })
     ).body,
   );
-  return { messages: page.messages, nextCursor: page.nextCursor ?? null };
+  // One extra read, only while a message waits for a ferret that is still starting; a failed one leaves today's words.
+  const launching = page.messages.some(message => message.state === 'queued' && message.waitReason === 'launching');
+  const startWait = launching ? await readStartWait(client, ferretId) : undefined;
+  const messages: readonly QueuedForPage[] =
+    startWait === undefined
+      ? page.messages
+      : page.messages.map(message =>
+          message.state === 'queued' && message.waitReason === 'launching' ? { ...message, startWait } : message,
+        );
+  return { messages, nextCursor: page.nextCursor ?? null };
 };
 
 /**
@@ -91,12 +138,14 @@ export const readFerretQueue = async (client: QueueClient, ferretId: string): Pr
 
 /** The queue message states that mean the agent has the message. */
 const isQueueArrived = (state: QueuedMessage['state']): boolean => state === 'delivered' || state === 'read';
+const isQueueWaiting = (state: QueuedMessage['state']): boolean => state === 'queued' || state === 'typing';
 
-const viewOf = (message: QueuedMessage): QueueView => ({
+const viewOf = (message: QueuedForPage): QueueView => ({
   state: message.state,
   stateAt: message.stateAt,
   revision: message.revision,
   ...(message.waitReason === undefined ? {} : { waitReason: message.waitReason }),
+  ...(message.startWait === undefined ? {} : { startWait: message.startWait }),
   ...(message.failure === undefined ? {} : { failure: message.failure }),
   ...(senderOf(message) === undefined ? {} : { by: senderOf(message) }),
   ...(message.deliveredAs === undefined || message.deliveredAs === message.id
@@ -148,9 +197,42 @@ const joinedFate = (row: LedgerSendRecord, state: QueuedMessage['state']): Ledge
   return row.fate === 'timed_out' || row.fate === 'unaccounted' ? 'accepted' : row.fate;
 };
 
+/** The person's own spoken words: sent by the owner, no ferret or Ferretry feature behind it, and the voice markers on it. */
+const isOwnSpoken = (message: QueuedMessage): boolean =>
+  message.sender === 'human' &&
+  message.from === undefined &&
+  message.fromName === undefined &&
+  (message.by === undefined || message.by.kind === 'owner') &&
+  readVoiceMessage(message.text) !== null;
+
+/**
+ * The ledger row as the queue's word leaves it. A tombstone ("nothing was typed": the ferret was busy, so the typing was
+ * refused) on a SPOKEN message of the person's, while the queue still holds the same message as waiting or has delivered it, is
+ * not a take-back: the queue goes on with it. Without this the tombstone kept its flag, the queue message counted as seen,
+ * and the fold dropped the row, so the person's words stood nowhere. A message this device just took back never revives, and
+ * a queue that cancelled or gave the message up keeps the tombstone. A typed message keeps today's rule.
+ */
+const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: ReadonlySet<string>): LedgerSendRecord => {
+  if (row.withdrawn !== true || !isOwnSpoken(message) || takenBack.has(row.sendId)) return row;
+  const live = message.state === 'queued' || message.state === 'typing' || isQueueArrived(message.state);
+  if (!live) return row;
+  const { withdrawn: _withdrawn, ...open } = row;
+  return { ...open, fate: 'accepted' };
+};
+
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
-const joinedRow = (row: LedgerSendRecord, message: QueuedMessage): LedgerSendRecord => {
-  const view = viewOf(message);
+const joinedRow = (
+  held: LedgerSendRecord,
+  message: QueuedMessage,
+  takenBack: ReadonlySet<string>,
+): LedgerSendRecord => {
+  const row = revived(held, message, takenBack);
+  const view: QueueView = {
+    ...viewOf(message),
+    ...(isOwnSpoken(message) && (isQueueWaiting(message.state) || isQueueArrived(message.state))
+      ? { saidAt: message.enqueuedAt }
+      : {}),
+  };
   const fate = joinedFate(row, message.state);
   if (fate === 'delivered') {
     const { unread: _unread, held: _held, typedNotSent: _typed, retryable: _retryable, ...rest } = row;
@@ -186,6 +268,7 @@ const joinedRow = (row: LedgerSendRecord, message: QueuedMessage): LedgerSendRec
 export const joinQueue = (
   records: readonly LedgerSendRecord[],
   queue: readonly QueuedMessage[],
+  takenBack: ReadonlySet<string> = new Set(),
 ): readonly LedgerSendRecord[] => {
   if (queue.length === 0) return records;
   const byId = new Map(queue.map(message => [message.id, message] as const));
@@ -194,7 +277,7 @@ export const joinQueue = (
     const message = byId.get(row.sendId);
     if (message === undefined) return row;
     seen.add(row.sendId);
-    return joinedRow(row, message);
+    return joinedRow(row, message, takenBack);
   });
   for (const message of queue) if (!seen.has(message.id)) joined.push(synthesize(message));
   return joined;
@@ -301,10 +384,13 @@ export const queueActions = (
     },
     cancel: async record => {
       if ((await outbox?.cancel(record.sendId)) === 'cancelled') {
+        markTakenBack(record.sendId);
         refresh();
         return true;
       }
-      return await run(record.sendId, { route: 'DELETE' });
+      const done = await run(record.sendId, { route: 'DELETE' });
+      if (done) markTakenBack(record.sendId);
+      return done;
     },
   };
 };
@@ -324,6 +410,10 @@ export interface OutboxView {
   readonly disposition?: string;
   /** Names of the files it carries that are not uploaded yet: they go up before the send. */
   readonly files?: readonly string[];
+  /** The files it carries that are not uploaded yet, as this device holds them: a picture is drawn from its own bytes from the first moment. */
+  readonly local?: readonly OutboxFile[];
+  /** The files it carries that ARE uploaded: the words alone do not name them (the machine writes the list), so the bubble draws them from these. */
+  readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
   readonly kept?: true;
 }
@@ -390,7 +480,10 @@ export const joinOutbox = (
           ...(entry.disposition === undefined ? {} : { disposition: entry.disposition }),
           position: waiting.indexOf(entry) + 1,
           of: waiting.length,
-          ...(entry.files.length === 0 ? {} : { files: entry.files.map(file => file.name) }),
+          ...(entry.files.length === 0 ? {} : { files: entry.files.map(file => file.name), local: entry.files }),
+          ...(entry.uploaded === undefined || entry.uploaded.length === 0
+            ? {}
+            : { uploaded: entry.uploaded.map(file => ({ id: file.id, filename: file.name, mime: file.type })) }),
         },
       };
     }),

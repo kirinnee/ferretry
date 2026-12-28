@@ -18,13 +18,15 @@ describe('which sections a ferret launched with', () => {
       ['lessons', false],
     ]);
     expect(report.sections[1]?.turnOn).toContain('Settings › Pack mode');
+    expect(report.sections[1]?.turnOn).toContain('next restarts');
+    expect(report.sections[2]?.turnOn).toContain('Options › Agenda. You are told with your next message.');
   });
 
   test('V-instructions a ferret with Agenda mode on is told what the switch does, and that it has no section of its own', () => {
     const text = renderInstructionsReport(instructionsReport({ FY_SESSION_ID: 'wren', FY_AGENDA: '1' }), 'fy');
 
     expect(text).toContain(
-      '✓ Agenda mode: on (the chat draws its agenda line; the reminder at the end of a turn says to raise an item',
+      '✓ Agenda mode: on (answers and questions go on the agenda; the reminder at the end of a turn says to raise an item',
     );
   });
 

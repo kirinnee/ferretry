@@ -2,14 +2,14 @@ import { type MarkdownAstFenceNode, useReferenceSurface } from '@ferretry/app';
 import type { BlockDef, HostBlock } from 'durian-hypermedia';
 import type { CodeSlotProps, Slots } from 'durian-hypermedia/react/strict';
 import { type ComponentType, createContext, useContext, useMemo } from 'react';
-import { FY_RENDER_FENCE_ATTRIBUTE } from '../render/fy-render.ts';
+import { FY_RENDER_FENCE_ATTRIBUTE } from '../render/fy-render-attribute.ts';
 import {
   bodyKey,
   type DrawableFyRenderBodiesMap,
   FY_RENDER_BLOCK_NAME,
   type FyRenderHostData,
-  readBody,
-} from './fy-render-parse.ts';
+} from './fy-render-data.ts';
+import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { authorTextBeside, LlmOnlyText } from './llm-text.tsx';
 import { HYPERMEDIA_SLOTS, HypermediaCode } from './slots.tsx';
@@ -54,6 +54,7 @@ export function synthesizedFence(body: string): MarkdownAstFenceNode {
 
 /** The code a not-a-block fence is drawn as: this message's own code, so its colours and references match every other fence. */
 function PlainFence({ body }: { readonly body: string }) {
+  useKeepDrawn(true);
   return <HypermediaCode lang={FY_RENDER_BLOCK_NAME} meta="" text={body} />;
 }
 
@@ -144,10 +145,16 @@ const bodyFor = (drawable: DrawableFyRenderBodiesMap, text: string): string | un
  */
 function CodeOrFyRender(props: CodeSlotProps) {
   const drawable = useContext(DrawableBodies);
-  const data = useMemo(() => {
-    const body = props.lang === FY_RENDER_BLOCK_NAME && props.meta === '' ? bodyFor(drawable, props.text) : undefined;
-    return body === undefined ? null : readBody(body, null);
-  }, [props.lang, props.meta, props.text, drawable]);
+  const body = useMemo(
+    () => (props.lang === FY_RENDER_BLOCK_NAME && props.meta === '' ? bodyFor(drawable, props.text) : undefined),
+    [props.lang, props.meta, props.text, drawable],
+  );
+  // The body is CommonMark's own, found in a closed, exactly-`fy-render` fence of this message. `FyRenderBody` draws it through the
+  // surface's fences, which read it with the grammar and answer null for a refusal, and a null is the plain code.
+  const data = useMemo(
+    () => (body === undefined ? null : { ok: true, body, reason: null, alt: null, generated: null }),
+    [body],
+  );
   return data === null ? <HypermediaCode {...props} /> : <FyRenderBody data={data} />;
 }
 

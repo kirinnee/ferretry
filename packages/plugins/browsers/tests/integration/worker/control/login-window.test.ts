@@ -148,6 +148,7 @@ function runtime(
       events.push(`password:${password}`);
       return '/run/password';
     },
+    chromeLock: async () => undefined,
     waitForChrome: async () => {
       if (holds.openingChrome !== undefined) await holds.openingChrome.block();
       events.push('chrome-ready');

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ok } from '@ferretry/std';
 import { ConversationIdSchema, ConversationLeaseHeldError } from '../../../../contract/conversation-lease.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { type FerretRecord, PERSON_ORIGIN } from '../../../../contract/index.ts';
@@ -89,7 +90,7 @@ describe('paneVariables', () => {
       [store('one', 'FY_ONE', locate('one')), store('two', 'FY_TWO', locate('two'))],
       ferretId('f1'),
     );
-    expect(variables).toEqual({ FY_ONE: '/sessions/f1/one', FY_TWO: '/sessions/f1/two' });
+    expect(variables).toEqual(ok({ FY_ONE: '/sessions/f1/one', FY_TWO: '/sessions/f1/two' }));
     expect(asked).toEqual(['one', 'two']);
   });
 
@@ -104,11 +105,11 @@ describe('paneVariables', () => {
       ],
       ferretId('f1'),
     );
-    expect(variables).toEqual({ FY_FINE: '/sessions/f1/fine' });
+    expect(variables).toEqual(ok({ FY_FINE: '/sessions/f1/fine' }));
   });
 
   test('no stores, no variables', async () => {
-    expect(await paneVariables([], ferretId('f1'))).toEqual({});
+    expect(await paneVariables([], ferretId('f1'))).toEqual(ok({}));
   });
 });
 

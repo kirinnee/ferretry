@@ -15,6 +15,7 @@ import { isSignInLive, routeIsCleared, signInChain } from '../identity-graph.ts'
 import type { JustInTimeVerdict } from '../just-in-time/service.ts';
 import type { SignInChoicePort } from '../sign-in-context.ts';
 import type { CallCap } from './cap.ts';
+import { freshSignInUrl } from './fresh-url.ts';
 import { pickSignIn } from './pick.ts';
 
 /**
@@ -62,6 +63,16 @@ export interface SignInToolDeps {
     /** The chain the owner cleared: the run may act only on this sign-in and the providers in these nodes. */
     readonly chain: SignInChain;
   }) => Promise<MachineSignInAnswer>;
+  /**
+   * `sign_in` with NO saved account for the site (docs/input-requests.md, "A sign-in is one request"): the machine opens its own
+   * window at `url` and takes the sign-in to its end as one request the owner answers. Names only, both ways. Absent: the call
+   * stays `stopped` at `account`, as it was.
+   */
+  readonly fresh?: (ask: {
+    readonly ferret: string;
+    readonly profile: string;
+    readonly url: string;
+  }) => Promise<MachineSignInAnswer>;
 }
 
 /** What the machine's own window came to (the Browsers port's answer, restated here so Accounts' lib holds no Browsers type). */
@@ -80,6 +91,8 @@ const TERMINAL_WORDS =
   "A terminal signs in at the program's own password prompt: call terminal_request_input with sensitivity secret when it asks. The machine does not run this one for you yet. Nothing was run. A program that signs in with a device code (aws sso login, az login --use-device-code, gcloud): run it in a terminal, then call sign_in again with terminal set to that terminal's name; its code goes to the owner, never to you.";
 const ROUTE_WORDS =
   "The owner allowed this account, but the site's sign-in in this profile belongs to a different account or route, so the machine did not open a window or type anything. Ask the owner to sign in.";
+const FRESH_URL_WORDS =
+  "No saved account signs in there, and the machine opens only an https address. Call sign_in again with the address of the site's login page, like https://example.com/login.";
 const NEED_WORDS = 'The owner could not be asked right now; try again later.';
 
 const stopped = (
@@ -93,7 +106,7 @@ const stopped = (
   why,
 });
 
-/** The one terminal key every matched sign-in shares (sudo@kirin-box), or none when they name several machines. */
+/** The one terminal key every matched sign-in shares (sudo@studio-box), or none when they name several machines. */
 const soleKey = (matched: readonly SignInSummary[]): string | undefined => {
   const keys = new Set(matched.flatMap(signIn => placeKeys(signIn.place)));
   return keys.size === 1 ? [...keys][0] : undefined;
@@ -140,6 +153,9 @@ export class SignInTool {
         ),
       ),
     );
+    // No saved account signs in at this site: the machine reads the page and takes a sign-in to its end by itself, or says why not.
+    if (host !== undefined && matched.length === 0 && this.deps.fresh !== undefined)
+      return await this.#fresh(ferret, call.site as string, host);
     const picked = pickSignIn({
       key: host ?? soleKey(matched),
       matched,
@@ -153,6 +169,18 @@ export class SignInTool {
     if (host === undefined)
       return await this.#terminal(ferret, call.tool as string, call.terminal, picked.signIn, list);
     return await this.#site(ferret, host, picked.signIn, list);
+  }
+
+  /** A site no saved account signs in at: the machine's own window at the address the ferret gave, never an address it did not. */
+  async #fresh(ferret: string, site: string, host: string): Promise<SignInResult> {
+    const url = freshSignInUrl(site, host);
+    if (url === undefined) return stopped(host, 'call', FRESH_URL_WORDS);
+    const profile = await this.deps.profileOf(ferret);
+    const ran = await this.deps
+      .fresh?.({ ferret, profile, url })
+      .catch((): MachineSignInAnswer => ({ status: 'stopped', why: RUN_WORDS }));
+    if (ran?.status === 'waiting') return { status: 'waiting', request: ran.request, window: 'machine' };
+    return stopped(host, 'run', ran?.status === 'stopped' ? ran.why.slice(0, 600) || RUN_WORDS : RUN_WORDS);
   }
 
   /**

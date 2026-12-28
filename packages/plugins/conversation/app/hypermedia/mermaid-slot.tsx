@@ -1,7 +1,7 @@
 import { type MarkdownAstFenceNode, useReferenceSurface } from '@ferretry/app';
 import type { MermaidSlotProps } from 'durian-hypermedia/react/strict';
 import { type ReactNode, useMemo, useState } from 'react';
-import { FY_RENDER_FENCE_ATTRIBUTE } from '../render/fy-render.ts';
+import { FY_RENDER_FENCE_ATTRIBUTE } from '../render/fy-render-attribute.ts';
 
 /**
  * A ```mermaid PART, DRAWN BY OUR RENDERER. Durian's own mermaid part would run a 3.4 MB library on author text inside the

@@ -65,6 +65,9 @@ export const TopicTabSchema = z.strictObject({
 });
 export type TopicTab = z.infer<typeof TopicTabSchema>;
 
+/** The longest goal of a topic. */
+export const MAX_TOPIC_GOAL = 200;
+
 export const TopicPinSchema = z.strictObject({
   id: z.string().regex(SLUG, 'a pin id is lowercase letters, digits and - (up to 40)'),
   text: oneLine(200),
@@ -74,6 +77,17 @@ export const TopicPinSchema = z.strictObject({
 export const TopicBodySchema = z
   .strictObject({
     title: oneLine(MAX_TITLE),
+    /**
+     * What the topic is for, in one line; none is fine. A whole write that leaves it out KEEPS the stored one (a file written before the field
+     * was there cannot erase it), and an empty one takes it away.
+     */
+    goal: z
+      .string()
+      .trim()
+      .max(MAX_TOPIC_GOAL)
+      .regex(/^[^\r\n]*$/u, 'one line')
+      .refine(storableText, UNSTORABLE_TEXT_MESSAGE)
+      .optional(),
     premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
     context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
     tabs: z.array(TopicTabSchema).max(MAX_TOPIC_TABS),
@@ -230,8 +244,15 @@ export const AgendaBodySchema = z.strictObject({
 export type AgendaBody = z.infer<typeof AgendaBodySchema>;
 export type AgendaBodyInput = z.input<typeof AgendaBodySchema>;
 
+/**
+ * What a write may say: `topic` may be left out. A create then makes an agenda with NO topic (taken while topics are off, and from a
+ * daemon part at any time; a ferret's or the owner's is refused while they are on), and a rewrite leaves the topic as it is. An agenda with no topic is stored
+ * and read with its OWN id as `topic` (as an old item always was), so a read never lacks one and no reader meets a new shape.
+ */
+const AgendaWriteBodySchema = AgendaBodySchema.extend({ topic: AskIdSchema.optional() });
+
 export const AgendaCreateSchema = z.strictObject({
-  agenda: AgendaBodySchema.refine(body => body.rounds.length === 1, {
+  agenda: AgendaWriteBodySchema.refine(body => body.rounds.length === 1, {
     path: ['rounds'],
     message: 'a new agenda has one round; the next round is written after the reply',
   }),
@@ -247,17 +268,26 @@ export type AgendaCreate = z.infer<typeof AgendaCreateSchema>;
 
 export const AgendaReplaceSchema = z.strictObject({
   etag: WriteEtagSchema,
-  agenda: AgendaBodySchema,
+  agenda: AgendaWriteBodySchema,
   /** Compared fields (premise, context, whereWeAre) the ferret says still hold; only a ferret's own put is checked. */
   stillTrue: z.array(z.string().min(1).max(40)).max(12).optional(),
 });
 export type AgendaReplace = z.infer<typeof AgendaReplaceSchema>;
 
+/** The words in the message box, sent beside a press or a form. */
+const beside = z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
+
 /** The owner's reply to the CURRENT round, by the type of its action. `etag` makes a reply to a rewritten round refused. */
 export const AgendaReplyInputSchema = z.strictObject({
   etag: WriteEtagSchema,
   reply: z.discriminatedUnion('type', [
-    z.strictObject({ type: z.literal('got-it') }),
+    /** `text`: what stood in the message box when it was pressed; one send takes both. */
+    z.strictObject({ type: z.literal('got-it'), text: beside.optional() }),
+    /** The owner's own words instead of a press: they answer any round of an item a FERRET raised, and no other (a yes to a part needs its button). */
+    z.strictObject({
+      type: z.literal('words'),
+      text: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    }),
     /** `until` may be left out: the reply then returns after {@link LATER_DEFAULT_DAYS} days. */
     z.strictObject({ type: z.literal('later'), until: InstantSchema.optional() }),
     z.strictObject({
@@ -277,6 +307,10 @@ export const AgendaReplyInputSchema = z.strictObject({
           z.array(z.string().max(MAX_OPTION).refine(storableText, UNSTORABLE_TEXT_MESSAGE)).max(MAX_OPTIONS),
         ]),
       ),
+      /** What stood in the message box when the form (a to-do is one too) was sent; one send takes both. Words alone are a `words` reply. */
+      text: beside.optional(),
+      /** The fields sent as they were filled in from an earlier round, untouched by the owner: the ferret is told which. */
+      fromBefore: AnswerInputSchema.shape.fromBefore,
     }),
   ]),
 });
@@ -284,8 +318,8 @@ export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
 
 /**
  * What a fixed daemon part raises when work has stopped and only the owner can unblock it (Warden, the board, logins, detected prompts,
- * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on a small topic of its own
- * (D19). One per problem: a raise with a problem key an open Request already holds joins it.
+ * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on no
+ * topic. One per problem: a raise with a problem key an open Request already holds joins it.
  */
 export const RequestRaiseSchema = z.strictObject({
   title: oneLine(MAX_TITLE),
@@ -323,7 +357,8 @@ export const LATER_DEFAULT_DAYS = 14;
 export const MAX_ONE_OFF_KEY = 185;
 
 /**
- * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) gets its OWN small topic and one agenda on it,
+ * WHAT AN OLDER BUILD MADE; a request is said once now and no producer makes this; one that is left is an ordinary item the owner closes.
+ * A one-off request that belongs to no work (a GitHub code, a sign-in, a full disk) got its OWN small topic and one agenda on it,
  * pruned like any other: `oneOff` makes both, once per `key`. The request itself stays with whoever owns it (a Vault input is
  * still typed on its own form): the agenda only says it is waiting, and the owner's `got-it` on it is that owner's to apply.
  */
@@ -360,7 +395,7 @@ export type StandingTopicInput = z.input<typeof StandingTopicSchema>;
 /** The raise key a standing topic is made under; it never starts with `oneoff:` or `oneoft:`, so no sweep of a one-off meets it. */
 export const standingTopicKey = (key: string): string => `standing:${key}`;
 
-/** The topic and the agenda a one-off request made. */
+/** The topic and the agenda a one-off request made. Made while topics were off it has no topic: `topic` is then the agenda's own id. */
 export interface OneOffRef {
   readonly topic: AskId;
   readonly agenda: AskId;
@@ -409,7 +444,9 @@ export interface TopicRead {
   readonly previous?: PreviousVersion;
   readonly state: 'open' | 'archived';
   readonly lead?: string;
-  readonly topic: TopicBody;
+  /** What the topic is for. It stands BESIDE `topic`: an app of before reads `topic` strictly and would refuse the whole read for a key it does not know. */
+  readonly goal?: string;
+  readonly topic: Omit<TopicBody, 'goal'>;
   /** Its agendas, the open ones first (newest first), then the closed ones: "open agendas on top, then the tabs". */
   readonly agendas: readonly AgendaSummary[];
   /** When the topic last changed: the newest of its own write and the last change of any agenda listed (a rewrite, a new round, an answer). */
@@ -485,13 +522,16 @@ export interface AgendaRead {
   readonly page?: ItemPage;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
+  /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */
+  readonly answeredInChat?: boolean;
 }
 
 /** The body of the version a topic's last whole write replaced. `of` is the etag of the version it precedes (the one the reader holds). */
 export interface TopicPreviousRead extends PreviousVersion {
   readonly id: AskId;
   readonly of: string;
-  readonly topic: TopicBody;
+  readonly goal?: string;
+  readonly topic: Omit<TopicBody, 'goal'>;
 }
 
 /** The body of the version an agenda's last whole write replaced (its rounds as they stood, replies stamped). */
@@ -499,6 +539,8 @@ export interface AgendaPreviousRead extends PreviousVersion {
   readonly id: AskId;
   readonly of: string;
   readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
+  /** The item page of that version (the same key and shape as on the current read), when it was written as an item; absent on an older version and on a daemon that does not send it yet. */
+  readonly page?: ItemPage;
 }
 
 // ─── rules (pure) ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -513,17 +555,29 @@ export const currentAction = (rounds: readonly { readonly action: AgendaAction }
  * not compared with the action here; the open, etag and authority checks around it stay.
  */
 export function replyProblem(action: AgendaAction, reply: AgendaReplyInput['reply']): string | undefined {
-  if (reply.type === 'later') return undefined;
+  if (reply.type === 'later' || reply.type === 'words') return undefined;
   if (reply.type !== action.type) return `this round asks for ${action.type}; the reply is ${reply.type}`;
   if (action.type === 'choice' && reply.type === 'choice') {
     if (!action.options.some(option => option.id === reply.choice))
       return `${reply.choice} is not one of the options (${action.options.map(option => option.id).join(', ')})`;
   }
-  if (action.type === 'form' && reply.type === 'form') return formProblem(action.fields, reply.values);
+  if (action.type === 'form' && reply.type === 'form') {
+    const empty = (reply.fromBefore ?? []).find(id => !isFilled(reply.values, id));
+    return (
+      formProblem(action.fields, reply.values) ??
+      (empty === undefined ? undefined : `field ${empty} is said to be from before, but it holds nothing`)
+    );
+  }
   return undefined;
 }
 
 type FormValues = Readonly<Record<string, string | readonly string[]>>;
+
+/** Whether a field holds an answer: a blank one and an empty list are fields left empty. Own properties only. */
+const isFilled = (values: FormValues, id: string): boolean => {
+  const value = Object.hasOwn(values, id) ? values[id] : undefined;
+  return value !== undefined && (typeof value === 'string' ? value.trim() !== '' : value.length > 0);
+};
 
 function formProblem(fields: readonly AgendaFormField[], values: FormValues): string | undefined {
   const known = new Set(fields.map(field => field.id));
@@ -567,7 +621,9 @@ export function answerOfReply(
 ): AnswerInput {
   switch (reply.type) {
     case 'got-it':
-      return { effect: 'done', version };
+      return { effect: 'done', ...(reply.text === undefined ? {} : { text: reply.text }), version };
+    case 'words':
+      return { effect: 'clarify', text: reply.text, version };
     case 'choice':
       return {
         effect: 'choose',
@@ -580,6 +636,8 @@ export function answerOfReply(
         effect: 'done',
         // A pick-many stays the LIST of its picks (a label may hold a comma, so a join could not be read back); only a display joins them.
         values: reply.values,
+        ...(reply.text === undefined ? {} : { text: reply.text }),
+        ...(reply.fromBefore === undefined || reply.fromBefore.length === 0 ? {} : { fromBefore: reply.fromBefore }),
         version,
       };
   }

@@ -98,11 +98,27 @@ export class BrowserProxyTester {
   }
 }
 
+/**
+ * The codes that say the NAME could not be looked up: the system resolver's (`getaddrinfo`), and the ones Node's own resolver (c-ares)
+ * gives when the server it asks fails (`ESERVFAIL`), refuses (`EREFUSED`), holds nothing for the name (`ENODATA`) or does not
+ * answer in time (`ETIMEOUT`, which is not the socket's `ETIMEDOUT`).
+ */
+const NAME_LOOKUP_FAILED: ReadonlySet<string> = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EAI_NODATA',
+  'EAI_NONAME',
+  'ESERVFAIL',
+  'EREFUSED',
+  'ENODATA',
+  'ETIMEOUT',
+]);
+
 /** What a socket error means for a person, from the codes Node and its TLS stack give. */
 export function classifyNetworkError(error: unknown): ProbeFailure {
   const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
   const message = error instanceof Error ? error.message : '';
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EAI_NODATA' || code === 'EAI_NONAME') return 'dns';
+  if (NAME_LOOKUP_FAILED.has(code)) return 'dns';
   if (code === 'ETIMEDOUT' || message === 'timed out') return 'timeout';
   if (
     code.startsWith('ERR_TLS') ||

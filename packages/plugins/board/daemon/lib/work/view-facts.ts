@@ -9,7 +9,9 @@ import {
   type TaskView,
   workBadges,
   workLaneOfTask,
-  waitsOnWorld,
+  isOwnerBlock,
+  isTerminalStage,
+  openNonCardBlocks,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
 
@@ -28,6 +30,17 @@ export const effectiveTopicOf = (task: Task, index: BoardIndex): AskRef | null =
   return null;
 };
 
+/** Of the tasks that came out of a Discovery, how many are still open: one that ended in any way is not. Nothing for a task with none. */
+export const goesOnOf = (task: Task, index: BoardIndex): Pick<TaskView, 'goesOn'> => {
+  const next = task.work.next ?? [];
+  if (next.length === 0) return {};
+  const open = next.filter(id => {
+    const each = index.get({ id });
+    return each !== undefined && each.dropped === null && !isTerminalStage(each.work.stage);
+  });
+  return { goesOn: { open: open.length, total: next.length } };
+};
+
 export interface WorkViewInputs {
   readonly index: BoardIndex;
   /** The derived blocks: unfinished dependencies (`blockedBy`). */
@@ -35,25 +48,40 @@ export interface WorkViewInputs {
   /** A block waits on a task that is gone or ended without finishing (danglingBy). */
   readonly dangling: boolean;
   readonly openAsks: TaskView['openAsks'];
+  /** Whether a question waits for the owner now; absent: any open ask does (the old rule). */
+  readonly ownerWaits?: boolean;
+  /** Whether the built task was looked at by somebody else (`review-words.ts`); absent: nothing to say. */
+  readonly review?: 'not-reviewed' | undefined;
+  /** A round run is on it now (`round-runs.ts`): at work it stands under Doing. */
+  readonly onRounds?: boolean | undefined;
 }
 
 export const workViewFacts = (
   task: Task,
   inputs: WorkViewInputs,
-): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic'> => {
+): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic' | 'goesOn'> => {
   const dropped = task.dropped !== null;
+  const world = openNonCardBlocks(task);
+  // A task that only waits for the owner reads "needs you" and never "blocked": what holds it back is him, not something that is stuck.
+  const ownerBlock = world.some(block => isOwnerBlock(block));
+  // An owner-action wait is the owner's to do whatever a question says; only decision and approval follow Asks' word.
+  const ownerAction = world.some(block => block.kind === 'owner-action');
+  const stuck = world.some(block => !isOwnerBlock(block));
   return {
-    lane: workLaneOfTask(task),
+    lane: workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds: inputs.onRounds }),
     badges: [
       ...workBadges({
         stage: task.work.stage,
         dropped,
         hasDeadline: task.work.deadline !== undefined,
-        blocked: inputs.blockedBy.length > 0 || waitsOnWorld(task),
+        blocked: inputs.blockedBy.length > 0 || stuck,
         dangling: inputs.dangling,
-        asksOwner: inputs.openAsks.length > 0,
+        // Where Asks says whose turn it is, that word stands (a decision whose question lies with the ferret does not say "needs you"); without it, an open ask or an owner wait does.
+        asksOwner: ownerAction || (inputs.ownerWaits ?? (inputs.openAsks.length > 0 || ownerBlock)),
+        review: inputs.review,
       }),
     ],
     effectiveTopic: effectiveTopicOf(task, inputs.index),
+    ...goesOnOf(task, inputs.index),
   };
 };

@@ -72,6 +72,15 @@ describe('adding a shell', () => {
     });
   });
 
+  test('a package list whose default nixpkgs cannot be pinned is refused and nothing is written', async () => {
+    const h = shellsHarness();
+    // No answer for the default nixpkgs (the fake says nix could not read it): the same plain refusal a failed second ask gives.
+    const result = await h.service.add({ name: 'tools', item: ShellItemSchema.parse({ packages: ['git'] }) });
+    expect(result.ok).toBe(false);
+    expect(h.tree.calls).toEqual([]);
+    expect(h.nix.builds).toBe(0);
+  });
+
   test('a package list that names its nixpkgs does not ask nix which one', async () => {
     const h = shellsHarness();
     await h.service.add({

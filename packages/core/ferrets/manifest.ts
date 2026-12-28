@@ -1,7 +1,7 @@
 import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort, HostRevoked } from '@ferretry/core-gate/contract';
 import { SecretScopes, VaultPort } from '@ferretry/core-vault/contract';
-import { type ConfigDef, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
+import { type ConfigDef, FILE_GIT_READS, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
   ArchiveKeeps,
@@ -33,6 +33,7 @@ import {
   SitrepLines,
   JobKeeper,
   TerminalRoots,
+  StartChoose,
   StartDecide,
   WorkFoldersPort,
   AgentControlPort,
@@ -63,6 +64,7 @@ export default definePlugin({
     { word: 'state', means: 'starting, working, idle, stopped' },
   ],
   needs: { gate: GatePort, vault: VaultPort, asks: AsksPortV2 },
+  doctor: ['own-kill'],
   provides: { ferrets: FerretsPort, workFolders: WorkFoldersPort, agentControl: AgentControlPort },
   /** The Tail host's program (`fyd tails`): the kernel starts and supervises it; it asks the daemon to mask (`redaction.mask`) and nothing else. */
   tail: { entry: 'tail/hosted.ts', hosts: 'tails', hostMethods: ['redaction.mask'] },
@@ -128,6 +130,7 @@ export default definePlugin({
       { hook: CompactionHistoryHook },
       { hook: ReplyDraftsHook },
       { hook: RuntimeStart },
+      { hook: StartChoose },
       { hook: StartDecide },
       { hook: ArchiveKeeps },
       { hook: AutoResumeDecide },
@@ -155,13 +158,16 @@ export default definePlugin({
   // Moves and forks (copying today's reach): a harness home is read through the read-only `harness-history` root, a
   // pane's process tree through `ps` and procfs (tmux joins when the pane preflight is bound, through Terminals' runner).
   // `git`: the file browser's status, listing and diff, and the managed worktrees (today's Git runner).
-  // `imports` (read-only): the repository worktree list of a REGISTERED project reads the folders that project's own record names.
+  // `imports` (read-only): the repository worktree list of a REGISTERED project reads the folders that project's own record names,
+  // and a person reads one file of such a folder (FILE_GIT_READS: is it ignored).
   permissions: {
-    roots: ['worktrees', 'scratch', 'work', 'harness-history', 'sessions', 'imports'],
+    roots: ['worktrees', 'scratch', 'work', 'harness-history', 'sessions', 'imports', 'agent-homes'],
     spawn: ['git', 'ps', 'sysctl'],
-    readOnlySpawn: WORKTREE_GIT_READS,
+    readOnlySpawn: [...WORKTREE_GIT_READS, ...FILE_GIT_READS],
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).
     cliEnvReads: ['FY_RUNTIME'],
+    // Which package manager is there, by name (nothing is run): a git-less `fy worktree fork` says the line that gets git.
+    which: true,
     hostFacts: true,
     checkDirectory: true,
   },

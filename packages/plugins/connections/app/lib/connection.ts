@@ -256,6 +256,14 @@ const UNKNOWN_RELAY_DISCLOSURE: ConnectionDisclosure = {
   ],
 };
 
+/** Is this the same published address, dialled the same way? */
+export function sameCarrier(left: ConnectionMethod, right: ConnectionMethod): boolean {
+  if (left.kind === 'direct') return right.kind === 'direct' && left.daemonUrl === right.daemonUrl;
+  if (left.kind === 'webrtc') return right.kind === 'webrtc';
+  if (left.kind === 'tunnel') return right.kind === 'tunnel' && left.tunnelUrl === right.tunnelUrl;
+  return right.kind === 'relay' && left.relayUrl === right.relayUrl;
+}
+
 export function describeConnectionMethod(method: ConnectionMethod): ConnectionDisclosure {
   if (method.kind === 'direct') return DIRECT_DISCLOSURE;
   if (method.kind === 'webrtc') return WEBRTC_DISCLOSURE;

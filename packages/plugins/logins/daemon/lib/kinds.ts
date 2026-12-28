@@ -32,7 +32,19 @@ import {
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { COPILOT_TOOL, isCopilotName } from './shared/copilot-half.ts';
 import { OPENCODE_TOOL } from './shared/opencode-half.ts';
-import { isOpencodeProviderVariable, opencodeNativeEnv } from '../../contract/opencode-provider.ts';
+import {
+  isOpencodeProviderVariable,
+  keyToolAddressSentence,
+  opencodeKeyAnswer,
+  opencodeNativeEnv,
+  standsAtPresetAddress,
+} from '../../contract/opencode-provider.ts';
+import {
+  halfOfHarness,
+  restingHalfSentence,
+  restingHalves,
+  withoutRestingHalves,
+} from '../../contract/resting-halves.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
@@ -341,6 +353,10 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error('OpenCode accepts API-key and endpoint logins only');
       if (kind === undefined || !spendableBy({ ...file, harness: kind }, harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
+      // A half nobody typed, at the maker beside another address, is not started and gets no key (`resting-halves.ts`).
+      const wanted = halfOfHarness(harness);
+      if (wanted !== undefined && restingHalves(file).includes(wanted))
+        throw new Error(restingHalfSentence(file, wanted));
       // GitHub Copilot on the owner's own provider is handed its `copilot:` half alone: the provider variables, the key as a
       // reference, and nothing of the other halves. A login without that half falls through to the GitHub token route below.
       if (harness === COPILOT_TOOL && file.copilot !== undefined) {
@@ -354,17 +370,26 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       // reference, and nothing of the other halves. A login without that half keeps the shared variables it always had.
       if (harness === OPENCODE_TOOL && file.opencode !== undefined) {
         const own: Record<string, string> = {};
-        for (const [name, value] of Object.entries(file.opencode.env)) {
-          if (isOpencodeProviderVariable(name) && !looksLikeRawSecret(name, value)) own[name] = value;
-        }
+        // The one answer decides: a login at another address than its preset's gives the half out only when it is a key of its own.
+        if (opencodeKeyAnswer(file).kind === 'key')
+          for (const [name, value] of Object.entries(file.opencode.env)) {
+            if (isOpencodeProviderVariable(name) && !looksLikeRawSecret(name, value)) own[name] = value;
+          }
         return own;
       }
       // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
       // (The check above proved the login carries it, so the variable is there.)
       const keyTool = keyToolOf(harness);
-      if (keyTool !== undefined) return keyToolEnv(file, keyTool) ?? {};
+      if (keyTool !== undefined) {
+        if (!standsAtPresetAddress(file)) throw new Error(keyToolAddressSentence(file, harness));
+        return keyToolEnv(file, keyTool) ?? {};
+      }
+      // The launch is refused for such a login (`75-launch`); nothing is handed out for it here either.
+      if (harness === OPENCODE_TOOL && opencodeKeyAnswer(file).kind === 'other-address') return {};
+      // The built-in agent is planned on a half that starts (`provider-plan`), and is given nothing of one that rests.
+      const started = isFerretryKey(harness) ? withoutRestingHalves(file) : file;
       const half = OTHER_TOOLS.includes(harness)
-        ? { env: { ...file.claude?.env, ...file.codex?.env } }
+        ? { env: { ...started.claude?.env, ...started.codex?.env } }
         : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });
       const merged = { ...(file.env ?? {}), ...(half?.env ?? {}) };
       const out: Record<string, string> = {};

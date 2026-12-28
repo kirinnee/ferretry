@@ -115,6 +115,7 @@ export interface Call {
   readonly route: string;
   readonly params: Readonly<Record<string, string>> | undefined;
   readonly body: unknown;
+  readonly query?: Readonly<Record<string, string>> | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
   /** `false` when the read was a person's press (Try again); absent for the page's own. */
   readonly quiet?: boolean | undefined;
@@ -131,12 +132,20 @@ export const scriptedClient = (answers: Answers, calls: Call[] = []): ScriptedCl
     route: string,
     init?: {
       readonly params?: Readonly<Record<string, string>>;
+      readonly query?: Readonly<Record<string, string>>;
       readonly body?: unknown;
       readonly headers?: Readonly<Record<string, string>>;
       readonly quiet?: boolean;
     },
   ): Promise<Answer> => {
-    const call: Call = { route, params: init?.params, body: init?.body, headers: init?.headers, quiet: init?.quiet };
+    const call: Call = {
+      route,
+      params: init?.params,
+      query: init?.query,
+      body: init?.body,
+      headers: init?.headers,
+      quiet: init?.quiet,
+    };
     calls.push(call);
     if (!(route in answers)) throw new Error(`no route ${route}`);
     const answer = answers[route];
@@ -209,7 +218,7 @@ export const RUNTIMES = RuntimeCatalogSchema.parse({
 });
 
 /** What "Seen by" says for `claude-work`: its words, never its stored name. */
-export const CLAUDE_WORK_WORDS = 'Claude · signed in on this machine';
+export const CLAUDE_WORK_WORDS = 'Claude';
 
 // ── Two runtimes that read alike (L231b) ─────────────────────────────────────────────────────────
 
@@ -237,19 +246,19 @@ const claudeRuntime = (login: string) => ({
 /** `GET /v1/runtimes` with two terminal sign-ins on one profile: the same words until an account tells them apart. */
 export const TWIN_RUNTIMES = RuntimeCatalogSchema.parse({
   format: 'present',
-  runtimes: [claudeRuntime('atomi'), claudeRuntime('llm1')],
+  runtimes: [claudeRuntime('acorn'), claudeRuntime('team1')],
 });
 
 /** `GET /v1/logins` for those two: the account each one is (the words Logins' own list shows). */
 export const TWIN_LOGINS = {
   logins: [
-    { id: 'atomi', email: 'atomi@example.test', status: { state: 'ready' } },
-    { id: 'llm1', email: 'llm1@example.test', status: { state: 'ready' } },
+    { id: 'acorn', harness: 'claude-code', store: 'host', email: 'acorn@example.test', status: { state: 'ready' } },
+    { id: 'team1', harness: 'claude-code', store: 'host', email: 'team1@example.test', status: { state: 'ready' } },
   ],
 };
 
 /** One server seen by both twins. */
 export const TWIN_MCP: McpInventory = McpInventorySchema.parse({
   problems: [],
-  servers: [mcpServer({ name: 'notion', runtimes: [{ runtime: 'claude-atomi' }, { runtime: 'claude-llm1' }] })],
+  servers: [mcpServer({ name: 'notion', runtimes: [{ runtime: 'claude-acorn' }, { runtime: 'claude-team1' }] })],
 });

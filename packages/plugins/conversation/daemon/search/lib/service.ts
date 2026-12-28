@@ -18,6 +18,7 @@
  *
  * The first search waits for the first full build; {@link warm} starts it at boot so it rarely has to.
  */
+import { askIdOfTopicReference } from '@ferretry/core-asks/contract/v2';
 import { type Deadline, deadlineIn, raceDeadline } from '@ferretry/std';
 import {
   MAX_WORK_RELATED_HITS,
@@ -48,6 +49,9 @@ const AGENDA_ID = /^a[1-9][0-9]{0,8}$/iu;
 const SIGILS = /^[&#@^!]+/u;
 /** The id a query names (`F291`, `&F291`, `^A3`), upper-case, and which kind of work it belongs to; `undefined` for words. */
 const namedBy = (q: string): { readonly id: string; readonly kind: 'card' | 'ask' } | undefined => {
+  // Only with its sign: a bare `T12` is somebody's word, as in a ticket's name.
+  const topic = q.trim().startsWith('#') ? askIdOfTopicReference(q.toUpperCase()) : undefined;
+  if (topic !== undefined) return { id: topic, kind: 'ask' };
   const id = q.trim().replace(SIGILS, '');
   if (TASK_ID.test(id)) return { id: id.toUpperCase(), kind: 'card' };
   if (AGENDA_ID.test(id)) return { id: id.toUpperCase(), kind: 'ask' };

@@ -4,7 +4,8 @@ import {
   ComposerDraftProvider,
   type ComposerEnterKeyPreference,
   composerEnterAction,
-  ContextRing,
+  ComposerRingsProvider,
+  ContextRingFallback,
   continueList,
   daemonOfClient,
   type DraftEdit,
@@ -19,33 +20,28 @@ import {
   PanelSlot,
   useSlotHasPanels,
   type ReferenceSurface,
+  quotedFirstWords,
   registerComposerQuoteTarget,
   shiftedComposerEnterAction,
   useLocationShareHost,
   useMdComposePref,
   useReferenceSurface,
 } from '@ferretry/app';
-import {
-  Button,
-  escapeCloses,
-  ImageViewer,
-  readInputModality,
-  Spinner,
-  useInputModality,
-  useKeyboardOpen,
-  type ViewerImage,
-} from '@ferretry/app/ui';
+import { Button, escapeCloses, readInputModality, Spinner, useInputModality, useKeyboardOpen } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
+import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
-import { useAppDraftNote } from './app-draft-note.tsx';
+import { useAnswerExtras } from './answer-extras.ts';
+import { type FormFields, useAppDraftNote } from './app-draft-note.tsx';
+import { useChatFiles } from '../files/chat-files-menu.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
-import { formatAttachmentSize } from './attachments.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
+import { ItemSign, scrolledDown, useOverItsChat, useSayWaiting, WaitsInChat } from './item-sign.tsx';
 import { type ComposerAttachmentUploader, useComposerAttachments } from './composer-attachments.ts';
 import { ComposerAttachContext } from './composer-attach.tsx';
 import {
@@ -58,7 +54,7 @@ import {
 import { ComposerLocationChip } from './composer-location-chip.tsx';
 import { ComposerAutocompletePopover } from './composer-autocomplete-popover.tsx';
 import { type ComposerHarnessFact, createComposerAutocompleteProviders } from './composer-autocomplete-providers.ts';
-import { useComposerDockLayout } from './composer-dock-layout.ts';
+import { useBoxTall, useComposerSize } from './composer-size.ts';
 import { ComposerFormatToolbar } from './composer-format-toolbar.tsx';
 import { useComposerHostWarmup } from './composer-host-warmup.ts';
 import { type ComposerReferenceCatalogs, HOSTED_REFERENCE_PREFIXES } from './composer-reference-catalogs.ts';
@@ -68,6 +64,17 @@ import { type DaemonDraftStore, documentDraftStore } from './drafts.ts';
 import { OccupiedComposerNotice } from './occupied-composer-notice.tsx';
 import { draftResolved, draftStuckLine, occupiedDraftOf } from './occupied-draft.ts';
 import { type PendingAttachment, PendingAttachmentStrip } from './pending-attachments.tsx';
+import {
+  insertMark,
+  markFromHash,
+  markOf,
+  type NumberKind,
+  labelOf,
+  numberFiles,
+  numberOfName,
+  plainName,
+  withoutMarksOf,
+} from './picture-numbers.ts';
 import {
   canSubmitComposer,
   carrierDelivery,
@@ -91,8 +98,10 @@ import {
   waitingMessages,
 } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
+import { keepWords, useLateWords } from './keep-words.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
+import { useViewerImages } from './use-viewer-images.ts';
 import { STILL_UNCONFIRMED_LINE, type UnconfirmedAction, unconfirmedSendOf } from './unconfirmed-send.ts';
 import { UnconfirmedSendNotice } from './unconfirmed-send-notice.tsx';
 import { type SharedDraftSendMark, sharedDraftTypingHint, useSharedDraft } from './use-shared-draft.ts';
@@ -165,14 +174,14 @@ export interface ComposerProps {
   readonly api?: ComposerApi;
   readonly busy?: boolean;
   readonly disabled?: boolean;
-  /** Send is allowed with an empty box: the host's send needs no words (a form card whose fields carry the answer). */
-  readonly allowEmptySend?: boolean;
   /**
    * Send answers a FORM CARD, not the chat: the press runs this, from that press and no later, and nothing is sent as a
    * message (no outbox entry, no wait on the shared draft), so it can never be replayed as chat or reach another item. It
    * may throw the one sentence the box shows. The host empties the box itself when the answer goes.
    */
   readonly onFormSend?: (() => void) | undefined;
+  /** The item's own fields: `filled` or `before` (nothing touched yet) wakes Send with an empty box; `before` sends by a press, not by Enter. */
+  readonly formFields?: FormFields | undefined;
   /** A count the host bumps when the thing an error was about changed: the error line goes away with it. */
   readonly clearErrorOn?: number;
   readonly placeholder?: string;
@@ -182,6 +191,8 @@ export interface ComposerProps {
    * on that ferret's chat box on every device, never under a card.
    */
   readonly draftSlot?: string;
+  /** The whole title of the item these words answer: the box wears the item's sign (item-sign.tsx). */
+  readonly answering?: string;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
   /**
@@ -275,6 +286,31 @@ interface DetachedComposer {
   readonly attachable: boolean;
   /** How many files one send takes; more are left out when they are added. */
   readonly maxAttachments?: number;
+  /**
+   * A box that starts something with a cost (a first message starts a ferret): Enter, with or without Shift, is a new line and only the
+   * button or ⌘/Ctrl+Enter sends.
+   */
+  readonly sendsOnlyWithModifier?: true;
+  /** A sentence saying why nothing can be sent yet: while it is set, neither the key nor the button sends. */
+  readonly blocked?: string;
+  /** A send with no words and no files is allowed (an interactive start). */
+  readonly allowEmpty?: true;
+  /**
+   * Limits checked at the moment a file is added, refused with a sentence in the box (never silently left out): how many files, and
+   * how many bytes together.
+   */
+  readonly limits?: { readonly max: number; readonly maxTotalBytes: number };
+  /**
+   * The host has a Start of its own and raises this counter each time it is pressed: the box then sends exactly as its own button would
+   * (the same blocked rule, the same promise). Set, even at 0, the box draws no send button of its own, so there is ONE Start.
+   */
+  readonly sendFromHost?: number;
+  /** A first message is long: at least four lines high when empty, growing to half the screen, then it scrolls. */
+  readonly roomy?: true;
+  /** Told the ids of the files that are ready, at first and on every change (a host that keeps the bytes drops the ones no longer here). */
+  readonly onHeld?: (ids: readonly string[]) => void;
+  /** Told the files the box holds, at first and on every change. */
+  readonly onFiles?: (files: readonly { readonly name: string; readonly size: number }[]) => void;
 }
 
 /**
@@ -286,11 +322,9 @@ interface DetachedComposer {
  * Growth is capped for the opposite reason — a pasted essay must not swallow
  * the conversation it is about.
  *
- * THE PHONE COMPOSER'S BUTTONS ARE LAID OUT AS THE READER CHOSE (Settings › Composer › Button
- * layout, `lib/composer-dock-layout.ts`): stacked in a column on each side by default, so nothing
- * moves on focus or as typing starts (owner, 2026-11-02, !A237); one row on each side; or auto,
- * a row while empty and stacked once there is a draft. The field takes the width between —
- * `[data-composer-layout='phone']` in session-screens.css.
+ * THE BOX IS COMPACT OR LARGE AS THE READER CHOSE (Settings › Composer › Size of the box, `composer-size.ts`):
+ * Compact is one row, Large puts the text over the whole width with every key in a row under it; a phone starts
+ * Large, a computer Compact. The field takes the width between — `[data-composer-size]` in chat.css.
  * It grows as the owner types, to ten lines at rest, and while the keyboard is up its
  * ceiling drops to six: with ~430px of visible viewport the turn being answered has to stay
  * readable above the box (the status line also steps aside then; see
@@ -310,6 +344,8 @@ const COMPACT_KEYBOARD_MAX_TEXTAREA_PX = 144;
  *  drift. The touch target is the row around it (36px controls plus its padding, 44px tall), not the
  *  bare line, which is what lets an idle composer be a single compact line. */
 const MIN_TEXTAREA_PX = 22;
+/** A first message: four lines of 22px. */
+const ROOMY_MIN_TEXTAREA_PX = 88;
 
 /**
  * The compact reference strip — every reference-shaped token in the draft, in
@@ -347,35 +383,47 @@ function ComposerReferenceStrip({
       className="m-0 mb-1 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0"
       data-composer-reference-strip=""
     >
-      {references.map(reference => (
-        <div
-          className="inline-flex min-h-[44px] max-w-full items-center gap-1 rounded-badge border border-border-soft bg-surface-2 py-px pl-2 pr-px text-2xs"
-          data-composer-reference={reference.raw}
-          key={`${reference.start}:${reference.raw}`}
-        >
-          {/* A div, not a span: the shared renderer emits block content, and a
+      {references.map(reference => {
+        const words = quotedFirstWords(draft, reference.start, reference.end);
+        return (
+          <div
+            className="inline-flex min-h-[44px] max-w-full items-center gap-1 rounded-badge border border-border-soft bg-surface-2 py-px pl-2 pr-px text-2xs"
+            data-composer-reference={reference.raw}
+            key={`${reference.start}:${reference.raw}`}
+          >
+            {/* A div, not a span: the shared renderer emits block content, and a
               paragraph inside an inline element is markup the browser repairs
               by moving it somewhere the reader did not put it. */}
-          <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
-            <Markdown text={reference.raw} {...surface} />
+            <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
+              <Markdown text={reference.raw} {...surface} />
+            </div>
+            {/* Two quotes of one thing carry the same reference: their first words tell which is which. Short on a phone, so two chips share a row. */}
+            {words === '' ? null : (
+              <span
+                className="min-w-[6ch] max-w-[12ch] truncate text-muted sm:max-w-[28ch]"
+                data-composer-reference-words=""
+              >
+                {words}
+              </span>
+            )}
+            <button
+              aria-label={`Remove ${reference.raw}${words === '' ? '' : ` (${words})`} from this message`}
+              // A REAL 44px box, not an overflowing pseudo-element. The first
+              // version expanded the hit area with `-inset-[11px]`, which reached
+              // 11px into the neighbouring chip: two adjacent removals then
+              // shared a strip of pixels, and which one a thumb got was decided by
+              // paint order rather than by aim. The glyph stays 22px; the box that
+              // owns the touch is its own.
+              className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-badge text-base text-faint hover:bg-surface hover:text-fg"
+              onClick={() => onRemove(reference.start, reference.end)}
+              title={`Remove ${reference.raw}`}
+              type="button"
+            >
+              ×
+            </button>
           </div>
-          <button
-            aria-label={`Remove ${reference.raw} from this message`}
-            // A REAL 44px box, not an overflowing pseudo-element. The first
-            // version expanded the hit area with `-inset-[11px]`, which reached
-            // 11px into the neighbouring chip: two adjacent removals then
-            // shared a strip of pixels, and which one a thumb got was decided by
-            // paint order rather than by aim. The glyph stays 22px; the box that
-            // owns the touch is its own.
-            className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-badge text-base text-faint hover:bg-surface hover:text-fg"
-            onClick={() => onRemove(reference.start, reference.end)}
-            title={`Remove ${reference.raw}`}
-            type="button"
-          >
-            ×
-          </button>
-        </div>
-      ))}
+        );
+      })}
     </fieldset>
   );
 }
@@ -417,7 +465,7 @@ export function attachmentHoldNotice(
   failed: readonly PendingAttachment[],
 ): { readonly failed: boolean; readonly text: string } | null {
   if (failed.length > 0) {
-    const which = failed.length === 1 ? (failed[0]?.file.name ?? 'A file') : `${failed.length} files`;
+    const which = failed.length === 1 ? plainName(failed[0]?.file.name ?? 'A file') : `${failed.length} files`;
     const them = failed.length === 1 ? 'it' : 'them';
     return {
       failed: true,
@@ -439,12 +487,13 @@ export function Composer({
   api: apiProp,
   busy = false,
   disabled = false,
-  allowEmptySend = false,
   onFormSend,
+  formFields,
   clearErrorOn,
   placeholder: placeholderProp,
   draftStore = documentDraftStore,
   draftSlot,
+  answering,
   account,
   onSent,
   onSending,
@@ -486,7 +535,7 @@ export function Composer({
   const canAttach = detached?.attachable ?? true;
   const scope = useMemo(() => daemonFerretScope(daemon, ferretId, draftSlot), [daemon, ferretId, draftSlot]);
   const uploader = useMemo<ComposerAttachmentUploader>(
-    () => uploadAttachment ?? (file => uploadFerretAttachment(client, scope, file)),
+    () => uploadAttachment ?? ((file, hooks) => uploadFerretAttachment(client, scope, file, hooks)),
     [client, scope, uploadAttachment],
   );
   const deviceOutbox = useSendOutbox();
@@ -497,9 +546,52 @@ export function Composer({
   // A detached composer that takes no files ignores a paste, a drop and a picked file alike.
   const addFiles = (files: readonly File[]): void => {
     if (!canAttach) return;
+    const limits = detached?.limits;
+    if (limits !== undefined) {
+      let count = attachments.entries.length;
+      let total = attachments.entries.reduce((sum, entry) => sum + (entry.size ?? entry.file.size), 0);
+      const taken: File[] = [];
+      let refused: string | undefined;
+      for (const file of files) {
+        if (count + 1 > limits.max) refused = `Up to ${limits.max} files can go with a first message.`;
+        else if (total + file.size > limits.maxTotalBytes)
+          refused = `${file.name} is too big: the files together can be at most ${Math.floor(limits.maxTotalBytes / (1024 * 1024))} MB.`;
+        else {
+          taken.push(file);
+          count += 1;
+          total += file.size;
+        }
+      }
+      attachments.add(
+        numberFiles(
+          taken,
+          sharedItems.entries.map(entry => entry.file.name),
+        ),
+      );
+      if (refused !== undefined) setError({ text: refused, outage: false });
+      return;
+    }
     const room = Math.max(0, (detached?.maxAttachments ?? Number.POSITIVE_INFINITY) - attachments.entries.length);
-    attachments.add(files.slice(0, room));
+    attachments.add(
+      numberFiles(
+        files.slice(0, room),
+        sharedItems.entries.map(entry => entry.file.name),
+      ),
+    );
   };
+  const filesTold = useRef(detached?.onFiles);
+  filesTold.current = detached?.onFiles;
+  const heldTold = useRef(detached?.onHeld);
+  heldTold.current = detached?.onHeld;
+  const heldFiles = attachments.entries.map(entry => `${entry.localId}:${entry.size ?? entry.file.size}`).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told when the held files change, by what names them
+  useEffect(() => {
+    filesTold.current?.(
+      attachments.entries.map(entry => ({ name: plainName(entry.file.name), size: entry.size ?? entry.file.size })),
+    );
+    // Only while nothing is still being taken in: a file on its way has its bytes held but no id on the shelf yet.
+    if (!attachments.uploading) heldTold.current?.(attachments.readyIds);
+  }, [heldFiles]);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const photoInput = useRef<HTMLInputElement | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -512,15 +604,9 @@ export function Composer({
   const [viewing, setViewing] = useState<string | null>(null);
   const locating = useRef(0);
   /**
-   * The draft is TAGGED with the session it belongs to, and read back through
-   * that tag.
-   *
-   * State cannot be reset from an effect without the render in between: the
-   * effect that reloads a draft on a scope change runs AFTER the commit, so a
-   * plain `useState` paints one frame of the previous session's words in the
-   * new session's textarea. Deriving the value from the tag makes that frame
-   * unrepresentable — a mismatched tag reads this scope's own stored draft —
-   * and the effect below then settles the state for every render after it.
+   * The draft is TAGGED with the session it belongs to, and read back through that tag: the effect that reloads a draft on a scope change
+   * runs AFTER the commit, so a plain `useState` paints one frame of the previous session's words in the new session's textarea. A
+   * mismatched tag reads this scope's own stored draft, and the effect below then settles the state for every render after it.
    */
   const scopeKey = daemonFerretKey(scope);
   /** The session showing now — what a send finishing after a switch is checked against. */
@@ -559,8 +645,10 @@ export function Composer({
   // A reader preference, not daemon data: it changes only how this browser
   // edits a draft, so a daemon switch must not change the editor chrome.
   const editorStyle = useMdComposePref();
-  /** How the phone composer lays out its buttons (Settings › Composer › Button layout). */
-  const dockLayout = useComposerDockLayout();
+  /** The size of the box (Settings › Composer › Size of the box); a compact phone box with two lines takes the Large shape. */
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const size = useComposerSize(compact);
+  const tall = useBoxTall(formRef, compact && size === 'compact', draft.trim() === '');
   /** Markdown (Notion-style) and Rich text both edit through the live editor; Plain is a textarea. */
   const formatting = editorStyle !== 'off';
   const rich = editorStyle === 'rich';
@@ -682,20 +770,46 @@ export function Composer({
       };
     },
   });
+  useLateWords(scope, draft, setDraft, shared.contact);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
-  const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation });
+  // The same picture added again: ONE picture has ONE chip and ONE number in a message, so the new one is dropped, its number is put in the
+  // words where the caret is, and the box says so.
+  const alreadyHere = useRef<(name: string) => void>(() => undefined);
+  const onAlready = useCallback((name: string) => alreadyHere.current(name), []);
+  const onMoved = useCallback(
+    (change: { readonly name: string; readonly from: number; readonly to: number }) =>
+      // Another device's file held its number first. The words are not touched (a mark may be another device's): the box says what changed.
+      setMoved(`${change.name} is now number ${change.to} (it was ${change.from}): check the marks you wrote for it.`),
+    [],
+  );
+  const sharedItems = useSharedComposerItems({
+    client,
+    scope,
+    shared,
+    attachments,
+    location,
+    setLocation,
+    onAlready,
+    onMoved,
+  });
+  const [already, setAlready] = useState<string | null>(null);
+  const [moved, setMoved] = useState<string | null>(null);
   const keyboardOpen = useKeyboardOpen();
   const inputModality = useInputModality();
   const bareEnterAction = composerEnterAction(
     inputModality.enterSends ? enterKeyPreference : phoneEnterKeyPreference,
     inputModality.enterSends,
   );
-  const maxTextareaPx = !compact
-    ? MAX_TEXTAREA_PX
-    : keyboardOpen
-      ? COMPACT_KEYBOARD_MAX_TEXTAREA_PX
-      : COMPACT_MAX_TEXTAREA_PX;
+  const roomy = detached?.roomy === true;
+  const minTextareaPx = roomy ? ROOMY_MIN_TEXTAREA_PX : MIN_TEXTAREA_PX;
+  const maxTextareaPx = roomy
+    ? Math.max(ROOMY_MIN_TEXTAREA_PX, Math.round((typeof window === 'undefined' ? 800 : window.innerHeight) / 2))
+    : !compact
+      ? MAX_TEXTAREA_PX
+      : keyboardOpen
+        ? COMPACT_KEYBOARD_MAX_TEXTAREA_PX
+        : COMPACT_MAX_TEXTAREA_PX;
 
   // Measured BEFORE paint, so the box never flashes at the wrong height, and
   // reset to `auto` first because `scrollHeight` of an already-tall textarea
@@ -715,24 +829,21 @@ export function Composer({
     const input = textareaRef.current;
     if (input === null) return;
     input.style.height = 'auto';
-    const next = Math.min(maxTextareaPx, Math.max(MIN_TEXTAREA_PX, input.scrollHeight));
+    const next = Math.min(maxTextareaPx, Math.max(minTextareaPx, input.scrollHeight));
     input.style.height = `${next}px`;
     input.style.overflowY = input.scrollHeight > maxTextareaPx ? 'auto' : 'hidden';
   }, [draft, formatting, maxTextareaPx]);
 
-  // The draft is read through a ref so registration survives every keystroke:
-  // re-registering on each character would churn the quote registry for nothing.
+  // Read through a ref, so the registration below survives every keystroke.
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const holdsMore = useRef(false);
   // Every file the box shows, the ones another of the owner's devices put in it included.
-  holdsMore.current = sharedItems.entries.length > 0 || location !== null;
+  const extras = useAnswerExtras(sharedItems, location, setLocation);
+  useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || extras.holds));
 
   const appNote = useAppDraftNote(draft, setDraft);
 
-  // Publish this composer as the quote target for its own (daemon, session).
-  // Transcript quoting addresses a scope, never "whatever textarea is visible" —
-  // two panes can belong to different daemons.
+  // The quote target for its own (daemon, session): two panes can belong to different daemons, so quoting never takes "whatever is visible".
   useEffect(
     () =>
       isDetached
@@ -740,19 +851,13 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            holdsMore: () => holdsMore.current,
+            ...extras.target,
             replaceDraft: appNote.around(next => {
-              // A quote or an "Add to chat" delivery is a reader who is about to
-              // TYPE. Landing them in normal mode would answer their next letter
-              // with a command, so every programmatic draft delivery returns to
-              // insert — the same rule dictation follows below.
+              // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
+              // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
               setVim(initialVimState);
-              // THE CARET GOES AFTER THE RENDER, as for every other programmatic edit.
-              // Placed now it would land in the OLD draft: the live editor (Markdown and
-              // Rich text) clamps it to the old text and keeps it there through the
-              // repaint, so the reader's next word went in FRONT of the delivered
-              // reference and welded onto it. A draft that does not change has no render
-              // to wait for, so its caret goes now.
+              // THE CARET GOES AFTER THE RENDER, as for every other programmatic edit: placed now, the live editor clamps it to the OLD text,
+              // and the reader's next word went in FRONT of the delivered reference. A draft that does not change has no render to wait for.
               const changed = next !== draftRef.current;
               if (changed) {
                 pendingSelection.current = { value: next, start: next.length, end: next.length };
@@ -771,7 +876,7 @@ export function Composer({
               }
             }),
           }),
-    [scope, setDraft, isDetached, appNote.around],
+    [scope, setDraft, isDetached, appNote.around, extras.target],
   );
 
   useEffect(() => {
@@ -789,8 +894,7 @@ export function Composer({
     setError(null);
     setOccupied(null);
     setUnconfirmed(null);
-    // A mode is a property of an editing session, not of the browser tab: the
-    // reader who arrives at another session has not asked for normal mode there.
+    // A mode belongs to an editing session: the reader who arrives at another one has not asked for normal mode there.
     setVim(initialVimState);
   }, [draftStore, scope, setDraft]);
 
@@ -869,20 +973,23 @@ export function Composer({
     onRestored?.();
   }, [restore, draftStore, scope, setDraft, onRestored]);
 
-  useSavedDraft(draftStore, scope, draft);
+  const unkept = useSavedDraft(draftStore, scope, draft);
 
   // Every device's files, not only this one's: a send names what every screen shows.
   const attachmentIds = sharedItems.attachmentIds;
+  const attachmentNames = sharedItems.attachmentNames;
   const attachmentHold = attachmentHoldNotice(attachments.uploading, attachments.failed);
   // Files alone are a message: the send still carries a sentence, because the route requires one and
   // the agent should be told why a list of paths arrived.
   // A file still going up, or one that failed, holds the send: either way the message would leave without
   // a file the person attached, and "see the attached" would reach the agent with nothing attached.
   const canSubmit =
+    detached?.blocked === undefined &&
     !attachments.uploading &&
     attachments.failed.length === 0 &&
     (canSubmitComposer(draft, disabled, sending) ||
-      (allowEmptySend && !disabled && !sending) ||
+      (detached?.allowEmpty === true && !disabled && !sending) ||
+      (onFormSend !== undefined && formFields !== undefined && formFields !== 'empty' && !disabled && !sending) ||
       (!isDetached &&
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
         !disabled &&
@@ -895,13 +1002,13 @@ export function Composer({
    */
   const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
     const left = shared.sent(mark, requestId);
+    attachments.release(daemonFerretKey(sentScope), attachments.entries);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
       draftStore.clear(sentScope);
       return;
     }
     setRecalled(false);
     for (const provider of autocompleteProviders) provider.reset?.();
-    attachments.clear();
     sharedItems.sent();
     locating.current += 1;
     setLocation(null);
@@ -911,8 +1018,9 @@ export function Composer({
     if (left === '') draftStore.clear(sentScope);
   };
 
-  const submit = async (interrupt = false) => {
-    if (!canSubmit || submitLock.current || sentFrom.current === draft) return;
+  const submit = async (interrupt = false, byKey = false) => {
+    if (!canSubmit || submitLock.current || (onFormSend === undefined && sentFrom.current === draft)) return;
+    if (byKey && onFormSend !== undefined && formFields === 'before' && draft.trim() === '' && !extras.holds) return;
     // The word a phone keyboard is still composing is part of the message: the composition ends here,
     // and when that changed the text this press goes once the composer holds it (the effect below).
     if (inputRef.current?.endComposition?.() === true) {
@@ -949,6 +1057,14 @@ export function Composer({
       {
         message,
         attachmentIds,
+        // The names this message gives its files (the numbers a person wrote), when the store knows a file by another.
+        ...(attachmentNames === undefined ? {} : { attachmentNames }),
+        // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
+        uploaded: sharedItems.entries.flatMap(entry =>
+          entry.view !== undefined && attachmentIds.includes(entry.view.id)
+            ? [{ id: entry.view.id, name: entry.file.name, type: entry.view.mime }]
+            : [],
+        ),
         // Files that waited for the connection: the outbox uploads them before it sends.
         files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
         interrupt,
@@ -976,8 +1092,12 @@ export function Composer({
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the
       // notice's taps — or an edit — start from what they wrote.
       if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
-      else if (held === undefined) setError(sendFailure(end.cause));
-      else setOccupied({ draft: held, busy: false });
+      // A host with a Start of its own says a refusal beside that Start; the promise still rejects, words and files stay.
+      else if (held === undefined) {
+        // Only the host's refusal is left to the host; one that is the box's own (a file gone from the page) is said here.
+        if (detached?.sendFromHost === undefined || (end.cause as { boxOwn?: unknown } | null)?.boxOwn === true)
+          setError(sendFailure(end.cause));
+      } else setOccupied({ draft: held, busy: false });
     };
     if (instant) {
       // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
@@ -1005,6 +1125,15 @@ export function Composer({
     setResubmit(null);
     void submit(resubmit.interrupt);
   }, [resubmit]);
+
+  // The host's own Start was pressed: the same send as this box's button.
+  const hostPress = useRef(detached?.sendFromHost);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `submit` is this render's, which is the point
+  useEffect(() => {
+    if (detached?.sendFromHost === undefined || detached.sendFromHost === hostPress.current) return;
+    hostPress.current = detached.sendFromHost;
+    void submit();
+  }, [detached?.sendFromHost]);
 
   const resolvingLock = useRef(false);
   /**
@@ -1081,6 +1210,72 @@ export function Composer({
     }
   };
 
+  /** The numbers the files in the box carry now (those of another of the owner's devices included). */
+  const heldNumbers = (): readonly { readonly kind: NumberKind; readonly number: number }[] =>
+    sharedItems.entries.flatMap(entry => {
+      const held = numberOfName(entry.file.name);
+      return held === undefined ? [] : [held];
+    });
+  /** Puts the mark of a numbered file into the words where the caret is, and keeps the caret after it. */
+  const putMark = (kind: NumberKind, number: number, quietly = false): void => {
+    const input = inputRef.current;
+    // The newest words, not the ones of the last drawing: two marks in one moment both stay.
+    const text = draftRef.current;
+    const end = input?.selectionEnd ?? text.length;
+    // A mark that comes by itself (a picture added again, when its upload ends) goes AFTER a selection and replaces nothing.
+    const start = quietly ? end : (input?.selectionStart ?? text.length);
+    const done = insertMark(text, start, end, markOf(kind, number));
+    draftRef.current = done.text;
+    pendingSelection.current = { value: done.text, start: done.caret, end: done.caret };
+    setDraft(done.text);
+    draftChange.current?.(done.text);
+    // Nor does it open the keyboard: the box takes the focus only for a press the person made.
+    if (!quietly || document.activeElement === input) input?.focus();
+  };
+  alreadyHere.current = name => {
+    const held = numberOfName(name);
+    if (held === undefined) return;
+    putMark(held.kind, held.number, true);
+    setAlready(labelOf(held.kind, held.number));
+  };
+  // A file taken out takes its number with it, and the other numbers stay: its marks in the words turn into plain words, and the box says
+  // so. Only HERE, where the person takes one out: never from a look at the list (it is empty for a moment when a chat is opened).
+  const [takenOut, setTakenOut] = useState<readonly string[]>([]);
+  const takeOut = (entry: PendingAttachment): void => {
+    sharedItems.remove(entry);
+    const held = numberOfName(entry.file.name);
+    if (held === undefined) return;
+    const stillHeld = sharedItems.entries.some(
+      other => other.localId !== entry.localId && numberOfName(other.file.name)?.number === held.number,
+    );
+    if (stillHeld) return;
+    const next = withoutMarksOf(draftRef.current, held.kind, held.number);
+    if (next === draftRef.current) return;
+    setDraft(next);
+    draftChange.current?.(next);
+    setTakenOut(current =>
+      current.includes(labelOf(held.kind, held.number)) ? current : [...current, labelOf(held.kind, held.number)],
+    );
+  };
+  // The notes belong to the words and the chat they were about: an emptied box (a send) or another chat has none.
+  const chatKey = `${daemon.daemonId}/${ferretId}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the chat is the trigger
+  useEffect(() => {
+    setAlready(null);
+    setMoved(null);
+    setTakenOut([]);
+  }, [chatKey]);
+  useEffect(() => {
+    if (draft === '') {
+      setAlready(null);
+      setMoved(null);
+    }
+  }, [draft]);
+  // The note belongs to the words it was about: an emptied box (a send) has none.
+  useEffect(() => {
+    if (draft === '' && takenOut.length > 0) setTakenOut([]);
+  }, [draft, takenOut]);
+
   const insertNewline = (): void => {
     const input = inputRef.current;
     const start = input?.selectionStart ?? draft.length;
@@ -1156,6 +1351,7 @@ export function Composer({
     readonly ctrlKey: boolean;
   }) => {
     if (event.metaKey || event.ctrlKey) return true;
+    if (detached?.sendsOnlyWithModifier === true) return false;
     const enterSends = readInputModality().enterSends;
     const action = composerEnterAction(enterSends ? enterKeyPreference : phoneEnterKeyPreference, enterSends);
     return event.shiftKey ? shiftedComposerEnterAction(action) === 'send' : action === 'send';
@@ -1251,7 +1447,7 @@ export function Composer({
     // "send now", which interrupts the running turn.
     if (modified) {
       event.preventDefault();
-      void submit(event.shiftKey);
+      void submit(event.shiftKey, true);
       return;
     }
     if (formatting && !event.shiftKey) {
@@ -1265,14 +1461,26 @@ export function Composer({
     }
     if (!sendsOnEnter(event)) return;
     event.preventDefault();
-    void submit();
+    void submit(false, true);
   };
 
   /** What the field's editing events share, whichever editor style is drawing it. */
   const fieldEvents = {
     onChange: (event: { readonly currentTarget: ComposerFieldSelection & { readonly value: string } }) => {
       const input = event.currentTarget;
+      // `#2` followed by a space is the mark of picture 2 (when the box holds a file with that number).
+      const marked = markFromHash(input.value, input.selectionStart, heldNumbers());
+      if (marked !== undefined) {
+        pendingSelection.current = { value: marked.text, start: marked.caret, end: marked.caret };
+        setDraft(marked.text);
+        draftChange.current?.(marked.text);
+        autocomplete.syncSelection({ start: marked.caret, end: marked.caret });
+        return;
+      }
       setDraft(input.value);
+      // The host hears a typed change IN the event, so its update and this box's are ONE draw: told from the effect below, every key drew twice
+      // and a chain of such draws at a machine's typing speed ended in React error 185. The effect still tells every other change (a restore).
+      draftChange.current?.(input.value);
       autocomplete.syncSelection({ start: input.selectionStart, end: input.selectionEnd });
     },
     onCompositionEnd: (event: { readonly currentTarget: ComposerFieldSelection }) => {
@@ -1320,42 +1528,31 @@ export function Composer({
     setLocation(null);
   };
 
-  const viewerImages = sharedItems.entries.flatMap((entry): ViewerImage[] =>
-    entry.objectUrl
-      ? [
-          {
-            key: entry.localId,
-            src: entry.objectUrl,
-            failed: false,
-            alt: entry.file.name,
-            filename: entry.file.name,
-            meta: formatAttachmentSize(entry.size ?? entry.file.size),
-          },
-        ]
-      : [],
-  );
+  const viewerImages = useViewerImages(sharedItems.entries);
   const viewerAt = viewing === null ? -1 : viewerImages.findIndex(image => image.key === viewing);
   const modifierLabel = shortcutModifier();
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
   const sendLabel = sending ? 'Sending…' : (detached?.sendLabel ?? 'Send');
   const placeholder = placeholderProp ?? (busy ? 'Add to the queue' : 'Message this ferret');
-  const sendTitle = busy
-    ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
-    : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
+  const sendTitle = detached?.blocked
+    ? detached.blocked
+    : detached?.sendsOnlyWithModifier === true
+      ? `${sendLabel} (${modifierLabel}↵)`
+      : busy
+        ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
+        : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
   const interruptTitle = `Interrupt & send — stops the agent's turn and sends now (${modifierLabel}⇧↵)`;
   const fieldDisabled = disabled || sending;
   const newLineChip = inputModality.touchAffected && bareEnterAction === 'send';
   // A detached composer has no session readouts: its status row is drawn only when it holds a control, so the box
   // ends at the field instead of keeping an empty band under it.
   const hasStatusRow = !isDetached || vimMode || newLineChip;
-
-  // ONE attach control, placed by layout: before the field on a desktop, at the top of the phone's
-  // left-hand column.
-  // Pictures and other files are two rows, so a phone opens its photo picker and not a file browser.
-  // The camera row exists only where a camera hand-off does: a touch device.
+  // ONE attach control, placed by layout; pictures and files are two rows, the camera row only on a touch device.
+  const chatFiles = useChatFiles(daemon, ferretId);
   const addActions = addMenuActions({
     photos: () => photoInput.current?.click(),
     files: () => fileInput.current?.click(),
+    chatFiles: canAttach && !isDetached ? chatFiles.open : undefined,
     camera: (offerCamera ?? inputModality.touchAffected) ? () => cameraInput.current?.click() : undefined,
     location: locationHost === null || isDetached ? undefined : shareLocation,
   });
@@ -1401,22 +1598,31 @@ export function Composer({
       ...(readConversation === undefined ? {} : { readConversation }),
       ferretId,
       composerRef: elementRef,
+      keepWords: (words: string) => void keepWords(draftStore, scope, words),
       disabled: fieldDisabled,
     }),
-    [applyDictation, draft, ferretId, fieldDisabled, readConversation],
+    [applyDictation, draft, draftStore, ferretId, fieldDisabled, readConversation, scope],
   );
   const slotProps = account === undefined ? {} : { props: { account } satisfies ComposerToolsProps };
   const placeTools = (include: (panel: { readonly plugin: string; readonly id: string }) => boolean) => (
     <ComposerDraftProvider binding={draftBinding}>
       <ComposerAttachContext.Provider value={attachButton}>
-        <PanelSlot daemon={daemon.daemonId} include={include} slot="composer.tools" subject={ferretId} {...slotProps} />
+        <PanelSlot
+          daemon={daemon.daemonId}
+          include={include}
+          quietWhenOff
+          slot="composer.tools"
+          subject={ferretId}
+          {...slotProps}
+        />
       </ComposerAttachContext.Provider>
     </ComposerDraftProvider>
   );
   // ONE SLOT, THREE PLACES: controls at the start of the row, Talk beside Send, readouts on the status line (composer-status-panels.ts).
   const tools = slotted ? placeTools(panel => !isStatusPanel(panel) && !isEndPanel(panel)) : attachButton;
-  // Talk is the whole conversation's: under an open ask (`draftSlot`) the box answers that ask, so it is not offered there.
-  const endTools = slotted && draftSlot === undefined ? placeTools(isEndPanel) : null;
+  // Talk is the whole conversation's: an item's box offers it only over that ferret's own chat, which is there to say what Talk has to say.
+  const overItsChat = useOverItsChat(daemonId, ferretId);
+  const endTools = slotted && (draftSlot === undefined || overItsChat) ? placeTools(isEndPanel) : null;
   const statusTools = slotted ? placeTools(isStatusPanel) : null;
 
   return (
@@ -1426,9 +1632,13 @@ export function Composer({
       data-composer-dropping={dropping ? '' : undefined}
       data-composer-empty={draft.trim() === '' ? '' : undefined}
       data-composer-layout={compact ? 'phone' : undefined}
-      data-composer-dock-layout={compact ? dockLayout : undefined}
+      data-composer-roomy={roomy ? '' : undefined}
+      // A first message is the Large shape (the words over the whole width, the keys in a row of their own under them), whatever size the reader chose for the chat.
+      data-composer-size={roomy ? 'large' : size}
+      data-composer-tall={tall ? '' : undefined}
       data-composer-style={editorStyle}
       onDragLeave={() => setDropping(false)}
+      ref={formRef}
       onDragOver={event => {
         // Only a drag that carries files is ours; dragged text keeps the browser's own behaviour.
         if (!hasFiles(event.dataTransfer)) return;
@@ -1448,9 +1658,9 @@ export function Composer({
       }}
     >
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
-        Message
+        {answering === undefined ? 'Message' : `Answer to ${answering}`}
       </label>
-      {appNote.element}
+      {unkept ?? appNote.element}
       {typingHint === null ? null : (
         <p className="fy-composer-presence" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />
@@ -1489,12 +1699,32 @@ export function Composer({
             if (entry.objectUrl) setViewing(entry.localId);
             else sharedItems.open(entry, openLocalFile);
           }}
-          onRemove={sharedItems.remove}
+          onMark={entry => {
+            const held = numberOfName(entry.file.name);
+            if (held !== undefined) putMark(held.kind, held.number);
+          }}
+          onRemove={takeOut}
           onRetry={attachments.retry}
         />
       )}
+      {moved === null ? null : (
+        <p className="fy-composer-note" data-composer-moved="" role="status">
+          {moved}
+        </p>
+      )}
+      {already === null ? null : (
+        <p className="fy-composer-note" data-composer-already="" role="status">
+          Already here as {already}; its number is in your words.
+        </p>
+      )}
+      {takenOut.length === 0 || draft === '' ? null : (
+        <p className="fy-composer-gone" data-composer-taken-out="" role="status">
+          {takenOut.join(', ')} {takenOut.length === 1 ? 'was' : 'were'} taken out: its marks in your words now read
+          “(taken out)”.
+        </p>
+      )}
       {viewerAt < 0 ? null : (
-        <ImageViewer
+        <LazyImageViewer
           images={viewerImages}
           index={viewerAt}
           onClose={() => setViewing(null)}
@@ -1524,17 +1754,11 @@ export function Composer({
         />
       ) : null}
       <div className="fy-composer-row">
-        {/* THE PHONE ROW: the composer tools (attach, the mic) on the LEFT, Interrupt & send and Send on the RIGHT, the field
-            between them — laid out as Settings › Composer › Button layout says (`data-composer-dock-layout`).
-            The interrupt's slot is held empty while the agent is idle, so the field never resizes when a
-            turn starts or ends. A desktop keeps its one inline row. */}
-        {compact ? (
-          <div className="fy-composer-dock" data-composer-dock="start">
-            {tools}
-          </div>
-        ) : (
-          tools
-        )}
+        {/* THE TOOLS (attach, the mic) at the LEFT, Interrupt & send and Send at the RIGHT, the field between them (Compact), or the text over
+            the whole width and all the keys in one row under it (Large; `data-composer-size`). A dock is no box of its own while Compact on a computer. */}
+        <div className="fy-composer-dock" data-composer-dock="start">
+          {tools}
+        </div>
         <input
           accept="image/*"
           aria-hidden="true"
@@ -1577,7 +1801,13 @@ export function Composer({
           tabIndex={-1}
           type="file"
         />
-        <div className="fy-composer-input-layer" data-vim={vimMode ? vim.mode : undefined}>
+        <div
+          className="fy-composer-input-layer"
+          data-sign={answering === undefined ? undefined : draft === '' ? 'empty' : 'words'}
+          data-vim={vimMode ? vim.mode : undefined}
+          onScrollCapture={event => event.currentTarget.toggleAttribute('data-scrolled', scrolledDown(event.target))}
+        >
+          {answering === undefined ? null : <ItemSign words={draft !== ''} />}
           {formatting ? (
             <LiveMarkdownEditor
               {...autocomplete.textareaAria}
@@ -1586,6 +1816,7 @@ export function Composer({
               elementRef={elementRef}
               fieldRef={setField}
               id={`${fieldId}-input`}
+              {...(answering === undefined ? {} : { label: `Answer to ${answering}` })}
               markers={rich ? 'hidden' : 'faint'}
               maxHeight={maxTextareaPx}
               onKeyDown={onFieldKeyDown}
@@ -1610,9 +1841,7 @@ export function Composer({
               {...autocomplete.textareaAria}
             />
           )}
-          {/* Anchored to the input layer, opening UPWARD: the composer sits at the
-              bottom of the session, so a downward list would land off-screen and
-              under the on-screen keyboard. */}
+          {/* Opens UPWARD: under the composer it would land off-screen and under the on-screen keyboard. */}
           <ComposerAutocompletePopover
             agentTasks={
               hosted
@@ -1641,22 +1870,24 @@ export function Composer({
             // Hold the interrupt slot while idle so Send stays in place.
             <span aria-hidden="true" className="fy-composer-slot" data-composer-interrupt-slot="" />
           ) : null}
-          <button
-            aria-busy={sending ? true : undefined}
-            aria-label={sendLabel}
-            className="fy-composer-send"
-            data-composer-send=""
-            data-sending={sending ? '' : undefined}
-            disabled={!canSubmit}
-            title={sendTitle}
-            type="submit"
-          >
-            {sending ? (
-              <Spinner className="fy-spinner--on-accent" size={18} />
-            ) : (
-              <ArrowUp aria-hidden="true" size={18} strokeWidth={2.5} />
-            )}
-          </button>
+          {detached?.sendFromHost !== undefined ? null : (
+            <button
+              aria-busy={sending ? true : undefined}
+              aria-label={sendLabel}
+              className="fy-composer-send"
+              data-composer-send=""
+              data-sending={sending ? '' : undefined}
+              disabled={!canSubmit}
+              title={sendTitle}
+              type="submit"
+            >
+              {sending ? (
+                <Spinner className="fy-spinner--on-accent" size={18} />
+              ) : (
+                <ArrowUp aria-hidden="true" size={18} strokeWidth={2.5} />
+              )}
+            </button>
+          )}
         </div>
       </div>
       {hasStatusRow ? (
@@ -1664,23 +1895,26 @@ export function Composer({
           {/* The session's readouts. On a phone with the keyboard up they step aside (CSS, never an
             unmount, so an open chip keeps its state), leaving the transcript the room. */}
           <span className="fy-composer-status-chrome" data-composer-status-chrome="">
-            {statusSlot}
-            {statusTools}
-            {context === undefined ? null : (
-              <ContextRing
-                context={context}
-                {...(compacting === undefined ? {} : { compacting })}
-                {...(onOpenContext === undefined ? {} : { onOpen: onOpenContext })}
-              />
-            )}
+            <ComposerRingsProvider
+              {...(context === undefined ? {} : { context })}
+              {...(compacting === undefined ? {} : { compacting })}
+              {...(onOpenContext === undefined ? {} : { onOpenContext })}
+            >
+              {statusSlot}
+              {statusTools}
+              {/* The three rings are Usage's panel; with Usage off the context ring stands here alone. */}
+              <ContextRingFallback />
+            </ComposerRingsProvider>
           </span>
           <span className="fy-composer-spacer" />
+          {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
+          <span className="fy-composer-agenda" data-dock-place="agenda">
+            {draftSlot === undefined ? null : <WaitsInChat daemonId={daemonId} ferretId={ferretId} />}
+          </span>
           {vimMode ? (
             <>
-              {/* One transition, one polite announcement. The word itself is the
-                state — a colour alone would say nothing to half the readers who
-                need this most, and Escape is not reachable on a phone at all,
-                which is why the indicator is also the toggle. */}
+              {/* One polite announcement per change. The word is the state (a colour alone says nothing to many readers), and it is also
+                the toggle: a phone has no Escape. */}
               <span aria-atomic="true" aria-live="polite" className="sr-only">
                 {`${VIM_MODE_LABEL[vim.mode]} mode`}
               </span>
@@ -1737,6 +1971,7 @@ export function Composer({
         open={plusOpen}
         variant={compact ? 'sheet' : 'popover'}
       />
+      {chatFiles.sheet}
       {unconfirmed === null ? null : (
         <UnconfirmedSendNotice
           actions={unconfirmedActions}

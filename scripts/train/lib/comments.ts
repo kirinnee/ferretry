@@ -9,8 +9,7 @@ const next = (command: string): string => `\n\nNext: \`${command}\``;
 
 export const statusCommand = (pr?: number): string =>
   `bun scripts/train/train.ts status${pr === undefined ? '' : ` --pr ${pr}`}`;
-export const rebaseCommand = (base: string): string =>
-  `git fetch origin && git rebase origin/${base} && git push --force-with-lease`;
+export const rebaseCommand = (base: string): string => `git fetch origin && git merge origin/${base} && git push`;
 export const proveCommand = (pr: number): string => `task ci:prove && git push && task pr:ready ${pr}`;
 export const readyCommand = (pr: number): string => `task pr:ready ${pr}`;
 export const landCommand = (): string => 'bun scripts/train/train.ts land';

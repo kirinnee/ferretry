@@ -37,6 +37,8 @@ export function inspectToolLoop(
   const calls: Call[] = [];
   const byId = new Map<string, Call>();
   let boundary = 0;
+  /** Calls older than `sinceMs` are skipped, and so are their results (a look that begins in the middle of a call): the result is no orphan. */
+  const skipped = new Set<string>();
   for (const event of events) {
     if (event.kind === 'message') {
       if (event.role === 'user') boundary++;
@@ -44,7 +46,11 @@ export function inspectToolLoop(
     }
     const stamp = Date.parse(event.timestamp ?? '');
     if (!Number.isFinite(stamp) || stamp > nowMs) return { kind: 'unknown' };
-    if (stamp < sinceMs) continue;
+    if (stamp < sinceMs) {
+      if (event.kind === 'tool-call') skipped.add(event.call.id);
+      continue;
+    }
+    if (event.kind === 'tool-result' && skipped.has(event.result.callId)) continue;
     if (clipped(event.kind === 'tool-call' ? event.call.input : [event.result.text, event.result.content]))
       return { kind: 'unknown' };
     if (event.kind === 'tool-call') {

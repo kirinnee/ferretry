@@ -189,6 +189,22 @@ describe('the machine as a dictation engine (V-6a)', () => {
     expect(r.events.failures).toEqual([]);
   });
 
+  test('Stop does not leave the microphone open while the machine decodes: it is OFF within a second, before any answer', async () => {
+    const r = rig();
+    r.session.start();
+    await r.open();
+    r.pcm();
+    const finishing = r.session.finish();
+    r.pcm(); // the muted unit leaves first
+    expect(r.controls()).toContain('muted');
+    expect(r.micStopped()).toBe(0);
+    // The machine has not answered. Everything that is due inside a second runs now.
+    for (const timer of r.timers.filter(each => each.live && each.at <= 1_000)) timer.run();
+    expect(r.micStopped()).toBeGreaterThan(0);
+    r.machineSays({ state: 'working', turn: 1, words: words('still arrives', true) });
+    await expect(finishing).resolves.toBe('still arrives');
+  });
+
   test('a take with no words is an empty take, not an error', async () => {
     const r = rig();
     r.session.start();

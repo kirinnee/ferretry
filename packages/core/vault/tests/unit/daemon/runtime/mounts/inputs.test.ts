@@ -15,6 +15,7 @@ const LIST = 'GET /v1/input-requests';
 const SHOT = 'GET /v1/ferrets/:ferretId/input-requests/:requestId/shot';
 const DELIVER = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver';
 const CANCEL = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel';
+const SAVE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/save';
 const OBSERVE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/observe';
 
 type Params = Record<string, string>;
@@ -49,7 +50,7 @@ function serviceOf(over: Record<string, unknown> = {}): {
   service: InputRequestService;
   seen: Record<string, unknown[][]>;
 } {
-  const seen: Record<string, unknown[][]> = { list: [], deliver: [], cancel: [], shot: [] };
+  const seen: Record<string, unknown[][]> = { list: [], deliver: [], cancel: [], shot: [], save: [] };
   const service = {
     list: async (caller: unknown, ferret: unknown) => {
       seen.list?.push([caller, ferret]);
@@ -67,6 +68,10 @@ function serviceOf(over: Record<string, unknown> = {}): {
     cancel: async (ferret: string, id: string, caller: unknown) => {
       seen.cancel?.push([ferret, id, caller]);
       return { id, state: 'cancelled' };
+    },
+    saveSignIn: async (ferret: string, id: string, body: unknown, caller: unknown) => {
+      seen.save?.push([ferret, id, body, caller]);
+      return { saved: true, sentence: 'Saved.' };
     },
     ...over,
   } as unknown as InputRequestService;
@@ -303,6 +308,74 @@ describe('the input routes: a deliver that needs more than the route’s own per
   });
 });
 
+describe('the input routes: a card of many secrets, and the ways its press fails', () => {
+  const allow: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
+  const VALUE = 'made-up-value-0001';
+  const press = {
+    deliveryId: typed.deliveryId,
+    observedDigest: DIGEST,
+    fields: [{ field: 'a', padded: padInputValue(VALUE) }],
+    submit: false,
+  };
+  const setOf = (over: Record<string, unknown> = {}) =>
+    serviceOf({ targetOf: () => ({ kind: 'secrets', key: 'set' }), ...over });
+
+  it('should refuse a refused unlock before the service is asked, spend nothing, and say no value', async () => {
+    const spent = { fresh: 0 };
+    const { service, seen } = setOf();
+    const standing = governedDevice(
+      demand =>
+        demand.capability === 'secrets' && demand.axis === 'configure'
+          ? { allowed: false, refusal: 'step-up-required' }
+          : { allowed: true, refusal: 'granted' },
+      spent,
+    );
+
+    const response = await inputRequestRoutes(service)[DELIVER](callOf(standing, press));
+
+    should(response.status).equal(403);
+    should(json(response).code).equal('grant_step_up_required');
+    should(response.body).not.containEql(VALUE);
+    should(seen.deliver).eql([]);
+    should(spent.fresh).equal(0);
+  });
+
+  it('should answer an expired card in words with no value, once, and not hand the value on', async () => {
+    const spent = { fresh: 0 };
+    const { service } = setOf({
+      deliver: async () => {
+        throw new InputRequestError('gone', 'the request is already expired');
+      },
+    });
+
+    const error = await refusal(inputRequestRoutes(service)[DELIVER](callOf(governedDevice(allow, spent), press)));
+
+    should(error?.status).equal(410);
+    should(error?.message).equal('the request is already expired');
+    should(JSON.stringify(error)).not.containEql(VALUE);
+    should(error?.message).not.containEql(padInputValue(VALUE));
+  });
+
+  it('should spend one proof for the whole press of many rows, however many rows it wrote', async () => {
+    const spent = { fresh: 0 };
+    const { service, seen } = setOf();
+
+    await inputRequestRoutes(service)[DELIVER](
+      callOf(governedDevice(allow, spent), {
+        ...press,
+        fields: [
+          { field: 'a', padded: padInputValue(VALUE) },
+          { field: 'b', padded: padInputValue(VALUE) },
+          { field: 'c', padded: padInputValue(VALUE) },
+        ],
+      }),
+    );
+
+    should(seen.deliver?.length).equal(1);
+    should(spent.fresh).equal(1);
+  });
+});
+
 describe('the input routes: looking at a card’s target again', () => {
   const allow: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
 
@@ -424,5 +497,70 @@ describe('the input routes: yes to a form’s picture (W1-12c)', () => {
     should(json(refused).demand).eql({ capability: 'browser', axis: 'use' });
     should(asked).eql([REQUEST_ID]);
     should([conflict?.status, conflict?.code]).eql([409, 'conflict']);
+  });
+});
+
+describe("the input routes: the answer to a sign-in's Save question", () => {
+  const allow: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
+  const save = { choice: 'save', name: 'Work' };
+
+  it("should hand the owner's answer to the service and answer with its sentence", async () => {
+    const { service, seen } = serviceOf();
+    const response = await inputRequestRoutes(service)[SAVE](callOf(ownerStanding(), save));
+
+    should(json(response)).eql({ saved: true, sentence: 'Saved.' });
+    should(seen.save).eql([
+      [FERRET, REQUEST_ID, save, { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' }],
+    ]);
+  });
+
+  it('should refuse a keep without secrets.configure, hand nothing on and spend nothing; not now needs no more', async () => {
+    const spent = { fresh: 0 };
+    const { service, seen } = serviceOf();
+    const standing = governedDevice(
+      demand =>
+        demand.capability === 'secrets' && demand.axis === 'configure'
+          ? { allowed: false, refusal: 'device-not-granted' }
+          : { allowed: true, refusal: 'granted' },
+      spent,
+    );
+    const routes = inputRequestRoutes(service);
+
+    const refused = await routes[SAVE](callOf(standing, save));
+    const notNow = await routes[SAVE](callOf(standing, { choice: 'not_now' }));
+
+    should(refused.status).equal(403);
+    should(String(json(refused).error)).containEql('save a sign-in to Accounts');
+    should(json(notNow)).eql({ saved: true, sentence: 'Saved.' });
+    should(seen.save?.length).equal(1);
+    should(spent.fresh).equal(0);
+  });
+
+  it('should spend one fresh proof for a keep and none for not now', async () => {
+    const kept = { fresh: 0 };
+    const skipped = { fresh: 0 };
+    const routes = inputRequestRoutes(serviceOf().service);
+
+    await routes[SAVE](callOf(governedDevice(allow, kept), save));
+    await routes[SAVE](callOf(governedDevice(allow, skipped), { choice: 'not_now' }));
+
+    should([kept.fresh, skipped.fresh]).eql([1, 0]);
+  });
+
+  it('should refuse a body that is not an answer, and say what the service refused in its words', async () => {
+    const { service, seen } = serviceOf({
+      saveSignIn: async () => {
+        throw new InputRequestError('conflict', 'The sign-in is not asking to save anything now.');
+      },
+    });
+    const routes = inputRequestRoutes(service);
+
+    const bad = await refusal(routes[SAVE](callOf(ownerStanding(), { choice: 'maybe' })));
+    const gone = await refusal(routes[SAVE](callOf(ownerStanding(), save)));
+
+    should(bad?.status).equal(400);
+    should(gone?.status).equal(409);
+    should(gone?.message).equal('The sign-in is not asking to save anything now.');
+    should(seen.save).eql([]);
   });
 });

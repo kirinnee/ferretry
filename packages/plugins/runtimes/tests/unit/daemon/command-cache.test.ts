@@ -51,11 +51,63 @@ describe('the command cache', () => {
     expect(asks).toBe(2);
   });
 
-  it('counts a lookup that throws as not found and never throws itself', async () => {
+  it('keeps no answer given before the owner of the tool could be asked: the next read asks again, within the window', async () => {
+    const owner = { started: false };
+    let asks = 0;
+    const cache = new CommandCache(
+      {
+        settled: () => owner.started,
+        which: async () => {
+          asks += 1;
+          return owner.started ? '/own/claude' : undefined;
+        },
+      },
+      () => 0,
+    );
+    await cache.prime(['claude']);
+    expect(cache.which('claude')).toBeUndefined();
+    expect(cache.silent('claude')).toBe('unasked');
+
+    owner.started = true;
+    await cache.prime(['claude']);
+    await cache.prime(['claude']);
+
+    expect(cache.which('claude')).toBe('/own/claude');
+    expect(cache.silent('claude')).toBeUndefined();
+    expect(asks).toBe(2);
+  });
+
+  it('lets no lookup that began earlier and answers later change a newer answer', async () => {
+    const early = Promise.withResolvers<void>();
+    let started = false;
+    const cache = new CommandCache(
+      {
+        settled: () => started,
+        which: async () => {
+          if (started) return '/own/claude';
+          await early.promise;
+          return undefined;
+        },
+      },
+      () => 0,
+    );
+    const first = cache.prime(['claude']);
+    started = true;
+    await cache.prime(['claude']);
+    early.resolve();
+    await first;
+
+    expect(cache.which('claude')).toBe('/own/claude');
+    expect(cache.silent('claude')).toBeUndefined();
+  });
+
+  it('counts a lookup that throws as not found, says that it failed, and asks again at the next read', async () => {
+    let broken = true;
     const cache = new CommandCache(
       {
         which: async () => {
-          throw new Error('the lookup failed');
+          if (broken) throw new Error('the lookup failed');
+          return '/bin/claude';
         },
       },
       () => 0,
@@ -64,6 +116,11 @@ describe('the command cache', () => {
     await cache.prime(['claude']);
 
     expect(cache.which('claude')).toBeUndefined();
+    expect(cache.silent('claude')).toBe('failed');
+    broken = false;
+    await cache.prime(['claude']);
+    expect(cache.which('claude')).toBe('/bin/claude');
+    expect(cache.silent('claude')).toBeUndefined();
   });
 
   it('refresh asks again inside the window, which prime would not', async () => {

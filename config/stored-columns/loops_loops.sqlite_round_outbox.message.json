@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "type": "boolean"
+        },
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "text",
+          "type": "string"
+        },
+        "wake": {
+          "type": "boolean"
+        }
+      },
+      "required": ["type", "text", "note", "wake"],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "pr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prLinks": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "spec": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "pass",
+          "type": "string"
+        },
+        "unverified": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["type", "sha", "spec", "unverified", "pr"],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "choices": {
+          "items": {
+            "enum": ["more-rounds", "split", "change-spec", "drop"],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "reasons": {
+          "items": {
+            "enum": ["same-needs-open", "repeat-need", "round-cap", "missed-rounds", "budget-used", "deadline-passed"],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "stage": {
+          "enum": ["stalled", "failed"],
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "trip",
+          "type": "string"
+        }
+      },
+      "required": ["type", "stage", "text", "reasons", "choices"],
+      "type": "object"
+    }
+  ]
+}

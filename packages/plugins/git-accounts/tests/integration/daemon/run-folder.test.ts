@@ -13,13 +13,15 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RootsPort } from '@ferretry/kernel/contract';
-import { nodeFs } from '@ferretry/kernel/host';
+import { bunSpawn, nodeFs } from '@ferretry/kernel/host';
 import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
+import { closedPushSettings } from '../../../daemon/features/launch/closed-push-settings.ts';
 import { rootGhShimFolder, rootRunFolder } from '../../../daemon/adapters/run-folder.ts';
 
 const cleanup: Array<() => void> = [];
@@ -132,7 +134,39 @@ describe('the GitHub client’s shim folder over the agent-homes root', () => {
     expect(mode(join(folder.path, 'pane-gh-config'))).toBe(0o500);
   });
 
-  test('refuses any name but its two, and cannot remove', async () => {
+  test('holds the closed pushes too, for its owner alone, and they come back when somebody took them away', async () => {
+    const w = world();
+    const person = mkdtempSync(join(tmpdir(), 'ga-person-'));
+    cleanup.push(() => rmSync(person, { recursive: true, force: true }));
+    const PATH = process.env.PATH ?? '/usr/bin:/bin';
+    const write = closedPushSettings(
+      rootGhShimFolder(w.roots),
+      async () => [
+        {
+          id: 'p',
+          name: 'p',
+          path: '/w',
+          accounts: ['a'],
+          repos: [{ path: '.', remote: 'https://github.com/acme/app' }],
+        } as never,
+      ],
+      {
+        spawn: bunSpawn({ PATH }, () => undefined, {}, { PATH }),
+        paths: { home: () => person },
+        log: { warn: () => undefined },
+      },
+      async () => ({ program: Bun.which('git') as string, path: PATH }),
+    );
+    const file = join(w.agentHomes, 'gh/closed-pushes.gitconfig');
+    for (let time = 0; time < 2; time++) {
+      expect(await write()).toBe(file);
+      expect(readFileSync(file, 'utf8')).toContain('pushInsteadOf = "git@github.com:acme/app"');
+      expect(mode(file)).toBe(0o600);
+      rmSync(file);
+    }
+  });
+
+  test('refuses any name but its own, and cannot remove', async () => {
     const w = world();
     const folder = rootGhShimFolder(w.roots);
     await folder.isPrivate();
@@ -140,6 +174,24 @@ describe('the GitHub client’s shim folder over the agent-homes root', () => {
     await expect(folder.emptyDirectory('somewhere', 0o700)).rejects.toThrow('unexpected config folder');
     await expect(folder.remove('shims/gh')).rejects.toThrow('shim removal is not supported');
     expect(readdirSync(w.agentHomes)).toEqual(['gh']);
+  });
+
+  test('an emptying that fails is not kept: with the link taken away the next one works and leaves the folder empty at its mode', async () => {
+    const w = world();
+    const folder = rootGhShimFolder(w.roots);
+    await folder.isPrivate();
+    const sibling = join(folder.path, 'sibling');
+    mkdirSync(sibling);
+    writeFileSync(join(sibling, 'keep'), 'keep');
+    const config = join(folder.path, 'pane-gh-config');
+    symlinkSync(sibling, config);
+    await expect(folder.emptyDirectory('pane-gh-config', 0o500)).rejects.toThrow();
+    expect(readdirSync(sibling)).toEqual(['keep']);
+    rmSync(config);
+    await folder.emptyDirectory('pane-gh-config', 0o500);
+    expect(readdirSync(config)).toEqual([]);
+    expect(mode(config)).toBe(0o500);
+    expect(readdirSync(sibling)).toEqual(['keep']);
   });
 
   test('a roots port that cannot name a scope says the GitHub client is unavailable', () => {

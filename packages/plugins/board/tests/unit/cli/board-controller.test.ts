@@ -384,6 +384,27 @@ describe('fy task show', () => {
     should(log[0]).startWith('ok: &F412  Rename the widget  [feature]');
   });
 
+  it('should end with the line about its design, and with nothing for a task that has none', async () => {
+    // Arrange
+    const { gateway, files, log } = harness();
+    const output = { success: (message: string) => void log.push(`ok: ${message}`), diagnostic: () => undefined };
+    const shown = async (line: string | undefined) => {
+      const designLine = async () => line;
+      await new BoardController({ gateway, output, files, binary: 'fy', ownFerret: undefined, designLine }).show(
+        'F412',
+        {},
+      );
+      return log.at(-1) ?? '';
+    };
+
+    // Act
+    const without = await shown(undefined);
+    const withOne = await shown('design: version 2, approved');
+
+    // Assert
+    should(withOne).equal(`${without}\ndesign: version 2, approved`);
+  });
+
   it('should fetch the children only when the roll-up counts some, and keep only the task’s own', async () => {
     // Arrange
     const { controller, gateway, log } = harness();
@@ -456,7 +477,7 @@ describe('fy task new', () => {
       assignee: null,
       brief: '',
     });
-    should(log).eql(['ok: &F2 created — New, denisha, idle']);
+    should(log).eql(['ok: &F2 created — Triage, denisha, idle']);
   });
 
   it("should warn once that a task with the owner's words under a --parent will be private", async () => {
@@ -494,7 +515,7 @@ describe('fy task new', () => {
 
     // Assert
     should(gateway.createCalls[0]?.request).containEql({ approval: 'A12' });
-    should(log).eql(['ok: &F2 created — New, denisha, idle']);
+    should(log).eql(['ok: &F2 created — Triage, denisha, idle']);
   });
 
   it('should send the thread a task carries out, and refuse one that is not an agenda item', async () => {
@@ -503,6 +524,7 @@ describe('fy task new', () => {
 
     // Act
     await controller.create([], { ...base, thread: '^A12' });
+    await controller.create([], { ...base, thread: 'T12' });
     const error = await controller.create([], { ...base, thread: 'F12' }).then(
       () => undefined,
       (thrown: unknown) => thrown,
@@ -510,8 +532,9 @@ describe('fy task new', () => {
 
     // Assert
     should(gateway.createCalls[0]?.request).containEql({ thread: 'A12' });
+    should(gateway.createCalls[1]?.request).containEql({ thread: 'A12' });
     should((error as Error).message).startWith('--thread: "F12" is not an ask reference');
-    should(gateway.createCalls).have.length(1);
+    should(gateway.createCalls).have.length(2);
   });
 
   it('should refuse an approval that is not an agenda item before asking the daemon', async () => {
@@ -652,7 +675,7 @@ describe('fy task new', () => {
       { id: 'F2', request: { action: 'link', pr: PR_ONE } },
       { id: 'F2', request: { action: 'link', pr: PR_TWO } },
     ]);
-    should(log).eql(['ok: &F2 created — New, denisha, idle']);
+    should(log).eql(['ok: &F2 created — Triage, denisha, idle']);
   });
 
   it('should print the task, then say which PR link failed and how to retry, and refuse', async () => {
@@ -671,7 +694,7 @@ describe('fy task new', () => {
     should(log).have.length(3);
     should(log[0]).startWith('ok: &F2 created');
     should(log[1]).equal(
-      `diag: &F2 was created but the PR link failed — ${PR_TWO}: GitHub said no\nlink it again: fy task link &F2 --pr <url>`,
+      `diag: &F2 was created but the PR link failed — ${PR_TWO}: GitHub said no\nlink it again: fy task link F2 --pr <url>`,
     );
     should(log[2]).containEql('pull/3: plain string failure');
   });
@@ -1095,6 +1118,20 @@ describe('fy task new — related work', () => {
   };
 
   const strong = [{ strength: 'strong' as const, hit: taskHit() }];
+
+  it('should not hold the topic a task is made for against it, and still refuse for another ask', async () => {
+    const hits = (id: string) => [{ strength: 'strong' as const, hit: askHit({ id }) }];
+    const own = related(hits('A12'));
+    await own.controller.create([], { ...base, thread: 'T12' });
+    should(own.gateway.createCalls).have.length(1);
+    const other = related(hits('A13'));
+    const error = await other.controller.create([], { ...base, thread: 'T12' }).then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    should((error as Error).message).startWith('Related work already exists');
+    should(other.gateway.createCalls).have.length(0);
+  });
 
   it('should refuse a strong duplicate, create nothing, and list the matches and the ways out', async () => {
     // Arrange

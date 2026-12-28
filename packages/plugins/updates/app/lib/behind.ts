@@ -8,11 +8,14 @@ import {
   type DaemonUpdateView,
   DAEMON_UPDATE_CODES,
   compareVersions,
+  isNoReleaseYet,
   knownLatestRelease,
+  noReleaseYetSentence,
 } from '../../contract/index.ts';
 
 /** The one line the notice shows, or `undefined` when there is nothing to say. */
 export function behindSentence(view: DaemonUpdateView): string | undefined {
+  if (view.previewBehind === true) return 'A newer version of the preview is there.';
   const latest = knownLatestRelease(view.check);
   if (!view.available || latest === undefined) return undefined;
   return `This daemon is behind: ${view.current} runs, ${latest.version} is out.`;
@@ -68,8 +71,12 @@ export function refusalSentence(code: string | undefined, fallback: string): str
 export function headlineSentence(view: DaemonUpdateView): string {
   const behind = behindSentence(view);
   if (behind !== undefined) return behind;
+  // On the preview only the preview is asked about: what the list of releases says is about other builds.
+  if (view.previewBehind === false) return 'This computer has the newest version of the preview.';
+  if (view.previewBehind === null) return 'Could not see yet whether a newer version of the preview is there.';
   const { check } = view;
-  if (check.state === 'never') return 'This daemon has not checked for a newer release yet.';
+  if (check.state === 'never') return 'This computer has not looked for a newer version yet.';
+  if (isNoReleaseYet(view)) return noReleaseYetSentence(view.current);
   if (check.state === 'failed') {
     return check.lastKnown === undefined
       ? `The last check for a newer release failed (${check.reason}), so this daemon may not be up to date.`

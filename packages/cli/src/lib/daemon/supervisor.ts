@@ -3,6 +3,7 @@ import { DAEMON_RUNTIME_TUNING } from './runtime-tuning.ts';
 import type { DaemonLayout } from './layout.ts';
 import { isBinaryPlist } from './plist.ts';
 import type {
+  DaemonLaunchChoice,
   DaemonStartHandle,
   DaemonSupervisorReport,
   IDaemonProcessPort,
@@ -462,10 +463,10 @@ export class DirectSupervisor implements IDaemonSupervisor {
     return Promise.reject(new UnsupportedServiceManagerError());
   }
 
-  async start(executable: string): Promise<DaemonStartHandle> {
+  async start(executable: string, launch: DaemonLaunchChoice = {}): Promise<DaemonStartHandle> {
     await claimThenCreateLogDirectory(this.claims, this.files, this.layout);
     return await this.processes.spawnDetached({
-      argv: [executable],
+      argv: [executable, ...(launch.argv ?? [])],
       // `HOME` is the home this CLI resolved, so the daemon looks for harness logins where `fy` does
       // rather than in whichever home the user database names.
       environment: {
@@ -474,6 +475,7 @@ export class DirectSupervisor implements IDaemonSupervisor {
         PATH: this.layout.searchPath,
         ...this.layout.locale,
         ...DAEMON_RUNTIME_TUNING,
+        ...launch.environment,
       },
       logFile: this.layout.logFile,
     });

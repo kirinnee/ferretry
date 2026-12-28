@@ -78,6 +78,8 @@ import { Eye, EyeOff, ShieldAlert, type VaultClient } from '../../shell.tsx';
 import { CodeButtons, CodesSlot } from './code-offers.tsx';
 import { FieldShot, FoldedFieldShot } from './field-shot.tsx';
 import { FormAsk } from './form-ask.tsx';
+import { SecretSetCard } from './secret-set-card.tsx';
+import { SignInCard } from './sign-in-card.tsx';
 import { SettledSlot } from './settled-slot.tsx';
 
 /** The style hook of the input box: a class name, kept as it is (not owner text). */
@@ -135,6 +137,7 @@ function factsOf(
     }
     return { program: host, verb: 'is asking', echo: seen.secure ? 'https' : 'not https' };
   }
+  if (seen.kind === 'secrets') return { program: 'the secret store', verb: 'takes several secrets' };
   return {
     program: seen.name,
     verb: `in the secret store${secretScopeWords(seen)}`,
@@ -806,7 +809,16 @@ function SealedPasteSection({
   );
 }
 
-export function InputCard({
+/**
+ * The card of any request: a card of many secrets is its own view (`secret-set-card.tsx`), everything else the one-value
+ * and login card below. Split here, before any hook, so each keeps its hooks to itself.
+ */
+export function InputCard(props: InputCardProps) {
+  if (props.request.signIn !== undefined) return <SignInCard {...props} />;
+  return props.request.target.kind === 'secrets' ? <SecretSetCard {...props} /> : <OneInputCard {...props} />;
+}
+
+function OneInputCard({
   request,
   client,
   agentName: namedAgent,
@@ -886,6 +898,13 @@ export function InputCard({
       data-input-request={request.id}
       data-input-state={settled === null ? request.state : 'settled'}
     >
+      {/* In the window the ferret's name stands large and alone: the person sees WHO asks before anything else, and two
+          requests from two ferrets cannot be taken for each other. A page names the ferret in its own heading. */}
+      {embedded && namedAgent !== undefined ? (
+        <p className="m-0 min-w-0 break-words text-display font-semibold text-fg" data-input-ferret="">
+          {namedAgent}
+        </p>
+      ) : null}
       <header className="flex items-baseline gap-x-2">
         {/* The title and the target wrap among themselves; the time left keeps its own column, never a line of its own. */}
         {codeCard ? (

@@ -77,8 +77,10 @@ export class FyHttpError extends Error {
     readonly status: number,
     readonly code: string | undefined,
     readonly body?: unknown,
+    /** The failure this one stands for, so a reader can still tell a call that died on the carrier from an answer. */
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
   }
 }
 

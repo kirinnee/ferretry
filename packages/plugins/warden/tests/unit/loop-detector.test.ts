@@ -133,3 +133,21 @@ test('input whitespace, numbers and object order remain exact evidence', () => {
   (next[0]! as Extract<TranscriptEvent, { kind: 'tool-call' }>).call.input = { b: 2, a: 1 };
   expect(inspect([...events, ...next])).toEqual({ kind: 'clear' });
 });
+test('a look that begins in the middle of a call still finds five failures after it: the skipped call’s result is no orphan', () => {
+  const middle: TranscriptEvent[] = [
+    {
+      kind: 'tool-call',
+      role: 'assistant',
+      messageId: 'message-mid',
+      timestamp: loopIso(LOOP_NOW - 5000),
+      call: { id: 'mid', name: 'Bash', input: { command: 'sleep 3' } },
+    },
+    {
+      kind: 'tool-result',
+      role: 'tool',
+      timestamp: loopIso(LOOP_NOW - 3000),
+      result: { callId: 'mid', isError: false, text: 'done', content: 'done' },
+    },
+  ];
+  expect(inspect([...middle, ...failures(5)], LOOP_NOW - 4000).kind).toBe('loop');
+});

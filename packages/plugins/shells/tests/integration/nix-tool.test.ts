@@ -145,3 +145,62 @@ describe('building a shell', () => {
     expect(!missing.ok && missing.error).toBe('nix could not be run');
   });
 });
+
+describe('the default nixpkgs of a package list, over a real child process', () => {
+  const PIN = 'c'.repeat(40);
+  const TARBALL_HASH = `sha256-${'T'.repeat(43)}=`;
+  const GITHUB_HASH = `sha256-${'G'.repeat(43)}=`;
+  // Made up. The channel tarball names its revision only in `locked.rev`, never in an address that pins it.
+  const tarball = `{"url":"https://example.invalid/channels/nixexprs.tar.xz","locked":{"rev":"${PIN}","narHash":"${TARBALL_HASH}"}}`;
+  const github = (rev: string, hash: string | undefined) =>
+    `{"url":"github:NixOS/nixpkgs/${rev}","locked":{"rev":"${rev}"${hash === undefined ? '' : `,"narHash":"${hash}"`}}}`;
+  /** A `nix` that answers the first ask (`nixpkgs`) with the tarball and the second (`github:…`) with `second`. */
+  const ask = (second: string) =>
+    `case "$*" in *"metadata --json github:NixOS/nixpkgs/"*) ${second};; *"metadata --json nixpkgs") echo '${tarball}';; *) exit 9;; esac`;
+
+  test('the tarball answer is asked again for the github tree, and THAT tree’s hash is what is locked', async () => {
+    const tool = await nixWith(ask(`echo '${github(PIN, GITHUB_HASH)}'`));
+
+    const result = await tool.defaultNixpkgs();
+
+    expect(result.ok && result.value.rev).toBe(PIN);
+    expect(result.ok && result.value.narHash).toBe(GITHUB_HASH);
+  });
+
+  test('a second answer without a hash is prefetched, and one naming another revision is refused', async () => {
+    const prefetched = await nixWith(
+      `case "$*" in *prefetch*) echo '{"hash":"${GITHUB_HASH}"}';; *) ${ask(`echo '${github(PIN, undefined)}'`)};; esac`,
+    );
+    const other = await nixWith(ask(`echo '${github('d'.repeat(40), GITHUB_HASH)}'`));
+
+    const pinned = await prefetched.defaultNixpkgs();
+    const refused = await other.defaultNixpkgs();
+
+    expect(pinned.ok && pinned.value.narHash).toBe(GITHUB_HASH);
+    expect(!refused.ok && refused.error).toContain('another revision');
+  });
+
+  test('a failing or unreadable second ask, a failing first ask and a machine without nix never lock anything', async () => {
+    const failing = await nixWith(ask(`echo 'error: unable to download' >&2; exit 1`));
+    const unreadable = await nixWith(ask(`echo 'not json at all'`));
+    const offline = await nixWith('echo "error: offline" >&2; exit 1');
+    const absent = await nixWith(undefined);
+
+    expect((await failing.defaultNixpkgs()).ok).toBe(false);
+    expect((await unreadable.defaultNixpkgs()).ok).toBe(false);
+    expect((await offline.defaultNixpkgs()).ok).toBe(false);
+    const missing = await absent.defaultNixpkgs();
+    expect(!missing.ok && missing.error).toBe('nix could not be run');
+  });
+
+  test('an answer that already pins its revision is taken as it is, and one naming no revision is refused', async () => {
+    const pinned = await nixWith(`echo '${github(PIN, GITHUB_HASH)}'`);
+    const nameless = await nixWith(`echo '{"url":"https://example.invalid/x.tar.xz","locked":{}}'`);
+
+    const result = await pinned.defaultNixpkgs();
+    const refused = await nameless.defaultNixpkgs();
+
+    expect(result.ok && result.value.narHash).toBe(GITHUB_HASH);
+    expect(!refused.ok && refused.error).toContain('no revision');
+  });
+});

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
+import { MACHINE_HELD } from '../../daemon/lib/fix-ladder.ts';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { nudgeStatusOf, runLadderNudge, settleNudges } from '../../daemon/lib/fix-ladder-nudge.ts';
 import { parseWardenRuntimeState, type WardenRuntimeState } from '../../daemon/lib/state.ts';
@@ -16,6 +17,8 @@ function world() {
     calls: [] as string[],
     gates: 0,
     refuseAt: 0,
+    /** What the refused gate call says: any sentence is a refusal about the ferret; the machine's own hold is not. */
+    refuseWith: 'held' as string,
     throwGate: false,
     send: 'delivered' as 'delivered' | 'queued' | 'throw' | 'string' | 'missing',
     status: 'unknown' as NudgeDelivery,
@@ -61,7 +64,7 @@ function world() {
     gate: async () => {
       w.gates++;
       if (w.throwGate) throw Error('read');
-      return w.gates === w.refuseAt ? 'held' : undefined;
+      return w.gates === w.refuseAt ? w.refuseWith : undefined;
     },
     launch: async () => w.launch,
 
@@ -550,3 +553,29 @@ test('r3 E: a pickup does not weaken later ordinary recovery of the next working
   expect(w.calls[1]).toStartWith('warden-nudge:f:L1:');
   expect(w.state.recoveryNotes?.f).toMatchObject({ launch: 'L1', tries: 1 });
 });
+test.each([false, true])(
+  'the machine holding the nudge at its second final check gives the spent delay back and sends nothing (an earlier delay: %s)',
+  async earlier => {
+    // Arrange: the first check passes, the second finds the machine holding it; an earlier try's delay may already have run out
+    const { w, run } = world();
+    const before = { count: 1, lastAtMs: NOW - 60_000 };
+    if (earlier) w.state = { recoveryDelays: { f: before } } as WardenRuntimeState;
+    w.refuseAt = 2;
+    w.refuseWith = MACHINE_HELD.overloaded;
+
+    // Act
+    await run();
+
+    // Assert: nothing was typed, no try was counted, the delay is as it was before this pass, and the planned nudge stands unsent
+    expect(w.calls).toEqual([]);
+    expect(w.state.recoveryDelays?.f).toEqual(earlier ? before : undefined);
+    expect(w.state.recoveryNotes?.f).toMatchObject({ tries: 0, delivery: 'not-delivered' });
+
+    // Act: the machine lets it go at the next look
+    await run();
+
+    // Assert: the line is typed once, as the first try
+    expect(w.calls).toHaveLength(1);
+    expect(w.state.recoveryNotes?.f?.tries).toBe(1);
+  },
+);

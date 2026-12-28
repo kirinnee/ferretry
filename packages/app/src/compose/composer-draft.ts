@@ -21,6 +21,11 @@ export interface ComposerDraftBinding {
   /** The ferret whose composer this is. */
   readonly ferretId?: string;
   readonly composerRef?: { current: HTMLElement | null };
+  /**
+   * Puts words at the END of this box's own unsent words, whether or not the box is still drawn: bound to the box's scope (computer, ferret,
+   * item) when the binding was made, so a dictation begun here can land its words after the box has gone. Never sends.
+   */
+  readonly keepWords?: (words: string) => void;
   /** Whether the composer takes input right now (sending, or the host disabled it): a tool draws itself disabled. */
   readonly disabled?: boolean;
 }

@@ -3,13 +3,14 @@
  * against the manifests' declarations, opens the guarded client, and hands the plugin's own `cli` half the call.
  */
 import type { VerbHandler } from '@ferretry/kernel/manifest';
-import { declaredSwitches, parseArgs } from './argv.ts';
+import { declaredSwitches, flagNames, optionOn, parseArgs } from './argv.ts';
 import { runAddedCommand } from './added-commands.ts';
-import { renamedPointer } from './renamed-verbs.ts';
+import { goneWord } from './gone-words.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
 import { actsOnlyAsFerret, AS_OWNER_NOTE, FERRET_ONLY_REFUSAL, inPane, paneCredential } from './credential.ts';
 import { leadingFlags } from './entry/leading.ts';
 import { EXIT, reportFailure, ShellError } from './errors.ts';
+import { pausedSentence } from './guard.ts';
 import { lazyClient } from './lazy-client.ts';
 import { undeclaredOption } from './option-guard.ts';
 import { declaredEnvironment, pluginEnvironment } from './plugin-env.ts';
@@ -17,8 +18,18 @@ import { buildPluginGraph } from './plugin-graph.ts';
 import type { ShellContext, ShellVerb } from './shell-context.ts';
 import { renderGroupHelp, renderRootHelp, renderVerbHelp, usageLine, verbsUnder } from './help.ts';
 import { forwardNewToLink } from './forwards.ts';
+import { helpTable, leaveOut, offAmong } from './unsaid-plugins.ts';
 import { buildVerbTable, expandAlias, resolveVerb, type VerbEntry, type VerbTable } from './verbs.ts';
+import type { IDaemonPrompt } from './update/machine.ts';
 import type { CliWorld } from './world.ts';
+
+/** The verbs that still work beside a folder of an older Ferretry: they end its service or only read, and never connect or start one. */
+const WORKS_BESIDE_AN_OLDER_HOME: ReadonlySet<string> = new Set([
+  'daemon stop',
+  'daemon uninstall',
+  'daemon which',
+  'daemon logs',
+]);
 
 /**
  * The shell's own verb lines and the loaders of their handlers. The line is the key, exactly as `shellVerbLines`
@@ -45,6 +56,9 @@ const SHELL_HANDLERS: Readonly<Record<string, () => Promise<ShellVerb>>> = {
   'config confirm': async () => (await import('./commands/config.ts')).configConfirmVerb,
   'config discard': async () => (await import('./commands/config.ts')).configDiscardVerb,
   'config guide': async () => (await import('./commands/config.ts')).configGuideVerb,
+  'setting find': async () => (await import('./commands/setting.ts')).settingFind,
+  'setting show': async () => (await import('./commands/setting.ts')).settingShow,
+  'setting set': async () => (await import('./commands/setting.ts')).settingSet,
   'daemon status': async () => (await import('./commands/daemon.ts')).daemonStatus,
   'daemon start': async () => (await import('./commands/daemon.ts')).daemonStart,
   'daemon stop': async () => (await import('./commands/daemon.ts')).daemonStop,
@@ -128,14 +142,6 @@ function helpRequest(table: VerbTable, tokens: readonly string[]): HelpRequest |
 /** A known verb with sub-verbs and a word where its sub-verb belongs that is none of them (or no word at all). */
 function subverbRefusal(world: CliWorld, resolved: Subverb): number {
   const { io, identity } = world;
-  const renamed = renamedPointer(identity.binary, [
-    ...resolved.parent.words,
-    ...(resolved.word === undefined ? [] : [resolved.word]),
-  ]);
-  if (renamed !== undefined) {
-    io.err(`${renamed}\n`);
-    return EXIT.usage;
-  }
   const parent = resolved.parent.words.join(' ');
   const subs = resolved.subverbs.map(each => `  ${identity.binary} ${each.words.join(' ')}`);
   const said =
@@ -150,13 +156,29 @@ function subverbRefusal(world: CliWorld, resolved: Subverb): number {
   return EXIT.usage;
 }
 
+/**
+ * The plugin whose absence took these verbs out of a list: the one every one of them stands or falls with (the plugin it speaks of, else its
+ * owner: Asks lends the Agenda most of its verbs, and only the Agenda can be off), else the owner of the first. A verb
+ * of Work that only speaks of Loops stays with Work's group while Work is on, so a whole group that is gone is gone with its owner.
+ */
+function goneWith(
+  verbs: readonly { readonly owner: string; readonly withPlugin?: string | undefined }[],
+): string | undefined {
+  const [first] = verbs;
+  if (first === undefined) return undefined;
+  const stands = first.withPlugin ?? first.owner;
+  return verbs.every(verb => (verb.withPlugin ?? verb.owner) === stands) ? stands : first.owner;
+}
+
+/** The plugin the words in a help request name a verb of, when they do (the list left it out because that plugin is off). */
+function whatIsOffAmong(table: VerbTable, words: readonly string[]): string | undefined {
+  const typed = words.filter(word => !word.startsWith('-'));
+  if (typed.length === 0) return undefined;
+  return goneWith(table.entries.filter(entry => typed.every((word, at) => entry.words[at] === word)));
+}
+
 function unknownVerb(world: CliWorld, resolved: Unknown): number {
   const { io, identity } = world;
-  const renamed = renamedPointer(identity.binary, resolved.typed);
-  if (renamed !== undefined) {
-    io.err(`${renamed}\n`);
-    return EXIT.usage;
-  }
   const typed = resolved.typed.join(' ');
   const near = resolved.nearby.map(entry => `  ${identity.binary} ${entry.words.join(' ')}`);
   io.err(
@@ -175,6 +197,19 @@ export async function runFy(argv: readonly string[], world: CliWorld): Promise<n
   }
 }
 
+/**
+ * The one early look, shared by every path that can connect to or start a daemon: when the folder of an older Ferretry stands here,
+ * says so with the way back and returns the exit code; `undefined` when this `fy` may go on. A `daemon ...` verb acts on THIS
+ * computer whatever FY_URL says (`actsHere`); any other verb talks to the daemon FY_URL names, and when that is another computer the
+ * folder here is none of its business (see `foreignHome`).
+ */
+async function sayWhenBesideAnOlderHome(world: CliWorld, actsHere: boolean): Promise<number | undefined> {
+  const foreign = await world.foreignHome?.({ actsHere });
+  if (foreign === undefined) return undefined;
+  world.io.err(`${foreign}\n`);
+  return EXIT.failure;
+}
+
 async function dispatch(argv: readonly string[], world: CliWorld): Promise<number> {
   const { io, identity } = world;
   const leading = leadingFlags(argv);
@@ -190,16 +225,43 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   const table = buildVerbTable(world.registry);
   const surfaces = surfacesOf(world.registry);
   if (leading.help || leading.rest.length === 0) {
-    io.out(`${renderRootHelp(identity.binary, table, { ...surfaces.titles })}\n`);
+    const listed = await helpTable(table, world, leading.asOwner);
+    io.out(`${renderRootHelp(identity.binary, listed, { ...surfaces.titles })}\n`);
     return EXIT.ok;
   }
-  if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? ''))
+  // A word that is gone is refused with the whole new command, before anything is resolved or sent.
+  const gone = goneWord(identity.binary, leading.rest, words =>
+    table.entries.some(
+      entry => entry.words.length === words.length && words.every((word, at) => entry.words[at] === word),
+    ),
+  );
+  if (gone !== undefined) {
+    io.err(`${gone}\n`);
+    return EXIT.usage;
+  }
+  if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? '')) {
+    // An added command asks the daemon for its list first: the same early look as every other verb that connects.
+    const beside = await sayWhenBesideAnOlderHome(world, false);
+    if (beside !== undefined) return beside;
     return await runAddedCommand(leading.rest, world, leading.asOwner, surfaces);
-  const asked = helpRequest(table, leading.rest);
-  if (asked !== undefined) {
-    if (asked.kind === 'unknown') return unknownVerb(world, asked.resolution);
+  }
+  if (helpRequest(table, leading.rest) !== undefined) {
+    const listed = await helpTable(table, world, leading.asOwner);
+    // Words that name only what is not listed here are as unknown as words nothing owns.
+    const asked = helpRequest(listed, leading.rest) ?? {
+      kind: 'unknown',
+      resolution: { kind: 'unknown', typed: leading.rest.filter(word => !word.startsWith('-')), nearby: [] },
+    };
+    if (asked.kind === 'unknown') {
+      const gone = whatIsOffAmong(table, leading.rest);
+      if (gone !== undefined) {
+        io.err(`${offSentence(world, surfaces, gone)}\n`);
+        return EXIT.unavailable;
+      }
+      return unknownVerb(world, asked.resolution);
+    }
     io.out(
-      `${asked.kind === 'root' ? renderRootHelp(identity.binary, table, { ...surfaces.titles }) : asked.text(identity.binary)}\n`,
+      `${asked.kind === 'root' ? renderRootHelp(identity.binary, listed, { ...surfaces.titles }) : asked.text(identity.binary)}\n`,
     );
     return EXIT.ok;
   }
@@ -208,9 +270,6 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   let resolved = resolveVerb(table, tokens);
   for (let hops = 0; resolved.kind === 'verb' && resolved.entry.alias !== undefined; hops += 1) {
     if (hops >= 4) throw new ShellError(`the alias "${resolved.entry.line}" runs another alias too many times`);
-    // A hidden alias is an old spelling: it runs, and says on stderr what replaced it.
-    if (resolved.entry.hidden === true && resolved.entry.quiet !== true)
-      io.err(`\`${identity.binary} ${resolved.entry.line}\` is now \`${identity.binary} ${resolved.entry.alias}\`\n`);
     tokens = expandAlias(resolved.entry, resolved.rest) ?? tokens;
     resolved = resolveVerb(table, tokens);
   }
@@ -223,16 +282,49 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     }
     if (forward?.kind === 'forward') resolved = resolveVerb(table, forward.tokens);
   }
-  if (resolved.kind === 'unknown') return unknownVerb(world, resolved);
+  if (resolved.kind === 'unknown') {
+    // The bare word of a group that is gone with its plugin says that it is off, as its help does. A word no verb starts with asks the daemon nothing.
+    const gone = whatIsOffAmong(table, tokens);
+    if (gone !== undefined && whatIsOffAmong(await helpTable(table, world, leading.asOwner), tokens) === undefined) {
+      io.err(`${offSentence(world, surfaces, gone)}\n`);
+      return EXIT.unavailable;
+    }
+    return unknownVerb(world, resolved);
+  }
 
-  if (resolved.kind === 'subverb') return subverbRefusal(world, resolved);
+  if (resolved.kind === 'subverb') {
+    // A group whose every sub-verb belongs to a plugin that is off is off, not a list to choose from.
+    const listed = await helpTable(table, world, leading.asOwner);
+    const shown = resolved.subverbs.filter(sub =>
+      listed.entries.some(each => each.line === sub.line && each.owner === sub.owner),
+    );
+    const [first] = resolved.subverbs;
+    if (shown.length === 0 && first !== undefined) {
+      io.err(`${offSentence(world, surfaces, goneWith(resolved.subverbs) ?? first.owner)}\n`);
+      return EXIT.unavailable;
+    }
+    return subverbRefusal(world, { ...resolved, subverbs: shown });
+  }
 
   const { entry } = resolved;
   if (asksForHelp(resolved.rest)) {
-    io.out(`${renderVerbHelp(identity.binary, entry, table)}\n`);
+    // One verb's own help asks for what it speaks of, not for its owner: it lists no verbs, and it never reads the inventory for a verb of no plugin.
+    const listed = await helpTable(table, world, leading.asOwner, false);
+    const here = listed.entries.find(each => each.line === entry.line && each.owner === entry.owner);
+    if (here === undefined) {
+      io.err(`${offSentence(world, surfaces, entry.withPlugin ?? entry.owner)}\n`);
+      return EXIT.unavailable;
+    }
+    io.out(`${renderVerbHelp(identity.binary, here, listed)}\n`);
     return EXIT.ok;
   }
-  const invocation = parseArgs(resolved.rest, declaredSwitches(entry.options));
+  // A home of an older Ferretry is looked at ONCE, before anything connects, starts a daemon or touches a service: the verbs that
+  // end version 4's service (stop, uninstall) and the ones that only read (which, logs) go on; everything else says why and how to go back.
+  if (!WORKS_BESIDE_AN_OLDER_HOME.has(entry.line)) {
+    const beside = await sayWhenBesideAnOlderHome(world, entry.words[0] === 'daemon');
+    if (beside !== undefined) return beside;
+  }
+  let invocation = parseArgs(resolved.rest, declaredSwitches(entry.options));
   // An option the verb does not declare is refused here, before anything connects or runs: a verb reads only the names
   // it knows, so an undeclared one (`restart --outdated --dry-run`) would otherwise be dropped without a word.
   const stray = undeclaredOption(entry.owner, entry.line, entry.options, invocation);
@@ -275,6 +367,24 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     return opened;
   };
 
+  const given = (entry.options ?? []).filter(option =>
+    flagNames(option.flag).some(name => invocation.options[name] !== undefined),
+  );
+  const off = await offAmong([{ ...entry, options: given }], async () => (await deps()).inventory);
+  if (entry.withPlugin !== undefined && off.has(entry.withPlugin)) {
+    io.err(`${offSentence(world, surfaces, entry.withPlugin)}\n`);
+    return EXIT.unavailable;
+  }
+  const kept = leaveOut(entry, invocation, off);
+  for (const plugin of new Set(kept.left.map(each => each.plugin))) {
+    const { spokenAsMany } = await import('@ferretry/kernel/contract');
+    const names = kept.left.filter(each => each.plugin === plugin).map(each => `--${each.name}`);
+    io.err(
+      `${surfaces.titles[plugin] ?? plugin} ${spokenAsMany(plugin) ? 'are' : 'is'} off, so ${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} left out.\n`,
+    );
+  }
+  invocation = kept.invocation;
+
   if (entry.owner === 'shell') {
     const handler = await SHELL_HANDLERS[entry.line]?.();
     if (handler === undefined) throw new ShellError(`${identity.binary} has no handler for "${entry.line}"`);
@@ -293,6 +403,16 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   return await runPluginVerb(world, entry, { ...invocation, words: resolved.rest }, deps, surfaces);
 }
 
+/** What a command answers that speaks of a plugin which is off here. */
+const offSentence = (world: CliWorld, surfaces: Surfaces, plugin: string): string =>
+  pausedSentence(
+    { ok: false, reason: 'off' },
+    surfaces.titles[plugin] ?? plugin,
+    plugin,
+    world.identity.binary,
+    inPane(world.environment),
+  );
+
 /** The first option the verb declares required that the words do not carry, by any of its spellings (`-s, --scope <scope>`). */
 function missingRequiredOption(
   entry: VerbEntry,
@@ -306,6 +426,12 @@ function missingRequiredOption(
       .filter(name => name !== '');
     return !names.some(name => invocation.options[name] !== undefined);
   });
+}
+
+/** A yes/no at the terminal: only a typed yes is one. A question that does not say how to answer gets the usual ending. */
+async function saidYes(prompt: IDaemonPrompt, question: string): Promise<boolean> {
+  const answer = await prompt.ask(question.endsWith('[y/N]') ? question : `${question} [y/N]`);
+  return ['y', 'yes'].includes(answer.trim().toLowerCase());
 }
 
 async function runPluginVerb(
@@ -324,18 +450,27 @@ async function runPluginVerb(
     io.err(`${half.instead ?? skeletonSentence(plugin.facts.title)}\n`);
     return EXIT.unavailable;
   }
+  // Asked only where a person sees the question and can answer: a terminal on all three streams, no `--json` (a program reads
+  // that), and never a ferret's own pane, which would wait for ever. Anywhere else a verb is told so and refuses.
+  const attended =
+    io.isTty && world.stderrIsTty !== false && !optionOn(invocation, 'json') && !inPane(world.environment);
+  const prompt = attended ? world.prompt : undefined;
   const built = half.build({
     manifest,
     // The client opens lazily: a verb that never calls the daemon never reads a credential.
     client: lazyClient(deps, plugin.id, surfaces, inPane(world.environment)),
     io,
     // The whole context, for every half (lead ruling): a facility left out fails the verb that needs it in the real binary.
+    pluginOff: async id => (await (await deps()).inventory.current()).plugins.some(each => each.id === id && !each.on),
     clock: world.host.clock,
     sleep: (delay, signal) => world.host.sleep(delay, signal),
     readText: (path, limitBytes) => world.host.readText(path, limitBytes),
     readBytes: path => world.host.readBytes(path),
     exists: path => world.host.exists(path),
     stdin: () => world.host.stdin(),
+    ...(prompt === undefined
+      ? {}
+      : { prompt: question => prompt.ask(question), confirm: question => saidYes(prompt, question) }),
     ...(world.promptHidden === undefined ? {} : { promptHidden: world.promptHidden }),
     env: pluginEnvironment(world.environment, world.host.cwd()),
     readEnvironment: names => declaredEnvironment(world.environment, plugin.facts.cliEnvReads, names),

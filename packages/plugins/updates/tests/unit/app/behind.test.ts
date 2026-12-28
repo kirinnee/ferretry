@@ -98,7 +98,7 @@ describe('the line under "Running …" (never "up to date" for a latest nobody c
   });
   test('a daemon that has never checked says so instead of "up to date"', () => {
     const sentence = headlineSentence(view({ available: false, check: { state: 'never' } }));
-    expect(sentence).toBe('This daemon has not checked for a newer release yet.');
+    expect(sentence).toBe('This computer has not looked for a newer version yet.');
     expect(sentence).not.toContain('up to date');
   });
   test('a failed check with no earlier answer says the check failed and why', () => {
@@ -111,6 +111,20 @@ describe('the line under "Running …" (never "up to date" for a latest nobody c
     expect(sentence).toBe(
       'The last check for a newer release failed (network unreachable), so this daemon may not be up to date.',
     );
+  });
+  test('"no release yet" is the one sentence, not a failure', () => {
+    const sentence = headlineSentence(
+      view({
+        current: '5.0.0',
+        available: false,
+        check: {
+          state: 'failed',
+          checkedAt: '2026-10-18T09:00:00.000Z',
+          reason: 'No 5.x release found yet. This looks like a test build.',
+        },
+      }),
+    );
+    expect(sentence).toBe('No 5.x release found yet. This looks like a test build.');
   });
   test('a failed check that still has an earlier answer keeps that answer and flags the failure', () => {
     const sentence = headlineSentence(

@@ -9,14 +9,18 @@ describe('board manifest', () => {
       ...manifest.actions.cli.map(verb => verb.verb),
       ...manifest.actions.app.map(action => action.id),
     ];
-    expect(names.filter(name => /answer|reply/i.test(name))).toEqual([]);
+    // `task answer` answers no ask: a ferret ends its Discovery with it, by saying what it found.
+    expect(names.filter(name => /answer|reply/i.test(name))).toEqual([
+      'POST /v1/board/tasks/:taskId/answer',
+      'task answer',
+    ]);
   });
   test('no import and no session routes; the verbs are `task`, and no verb line spells `card`', () => {
     const keys = manifest.actions.routes.map(route => route.key);
     expect(keys.some(key => /import|\/sessions\//.test(key))).toBe(false);
     expect(manifest.actions.cli.some(verb => verb.verb.includes('import'))).toBe(false);
     const verbs = manifest.actions.cli.map(verb => verb.verb);
-    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(28);
+    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(33);
     expect(verbs.some(verb => /^card\b/u.test(verb))).toBe(false);
   });
   test('each task route is answered again under its former path, by the same descriptor (same guard, grant and audit)', () => {
@@ -25,7 +29,9 @@ describe('board manifest', () => {
     );
     // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
     const taskKeys = [...byKey.keys()].filter(
-      key => key.includes('/v1/board/tasks') && !/\/(triage|stage|spec|spec\/approve|supersede)$/u.test(key),
+      key =>
+        key.includes('/v1/board/tasks') &&
+        !/\/(triage|answer|unknown|stage|spec|spec\/approve|supersede|hold|design|design\/.+)$/u.test(key),
     );
     expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
@@ -49,9 +55,26 @@ describe('board manifest', () => {
       ['POST /v1/board/cards/:cardId/start', 'task.started'],
       // Work (E2): the triage record and a stage move, audited as any other act on a task, with no former path.
       ['POST /v1/board/tasks/:taskId/triage', 'task.acted'],
+      // The end of a Discovery, and something unknown on the way.
+      ['POST /v1/board/tasks/:taskId/answer', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/unknown', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/stage', 'task.acted'],
+      // The owner's answer to a stop the rounds made: a person's act, audited as any other on a task.
+      ['POST /v1/board/tasks/:taskId/hold', 'task.acted'],
       // Work (E3'): the yes to a spec and a change of mind (the spec's own write is a PUT).
       ['POST /v1/board/tasks/:taskId/spec/approve', 'task.acted'],
+      // A design: the owner's yes and taking one back. Asking which parts are missing, and noting a page as read, are no acts on a task.
+      ['POST /v1/board/tasks/:taskId/design/approve', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/design/withdraw', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/design/missing', null],
+      ['POST /v1/board/tasks/:taskId/design/read', null],
+      // Comments: what nobody sees yet is no act; sending, settling and answering are.
+      ['POST /v1/board/tasks/:taskId/design/comments', null],
+      ['POST /v1/board/tasks/:taskId/design/comments/send', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/write', null],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/drop', null],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/settle', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/say', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/supersede', 'task.acted'],
     ]);
   });
@@ -73,7 +96,11 @@ describe('board manifest', () => {
     const person = new Set<string>(
       manifest.actions.routes.filter(route => route.caller === 'person').map(route => route.key),
     );
-    for (const key of ['PUT /v1/board/projects/:projectId/switch', 'POST /v1/board/tasks/:taskId/start'])
+    for (const key of [
+      'PUT /v1/board/projects/:projectId/switch',
+      'POST /v1/board/tasks/:taskId/start',
+      'POST /v1/board/tasks/:taskId/hold',
+    ])
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
@@ -94,19 +121,28 @@ describe('board manifest', () => {
     ]);
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual([
       'task.moving',
+      'board.course',
       'board.round-roles',
       'board.work-dispatch',
+      'board.loop-now',
     ]);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
   });
-  test('state files are the cards database, the boards, the sweep, the answers cursor, the watch and the planning skill, all format 1', () => {
+  test('state files are the cards database, the boards, since when they are on by default, the sweep, the lines for stopped ferrets, the answers cursor, the review marks, the loop answers, the watch, the planning skill and the designs, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
       ['board.sqlite', 1],
       ['boards/*.json', 1],
+      ['default-on.json', 1],
       ['sweep.json', 1],
+      ['held-lines.json', 1],
       ['answers.json', 1],
+      ['reviews.json', 1],
+      ['loops.json', 1],
       ['github.json', 1],
       ['planning-skill/*', 1],
+      ['modes.json', 1],
+      ['designs.sqlite', 1],
+      ['designs/*', 1],
     ]);
   });
 });

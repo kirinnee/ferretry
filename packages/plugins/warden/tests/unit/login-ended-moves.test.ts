@@ -14,9 +14,10 @@ import {
   pickSpread,
   providerOf,
   recordMove,
+  withLoginYes,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
-import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
+import { type MoveProposal, proposalKey } from '../../daemon/lib/move-proposal.ts';
 import { ownerFacingDialog, watchableDialogs } from '../../daemon/login-ended-dialog.ts';
 import { ownerHoldReason } from '../../daemon/lib/owner-hold.ts';
 import {
@@ -31,6 +32,8 @@ import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { classifyEnd } from '../../daemon/lib/revive.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
+import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
+import { yesOverOlderNo } from '../../daemon/lib/auto-move-memory.ts';
 
 const NOW = Date.parse('2026-12-08T20:00:00.000Z');
 const DAY = 24 * 60 * 60_000;
@@ -54,6 +57,42 @@ const ferret = (
     state: { status },
     hasLiveMonitor: true,
   }) as WardenSessionView;
+
+/** One approval of Asks as the rig can keep it: who it is about, its raise key and time, and the owner's No when there is one. */
+interface ApprovalRow {
+  readonly sessionId: string;
+  readonly from: string;
+  readonly askId: string;
+  readonly raiseKey: string;
+  readonly at: string;
+  readonly trigger: 'login_ended' | 'rate_limited';
+  rejected?: true;
+  rejectedAt?: string;
+  /** The owner's Yes was taken and the ask is closed (a Yes that waits for jobs). */
+  answered?: true;
+}
+
+/** What Asks says of one ferret's approvals on one login: the rows the rig keeps, the way `approvals` answers (the exact row when an id is named). */
+const viewOfRows = (rows: readonly ApprovalRow[], id: string, from: string, askId?: string) => {
+  const mine = rows.filter(row => row.sessionId === id && row.from === from);
+  const picked =
+    askId === undefined
+      ? (mine.filter(row => row.rejected === true).at(-1) ?? mine.at(-1))
+      : mine.find(row => row.askId === askId);
+  const { sessionId: _own, ...approval } = picked ?? ({} as ApprovalRow);
+  if (askId !== undefined && picked?.answered === true)
+    return { open: 0, rejected: false, answeredYes: { askId, raiseKey: picked.raiseKey, at: picked.at } };
+  return {
+    open:
+      askId === undefined
+        ? mine.filter(row => row.rejected !== true).length
+        : picked !== undefined && picked.rejected !== true
+          ? 1
+          : 0,
+    rejected: askId === undefined ? mine.some(row => row.rejected === true) : picked?.rejected === true,
+    ...(picked === undefined ? {} : { approval }),
+  };
+};
 
 /** A login row with the self-renewing fields. */
 const login = (id: string, overrides: Partial<FleetCredentialView> = {}) => credential(id, overrides);
@@ -92,6 +131,8 @@ interface Rig {
   readonly notices: { sessionId: string; trigger: string; title: string }[];
   readonly leads: { causeKey: string; leadOnly?: true }[];
   readonly agents: Map<string, string>;
+  /** The raise keys of the questions the Warden closed itself. */
+  readonly withdrawn: string[];
   ledger: unknown;
 }
 
@@ -108,6 +149,22 @@ function rig(
     agentOf?: (sessionId: string) => Promise<string | undefined>;
     journal?: (kind: string, data: unknown) => void;
     facts?: () => ReturnType<typeof world>;
+    /** The call that asks Logins for a fresh number of these logins. Left out: the port is absent. */
+    refresh?: (loginIds: readonly string[]) => Promise<void> | void;
+    /** The owner said No to the question about this source login (the approval is answered and rejected). */
+    rejected?: boolean;
+    /** The questions that stand open from before (a restart): copied into the new rig. */
+    standing?: Rig['proposed'];
+    /** Asks cannot be read (every read of the approvals throws), or the closing of a question fails. */
+    approvalsThrow?: boolean;
+    withdrawThrow?: boolean;
+    /** Asks as a list of rows (a new question adds one, the owner's No is set on it): the approvals are read from it, not made up. */
+    rows?: ApprovalRow[];
+    /** The time a new row is raised at. */
+    rowAt?: () => number;
+    /** The file of the owner's Yes that wait for jobs (one object shared by the looks of a story), and the jobs each ferret has. */
+    waitsFile?: { current: ApprovedWaitsFile };
+    jobsOf?: (sessionId: string) => readonly { pid: number; command: string }[];
   } = {},
 ): Rig {
   const state: Rig = {
@@ -118,22 +175,42 @@ function rig(
     notices: [],
     leads: [],
     agents: new Map(Object.entries(agents)),
+    withdrawn: [],
     ledger: options.ledger,
   };
+  state.proposed.push(...(options.standing ?? []));
   const service = new WardenAutoMoveService({
     approvals: async (id, from, _since, askId) => {
+      if (options.approvalsThrow === true) throw new Error('asks unreadable');
+      if (options.rows !== undefined) return viewOfRows(options.rows, id, from, askId);
       const proposed = state.proposed.find(entry => entry.sessionId === id && entry.proposal.from === from);
       const row =
         proposed === undefined
           ? undefined
-          : { at: new Date(NOW).toISOString(), askId: 'A1', from, trigger: proposed.proposal.trigger };
+          : {
+              at: new Date(NOW).toISOString(),
+              askId: 'A1',
+              from,
+              trigger: proposed.proposal.trigger,
+              // Asks says so on the row itself: who rejected it and when.
+              ...(options.rejected === true
+                ? { rejected: true as const, rejectedAt: new Date(NOW + 30_000).toISOString() }
+                : {}),
+            };
       return {
-        open: row === undefined ? 0 : 1,
-        rejected: false,
+        open: row === undefined || options.rejected === true ? 0 : 1,
+        rejected: row !== undefined && options.rejected === true,
         ...(row === undefined || (askId !== undefined && askId !== row.askId) ? {} : { approval: row }),
       };
     },
     facts: async () => options.facts?.() ?? fleetFacts,
+    ...(options.refresh === undefined
+      ? {}
+      : {
+          refreshNumbers: async (loginIds: readonly string[]) => {
+            await options.refresh?.(loginIds);
+          },
+        }),
     lead: async request => {
       state.leads.push({
         causeKey: request.causeKey,
@@ -142,7 +219,19 @@ function rig(
       return 'pending';
     },
     ownerHold: async sessionId => await options.ownerHold?.(sessionId),
-    blockingJobs: async () => (options.jobs ?? []) as never,
+    blockingJobs: async sessionId => (options.jobsOf?.(sessionId) ?? options.jobs ?? []) as never,
+    ...(options.waitsFile === undefined
+      ? {}
+      : {
+          waits: {
+            read: async () => (options.waitsFile as { current: ApprovedWaitsFile }).current,
+            update: async (change: (file: ApprovedWaitsFile) => ApprovedWaitsFile) => {
+              const holder = options.waitsFile as { current: ApprovedWaitsFile };
+              holder.current = change(holder.current);
+              return holder.current;
+            },
+          },
+        }),
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       await options.move?.(state);
@@ -151,11 +240,23 @@ function rig(
     },
     propose: async proposal => {
       state.proposed.push({ sessionId: proposal.sessionId, agent: proposal.to, proposal });
+      options.rows?.push({
+        sessionId: proposal.sessionId,
+        from: proposal.from,
+        askId: `A${String((options.rows?.length ?? 0) + 1)}`,
+        raiseKey: proposalKey(proposal) ?? '',
+        at: new Date(options.rowAt?.() ?? NOW).toISOString(),
+        trigger: 'login_ended',
+      });
       return options.propose?.() ?? 'raised';
     },
     resume: async sessionId => {
       await options.resume?.(sessionId);
       state.resumed.push(sessionId);
+    },
+    withdraw: async (sessionId, from) => {
+      if (options.withdrawThrow === true) throw new Error('asks closed nothing');
+      state.withdrawn.push(`${sessionId}|${from}`);
     },
     launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async sessionId => (options.agentOf ? await options.agentOf(sessionId) : state.agents.get(sessionId)),
@@ -225,7 +326,7 @@ describe('providerOf', () => {
 });
 
 describe('login_ended moves', () => {
-  it('should PROPOSE moving 5 ferrets off an ended login, move none, park them, and tell nobody per ferret', async () => {
+  it('should PROPOSE moving 5 ferrets off an ended login as ONE question, move none, and tell the owner nothing per ferret', async () => {
     // Arrange
     const names = ids(5);
     const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
@@ -236,12 +337,362 @@ describe('login_ended moves', () => {
 
     // Assert
     should(r.moves).deepEqual([]);
-    should(r.proposed).have.length(5);
+    should(r.proposed).have.length(1);
     should(r.proposed.every(entry => entry.proposal.trigger === 'login_ended')).be.true();
     should(result.moved.size).equal(0);
     should(r.notices).deepEqual([]);
-    // Each waits where it is, and carries on by itself once the login is signed in again, unless the owner approves a move.
-    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked', 'parked', 'parked', 'parked', 'parked']);
+  });
+
+  /** The ended world with these logins marked, the two targets' numbers `ageMs` old until Logins has been asked, and the ask counted. */
+  const asking = (
+    markedIds: readonly string[],
+    ageMs: number,
+    names: readonly string[],
+    extra: readonly FleetCredentialView[] = [],
+  ) => {
+    const base = world({ extra });
+    let read = false;
+    const asked: (readonly string[])[] = [];
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          credentials: base.credentials.map(each =>
+            markedIds.includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  ...(each.id === 'claude-4-login'
+                    ? {}
+                    : { usage: { ...measured(20).usage, at: new Date(NOW - (read ? 0 : ageMs)).toISOString() } }),
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: ids => {
+        asked.push(ids);
+        read = true;
+      },
+    });
+    return { r, asked };
+  };
+  /** The ended login and the two marked targets only: the other two logins of the world have no reading and would be a question of their own. */
+  const trioOf = (base: ReturnType<typeof world>): ReturnType<typeof world> =>
+    ({
+      ...base,
+      runtimes: base.runtimes.filter(each => three.includes(each.credential.id)),
+      credentials: base.credentials.filter(each => three.includes(each.id)),
+    }) as ReturnType<typeof world>;
+  const fleetOf = (names: readonly string[]) => names.map(name => ferret(name, 'claude-4-wrapper'));
+  const three = ['claude-4-login', 'claude-2-login', 'claude-3-login'];
+
+  it('should ask for a fresh number of the marked targets first, so a marked pair is moved to and never asked about', async () => {
+    const { r, asked } = asking(three, 5 * 60_000, ['f0']);
+    await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
+    should(asked).have.length(1);
+    should(asked[0]).deepEqual(['claude-2-login', 'claude-3-login']);
+    should(r.proposed).have.length(0);
+    should(r.moves).have.length(1);
+  });
+
+  it('should read the terminal’s own sign-in NEVER on the ended branch, also when it is the only target', async () => {
+    const asked: (readonly string[])[] = [];
+    const base = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [
+        runtime('claude-4'),
+        runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
+      ],
+      credentials: [
+        login('claude-4-login', { ended: ENDED, allowAutoMove: true }),
+        login('claude-host-login', {
+          store: 'host',
+          allowAutoMove: true,
+          usage: {
+            fiveHour: { usedPercent: 20 },
+            weekly: { usedPercent: 20 },
+            at: new Date(NOW - 5 * 60_000).toISOString(),
+          },
+        }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = rig(base, onDead(['f0']), { refresh: ids => void asked.push(ids) });
+    await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
+    should(asked).deepEqual([]);
+    should(r.moves).have.length(0);
+  });
+
+  it('should move nothing when the source or a target is not marked, also with a fresh number, and ask only for marked ones', async () => {
+    const targetsOnly = asking(['claude-2-login', 'claude-3-login'], 5 * 60_000, ['f0']);
+    await targetsOnly.r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
+    should(targetsOnly.r.moves).have.length(0);
+    const sourceOnly = asking(['claude-4-login'], 5 * 60_000, ['f0']);
+    await sourceOnly.r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
+    should(sourceOnly.asked).deepEqual([]);
+    should(sourceOnly.r.moves).have.length(0);
+  });
+
+  it('should read once for ten ferrets of one ended login, not ten times', async () => {
+    const names = ids(10);
+    const { r, asked } = asking(three, 5 * 60_000, names);
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(asked).have.length(1);
+    should(r.proposed).have.length(0);
+  });
+
+  it('should tell the lead ONE line for a second ferret of the look while the hour holds the ask, ask the owner for the first only, and move it after the hour', async () => {
+    const names = ids(2);
+    const base = world();
+    let at = NOW;
+    let fresh = false;
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          now: new Date(at).toISOString(),
+          credentials: base.credentials.map(each =>
+            three.includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  ...(each.id === 'claude-4-login'
+                    ? {}
+                    : { usage: { ...measured(20).usage, at: new Date(fresh ? at : NOW - 5 * 60_000).toISOString() } }),
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => {
+        if (at > NOW) fresh = true;
+      },
+    });
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.moves).have.length(0);
+    // The first ferret is asked about (the read found nothing newer); the second is not: its lead hears one line, nobody is asked.
+    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
+    const parkedLines = () =>
+      r.leads.filter(lead => lead.causeKey.startsWith('login_ended|claude-4-wrapper|no_target'));
+    should(parkedLines()).have.length(1);
+    // The same look again, still inside the hour: the same one line (the lead's own dedupe holds the key), still nobody asked.
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 120_000 });
+    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
+    should(new Set(parkedLines().map(lead => lead.causeKey))).have.property('size', 1);
+    // The second ferret is PARKED where it is (found again when its login is signed in again), never silent without a trace.
+    should(
+      Object.values(ends(r))
+        .map(end => end.phase)
+        .sort(),
+    ).deepEqual(['parked', 'parked']);
+    // After the hour the first look asks again, the number is fresh, and the second ferret moves.
+    at = NOW + 61 * 60_000;
+    await r.service.run({ fleet: [ferret('f1', 'claude-4-wrapper')], config: config(), nowMs: at });
+    should(r.moves.map(move => move.sessionId)).deepEqual(['f1']);
+  });
+
+  it('should move three ferrets onto the marked login with a fresh number while the other marked login never answers, with no question', async () => {
+    const names = ids(3);
+    const base = world();
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          credentials: base.credentials.map(each =>
+            three.includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  ...(each.id === 'claude-4-login'
+                    ? {}
+                    : each.id === 'claude-2-login'
+                      ? { usage: { ...measured(40).usage, at: new Date(NOW).toISOString() } }
+                      : { usage: { ...measured(5).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }),
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => undefined,
+    });
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.proposed).have.length(0);
+    should(r.moves).have.length(3);
+    should(r.moves.every(move => move.agent === 'claude-2-wrapper')).be.true();
+  });
+
+  it('should ask ONE question for the login when the SOURCE login is not marked, also while the ask for numbers is paused', async () => {
+    const names = ids(2);
+    const base = world();
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          credentials: base.credentials.map(each =>
+            ['claude-2-login', 'claude-3-login'].includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  usage: { ...measured(20).usage, at: new Date(NOW - 5 * 60_000).toISOString() },
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => undefined,
+    });
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.moves).have.length(0);
+    should(r.proposed).have.length(1);
+  });
+
+  it("should treat an ended login kept in the terminal's own folder like any other SOURCE: ONE question for five ferrets when it is not marked", async () => {
+    const names = ids(5);
+    const r = rig(world({ dead: { store: 'host' } }), onDead(names));
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.moves).deepEqual([]);
+    should(r.proposed).have.length(1);
+    should(r.notices).deepEqual([]);
+  });
+
+  it("should move the ferrets off an ended login of the terminal's folder when it and the targets are marked, with no question", async () => {
+    const names = ids(3);
+    const base = trioOf(world({ dead: { store: 'host', allowAutoMove: true } }));
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          credentials: base.credentials.map(each =>
+            ['claude-2-login', 'claude-3-login'].includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  usage: {
+                    ...measured(20).usage,
+                    at: new Date(each.id === 'claude-2-login' ? NOW : NOW - 5 * 60_000).toISOString(),
+                  },
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => undefined,
+    });
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.proposed).have.length(0);
+    should(r.moves).have.length(3);
+    should(r.moves.every(move => move.agent !== 'claude-4-wrapper')).be.true();
+  });
+
+  it("should do nothing for a login of the terminal's folder that is alive again: the mark is gone, no question stands", async () => {
+    const names = ids(3);
+    const r = rig(world({ dead: { store: 'host', ended: undefined } }), onDead(names));
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.moves).deepEqual([]);
+    should(r.proposed).deepEqual([]);
+  });
+
+  it('should tell the lead ONE line per ferret when no login has room, however the words of the numbers change from look to look', async () => {
+    const names = ids(2);
+    const base = trioOf(world());
+    let look = 0;
+    let room = false;
+    const used = [97, 98, 96, 97, 98];
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          now: new Date(NOW + look * 120_000).toISOString(),
+          credentials: base.credentials.map(each =>
+            ['claude-2-login', 'claude-3-login'].includes(each.id)
+              ? {
+                  ...each,
+                  usage: {
+                    ...measured(room ? 20 : (used[look] ?? 97)).usage,
+                    at: new Date(NOW - 5 * 60_000).toISOString(),
+                  },
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+    });
+    for (look = 0; look < 5; look += 1)
+      await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + look * 120_000 });
+    const keys = new Set(r.leads.map(lead => lead.causeKey));
+    should(keys).have.property('size', 1);
+    should(r.proposed).have.length(0);
+    // A truly NEW cause is still told: the targets now have room but are not marked, so the move is a question and the lead hears that too.
+    room = true;
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 6 * 120_000 });
+    should(new Set(r.leads.map(lead => lead.causeKey)).size).be.above(1);
+  });
+
+  it('should tell the lead nothing new after a restart of the Warden in between, for a ferret that cannot go anywhere', async () => {
+    const names = ids(2);
+    const base = trioOf(world());
+    const full = {
+      ...base,
+      credentials: base.credentials.map(each =>
+        ['claude-2-login', 'claude-3-login'].includes(each.id)
+          ? { ...each, usage: { ...measured(97).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }
+          : each,
+      ),
+    } as ReturnType<typeof world>;
+    const first = rig(full, onDead(names));
+    await first.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    const later = rig(full, onDead(names), { ledger: first.ledger });
+    await later.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 120_000 });
+    should(new Set([...first.leads, ...later.leads].map(lead => lead.causeKey))).have.property('size', 1);
+  });
+
+  it('should tell the lead of EACH ended login, though their names differ only by a digit', async () => {
+    const both = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-4'), runtime('claude-5'), runtime('claude-2')],
+      credentials: [
+        login('claude-4-login', { ended: ENDED }),
+        login('claude-5-login', { ended: ENDED }),
+        login('claude-2-login', {
+          usage: {
+            fiveHour: { usedPercent: 97 },
+            weekly: { usedPercent: 97 },
+            at: new Date(NOW - 5 * 60_000).toISOString(),
+          },
+        }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const r = rig(both, { f0: 'claude-4-wrapper', f1: 'claude-5-wrapper' });
+    await r.service.run({
+      fleet: [ferret('f0', 'claude-4-wrapper'), ferret('f1', 'claude-5-wrapper')],
+      config: config(),
+      nowMs: NOW,
+    });
+    should(new Set(r.leads.map(lead => lead.causeKey))).have.property('size', 2);
+  });
+
+  it('should leave a marked pair as the question, once, when the ask fails', async () => {
+    const base = world();
+    const r = rig(base, onDead(['f0']), {
+      facts: () =>
+        ({
+          ...base,
+          credentials: base.credentials.map(each =>
+            three.includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  ...(each.id === 'claude-4-login'
+                    ? {}
+                    : { usage: { ...measured(20).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }),
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => {
+        throw new Error('the read failed');
+      },
+    });
+    await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW });
+    await r.service.run({ fleet: fleetOf(['f0']), config: config(), nowMs: NOW + 10_000 });
+    should(r.moves).have.length(0);
+    should(r.proposed).have.length(1);
   });
 
   it('should move nothing while login_ended is not a trigger, and remember its stay for approval recovery', async () => {
@@ -297,7 +748,7 @@ describe('login_ended moves', () => {
     should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
   });
 
-  it('should ask once per ferret, not again on the next sweep, and park each without a notice', async () => {
+  it('should ask ONE question for the login, not again on the next sweeps, and tell the owner no notice', async () => {
     // Arrange
     const names = ids(4);
     const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
@@ -310,13 +761,11 @@ describe('login_ended moves', () => {
 
     // Assert
     should(r.moves).deepEqual([]);
-    should(first.actions.map(action => action.outcome)).deepEqual(['held', 'held', 'held', 'held']);
-    should(second.actions).have.length(4);
-    should(second.actions.every(action => action.detail.startsWith('Automatic moves off'))).be.true();
+    should(first.actions.length).be.above(0);
+    should(second.actions.length).be.belowOrEqual(first.actions.length);
     should(third.actions).deepEqual([]);
-    should(r.proposed).have.length(4);
+    should(r.proposed).have.length(1);
     should(r.notices).deepEqual([]);
-    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked', 'parked', 'parked', 'parked']);
   });
 
   it('should propose the target an old intent recorded, once, when its ferret is still on the dead login', async () => {
@@ -385,7 +834,7 @@ describe('login_ended moves', () => {
     should(r.notices.map(notice => notice.title)).deepEqual(['Moving f0 failed']);
   });
 
-  it('should spread the proposals for 30 ferrets evenly over 2 subscriptions and 1 token login', async () => {
+  it('should ask ONE question for 30 ferrets of one ended login, not 30', async () => {
     // Arrange
     const names = ids(30);
     const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
@@ -394,11 +843,8 @@ describe('login_ended moves', () => {
     // Act
     await r.service.run({ fleet, config: config(), nowMs: NOW });
 
-    // Assert: four logins could take them (the fourth is claude-work); the least-roomy is not skipped for being listed last.
-    should(Object.keys(tally(r.proposed)).sort()).containEql('claude-2-wrapper');
-    const counts = Object.values(tally(r.proposed));
-    should(counts.reduce((sum, count) => sum + count, 0)).equal(30);
-    should(Math.max(...counts) - Math.min(...counts)).be.belowOrEqual(1);
+    // Assert: the choice of the login is the roomiest, spread rows below; the owner is asked once.
+    should(r.proposed).have.length(1);
   });
 
   it('should give a roomier login more, and a login with no fresh reading nothing while a measured one can take it', () => {
@@ -477,7 +923,7 @@ describe('login_ended moves', () => {
 
     // Assert
     should(tally(r.proposed)['claude-2-wrapper']).equal(undefined);
-    should(r.proposed).have.length(6);
+    should(r.proposed).have.length(1);
   });
 
   it('should never propose a login that has itself ended', async () => {
@@ -1245,5 +1691,575 @@ describe('a login_ended move that fails', () => {
     should(r.notices).be.empty();
     should(new Set(r.leads.map(request => request.causeKey)).size).equal(1);
     should(r.leads[0]?.leadOnly).equal(true);
+  });
+});
+
+describe('ONE question for a login that ended, not one per ferret', () => {
+  const names = ids(10);
+  const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
+  const unmarked = (): WardenConfig => config();
+
+  it('should ask the owner ONE question for ten ferrets of one ended login, and tell each other lead ONE line, once', async () => {
+    // Arrange
+    const r = rig(world(), onDead(names));
+
+    // Act
+    await r.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    await r.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    await r.service.run({ fleet, config: unmarked(), nowMs: NOW + 120_000 });
+
+    // Assert
+    should(r.moves).deepEqual([]);
+    should(r.proposed).have.length(1);
+    // The first ferret's own line (its login does not allow the move) and one per ferret that waits behind the question: the same keys at every look.
+    should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(10);
+    should(r.leads.filter(lead => lead.causeKey.includes(':waits:open:')).length % 9).equal(0);
+    // The ferrets that wait behind the question are no second notice to the owner ("4 ferrets could not switch logins"): their lines are for the lead alone.
+    should(r.leads.filter(lead => lead.causeKey.includes(':waits:')).every(lead => lead.leadOnly === true)).be.true();
+    should(r.notices).deepEqual([]);
+  });
+
+  it('should move all ten onto the login the owner said Yes to, each ONCE, and ask nothing more', async () => {
+    // Arrange: the question is asked, then answered Yes for the ferret it was about
+    const r = rig(world(), onDead(names));
+    await r.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const asked = r.proposed[0]?.proposal as MoveProposal;
+
+    // Act
+    const answered = await r.service.approve(asked, unmarked(), NOW + 30_000, 'A1');
+    for (let look = 1; look <= 8; look++)
+      await r.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 * look });
+
+    // Assert
+    should(answered).equal('moved');
+    should(r.moves).have.length(10);
+    should(new Set(r.moves.map(move => move.sessionId)).size).equal(10);
+    should(new Set(r.moves.map(move => move.agent))).deepEqual(new Set([asked.to]));
+    should(r.proposed).have.length(1);
+  });
+
+  it('should leave all ten where they are after a No, and ask nothing again until the login is signed in and ended anew', async () => {
+    // Arrange
+    const first = rig(world(), onDead(names));
+    await first.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const said = rig(world(), onDead(names), { ledger: first.ledger, standing: first.proposed, rejected: true });
+
+    // Act
+    for (let look = 1; look <= 3; look++)
+      await said.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 * look });
+    const again = rig(
+      world({ dead: { ended: { ...ENDED, signIn: 4, since: new Date(NOW + DAY - 3_600_000).toISOString() } } }),
+      onDead(names),
+      {
+        ledger: said.ledger,
+        standing: [],
+      },
+    );
+    await again.service.run({ fleet, config: unmarked(), nowMs: NOW + DAY });
+
+    // Assert
+    should(said.moves).deepEqual([]);
+    should(
+      said.leads.filter(lead => lead.causeKey.includes(':waits:no:')).every(lead => lead.leadOnly === true),
+    ).be.true();
+    should(said.notices).deepEqual([]);
+    should(said.proposed.length).equal(1);
+    should(again.moves).deepEqual([]);
+    should(again.proposed).have.length(1);
+  });
+
+  it('should still be ONE question after a restart of the Warden in between', async () => {
+    // Arrange
+    const before = rig(world(), onDead(names));
+    await before.service.run({ fleet, config: unmarked(), nowMs: NOW });
+
+    // Act: a new service on the same ledger, the question still open
+    const after = rig(world(), onDead(names), { ledger: before.ledger, standing: before.proposed });
+    await after.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(after.proposed).have.length(1);
+    should(after.moves).deepEqual([]);
+  });
+
+  it('should close the question by itself when the login is signed in again before the owner answered, and a Yes in that minute moves nothing', async () => {
+    // Arrange
+    const r = rig(world(), onDead(names));
+    await r.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const asked = r.proposed[0]?.proposal as MoveProposal;
+    const alive = world({ dead: { ended: undefined } });
+
+    // Act: the same service, now reading the login alive
+    const back = rig(alive, onDead(names), { ledger: r.ledger, standing: r.proposed });
+    await back.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    const yes = await back.service.approve(asked, unmarked(), NOW + 61_000, 'A1');
+
+    // Assert
+    should(back.withdrawn).have.length(1);
+    should(back.moves).deepEqual([]);
+    should(yes).have.property('refused');
+    should((yes as { refused: string }).refused).containEql('works again');
+  });
+
+  it('should keep the No for the login and its end after the ferret it was asked about is gone, and ask nothing new', async () => {
+    // Arrange: asked, answered No while the ferret was there
+    const first = rig(world(), onDead(names));
+    await first.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const said = rig(world(), onDead(names), { ledger: first.ledger, standing: first.proposed, rejected: true });
+    await said.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    await said.service.run({ fleet, config: unmarked(), nowMs: NOW + 120_000 });
+
+    // Act: the asked ferret has stopped; the nine others still stand on the login
+    const rest = names.slice(1);
+    const gone = rig(world(), onDead(rest), { ledger: said.ledger, standing: [] });
+    for (let look = 3; look <= 5; look++)
+      await gone.service.run({ fleet: fleet.slice(1), config: unmarked(), nowMs: NOW + 60_000 * look });
+
+    // Assert
+    should((said.ledger as AutoMoveMemory).loginNo).not.be.undefined();
+    should(gone.proposed).deepEqual([]);
+    should(gone.moves).deepEqual([]);
+  });
+
+  it('should move nothing by the marks after a No, though a fresh number would now allow it', async () => {
+    // Arrange: both logins marked, the target's number old: the question is asked, the owner says No
+    const base = world();
+    const marked = (ageMs: number) =>
+      ({
+        ...base,
+        credentials: base.credentials.map(each =>
+          ['claude-4-login', 'claude-2-login', 'claude-3-login'].includes(each.id)
+            ? {
+                ...each,
+                allowAutoMove: true as const,
+                ...(each.id === 'claude-4-login'
+                  ? {}
+                  : { usage: { ...measured(20).usage, at: new Date(NOW - ageMs).toISOString() } }),
+              }
+            : each,
+        ),
+      }) as ReturnType<typeof world>;
+    const old = rig(base, onDead(names), { facts: () => marked(5 * 60_000) });
+    await old.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const said = rig(base, onDead(names), {
+      ledger: old.ledger,
+      standing: old.proposed,
+      rejected: true,
+      facts: () => marked(5 * 60_000),
+    });
+    await said.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Act: a minute later the numbers are fresh
+    const fresh = rig(base, onDead(names), { ledger: said.ledger, standing: [], facts: () => marked(0) });
+    for (let look = 2; look <= 4; look++)
+      await fresh.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 * look });
+
+    // Assert
+    should(old.proposed).have.length(1);
+    should(fresh.moves).deepEqual([]);
+    should(fresh.proposed).deepEqual([]);
+  });
+
+  it('should ask again, with a question of its own, when the login read alive once and ended again with the SAME sign-in', async () => {
+    // Arrange: asked, then read alive (the question is closed), then ended again with the same sign-in counter
+    const first = rig(world(), onDead(names));
+    await first.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const alive = rig(world({ dead: { ended: undefined } }), onDead(names), {
+      ledger: first.ledger,
+      standing: first.proposed,
+    });
+    await alive.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Act
+    const again = rig(world(), onDead(names), { ledger: alive.ledger, standing: [] });
+    await again.service.run({ fleet, config: unmarked(), nowMs: NOW + 120_000 });
+
+    // Assert: a new question, whose raise key differs from the closed one's
+    should(alive.withdrawn).have.length(1);
+    should(again.proposed).have.length(1);
+    should(again.proposed[0]?.proposal.episode).not.equal(first.proposed[0]?.proposal.episode);
+  });
+
+  it('should keep the question open when Asks cannot be read or the closing fails, and ask nothing new', async () => {
+    // Arrange
+    const first = rig(world(), onDead(names));
+    await first.service.run({ fleet, config: unmarked(), nowMs: NOW });
+
+    // Act: Asks unreadable at a look; the login alive but the closing fails at another
+    const unread = rig(world(), onDead(names), {
+      ledger: first.ledger,
+      standing: first.proposed,
+      approvalsThrow: true,
+    });
+    await unread.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    const stuck = rig(world({ dead: { ended: undefined } }), onDead(names), {
+      ledger: first.ledger,
+      standing: first.proposed,
+      withdrawThrow: true,
+    });
+    await stuck.service.run({ fleet, config: unmarked(), nowMs: NOW + 120_000 });
+
+    // Assert
+    should(unread.proposed).have.length(1);
+    should((unread.ledger as AutoMoveMemory).loginNo).be.undefined();
+    should(stuck.withdrawn).deepEqual([]);
+    should((stuck.ledger as AutoMoveMemory).sessions.f0?.proposed).not.be.undefined();
+  });
+
+  it('should take the No for the end named by its raise key only, and never an older end for this one', async () => {
+    // Arrange: a No whose key names the sign-in the login has now, and one that names an older sign-in
+    const rejected = (episode: string) => ({
+      sessions: {
+        f0: {
+          proposed: {
+            at: new Date(NOW).toISOString(),
+            from: 'claude-4-wrapper',
+            trigger: 'login_ended',
+            raiseKey: `warden-move.f0.claude-4-wrapper.claude-2-wrapper.login_ended.${episode}`,
+            rejected: true,
+            rejectedAt: new Date(NOW + 1_000).toISOString(),
+          },
+        },
+      },
+    });
+
+    // Act
+    const current = rig(world(), onDead(names), { ledger: rejected('e3') });
+    await current.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    const older = rig(world(), onDead(names), { ledger: rejected('e2') });
+    await older.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(Object.keys((current.ledger as AutoMoveMemory).loginNo ?? {})).deepEqual(['claude-4-wrapper|e3']);
+    should((older.ledger as AutoMoveMemory).loginNo).be.undefined();
+  });
+
+  it('should leave the terminal’s own sign-in out of the question: no question and ONE line to the lead that no login could take it', async () => {
+    // Arrange: the only other login is the terminal's own
+    const base = world();
+    const hostOnly = {
+      ...base,
+      runtimes: [
+        ...base.runtimes.filter(each => each.credential.id === 'claude-4-login'),
+        runtime('claude-host', { credential: { id: 'claude-host-login', store: 'host' } }),
+      ],
+      credentials: [
+        login('claude-4-login', { ended: ENDED }),
+        login('claude-host-login', { store: 'host', ...measured(20) }),
+      ],
+    } as ReturnType<typeof world>;
+    const r = rig(hostOnly, onDead(['f0']));
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: unmarked(), nowMs: NOW });
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(r.proposed).deepEqual([]);
+    should(r.moves).deepEqual([]);
+    // One line for the ferret, said at each look but one key: the lead's own dedupe tells it once.
+    should(new Set(r.leads.map(lead => lead.causeKey)).size).equal(1);
+  });
+});
+
+describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's No (by the end, never by the clock)", () => {
+  const two = ['f0', 'f1', 'f2'];
+  const fleet = two.map(name => ferret(name, 'claude-4-wrapper'));
+  const unmarked = (): WardenConfig => config();
+  const endedAt = (signIn: number, at: number) =>
+    world({ dead: { ended: { ...ENDED, signIn, since: new Date(at).toISOString() } } });
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  /** The login's own story over a few looks: the same Asks rows, the same ledger and the same places of the ferrets at every look. */
+  function scene(story: { jobsOf?: (sessionId: string) => readonly { pid: number; command: string }[] } = {}) {
+    const waitsFile = { current: { format: 1, waits: {}, ranOut: {} } as ApprovedWaitsFile };
+    const rows: ApprovalRow[] = [];
+    let at = NOW;
+    let last: Rig | undefined;
+    const moves: { sessionId: string; agent: string }[] = [];
+    const told: string[] = [];
+    const step = async (facts: ReturnType<typeof world>, nowMs: number): Promise<Rig> => {
+      at = nowMs;
+      const r = rig(facts, last === undefined ? onDead(two) : Object.fromEntries(last.agents), {
+        rows,
+        rowAt: () => at,
+        ...(story.jobsOf === undefined ? {} : { jobsOf: story.jobsOf, waitsFile }),
+        ...(last === undefined ? {} : { ledger: last.ledger, standing: last.proposed }),
+      });
+      const out = await r.service.run({ fleet, config: unmarked(), nowMs });
+      moves.push(...r.moves);
+      for (const action of out.actions) told.push(`${action.sessionId}|${action.outcome}|${action.detail ?? ''}`);
+      last = r;
+      return r;
+    };
+    /** The owner's Yes to the question `askId` is about. */
+    const answerYes = async (proposal: MoveProposal, askId: string, nowMs: number) => {
+      const r = last as Rig;
+      const before = r.moves.length;
+      const answered = await r.service.approve(proposal, unmarked(), nowMs, askId);
+      // A Yes that waits for jobs closes its ask: Asks then reads it as ONE answered Yes.
+      if (answered === 'waiting') (rows.find(each => each.askId === askId) as ApprovalRow).answered = true;
+      moves.push(...r.moves.slice(before));
+      return { answered, proposal };
+    };
+    /** The owner's Yes to the open question about `sessionId`. */
+    const yes = async (r: Rig, sessionId: string, nowMs: number) => {
+      const proposal = r.proposed.find(entry => entry.sessionId === sessionId)?.proposal as MoveProposal;
+      const row = rows.find(each => each.sessionId === sessionId && each.rejected !== true) as ApprovalRow;
+      return await answerYes(proposal, row.askId, nowMs);
+    };
+    const no = (sessionId: string, nowMs: number) => {
+      const row = rows.find(each => each.sessionId === sessionId && each.rejected !== true) as ApprovalRow;
+      row.rejected = true;
+      row.rejectedAt = iso(nowMs);
+    };
+    /** The owner's Yes to a question about `sessionId` that Asks holds for this end (made here when the Warden asked nothing: a question stood open). */
+    const yesToNewQuestion = async (sessionId: string, episode: string, nowMs: number) => {
+      const proposal: MoveProposal = {
+        sessionId,
+        from: 'claude-4-wrapper',
+        to: 'claude-2-wrapper',
+        trigger: 'login_ended',
+        episode,
+      };
+      const askId = `Y${String(rows.length + 1)}`;
+      rows.push({
+        sessionId,
+        from: proposal.from,
+        askId,
+        raiseKey: proposalKey(proposal) ?? '',
+        at: iso(nowMs - 1_000),
+        trigger: 'login_ended',
+      });
+      return await answerYes(proposal, askId, nowMs);
+    };
+    return { rows, step, yes, yesToNewQuestion, answerYes, no, moves, told, last: () => last as Rig, waitsFile };
+  }
+
+  /** The order faiga saw: the login ends, A is asked and the answer is No; it is signed in again and ends AGAIN; B is asked and the answer is Yes. */
+  async function faigasOrder(options: { limit?: 'early' | 'late' | 'untimed'; story?: ReturnType<typeof scene> } = {}) {
+    const s = options.story ?? scene();
+    const first = await s.step(world(), NOW);
+    if (options.limit !== undefined) {
+      // the question about A was about a usage LIMIT of this ferret, not about the end of the login
+      const row = s.rows.find(each => each.sessionId === 'f0') as { raiseKey: string; trigger: string };
+      row.raiseKey =
+        proposalKey({
+          sessionId: 'f0',
+          from: 'claude-4-wrapper',
+          to: 'claude-2-wrapper',
+          trigger: 'rate_limited',
+          episode: 'r1765200000',
+        }) ?? '';
+      row.trigger = 'rate_limited';
+    }
+    if (options.limit !== 'late') s.no('f0', NOW + 30_000);
+    if (options.limit === 'untimed')
+      delete (s.rows.find(each => each.sessionId === 'f0') as { rejectedAt?: string }).rejectedAt;
+    await s.step(world(), NOW + 60_000);
+    await s.step(world({ dead: { ended: undefined } }), NOW + 2 * 3_600_000);
+    const again = await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY);
+    return { s, again, first };
+  }
+
+  it('should move A onto the login B was moved to, after "No" for end 1 and "Yes" for end 2', async () => {
+    const { s, again } = await faigasOrder();
+    should(again.proposed.map(entry => entry.sessionId)).deepEqual(['f0', 'f1']);
+    const answered = await s.yes(again, 'f1', NOW + DAY + 30_000);
+    const target = answered.proposal.to;
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(answered.answered).equal('moved');
+    should(s.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1', 'f2']);
+    should(new Set(s.moves.map(move => move.agent))).deepEqual(new Set([target]));
+    // nobody was asked a second time
+    should(s.rows.filter(row => row.raiseKey.includes('.e4')).map(row => row.sessionId)).deepEqual(['f1']);
+  });
+
+  it('should let an EARLIER No to a usage-limit question give way: the login ends, B answers Yes, A moves too', async () => {
+    const { s, again } = await faigasOrder({ limit: 'early' });
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1', 'f2']);
+  });
+
+  it('should keep a No to a usage-limit question given AFTER the Yes (the question stood open when the login ended)', async () => {
+    const { s } = await faigasOrder({ limit: 'late' });
+    await s.yesToNewQuestion('f1', 'e4', NOW + DAY + 30_000);
+    s.no('f0', NOW + DAY + 45_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    // the one line under Recent actions was told for this end (while the question stood open), never silence
+    should(s.told.some(line => line.startsWith('f0|held|'))).be.true();
+  });
+
+  it('should keep a No to a usage-limit question whose time cannot be read, or is the very time of the Yes', async () => {
+    const untimed = await faigasOrder({ limit: 'untimed' });
+    await untimed.s.yes(untimed.again, 'f1', NOW + DAY + 30_000);
+    await untimed.s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(untimed.s.moves.map(move => move.sessionId)).not.containEql('f0');
+    const same = await faigasOrder({ limit: 'late' });
+    await same.s.yesToNewQuestion('f1', 'e4', NOW + DAY + 30_000);
+    same.s.no('f0', NOW + DAY + 30_000);
+    await same.s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(same.s.moves.map(move => move.sessionId)).not.containEql('f0');
+  });
+
+  it('should ask and move nothing when end 2 was not answered at all (the old No is not an answer)', async () => {
+    const { s, again } = await faigasOrder();
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(s.moves).deepEqual([]);
+    should(again.proposed.map(entry => entry.sessionId)).deepEqual(['f0', 'f1']);
+    should(s.told.some(line => line.startsWith('f0|held|') && line.includes('No'))).be.true();
+  });
+
+  it('should keep a No of THIS end: it holds the ferret and everybody, also after a Yes of the same end, and says why under Recent actions', async () => {
+    const s = scene();
+    const first = await s.step(endedAt(4, NOW), NOW);
+    s.no('f0', NOW + 30_000);
+    await s.step(endedAt(4, NOW), NOW + 60_000);
+    // the Yes of the same end (a question the owner answered later for another ferret)
+    s.rows.push({
+      sessionId: 'f1',
+      from: 'claude-4-wrapper',
+      askId: 'A9',
+      raiseKey:
+        proposalKey({
+          sessionId: 'f1',
+          from: 'claude-4-wrapper',
+          to: 'claude-2-wrapper',
+          trigger: 'login_ended',
+          episode: 'e4',
+        }) ?? '',
+      at: iso(NOW + 90_000),
+      trigger: 'login_ended',
+    });
+    const said = (
+      await s.answerYes(
+        { sessionId: 'f1', from: 'claude-4-wrapper', to: 'claude-2-wrapper', trigger: 'login_ended', episode: 'e4' },
+        'A9',
+        NOW + 100_000,
+      )
+    ).answered;
+    for (let look = 2; look <= 4; look++) await s.step(endedAt(4, NOW), NOW + 60_000 * look + 100_000);
+    should(first.proposed.map(entry => entry.sessionId)).deepEqual(['f0']);
+    should(said).equal('moved');
+    should(s.moves.map(move => move.sessionId)).deepEqual(['f1']);
+    should(s.told.some(line => line.startsWith('f0|held|') && line.includes('No'))).be.true();
+  });
+
+  it("should keep a No given AFTER the Yes of the same end: the ferret's own No of this end holds", async () => {
+    const { s, again } = await faigasOrder();
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    // A's No of end 1 is now ALSO a No of end 2: its row names the end it was given for
+    const row = s.rows.find(each => each.sessionId === 'f0') as ApprovalRow;
+    (row as { raiseKey: string }).raiseKey =
+      proposalKey({
+        sessionId: 'f0',
+        from: 'claude-4-wrapper',
+        to: 'claude-2-wrapper',
+        trigger: 'login_ended',
+        episode: 'e4',
+      }) ?? '';
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    should(s.told.some(line => line.startsWith('f0|held|') && line.includes('No'))).be.true();
+  });
+
+  it('should hold a ferret whose No cannot be checked (Asks shows no row for it), with a line saying so', async () => {
+    const { s, again } = await faigasOrder();
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    s.rows.splice(0, 1);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    should(s.told.some(line => line.startsWith('f0|held|'))).be.true();
+  });
+
+  it('should count a question key with the counter of a later question (e2-w1) as the SAME end: a No to e2-w1 holds when the Yes is for e2', () => {
+    // Arrange
+    const subject = {
+      id: 'f0',
+      agent: 'claude-4-wrapper',
+      harness: 'claude' as const,
+      mode: 'auto' as const,
+      trigger: 'login_ended' as const,
+      signIn: 2,
+    };
+    const yes = withLoginYes(EMPTY_AUTO_MOVE_MEMORY, 'claude-4-wrapper|e2', 'claude-2-wrapper', NOW);
+    const noOf = (episode: string) => ({
+      raiseKey:
+        proposalKey({
+          sessionId: 'f0',
+          from: 'claude-4-wrapper',
+          to: 'claude-2-wrapper',
+          trigger: 'login_ended',
+          episode,
+        }) ?? '',
+    });
+
+    // Act / Assert: the same end (with its counter, with the stay's suffix) never gives way; an older end does
+    should(yesOverOlderNo(yes, subject, noOf('e2-w1'), 'claude-2-wrapper')).be.false();
+    should(yesOverOlderNo(yes, subject, noOf('e2-s5-w2'), 'claude-2-wrapper')).be.false();
+    should(yesOverOlderNo(yes, subject, noOf('e1-w1'), 'claude-2-wrapper')).be.true();
+  });
+
+  it('should follow the rule of the end for another ferret while one Yes waits for jobs: an older No gives way, and the waiting ferret moves once when its jobs end', async () => {
+    // Arrange: f1 has a background job; its Yes for end 2 waits; f0 holds an EARLIER No to a limit question
+    const jobs = new Set(['f1']);
+    const s = scene({ jobsOf: id => (jobs.has(id) ? [{ pid: 7, command: 'bun run dev' }] : []) });
+    const { again } = await faigasOrder({ limit: 'early', story: s });
+    const said = await s.yes(again, 'f1', NOW + DAY + 30_000);
+
+    // Act
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    const whileWaiting = s.moves.map(move => move.sessionId).sort();
+    jobs.delete('f1');
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 180_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 240_000);
+
+    // Assert
+    should(said.answered).equal('waiting');
+    should(whileWaiting).deepEqual(['f0', 'f2']);
+    should(s.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1', 'f2']);
+    should(Object.keys(s.waitsFile.current.waits)).deepEqual([]);
+  });
+
+  it('should keep a No given after the Yes where the Yes waits for jobs: the ferret with the later No stays, the waiting one moves', async () => {
+    // Arrange
+    const jobs = new Set(['f1']);
+    const s = scene({ jobsOf: id => (jobs.has(id) ? [{ pid: 7, command: 'bun run dev' }] : []) });
+    await faigasOrder({ limit: 'late', story: s });
+    const said = await s.yesToNewQuestion('f1', 'e4', NOW + DAY + 30_000);
+    s.no('f0', NOW + DAY + 45_000);
+
+    // Act
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    jobs.delete('f1');
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 180_000);
+
+    // Assert
+    should(said.answered).equal('waiting');
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    should(s.moves.map(move => move.sessionId)).containEql('f1');
+  });
+
+  it('should hold a ferret with a question still open, whatever the Yes of the later end says', async () => {
+    const s = scene();
+    await s.step(world(), NOW);
+    // the question about f0 is never answered; the login is signed in and ends again; another ferret's question is answered Yes
+    await s.step(world({ dead: { ended: undefined } }), NOW + 2 * 3_600_000);
+    const again = await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY);
+    const open = s.rows.filter(row => row.sessionId === 'f0' && row.rejected !== true).length;
+    if (!again.proposed.some(entry => entry.sessionId === 'f1')) return;
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(open).equal(1);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
   });
 });

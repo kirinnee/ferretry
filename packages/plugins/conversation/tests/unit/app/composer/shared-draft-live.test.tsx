@@ -134,9 +134,9 @@ class FakeDaemon {
   };
 
   /** The daemon (or the network) ends a stream from its side. */
-  kill(stream: FakeStream): void {
+  kill(stream: FakeStream, code = 1006): void {
     this.drop(stream);
-    for (const closer of stream.closers) closer({ code: 1006, reason: 'gone' });
+    for (const closer of stream.closers) closer({ code, reason: 'gone' });
   }
 
   drop(stream: FakeStream): void {
@@ -391,6 +391,34 @@ describe('useSharedDraft', () => {
     const phoneAgain = daemonSide.queries.at(-1) as Record<string, string>;
     expect(firstOfPhone).toBeUndefined();
     expect(phoneAgain).toEqual({ generation: G, epoch: '0', rev: String(daemonSide.history.length) });
+    devices.unmount();
+  });
+
+  test('a box the page has no place for asks again every second, and what was typed meanwhile is there once', async () => {
+    const daemonSide = new FakeDaemon();
+    const devices = mountDevices(daemonSide, { phone: '' });
+    await settle();
+    devices.type('phone', 'one');
+    await settle();
+    daemonSide.kill(daemonSide.streams[0] as FakeStream, 4429);
+    for (let refused = 1; refused <= 4; refused += 1) {
+      await settle();
+      expect(devices.hooks.phone?.live).toBe(false);
+      devices.type('phone', `one${' two'.repeat(refused)}`);
+      run(() => devices.timers.advance(1_000));
+      expect(daemonSide.streams).toHaveLength(1 + refused);
+      // The page answers that it has no place before the daemon has said a word.
+      const next = daemonSide.streams[refused] as FakeStream;
+      next.alive = false;
+      await settle();
+      daemonSide.kill(next, 4429);
+    }
+    await settle();
+    run(() => devices.timers.advance(1_000));
+    await settle();
+    expect(devices.hooks.phone?.live).toBe(true);
+    expect(devices.texts.phone).toBe('one two two two two');
+    expect(daemonSide.text).toBe('one two two two two');
     devices.unmount();
   });
 

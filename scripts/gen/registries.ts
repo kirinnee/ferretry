@@ -726,7 +726,7 @@ const ACTION_KINDS = ['routes', 'sockets', 'agentTools', 'cli'] as const;
  */
 const EXTRA_SECTIONS = {
   actions: ['memberRoutes', 'app'],
-  ui: ['screens', 'panels', 'settings', 'renderers', 'layouts', 'themes'],
+  ui: ['screens', 'panels', 'settings', 'settables', 'renderers', 'layouts', 'themes'],
   hooks: ['takes', 'offers'],
   data: ['publishes', 'subscribes'],
 } as const;

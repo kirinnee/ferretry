@@ -140,17 +140,22 @@ function detailLines(view: FerretSummary, live: FerretLiveRead | undefined): str
   ];
 }
 
+/** The one line that says a ferret is parked on a question, beside its state (`idle` alone would read as "nothing needed"). */
+const QUESTION_LINE = '  waiting for you: a question stands';
+
 /** The single-ferret detail block printed by `status`, `start`, `resume` and `rename --json`-less answers. */
 export function renderFerret(
   view: FerretSummary,
   lastWords?: string,
   live?: FerretLiveRead,
   causes?: readonly CauseRecord[],
+  parked?: boolean,
 ): string[] {
   return [
     ferretHeadline(view),
     `  ${view.folder ?? `${view.machineFolder ?? ''} on a linked machine`}`,
     `  ${view.state} since ${view.stateAt}; started ${view.createdAt}`,
+    ...(parked === true ? [QUESTION_LINE] : []),
     ...detailLines(view, live),
     ...endedLines(view, lastWords),
     ...causeLines(causes),

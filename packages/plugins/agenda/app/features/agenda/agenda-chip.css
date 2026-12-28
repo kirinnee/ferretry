@@ -1,0 +1,223 @@
+/* THE AGENDA NUMBER: a tray icon and the number of what needs the owner, at the right end of the row under the message box
+   (`[data-dock-place="agenda"]`, kept by the composer); a dot on it while a new answer waits. Role tokens only, so every theme draws it from
+   its own palette. The row is 32px, a finger gets 44px (a coarse pointer): the button is as high as its row on a mouse. */
+.fy-agenda-number {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  min-width: 2rem;
+  margin: 0;
+  padding: 0 var(--gap-sm);
+  position: relative;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+/* WHEN SOMETHING WAITS the number is a BIG round badge (the owner's wish, 2026-12-28): at least 22px high,
+   bold 15px, filled in the colour of "needs you" (the accent; the warn colour when something is urgent, told apart by a "!" too), the text on it in the
+   role's own on-colour. The button keeps the row's height (28px, 32px on a phone, a finger gets 44px): the badge sits inside it and its width is its
+   own, so nothing beside it moves. Nothing waiting: no badge, as before. The exact colours are natalie's (the role tokens stand until her drawing). */
+.fy-agenda-number[data-tone='needs'],
+.fy-agenda-number[data-tone='urgent'] {
+  padding-inline: 6px;
+  color: var(--fg);
+}
+.fy-agenda-number__badge {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding-inline: 6px;
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 1;
+}
+.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__badge {
+  background: var(--warn);
+  color: var(--bg);
+}
+.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__badge::after {
+  content: '!';
+  margin-inline-start: 1px;
+}
+/* One gentle movement when the number of waiting items GROWS (set by the panel, only on a real rise, never at opening, reload, reconnect or when it
+   shrinks); under 600ms; none with reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .fy-agenda-number[data-grew='a'] {
+    animation: fy-agenda-number-grew-a 480ms ease-out;
+  }
+  .fy-agenda-number[data-grew='b'] {
+    animation: fy-agenda-number-grew-b 480ms ease-out;
+  }
+}
+@keyframes fy-agenda-number-grew-a {
+  40% {
+    transform: scale(1.18);
+  }
+}
+@keyframes fy-agenda-number-grew-b {
+  40% {
+    transform: scale(1.18);
+  }
+}
+.fy-agenda-number__n {
+  font-weight: var(--weight-strong);
+}
+.fy-agenda-number:hover,
+.fy-agenda-number[aria-expanded='true'] {
+  background: var(--accent-soft);
+}
+/* The badge is the call: the hover only lifts it a little, it never paints the 44px box over it. */
+.fy-agenda-number[data-tone='needs']:is(:hover, [aria-expanded='true']),
+.fy-agenda-number[data-tone='urgent']:is(:hover, [aria-expanded='true']) {
+  background: transparent;
+}
+.fy-agenda-number[data-tone='needs']:is(:hover, [aria-expanded='true']) .fy-agenda-number__badge,
+.fy-agenda-number[data-tone='urgent']:is(:hover, [aria-expanded='true']) .fy-agenda-number__badge {
+  filter: brightness(1.08);
+}
+.fy-agenda-number:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
+  outline-offset: 2px;
+}
+.fy-agenda-number__dot {
+  position: absolute;
+  top: 2px;
+  inset-inline-end: 2px;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-dot);
+  background: var(--accent);
+}
+/* The new answer is a green dot, 10px, on the badge's upper outer corner, with a line in the surface colour round it so it is clear on either ground. */
+.fy-agenda-number[data-tone='needs'] .fy-agenda-number__dot,
+.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__dot {
+  top: calc(50% - 16px);
+  inset-inline-end: 0;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  background: var(--ok);
+}
+@media (pointer: coarse) {
+  .fy-agenda-number {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* THE LIST THE CHIP OPENS: a zero-height anchor on top of the chip's row; the sheet grows upward from it, over the messages and never over
+   the message box. It stands under the app's dialogs and menus (50). */
+.fy-agenda-layer {
+  position: relative;
+  z-index: 30;
+  height: 0;
+}
+.fy-agenda-drawer {
+  position: absolute;
+  inset: auto 0 var(--gap-xs);
+  display: flex;
+  flex-direction: column;
+  max-height: min(26rem, calc(100dvh - 16rem));
+  min-height: 0;
+  overflow: hidden;
+  border: var(--stroke) solid var(--divider-color);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover, var(--shadow-lg));
+  color: var(--fg);
+  outline: none;
+}
+.fy-agenda-drawer__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  padding: var(--gap-xs) var(--gap-xs) var(--gap-xs) var(--gap-md);
+  border-bottom: var(--stroke) solid var(--divider-color);
+}
+.fy-agenda-drawer__title {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+.fy-agenda-drawer__count {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-agenda-drawer__count[data-needs] {
+  padding: 0 var(--gap-sm);
+  border-radius: var(--radius-badge);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.kt-btn.fy-agenda-drawer__close {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+.fy-agenda-drawer__list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--gap-sm);
+}
+/* More rows below: a soft edge at the foot, only while there are. */
+.fy-agenda-drawer__list[data-more]::after {
+  position: sticky;
+  bottom: calc(-1 * var(--gap-sm));
+  flex: none;
+  height: 2rem;
+  margin: -2rem calc(-1 * var(--gap-sm)) calc(-1 * var(--gap-sm));
+  background: linear-gradient(to top, var(--surface), transparent);
+  content: '';
+  pointer-events: none;
+}
+/* The messages behind it, dimmed: the layer draws this itself over the log's box (placed by `agenda-drawer.tsx`), so the head, the chip and the message box stay clear.
+   A press on it closes the list. It sits under the sheet (the sheet comes later in the layer). */
+.fy-agenda-dim {
+  position: absolute;
+  background: var(--scrim);
+  pointer-events: auto;
+}
+.fy-agenda-dim[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fy-agenda-drawer {
+    animation: fy-agenda-open 160ms ease-out;
+  }
+}
+@keyframes fy-agenda-open {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

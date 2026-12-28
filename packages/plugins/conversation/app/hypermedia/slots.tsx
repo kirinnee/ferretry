@@ -1,13 +1,14 @@
 import {
+  CodeCopy,
   type CodeNode,
   decoratedCodeNodes,
-  highlightToHtml,
   REFERENCE_ARCHIVED_ATTRIBUTE,
   referenceIdentity,
   referenceTitle,
   revalidateReference,
+  useHighlight,
 } from '@ferretry/app';
-import { ExternalLink } from '@ferretry/app/ui';
+import { TextLink } from '@ferretry/app/ui';
 import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-hypermedia/react/strict';
 import type { MouseEvent, ReactNode } from 'react';
 import { type ReferenceProof, referenceClick, useReferenceProof } from './reference-proof.tsx';
@@ -18,10 +19,13 @@ import { type ReferenceProof, referenceClick, useReferenceProof } from './refere
  * They are module-level components, never rebuilt, so a re-render of a message never remounts what they drew.
  */
 
+/** A modified or non-primary press is the reader asking the browser for a new tab: it is never taken. */
+const browserKeeps = (event: MouseEvent<HTMLAnchorElement>): boolean =>
+  event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
 /** A link to a heading of the SAME message scrolls to it; it does not touch the address bar or the app's router. */
 function jumpToHeading(event: MouseEvent<HTMLAnchorElement>): void {
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-    return;
+  if (browserKeeps(event)) return;
   const id = decodeURIComponent((event.currentTarget.getAttribute('href') ?? '').slice(1));
   const heading = id === '' ? null : event.currentTarget.ownerDocument.getElementById(id);
   if (heading === null) return;
@@ -78,9 +82,26 @@ function HypermediaLink({ href, title, external, children }: LinkSlotProps) {
   const proof = useReferenceProof();
   if (external)
     return (
-      <ExternalLink href={href} title={title}>
+      <TextLink href={href} title={title}>
         {children}
-      </ExternalLink>
+      </TextLink>
+    );
+  // A page of the document this text is a page of: only that document can say so (`ReferenceSurface.pageLink`).
+  const page = href.startsWith('#') ? null : (proof?.pageLink?.(href) ?? null);
+  if (page !== null)
+    return (
+      <a
+        className="fy-page-link"
+        href={page.href}
+        onClick={event => {
+          if (browserKeeps(event)) return;
+          event.preventDefault();
+          page.open();
+        }}
+        title={title ?? page.title}
+      >
+        {children}
+      </a>
     );
   // The URL policy lets through only `#anchor` besides the outside web (and, in a file, a relative path); anything else is text.
   if (!href.startsWith('#'))
@@ -191,16 +212,17 @@ function decorated(proof: ReferenceProof | null, code: string, html: string | nu
 export function HypermediaCode({ lang, text }: CodeSlotProps) {
   const proof = useReferenceProof();
   const language = lang.toLowerCase();
-  const html = highlightToHtml(text, language);
+  const html = useHighlight(language)(text, language);
   const nodes = decorated(proof, text, html) ?? (html === null ? null : nodesOfMarkup(html, text));
   return (
-    <div className="code-block">
+    <div className="code-block fy-code">
       {lang === '' ? null : <span className="code-lang">{lang}</span>}
       <pre className="ch-pre">
         <code className={html === null ? undefined : `hljs language-${language}`}>
           {nodes === null ? text : <CodeNodes nodes={nodes} path="code" proof={proof} />}
         </code>
       </pre>
+      <CodeCopy text={text} />
     </div>
   );
 }

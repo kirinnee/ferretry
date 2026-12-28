@@ -40,6 +40,8 @@ export interface LatestSource {
 export interface RunRequest {
   readonly program: string;
   readonly args: readonly string[];
+  /** Variables added to the child's environment for this one run. */
+  readonly env?: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
 }
 

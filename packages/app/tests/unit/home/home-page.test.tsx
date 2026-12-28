@@ -160,6 +160,34 @@ describe('a computer’s first page', () => {
     await view.unmount();
   });
 
+  test('a ferret that just asked something is said, never "nothing" and never "checking"', async () => {
+    const { view, settle, page } = await opened();
+    await interact(() => (page().querySelector('[data-needs] button') as HTMLElement).click());
+    await settle();
+    await interact(() => later?.({ reading: true, held: true, drawn: 0 }));
+    expect(page().textContent).toContain('A ferret just asked something');
+    expect(page().textContent).not.toContain('Nothing needs you');
+    expect(page().textContent).not.toContain('Checking what needs you');
+    await interact(() => later?.(0));
+    expect(page().textContent).toContain('Nothing needs you right now.');
+    await view.unmount();
+  });
+
+  test('a ferret that just asked something is said beside other notices too, not only when the box is empty', async () => {
+    const { view, settle, page } = await opened();
+    await settle();
+    const card = page().querySelector('[data-needs]') as HTMLElement;
+    expect(card.hidden, 'another notice stands in the box').toBe(false);
+    expect(page().textContent).not.toContain('A ferret just asked something');
+    await interact(() => later?.({ reading: true, held: true, drawn: 0 }));
+    expect(card.textContent).toContain('Claude is signed out');
+    expect(page().textContent).toContain('A ferret just asked something');
+    expect(page().textContent).not.toContain('Nothing needs you');
+    await interact(() => later?.(0));
+    expect(page().textContent).not.toContain('A ferret just asked something');
+    await view.unmount();
+  });
+
   test('a panel whose code still loads holds the all-clear back', async () => {
     arrives = 'loading';
     const { view, settle, page } = await opened();
@@ -209,6 +237,9 @@ describe('a computer’s first page', () => {
   test('keeps a place for what any plugin still puts in `daemon.status`, and draws each home place once', async () => {
     const { view, page } = await opened();
     expect(page().querySelectorAll('[data-testid="other"]').length).toBe(1);
+    // It stands over the columns, in the head (the first-run steps' line), never among them.
+    expect(page().querySelector('.fy-home__head [data-area="more"] [data-testid="other"]')).not.toBeNull();
+    expect(page().querySelector('.fy-home__columns [data-testid="other"]')).toBeNull();
     expect(page().querySelector('[data-area="left"]')?.textContent).toContain('What is left');
     await view.unmount();
   });
@@ -216,7 +247,7 @@ describe('a computer’s first page', () => {
 
 describe('the count of what needs the person', () => {
   test('adds the lines, and keeps "still reading" and "could not read" apart from none', () => {
-    expect(totalOf(new Map())).toEqual({ count: 0, reading: false, failed: [] });
+    expect(totalOf(new Map())).toEqual({ count: 0, reading: false, held: false, failed: [] });
     expect(
       totalOf(
         new Map<string, NeedsAnswer>([
@@ -226,7 +257,18 @@ describe('the count of what needs the person', () => {
           ['d', 1],
         ]),
       ),
-    ).toEqual({ count: 3, reading: true, failed: ['sign-ins'] });
+    ).toEqual({ count: 3, reading: true, held: false, failed: ['sign-ins'] });
+  });
+
+  test('says a ferret just asked something when one panel does, whatever else it says', () => {
+    expect(
+      totalOf(
+        new Map<string, NeedsAnswer>([
+          ['a', 0],
+          ['b', { reading: true, held: true, drawn: 0 }],
+        ]),
+      ),
+    ).toEqual({ count: 0, reading: true, held: true, failed: [] });
   });
 
   test('counts the lines that stand although something could not be checked', () => {
@@ -237,7 +279,7 @@ describe('the count of what needs the person', () => {
           ['b', { failed: 'requests', drawn: 2 }],
         ]),
       ),
-    ).toEqual({ count: 3, reading: false, failed: ['requests'] });
+    ).toEqual({ count: 3, reading: false, held: false, failed: ['requests'] });
   });
 
   test('lines that stand while more is read, or from an old answer, are counted and hold the all-clear back', () => {
@@ -249,7 +291,7 @@ describe('the count of what needs the person', () => {
           ['c', { drawn: 2, asks: 2 }],
         ]),
       ),
-    ).toEqual({ count: 3, reading: true, failed: ['sign-ins'] });
+    ).toEqual({ count: 3, reading: true, held: false, failed: ['sign-ins'] });
   });
 
   test('one that should speak and has not is never "none", and its own word wins', () => {
@@ -257,7 +299,7 @@ describe('the count of what needs the person', () => {
       ['a', undefined],
       ['b', { failed: 'Logins' }],
     ]);
-    expect(totalOf(new Map(), expected)).toEqual({ count: 0, reading: true, failed: ['Logins'] });
+    expect(totalOf(new Map(), expected)).toEqual({ count: 0, reading: true, held: false, failed: ['Logins'] });
     expect(
       totalOf(
         new Map<string, NeedsAnswer>([
@@ -266,6 +308,6 @@ describe('the count of what needs the person', () => {
         ]),
         expected,
       ),
-    ).toEqual({ count: 2, reading: false, failed: [] });
+    ).toEqual({ count: 2, reading: false, held: false, failed: [] });
   });
 });

@@ -3,17 +3,20 @@
  * following a redirect, and never logging. A request can carry a token or a device code, so a failure is a short code
  * for its KIND (a timeout, a DNS name error), never the address, the message or the body.
  */
-import { type EchoMask, echoMask, maskJson, maskText } from '@ferretry/core-vault/contract';
+import { type EchoMask, echoMask, maskText } from '@ferretry/core-vault/contract';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { GIT_ACCOUNT_CODES, type GitApiHeaders } from '../../contract/index.ts';
 import type {
+  GithubFileRequest,
+  GithubFileResponse,
   GithubHttp,
   GithubLogRequest,
   GithubLogResponse,
   GithubRequest,
   GithubResponse,
 } from '../lib/github-http.ts';
+import { FILE_MASK_LIMITS, maskAnswer } from './file-mask.ts';
 import { maskLog } from './log-mask.ts';
 
 const TIMEOUT_MS = 15_000;
@@ -33,9 +36,14 @@ const ALLOWED = [
 /** A log is read to its end only up to this much, however long GitHub keeps going. */
 const MAX_LOG_READ_BYTES = 64 * 1024 * 1024;
 const LOG_TIMEOUT_MS = 60_000;
+/** A picture of 5 MB on a slow line; an answer in JSON is far smaller. */
+const FILE_TIMEOUT_MS = 30_000;
 /** The logs endpoint, and where the redirect it answers may lead (whole-label suffixes, mirrored by `GIT_JOB_LOG_HOSTS`). */
 const LOG_PATH = /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/actions\/jobs\/[0-9]{1,20}\/logs$/u;
 const LOG_HOST_SUFFIXES = ['.actions.githubusercontent.com', '.blob.core.windows.net'] as const;
+/** One file of a repository at one full commit: the only place raw bytes are read from. */
+const FILE_PATH = /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/contents(?:\/[A-Za-z0-9._~!'()*%-]+)+$/u;
+const FILE_QUERY = /^\?ref=[0-9a-f]{40,64}$/u;
 /** `PUT /repos/{owner}/{repo}/pulls/{n}/merge`: the only PUT this adapter sends. */
 const MERGE_PATH = /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/pulls\/[1-9][0-9]{0,9}\/merge$/u;
 const SAFE_QUERY = /^\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,1024}$/u;
@@ -46,18 +54,19 @@ function transportReason(error: unknown): string {
   return typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{1,63}$/u.test(code) ? code : 'UNKNOWN';
 }
 
-async function boundedText(response: Response): Promise<string> {
+/** A body whole, or `undefined` once it is longer than `most`: the reading stops there. */
+async function boundedBytes(response: Response, most: number): Promise<Uint8Array | undefined> {
   const reader = response.body?.getReader();
-  if (reader === undefined) return '';
+  if (reader === undefined) return new Uint8Array(0);
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BYTES) {
+    if (size > most) {
       await reader.cancel();
-      throw new ApiError(502, 'GitHub answered with too much data', GIT_ACCOUNT_CODES.providerUnreachable);
+      return undefined;
     }
     chunks.push(value);
   }
@@ -67,6 +76,13 @@ async function boundedText(response: Response): Promise<string> {
     whole.set(chunk, at);
     at += chunk.byteLength;
   }
+  return whole;
+}
+
+async function boundedText(response: Response): Promise<string> {
+  const whole = await boundedBytes(response, MAX_BYTES);
+  if (whole === undefined)
+    throw new ApiError(502, 'GitHub answered with too much data', GIT_ACCOUNT_CODES.providerUnreachable);
   return new TextDecoder().decode(whole);
 }
 
@@ -145,7 +161,11 @@ async function tailOf(
 }
 
 export class FetchGithubHttp implements GithubHttp {
-  constructor(private readonly network: FetchPort) {}
+  /** `breathe` gives the daemon its turn while a long file is checked: it comes from the kernel's clock. */
+  constructor(
+    private readonly network: FetchPort,
+    private readonly breathe: () => Promise<void>,
+  ) {}
 
   async logText(request: GithubLogRequest): Promise<GithubLogResponse> {
     const url = new URL(request.url);
@@ -234,6 +254,60 @@ export class FetchGithubHttp implements GithubHttp {
     };
   }
 
+  async fileBytes(request: GithubFileRequest): Promise<GithubFileResponse> {
+    const url = new URL(request.url);
+    // The address must come out of the parser as it went in: a `..` it resolved away would name another file, or another door.
+    if (
+      url.href !== request.url ||
+      url.origin !== 'https://api.github.com' ||
+      !FILE_PATH.test(url.pathname) ||
+      !FILE_QUERY.test(url.search)
+    )
+      throw new TypeError('git-accounts: a file request outside the GitHub allow-list');
+    const unreachable = (error: unknown): ApiError =>
+      new ApiError(
+        502,
+        `GitHub could not be reached (${transportReason(error)})`,
+        GIT_ACCOUNT_CODES.providerUnreachable,
+      );
+    let response: Response;
+    try {
+      response = await this.network.request(url, {
+        method: 'GET',
+        headers: {
+          accept: 'application/vnd.github.raw+json',
+          authorization: `Bearer ${request.bearer}`,
+          'user-agent': USER_AGENT,
+          'x-github-api-version': '2022-11-28',
+        },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw unreachable(error);
+    }
+    request.onApiStatus(response.status);
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      return { status: response.status };
+    }
+    let bytes: Uint8Array | undefined;
+    try {
+      bytes = await boundedBytes(response, request.maxBytes);
+    } catch (error) {
+      throw unreachable(error);
+    }
+    if (bytes === undefined) return { status: 200 };
+    // Bytes are no JSON the check above could read; a file that holds what was sent, as it was sent, is refused whole.
+    if (Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes(request.bearer))
+      throw new ApiError(
+        502,
+        'GitHub answered with something that is not passed on',
+        GIT_ACCOUNT_CODES.providerRefused,
+      );
+    return { status: 200, bytes };
+  }
+
   async request(request: GithubRequest): Promise<GithubResponse> {
     const url = new URL(request.url);
     const rule = ALLOWED.find(
@@ -288,7 +362,10 @@ export class FetchGithubHttp implements GithubHttp {
     let parsed: unknown;
     if (text.trim() !== '') {
       try {
-        parsed = JSON.parse(around === undefined ? text : maskJson(text, around));
+        parsed =
+          around === undefined
+            ? JSON.parse(text)
+            : await maskAnswer(text, around, { ...FILE_MASK_LIMITS, breathe: this.breathe });
       } catch (error) {
         if (error instanceof SyntaxError) parsed = null;
         else

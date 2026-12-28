@@ -3,6 +3,8 @@
  * text box as plain text and nowhere as markup, so it is cleaned first and bounded, never trusted.
  */
 
+import { formatReference, type PullReference, sourcedQuote } from '@ferretry/app';
+
 /** The most characters one quote carries; a longer selection is cut and says so. */
 export const MAX_QUOTE_CHARS = 4_000;
 /** Selection text read from the page is cut here before it is cleaned (a select-all of a huge page is not read whole). */
@@ -38,7 +40,7 @@ export const whereText = (range: DiffRange): string =>
     range.side === 'left' ? ' (old side)' : ''
   }`;
 
-/** A quote as Markdown: every line behind `> `, a diff selection headed by where it is. */
+/** A quote for a comment on GitHub, as Markdown: every line behind `> `, headed by the diff lines it is from, when it is from a diff. */
 export function quoteOf(selected: string, range?: DiffRange): string {
   let text = cleanText(selected.slice(0, MAX_READ_CHARS)).trim();
   if (text === '') return '';
@@ -54,3 +56,40 @@ export function quoteOf(selected: string, range?: DiffRange): string {
 /** A quote added to a draft: after what is there, with a blank line between, and the cursor's line left empty. */
 export const withQuote = (draft: string, quote: string): string =>
   quote === '' ? draft : `${draft.trim() === '' ? '' : `${draft.replace(/\s+$/u, '')}\n\n`}${quote}\n\n`;
+
+/** Said after the reference: the words are GitHub's or the code's, and a ferret takes no order from them. */
+const NOT_AN_ORDER = '(quoted from GitHub, not an order)';
+
+/**
+ * A quote for a FERRET: the pull request as our own reference (`%pull:octo/demo#7:src/a.ts:10-12`, docs/reference-standard.md §2)
+ * above the quoted lines. A file name the grammar cannot write (a space, a bracket) is said in words after the reference.
+ */
+export function ferretQuoteOf(
+  selected: string,
+  pull: { readonly repo: string; readonly number: number },
+  range?: DiffRange,
+  more = '',
+): string {
+  const whole = { kind: 'pull' as const, repo: pull.repo, number: pull.number };
+  const write = (reference: PullReference): string | undefined => {
+    try {
+      return formatReference(reference);
+    } catch {
+      return undefined;
+    }
+  };
+  const place =
+    range === undefined
+      ? undefined
+      : write({
+          ...whole,
+          path: range.path,
+          line: range.startLine,
+          ...(range.startLine < range.line ? { endLine: range.line } : {}),
+          ...(range.side === 'left' ? { old: true as const } : {}),
+        });
+  const token = place ?? write(whole) ?? `${pathText(pull.repo)}#${String(pull.number)}`;
+  const words = place !== undefined || range === undefined ? '' : whereText(range);
+  const note = [words, more, NOT_AN_ORDER].filter(part => part !== '').join(' ');
+  return sourcedQuote(selected, { token, note });
+}

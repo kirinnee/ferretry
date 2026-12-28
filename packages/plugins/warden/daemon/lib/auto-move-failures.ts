@@ -1,4 +1,5 @@
 import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { recordedKeyOfWord } from '@ferretry/core-ferrets/contract';
 import {
   AGENDA_PUSH_TITLE_LENGTH,
   clipAtWord,
@@ -47,6 +48,8 @@ export interface FailedFacts {
   readonly episode?: string;
   /** The other logins that were looked at, and why none could take it. */
   readonly looked?: string;
+  /** The move was refused for good (the conversation cannot be resumed on another login): no command to switch it is offered. */
+  readonly never?: true;
 }
 
 const KINDS: readonly FailedKind[] = ['waiting', 'failed'];
@@ -65,6 +68,7 @@ export const entryOf = (agent: string, detail: string, facts: FailedFacts | unde
   facts?.episode ?? '',
   facts?.trigger ?? '',
   facts?.looked ?? '',
+  facts?.never === true ? 'never' : '',
 ];
 
 type Resumes = 'yes' | 'no' | 'unknown';
@@ -82,6 +86,8 @@ interface FailedRow {
   readonly episode: string;
   readonly trigger: string;
   readonly looked: string;
+  /** Refused for good: the one reason is the harness's own sentence, and no switch command is shown. */
+  readonly never?: true;
   readonly midTurn: boolean;
   readonly candidate?: string;
   /** The ferret could not be read this time: it is shown as it was stored. */
@@ -104,6 +110,7 @@ const listedOf = (
     episode: entry[5] ?? '',
     trigger: entry[6] ?? '',
     looked: entry[7] ?? '',
+    ...(entry[8] === 'never' ? { never: true as const } : {}),
   };
 };
 
@@ -155,11 +162,18 @@ export const NO_OTHER_LOGIN = 'none';
 const REASON_LENGTH = 240;
 const NO_RESET_TIME = 'Its reset time is not known.';
 
+/**
+ * The program a harness name belongs to, read through Ferrets' one table (`claude` and `claude-code` are the same program): a real home lists
+ * its logins as `claude-code` where a session records `claude`, so a count of "logins of this kind" must treat them as one or it says
+ * "no other login" when there are two. A word the table does not know is its own program.
+ */
+export const harnessFamily = (harness: string): string => recordedKeyOfWord(harness) ?? harness;
+
 /** What a ferret is waiting on, in the owner's words. */
 const waitingOn = (trigger: string, switchable: boolean): string =>
   trigger === 'budget_exceeded'
-    ? `its login passed its spend budget${switchable ? '.' : ' and no other login is free.'}`
-    : `its login hit its usage limit${switchable ? '.' : ' and no other login is free.'}`;
+    ? `its login passed its spend budget${switchable ? '.' : ' and the Warden did not move it.'}`
+    : `its login hit its usage limit${switchable ? '.' : ' and the Warden did not move it.'}`;
 
 /** The same member for the same ferret and the same limit; a new limit of the same ferret is a new member. */
 const memberOf = (row: Pick<FailedRow, 'id' | 'episode'>): string =>
@@ -191,24 +205,32 @@ function autoMoveFailedWords(
   const passed = (row: FailedRow): boolean => row.resetAtMs !== undefined && row.resetAtMs <= nowMs;
   const timed = (row: FailedRow): string => dayTimeOf(row.resetAtMs ?? nowMs, zone);
   let why: string;
+  // The first line already says when they go on (or that the time passed or is unknown): a ferret's own point then says only the cause.
+  let timeSaid = false;
   if (failed) {
-    const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn);
-    const turn = rows.some(row => row.midTurn);
+    const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn && row.never !== true);
+    const turn = rows.some(row => row.midTurn && row.never !== true);
     why =
-      count === 1
-        ? turn
-          ? only?.candidate === undefined
-            ? 'It stays where it is until its turn ends.'
-            : 'It stays where it is until its turn ends. Then it can switch.'
-          : switchable
-            ? 'It stays where it is. Switch it with the command below, or wait.'
-            : 'It stays where it is. The reason is below.'
-        : switchable
-          ? 'They stay where they are. Switch any of them with the command below, or wait.'
-          : 'They stay where they are. The reasons are below.';
+      count === 1 && only?.never === true
+        ? // An ended login has no limit to reset: it waits to be signed in again.
+          `It stays where it is until ${only.trigger === 'login_ended' ? 'its login is signed in again' : `its limit resets${ahead(only) === undefined ? '' : ` (${timed(only)})`}`}. This chat cannot move to another login. The reason is below.`
+        : rows.every(row => row.never === true)
+          ? `They stay where they are${rows.every(row => row.trigger === 'login_ended') ? ' until their login is signed in again' : rows.some(row => row.trigger === 'login_ended') ? '' : ' until their limits reset'}. These chats cannot move to another login. The reasons are below.`
+          : count === 1
+            ? turn
+              ? only?.candidate === undefined
+                ? 'It stays where it is until its turn ends.'
+                : 'It stays where it is until its turn ends. Then it can switch.'
+              : switchable
+                ? 'It stays where it is. Switch it with the command below, or wait.'
+                : 'It stays where it is. The reason is below.'
+            : switchable
+              ? 'They stay where they are. Switch any of them with the command below, or wait.'
+              : 'They stay where they are. The reasons are below.';
   } else if (rows.some(row => row.kind === 'failed')) {
     why = 'Some wait for their login and some could not switch. Each is described below.';
   } else if (rows.every(passed)) {
+    timeSaid = true;
     // A time that passed is no proof that the ferret went on: say what to do, not that it did.
     why =
       count === 1
@@ -217,6 +239,7 @@ function autoMoveFailedWords(
   } else if (rows.some(passed)) {
     why = 'Some reset times have passed. Each ferret is described below.';
   } else if (rows.every(row => row.resetAtMs === undefined)) {
+    timeSaid = true;
     // Without a reset time the Warden resumes nothing by itself (`resumeAtReset`), so nothing is promised.
     why =
       count === 1
@@ -227,6 +250,7 @@ function autoMoveFailedWords(
     const times = new Set(rows.map(row => ahead(row)));
     const [one] = [...times];
     const at = times.size === 1 && one !== undefined ? dayTimeOf(one, zone) : undefined;
+    timeSaid = at !== undefined && (count === 1 || rows.every(row => row.resumes === 'yes'));
     if (rows.every(row => row.resumes === 'yes')) {
       why =
         at !== undefined
@@ -245,27 +269,36 @@ function autoMoveFailedWords(
     const name = row.name === undefined ? `A ferret (\`${row.id}\`)` : ferretInTitle(row.name);
     const lead = `${name} on \`${row.agent}\`:`;
     if (row.kind === 'waiting') {
-      const when = passed(row)
-        ? 'Its reset time has passed. Start it again if it has not gone on.'
-        : ahead(row) !== undefined
-          ? row.resumes === 'yes'
-            ? `It goes on ${timed(row)}.`
-            : row.resumes === 'no'
-              ? `Start it again after ${timed(row)}.`
-              : `Its login resets ${timed(row)}.`
-          : `${NO_RESET_TIME} Start it again if it does not go on.`;
-      lines.push(`${lead} ${waitingOn(row.trigger, row.candidate !== undefined)} ${when}`);
+      const when = timeSaid
+        ? undefined
+        : passed(row)
+          ? 'Its reset time has passed. Start it again if it has not gone on.'
+          : ahead(row) !== undefined
+            ? row.resumes === 'yes'
+              ? `It goes on ${timed(row)}.`
+              : row.resumes === 'no'
+                ? `Start it again after ${timed(row)}.`
+                : `Its login resets ${timed(row)}.`
+            : `${NO_RESET_TIME} Start it again if it does not go on.`;
+      const cause = `${lead} ${waitingOn(row.trigger, row.candidate !== undefined)}`;
+      lines.push(when === undefined ? cause : `${cause} ${when}`);
       // A login that can take it NOW contradicts "no other login is set up" and the logins that were looked at earlier.
       if (row.candidate === undefined) {
         if (row.looked === NO_OTHER_LOGIN) lines.push('No other login is set up.');
         else if (row.looked !== '') lines.push(`Looked at: ${clipAtWord(row.looked, REASON_LENGTH)}`);
       }
+    } else if (row.never === true) {
+      // The harness's own sentence, whole (never clipped): it is the reason, and the new conversation is the way out.
+      lines.push(
+        `${lead} ${reasonOf(outsideCode(row.detail, name))}`,
+        'To go on now, start a new conversation on another login.',
+      );
     } else {
       lines.push(`${lead} ${namedReason(row.detail, name)}`);
       if (row.midTurn && row.candidate !== undefined) lines.push('It can switch when its turn ends.');
     }
-    if (row.candidate !== undefined && !row.midTurn)
-      lines.push(`Switch it now: \`fy move ${row.id} -a ${row.candidate}\``);
+    if (row.candidate !== undefined && !row.midTurn && row.never !== true)
+      lines.push(`Switch it now: \`fy ferret move ${row.id} -a ${row.candidate}\``);
     return lines;
   });
   const fitted: string[] = [];

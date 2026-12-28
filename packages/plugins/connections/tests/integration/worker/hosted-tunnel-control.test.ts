@@ -574,3 +574,173 @@ describe('the durable tunnel store', () => {
     should(heard).eql(['a line']);
   });
 });
+
+// The 4.x Worker stored a tunnel waiting for deletion under `tunnel:retired:`. The 5.0 Worker ADOPTS those rows (moves them under
+// `tunnel:deleting:`), so every other path reads one name. NOTE: the fake storage's `transaction` runs its closure on the live map and
+// does NOT roll back; "all or nothing" is Cloudflare's promise for the real store, and what these tests prove is the retry story.
+describe('the durable tunnel store adopts the rows the 4.x Worker left', () => {
+  const letter = (index: number) => String.fromCharCode(97 + index);
+  const label = (kind: 'n' | 'o', index: number) => `${kind.repeat(15)}${letter(index)}`;
+  const OLD = 'tunnel:retired:';
+  const CURRENT = 'tunnel:deleting:';
+
+  async function seeded() {
+    const test = harness();
+    await test.provision(await newDaemonIdentity());
+    const [template] = test.rows();
+    if (template === undefined) throw new Error('expected a row');
+    test.storage.values.clear();
+    return { test, template, store: new DurableTunnelStore(test.storage) };
+  }
+  const keys = (test: { storage: { values: Map<string, unknown> } }, prefix: string) =>
+    [...test.storage.values.keys()].filter(key => key.startsWith(prefix));
+
+  it('should move a row that stands only under the old name, with its index, and list it once', async () => {
+    const { test, template, store } = await seeded();
+    test.storage.values.set(`${OLD}${label('o', 0)}`, { ...template, label: label('o', 0) });
+    should(await store.adoptOldDeletingRows(10)).eql({ adopted: 1, left: 0, more: false });
+    should(keys(test, OLD)).be.empty();
+    should(keys(test, CURRENT)).eql([`${CURRENT}${label('o', 0)}`]);
+    should(keys(test, 'tunnel:index:')).have.length(1);
+    const page = await store.deletingRows(null, 10);
+    should(page.rows.map(row => row.label)).eql([label('o', 0)]);
+  });
+
+  it('should drop the old key of the SAME tunnel and leave ANOTHER tunnel under the same label untouched', async () => {
+    const { test, template, store } = await seeded();
+    const same = { ...template, label: label('o', 0), tunnelId: 'tunnel-same' };
+    const other = { ...template, label: label('o', 1), tunnelId: 'tunnel-new' };
+    test.storage.values.set(`${CURRENT}${same.label}`, same);
+    test.storage.values.set(`${OLD}${same.label}`, same);
+    test.storage.values.set(`${CURRENT}${other.label}`, other);
+    test.storage.values.set(`${OLD}${other.label}`, { ...other, tunnelId: 'tunnel-old' });
+    should(await store.adoptOldDeletingRows(10)).eql({ adopted: 1, left: 1, more: false });
+    should(keys(test, OLD)).eql([`${OLD}${other.label}`]);
+    should(test.storage.values.get(`${CURRENT}${other.label}`)).eql(other);
+    const page = await store.deletingRows(null, 10);
+    should(page.rows.map(row => row.label).sort()).eql([same.label, other.label]);
+    // The conflicting old row is taken on a later run, once the first is gone.
+    await store.forget(other);
+    should(await store.adoptOldDeletingRows(10)).eql({ adopted: 1, left: 0, more: false });
+    should(keys(test, OLD)).be.empty();
+  });
+
+  it('should adopt no more than its limit a call, and go on with a damaged row in front of the rest', async () => {
+    const { test, template, store } = await seeded();
+    test.storage.values.set(`${OLD}${'a'.repeat(16)}`, { label: 'damaged' });
+    for (let index = 0; index < 7; index += 1) {
+      test.storage.values.set(`${OLD}${label('o', index)}`, { ...template, label: label('o', index) });
+    }
+    should(await store.adoptOldDeletingRows(3)).eql({ adopted: 3, left: 1, more: true });
+    should(await store.adoptOldDeletingRows(3)).eql({ adopted: 3, left: 1, more: true });
+    should(await store.adoptOldDeletingRows(3)).eql({ adopted: 1, left: 1, more: false });
+    should(keys(test, OLD)).eql([`${OLD}${'a'.repeat(16)}`]);
+    should(keys(test, CURRENT)).have.length(7);
+  });
+
+  it('should count a tunnel of the old name once in the operator status, and show what could not be adopted', async () => {
+    const test = harness();
+    const daemon = await newDaemonIdentity();
+    await test.provision(daemon);
+    const [row] = test.rows();
+    if (row === undefined) throw new Error('expected a row');
+    test.storage.values.delete(`tunnel:active:${daemon.daemonId}`);
+    test.storage.values.set(`${OLD}${row.label}`, row);
+    test.storage.values.set(`${OLD}${'z'.repeat(16)}`, { label: 'damaged' });
+    const status = TunnelOperatorStatusSchema.parse(await (await test.operator()).json());
+    should(status.accounts[0]?.liveTunnels).equal(1);
+    should(status.damagedRows).equal(1);
+    should(keys(test, OLD)).eql([`${OLD}${'z'.repeat(16)}`]);
+  });
+
+  it('should finish an old row without a tunnel id when its first deletion fails, and clear the index too', async () => {
+    const test = harness();
+    const daemon = await newDaemonIdentity();
+    await test.provision(daemon);
+    const [row] = test.rows();
+    if (row === undefined) throw new Error('expected a row');
+    test.storage.values.delete(`tunnel:active:${daemon.daemonId}`);
+    test.storage.values.set(`${OLD}${row.label}`, { ...row, tunnelId: null });
+    test.cloudflare.fail('deleteTunnel');
+    test.state.clock += MINUTE;
+    await test.object.alarm();
+    should(keys(test, OLD)).be.empty();
+    should(keys(test, CURRENT)).have.length(1);
+    should(keys(test, 'tunnel:index:')).have.length(1);
+    should(test.cloudflare.liveTunnels()).not.be.empty();
+    test.state.clock += MINUTE;
+    await test.object.alarm();
+    should(keys(test, CURRENT)).be.empty();
+    should(keys(test, 'tunnel:index:')).be.empty();
+    should(test.cloudflare.liveTunnels()).be.empty();
+  });
+  it('should keep the active tunnel of the same label, with its row, index key, tunnel and DNS name, through an alarm', async () => {
+    const test = harness();
+    const daemon = await newDaemonIdentity();
+    await test.provision(daemon);
+    const [row] = test.rows();
+    if (row === undefined) throw new Error('expected a row');
+    test.storage.values.set(`${OLD}${row.label}`, { ...row, tunnelId: null, dnsRecordId: null });
+    const before = [...test.storage.values.keys()].sort();
+    test.state.clock += MINUTE;
+    await test.object.alarm();
+    should([...test.storage.values.keys()].sort()).eql(before);
+    should(test.storage.values.get(`tunnel:active:${daemon.daemonId}`)).eql(row);
+    should(test.cloudflare.liveTunnels()).have.length(1);
+    should(test.cloudflare.records.size).equal(1);
+  });
+
+  it('should drop the old key only of a record equal in every field, and keep one that differs in any, a null being no proof', async () => {
+    const { test, template, store } = await seeded();
+    const base = { ...template, tunnelId: null, dnsRecordId: null };
+    const equal = { ...base, label: label('o', 0) };
+    const differs = { ...base, label: label('o', 1) };
+    for (const row of [equal, differs]) test.storage.values.set(`${CURRENT}${row.label}`, row);
+    test.storage.values.set(`${OLD}${equal.label}`, { ...equal });
+    test.storage.values.set(`${OLD}${differs.label}`, { ...differs, hostname: 'other.example.com' });
+    should(await store.adoptOldDeletingRows(10)).eql({ adopted: 1, left: 1, more: false });
+    should(keys(test, OLD)).eql([`${OLD}${differs.label}`]);
+    should(test.storage.values.get(`${CURRENT}${differs.label}`)).eql(differs);
+  });
+
+  /** An old-name row for each label, as many as asked, with the labels in the order the storage lists them. */
+  function oldRows(template: TunnelRow, count: number): TunnelRow[] {
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+    return Array.from({ length: count }, (_, index) => {
+      let rest = index;
+      let text = '';
+      for (let place = 0; place < 16; place += 1) {
+        text = `${alphabet[rest % 32]}${text}`;
+        rest = Math.floor(rest / 32);
+      }
+      return { ...template, label: text };
+    });
+  }
+
+  it('should count every old row in the operator status, not the first 500', async () => {
+    const test = harness();
+    await test.provision(await newDaemonIdentity());
+    const [template] = test.rows();
+    if (template === undefined) throw new Error('expected a row');
+    test.storage.values.clear();
+    for (const row of oldRows(template, 501)) test.storage.values.set(`${OLD}${row.label}`, row);
+    const status = TunnelOperatorStatusSchema.parse(await (await test.operator()).json());
+    should(status.accounts[0]?.liveTunnels).equal(501);
+    should(status.damagedRows).equal(0);
+    should(keys(test, OLD)).be.empty();
+  });
+
+  it('should get past more than one storage page of rows that stay, to the rows behind them', async () => {
+    const { test, template, store } = await seeded();
+    const rows = oldRows(template, 1_005);
+    const ordered = rows.map(row => row.label).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const staying = new Set(ordered.slice(0, 1_002));
+    for (const row of rows) {
+      test.storage.values.set(`${OLD}${row.label}`, row);
+      if (staying.has(row.label))
+        test.storage.values.set(`${CURRENT}${row.label}`, { ...row, hostname: 'x.example.com' });
+    }
+    should(await store.adoptOldDeletingRows(10)).eql({ adopted: 3, left: 1_002, more: false });
+    should(keys(test, OLD)).have.length(1_002);
+  });
+});

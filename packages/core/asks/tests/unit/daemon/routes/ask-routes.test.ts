@@ -3,7 +3,6 @@ import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../..
 import type { AskDocument } from '../../../../contract/v2/index.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
-import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
@@ -19,6 +18,8 @@ import { write } from '../../../support/daemon/find-rig.ts';
 import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
 
 const FERRET = 'f-own';
+/** Raises items with links, on a board of its own: the counts of the others' boards stay theirs. */
+const GIVER = 'f-giver';
 const OTHER = 'f-other';
 const LEAD = 'f-lead';
 const SUB = 'f-sub';
@@ -168,8 +169,10 @@ describe('the list is the snapshot the app reads', () => {
   });
 });
 
-describe('verbs 5.0 removed answer 410, whoever asks', () => {
-  for (const action of [...GONE_ACTIONS, 'resolve-with-confirms']) {
+const REMOVED_ACTIONS = ['edit', 'progress', 'needs-info', 'discuss', 'surface', 'rest', 'log', 'merge', 'split'];
+
+describe('verbs 5.0 removed are refused as an invalid request (no special 410), whoever asks', () => {
+  for (const action of [...REMOVED_ACTIONS, 'resolve-with-confirms']) {
     test(`${action}`, async () => {
       const body =
         action === 'resolve-with-confirms'
@@ -188,11 +191,42 @@ describe('verbs 5.0 removed answer 410, whoever asks', () => {
             };
       for (const who of [human, agentIn(FERRET)]) {
         const answer = await send(FERRET, who, body);
-        expect([action, answer.status]).toEqual([action, 410]);
-        expect(answer.body).toContain('removed in 5.0');
+        // A body with `confirms` is refused by the schema itself, never taken with the field passed over.
+        expect([action, answer.status]).toEqual([action, 400]);
+        expect(answer.body).not.toContain('removed in 5.0');
       }
     });
   }
+});
+
+describe('a removed verb never wakes an item that is put off', () => {
+  test.each(REMOVED_ACTIONS)('%s, with a whole body, is refused and the item stays put off', async action => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: `Put off ${action}` })),
+    );
+    const id = added.items.find(item => item.subject === `Put off ${action}`)?.id as string;
+    await send(FERRET, device('phone'), { action: 'snooze', id, until: '2999-01-01T00:00:00.000Z' });
+    const whole = {
+      action,
+      id,
+      step: 0,
+      done: true,
+      note: 'n',
+      why: 'w',
+      from: 'A2',
+      text: 't',
+      mode: 'reply',
+      item: ADD,
+    };
+    for (const who of [human, agentIn(FERRET)]) expect((await send(FERRET, who, whole)).status).toBe(400);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.waiting).toBe('snoozed');
+    // The rig is shared by the file: a ferret holds at most 20 open asks, so this one is closed again.
+    await send(FERRET, agentIn(FERRET), { action: 'dismiss', id });
+  });
 });
 
 describe('who may do what', () => {
@@ -377,6 +411,101 @@ describe('the brief, the focus and the ferret’s own words', () => {
     ]);
   });
 
+  /** An item raised with links beside its text: the tabs it is stored with, and what the daemon said of it. */
+  const raisedWith = async (subject: string, more: Record<string, unknown>) => {
+    const added = await send(GIVER, agentIn(GIVER), { ...ADD, subject, ...more });
+    expect([added.status, added.body]).toEqual([200, expect.anything()]);
+    const read = jsonBody(added) as { items: { id: string; subject: string }[]; warnings?: string[] };
+    const id = read.items.find(item => item.subject === subject)?.id;
+    const { rows } = await rig
+      .service()
+      .view('asks')
+      .child(id as never, 'tabs');
+    return { tabs: rows.map(row => [row.tab, row.body]), warnings: read.warnings ?? [] };
+  };
+
+  test('a link given beside the text is kept on the item by its name, its address and its meaning, unless a shown sentence holds it', async () => {
+    const { tabs, warnings } = await raisedWith('Which seeds do we order?', {
+      whereWeAre: 'The list is in [the seed list](https://example.test/seeds/12).',
+      context: 'A long background may be folded: https://example.test/plan',
+      links: [
+        { label: 'Seeds', target: 'https://example.test/seeds/12', meaning: 'What we grow' },
+        { label: 'Seeds of last year', target: 'https://example.test/seeds/1', meaning: 'What we grew' },
+        { label: 'Plan [2]', target: 'https://example.test/plan', meaning: 'Where each\nbed goes' },
+        { target: 'https://example.test/bare' },
+        { label: 'Task', target: '&F12' },
+      ],
+    });
+    expect(tabs).toEqual([
+      ['Where we are', 'The list is in [the seed list](https://example.test/seeds/12).'],
+      [
+        'Links',
+        [
+          '- [Seeds of last year](<https://example.test/seeds/1>): What we grew',
+          '- [Plan \\[2\\]](<https://example.test/plan>): Where each bed goes',
+          '- [https://example.test/bare](<https://example.test/bare>)',
+          '- Task · &F12',
+        ].join('\n'),
+      ],
+    ]);
+    expect(warnings.filter(each => each.startsWith('links without a meaning'))).toHaveLength(1);
+  });
+
+  test('advice on how to write is for a ferret: the owner who raises the same item gets none', async () => {
+    const same = { ...ADD, links: [{ label: 'Pond', target: 'https://example.test/pond' }] };
+    const advice = [];
+    for (const [caller, subject] of [
+      [agentIn(GIVER), 'Which pond do we dig?'],
+      [human, 'Which pond do we fill?'],
+    ] as const) {
+      const added = await send(GIVER, caller, { ...same, subject });
+      expect(added.status).toBe(200);
+      const read = jsonBody(added) as { items: { subject: string }[]; warnings?: string[] };
+      expect(read.items.map(item => item.subject)).toContain(subject);
+      advice.push(read.warnings?.some(each => each.startsWith('links without a meaning')) ?? 'none');
+    }
+    expect(advice).toEqual([true, 'none']);
+  });
+
+  test('a link named only where the page draws plain words, or nothing, is listed: a recommendation, a notice’s ask, a why that says the title again', async () => {
+    const links = [{ label: 'Plan', target: 'https://example.test/pond' }];
+    const listed = [['Links', '- [Plan](<https://example.test/pond>)']];
+    const said = 'Read https://example.test/pond';
+    const picked = await raisedWith('Is the pond plan right?', { recommendation: { decision: said }, links });
+    const notice = await raisedWith('The pond is planned.', {
+      kind: 'info',
+      ask: undefined,
+      howToResolve: said,
+      links,
+    });
+    const again = await raisedWith(said, { why: said, links });
+    expect([picked.tabs, notice.tabs, again.tabs]).toEqual([listed, listed, listed]);
+  });
+
+  test('an item whose links are all in its sentences gets no tab for them', async () => {
+    const { tabs } = await raisedWith('Is the greenhouse plan right?', {
+      why: 'Read [the plan](https://example.test/greenhouse).',
+      links: [{ label: 'Plan', target: 'https://example.test/greenhouse' }],
+    });
+    expect(tabs).toEqual([]);
+  });
+
+  test('a tab of the ferret called links keeps its words, and an item with no room for a tab more is still raised with its links', async () => {
+    const link = { label: 'Shed', target: 'https://example.test/shed' };
+    const own = await raisedWith('Which shed do we paint?', {
+      tabs: [{ id: 'links', name: 'links', body: 'My own.' }],
+      links: [link],
+    });
+    expect(own.tabs).toEqual([['links', 'My own.\n\n- [Shed](<https://example.test/shed>)']]);
+    const full = await raisedWith('Which fence do we mend?', {
+      whereWeAre: 'Two fences are down.',
+      tabs: [1, 2, 3, 4, 5].map(n => ({ id: `t${n}`, name: `Fence ${n}`, body: 'b' })),
+      links: [link],
+    });
+    expect(full.tabs).toHaveLength(6);
+    expect(full.tabs[0]).toEqual(['Where we are', 'Two fences are down.\n\n- [Shed](<https://example.test/shed>)']);
+  });
+
   test('the situation and the facts land in the context, the full picture in a tab, and the ferret’s answer is a message', async () => {
     const added = await send(FERRET, agentIn(FERRET), {
       ...ADD,
@@ -412,7 +541,7 @@ describe('the brief, the focus and the ferret’s own words', () => {
     expect(page).toMatchObject({ total: 1, index: 0, entry: { by: 'ferret', text: 'Going with the first.' } });
     // Nobody else speaks for the ferret, and an edit that is anything but its own words is gone.
     expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'x' })).status).toBe(410);
-    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(410);
+    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(400);
   });
 
   test('an ask raised by a lead is tied to the task Board says it focuses on, and an unknown ferret has no board', async () => {
@@ -1027,6 +1156,50 @@ describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
     const silent = await read(quiet, 'Do not buzz me');
     expect([buzzing?.type, buzzing?.urgency]).toEqual(['notice', NOTICE_BUZZ_URGENCY]);
     expect([silent?.type, silent?.urgency]).toEqual(['notice', 1]);
+  });
+
+  test('sent with --no-ack its row says that it only tells; without it the row waits for a Got it', async () => {
+    const rows = async () =>
+      (
+        await rig
+          .service()
+          .view('asks')
+          .find({ in: `ferret:${OTHER}`, type: ['notice'], limit: 100 })
+      ).rows;
+    await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Only so you know', ack: false });
+    await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Please see this' });
+    const all = await rows();
+    expect(all.find(row => row.title === 'Only so you know')?.told).toBe(true);
+    expect(all.find(row => row.title === 'Please see this')).not.toHaveProperty('told');
+  });
+
+  test('a --no-ack notice sent again under the same request id stays one row', async () => {
+    const again = { ...(agentIn(OTHER) as object), 'x-fy-request-id': 'told-twice' } as never;
+    await send(OTHER, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    await send(OTHER, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    const { rows } = await rig
+      .service()
+      .view('asks')
+      .find({ in: `ferret:${OTHER}`, limit: 100 });
+    expect(rows.filter(row => row.title === 'Sent two times')).toHaveLength(1);
+  });
+
+  test('--no-ack is refused in words on anything but a notice, and together with --buzz; nothing is raised', async () => {
+    const titles = async () =>
+      (
+        await rig
+          .service()
+          .view('asks')
+          .find({ in: `ferret:${OTHER}`, limit: 100 })
+      ).rows.map(row => row.title);
+    const { notice: _notice, ...plain } = NOTICE;
+    const task = await send(OTHER, agentIn(OTHER), { ...plain, subject: 'No notice at all', ack: false });
+    const both = await send(OTHER, agentIn(OTHER), { ...NOTICE, subject: 'Ring and go', ping: true, ack: false });
+    expect([task.status, both.status]).toEqual([400, 400]);
+    expect(JSON.stringify(jsonBody(task))).toContain('only a notice');
+    expect(JSON.stringify(jsonBody(both))).toContain('waits for a Got it');
+    expect(await titles()).not.toContain('No notice at all');
+    expect(await titles()).not.toContain('Ring and go');
   });
 });
 

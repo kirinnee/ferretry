@@ -1,5 +1,5 @@
 /**
- * The project page in a real browser, over fake data, on a phone (390, light): every state (the six tabs, the "needs you" strip in
+ * The project page in a real browser, over fake data, on a phone (390, light): every state (the eight tabs and the gear, the "needs you" strip in
  * its variants, the quiet page, the own-plugins-only page) fits the screen, never scrolls sideways, keeps every tab and strip button a
  * 44 px target and draws no console error. One test: the other widths and the dark scheme were deleted (visual-cut-1).
  */
@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { PHONE_LONG_START_NAME } from '../../../app/features/project-page/project-header.tsx';
 
 setDefaultTimeout(60_000);
 
@@ -55,16 +56,30 @@ const PHONE = { width: 390, height: 844 } as const;
 
 /** Each view: its query, what must be on screen first, and what the page must say. */
 const VIEWS: Readonly<Record<string, { query: string; ready: string; says: string }>> = {
+  overview: { query: 'tab=overview', ready: '[data-project-needs]', says: 'Ferrets' },
   board: { query: 'tab=board', ready: '[data-project-tabpanel="board"] section', says: 'Fix the flaky retry' },
   prs: { query: 'tab=prs', ready: '[data-project-tabpanel="prs"] section', says: 'PRs & CI' },
-  ferrets: { query: 'tab=ferrets', ready: '[data-project-agents="ready"]', says: 'hayden' },
+  ferrets: { query: 'tab=ferrets', ready: '[data-project-agents="ready"]', says: 'Hayden' },
   files: { query: 'tab=files', ready: '[data-project-tabpanel="files"] section', says: 'Files' },
-  runs: { query: 'tab=runs', ready: '[data-project-tabpanel="runs"] section', says: 'Runs' },
-  more: { query: 'tab=more', ready: '[data-project-tabpanel="more"]', says: 'Provenance' },
-  'failed-strip': { query: 'tab=board&needs=failed', ready: '[data-project-needs]', says: 'Couldn’t check PRs' },
-  'asks-only': { query: 'tab=board&needs=asks', ready: '[data-project-needs]', says: '2 asks' },
-  quiet: { query: 'tab=ferrets&needs=none', ready: '[data-project-agents="ready"]', says: 'nitroso' },
-  'own-plugins-only': { query: 'plugins=none', ready: '[data-project-tabpanel="ferrets"]', says: 'Active ferrets' },
+  ci: { query: 'tab=ci', ready: '[data-project-tabpanel="ci"] section', says: 'CI' },
+  'old-runs': { query: 'tab=runs', ready: '[data-project-tabpanel="ci"] section', says: 'CI' },
+  'old-more': { query: 'tab=more', ready: '[data-project-tabpanel="settings"]', says: 'Folder' },
+  'old-releases': {
+    query: 'tab=prs&section=releases',
+    ready: '[data-project-tabpanel="releases"] section',
+    says: 'Releases',
+  },
+  'old-issues': { query: 'tab=prs&section=issues', ready: '[data-project-tabpanel="issues"] section', says: 'Issues' },
+  'old-find': { query: 'find=src', ready: '[data-project-tabpanel="files"] section', says: 'Files' },
+  settings: { query: 'tab=settings', ready: '[data-project-tabpanel="settings"]', says: 'Folder' },
+  'failed-strip': { query: 'tab=overview&needs=failed', ready: '[data-project-needs]', says: 'Couldn’t check PRs' },
+  'asks-only': { query: 'tab=overview&needs=asks', ready: '[data-project-needs]', says: '2 asks' },
+  quiet: { query: 'tab=ferrets&needs=none', ready: '[data-project-agents="ready"]', says: 'lantern' },
+  'own-plugins-only': {
+    query: 'plugins=none&tab=ferrets',
+    ready: '[data-project-tabpanel="ferrets"]',
+    says: 'Active ferrets',
+  },
 };
 
 describe('the project page', () => {
@@ -111,6 +126,32 @@ describe('the project page', () => {
             selected: scene.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? null,
             strip: scene.querySelector('[data-project-needs]')?.textContent ?? null,
             facts: scene.querySelector('[data-project-facts]')?.textContent ?? '',
+            headHeight: Math.round(scene.querySelector('[data-project-head]')?.getBoundingClientRect().height ?? -1),
+            tabsTop: Math.round(scene.querySelector('[role="tablist"]')?.getBoundingClientRect().top ?? -1),
+            dotsHidden: scene.querySelector<HTMLElement>('[data-project-more-panel]')?.hidden ?? false,
+            dotsDrawn:
+              (scene.querySelector<HTMLElement>('[data-project-more-panel]')?.getClientRects().length ?? 0) > 0,
+            nameBox: (() => {
+              const name = scene.querySelector<HTMLElement>('[data-project-head] [data-project-switch-open] > span');
+              if (name === null) return null;
+              const read = () => ({
+                width: Math.round(name.getBoundingClientRect().width),
+                cut: name.scrollWidth > name.clientWidth + 1,
+              });
+              const own = { text: name.textContent ?? '', ...read() };
+              const kept = name.textContent;
+              name.textContent = 'Harbour timetable';
+              const long = { text: name.textContent, ...read() };
+              name.textContent = kept;
+              return { own, long };
+            })(),
+            startText: (() => {
+              const start = scene.querySelector<HTMLElement>('[data-project-start]');
+              const seen = [...(start?.querySelectorAll('span') ?? [])]
+                .filter(span => span.getClientRects().length > 0)
+                .map(span => span.textContent);
+              return { seen, width: Math.round(start?.getBoundingClientRect().width ?? 0) };
+            })(),
             smallTargets,
           };
         });
@@ -118,25 +159,54 @@ describe('the project page', () => {
         expect(m.widest).toBeLessThanOrEqual(m.viewportWidth + 0.5);
         expect(m.scrollWidth).toBeLessThanOrEqual(PHONE.width);
         expect(m.smallTargets).toEqual([]);
+        process.stdout.write(`J1 ${name}: head ${m.headHeight} px, tabs at ${m.tabsTop} px\n`);
+        // The head is TWO lines on a phone (natalie, 26 Dec: line one the way back, the whole name, the gear, Start and the dots; line two the tabs alone), 92 px measured; the extras still wait behind the dots.
+        expect(m.headHeight, `${name}: the head is two lines`).toBeLessThanOrEqual(100);
+        expect(m.dotsHidden, `${name}: the extras are behind the three dots`).toBe(true);
+        expect(m.dotsDrawn, `${name}: the closed panel is not drawn at all`).toBe(false);
+        process.stdout.write(`J1 ${name}: name ${JSON.stringify(m.nameBox)} start ${JSON.stringify(m.startText)}\n`);
+        expect(
+          m.startText.seen,
+          `${name}: on a phone the name comes first: long words only beside a very short name`,
+        ).toEqual([(m.nameBox?.own.text.length ?? 99) <= PHONE_LONG_START_NAME ? 'Start a ferret' : 'Start']);
+        if (name === 'board') {
+          await tab.click('[data-project-more]');
+          const open = await tab.evaluate(() => {
+            const panel = document.querySelector<HTMLElement>('[data-project-more-panel]');
+            const box = panel?.getBoundingClientRect();
+            return {
+              drawn: (panel?.getClientRects().length ?? 0) > 0,
+              left: Math.round(box?.left ?? -1),
+              right: Math.round(box?.right ?? -1),
+              width: window.innerWidth,
+            };
+          });
+          process.stdout.write(`J1 open panel: ${JSON.stringify(open)}\n`);
+          expect(open.drawn, 'open: the panel is drawn').toBe(true);
+          expect(open.left >= 0 && open.right <= open.width, 'open: inside the window at 390').toBe(true);
+          await tab.click('[data-project-more]');
+        }
         expect(m.facts).toContain('@fake-octo');
         expect(m.facts).toContain('zinc');
         expect(m.facts).toContain('active');
-        if (name === 'board') {
-          expect(m.tabs).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'Runs', 'More']);
-          expect(m.selected).toBe('Board');
+        if (name === 'overview') {
+          expect(m.tabs).toEqual(['Overview', 'PRs', 'CI', 'Board', 'Files', 'Ferrets', 'Issues', 'Releases']);
+          expect(m.selected).toBe('Overview');
           expect(m.strip).toContain('2 asks');
           expect(m.strip).toContain('1 red check');
         }
-        if (name === 'more') {
-          // The links to screens that exist, each a 44 px target inside the screen.
+        if (name === 'settings') {
+          // The six cards: each link is a 44 px target inside the screen (two columns on the phone).
           const links = await tab.evaluate(() =>
-            [...document.querySelectorAll<HTMLElement>('[data-project-more-link]')].map(node => ({
-              id: node.dataset.projectMoreLink,
+            [
+              ...document.querySelectorAll<HTMLElement>('[data-project-settings-card] [data-project-settings-link]'),
+            ].map(node => ({
+              id: node.dataset.projectSettingsLink,
               height: node.getBoundingClientRect().height,
               right: node.getBoundingClientRect().right,
             })),
           );
-          expect(links.map(link => link.id)).toEqual(['releases', 'issues', 'limits']);
+          expect(links.map(link => link.id)).toEqual(['folder', 'repositories', 'account', 'merging', 'limits']);
           for (const link of links) {
             expect(link.height).toBeGreaterThanOrEqual(43.5);
             expect(link.right).toBeLessThanOrEqual(PHONE.width);
@@ -144,7 +214,7 @@ describe('the project page', () => {
         }
         if (name === 'failed-strip') expect(m.strip).toContain('Couldn’t check PRs');
         if (name === 'quiet') expect(m.strip).toBeNull();
-        if (name === 'own-plugins-only') expect(m.tabs).toEqual(['Ferrets', 'Files', 'More']);
+        if (name === 'own-plugins-only') expect(m.tabs).toEqual(['Overview', 'Files', 'Ferrets']);
       }
       expect(errors, 'no console error').toEqual([]);
     } finally {

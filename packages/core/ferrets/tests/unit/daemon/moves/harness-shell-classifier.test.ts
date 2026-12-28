@@ -106,9 +106,6 @@ describe('fy verbs', () => {
       'fy task show F12',
       'fy task show F12 --yaml',
       'fy task note F12 progress',
-      // the old spelling still runs, as the verb that replaced it
-      'fy card show F12',
-      'fy card note F12 progress',
       'fy --as-owner status',
       '/home/kirin/.nix-profile/bin/fy logs ses-1',
     ])

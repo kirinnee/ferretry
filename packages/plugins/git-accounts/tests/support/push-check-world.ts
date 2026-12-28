@@ -36,7 +36,7 @@ export const kit = {
   signing: false,
 };
 export const refused =
-  'Refused: acme/other is not a repo of project app. Add it to the project, or push from its own project.';
+  'Refused: acme/other is not a repo of project app. The person can add it: Projects, app, Settings, Repos, Scan again. Every ferret of the project may then push to it.';
 
 /** The check over `projects` (the one project by default): a push is never allowed, and the default branch reads `main`. */
 export const gitSshCheck = (projects: readonly ProjectInfo[] = [project]) =>

@@ -56,5 +56,22 @@ describe('the tail feature', () => {
     expect(source.allows('conversation:f1', DEVICE)).toBe(false);
     expect(source.head('conversation:f1')).toBeUndefined();
     expect(source.snapshot('conversation:f1', 1000)).toBeUndefined();
+    expect(source.ready).toBeUndefined();
+  });
+
+  test('is ready for a conversation when Ferrets says so of that ferret', async () => {
+    const asked: string[] = [];
+    const ready = async (ferret: string): Promise<void> => {
+      asked.push(ferret);
+    };
+    const [only] = contributions(() => undefined, {
+      down: () => false,
+      onDown: () => () => undefined,
+      ready,
+      late: () => false,
+    });
+    await only?.item.ready?.('conversation:f1');
+
+    expect(asked).toEqual(['f1']);
   });
 });

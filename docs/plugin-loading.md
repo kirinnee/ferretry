@@ -27,7 +27,9 @@ The app **mirrors** Plugin Host's list entry (`loading/plugin-list.ts`) because 
 Anything else is a **refused** list: nothing from that daemon runs on its say-so, and one sentence says why. A list that
 could not be **read** (no connection, a timeout) is no verdict: what was loaded stays loaded. The schema is strict: an
 unknown field is a damaged list. It is read after every inventory answer (the first included, so no plugin code starts
-before the bootstrap read) and again on `plugin-host.list-changed`.
+before the bootstrap read) and again on `plugin-host.list-changed`. The FIRST list of a page is asked for only after what
+the page itself reads is answered (at most 15 s): one session sends one answer after another, and the list is the largest of
+an opening page. A later one goes at once, because it may take away what runs.
 
 ## The resolver
 
@@ -182,6 +184,6 @@ Said plainly, because a frame is a speed bump to some things and a wall to other
    changes them.
 8. **A client half can see everything its view shows.** It reads its own panel's input and every answer its own routes give.
    That is the reason approval, not the frame, is what you rely on.
-9. **The Settings › Plugins page is drawn by Plugin Host's app half** (`plugins/plugin-host/app/index.ts`, Settings › This machine › Plugins). `PluginsSettings` (`loading/plugins-settings.tsx`) lists id, version, origin, state, the daemon's reason, "Pending your approval" with its agenda ask, and whether a half runs "from this app" or "from the daemon".
+9. **There is ONE Settings › General › Plugins page, the kernel's** (`core/kernel/app/plugins/plugins-settings.tsx`): the switches, what waits for a restart or a yes, and "Always on" (the parts that cannot be turned off, folded, no switch). Plugin Host fills two slots of it from its app half (`plugins/plugin-host/app/index.ts`, panels `added-by-you` in `plugins.more` and `list-notice` in `plugins.notice`): "Added by you" (each added plugin by name with its state in words, and Approve — which opens the agenda ask, never a second way to say yes —, Logs and Remove, which asks first and says what is deleted; its details hold the version, where its screens run from and the reason) and the notice at the top (a list this app did not trust, an old list it kept, a parked plugin). With Plugin Host off both draw nothing and the switches work. What the app knows of each plugin (`usePluginFacts`, `loading/plugin-facts.ts`) comes from the same signed list the panels draw from. The old Machine › Plugins tab and its read-only list are gone; its address `/d/<daemon>/settings/plugin-host/plugins` opens this page through `MOVED_SETTINGS_TABS` in the shell (`shell/settings-tab.ts`), so it holds from a saved link, from Back, and with Plugin Host off.
 10. **The newest `signedAt` is kept for the page's life, not across a reload.** A daemon that replayed an old list to a freshly loaded page would be believed once; nothing durable records the newest.
 11. **A frame has no web font.** It is denied every subresource, so it cannot load the app's font files: it draws in the family the parent names if the device has it, else the device's system font.

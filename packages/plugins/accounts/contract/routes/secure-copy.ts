@@ -479,7 +479,7 @@ export type PasteRuleStager =
   | { readonly kind: 'host' }
   | { readonly kind: 'device'; readonly deviceId: string; readonly name?: string | undefined };
 
-/** The Staged row: "At this machine, 2026-11-02 04:31 UTC" or "On Kirin's phone, …", so the owner tells stages apart. */
+/** The Staged row: "At this machine, 2026-11-02 04:31 UTC" or "On Sam's phone, …", so the owner tells stages apart. */
 export const pasteRuleStagedRow = (by: PasteRuleStager, at: string): PasteRuleRow => ({
   label: 'Staged',
   value: `${by.kind === 'host' ? 'At this machine' : `On ${by.name ?? `a paired device (…${by.deviceId.slice(-6)})`}`}, ${at.slice(0, 16).replace('T', ' ')} UTC`,

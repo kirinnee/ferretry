@@ -15,7 +15,7 @@ export function terminalRequest(patch: Partial<Record<string, unknown>> = {}): I
     sessionId: 'hadi',
     agendaItemId: 'A7',
     target: { kind: 'terminal', key: 'dev' },
-    prompt: '[sudo] password for kirin:',
+    prompt: '[sudo] password for sam:',
     sensitivity: 'secret',
     fields: [{ id: 'value', label: 'Password', sensitivity: 'secret' }],
     submit: 'offer-owner',
@@ -27,7 +27,7 @@ export function terminalRequest(patch: Partial<Record<string, unknown>> = {}): I
       foreground: { pid: 100, pgid: 100, comm: 'sudo', argv: 'sudo ls' },
       echo: 'off',
       cursorRow: 3,
-      promptLine: '[sudo] password for kirin:',
+      promptLine: '[sudo] password for sam:',
       promptLineDigest: 'c'.repeat(64),
       recognisedConsumer: true,
     },
@@ -101,9 +101,9 @@ export function pasteRequest(patch: Partial<Record<string, unknown>> = {}): Inpu
 
 /** The one-tap account the daemon matched to this target, as an offer: handles, labels and a sign-in id, never a value. */
 export const MATCHED_OFFER = {
-  id: 'SUDO_KIRIN_BOX',
-  label: 'sudo on kirin-box',
-  username: 'kirin',
+  id: 'SUDO_STUDIO_BOX',
+  label: 'sudo on studio-box',
+  username: 'sam',
   fills: 'password',
   matched: true,
   signIn: 'si_0123456789abcdef',
@@ -117,14 +117,14 @@ export const HAND_OFFER = {
   label: 'Work admin',
   fills: 'password',
   matched: false,
-  elsewhere: ['liftoff.okta.com'],
+  elsewhere: ['office.okta.com'],
 } as const;
 
 /** A card the daemon drew saved-login offers for: the matched account and one picked by hand. */
 export function savedRequest(patch: Partial<Record<string, unknown>> = {}): InputRequest {
   return terminalRequest({
     saved: {
-      match: 'sudo@kirin-box',
+      match: 'sudo@studio-box',
       offers: [MATCHED_OFFER, HAND_OFFER],
       project: { id: 'p1', name: 'ferretry' },
     },

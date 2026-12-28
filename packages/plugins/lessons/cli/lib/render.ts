@@ -145,8 +145,8 @@ export function renderLessonsConfig(config: LessonsConfig): string {
     `lessons are ${config.enabled ? 'enabled' : 'disabled'}`,
     `  miner: ${config.agent}${config.model === undefined ? '' : ` (${config.model})`}`,
     `  every ${plural(config.intervalMinutes, 'minute')}, batches of ${config.batchSize}`,
-    `  per run: at most ${plural(config.maxMinersPerRun, 'miner')} over ${plural(config.maxFerretsPerRun, 'ferret')}`,
-    `  minimum gap between spawns: ${plural(config.minSpawnGapMinutes, 'minute')}`,
+    `  per run: at most ${plural(config.maxFerretsPerRun, 'ferret')} (miners per run: ${String(config.maxMinersPerRun)}, not in effect yet)`,
+    `  minimum gap between spawns: ${plural(config.minSpawnGapMinutes, 'minute')} (not in effect yet)`,
   ].join('\n');
 }
 

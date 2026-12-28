@@ -1,5 +1,5 @@
 import type { AgendaContextSession, AgendaFerretsContext } from '@ferretry/core-asks/contract/v2';
-import type { FerretId, FerretSummary } from '../../contract/index.ts';
+import { type FerretId, type FerretSummary, isBackground } from '../../contract/index.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 
 /**
@@ -24,6 +24,7 @@ export function ferretsAgendaContext(
     readonly parent?: FerretId;
     readonly provenance?: { readonly origin?: string };
     readonly mode?: 'auto' | 'interactive';
+    readonly birth?: FerretSummary['birth'];
     readonly projectId?: string;
     readonly stateAt: string;
     readonly state: string;
@@ -32,6 +33,7 @@ export function ferretsAgendaContext(
     ...(record.parent === undefined ? {} : { parent: record.parent }),
     ...(record.provenance === undefined ? {} : { origin: record.provenance.origin as never }),
     mode: record.mode ?? 'auto',
+    background: isBackground(record as never),
     ...(record.projectId === undefined ? {} : { projectId: record.projectId as never }),
     updatedAt: record.stateAt,
     live: record.state !== 'stopped',

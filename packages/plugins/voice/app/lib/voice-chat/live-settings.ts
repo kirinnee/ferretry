@@ -18,7 +18,7 @@
  */
 
 import { z } from 'zod';
-import { type PauseStyle, PauseStyleSchema } from '../../../contract/index.ts';
+import { type PauseStyle, PauseStyleSchema, type SpeakerLevel, SpeakerLevelSchema } from '../../../contract/index.ts';
 import { clampSpeechRate, DEFAULT_SPEECH_RATE } from './voice-choice.ts';
 import { LIVE_VOICE_STORAGE_KEY } from '../storage-names.ts';
 
@@ -92,8 +92,15 @@ export interface LiveVoiceSettings {
    * `direct` by default; applies the next time voice mode is turned on.
    */
   readonly replyRoute: 'direct' | 'loopback';
-  /** Speaker lock (`speaker.ts`): voice mode sends only the voice that started the call. ON by default; sent as the stream's `speaker`. */
-  readonly speakerLock: boolean;
+  /**
+   * "Only my voice" (`speaker.ts`): voice mode sends only the voice that started the call. OFF by default (owner 2026-12-25: the lock
+   * was "WAY too sensitive"); sent as the stream's `speaker`. A NEW key on purpose: the old `speakerLock` was ON by default and every write
+   * stored all fields, so a stored `true` was mostly not a choice; that key is no longer read (and no longer written), so a device that
+   * had it stored starts OFF too. The format number stays: an older app still reads the record (and finds its own default).
+   */
+  readonly lockToMyVoice: boolean;
+  /** How strict "Only my voice" is (`speaker.ts`): `normal` is the lock as it was. A new field with a fallback, so an older record still reads and an older app ignores it. */
+  readonly lockLevel: SpeakerLevel;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
@@ -109,7 +116,8 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   replyOnPhone: false,
   pauseStyle: 'quick',
   replyRoute: 'direct',
-  speakerLock: true,
+  lockToMyVoice: false,
+  lockLevel: 'normal',
 });
 
 const fieldsSchema = z.object({
@@ -135,7 +143,8 @@ const fieldsSchema = z.object({
   replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
   pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
   replyRoute: z.enum(['direct', 'loopback']).catch(DEFAULT_LIVE_VOICE_SETTINGS.replyRoute),
-  speakerLock: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakerLock),
+  lockToMyVoice: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.lockToMyVoice),
+  lockLevel: SpeakerLevelSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.lockLevel),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

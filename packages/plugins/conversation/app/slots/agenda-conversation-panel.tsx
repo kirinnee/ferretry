@@ -26,12 +26,18 @@ export interface AgendaConversationProps {
   readonly onRestored?: () => void;
   readonly answerForm?: () => void;
   readonly formChanges?: number;
+  /** What the item's own fields hold: the arrow sends them with the words. */
+  readonly fields?: 'empty' | 'before' | 'filled';
   /** Told whether the box can take words now (not under a stopped, unread or moved ferret). */
   readonly onUsable?: (usable: boolean) => void;
   /** Told the words in the box, at first and on every change. */
   readonly onDraft?: (words: string) => void;
   /** Bumped when a part of the ask is asked about: the chip is back. */
   readonly asked?: number;
+  /** Who gets an answer pressed on the ask: this ferret or the plugin that raised it. Absent: it has no button to press. */
+  readonly answersGoTo?: 'ferret' | 'plugin';
+  /** The ask is closed: the box says "Reply to <ferret>". */
+  readonly closed?: true;
 }
 
 export function isAgendaConversationProps(props: unknown): props is AgendaConversationProps {
@@ -42,7 +48,21 @@ export function isAgendaConversationProps(props: unknown): props is AgendaConver
 
 export function AgendaConversationPanel(props: PanelProps): ReactNode {
   if (!isAgendaConversationProps(props) || props.ferret.trim() === '') return null;
-  const { ask, topic, onReplied, restore, onRestored, answerForm, formChanges, onUsable, onDraft, asked } = props;
+  const {
+    ask,
+    topic,
+    onReplied,
+    restore,
+    onRestored,
+    answerForm,
+    formChanges,
+    onUsable,
+    onDraft,
+    asked,
+    answersGoTo,
+    closed,
+    fields,
+  } = props;
   return (
     <ChatScreen
       ask={{
@@ -53,9 +73,12 @@ export function AgendaConversationPanel(props: PanelProps): ReactNode {
         ...(typeof onRestored === 'function' ? { onRestored } : {}),
         ...(typeof answerForm === 'function' ? { answerForm } : {}),
         ...(typeof formChanges === 'number' ? { formChanges } : {}),
+        ...(fields === 'empty' || fields === 'before' || fields === 'filled' ? { fields } : {}),
         ...(typeof onUsable === 'function' ? { onUsable } : {}),
         ...(typeof onDraft === 'function' ? { onDraft } : {}),
         ...(typeof asked === 'number' ? { asked } : {}),
+        ...(answersGoTo === 'ferret' || answersGoTo === 'plugin' ? { answersGoTo } : {}),
+        ...(closed === true ? { closed } : {}),
       }}
       embedded
       params={{ ferret: props.ferret }}

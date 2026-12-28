@@ -6,13 +6,15 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import usage from '../../daemon/index.ts';
 
-async function host() {
+const READ_AT = '2026-10-13T08:00:00.000Z';
+
+async function host(logins = [sampleLogin('work')]) {
   return await testHost({
     plugins: [usage],
     fakes: {
       ferrets: new FakeFerrets(),
       conversation: fakeConversation(),
-      logins: fakeLogins([sampleLogin('work')]),
+      logins: fakeLogins(logins),
       vault: new FakeVault(),
     },
   });
@@ -39,6 +41,27 @@ describe('the usage daemon half on the test host', () => {
     const answer = await h.request('GET', '/v1/usage');
     expect(answer.status).toBe(200);
     expect(answer.json<{ accounts: { agent: string }[] }>().accounts.map(row => row.agent)).toEqual(['work']);
+    await h.stop();
+  });
+
+  // THE DOOR ITSELF: a login's own reading time says when the person's account was last looked at, so it rides only on the
+  // signed-in view. The credential-less body is the one line (`publicUsageRows` in the daemon's snapshot) that keeps it off.
+  test('the feed served without a credential never carries when a login was read; the signed-in one does', async () => {
+    const h = await host([
+      sampleLogin('work', { usage: { fiveHour: { usedPercent: 12 }, weekly: {}, at: READ_AT as never } }),
+    ]);
+    h.setConfig('usage.yaml', { publicFeed: true });
+    await h.settle();
+
+    const open = await h.request('GET', '/usage');
+    expect(open.status).toBe(200);
+    expect(open.json<{ accounts: { agent: string }[] }>().accounts.map(row => row.agent)).toEqual(['work']);
+    expect(open.body).not.toContain('readAt');
+    expect(open.body).not.toContain(READ_AT);
+    expect((await h.request('GET', '/metrics')).body).not.toContain(READ_AT);
+
+    const signedIn = await h.request('GET', '/v1/usage');
+    expect(signedIn.json<{ accounts: { readAt?: string }[] }>().accounts[0]?.readAt).toBe(READ_AT);
     await h.stop();
   });
 });

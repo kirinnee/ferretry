@@ -149,6 +149,7 @@ export const SendRequestSchema = z.strictObject({
    */
   sendId: z.string().min(1).max(128).optional(),
   attachmentIds: z.array(z.string()).optional(),
+  attachmentNames: z.array(z.string().max(255)).optional(),
   now: z.boolean().optional(),
   replyExpected: z.boolean().optional(),
   label: MessageLabelSchema.optional(),

@@ -17,7 +17,7 @@ import { RACE_JOIN_CAP_MS, raceHeadStartMs } from '../../../app/carriers/router.
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
-import { carriedOver, rig } from '../../support/router-rig.ts';
+import { carriedOver, promptRedials, rig } from '../../support/router-rig.ts';
 
 const DIRECT = 'https://laptop.example.test';
 const RELAY = 'wss://relay.example';
@@ -106,7 +106,8 @@ async function page(
     options.preference ?? 'relay',
     null,
     options.openSocket,
-    () => ({
+    (_fx, _network, timers) => ({
+      ...promptRedials(timers),
       machineRtt: new MachineRttLog(null),
       chosen: () => options.chosen ?? false,
       clockTime: () => '5:12 PM',
@@ -221,7 +222,8 @@ describe('the first race decides, and every later walk on the page uses that win
       expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST]);
       r.timers.fireExactly(HEAD_START_MS);
       expect(await actual).toBe(200);
-      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST, RELAY_HOST]);
+      // The last one is Auto's look at the tunnel beside the relay that carries.
+      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST, RELAY_HOST, TUNNEL_HOST]);
       expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
       expect(r.network.records(DIRECT_HOST)).toEqual([]);
     } finally {

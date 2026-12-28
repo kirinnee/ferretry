@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "decisionApi": {
+      "type": "boolean"
+    },
+    "everySec": {
+      "maximum": 2592000,
+      "minimum": 30,
+      "type": "integer"
+    },
+    "modelFilter": {
+      "type": "boolean"
+    },
+    "probe": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": ["command", "http", "file", "github"],
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeoutSec": {
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["kind", "target", "timeoutSec"],
+      "type": "object"
+    },
+    "rules": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "exit-nonzero",
+                "type": "string"
+              }
+            },
+            "required": ["kind"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "threshold",
+                "type": "string"
+              },
+              "limit": {
+                "type": "number"
+              },
+              "op": {
+                "enum": ["above", "below"],
+                "type": "string"
+              }
+            },
+            "required": ["kind", "op", "limit"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "ignoreCase": {
+                "default": false,
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "contains",
+                "type": "string"
+              },
+              "text": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["kind", "text"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "ignoreCase": {
+                "default": false,
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "not-contains",
+                "type": "string"
+              },
+              "text": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": ["kind", "text"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "changed",
+                "type": "string"
+              }
+            },
+            "required": ["kind"],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "wake": {
+      "type": "string"
+    },
+    "window": {
+      "anyOf": [
+        {
+          "const": "forever",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "until": {
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "required": ["probe", "everySec", "window", "rules", "wake", "decisionApi", "modelFilter"],
+  "type": "object"
+}

@@ -50,6 +50,7 @@ describe('through the real barge wiring, working', () => {
       pause: () => undefined,
       resume: () => undefined,
       stop: () => effects.push('stop'),
+      retire: () => undefined,
       interruptWork: turn => effects.push(`interruptWork:${turn}`),
     });
     for (let at = 0; at < 20; at += 1) wiring.unit(room, false, true);

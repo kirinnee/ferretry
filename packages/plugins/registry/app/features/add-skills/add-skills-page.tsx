@@ -67,6 +67,13 @@ type SharedPort = Pick<SharedController, 'list' | 'browse' | 'unlock' | 'openIte
   Partial<Pick<SharedController, 'removeSavedCopy' | 'closeItem'>>;
 
 const GUTTER_CLASS = 'px-4 sm:px-5';
+/**
+ * The first row's sides, each written ONCE (two rules for the same side would depend on the order the stylesheet writes them in):
+ * the end side as the page's gutter; the start side is the room the phone's menu button needs (the frame's `--chat-menu-w`, with the
+ * Back button's own pull-out added back) as the BASE rule, and the page's gutter again from 768 px, where the frame draws no menu button.
+ */
+const FIRST_ROW_CLASS =
+  'pe-4 sm:pe-5 ps-[max(1rem,calc(var(--chat-menu-w,0px)+var(--pad-control-x)*0.8+var(--stroke-control)))] md:ps-5 max-[767.98px]:min-h-[var(--chat-head-h,0px)] max-[767.98px]:pt-0';
 const COLUMN_CLASS = 'w-full max-w-[680px]';
 
 export interface AddSkillsPageProps {
@@ -306,7 +313,10 @@ export function AddSkillsPage({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col" data-add-skills-page="">
-      <div className={`flex shrink-0 flex-wrap items-center gap-2 pt-2 ${GUTTER_CLASS}`}>
+      {/* On a phone the menu button hangs over the start of this first row (the frame's `--chat-menu-w`, `--chat-head-h`):
+          the row leaves room for it (the Back button is pulled out by its own padding, so the room adds that back). Wider than a phone
+          nothing changes. */}
+      <div className={`flex shrink-0 flex-wrap items-center gap-2 pt-2 ${FIRST_ROW_CLASS}`}>
         <Button
           type="button"
           size="sm"

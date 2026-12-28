@@ -5,8 +5,8 @@
  * Rules, each with its reason:
  * - NEVER assign a card with an open block. A block is the owner's or another card's say-so that work cannot
  *   start; breaking it wastes a ferret.
- * - NEXT = highest effective priority, then the card that frees the most cards behind it, then the oldest. The
- *   order is a total order (ties end on the id), so two runs cannot disagree.
+ * - NEXT = an EMERGENCY first, then the card that frees the most cards behind it (all of them, not only the next), then
+ *   the highest effective priority, then the oldest. The order is a total order (ties end on the id), so two runs cannot disagree.
  * - LEAF cards go to helpers, parents stay with the lead. A ferret never picks its own card; the plan does.
  * - CAPACITY counts FERRETS from the LIVE ROSTER: a running entry names the live ferret that holds the card, and a ferret
  *   holds ONE slot in a scope however many cards it is assigned (and until it stops, whatever became of the cards). It
@@ -40,6 +40,7 @@
 import { epochMs, type Instant } from '@ferretry/std';
 import type { StalledCode } from '../../../contract/work-plan.ts';
 import { openBlocks } from './blocks.ts';
+import { noPriceWords, uncertainWords } from './day-limit.ts';
 import { isFinished } from './finished.ts';
 import { transitiveDependents, waitedOnBy } from './graph.ts';
 import { effectivePriority, indexCards, PRIORITY_RANK, type CardIndex } from './priority.ts';
@@ -48,6 +49,8 @@ import type { Capacity, CardId, EffectivePriority, ScheduleInput, SchedulerCard 
 export interface Assignment {
   readonly card: CardId;
   readonly to: 'helper' | 'lead';
+  /** How many unfinished cards wait behind this one (absent: none), directly or through others: why it stands where it stands. */
+  readonly frees?: number;
   /** The unit's idle agent that takes this step: no new ferret (W1). Absent: a new helper starts. */
   readonly carrier?: string;
 }
@@ -303,7 +306,8 @@ interface Unfit {
 const dollars = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
 
 /**
- * The spend limit `card` would pass, or `null`. A scope with no `usdPerDay` has no limit (never a default number). Of the
+ * The spend limit `card` would pass, or that nobody can check because a ferret of today has no known price, or `null`. A limit the known part
+ * already passes is passed, whatever is not known. A scope with no `usdPerDay` has no limit (never a default number). Of the
  * scopes that would be passed, the tighter (lower) limit is named. The sentence is "spend limit: $X of $Y today", X being
  * what the day would hold once this card's cost is in.
  */
@@ -316,13 +320,23 @@ function overSpend(card: SchedulerCard, project: Capacity, machine: Capacity, re
     .flatMap(({ scope, capacity }) => {
       if (capacity.usdPerDayMicros === undefined) return [];
       const would = (capacity.spentMicrosToday ?? 0) + (reserved.get(scope) ?? 0) + cost;
-      return would > capacity.usdPerDayMicros ? [{ would, limit: capacity.usdPerDayMicros }] : [];
+      return would > capacity.usdPerDayMicros
+        ? [{ would, limit: capacity.usdPerDayMicros, uncertain: uncertainWords(capacity.uncertainToday ?? 0) }]
+        : [];
     })
     .sort((a, b) => a.limit - b.limit);
   const tightest = passed[0];
-  return tightest === undefined
+  if (tightest !== undefined)
+    return {
+      code: 'spend',
+      why: `spend limit: ${dollars(tightest.would)} of ${dollars(tightest.limit)} today${tightest.uncertain === '' ? '' : ` (${tightest.uncertain})`}`,
+    };
+  const noPrice = Math.max(
+    ...[project, machine].map(each => (each.usdPerDayMicros === undefined ? 0 : (each.noPriceToday ?? 0))),
+  );
+  return noPrice === 0
     ? null
-    : { code: 'spend', why: `spend limit: ${dollars(tightest.would)} of ${dollars(tightest.limit)} today` };
+    : { code: 'no-price', why: `${noPriceWords(noPrice)}, so the spend limit cannot be checked today` };
 }
 
 /** Whether the only thing missing is a free slot, i.e. pausing a running card would let `card` start. */
@@ -387,11 +401,17 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const candidates = input.cards
     .filter(card => isWaitingForSlot(card) && !runningIds.has(card.id))
     .filter(card => openBlocks(card).length === 0 && !failedIds.has(card.id))
-    .map(card => ({ card, rank: PRIORITY_RANK[priorityOf(card)], freed: freed(card) }))
+    .map(card => ({
+      card,
+      emergency: priorityOf(card) === 'emergency' ? 1 : 0,
+      rank: PRIORITY_RANK[priorityOf(card)],
+      freed: freed(card),
+    }))
     .sort(
       (a, b) =>
-        b.rank - a.rank ||
+        b.emergency - a.emergency ||
         b.freed - a.freed ||
+        b.rank - a.rank ||
         (a.card.createdAt < b.card.createdAt ? -1 : a.card.createdAt > b.card.createdAt ? 1 : 0) ||
         byId(a.card.id, b.card.id),
     )
@@ -472,7 +492,12 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
       if (carrier !== undefined) carriersTaken.add(carrier);
       for (const scope of [card.project, null])
         reserved.set(scope, (reserved.get(scope) ?? 0) + (fitting.costMicros ?? 0));
-      assign.push({ card: card.id, to: as, ...(carrier === undefined ? {} : { carrier }) });
+      assign.push({
+        card: card.id,
+        to: as,
+        ...(freed(card) === 0 ? {} : { frees: freed(card) }),
+        ...(carrier === undefined ? {} : { carrier }),
+      });
     } else {
       stalled.push({ card: card.id, code: unfit.code, why: unfit.why });
     }

@@ -9,6 +9,7 @@ import type { FrameClock, FrameTimer } from './contracts.ts';
 import { type PictureLayout, pictureLayoutOf } from '../../contract/wire/picture-layout.ts';
 import { MAX_FRAME_BYTES, encodeFrameEnvelope } from './envelope.ts';
 import { type BrowserKeyInput, keyIdentity, keyReleaseSequence, normalizeBrowserInput } from './input.ts';
+import { HELD_BEHIND_MS, ORDINARY_PICTURE_MS, PicturePace, pictureWishOfMessage } from './picture-pace.ts';
 import {
   type BrowserViewerHost,
   VIEWER_CLOSE_INTERNAL,
@@ -92,6 +93,13 @@ export class BrowserViewerStream {
   private deliveredFrame?: Uint8Array;
   private serialNumber = 0;
   private recoveryTimer?: FrameTimer;
+  /** This viewer's own pace (the person's choice of picture for this device): never another viewer's. */
+  private readonly pace = new PicturePace();
+  private lastSentAt?: number;
+  /** When the picture now waiting first found the transport still holding bytes. */
+  private heldSince?: number;
+  /** The pace the host was last told (the ordinary one before any wish: the page's cast starts there). */
+  private toldCastMs = ORDINARY_PICTURE_MS;
   private readonly maxInputMessageBytes: number;
   private readonly maxQueuedInputBytes: number;
   private readonly maxBufferedBytes: number;
@@ -178,6 +186,15 @@ export class BrowserViewerStream {
       this.finish(VIEWER_CLOSE_TOO_LARGE, 'browser input queue exceeded');
       return;
     }
+    // The one message that is not input: this device's choice of picture (`{"picture":"smooth"}`), taken at once.
+    const wish = pictureWishOfMessage(bytes);
+    if (wish === 'dropped') return;
+    if (wish !== undefined) {
+      this.pace.set(wish);
+      this.tellPace();
+      this.flushPending();
+      return;
+    }
     const parsed = this.parseInput(bytes);
     if (parsed === undefined) {
       this.finish(VIEWER_CLOSE_POLICY, 'invalid browser input');
@@ -262,6 +279,7 @@ export class BrowserViewerStream {
     // holds are not sent again — and supersede a different frame still waiting, which is now stale.
     if (this.deliveredFrame !== undefined && sameBytes(this.deliveredFrame, envelope.value)) {
       this.pendingFrame = undefined;
+      this.heldSince = undefined;
       return;
     }
     this.pendingFrame = envelope.value;
@@ -277,6 +295,7 @@ export class BrowserViewerStream {
     if (this.closed) return;
     this.pendingFrame = undefined;
     this.pendingStamp = undefined;
+    this.heldSince = undefined;
     this.deliveredFrame = undefined;
     this.pendingNotice = JSON.stringify({ pictureStopped: pageId } satisfies BrowserStreamPictureStopped);
     this.flushPending();
@@ -312,13 +331,32 @@ export class BrowserViewerStream {
     if (this.closed || this.pendingFrame === undefined) return;
     // A frame held back for a congested socket is checked again on every retry, not only when it arrived.
     if (!this.mayLeave()) return;
+    // This viewer's own pace: a picture that comes too soon waits (the newest replaces it, as ever) and nobody else is held.
+    const now = this.clock.now();
+    // A viewer whose way came back after being behind says so with the next picture it is sent: the page's cast may go quicker again.
+    this.tellPace();
+    const interval = this.pace.intervalMs(now);
+    const wait = this.lastSentAt === undefined ? 0 : this.lastSentAt + interval - now;
+    // One that is less than a quarter of the interval early goes at once: the cast's own tick is a millisecond short of a whole interval.
+    if (wait > interval / 4) {
+      this.scheduleRecovery(wait);
+      return;
+    }
     if ((this.downstream.bufferedBytes?.() ?? 0) > this.maxBufferedBytes) {
+      // Held bytes only WAIT, as ever. A way that cannot take the picture for HELD_BEHIND_MS is the one that is behind: a short hold is the ordinary way.
+      this.heldSince ??= now;
+      if (now - this.heldSince >= HELD_BEHIND_MS) {
+        this.pace.behind(now);
+        this.tellPace();
+      }
       this.scheduleRecovery();
       return;
     }
+    this.heldSince = undefined;
     const envelope = this.pendingFrame;
     const stamp = this.pendingStamp;
     this.pendingFrame = undefined;
+    this.lastSentAt = now;
     const chunks = encodeBrowserStreamChunks(this.serialNumber, envelope, this.chunkBytes);
     this.serialNumber = nextBrowserStreamSerial(this.serialNumber);
     for (const chunk of chunks) {
@@ -351,6 +389,8 @@ export class BrowserViewerStream {
         // partial frame. Retain exactly this latest envelope and resend it whole; a negative result is
         // accepted-but-backpressured and must never be resent.
         this.pendingFrame = envelope;
+        this.pace.behind(this.clock.now());
+        this.tellPace();
         this.scheduleRecovery();
         return;
       }
@@ -360,13 +400,21 @@ export class BrowserViewerStream {
     if (chunks.length > 0) this.deliveredFrame = envelope;
   }
 
-  private scheduleRecovery(): void {
+  /** Tells the host the time between pictures this viewer wishes the page's cast to keep, only when it is another than the last told. */
+  private tellPace(): void {
+    const castMs = this.pace.castMs(this.clock.now());
+    if (castMs === this.toldCastMs) return;
+    this.toldCastMs = castMs;
+    this.host.pictureMode?.(this.sessionId, this.attachment.viewerId, castMs);
+  }
+
+  private scheduleRecovery(delayMs = this.recoveryPollMs): void {
     if (this.closed || this.recoveryTimer !== undefined) return;
     if (this.pendingFrame === undefined && this.pendingNotice === undefined) return;
     this.recoveryTimer = this.clock.schedule(() => {
       this.recoveryTimer = undefined;
       this.flushPending();
-    }, this.recoveryPollMs);
+    }, delayMs);
   }
 
   private acceptTerminal(terminal: ViewerTerminalSignal): void {

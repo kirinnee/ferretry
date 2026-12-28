@@ -135,7 +135,8 @@ export async function everyDoor(kind: DeclaredKind, text: string, measure: Measu
   // The file was READ (a settings kind may take any value, so ok is allowed): a file the loader ignores (a name the kind does not read) is listed nowhere, answers with one warning,
   // costs nothing, and would let every bound below pass without the schema ever running.
   const read = loaded.files.status().files.find(file => file.path === kind.path);
-  expect(read?.state === 'ok' || read?.state === 'invalid').toBe(true);
+  // (`pending`: a file that says what a ferret runs with waits for the owner when it is found on the disk; it was read too.)
+  expect(['ok', 'invalid', 'pending']).toContain(read?.state ?? 'not read');
   capped(loaded.files.status().issues.filter(issue => issue.path === kind.path));
   // Each door below is sampled on the world as it stands, then (if the sample is slow) on a settled one of its own.
   const door = <T>(act: (at: World) => Promise<T> | T) =>

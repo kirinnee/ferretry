@@ -14,6 +14,7 @@ import {
   type Task,
   type TaskEvent,
   topicKey,
+  TOPIC_NAMED_STATE,
   workLaneCategory,
   workLaneOfTask,
 } from '../../../contract/index.ts';
@@ -108,12 +109,12 @@ const isClosed = (task: Task, category: LaneCategory): boolean => task.dropped !
  * The `tasks` row. `closedAt` is the instant the card was first seen closed (the caller keeps it across later writes
  * while the card stays closed); this function stamps the card's last event when it has none yet.
  */
-export function cardRow(task: Task, local: Locality, closedBefore: string | null = null): CardRow {
+export function cardRow(task: Task, local: Locality, closedBefore: string | null = null, onRounds = false): CardRow {
   const { history: _history, facts, work: _work, ...rest } = task;
   const work = storedWork(task);
   const { unfiledOnPurpose } = facts ?? NO_FACTS;
   // A task's lane is derived from its stage and written with it, so the body and the index never disagree.
-  const laneId = workLaneOfTask(task);
+  const laneId = workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds });
   const laneCategory = workLaneCategory(laneId);
   return {
     id: task.id,
@@ -186,7 +187,7 @@ export type LinkRow = readonly [string, string, string, string | null, string | 
 /**
  * Every row other cards are looked up by: PRs (with their state), branch, commits, docs, dependencies (`state` =
  * {@link CLAIM_WAIT_STATE} when the daemon wrote it as a claim landed), file claims (`state_at` = when it was claimed) and
- * the waits a ferret released on purpose (`undepended`). Three of the card's facts live in these rows.
+ * the waits a ferret released on purpose (`undepended`), and two moments (`asked-at`, `topic-at`: `state_at`, with no `ref`). All facts but one live in these rows.
  */
 export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   const facts = factsOf(task);
@@ -214,10 +215,13 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   for (const path of task.files) rows.push([task.id, 'file', path, null, facts.claims[path] ?? null]);
   const released = new Set(facts.released.filter(ref => local(ref.machineId)).map(ref => ref.id));
   for (const id of released) rows.push([task.id, 'undepended', id, null, null]);
+  if (facts.askedAt !== undefined) rows.push([task.id, 'asked-at', '', null, facts.askedAt]);
+  if (facts.topicAt !== undefined)
+    rows.push([task.id, 'topic-at', '', facts.topicNamed === true ? TOPIC_NAMED_STATE : null, facts.topicAt]);
   return rows;
 }
 
-/** The `card_links` rows that carry a fact: file claims, released waits and claim-time dependencies. */
+/** The `card_links` rows that carry a fact: file claims, released waits, claim-time dependencies and the two moments. */
 export interface FactLink {
   readonly kind: string;
   readonly ref: string;
@@ -229,6 +233,10 @@ export interface FactLink {
 const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): CardFacts => {
   const claims: Record<string, string> = {};
   for (const link of links) if (link.kind === 'file' && link.state_at !== null) claims[link.ref] = link.state_at;
+  const momentOf = (kind: string): string | undefined => links.find(link => link.kind === kind)?.state_at ?? undefined;
+  const askedAt = momentOf('asked-at');
+  const topicAt = momentOf('topic-at');
+  const topicNamed = links.some(link => link.kind === 'topic-at' && link.state === TOPIC_NAMED_STATE);
   return {
     ...(body ?? NO_FACTS),
     claims,
@@ -236,6 +244,9 @@ const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): Car
     claimWaits: links
       .filter(link => link.kind === 'depends' && link.state === CLAIM_WAIT_STATE)
       .map(link => ({ id: link.ref as Task['id'] })),
+    ...(askedAt === undefined ? {} : { askedAt }),
+    ...(topicAt === undefined ? {} : { topicAt }),
+    ...(topicNamed ? { topicNamed: true as const } : {}),
   };
 };
 

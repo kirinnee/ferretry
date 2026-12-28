@@ -121,6 +121,16 @@ export function agentScopeInCommand(command: readonly string[]): string | undefi
   return unit !== undefined && isAgentScope(unit) ? unit : undefined;
 }
 
+/** The slice a wrapped launch asked for (`--slice=`), read from the same argv as {@link agentScopeInCommand}; or `undefined`. */
+export function sliceInCommand(command: readonly string[]): string | undefined {
+  if (agentScopeInCommand(command) === undefined) return undefined;
+  const end = command.indexOf('--');
+  return command
+    .slice(0, end < 0 ? command.length : end)
+    .find(word => word.startsWith('--slice='))
+    ?.slice('--slice='.length);
+}
+
 /** One exact unified cgroup path; reject traversal and ambiguous spellings rather than normalising them. */
 export function unifiedCgroupPath(placement: string): string | undefined {
   const path = placement
@@ -206,6 +216,8 @@ export const MACOS_NICE_PROBE: readonly string[] = [...MACOS_NICE_PREFIX, 'true'
 /** The programs the scope wrapper itself names, so what the planner emits and what is recognised are one fact. */
 const ENV_PROGRAM = 'env';
 const SCOPE_PROGRAM = 'systemd-run';
+/** Puts a program in the end order (`end-first.ts`). */
+export const END_ORDER_PROGRAM = 'choom';
 
 /**
  * Every program a planned launch may exec through at the pane's one pid before the harness takes over (the argv
@@ -214,7 +226,7 @@ const SCOPE_PROGRAM = 'systemd-run';
  */
 export const LAUNCH_WRAPPER_PROGRAMS: readonly string[] = Object.freeze([
   ...new Set(
-    [ENV_PROGRAM, SCOPE_PROGRAM, IONICE_PREFIX[0], MACOS_PREFIX[0], MACOS_NICE_PREFIX[0]].filter(
+    [ENV_PROGRAM, SCOPE_PROGRAM, IONICE_PREFIX[0], END_ORDER_PROGRAM, MACOS_PREFIX[0], MACOS_NICE_PREFIX[0]].filter(
       name => name !== undefined,
     ),
   ),
@@ -270,6 +282,13 @@ export function sessionOfScope(scope: string): string | undefined {
   const match = new RegExp(`^${AGENT_SCOPE_PREFIX}(.+)-[A-Za-z0-9_]+\\.scope$`, 'u').exec(scope);
   return match?.[1];
 }
+
+/**
+ * One program of a ferret that is ended for lack of memory (a test, a build) must not take the ferret along: systemd's own rule for a
+ * scope is "stop", which ends everything else in it at once. A scope takes this word from systemd 253 on; an older one refuses the
+ * whole start, so it is proven in the probe scope and left out there.
+ */
+export const GOES_ON_WITHOUT_ONE = 'OOMPolicy=continue';
 
 /**
  * The throwaway scope a launch is first proven with. Not an agent scope (no {@link AGENT_SCOPE_PREFIX}), so the

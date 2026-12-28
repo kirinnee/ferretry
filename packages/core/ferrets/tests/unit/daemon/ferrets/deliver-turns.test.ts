@@ -1,4 +1,4 @@
-import { PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
+import { FerretEndCauseSchema, PERSON_ORIGIN, START_EXPLAINED_MAX } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,7 +21,11 @@ import {
 } from '../../../../daemon/lib/ferrets/service.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../../../../daemon/lib/protocol/session.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
-import { queuedMessageInstruction, turnFileInstruction } from '../../../../daemon/lib/protocol/turn-handoff.ts';
+import {
+  isFileBackedQueue,
+  queuedMessageInstruction,
+  turnFileInstruction,
+} from '../../../../daemon/lib/protocol/turn-handoff.ts';
 import { defaultSessionResumeSettings } from '../../../../daemon/lib/session/resume/settings.ts';
 import type { ResumeActor } from '../../../../daemon/lib/session/resume/types.ts';
 import { IDS, parents, started, turnFile, world, type World } from '../../../support/daemon/deliver-turns-world.ts';
@@ -546,7 +550,7 @@ describe('GAP(deliver) settleStartup: a pane that dies while its harness is stil
     expect(w.registry.get(IDS[0] as never)?.cause).toEqual({ kind: 'start_failed', explained: SENTENCE });
   });
 
-  test('GAP(deliver) settleStartup no sentence, an unreadable screen or a sentence longer than the cause allows leaves a plain start_failed', async () => {
+  test('GAP(deliver) settleStartup no sentence, an unreadable screen or a sentence longer than the cause allows: the record keeps what the start was answered, cut to fit', async () => {
     const exited = "the ferret's pane exited while its harness was still starting";
     const tooLong = 'x'.repeat(START_EXPLAINED_MAX + 1);
     for (const [prepare, why] of [
@@ -570,7 +574,14 @@ describe('GAP(deliver) settleStartup: a pane that dies while its harness is stil
 
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.reason).toBe(`${why}${NEVER_RAN}`);
-      expect(w.registry.get(IDS[0] as never)?.cause).toEqual({ kind: 'start_failed' });
+      const answered = `${why}${NEVER_RAN}`;
+      const cause = w.registry.get(IDS[0] as never)?.cause;
+      expect(cause).toEqual({
+        kind: 'start_failed',
+        explained: answered.length <= START_EXPLAINED_MAX ? answered : `${answered.slice(0, START_EXPLAINED_MAX - 1)}…`,
+      });
+      expect(FerretEndCauseSchema.safeParse(cause).success).toBe(true);
+      expect(JSON.stringify(cause)).not.toContain('FIXTURE_SECRET');
     }
   });
 
@@ -879,7 +890,7 @@ describe('ruling #45 (a): one look before deliver, so a send to a working ferret
   });
 });
 
-describe("ruling #45 (b): a queued message over 1000 characters goes by file (today's native-file path)", () => {
+describe("ruling #45 (b): a queued message over 500 characters or 5 lines goes by file (today's native-file path)", () => {
   const queuedFile = (w: World, id: string, sendId: string) => `${w.folderOf(id)}/channel/queued-${sendId}.md`;
   const live = async (w: World) => {
     const id = await started(w);
@@ -914,11 +925,28 @@ describe("ruling #45 (b): a queued message over 1000 characters goes by file (to
     expect(await readdir(`${w.folderOf(id)}/channel`)).toEqual(['queued-send-mw7a-0001.md']);
   });
 
-  test('ruling #45 the 1000/1001 boundary: 1000 characters are typed inline, 1001 go by file', async () => {
+  test("ruling #45 Ferrets' copy of the rule judges the same texts as Mailbox's (500/501 characters, 5/6 lines, tails, CRLF)", () => {
+    // The same table stands in Mailbox's policy.test.ts: the row of a send says inline only if the box holds the text.
+    for (const [text, byFile] of [
+      ['x'.repeat(500), false],
+      ['x'.repeat(501), true],
+      ['a\nb\nc\nd\ne', false],
+      ['a\nb\nc\nd\ne\nf', true],
+      ['a\nb\nc\nd\ne\n', false],
+      ['a\nb\nc\nd\ne\n\n\n', false],
+      ['a\r\nb\r\nc\r\nd\r\ne', false],
+      ['a\r\nb\r\nc\r\nd\r\ne\r\nf', true],
+      ['a\n\nb\n\nc', false],
+      ['a\n\nb\n\nc\n\nd', true],
+    ] as const)
+      expect(isFileBackedQueue(text)).toBe(byFile);
+  });
+
+  test('ruling #45 the 500/501 boundary: 500 characters are typed inline, 501 go by file', async () => {
     const w = await world();
     const { id, seam } = await live(w);
-    const inline = 'a'.repeat(1_000);
-    const byFile = 'b'.repeat(1_001);
+    const inline = 'a'.repeat(500);
+    const byFile = 'b'.repeat(501);
 
     expect(await seam.queue(inline, { sendId: 'send-at' })).toEqual(ok('held'));
     expect(await seam.queue(byFile, { sendId: 'send-over' })).toEqual(ok('held'));

@@ -14,8 +14,10 @@
  */
 import { ACT_STEPS_HINT } from './act-form.ts';
 import { BOUND_HINT } from './bound-form.ts';
+import { headingLine } from './heading-line.ts';
 import type { WorkKind } from './kinds.ts';
 import { depthAtLeast, type SpecDepth } from './triage.ts';
+import { FITS_HINT, FITS_SECTION } from './fits-words.ts';
 
 interface SectionDef {
   readonly name: string;
@@ -24,8 +26,22 @@ interface SectionDef {
   /** What goes in it, in words a weaker model can follow. Written into the template as a comment. */
   readonly hint: string;
   /** Required only when the caller says it applies (e.g. `Performance` when triage ranked parameters). */
-  readonly conditional?: 'performance';
+  readonly conditional?: 'performance' | 'fits';
 }
+
+/**
+ * What the rounds read of a make spec (`round-spec.ts`): one goal per line with its id, one check per line naming the goals it proves.
+ * Shown in the template, so a writer sees the form the rounds need before the owner is asked for a yes to a plan they would refuse.
+ */
+const DONE_WHEN_HINT =
+  'Goals, one line each, every line starting with its id and nothing else in the section, like: - G1: what is true when it is done; - G2: what else is true';
+/** The one thing only the lead can know about a check before the owner says yes: the program cannot start a command or ask CI. */
+export const COMMAND_STARTS_LINE =
+  'Type each command once before you write it: it must start (red is fine). A check: name: copy it from a finished CI run.';
+
+const BUILT_CHECK_HINT =
+  'The checks, one line each: `- run: <command>` or `- check: <CI check name>`, ending (proves G1) with the goals it proves; every goal is proved by some check, like: - run: bun test packages/x (proves G1); - check: lint (proves G2). ' +
+  COMMAND_STARTS_LINE;
 
 const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   'find-out': [
@@ -47,12 +63,18 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   ],
   make: [
     { name: 'Goal', from: 'minimal', hint: "The owner's own words." },
-    { name: 'Done when', from: 'minimal', hint: 'Goals G1, G2, ... each with a check that passes or fails.' },
+    { name: 'Done when', from: 'minimal', hint: DONE_WHEN_HINT },
+    {
+      name: FITS_SECTION,
+      from: 'minimal',
+      hint: FITS_HINT,
+      conditional: 'fits',
+    },
     { name: 'Approach', from: 'standard', hint: 'The decided approach. Link the Discovery report; no research here.' },
     {
       name: 'Decisions',
       from: 'standard',
-      hint: 'Every choice between options, each marked owner, lead, rule or new (new needs the owner).',
+      hint: 'Every choice between options, each marked owner, lead, rule or new (new: the owner is asked, or only told when he pressed "Build it"). What the wish did not ask for is no new: leave it out and tell the owner. The mark stands at the END, in brackets: "- Sort by month, not by name (new)"',
     },
     { name: 'Not doing', from: 'standard', hint: 'What is out of scope, so nobody wonders.' },
     {
@@ -67,7 +89,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
       from: 'full',
       hint: 'Every repository this touches, one per line: `<repo> into <branch>` when it merges into a branch other than the integration branch (a stacked task names the branch of the task below it), else just `<repo>`.',
     },
-    { name: 'Built check', from: 'standard', hint: 'The command or check that says it is built.' },
+    { name: 'Built check', from: 'standard', hint: BUILT_CHECK_HINT },
     {
       name: 'Proven check',
       from: 'full',
@@ -104,11 +126,17 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
 export interface SpecOptions {
   /** Triage ranked performance parameters, so the `Performance` section is required. */
   readonly performance?: boolean;
+  /**
+   * The make plan is asked how it fits the open work (not a quick or a tiny task). The TEMPLATE shows the section when it is on; whether a
+   * plan holds it, and holds it well, is `fits.ts`'s reader (one answer with every fault and the lines to copy), never this table's.
+   */
+  readonly fits?: boolean;
 }
 
 const applies = (section: SectionDef, depth: SpecDepth, options: SpecOptions): boolean => {
   if (!depthAtLeast(depth, section.from)) return false;
-  return section.conditional === 'performance' ? options.performance === true : true;
+  if (section.conditional === 'performance') return options.performance === true;
+  return section.conditional === 'fits' ? options.fits === true : true;
 };
 
 /** The section names a spec of this kind and depth must have, in template order. */
@@ -122,15 +150,33 @@ const TITLES: Readonly<Record<WorkKind, string>> = {
   watch: 'Watch spec',
 };
 
+/** What a template says under a heading, as it stands in the Markdown. */
+const remarkOf = (section: SectionDef): string => `<!-- ${section.hint} -->`;
+
 /**
  * The Markdown a ferret is handed to fill in: every section the depth asks for (the conditional `Performance` one only
  * when asked), each with a comment saying what goes in it. Comments do not count as filling.
  */
 export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options: SpecOptions = {}): string => {
   const sections = SECTIONS[kind]
-    .filter(section => applies(section, depth, options))
-    .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
+    .filter(section => applies(section, depth, { fits: true, ...options }))
+    .map(section => `## ${section.name}\n\n${remarkOf(section)}\n`);
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
+};
+
+/** The words of the tiny template: the three lines a tiny make task with a loop writes for itself (goal, done when, one command). */
+export const TINY_TEMPLATE_NAME = 'tiny';
+
+/**
+ * The three-line plan of a tiny make task that has a loop: its goal, what says it is done and the ONE command that checks it. It is a
+ * make spec at the smallest depth plus its `Built check`, so the same validator reads it; nobody is asked about it.
+ */
+export const tinySpecTemplate = (): string => {
+  const names = ['Goal', 'Done when', 'Built check'];
+  const sections = SECTIONS.make
+    .filter(section => names.includes(section.name))
+    .map(section => `## ${section.name}\n\n${remarkOf(section)}\n`);
+  return ['# Tiny make spec (three lines, no yes)\n', ...sections].join('\n');
 };
 
 const LEADING_SPACE = /^[ \t]*/;
@@ -146,19 +192,21 @@ export const indentOf = (line: string): number =>
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const HEADING = /^ {0,3}##[ \t]+(.+?)[ \t]*$/;
 const ANY_HEADING = /^ {0,3}#{1,2}(?:[ \t]|$)/;
-const CLOSING_HASHES = /[ \t]+#+$/;
 
 /**
  * One line of a section: the original source, its words outside comments, and whether it is a fence delimiter.
  * The words and list readers skip delimiters; the source reader counts every line without interpreting its content.
  */
 export interface SpecLine {
+  /** The line's place in the document (0-based, over the split the scanner reads), so a writer can put a line back where it was. */
+  readonly index: number;
   readonly text: string;
   readonly source: string;
   readonly fenced: boolean;
   readonly delimiter: boolean;
+  /** The line begins inside a comment an earlier line opened. */
+  readonly insideComment: boolean;
 }
 
 interface Fence {
@@ -211,16 +259,21 @@ const scanSections = (
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
+  let at = -1;
+  let insideComment = false;
   const put = (source: string, text: string, fenced: boolean, delimiter: boolean): void => {
-    if (current !== null) sections.get(current)?.push({ source, text, fenced, delimiter });
+    if (current !== null) sections.get(current)?.push({ index: at, source, text, fenced, delimiter, insideComment });
   };
   for (const raw of markdown.split(/\r?\n/)) {
+    at += 1;
     if (fence !== null) {
+      insideComment = false;
       const closes = closesFence(raw, fence);
       if (closes) fence = null;
       put(raw, raw, true, closes);
       continue;
     }
+    insideComment = inComment;
     const stripped = stripComments(raw, inComment);
     inComment = stripped.inComment;
     const line = stripped.text;
@@ -231,9 +284,9 @@ const scanSections = (
       put(raw, line, true, true);
       continue;
     }
-    const heading = HEADING.exec(line);
-    if (heading?.[1] !== undefined) {
-      current = heading[1].replace(CLOSING_HASHES, '').trim().toLowerCase();
+    const heading = headingLine(line);
+    if (heading?.level === 2) {
+      current = heading.words.toLowerCase();
       if (!sections.has(current)) sections.set(current, []);
       counts.set(current, (counts.get(current) ?? 0) + 1);
       continue;
@@ -260,6 +313,31 @@ const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string
 
 const readSections = (markdown: string): ReadonlyMap<string, boolean> =>
   new Map([...readSectionLines(markdown)].map(([name, lines]) => [name, lines.some(line => line.trim() !== '')]));
+
+/** Every template's remarks, each as its lines (some hold an example on lines of its own). */
+const TEMPLATE_REMARKS: readonly (readonly string[])[] = Object.values(SECTIONS)
+  .flat()
+  .map(section => remarkOf(section).split('\n'));
+
+/**
+ * A plan without what the TEMPLATE says to its writer ("The owner's own words."): those remarks are no words of the plan, and its reader would
+ * see them. Only a remark that is one of them letter for letter goes, with the blank line behind it. Every other remark, one that was changed
+ * and one inside a code block or another remark stay, because what is approved is shown whole.
+ */
+export const withoutTemplateRemarks = (markdown: string): string => {
+  const lines = markdown.split('\n');
+  const plain = lines.map(line => line.replace(/\r$/u, ''));
+  const gone = new Set<number>();
+  for (const { index, fenced, insideComment } of [...readSectionEntries(markdown).values()].flat()) {
+    if (fenced || insideComment) continue;
+    const remark = TEMPLATE_REMARKS.find(each => each.every((line, at) => plain[index + at] === line));
+    if (remark === undefined) continue;
+    const end = index + remark.length;
+    for (let at = index; at < end; at += 1) gone.add(at);
+    if (plain[index - 1]?.trim() === '' && plain[end]?.trim() === '') gone.add(end);
+  }
+  return gone.size === 0 ? markdown : lines.filter((_, at) => !gone.has(at)).join('\n');
+};
 
 /**
  * The words under one `## Section` of a spec (comments removed, code-block text kept, blank edges trimmed), or `undefined`
@@ -398,4 +476,79 @@ export const specSectionGroups = (
 ): { readonly groups: readonly SpecListGroup[]; readonly prose: readonly string[] } | undefined => {
   const read = readList(markdown, name);
   return read === undefined ? undefined : { groups: read.groups.filter(group => group.top), prose: read.prose };
+};
+
+/** One line of a section's list as it stands in the document: where it is, what it leads with, and what it says. */
+export interface SpecLocatedLine {
+  /** The line's place in the document (see {@link SpecLine.index}). */
+  readonly index: number;
+  /** The line as written. */
+  readonly source: string;
+  /** An item of the section's top level, a deeper item or continuation (`detail`), or a line that is neither (`prose`). */
+  readonly kind: 'item' | 'detail' | 'prose';
+  /** For an item: whether it is at the top level (the smallest indent among the section's items). */
+  readonly top: boolean;
+  /** What the line leads with before its words: its indent and bullet or number, with the space after it (empty for prose). */
+  readonly lead: string;
+  /** Its words: an item's text after the bullet, a continuation or prose line trimmed. */
+  readonly body: string;
+  /** Whether the line holds a comment (its words are then not what is written, so a writer leaves it alone). */
+  readonly commented: boolean;
+}
+
+/**
+ * The lines of one section's list WITH their places in the document, classified exactly as {@link specSectionList} classifies them (the
+ * same top level, the same detail and prose rule; a code fence is never a line), so a writer that puts a line right edits the line the
+ * reader read. `undefined` when the heading is not there.
+ */
+export const specSectionLocated = (markdown: string, name: string): readonly SpecLocatedLine[] | undefined => {
+  const scanned = readSectionEntries(markdown).get(name.toLowerCase());
+  if (scanned === undefined) return undefined;
+  const words = scanned.filter(line => !line.fenced && line.text.trim() !== '');
+  const top = Math.min(...words.flatMap(line => (LIST_ITEM.test(line.text) ? [indentOf(line.text)] : [])));
+  const out: SpecLocatedLine[] = [];
+  let inItem = false;
+  for (const line of words) {
+    const item = LIST_ITEM.exec(line.text);
+    const commented = line.source !== line.text;
+    if (item !== null) {
+      inItem = true;
+      const body = item[3] ?? '';
+      const bodyAt =
+        body === ''
+          ? line.text.trimEnd().length
+          : line.text.indexOf(body, (item[1] ?? '').length + (item[2] ?? '').length);
+      out.push({
+        index: line.index,
+        source: line.source,
+        kind: 'item',
+        top: indentOf(line.text) === top,
+        lead: line.text.slice(0, bodyAt),
+        body,
+        commented,
+      });
+    } else if (inItem && indentOf(line.text) > top) {
+      out.push({
+        index: line.index,
+        source: line.source,
+        kind: 'detail',
+        top: false,
+        lead: '',
+        body: line.text.trim(),
+        commented,
+      });
+    } else {
+      inItem = false;
+      out.push({
+        index: line.index,
+        source: line.source,
+        kind: 'prose',
+        top: false,
+        lead: '',
+        body: line.text.trim(),
+        commented,
+      });
+    }
+  }
+  return out;
 };

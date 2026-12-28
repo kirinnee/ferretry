@@ -175,6 +175,8 @@ for (const line of stamp.stdout.toString().split('\n')) {
   const split = line.indexOf('=');
   if (split > 0) options.define[line.slice(0, split)] = line.slice(split + 1);
 }
+// A build of the rolling preview says so (`PREVIEW_BUILD`): only that one is offered the next preview. Any other tag, or none, is not one.
+options.define.__FY_PREVIEW_BUILD__ = String(process.env.FY_RELEASE_TAG === 'v5-preview');
 /**
  * The entry spelled the way `join` spells the workers beside it. Bun 1.4 lays a compiled binary's
  * entrypoints out by their spelling: `./packages/daemon/bin/fyd.ts` (compile.sh's) beside

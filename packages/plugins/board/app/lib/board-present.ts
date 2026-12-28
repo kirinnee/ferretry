@@ -12,9 +12,17 @@
  */
 
 import { livePrs } from '../../contract/pr-selection.ts';
-import { type TaskView, formatTaskRef, type LaneCategory, type PrLink, type WorkBadge } from '../../contract/index.ts';
+import {
+  type TaskView,
+  formatTaskRef,
+  kindWord,
+  type LaneCategory,
+  type PrLink,
+  type WorkBadge,
+} from '../../contract/index.ts';
 import { displayCallsign } from './callsign.ts';
-import { BADGE_TEXT, STAGE_LABEL, WORK_KIND_HINT, WORK_KIND_LABEL } from './board-work-lanes.ts';
+import { BADGE_TEXT, STAGE_LABEL, WORK_KIND_HINT } from './board-work-lanes.ts';
+import { goesOnWords } from './discovery-links.ts';
 
 /** How a segment is coloured; `quiet` is the plain meta text. */
 type BoardTone = 'quiet' | 'ok' | 'warn' | 'err' | 'pend' | 'accent';
@@ -236,23 +244,31 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
   const work = task.work;
   const worn: BoardSegment[] = [];
   if (work !== undefined) {
+    const kind = kindWord(work.kind);
+    const goesOn = goesOnWords(task);
+    const stage = goesOn ?? STAGE_LABEL[work.stage];
     worn.push(
       {
         key: 'kind',
-        text: WORK_KIND_LABEL[work.kind],
+        text: kind,
         icon: null,
         tone: 'accent',
         title: WORK_KIND_HINT[work.kind],
         optional: false,
       },
-      {
-        key: 'stage',
-        text: STAGE_LABEL[work.stage],
-        icon: null,
-        tone: 'quiet',
-        title: `Stage: ${STAGE_LABEL[work.stage]}`,
-        optional: false,
-      },
+      // A Discovery at the stage of that name says the word once.
+      ...(stage === kind.toLowerCase()
+        ? []
+        : [
+            {
+              key: 'stage',
+              text: stage,
+              icon: null,
+              tone: 'quiet',
+              title: goesOn ?? `Stage: ${stage}`,
+              optional: false,
+            } as const,
+          ]),
     );
   }
   for (const badge of task.badges ?? []) {

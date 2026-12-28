@@ -52,6 +52,11 @@ export const WARDEN_TRIGGER_DEBOUNCE_MS = 5_000;
  */
 export const WARDEN_TRIGGER_MIN_GAP_MS = 60_000;
 
+/** After the LAST ferret a computer restart handed over, the look waits this long for one more. */
+export const WARDEN_BOOT_LOOK_QUIET_MS = 3_000;
+/** However long the hand-overs keep coming, the look comes at the latest this long after the FIRST of them. */
+export const WARDEN_BOOT_LOOK_MAX_MS = 15_000;
+
 /**
  * Serializes runs and owns the timer.
  *
@@ -64,6 +69,8 @@ export class WardenSweepLoop<Result> {
   private armed: { readonly atMs: number; readonly intervalMs: number } | undefined;
   private pendingTrigger: (() => void) | undefined;
   private lastTriggeredAtMs: number | undefined;
+  /** The open window of a computer restart's hand-overs: when the first came, and the look that is waiting for the last. */
+  private bootLook: { readonly firstAtMs: number; readonly cancel: () => void } | undefined;
   /** An unattended sweep is queued and has not started yet: another would only read the same fleet again. */
   private unattendedWaiting = false;
 
@@ -137,6 +144,29 @@ export class WardenSweepLoop<Result> {
     return true;
   }
 
+  /**
+   * The look after a computer restart handed a ferret over. Core hands them over one by one over some seconds, so a look
+   * after the first sees one ferret and the rest would wait the gap of {@link trigger}. This one waits
+   * {@link WARDEN_BOOT_LOOK_QUIET_MS} after the LAST hand-over (each new one moves it), but never past
+   * {@link WARDEN_BOOT_LOOK_MAX_MS} after the FIRST, then runs one sweep that sees them all.
+   *
+   * It is a door of its own: it neither obeys nor sets the gap between event sweeps, so an ordinary event keeps its gap, and a
+   * second restart a minute later works again. Ignored before the loop is armed, as {@link trigger} is.
+   */
+  triggerAfterBoot(): boolean {
+    if (this.armed === undefined) return false;
+    const nowMs = this.scheduler.nowMs();
+    const firstAtMs = this.bootLook?.firstAtMs ?? nowMs;
+    this.bootLook?.cancel();
+    const delay = Math.min(WARDEN_BOOT_LOOK_QUIET_MS, Math.max(0, firstAtMs + WARDEN_BOOT_LOOK_MAX_MS - nowMs));
+    const cancel = this.scheduler.after(delay, () => {
+      this.bootLook = undefined;
+      this.runUnattended();
+    });
+    this.bootLook = { firstAtMs, cancel };
+    return true;
+  }
+
   /** When the timer next fires, or `undefined` before it is armed. */
   nextDueAtMs(): number | undefined {
     if (this.armed === undefined) return undefined;
@@ -172,6 +202,8 @@ export class WardenSweepLoop<Result> {
       this.armed = undefined;
       this.pendingTrigger?.();
       this.pendingTrigger = undefined;
+      this.bootLook?.cancel();
+      this.bootLook = undefined;
       cancel();
     };
   }

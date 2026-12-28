@@ -1,12 +1,21 @@
 /**
  * UNCHANGED FIELDS (pure): a whole write that left a field word for word as it was says so, or says it still holds.
  *
- * Compared: premise, context, whereWeAre, recommendation, the options (as one), the form fields (as one) and each tab by its name.
+ * Compared: premise, context, whereWeAre, basis and around (an item's), recommendation, the options (as one), the form fields (as one) and each tab by its name.
  * NOT compared: the title (it should stay), links, `after`. An empty field is never "unchanged".
  * Only a ferret's own `put` is checked (never a plugin, the machine or a create).
  */
 
-const COMPARED_FIELDS = ['premise', 'context', 'whereWeAre', 'recommendation', 'options', 'fields'] as const;
+const COMPARED_FIELDS = [
+  'premise',
+  'context',
+  'whereWeAre',
+  'basis',
+  'around',
+  'recommendation',
+  'options',
+  'fields',
+] as const;
 export type ComparedField = (typeof COMPARED_FIELDS)[number];
 
 /** What is compared of an item: text fields, the options and form fields as one stable string each, tabs by name. */
@@ -14,6 +23,8 @@ export interface Compared {
   readonly premise?: string | undefined;
   readonly context?: string | undefined;
   readonly whereWeAre?: string | undefined;
+  readonly basis?: string | undefined;
+  readonly around?: string | undefined;
   readonly recommendation?: string | undefined;
   readonly options?: readonly unknown[] | undefined;
   readonly fields?: readonly unknown[] | undefined;
@@ -44,6 +55,31 @@ export const changedAnything = (stored: Compared, written: Compared): boolean =>
   COMPARED_FIELDS.some(name => asText(stored[name]) !== asText(written[name])) ||
   JSON.stringify(stored.tabs ?? []) !== JSON.stringify(written.tabs ?? []);
 
+/** The words a ferret may type for a compared field besides its own name: an item file says `recommended` where the compare says `recommendation`. */
+const ALIASES: Readonly<Record<string, string>> = { recommended: 'recommendation' };
+const named = (name: string): string => ALIASES[name] ?? name;
+
+const textOf = (side: Compared, name: string): string =>
+  name.startsWith('tab:')
+    ? squash(side.tabs?.find(tab => tab.name === name.slice(4))?.body ?? '')
+    : asText(side[name as ComparedField]);
+
+/** A refusal saves nothing: the ferret reads that, so it does not stop thinking its words went in. */
+const NOTHING_SAVED = '(nothing is saved yet: your new words are in the file already, so put it again)';
+
+/** Why a field a ferret listed as still true is not: nothing was there before, nothing is written now, or the words changed; and what to do. */
+const notStill = (
+  name: string,
+  sides: { readonly stored: Compared; readonly written: Compared } | undefined,
+): string => {
+  if (sides === undefined) return `${name} changed (or is empty), so it cannot be called still true`;
+  if (textOf(sides.stored, name) === '')
+    return `${name} was empty before, so nothing still holds: take it out of --still-true and write it in full ${NOTHING_SAVED}`;
+  if (textOf(sides.written, name) === '')
+    return `${name} is empty in your file, so nothing still holds: write it, or take it out of --still-true ${NOTHING_SAVED}`;
+  return `${name} changed in your file, so it cannot be called still true: take it out of --still-true ${NOTHING_SAVED}`;
+};
+
 /**
  * The sentence for a write that changed something and left fields as they were without saying they still hold, or the sentence for a
  * claim that is wrong, or `undefined`. `claimed` is what `--still-true` / `stillTrue:` listed. `changed` is whether the whole write
@@ -55,19 +91,21 @@ export function stillTrueProblem(
   changed: boolean,
   binary = 'fy',
   id = '<id>',
+  sides?: { readonly stored: Compared; readonly written: Compared },
 ): string | undefined {
   const known = new Set<string>([...COMPARED_FIELDS]);
-  for (const name of claimed) {
+  const listed = claimed.map(named);
+  for (const name of listed) {
     if (name === 'all' || name === '*' || name === '')
       return 'say which fields still hold, by name (for example --still-true premise,context); never all of them';
     if (!known.has(name) && !name.startsWith('tab:'))
       return `${name} is not a field that can be named: ${COMPARED_FIELDS.join(', ')} or tab:<name>`;
-    if (!unchanged.includes(name)) return `${name} changed (or is empty), so it cannot be called still true`;
+    if (!unchanged.includes(name)) return notStill(name, sides);
   }
   if (!changed) return undefined;
-  const missing = unchanged.filter(name => !claimed.includes(name));
+  const missing = unchanged.filter(name => !listed.includes(name));
   if (missing.length === 0) return undefined;
-  return `Not written: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} word for word what ${missing.length === 1 ? 'it' : 'they'} was. If still true, say so: ${binary} agenda put ${id} --file f --still-true ${missing.join(',')}. If not, rewrite ${missing.length === 1 ? 'it' : 'them'}.`;
+  return `Not written: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} word for word what ${missing.length === 1 ? 'it was' : 'they were'}. If still true, say so: \`${binary} agenda put ${id} --file f --still-true ${missing.join(',')}\`. If not, rewrite ${missing.length === 1 ? 'it' : 'them'}.`;
 }
 
 /** A new round that asks a choice or a form again with the same question and the same options (Got it after Got it is fine). */

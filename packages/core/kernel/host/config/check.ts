@@ -9,7 +9,13 @@
 import type { z } from 'zod';
 import { countConfigProblems } from '../../contract/ports/config.ts';
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
-import { findFlagSecrets, findRawSecrets, HIDDEN_VALUE_TEXT, rawTextSecretLine } from '@ferretry/std/credential-words';
+import {
+  findFlagSecrets,
+  findKeysBesideWords,
+  findRawSecrets,
+  HIDDEN_VALUE_TEXT,
+  rawTextSecretLine,
+} from '@ferretry/std/credential-words';
 import { RAW_SECRET_KEY_MESSAGE, RAW_SECRET_MESSAGE, RAW_TEXT_SECRET_MESSAGE, rawSecretFix } from './secrets.ts';
 import {
   CONFIG_TOO_LARGE,
@@ -407,8 +413,48 @@ function flagSecretRefusal(
 }
 
 /**
+ * K: a key written beside its word (`Authorization: Bearer v`, `X-Api-Key: v`, `?token=v`, `curl -u name:v`, `NAME_TOKEN=v`)
+ * that the text IN EFFECT (`prior`) does not already hold. NEW-ONLY, like W: a file that already holds one keeps loading and
+ * keeps every edit that leaves it as it is; one more, or one whose value changed, is refused `raw_secret`, one issue each,
+ * located by line and named by the KEY it sits beside — never the value. `prior` is the text on disk for a write, and the
+ * ACCEPTED text for a hand edit (`undefined` when nothing was accepted: the file is new).
+ *
+ * Asked ONLY of a text about to be written or of a file that changed on disk, never of one already in effect: a file the
+ * update finds accepted is not judged again.
+ */
+export function keyBesideWordRefusal(
+  path: string,
+  text: string,
+  written: unknown,
+  prior: string | undefined,
+  binary: string,
+  runsOn = false,
+): RefusedConfigText | undefined {
+  const found = findKeysBesideWords(written);
+  if (found.length === 0) return undefined;
+  const readPrior = prior === undefined ? undefined : readConfigText(prior);
+  const known = new Set(
+    (readPrior?.ok === true ? findKeysBesideWords(readPrior.read.value) : []).map(finding => finding.digest),
+  );
+  const added = found.filter(finding => !known.has(finding.digest));
+  if (added.length === 0) return undefined;
+  const read = readConfigText(text);
+  return {
+    ok: false,
+    reason: 'raw_secret',
+    ...cappedIssues(path, added, finding => ({
+      path,
+      ...at(read.ok ? read.read.locate(finding.path) : undefined),
+      severity: 'error' as const,
+      // The place and the NAME beside the value, never the value.
+      message: `${describePath(finding.path)}: a key is written here beside "${finding.name}" (an API key, token or password)`,
+      fix: `${rawSecretFix(binary)}${runsOn ? '; until then the last good version of this file keeps running' : ''}`,
+    })),
+  };
+}
+/**
  * What a text may not be when it is about to be put on disk, beyond {@link checkConfigText}: it writes the read mask back
- * (W0), or it gives a raw secret to a flag the file on disk does not already hold (W). `written` is the plain value of
+ * (W0), or it gives a raw secret to a flag (W) or writes a key beside its word (K) that the file on disk does not already hold. `written` is the plain value of
  * the text, which passed its check; `prior` is the text on disk before this write (`undefined` when there is none).
  */
 export function writeRefusal(
@@ -418,7 +464,11 @@ export function writeRefusal(
   prior: string | undefined,
   binary: string,
 ): RefusedConfigText | undefined {
-  return hiddenMarkRefusal(path, text, written, prior) ?? flagSecretRefusal(path, text, written, prior, binary);
+  return (
+    hiddenMarkRefusal(path, text, written, prior) ??
+    flagSecretRefusal(path, text, written, prior, binary) ??
+    keyBesideWordRefusal(path, text, written, prior, binary)
+  );
 }
 
 /** The one field that holds an origin key, and the only form it has (`ConfigDef.originKey`). */

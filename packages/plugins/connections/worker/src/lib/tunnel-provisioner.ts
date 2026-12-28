@@ -120,6 +120,8 @@ export interface TunnelStore {
   forget(row: TunnelRow): Promise<void>;
   activeRows(after: string | null, limit: number): Promise<TunnelRowPage>;
   deletingRows(after: string | null, limit: number): Promise<TunnelRowPage>;
+  /** Take the rows the 4.x Worker left under its own name over to the current one (see the Durable Object store). */
+  adoptOldDeletingRows(limit: number): Promise<TunnelAdoption>;
   /** Tunnels (active and deleting) recorded on this account id, counted up to `limit`. */
   countOnAccount(accountId: string, limit: number): Promise<number>;
   zoneVerdicts(): Promise<ReadonlyMap<string, TunnelZoneVerdict>>;
@@ -149,6 +151,19 @@ export type TunnelOutcome<T> =
       /** Operator-facing: what Cloudflare said. For a log line, never for the daemon's answer. */
       readonly detail?: string;
     };
+
+/** What one adoption of the 4.x Worker's rows did. */
+export interface TunnelAdoption {
+  /** Rows moved to the current name, or dropped because the same tunnel already stood there. */
+  readonly adopted: number;
+  /** Rows left where they were: damaged, or another tunnel already stands under their label. */
+  readonly left: number;
+  /** The call stopped at its limit; more may wait. */
+  readonly more: boolean;
+}
+
+/** The most rows one clean-up or status read adopts. */
+const TUNNEL_ADOPTIONS_PER_CALL = 500;
 
 export interface TunnelReclaimReport {
   /** Active rows taken off their daemon this pass. */
@@ -304,6 +319,7 @@ export class TunnelProvisioner {
     const { store } = this.dependencies;
     const settings = await store.settings();
     const now = this.dependencies.now();
+    const adoption = await store.adoptOldDeletingRows(TUNNEL_ADOPTIONS_PER_CALL);
     let deleting = 0;
     let orphaned = 0;
     for await (const row of this.rows('active')) {
@@ -316,8 +332,8 @@ export class TunnelProvisioner {
     }
     let deleted = 0;
     let failed = 0;
-    let more = false;
-    const problems: string[] = [];
+    let more = adoption.more;
+    const problems: string[] = adoption.left > 0 ? [oldRowsWaiting(adoption.left)] : [];
     for await (const row of this.rows('deleting')) {
       const account = tunnelRowAccount(pool, row);
       if (account === null) {
@@ -344,7 +360,10 @@ export class TunnelProvisioner {
     const liveByAccountId = new Map<string, number>();
     const orphanedRows: TunnelRow[] = [];
     let pendingDeletions = 0;
-    let damagedRows = 0;
+    // The rows the 4.x Worker left are taken over first, ALL of them (no cap that gives a half answer), so each tunnel is counted once; the ones that cannot be taken yet show as damaged.
+    let adoption = await store.adoptOldDeletingRows(TUNNEL_ADOPTIONS_PER_CALL);
+    while (adoption.more) adoption = await store.adoptOldDeletingRows(TUNNEL_ADOPTIONS_PER_CALL);
+    let damagedRows = adoption.left;
     for (const kind of ['active', 'deleting'] as const) {
       const rows = this.rows(kind, damaged => {
         damagedRows += damaged;
@@ -566,6 +585,10 @@ export class TunnelProvisioner {
       after = page.next;
     } while (after !== null);
   }
+}
+
+function oldRowsWaiting(count: number): string {
+  return `${count} tunnel row(s) the 4.x Worker left cannot be adopted yet (damaged, or another tunnel stands under the same label)`;
 }
 
 function unavailable(): { readonly ok: false; readonly code: TunnelRefusalCode; readonly message: string } {

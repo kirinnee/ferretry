@@ -3,6 +3,7 @@ import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
+import { daemonOptionsExemption } from './daemon-options-exemption.ts';
 import { heldWholeSaveExemption } from './held-whole-save-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
@@ -74,6 +75,23 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
     toPkg.name === '@ferretry/plugin-claude-code' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // What is approved is shown whole: random texts are drawn by BOTH readers a page may have, and a stand-in for Conversation's reader would
+  // prove nothing about what it hides. Only this one test may, and only through Conversation's own drawing helper.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-board' &&
+    inside(edge) === 'tests/unit/app/approved-random.test.tsx' &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'tests' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/fy-render-draw.tsx'),
+  // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/daemon/ferrets/launch-login-env.test.ts' &&
+    toPkg.name === '@ferretry/plugin-runtimes' &&
+    to === 'daemon' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'daemon/lib/own-rules.ts'),
   // Warden proof limits-10: one scenario file composes MCP's real launch parts and its real sign-in request reconciler, because a
   // contract fake cannot prove that a missing token never blocks a start and raises exactly one request. Two exact files, no glob.
   ({ edge, from, to, toPkg }) =>
@@ -290,6 +308,7 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/app/closing-rows-real-pages.test.tsx' &&
     [
       '@ferretry/plugin-layouts',
+      '@ferretry/plugin-lessons',
       '@ferretry/plugin-shells',
       '@ferretry/plugin-voice',
       '@ferretry/plugin-warden',
@@ -450,6 +469,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => packStartPrinterExemption(edge), // the Pack card reads what the real `fy new` printed
   ({ edge }) => queuedLaunchExemption(edge), // A restored queued start over the real required LaunchGate and Packs admission
   ({ edge }) => heldWholeSaveExemption(edge), // A waiting config change is not released by a whole-text save: real route, admission, step-up and savers
+  ({ edge }) => daemonOptionsExemption(edge), // The walks' compiled daemon has the engine options of a real one, from their one place
   ({ edge }) => wardenWorktreeTrashExemption(edge), // The hourly worktree cleanup's data-safety proof: Warden's feature over Tidy's verdict and Core's trash
 ];
 

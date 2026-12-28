@@ -143,7 +143,7 @@ export interface TwoFactorSeedStagesDeps {
   readonly clock: { nowMs(): number };
   /** Whether ANY paired device holds a passkey. None: no seed can be saved ("add a passkey first"). */
   readonly anyPasskey: () => Promise<boolean>;
-  /** This machine's name, for the card ("Asked by `fy` on kirin-box"). */
+  /** This machine's name, for the card ("Asked by `fy` on studio-box"). */
   readonly hostName: string;
   readonly cards?: TwoFactorSeedCardPort;
   readonly agenda?: TwoFactorSeedAgendaPort;

@@ -9,8 +9,9 @@
 import { InstantSchema } from '@ferretry/std';
 import {
   type BoardProjectId,
+  type NoPriceToday,
   type WorkIntent,
-  type RoundRole,
+  type TaskWorker,
   type Task,
   type TaskId,
   type WorkConfig,
@@ -32,6 +33,7 @@ import {
   closedProjects,
   isWorkTask,
   type PlanFacts,
+  type SpendDoubt,
   type SpentToday,
   toScheduleInput,
   type WorkTask,
@@ -50,7 +52,7 @@ interface WorkSnapshot {
   readonly revision: number;
   readonly dispatchMode?: 'off' | 'on';
   readonly eligible?: readonly Task[];
-  readonly roles?: readonly RoundRole[];
+  readonly roles?: readonly TaskWorker[];
   readonly live?: ReadonlySet<string>;
 }
 
@@ -68,7 +70,7 @@ export interface PlannerPorts {
    * The live round ferrets, one row each (Loops answers through the board's `board.round-roles` hook), read against the tick's ONE
    * roster. It throws when any source cannot answer for all its roles: capacity is then UNKNOWN for the tick, never "no rounds".
    */
-  readonly roles: (live: ReadonlySet<string>) => Promise<readonly RoundRole[]>;
+  readonly roles: (live: ReadonlySet<string>) => Promise<readonly TaskWorker[]>;
   /**
    * How many ferrets each of these tasks' work runs in all (D6: the plan counts every ferret a start launches or will launch: the helper, and for a
    * make task with an active run its builder or fixer and its reviewers). A task a taker cannot weigh is absent (one ferret). It throws
@@ -94,6 +96,8 @@ export interface PlannerPorts {
    */
   readonly refusalCleared?: (task: WorkTask, code: WorkRefusalCode) => Promise<boolean>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
+  /** Whether the owner said the board goes on today though a ferret has no known price (`day-limit.ts`). Absent: nobody did. */
+  readonly goesOn?: () => Promise<boolean>;
   readonly work: () => WorkConfig;
   /**
    * One task's read-decide-write, inside that task's serial section (`BoardStore.write`). `guard` is the board's change counter
@@ -122,6 +126,8 @@ export interface WorkPlanReport {
   readonly problem?: string;
   /** A spend limit is set and Usage could not say what was spent: the plan was made without that figure. */
   readonly spendUnread?: true;
+  /** A limit that applies cannot be checked, because these ferrets have no known price: nothing starts under it by itself. */
+  readonly noPrice?: NoPriceToday;
   /** Stalled tasks left stalled because a spend limit applies and today's spend is unknown: nothing clears a stall on a guess. */
   readonly kept: readonly TaskId[];
   readonly stalled: readonly TaskId[];
@@ -188,6 +194,24 @@ interface Unread {
 const limitUnread = (work: WorkConfig, project: string, unread: Unread): boolean =>
   (unread.machine && work.capacity.machine.usdPerDay !== undefined) ||
   (unread.projects.has(project) && projectUsdPerDay(work, project) !== undefined);
+
+/** Every ferret with no known price, once, over the scopes that have a limit (the machine's holds a project's too). Nothing: every one is priced. */
+const noPriceOf = ({ doubt }: SpentToday): { readonly noPrice?: NoPriceToday } => {
+  const scopes = [...(doubt?.machine === undefined ? [] : [doubt.machine]), ...(doubt?.projects.values() ?? [])];
+  const named = new Map(scopes.flatMap(each => each.named).map(each => [each.ferret, each]));
+  const count = Math.max(named.size, ...scopes.map(each => each.noPrice));
+  const uncertain = Math.max(0, ...scopes.map(each => each.uncertain));
+  if (count === 0) return {};
+  const onlyPrices = scopes.every(each => each.noPrice === 0 || each.onlyPricesMissing === true);
+  return {
+    noPrice: {
+      count,
+      ferrets: [...named.values()],
+      ...(onlyPrices ? { onlyPricesMissing: true as const } : {}),
+      uncertain,
+    },
+  };
+};
 
 /** What a plan says about ONE task. `keep` is a stalled task left as it is because its spend limit cannot be read ("spend unknown"). */
 type Decision = 'stall' | 'resume' | 'keep' | 'none';
@@ -328,6 +352,7 @@ export class WorkPlanner {
       plan: computed.plan,
       ...(problem === undefined ? {} : { problem }),
       ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
+      ...noPriceOf(computed.facts.spent),
       kept: pass.kept,
       stalled: [...wrote.stalled],
       resumed: [...wrote.resumed],
@@ -438,9 +463,11 @@ export class WorkPlanner {
     const dispatching = mode === 'on';
     if (dispatching && board.dispatchMode === 'off')
       return { problem: 'dispatch changed during the board read: it is planned again next tick' };
-    const weights = dispatching ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
-    if ('problem' in weights) return weights;
-    const spent = await this.spentIn(scopes, say);
+    // Whose rounds go on is asked also while dispatch is off: stalling a task between two of its ferrets ends its run.
+    const active = await this.readStartFerrets(workTasks, say);
+    if ('problem' in active) return active;
+    const weights = dispatching ? active : new Map<TaskId, number>();
+    const spent = await this.spentIn(scopes, dispatching, say);
     // The ONE occupancy list: who works what, from the roster, the rounds and the OPEN intents. The plan, the resume rule, a task's
     // state and the unit steps all read it.
     const holdings = occupancyOf(tasks, roles, live);
@@ -453,6 +480,7 @@ export class WorkPlanner {
       index,
       holdings,
       startFerrets: weights,
+      going: new Set(active.keys()),
       ...(dispatching ? { dispatching: true } : {}),
       ...(units === undefined ? {} : { units }),
       ...(dispatching ? { cannotStart: await this.refusals(workTasks, digest, say) } : {}),
@@ -686,7 +714,7 @@ export class WorkPlanner {
   private async readRoles(
     live: ReadonlySet<string>,
     say: BoardDiagnostics,
-  ): Promise<readonly RoundRole[] | { readonly problem: string }> {
+  ): Promise<readonly TaskWorker[] | { readonly problem: string }> {
     try {
       return await this.ports.roles(live);
     } catch (error) {
@@ -703,6 +731,7 @@ export class WorkPlanner {
    */
   private async spentIn(
     scopes: SpendScopes,
+    dispatching: boolean,
     say: BoardDiagnostics,
   ): Promise<{ readonly spent: SpentToday; readonly unread: Unread }> {
     const none: SpentToday = { machineMicros: undefined, byProjectMicros: new Map() };
@@ -715,12 +744,28 @@ export class WorkPlanner {
         const named = [...(unread.machine ? ['the machine'] : []), ...unread.projects];
         say.warn(`the planner could not read today's spend for: ${named.join(', ')}`);
       }
-      return { spent, unread };
+      return { spent: await this.afterTheOwnersWord(spent, dispatching), unread };
     } catch (error) {
       say.warn(`the planner could not read today's spend: ${wordsOf(error)}`);
       // The whole read failed (Usage is off): every scope asked for is unread.
       return { spent: none, unread: { machine: scopes.machine, projects: new Set(scopes.projects) } };
     }
+  }
+
+  /** The figures without the ferrets nobody can price, once the owner said go on for today. A plan nobody acts on stops for none either. */
+  private async afterTheOwnersWord(spent: SpentToday, dispatching: boolean): Promise<SpentToday> {
+    const { doubt } = spent;
+    if (doubt === undefined || [doubt.machine, ...doubt.projects.values()].every(each => (each?.noPrice ?? 0) === 0))
+      return spent;
+    if (dispatching && (await this.ports.goesOn?.()) !== true) return spent;
+    const priced = (each: SpendDoubt): SpendDoubt => ({ noPrice: 0, named: [], uncertain: each.uncertain });
+    return {
+      ...spent,
+      doubt: {
+        ...(doubt.machine === undefined ? {} : { machine: priced(doubt.machine) }),
+        projects: new Map([...doubt.projects].map(([project, each]) => [project, priced(each)])),
+      },
+    };
   }
 
   /**

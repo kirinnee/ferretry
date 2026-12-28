@@ -64,7 +64,7 @@ const world = async (
     config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
     usage: () => undefined,
     projects: () => undefined,
-    roundRoles: () => [],
+    course: () => [],
     zone: 'UTC',
     ...over,
   };

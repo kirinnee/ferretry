@@ -7,7 +7,7 @@ const plan = (
   runtimes: Record<string, { credential: string; profile: string; namedByOwner?: true }>,
   credentials = {},
 ): ImportPlan => ({ runtimes, credentials }) as unknown as ImportPlan;
-const nothing = { credentials: {} } as unknown as AccountModel;
+const nothing = { credentials: {}, runtimes: {} } as unknown as AccountModel;
 
 describe('importSummary: what an import says it made', () => {
   it('names each runtime in words, never by its stored name', () => {
@@ -26,22 +26,48 @@ describe('importSummary: what an import says it made', () => {
       ),
       nothing,
     );
-    expect(said).toBe(
-      '2 runtimes created on QA Box: Claude · signed in on this machine, Codex · signed in on this machine.',
-    );
+    expect(said).toBe('2 runtimes created on QA Box: ChatGPT, Claude.');
     expect(said).not.toContain('default');
   });
 
   it('reads a login the plan does not hold from the machine’s own, and says "Imported" when it made no runtime', () => {
-    const existing = { credentials: { work: { harness: 'claude', store: 'ferretry' } } } as unknown as AccountModel;
+    const existing = {
+      credentials: { work: { harness: 'claude', store: 'ferretry' } },
+      runtimes: {},
+    } as unknown as AccountModel;
     expect(importSummary('QA Box', plan({ 'claude-default': { credential: 'work', profile: 'p' } }), existing)).toBe(
-      '1 runtime created on QA Box: Claude · Claude.ai sign-in.',
+      '1 runtime created on QA Box: Claude.',
     );
     // A runtime whose login is nowhere is not named from a guess.
     expect(importSummary('QA Box', plan({ 'claude-default': { credential: 'gone', profile: 'p' } }), nothing)).toBe(
       'Imported into QA Box.',
     );
     expect(importSummary('QA Box', plan({}), nothing)).toBe('Imported into QA Box.');
+  });
+});
+
+describe('importSummary: says the name the next page says', () => {
+  const said = (credentials: Record<string, unknown>, ...ids: string[]) =>
+    importSummary(
+      'QA Box',
+      plan(Object.fromEntries(ids.map(id => [`claude-${id}`, { credential: id, profile: 'p' }])), credentials),
+      nothing,
+    );
+
+  it('names a host Claude with no label "Claude" and one labelled work "Claude · work", whatever its sign-in comes from', () => {
+    expect(said({ a: { harness: 'claude', store: 'host' } }, 'a')).toContain(': Claude.');
+    expect(said({ a: { harness: 'claude', store: 'ferretry' } }, 'a')).toContain(': Claude.');
+    expect(said({ a: { harness: 'claude', store: 'host', label: 'work' } }, 'a')).toContain(': Claude · work.');
+    expect(said({ a: { harness: 'claude', store: 'host' } }, 'a')).not.toContain('sign');
+  });
+
+  it('numbers two of a kind, as the Runtimes screens do', () => {
+    const both = said(
+      { a: { harness: 'claude', store: 'host' }, b: { harness: 'claude', store: 'ferretry' } },
+      'a',
+      'b',
+    );
+    expect(both).toContain(': Claude, Claude 2.');
   });
 });
 

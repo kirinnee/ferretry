@@ -2,6 +2,7 @@ import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenAction, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
+import { SAY_NOTHING } from '@ferretry/core-ferrets/contract';
 import {
   EMPTY_REVIVE_STATE,
   REVIVE_TMUX_WAIT_TRIES,
@@ -105,6 +106,10 @@ const harness = (
     rows?: Map<string, BootRecoveryRow>;
     autoResume?: () => boolean | undefined;
     startsHeld?: () => boolean;
+    /** Whether the ferret's turn was FINISHED when it ended: true, false, or unknown (undefined; a throw is unknown too). */
+    endedBetweenTurns?: (id: string) => boolean | undefined;
+    /** Whether the ferret had work of its own open: by default PROVED none; `'absent'` leaves the read out of the ports. */
+    openWork?: ((id: string) => 'none' | 'open' | undefined) | 'absent';
   } = {},
 ): Harness => {
   const leads: LeadRequest[] = [];
@@ -187,6 +192,15 @@ const harness = (
     ...(options.withoutGuard === 'spend' ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
     ...(options.withoutGuard === 'hold' ? {} : { ownerHold: async (id: string) => options.ownerHold?.(id) }),
     ...(options.cutCommand === undefined ? {} : { cutCommand: async () => options.cutCommand?.() }),
+    ...(options.endedBetweenTurns === undefined
+      ? {}
+      : { endedBetweenTurns: async (id: string) => options.endedBetweenTurns?.(id) }),
+    ...(typeof options.openWork === 'string'
+      ? {}
+      : {
+          openWork: async (id: string) =>
+            typeof options.openWork === 'function' ? options.openWork(id) : ('none' as const),
+        }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -253,6 +267,96 @@ describe('auto-revive of a session that died', () => {
       actor: 'auto',
     });
     should(result.actions[0]?.detail).containEql('re-read its last turn');
+  });
+
+  describe('a ferret whose turn was finished before it died comes back silently', () => {
+    it('should type nothing into an auto ferret that was at rest, and say so in the action', async () => {
+      const h = harness({ a: [gone()] }, { endedBetweenTurns: () => true });
+
+      const result = await run(h, [view('a')]);
+
+      should(h.resumed).deepEqual([{ id: 'a', message: SAY_NOTHING }]);
+      should([...result.revived]).deepEqual(['a']);
+      should(result.actions[0]?.detail).containEql('Its turn had finished');
+    });
+
+    it('should type nothing into an interactive ferret that was at rest either', async () => {
+      const h = harness({ p: [gone()] }, { endedBetweenTurns: () => true });
+
+      await run(h, [view('p', { mode: 'interactive' })]);
+
+      should(h.resumed).deepEqual([{ id: 'p', message: SAY_NOTHING }]);
+    });
+
+    it("should keep today's text for one cut in the middle of its turn", async () => {
+      const h = harness({ a: [gone()] }, { endedBetweenTurns: () => false });
+
+      await run(h, [view('a')]);
+
+      should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+    });
+
+    it("should keep today's text on any doubt: the state unknown, the read failing, or no such read", async () => {
+      for (const options of [
+        { endedBetweenTurns: () => undefined },
+        {
+          endedBetweenTurns: () => {
+            throw new Error('unreadable');
+          },
+        },
+        {},
+      ]) {
+        const h = harness({ a: [gone()] }, options);
+
+        await run(h, [view('a')]);
+
+        should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+      }
+    });
+
+    it("should keep today's text for one at rest that still had its own work open (a background job, a helper, a timer)", async () => {
+      const h = harness({ a: [gone()] }, { endedBetweenTurns: () => true, openWork: () => 'open' });
+
+      const result = await run(h, [view('a')]);
+
+      should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+      should(result.actions[0]?.detail).not.containEql('nothing was typed');
+    });
+
+    it("should keep today's text when its open work cannot be told: unknown, the read failing, or no such read", async () => {
+      for (const openWork of [
+        () => undefined,
+        () => {
+          throw new Error('unreadable');
+        },
+        'absent' as const,
+      ]) {
+        const h = harness({ a: [gone()] }, { endedBetweenTurns: () => true, openWork });
+
+        await run(h, [view('a')]);
+
+        should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+      }
+    });
+
+    it('should tell only the one of several that had work open, and leave the others silent', async () => {
+      const h = harness(
+        { a: [gone()], b: [gone()], c: [gone()] },
+        { endedBetweenTurns: () => true, openWork: id => (id === 'b' ? 'open' : 'none') },
+      );
+
+      await run(h, [view('a'), view('b'), view('c')]);
+
+      should(h.resumed.map(entry => entry.message === SAY_NOTHING)).deepEqual([true, false, true]);
+    });
+
+    it('should bring several at rest back and type into none of them', async () => {
+      const h = harness({ a: [gone()], b: [gone()], c: [gone()] }, { endedBetweenTurns: () => true });
+
+      await run(h, [view('a'), view('b'), view('c')]);
+
+      should(h.resumed.map(entry => entry.message)).deepEqual([SAY_NOTHING, SAY_NOTHING, SAY_NOTHING]);
+    });
   });
 
   it('should give an interactive session the notice and no instruction', async () => {
@@ -888,6 +992,108 @@ describe('the machine restarted', () => {
 const rebootHarness = (events: Parameters<typeof harness>[0], options: Parameters<typeof harness>[1] = {}) =>
   harness(events, { boot, ...options });
 
+describe('the brake that is open while the rest of a restart is handed over', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  /** Every one of the eight was revived 100 s ago (the first computer restart), so a death now is a quick one. */
+  const earlier = (): ReviveState => ({
+    ...EMPTY_REVIVE_STATE,
+    sessions: Object.fromEntries(ids.map(id => [id, { revivedAt: ago(100), attempts: 1, crashRevives: 0 }])),
+  });
+  const shortBrake = config({ breakerMinutes: 1 });
+  /** The eight are in the fleet all along; only the ones named in `dead` have ended, and only `owed` have been handed over to the Warden. */
+  const world = (owed: Set<string>) => {
+    const events: Record<string, ReviveEvent[]> = Object.fromEntries(ids.map(id => [id, [gone()]]));
+    const h = harness(events, { boot, owedIds: owed });
+    const handOver = (more: readonly string[]) => {
+      for (const id of more) {
+        owed.add(id);
+        h.rows.set(id, { ferret: id, askedAt: ago(60), bootId: 'boot-2', token: id, phase: 'owed' });
+      }
+    };
+    const look = (nowMs: number, revive: ReviveState | undefined, dead: readonly string[], finishedAt = ago(60)) => {
+      const fleet = ids.map(id =>
+        dead.includes(id) ? rebootView(id, { finishedAt }) : rebootView(id, { status: 'running' }),
+      );
+      h.setFleet(fleet);
+      return h.service.run({ fleet, config: shortBrake, revive, nowMs }, h.persist);
+    };
+    return { h, events, handOver, look };
+  };
+  const opened = (h: Harness) => h.journal.filter(entry => entry.type === 'fleet.warden_revive_breaker_opened');
+  /** Two ferrets die quickly and open the brake; six more are handed over ten seconds later, while it is open. */
+  const openThenHandOver = async (w: ReturnType<typeof world>) => {
+    const first = await w.look(NOW, earlier(), ['a', 'b']);
+    w.handOver(['c', 'd', 'e', 'f', 'g', 'h']);
+    const second = await w.look(NOW + 10_000, first.revive, ids);
+    return { first, second, until: Date.parse(first.revive.breaker?.until ?? '') };
+  };
+
+  it('should close at the named time and bring all eight back, the brake opened once', async () => {
+    // Arrange
+    const w = world(new Set(['a', 'b']));
+    const { second, until } = await openThenHandOver(w);
+
+    // Act: the brake has closed
+    const third = await w.look(until + 1_000, second.revive, ids);
+
+    // Assert
+    should(until).be.above(NOW);
+    should(w.h.resumed.map(entry => entry.id).toSorted()).deepEqual(ids);
+    should(third.revive.breaker).be.undefined();
+    should(opened(w.h)).have.length(1);
+  });
+
+  it('should keep the marks across a daemon restart while the brake is open', async () => {
+    // Arrange: a NEW daemon (a fresh harness) reads what the first one persisted while the brake was open
+    const first = world(new Set(['a', 'b']));
+    const { until } = await openThenHandOver(first);
+    const kept = first.h.persisted.at(-1)?.revive;
+    const again = world(new Set(ids));
+
+    // Act
+    const closed = await again.look(until + 1_000, kept, ids);
+
+    // Assert: the eight deaths are all marked; the new daemon opens nothing and starts them all
+    should(Object.keys(kept?.refused ?? {}).filter(key => key.startsWith('breaker:'))).have.length(8);
+    should(closed.revive.breaker).be.undefined();
+    should(again.h.resumed.map(entry => entry.id).toSorted()).deepEqual(ids);
+  });
+
+  describe('after the brake closed', () => {
+    const marked = (): ReviveState => ({
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+        b: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+      },
+      // The two deaths the closed brake already counted (its marks, `breaker:<id>@<time of death>`).
+      refused: { [`breaker:a@${ago(60)}`]: ago(30), [`breaker:b@${ago(60)}`]: ago(30) },
+    });
+
+    it('should not count the deaths it already counted again', async () => {
+      // Arrange
+      const h = harness({ a: [gone(ago(60))], b: [gone(ago(60))] });
+
+      // Act
+      const result = await run(h, [view('a', { finishedAt: ago(60) }), view('b', { finishedAt: ago(60) })], marked());
+
+      // Assert
+      should(result.revive.breaker).be.undefined();
+    });
+
+    it('should still count a NEW death: two of them open it again', async () => {
+      // Arrange
+      const h = harness({ a: [gone(ago(20))], b: [gone(ago(20))] });
+
+      // Act
+      const result = await run(h, [view('a', { finishedAt: ago(20) }), view('b', { finishedAt: ago(20) })], marked());
+
+      // Assert
+      should(result.revive.breaker).not.be.undefined();
+    });
+  });
+});
+
 describe('the spend cap comes first', () => {
   it('should refuse a revive onto a login over its budget, with the budget’s own reason, and say so once', async () => {
     // Arrange
@@ -1402,7 +1608,12 @@ it('a persisted hourly cap and breaker hold the obligation until the limit frees
     const before: ReviveState = {
       ...EMPTY_REVIVE_STATE,
       sessions: {
-        a: { revivedAt: ago(3600), attempts: 3, crashRevives: 0, recent: [ago(3500), ago(3400), ago(3300)] },
+        a: {
+          revivedAt: ago(3600),
+          attempts: 6,
+          crashRevives: 0,
+          restarts: [ago(3500), ago(3400), ago(3300), ago(3200), ago(3100), ago(3000)],
+        },
       },
       ...(breaker ? { breaker: { openedAt: ago(20), until: new Date(NOW + 30_000).toISOString(), why: 'pause' } } : {}),
     };

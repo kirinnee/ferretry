@@ -12,7 +12,7 @@
  */
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { ReplyState, SpeakerAnswer, SpeakerSnapshot } from '../../../contract/index.ts';
+import type { ReplyState, SpeakerAnswer, SpeakerLevel, SpeakerSnapshot } from '../../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
 import { type PanelSlotProps, voiceModeSettingsRows, voiceModeSlots } from '../../lib/voice-mode/slots.tsx';
 import { type VoiceModeStore, useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
@@ -20,22 +20,23 @@ import { Button, SettingRow, SettingSwitch } from '../../shell-voice.ts';
 import './speaker-lock.css';
 import { attachClaimSender } from './claim.ts';
 import { setLockMark } from './lock-mark.tsx';
+import { StrictnessRow } from './strictness-row.tsx';
 import { ASK_ANSWERS, SPEAKER_ASK_SENTENCE, UNAVAILABLE_SENTENCE, speakerView } from './speaker-view.ts';
 
-/** "Speaker lock": this device's choice, kept in this browser. On by default; read when a voice-mode stream starts. */
+/** "Only my voice": this device's choice, kept in this browser. OFF by default (owner 2026-12-25); read when a voice-mode stream starts. */
 function SpeakerLockRow() {
   const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   return (
     <SettingRow
       settingId="voice-mode-speaker-lock"
-      name="Speaker lock"
-      hint="Only your voice is sent. Other voices, like a TV, are ignored."
-      explanation="Voice mode learns your voice from the first seconds you speak after you press Talk, and keeps it in the machine's memory for that call only. It applies the next time you turn voice mode on. This is this device's choice only."
+      name="Only my voice"
+      hint="Only the voice that started the call is sent. It can also drop your own short sentences."
+      explanation="When on, voice mode learns your voice from the first seconds you speak after you press Talk, and keeps it in the machine's memory for that call only. When off, nothing judges whose voice it is. It applies the next time you turn voice mode on. This is this device's choice only."
       control={labelId => (
         <SettingSwitch
-          checked={settings.speakerLock}
+          checked={settings.lockToMyVoice}
           labelledBy={labelId}
-          onChange={speakerLock => update({ speakerLock })}
+          onChange={lockToMyVoice => update({ lockToMyVoice })}
         />
       )}
     />
@@ -83,6 +84,16 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
       if (snapshot.speaker?.lock === 'unavailable') setNote(current => (current === 'idle' ? 'shown' : current));
     });
   }, [stream]);
+
+  // A change of the level during the call (Settings, or the small lock) goes to the machine, which counts it at once.
+  // The stream's own start record carried the level it began with, so only a later change is sent.
+  const level = settings.lockLevel;
+  const levelSeen = useRef<{ readonly stream: unknown; readonly level: SpeakerLevel } | null>(null);
+  useEffect(() => {
+    const before = levelSeen.current;
+    levelSeen.current = stream === null ? null : { stream, level };
+    if (stream !== null && before?.stream === stream && before.level !== level) stream.lockLevel(level);
+  }, [stream, level]);
 
   // "That was me" on a greyed bubble (drawn in the chat, not here) reaches this stream through this registration.
   useEffect(
@@ -152,6 +163,7 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
 /** Puts the Speaker lock row in Settings and the status, note and question in the voice-mode panel. Returns the call that takes them out again. */
 export function registerSpeakerLock(store: VoiceModeStore): () => void {
   const offRow = voiceModeSettingsRows.register('speaker-lock', () => <SpeakerLockRow />, 120);
+  const offStrict = voiceModeSettingsRows.register('speaker-strictness', () => <StrictnessRow />, 121);
   const offPanel = voiceModeSlots.banner.register(
     'speaker-lock',
     props => <SpeakerLockPanel {...props} store={store} />,
@@ -159,6 +171,7 @@ export function registerSpeakerLock(store: VoiceModeStore): () => void {
   );
   return () => {
     offRow();
+    offStrict();
     offPanel();
   };
 }

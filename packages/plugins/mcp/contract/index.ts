@@ -9,6 +9,7 @@ import { defineSealedDocument } from '@ferretry/core-vault/contract';
 import { ITEM_NAME_PATTERN } from '@ferretry/std';
 import { z } from 'zod';
 import type { McpScreenUse, McpScreenDecision } from './screens.ts';
+import { mcpItemAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import { McpCatalogStateFileSchema } from './catalog-state.ts';
 import { McpOAuthStateFileSchema } from './oauth-state.ts';
@@ -22,6 +23,7 @@ import {
 } from './wire.ts';
 
 export * from './adopt.ts';
+export * from './agent-hold.ts';
 export * from './catalog-state.ts';
 export * from './evening.ts';
 export * from './harness-trust.ts';
@@ -119,8 +121,10 @@ export const MCP_PAYLOADS_STATE = defineState({ name: 'payloads', path: 'payload
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * `config/mcp/<name>.yaml`. Today a component edit changes what an agent RUNS WITH, which every editor may already
- * change, not what it may spend or control (`configLoosening`: "any other edit to a … component … loosens nothing").
+ * `config/mcp/<name>.yaml`. An edit loosens nothing the OWNER's own ways in need asked (`loosens: neverLoosens`: the app's
+ * MCP page, `fy mcp add`, an import and a catalogue install write on the owner's behalf, and a passkey on each would be a
+ * new prompt). It does start a program in every ferret that uses the server, so an AGENT's add or change, and a text that
+ * reached the disk unacknowledged, is HELD for the owner (`heldForAgents`: `mcpItemAgentHeld`). Every add or change waits; removing a server is the one change that passes.
  */
 export const MCP_CONFIG = configDef(
   defineConfig({
@@ -129,6 +133,7 @@ export const MCP_CONFIG = configDef(
     schema: McpItemSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    heldForAgents: mcpItemAgentHeld,
     // A server entry names the secrets its environment and its hand-registered client are made from.
     credentialRecords: true,
     originKey: true,

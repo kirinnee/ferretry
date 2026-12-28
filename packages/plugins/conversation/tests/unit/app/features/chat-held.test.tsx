@@ -163,7 +163,7 @@ describe('the chat opens from what the device held', () => {
       () => text(view),
     );
     expect(view.container.querySelector('[data-stale-mark]')?.textContent ?? '').toMatch(
-      /^As of \d{1,2}:\d{2} (AM|PM)/u,
+      /^As of \d{1,2}:\d{2} (AM|PM).*\. Newer messages are not here yet; connecting\.$/u,
     );
 
     // The machine answers again: the live transcript replaces the held one and the mark goes.

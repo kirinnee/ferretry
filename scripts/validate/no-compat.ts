@@ -17,6 +17,10 @@ export const BANNED_WORDS = /legacy|deprecat|migrat|retired|compat(?!ib)/i;
  */
 export const ALLOWED: ReadonlyMap<string, string> = new Map([
   [
+    'packages/cli/src/adapters/daemon/foreign-home.ts#FOUR_TO_FIVE_PAGE',
+    'The address of the 4-to-5 page, docs/migration/v4-to-v5-prompt.md: a path every Ferretry 4 from 4.291.10 on already links, so it cannot be renamed; lead decision 2026-12-24 (lizzette)',
+  ],
+  [
     'packages/plugins/codex/daemon/lib/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt5_1_migration_prompt',
     "Codex's own config notice key, written verbatim into the harness config",
   ],
@@ -39,8 +43,12 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
     "LiteLLM's own field name for the day a model goes away, read by name when the build adds dates; published as `retires`",
   ],
   [
-    'packages/cli/src/lib/renamed-verbs.ts#RENAMED#migrate',
-    'the v4 verb word a person types, named only to point at its 5.0 replacement (fy ferret move); it runs nothing',
+    'packages/cli/src/lib/gone-names.ts#GONE_NAMES#migrate',
+    'the v4 verb word a person types, refused with the whole new command (fy ferret move); it runs nothing',
+  ],
+  [
+    'packages/plugins/connections/worker/src/adapters/hosted-tunnel-control.ts#FOUR_X_DELETING_PREFIX#tunnel:retired:',
+    'the stored key name the 4.x hosted Worker wrote for a tunnel waiting for deletion; the one live Worker is shared with version 4, so 5.0 reads it (never writes it) and forgets no tunnel; lead decision 2026-12-23 (lizzette); it goes when no tunnel:retired: name is left in the store',
   ],
   [
     'packages/plugins/codex/daemon/lib/runtimes-kit/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt5_1_migration_prompt',
@@ -49,6 +57,21 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
   [
     'packages/plugins/codex/daemon/lib/runtimes-kit/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt-5.1-codex-max_migration_prompt',
     "Codex's own [notice] config key, which spells 'migration'; the harness defines it, not Ferretry",
+  ],
+  [
+    'packages/plugins/board/daemon/lib/work/never-small.ts#NEVER_SMALL#migration',
+    'a word looked for in the plan of a project a ferret works on, where such a folder is stored data; ' +
+      'Ferretry itself moves nothing; lizzette, Dec 24',
+  ],
+  [
+    'packages/plugins/board/daemon/lib/work/never-small.ts#NEVER_SMALL#migrations',
+    'a word looked for in the plan of a project a ferret works on, where such a folder is stored data; ' +
+      'Ferretry itself moves nothing; lizzette, Dec 24',
+  ],
+  [
+    'packages/plugins/board/daemon/lib/work/never-small.ts#NEVER_SMALL#migrate',
+    'a word looked for in the plan of a project a ferret works on, where such a folder is stored data; ' +
+      'Ferretry itself moves nothing; lizzette, Dec 24',
   ],
 ]);
 

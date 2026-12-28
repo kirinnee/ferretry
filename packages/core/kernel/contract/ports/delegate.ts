@@ -17,6 +17,8 @@ export const DELEGATE_ROUTES: readonly RouteKey[] = [
   'GET /v1/projects',
   'GET /v1/agenda/open',
   'POST /v1/ferrets/:ferretId/agenda',
+  'GET /v1/agendas/:id',
+  'POST /v1/agendas/:id/answer',
   'GET /v1/machine/agenda',
   'POST /v1/machine/agenda',
 ];

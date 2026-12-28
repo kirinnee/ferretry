@@ -310,6 +310,75 @@ describe('an agenda', () => {
     ).toBe(200);
   });
 
+  test('one send takes the fields and the words of the message box: both are stored, and the ferret reads both', async () => {
+    const topic = await makeTopic();
+    const form = {
+      type: 'form',
+      fields: [
+        { id: 'region', type: 'text', label: 'Region' },
+        { id: 'size', type: 'text', label: 'Size' },
+        { id: 'colour', type: 'text', label: 'Colour' },
+      ],
+    };
+    const made = await makeAgenda(topic.id, [{ action: form, after: 'We deploy there.' }]);
+    const reply = {
+      type: 'form',
+      values: { region: 'eu', size: 'small' },
+      fromBefore: ['size'],
+      text: 'Ask me before Friday.',
+    };
+    // a field called "from before" that holds nothing is refused, and so is one the form does not have
+    for (const fromBefore of [['colour'], ['weight']])
+      expect(
+        (
+          await send('POST', `/v1/agendas/${made.id}/answer`, human, {
+            etag: made.etag,
+            reply: { ...reply, fromBefore },
+          })
+        ).status,
+      ).toBe(400);
+    expect((await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: made.etag, reply })).status).toBe(200);
+    expect((await readAgenda(made.id)).agenda.rounds[0].reply.answer).toMatchObject({
+      effect: 'done',
+      values: { region: 'eu', size: 'small' },
+      fromBefore: ['size'],
+      text: 'Ask me before Friday.',
+    });
+    const queued = await rig
+      .db()
+      .read<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver' LIMIT 50");
+    const told = (queued.ok ? queued.value : [])
+      .map(row => (JSON.parse(row.payload) as { text: string }).text)
+      .find(text => text.includes(`^${made.id} `));
+    expect(told?.split('\n').slice(1)).toEqual([
+      '1. Region: eu',
+      '2. Size: small',
+      '3. Colour: (skipped)',
+      'From an earlier round, not touched now: Size',
+      'In the message box: Ask me before Friday.',
+    ]);
+  });
+
+  test('words beside a form or a Got it that a part of the machine asked are refused, never dropped unseen', async () => {
+    const topic = await makeTopic();
+    const form = { type: 'form', fields: [{ id: 'region', type: 'text', label: 'Region' }] };
+    for (const [action, reply] of [
+      [form, { type: 'form', values: { region: 'eu' } }],
+      [{ type: 'got-it' }, { type: 'got-it' }],
+    ] as const) {
+      const made = await makeAgenda(topic.id, [{ action, after: 'It goes on.' }]);
+      await rig.db().mutate({
+        request: { caller: 'test', requestId: `by-the-machine-${made.id}`, digest: 'x', result: '{}' },
+        statements: [{ sql: "UPDATE asks SET raised_by = 'daemon' WHERE id = ?", params: [Number(made.id.slice(1))] }],
+      });
+      const answer = async (body: object) =>
+        await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: made.etag, reply: body });
+      const refused = await answer({ ...reply, text: 'And this.' });
+      expect([refused.status, JSON.stringify(refused.body)]).toEqual([400, expect.stringContaining('send it without')]);
+      expect((await answer(reply)).status).toBe(200);
+    }
+  });
+
   test('a later round is the snooze: it parks the agenda until then', async () => {
     const topic = await makeTopic();
     const made = await makeAgenda(topic.id, [{ action: { type: 'later' }, after: 'It comes back then.' }]);
@@ -356,7 +425,7 @@ describe('an agenda', () => {
       expect((await put(`${made.id}.v2`, { ...rewritten, topic: 'A1' })).status).toBe(400);
     });
 
-    test('moves on after the reply: the answered round is frozen with it and the agenda waits again', async () => {
+    test('moves on after the reply: the answered round is frozen with it, and a Got it leaves the agenda asleep', async () => {
       const topic = await makeTopic();
       const first = [{ action: CHOICE, after: 'Then it ships.' }];
       const made = await makeAgenda(topic.id, first);
@@ -377,7 +446,7 @@ describe('an agenda', () => {
       expect((await put(answered.etag, [...next, next[1]])).status).toBe(400);
       expect(jsonBody(await put(answered.etag, next))).toMatchObject({ changed: true });
       const moved = await readAgenda(made.id);
-      expect(moved).toMatchObject({ state: 'open', waiting: 'owner', action: { type: 'got-it' } });
+      expect(moved).toMatchObject({ state: 'open', waiting: 'ferret', action: { type: 'got-it' } });
       expect(moved.agenda.rounds[0].reply).toMatchObject({ answer: { effect: 'choose', choice: 'now' } });
       expect(moved.agenda.rounds[1].reply).toBeUndefined();
       // the new round is answered in its turn
@@ -427,7 +496,7 @@ describe('an agenda', () => {
       const next = [...first, { action: { type: 'got-it' }, after: 'It is done.' }];
       const moved = await put({ ...agendaBody(topic.id, next), title: 'Spec ready, but wider' });
       expect(jsonBody(moved)).toMatchObject({ changed: true });
-      expect(await readAgenda(made.id)).toMatchObject({ state: 'open', waiting: 'owner' });
+      expect(await readAgenda(made.id)).toMatchObject({ state: 'open', waiting: 'ferret' });
       expect((await readAgenda(made.id)).closedAs).toBeUndefined();
     });
 

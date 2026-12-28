@@ -13,7 +13,7 @@
 
 import { memo, useMemo, useState } from 'react';
 import { cn } from '../ui/lib/class-names.ts';
-import { escapeHtml, highlightToHtml } from './highlight.ts';
+import { escapeHtml, useHighlight } from './highlight.ts';
 import { trustedHighlight } from '../security/trusted-types.ts';
 
 /** A long body opens as a preview: the reader asked to see the call, not to
@@ -34,9 +34,10 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, tone = 'default' 
 
   // An error body is never tokenized: it is not source in a known language, and
   // highlighting output as if it were reads as noise.
+  const highlight = useHighlight(lang);
   const html = useMemo(
-    () => (tone === 'err' ? escapeHtml(shown) : (highlightToHtml(shown, lang) ?? escapeHtml(shown))),
-    [shown, lang, tone],
+    () => (tone === 'err' ? escapeHtml(shown) : (highlight(shown, lang) ?? escapeHtml(shown))),
+    [shown, lang, tone, highlight],
   );
 
   return (

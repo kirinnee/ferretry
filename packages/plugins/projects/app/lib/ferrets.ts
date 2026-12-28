@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ProjectsClient } from './client.ts';
+import { FerretTitleSourceSchema, ferretTask, ferretTitles } from '@ferretry/core-ferrets/contract';
 import { type HoldingProject, projectHoldingFolder } from '../../contract/index.ts';
 
 /**
@@ -21,8 +22,47 @@ const FerretRowSchema = z.looseObject({
   folder: z.string().optional(),
   state: z.enum(FERRET_STATES),
   stateAt: z.string(),
+  /** The task the ferret was given (the title Home and the ferret list show), and who chose it. */
+  title: z.string().optional(),
+  titleSource: FerretTitleSourceSchema.optional(),
+  /** A ferret that waits (for the machine, a person, a peer) says what for. */
+  waiting: z.looseObject({ condition: z.string().optional() }).optional(),
 });
 export type FerretRow = z.infer<typeof FerretRowSchema>;
+
+/**
+ * A ferret's two names, by the rule the ferret list and Home use (one rule, in the Ferrets contract): the TASK big, the call name small.
+ * `ferret` is null when there is nothing to put beside the title. ON A PROJECT'S OWN PAGE the rule's fallback (no task: the folder it
+ * works in) would say the project's name again over every ferret, so there a ferret with no task has its CALL NAME big and nothing under it.
+ */
+export const ferretNames = (row: FerretRow): { readonly title: string; readonly ferret: string | null } => {
+  const names = ferretTitles({
+    id: row.id,
+    name: row.name,
+    folder: row.folder,
+    title: row.title,
+    titleSource: row.titleSource,
+  } as Parameters<typeof ferretTitles>[0]);
+  return names.ferret !== null && names.title !== ferretTask(row) ? { title: names.ferret, ferret: null } : names;
+};
+
+/**
+ * The name "Needs you" uses in its words. Two ferrets with no task in one folder have the same title (the folder), so the call name goes
+ * beside it there; a ferret with a task is told apart by the task.
+ */
+export const askName = (row: FerretRow): string => {
+  const names = ferretNames(row);
+  return names.ferret === null || ferretTask(row) !== '' ? names.title : `${names.title} (${names.ferret})`;
+};
+
+/** Why a ferret that is not stopped does not move yet, in the machine's own words; null when it does not wait. */
+export const waitLine = (row: FerretRow): string | null => {
+  const why = row.waiting?.condition?.trim() ?? '';
+  if (row.state === 'stopped' || why === '') return null;
+  return /waits? for|starts by itself/iu.test(why)
+    ? `${why.charAt(0).toUpperCase()}${why.slice(1)}`
+    : `Waiting: ${why}`;
+};
 
 export const readFerrets = async (client: ProjectsClient): Promise<readonly FerretRow[]> =>
   z.array(FerretRowSchema).parse(await client.call(FERRETS_LIST_ROUTE));
@@ -41,37 +81,6 @@ export const projectFerrets = (
   ferrets
     .filter(ferret => ferret.folder !== undefined && projectHoldingFolder(projects, ferret.folder)?.id === project.id)
     .toSorted((left, right) => (Date.parse(right.stateAt) || 0) - (Date.parse(left.stateAt) || 0));
-
-/** A ferret that can show a project file: the ferret, and the file's path relative to ITS folder (what `?file=` names). */
-export interface FerretOpening {
-  readonly ferret: FerretRow;
-  readonly path: string;
-}
-
-const trimmed = (folder: string): string => folder.replace(/\/+$/u, '');
-
-/**
- * The ferret that can open a project file, and where the file is for it. The finder names a file by its path under the PROJECT
- * folder, but a ferret's file view reads paths under the ferret's own folder: a ferret working in `/work/app/packages/web`
- * opens `/work/app/packages/web/README.md` as `README.md`, not as `packages/web/README.md`. So the first ferret (in the order
- * given, newest first) whose folder CONTAINS the file wins, and the path is rebased to its folder. A ferret whose folder is
- * elsewhere (an attached repository, a managed worktree, a sibling folder) holds a different file and is never used; with none
- * that contains it the answer is `undefined` and the caller falls back to its finder or copy behaviour.
- */
-export const ferretOpening = (
-  projectFolder: string,
-  relativePath: string,
-  ferrets: readonly FerretRow[],
-): FerretOpening | undefined => {
-  const file = `${trimmed(projectFolder)}/${relativePath}`;
-  for (const ferret of ferrets) {
-    if (ferret.folder === undefined) continue;
-    const root = trimmed(ferret.folder);
-    if (root !== '' && file.startsWith(`${root}/`) && file.length > root.length + 1)
-      return { ferret, path: file.slice(root.length + 1) };
-  }
-  return undefined;
-};
 
 /** Active means a ferret that is not stopped. */
 export const activeProjectFerrets = (ferrets: readonly FerretRow[]): readonly FerretRow[] =>

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import type { DaemonRegistry } from '../../../../../scripts/test/two-release/releases.ts';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
+import { confirmProgram } from '../support/confirm-program.ts';
 
 let registry: DaemonRegistry;
 let daemon: StartedDaemon | undefined;
@@ -44,6 +45,9 @@ const OWNER_CONFIG = {
   'profiles/default.yaml': PROFILE,
   'mcp/acme.yaml': ACME,
 } as const;
+
+/** The files that wait for the owner when they are found on the disk; the owner allows them as at the machine. */
+const PROGRAMS = ['profiles/default.yaml', 'runtimes/claude-default.yaml', 'mcp/acme.yaml'] as const;
 
 interface Inventory {
   readonly servers: readonly { readonly name: string; readonly scope: string; readonly runtimes: readonly unknown[] }[];
@@ -84,6 +88,8 @@ describe('MCP servers an owner wrote into config/ are visible with no config wri
       version: '5.0.0',
       seed: async home => await write(home, OWNER_CONFIG),
     });
+    // The rig boots once on an empty home before it seeds, so the seeded files wait for the owner.
+    for (const path of PROGRAMS) await confirmProgram(daemon, path);
 
     // The once-after-start publish is a job: it finishes a moment after the listener is up.
     const listed = await until(
@@ -99,6 +105,7 @@ describe('MCP servers an owner wrote into config/ are visible with no config wri
     expect(namesOf(await inventory(daemon))).not.toContain('acme');
 
     await write(daemon.home, OWNER_CONFIG);
+    for (const path of PROGRAMS) await confirmProgram(daemon, path);
 
     const listed = await until(
       async () => await inventory(daemon as StartedDaemon),
@@ -115,6 +122,7 @@ describe('a component file an owner adds late still wakes the publication (v4 re
       version: '5.0.0',
       seed: async home => await write(home, withoutItem),
     });
+    for (const path of PROGRAMS.filter(name => name !== 'mcp/acme.yaml')) await confirmProgram(daemon, path);
     const refused = await until(
       async () => daemon?.diagnose() ?? '',
       log => log.includes('could not be published from its configuration files'),
@@ -124,6 +132,7 @@ describe('a component file an owner adds late still wakes the publication (v4 re
 
     // No runtime, profile or login file is touched: the one missing component arrives.
     await write(daemon.home, { 'mcp/acme.yaml': acme });
+    await confirmProgram(daemon, 'mcp/acme.yaml');
 
     const listed = await until(
       async () => await inventory(daemon as StartedDaemon),

@@ -64,6 +64,8 @@ export function shouldDictateOnMachine(input: MachineDictationInput): boolean {
 
 /** How long Stop waits for the machine's final text before it gives the take up. */
 const FINISH_BUDGET_MS = 15_000;
+/** After Stop's mute cue has left, the microphone itself is closed this long after: well inside a second, never waiting for the machine's decode. */
+const MIC_OFF_AFTER_MUTE_MS = 400;
 /** The machine ends a take at 120 s (`TURN_MAX_MS`); this device asks to stop a little before. */
 const TAKE_LIMIT_MS = 110_000;
 
@@ -122,6 +124,9 @@ class MachineSession implements OnDeviceSession {
   #answer: Answer | undefined;
   #wake: (() => void) | undefined;
   #limit: unknown;
+  /** The device's microphone, to close it itself once the mute cue has left: a muted capture is silent, but the device still shows it open. */
+  #mic: MicSource | undefined;
+  #off: unknown;
 
   constructor(host: MachineVoiceOptions, callbacks: BrowserRecognitionSessionOptions) {
     this.#host = host;
@@ -131,6 +136,7 @@ class MachineSession implements OnDeviceSession {
 
   start(): void {
     const mic = (this.#host.createMic ?? browserMic)();
+    this.#mic = mic;
     const wrapped: MicSource = {
       ...(mic.ask === undefined ? {} : { ask: mic.ask }),
       start: async (onUnit, linkClass, onFailed) => {
@@ -193,9 +199,12 @@ class MachineSession implements OnDeviceSession {
     try {
       if (this.#answer === undefined && handle !== undefined && this.#micOn && !this.#over) {
         handle.setMuted(true);
+        // The muted unit leaves within a few tens of milliseconds; after that the microphone is closed, not kept open until the machine has decoded.
+        this.#off = this.#timers.setTimeout(() => this.#mic?.stop(), MIC_OFF_AFTER_MUTE_MS);
         await this.#waitForAnswer(this.#callbacks.stopTimeoutMs ?? FINISH_BUDGET_MS);
       }
     } finally {
+      if (this.#off !== undefined) this.#timers.clearTimeout(this.#off);
       // Over first: the close this causes is ours, not the machine's, and says nothing about the take.
       this.#over = true;
       handle?.stop();

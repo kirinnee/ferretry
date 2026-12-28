@@ -10,7 +10,7 @@ const needs = (store: MemoryBoardStore) => ({
   projects: new FakeProjects(),
   machineId: () => MACHINE,
   running: async () => new Set<string>(),
-  roundRoles: () => [],
+  course: () => [],
   now: () => JOIN_AT,
   trains: noJoinTrains,
   standing: async () => 'owner' as const,
@@ -73,9 +73,9 @@ test('r2 R4: an unassigned victim with a live round holding needs the owner, usi
       rosterReads += 1;
       return live;
     },
-    roundRoles: () => [
+    course: () => [
       {
-        liveRoles: async roster => {
+        workers: async roster => {
           seen.push(roster);
           return [
             { task: 'F1', ferret: 'reviewer', project: PROJECT },
@@ -98,7 +98,7 @@ test('r2 R4: stopped round roles do not count, and incomplete/invalid role reads
   const store = new MemoryBoardStore([joinTask('F1'), joinTask('F3')]);
   const stopped = workJoinRead({
     ...needs(store),
-    roundRoles: () => [{ liveRoles: async () => [{ task: 'F1', ferret: 'stopped', project: PROJECT }] }],
+    course: () => [{ workers: async () => [{ task: 'F1', ferret: 'stopped', project: PROJECT }] }],
   });
   const report = await stopped.read('F3', ['F1'], 'new goal', { kind: 'owner' });
   expect(report.invalidations[0]?.running).toBe(false);
@@ -106,9 +106,9 @@ test('r2 R4: stopped round roles do not count, and incomplete/invalid role reads
   for (const failure of [new Error('round source unavailable'), 'partial rounds']) {
     const broken = workJoinRead({
       ...needs(store),
-      roundRoles: () => [
+      course: () => [
         {
-          liveRoles: async () => {
+          workers: async () => {
             throw failure;
           },
         },
@@ -122,7 +122,7 @@ test('r2 R4: stopped round roles do not count, and incomplete/invalid role reads
   }
   const invalid = workJoinRead({
     ...needs(store),
-    roundRoles: () => [{ liveRoles: async () => [{ task: 'bad', ferret: 'reviewer', project: PROJECT }] }],
+    course: () => [{ workers: async () => [{ task: 'bad', ferret: 'reviewer', project: PROJECT }] }],
   });
   await expect(invalid.read('F3', ['F1'], 'new goal', { kind: 'owner' })).rejects.toMatchObject({
     name: 'BoardUnavailableError',

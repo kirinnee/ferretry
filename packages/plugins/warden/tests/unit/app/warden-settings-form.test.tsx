@@ -246,7 +246,7 @@ describe('WardenSettingsForm', () => {
     expect(slider.props.step).toBe(0.05);
     expect(last(changes).guard.threshold).toBe(0.9);
     expect(text(renderer)).toContain('90%');
-    expect(text(renderer)).toContain('sent to TypeSafe AI (Jev)');
+    expect(text(renderer)).toContain('go to TypeSafe AI (Jev)');
     expect(text(renderer)).toContain('Jev cap ($/day)');
     expect(text(renderer)).toContain('stays quiet for (min)');
     expect(text(renderer)).not.toContain('Investigations run on your own login');
@@ -325,6 +325,7 @@ describe('WardenSettingsForm', () => {
       id: '0b6f6b5e-5d7c-4f4e-9d0a-1d1f2a3b4c5d',
       wrapper,
       displayName,
+      toolName: 'Claude Code',
       kind,
       credentialId: wrapper,
       defaultModel: null,
@@ -547,6 +548,7 @@ describe('WardenSettingsForm, when the owner chose no login', () => {
       id: 'rt-glm',
       wrapper: 'claude-glm',
       displayName: 'claude-glm',
+      toolName: 'Claude Code',
       kind: 'claude',
       credentialId: 'glm',
       defaultModel: 'glm-5.3',
@@ -676,6 +678,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     id: `${wrapper}-id`,
     wrapper,
     displayName: wrapper,
+    toolName: 'Claude Code',
     kind: 'claude',
     credentialId: wrapper,
     defaultModel: null,
@@ -712,9 +715,11 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     // Assert
     expect(before).toBe(false);
     expect(last(changes).autoMove.enabled).toBe(true);
-    expect(text(renderer)).toContain('Stop its background jobs if they are in the way (not built yet)');
+    expect(text(renderer)).toContain('Stop its background jobs if they are in the way — not in effect yet');
     expect(text(renderer)).toContain('same chat, same task');
-    expect(text(renderer)).toContain('are not stopped by the Warden yet. It names them and waits');
+    expect(text(renderer)).toContain(
+      'are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running.',
+    );
     run(() => renderer.unmount());
   });
 
@@ -766,22 +771,22 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     run(() => renderer.unmount());
   });
 
-  it('should hide the wait once the stop is ticked, and still say the Warden does not stop jobs yet', () => {
+  it('should keep the wait once the stop is ticked, and still say the Warden does not stop jobs yet', () => {
     // Arrange
     const changes: WardenConfig[] = [];
     const renderer = render(<Harness initial={moving()} changes={changes} />);
-    expect(text(renderer)).toContain('Wait for the ferret to stop them (min)');
+    expect(text(renderer)).toContain('Wait for its background jobs to end on their own (min)');
 
     // Act
     run(() =>
-      option(renderer, 'Stop its background jobs if they are in the way (not built yet)').props.onChange({
+      option(renderer, 'Stop its background jobs if they are in the way — not in effect yet').props.onChange({
         target: { checked: true },
       }),
     );
 
     // Assert
     expect(last(changes).autoMove.forceStopBackground).toBe(true);
-    expect(text(renderer)).not.toContain('Wait for the ferret to stop them (min)');
+    expect(text(renderer)).toContain('Wait for its background jobs to end on their own (min)');
     expect(text(renderer)).toContain('are NOT stopped by the Warden yet');
     expect(text(renderer)).not.toContain('never anything else');
     run(() => renderer.unmount());
@@ -808,14 +813,29 @@ describe('WardenSettingsForm: moving, the remaining choices', () => {
   it('should keep a named list when its own choice is picked again', () => {
     // Arrange
     const changes: WardenConfig[] = [];
-    const renderer = render(<Harness initial={moving({ targets: ['glm-a'] })} changes={changes} />);
+    const named: PickerAccount = {
+      id: 'glm-a-id',
+      wrapper: 'glm-a',
+      displayName: 'GLM / Z.ai',
+      toolName: 'Claude Code',
+      kind: 'claude',
+      credentialId: 'glm-a',
+      defaultModel: null,
+      models: [],
+      available: true,
+      unavailableReason: null,
+    };
+    const renderer = render(<Harness initial={moving({ targets: ['glm-a'] })} runtimes={[named]} changes={changes} />);
 
     // Act
     run(() => option(renderer, 'Only these, in order').props.onChange());
 
     // Assert
     expect(last(changes).autoMove.targets).toEqual(['glm-a']);
-    expect(text(renderer)).toContain('Tried in this order: ');
+    // The list says the names every other screen says, never the stored ones.
+    // (the page is read as a tree: the sentence is its text pieces side by side)
+    expect(text(renderer)).toContain('Tried in this order: ","GLM / Z.ai"');
+    expect(text(renderer)).not.toContain('Tried in this order: ","glm-a"');
     run(() => renderer.unmount());
   });
 });

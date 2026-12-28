@@ -44,7 +44,7 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
 describe('a ferret needs a tool', () => {
   test('a known tool the project lacks raises one ask naming the ferret, the project and the reason', async () => {
     const w = needWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.need.need('f1', { tool: 'aws', why: 'list buckets' })).toEqual({ ask: 'A3', repeat: false });
     expect(w.raised).toHaveLength(1);
     expect(w.raised[0]).toMatchObject({ tool: 'aws', ferret: 'f1', why: 'list buckets', project: { id: ID_A } });
@@ -54,9 +54,9 @@ describe('a ferret needs a tool', () => {
     expect(w.installs.files.has(ID_A)).toBe(false);
   });
 
-  test('the ask a person approves from carries the full address, hash, skill and secret names, before any Allow', async () => {
+  test('the ask a person approves from carries the full address, hash, skill and secret names, before any approval', async () => {
     const w = needWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
     const pkg = manifest();
     const shown = w.raised[0]?.about.join('\n') ?? '';
@@ -79,7 +79,7 @@ describe('a ferret needs a tool', () => {
 
   test('a refusal of the agenda is passed on in its own sentence', async () => {
     const w = needWorld({ raised: { refused: 'that ferret already has the most open asks it may (20)' } });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({
       refused: 'that ferret already has the most open asks it may (20)',
     });
@@ -138,9 +138,9 @@ function applyWorld() {
 }
 
 describe('the owner answers a tool request', () => {
-  test('Allow installs the tool into the ferret’s project under its own name, through the add path', async () => {
+  test('Approve installs the tool into the ferret’s project under its own name, through the add path', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const before = w.installs.writes;
     expect(await w.apply.apply(answerOf())).toBe('applied');
     const file = w.installs.files.get(ID_A) as ProjectToolsFile;
@@ -150,11 +150,11 @@ describe('the owner answers a tool request', () => {
     expect(w.installs.writes).toBe(before + 1);
   });
 
-  test('Allow refuses a missing record, a changed flake, skill, secret slot or inherited project pin', async () => {
+  test('Approve refuses a missing record, a changed flake, skill, secret slot or inherited project pin', async () => {
     for (const change of ['record', 'flake', 'skill', 'secrets', 'pin']) {
       const w = world();
       const pkg = manifest();
-      await w.service.add(addRequest({ project: 'liftoff-infra' }));
+      await w.service.add(addRequest({ project: 'office-infra' }));
       let approved: ToolRequestApproval | undefined = installApproval(pkg, skill());
       if (change === 'record') approved = undefined;
       if (change === 'flake')
@@ -176,7 +176,7 @@ describe('the owner answers a tool request', () => {
       });
       const before = w.installs.writes;
       expect(await apply.apply(answerOf())).toEqual({
-        refused: `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.`,
+        refused: `${CHANGED_SINCE}. Choose Reject; the ferret can ask again.`,
       });
       expect(w.installs.writes).toBe(before);
     }
@@ -184,7 +184,7 @@ describe('the owner answers a tool request', () => {
 
   test('a package changed between the answer check and locked add is refused', async () => {
     const w = world();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const apply = new NeedApply({
       packages: w.packages,
       installs: w.installs,
@@ -201,19 +201,19 @@ describe('the owner answers a tool request', () => {
     expect(w.installs.files.has(ID_A)).toBeFalse();
   });
 
-  test('Not now installs nothing', async () => {
+  test('Reject installs nothing', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     for (const effect of ['reject', 'dismiss']) expect(await w.apply.apply(answerOf({ effect }))).toBe('applied');
     expect(w.installs.files.has(ID_A)).toBe(false);
   });
 
   test('only the owner allows: a lead ferret, another effect or another ask is refused in a sentence', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.apply.apply(answerOf({ by: 'lead-ferret' }))).toEqual({ refused: 'only you can allow a tool' });
     expect(await w.apply.apply(answerOf({ by: 'device:abc' }))).toBe('applied');
-    expect(await w.apply.apply(answerOf({ effect: 'good' }))).toEqual({ refused: 'answer Allow or Not now' });
+    expect(await w.apply.apply(answerOf({ effect: 'good' }))).toEqual({ refused: 'answer Approve or Reject' });
     expect(await w.apply.apply(answerOf({ raiseKey: 'mcp.repo-files:x' }))).toEqual({
       refused: 'this ask is not a request for a tool',
     });
@@ -222,7 +222,7 @@ describe('the owner answers a tool request', () => {
   test('a tool that is gone, a held write and a refused add leave the ask open with a sentence', async () => {
     const w = applyWorld();
     expect(await w.apply.apply(answerOf())).toMatchObject({ refused: expect.stringContaining('no longer a tool') });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     w.installs.holdNext.add(ID_A);
     expect(await w.apply.apply(answerOf())).toMatchObject({ refused: expect.stringContaining('waits for the owner') });
     const otherProject = answerOf({ raiseKey: needKey('33333333-3333-4333-8333-333333333333', 'aws', 1) });
@@ -234,7 +234,7 @@ describe('the owner answers a tool request', () => {
 
   test('a fault that is not a refusal is not hidden', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const broken = new NeedApply({
       packages: w.packages,
       installs: w.installs,

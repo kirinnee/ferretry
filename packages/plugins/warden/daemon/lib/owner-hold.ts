@@ -32,7 +32,27 @@ export interface WardenOwnerHoldPorts {
   state(sessionId: string): Promise<unknown>;
 }
 
-export async function ownerHoldReason(ports: WardenOwnerHoldPorts, sessionId: string): Promise<string | undefined> {
+/**
+ * What the read is for. `loginEnded`: the move is off the ferret's OWN login that the facts say has ended (a proven fact of
+ * the login, never read off this screen). Codex answers a dead login with its own sign-in menu ("Welcome to Codex"), so on that
+ * move the menu is the symptom, not something the owner is answering: it is no hold. Everything else of the owner's still is.
+ */
+export interface WardenOwnerHoldKind {
+  readonly loginEnded?: boolean;
+  /**
+   * What a browser page the ferret has open means to the hold (read by `ladderHeld`, after everything else of the owner's).
+   * ABSENT is `'any'`, exactly today's rule: any page holds. `'with-owner'`: only a page the ferret handed to the owner (asked) or
+   * the owner took over holds, and a read that cannot be made holds. `'ignored'`: no page question at all (an owner's Yes). Only
+   * a MOVE ever asks for anything but `'any'`; stops, restarts, the loop detector, the fix ladder and the wait list stay on it.
+   */
+  readonly pages?: 'any' | 'with-owner' | 'ignored';
+}
+
+export async function ownerHoldReason(
+  ports: WardenOwnerHoldPorts,
+  sessionId: string,
+  kind: WardenOwnerHoldKind = {},
+): Promise<string | undefined> {
   if (ports.inputCardOpen(sessionId)) return 'it has an input open for the owner';
   if (ports.phoneApprovalOpen(sessionId)) return 'it is waiting for the owner to approve a sign-in on their phone';
   if (ports.planAwaitingOwner(sessionId)) return 'it has a plan waiting for the owner';
@@ -46,6 +66,7 @@ export async function ownerHoldReason(ports: WardenOwnerHoldPorts, sessionId: st
   if (!state.success) return 'its state could not be read';
   if (state.data.permissionRequest !== undefined) return 'it is waiting on a permission prompt';
   const dialog = state.data.harnessDialog;
-  if (dialog !== undefined && dialog.kind !== 'usage-limit') return `it is waiting on a dialog: ${dialog.title}`;
+  if (dialog !== undefined && dialog.kind !== 'usage-limit' && !(kind.loginEnded === true && dialog.kind === 'sign-in'))
+    return `it is waiting on a dialog: ${dialog.title}`;
   return undefined;
 }

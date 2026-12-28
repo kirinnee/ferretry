@@ -15,13 +15,15 @@ export interface CallFailure {
   readonly message?: unknown;
   /** The refusal's whole JSON body, when the carrier kept it (a refusal that carries facts beside its sentence). */
   readonly body?: unknown;
+  /** `true` when the call died on the way instead of with an answer from the daemon. */
+  readonly carrier?: unknown;
 }
 
 export const callFailure = (failure: unknown): CallFailure | null =>
   typeof failure === 'object' && failure !== null ? (failure as CallFailure) : null;
 
 /**
- * The client a screen that re-reads on a change talks through: `call`, and `subscribe` when the shell hands one. A
- * screen under test is handed `call` alone and simply hears no events.
+ * The client a screen that re-reads on a change talks through: `call`, and `subscribe` and `feed` when the shell
+ * hands them. A screen under test is handed `call` alone and simply hears no events.
  */
-export type LiveRuntimesClient = RuntimesClient & Partial<Pick<PluginClient, 'subscribe'>>;
+export type LiveRuntimesClient = RuntimesClient & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;

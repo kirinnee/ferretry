@@ -108,7 +108,7 @@ export class FerretRegistry {
   /** Each ferret's declared wait while it has one (`signal waiting`), held beside its record. */
   private readonly waits = new Map<FerretId, FerretWaiting>();
   /**
-   * What a ferret in the start line is told it waits for (`waiting for memory: 2 ahead of you`). SHOWN in its summary only: it is not
+   * What a ferret in the start line is told it waits for (`waits for memory, 2 ahead of it, starts by itself`). SHOWN in its summary only: it is not
    * a declared wait (`waits`), so the wait monitor, the signal repository and the Warden never read it as a park.
    */
   private readonly queued = new Map<FerretId, FerretWaiting>();

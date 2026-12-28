@@ -12,6 +12,7 @@ import {
   addressNamesFile,
   type AgentProcessFacts,
   CHAT_TAB,
+  isStandingPanel,
   type NewTabChoice,
   newTabChoices,
   panelKey,
@@ -20,18 +21,34 @@ import {
   phoneTabs,
   phoneChipId,
   revealPanel,
+  STANDING_PANEL,
 } from './ferret-workspace-model.ts';
 import { useSidePanelRequests } from './side-panel-request.ts';
 import { SideTabRow } from './side-tab-row.tsx';
-import { usePanelReveal } from './panel-reveal.ts';
+import { ownTabOf, usePanelReveal } from './panel-reveal.ts';
+import { usePhoneTabPlace } from './phone-tab-place.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { sideColumnId } from './side-pane-toggle.tsx';
 import { sideExpand, useSideExpand } from './side-expand.ts';
-import { PanelSlot, useSlotPanels } from './views.tsx';
+import { PanelSlot, useSlotPanels, useSlotPanelUsable } from './views.tsx';
 import { WorkspaceInstances } from './workspace-instances.ts';
 import { WorkspaceInstancesProvider, useWorkspaceInstances } from './workspace-instances-context.tsx';
 
 const INSTANCE_PANELS = ['terminals', 'browser'];
+/**
+ * The panels mounted before anybody opens them: those whose own reads make the tab row — the open terminals, browser pages and
+ * phones are tabs from the start (`useWorkspaceInstanceList`). Every other panel is mounted at its first showing (`PanelSlot`).
+ */
+const KEEPS_TAB_ROW = (panel: PanelRef): boolean => INSTANCE_PANELS.includes(panel.id) || panel.id === 'phones';
+/** The side panels a ferret can use on this machine; the one whose tab is always there only where its plugin runs. */
+function useSidePanels(daemon: string, paneless: boolean): readonly PanelRef[] {
+  const placed = useSlotPanels(SIDE, daemon);
+  const standing = useSlotPanelUsable(daemon, SIDE, STANDING_PANEL.plugin, STANDING_PANEL.id);
+  return useMemo(
+    () => panelsOf(placed, paneless).filter(panel => standing || !isStandingPanel(panel)),
+    [placed, paneless, standing],
+  );
+}
 function useInstanceTabs(panels: readonly PanelRef[], paneless: boolean, phone: boolean) {
   const store = useWorkspaceInstances();
   if (store === null) throw new Error('Workspace instance provider missing');
@@ -57,18 +74,31 @@ function useInstanceTabs(panels: readonly PanelRef[], paneless: boolean, phone: 
     },
     [store, panels, available],
   );
+  const standing = panels.find(isStandingPanel);
+  const standingKey = panelKey(STANDING_PANEL);
+  useEffect(() => {
+    if (standing === undefined) store.unstand(standingKey);
+    else
+      store.stand({
+        key: standingKey,
+        panel: standingKey,
+        label: available.find(tab => tab.key === standingKey)?.label ?? standing.id,
+      });
+  }, [store, standing, standingKey, available]);
   useEffect(() => {
     if (initialized.current || panels.length === 0) return;
     initialized.current = true;
     if (phone || store.active() !== '') return;
-    const first = store.list()[0];
+    // The tab that is always there is not what the person left open: the column still opens on a terminal, a page or the Console.
+    const first = store.list().find(tab => tab.key !== standingKey);
     if (first !== undefined) {
       store.select(first.key);
       return;
     }
     const console = panels.find(panel => panel.id === 'console');
     if (console !== undefined) select(panelKey(console));
-  }, [phone, store, panels, select]);
+    else if (standing !== undefined) select(standingKey);
+  }, [phone, store, panels, select, standing, standingKey]);
   // A reveal may arrive before its first list snapshot; keep its owning panel on screen while it reads.
   const shown = instances.find(tab => tab.key === active)?.panel ?? active.split(':', 1)[0] ?? active;
   return { instances, active, shown, select, store };
@@ -154,8 +184,7 @@ function FerretWorkspaceBody({
   paneless = false,
   agentProcess,
 }: FerretWorkspaceProps) {
-  const placed = useSlotPanels(SIDE, daemon);
-  const panels = useMemo(() => panelsOf(placed, paneless), [placed, paneless]);
+  const panels = useSidePanels(daemon, paneless);
   const included = useCallback(
     (panel: PanelRef): boolean => panels.some(candidate => panelKey(candidate) === panelKey(panel)),
     [panels],
@@ -225,8 +254,13 @@ function FerretWorkspaceBody({
     shown: open ? activeTab : undefined,
     onShow: useCallback(
       (panel, request) => {
-        reveal(panel.id);
-        if (request.target !== undefined) store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) reveal(panel.id);
+        else {
+          store.select(own);
+          sidePaneOpen.set(true);
+          setWanted(panel.id);
+        }
         ask(request);
       },
       [reveal, ask, store],
@@ -280,6 +314,7 @@ function FerretWorkspaceBody({
                 <PanelSlot
                   daemon={daemon}
                   include={included}
+                  mountEarly={KEEPS_TAB_ROW}
                   phone={{ active: activeTab, labelledBy: () => phoneChipId(rowId, activeInstance) }}
                   slot={SIDE}
                   subject={subject}
@@ -311,8 +346,7 @@ function PhoneWorkspace({
   paneless = false,
   agentProcess,
 }: FerretWorkspaceProps) {
-  const placed = useSlotPanels(SIDE, daemon);
-  const panels = useMemo(() => panelsOf(placed, paneless), [placed, paneless]);
+  const panels = useSidePanels(daemon, paneless);
   const included = useCallback(
     (panel: PanelRef): boolean => panels.some(candidate => panelKey(candidate) === panelKey(panel)),
     [panels],
@@ -328,10 +362,17 @@ function PhoneWorkspace({
   const active = shown === '' ? CHAT_TAB : shown;
   const tabs = [{ key: CHAT_TAB, label: 'Chat' }, ...instances];
   const { intent, choose, ask } = usePanelIntent(setChosen);
+  const listTabs = useMemo(() => panels.filter(panel => !INSTANCE_PANELS.includes(panel.id)).map(panelKey), [panels]);
+  usePhoneTabPlace({ workspace: `${daemon}:${subject}`, shown: active, tabs: listTabs, select: setChosen });
 
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(
     (asked: string): void => {
+      // The chat is not a panel: asking for it (a panel's "Go there") chooses the Chat tab, whose box is hidden behind any other.
+      if (asked === CHAT_TAB) {
+        setChosen(CHAT_TAB);
+        return;
+      }
       const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
       if (panel !== undefined) setChosen(panelKey(panel));
@@ -350,8 +391,9 @@ function PhoneWorkspace({
     shown: active === CHAT_TAB ? undefined : active,
     onShow: useCallback(
       (panel, request) => {
-        showPanel(panel.id);
-        if (request.target !== undefined) store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) showPanel(panel.id);
+        else store.select(own);
         ask(request);
       },
       [showPanel, ask, store],
@@ -400,6 +442,7 @@ function PhoneWorkspace({
         <PanelSlot
           daemon={daemon}
           include={included}
+          mountEarly={KEEPS_TAB_ROW}
           phone={{
             active: active === CHAT_TAB ? undefined : active,
             labelledBy: () => phoneChipId(rowId, activeInstance),

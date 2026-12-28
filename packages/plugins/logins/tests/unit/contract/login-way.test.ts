@@ -27,7 +27,7 @@ describe('how a tool gets its login, in one plain line', () => {
   });
 
   it('is honest, not wrong, for a tool that has not said what it takes', () => {
-    expect(loginWayOf({})).toEqual({ words: 'Uses a login you add', action: 'add-key' });
+    expect(loginWayOf({})).toEqual({ words: 'Needs an account', action: 'add-key' });
     expect(loginWayOf({ accepts: [] }).action).toBe('add-key');
   });
 

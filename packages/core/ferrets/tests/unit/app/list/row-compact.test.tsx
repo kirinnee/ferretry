@@ -48,35 +48,35 @@ const draw = async (
 describe('rule 2: the folder suffix', () => {
   const at = (folder: string) => summary('f', { folder });
   it('is nothing when the ferret runs in the group’s own folder (a trailing slash is the same folder)', () => {
-    expect(folderSuffix(at('/home/kirin/Workspace/atomi/nitroso'), '/home/kirin/Workspace/atomi/nitroso')).toBeNull();
-    expect(folderSuffix(at('/home/kirin/Workspace/atomi/nitroso/'), '/home/kirin/Workspace/atomi/nitroso')).toBeNull();
+    expect(folderSuffix(at('/home/sam/Workspace/acorn/lantern'), '/home/sam/Workspace/acorn/lantern')).toBeNull();
+    expect(folderSuffix(at('/home/sam/Workspace/acorn/lantern/'), '/home/sam/Workspace/acorn/lantern')).toBeNull();
   });
   it('is the folder’s own name for a worktree inside the group (a name, not a path: the line is narrow)', () => {
     expect(
-      folderSuffix(at('/home/kirin/Workspace/atomi/nitroso/.worktrees/fix-a'), '/home/kirin/Workspace/atomi/nitroso'),
+      folderSuffix(at('/home/sam/Workspace/acorn/lantern/.worktrees/fix-a'), '/home/sam/Workspace/acorn/lantern'),
     ).toBe('fix-a');
   });
   it('is the folder’s own name for a folder outside the group, and never matches a sibling that only shares a prefix', () => {
-    expect(folderSuffix(at('/home/kirin/Workspace/atomi/nitroso-2'), '/home/kirin/Workspace/atomi/nitroso')).toBe(
-      'nitroso-2',
+    expect(folderSuffix(at('/home/sam/Workspace/acorn/lantern-2'), '/home/sam/Workspace/acorn/lantern')).toBe(
+      'lantern-2',
     );
   });
   it('is the folder’s own name for a row outside any group (Pinned, Needs you)', () => {
-    expect(folderSuffix(at('/home/kirin/Workspace/atomi/nitroso'))).toBe('nitroso');
+    expect(folderSuffix(at('/home/sam/Workspace/acorn/lantern'))).toBe('lantern');
   });
 
   it('a row draws the suffix only when it differs', async () => {
-    const same = await draw(summary('a', { folder: '/work/nitroso' }), '/work/nitroso');
+    const same = await draw(summary('a', { folder: '/work/lantern' }), '/work/lantern');
     expect(same.querySelector('[data-sbar-dir]')).toBeNull();
     await mounted?.unmount();
-    const tree = await draw(summary('b', { folder: '/work/nitroso/.worktrees/x' }), '/work/nitroso');
+    const tree = await draw(summary('b', { folder: '/work/lantern/.worktrees/x' }), '/work/lantern');
     expect(tree.querySelector('[data-sbar-dir]')?.textContent).toBe('x');
   });
 });
 
 describe('rule 1: one line', () => {
   it('the dot, the title, the suffix and the marks are all in the one title line; the detail line is empty by default', async () => {
-    const row = await draw(summary('a', { folder: '/work/nitroso/.worktrees/x', title: 'T' }), '/work/nitroso');
+    const row = await draw(summary('a', { folder: '/work/lantern/.worktrees/x', title: 'T' }), '/work/lantern');
     const line = must(row.querySelector('.fy-sbar__title'), 'the title line');
     expect(line.querySelector('.fy-sbar__name')?.textContent).toBe('T');
     expect(line.querySelector('[data-sbar-dir]')).not.toBeNull();

@@ -87,7 +87,7 @@ describe('the verify queue', () => {
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
     expect(r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass')?.message).toContain(
-      '1 finding(s) were code reading only and a verifier could not turn them into a test or an input',
+      '1 small note: fy round show F12',
     );
   });
 
@@ -98,6 +98,19 @@ describe('the verify queue', () => {
     await r.ticks(3);
     expect(r.fakes.stopped).toContain(verifier);
     expect((await r.run())?.state).toBe('passed');
+  });
+
+  test('with no limit named by the project a verifier has its own 45 minutes: alive at 44, stopped at 46', async () => {
+    const { r } = await withVerifier(rg => {
+      rg.fakes.roleMs = Number.POSITIVE_INFINITY;
+    });
+    const verifier = r.fakes.ferretOf(1, VERIFIER);
+    r.fakes.advance(44 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).not.toContain(verifier);
+    r.fakes.advance(2 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).toContain(verifier);
   });
 
   test('a verifier that cannot start waits, the lead is told, and it is launched again as it was saved', async () => {
@@ -283,6 +296,20 @@ describe('the quick fix', () => {
     expect((await r.round())?.state).toBe('judging');
   });
 
+  test('with no limit named by the project a quick fixer has its own 90 minutes: alive at 89, stopped at 91', async () => {
+    const { r } = await withQuickFix(rg => {
+      rg.fakes.roleMs = Number.POSITIVE_INFINITY;
+    });
+    await r.ticks(1);
+    const fixer = r.fakes.ferretOf(1, 'quick-fix');
+    r.fakes.advance(89 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).not.toContain(fixer);
+    r.fakes.advance(2 * 60_000);
+    await r.ticks(1);
+    expect(r.fakes.stopped).toContain(fixer);
+  });
+
   test('one that could not start is launched again as it was saved', async () => {
     const r = await rig(undefined, fakes => {
       fakes.task = facts({ specMarkdown: QUICK_SPEC, specDigest: digestOf(QUICK_SPEC) });
@@ -336,24 +363,21 @@ async function tripped(over: (r: Rig) => void = () => undefined) {
 }
 
 describe('a breaker trip', () => {
-  test('stalls the task, raises ONE Inbox item with the four choices, and tells the lead; again is a no-op', async () => {
+  test('stalls the task, raises no Inbox item, tells the lead with the three choices, notes once; again is a no-op', async () => {
     const r = await tripped();
     expect((await r.run())?.state).toBe('tripped');
     expect(r.fakes.staged).toHaveLength(1);
     expect(r.fakes.staged[0]).toMatchObject({ task: 'F12', stage: 'stalled' });
     expect(r.fakes.staged[0]?.reason).toContain('same-needs-open');
-    expect([...r.fakes.asked.keys()]).toEqual(['loops.trip:F12:g1:3']);
-    expect(r.fakes.asked.get('loops.trip:F12:g1:3')?.options.map(option => option.choice)).toEqual([
-      'more-rounds',
-      'split',
-      'change-spec',
-      'drop',
-    ]);
+    expect(r.fakes.staged.map(each => each.ask)).toEqual(['loops.trip:F12:g1:3']);
     const told = r.fakes.sent.find(each => each.sendId.endsWith(':trip'));
     expect(told?.message).toContain('F12 is now stalled');
-    expect(told?.message).toContain('more-rounds | split | change-spec | drop');
+    expect(told?.message).toContain('the owner has one item (More rounds | New spec | Drop it)');
+    expect(told?.message).not.toContain('split');
+    expect(r.fakes.notes).toHaveLength(1);
     await r.ticks(3);
     expect(r.fakes.staged).toHaveLength(1);
+    expect(r.fakes.notes).toHaveLength(1);
     expect(r.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(1);
   });
 
@@ -366,16 +390,7 @@ describe('a breaker trip', () => {
     );
   });
 
-  test('an Inbox that refuses is tried again until it takes the item, once', async () => {
-    const r = await tripped(rig => {
-      rig.fakes.askRefusals = 2;
-    });
-    expect(r.fakes.warnings.join(' ')).toContain('a round message could not be delivered');
-    expect(r.fakes.asked.size).toBe(1);
-    expect(r.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(1);
-  });
-
-  test('the deadline FAILS the task and the item names it', async () => {
+  test('the deadline FAILS the task and the lead is told so', async () => {
     const r = await rig(undefined, fakes => {
       fakes.task = facts({ deadlineMs: 1_000_000 + 60_000 });
     });
@@ -385,7 +400,7 @@ describe('a breaker trip', () => {
     expect((await r.run())?.state).toBe('tripped');
     expect(r.fakes.staged[0]).toMatchObject({ task: 'F12', stage: 'failed' });
     expect(r.fakes.staged[0]?.reason).toContain('deadline-passed');
-    expect([...r.fakes.asked.values()][0]?.why).toContain('The deadline has passed.');
+    expect(r.fakes.staged[0]?.reason).toContain('The deadline has passed.');
     expect(r.fakes.sent.at(-1)?.message).toContain('F12 is now failed');
   });
 });

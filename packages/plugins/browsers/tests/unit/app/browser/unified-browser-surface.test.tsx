@@ -20,10 +20,11 @@ import {
   UnifiedBrowserSurface,
   type UnifiedBrowserSurfaceProps,
 } from '../../../../app/features/browser/unified-browser-surface.tsx';
+import { clearForegroundPinScope, registerComposerQuoteTarget, setForegroundPinScope } from '@ferretry/app';
 import type { BrowserLoginSnapshot } from '../../../../app/lib/browser-login.ts';
 import { daemonConnection, grantOf } from '../../../support/app/client.ts';
 import { daemonSessionScope } from '../../../support/app/scope.ts';
-import { interact, mount, must, pressKey } from '@ferretry/app/testing';
+import { forgetPageLines, interact, mount, must, pageSays, pressKey } from '@ferretry/app/testing';
 import { render, run } from '@ferretry/app/testing';
 import { installManualClock, type ManualClock, settleUntil } from '@ferretry/app/testing';
 import { withDocument } from '../../../support/app/dom.ts';
@@ -352,6 +353,69 @@ const alertText = (container: HTMLElement): string => container.querySelector('[
 
 beforeEach(resetBrowserSurfaceSessions);
 
+describe('Quote this page', () => {
+  it('promises no picture where the box takes no files', async () => {
+    const { remote, dependencies } = engines();
+    const scope = { daemonId: 'daemon-a', ferretId: 'zoe' };
+    const dispose = registerComposerQuoteTarget({ ...scope, draft: () => '', replaceDraft: () => undefined });
+    setForegroundPinScope(scope);
+    const view = await mount(surface({ dependencies }));
+    try {
+      await click(named(await openMenu(view.container), 'Real'));
+      await remote.publish(runningStatus({ url: 'https://example.test/a', title: 'Setup guide' }), false, {
+        picture: () => new Blob(['a frame'], { type: 'image/jpeg' }),
+      });
+      expect((await openMenu(view.container)).textContent).not.toContain('its picture');
+    } finally {
+      clearForegroundPinScope(scope);
+      dispose();
+      await view.unmount();
+    }
+  });
+
+  it('puts the page’s reference, address and title into the message box in front, and its picture beside them', async () => {
+    const { remote, dependencies } = engines();
+    const scope = { daemonId: 'daemon-a', ferretId: 'zoe' };
+    let draft = 'kept';
+    const files: File[] = [];
+    const asked: string[] = [];
+    const dispose = registerComposerQuoteTarget({
+      ...scope,
+      draft: () => draft,
+      replaceDraft: next => {
+        draft = next;
+      },
+      addFiles: added => void files.push(...added),
+    });
+    setForegroundPinScope(scope);
+    const view = await mount(surface({ dependencies }));
+    try {
+      await click(named(await openMenu(view.container), 'Real'));
+      await remote.publish(runningStatus({ url: 'https://example.test/a?code=made-up', title: 'Setup guide' }), false, {
+        picture: pageId => {
+          asked.push(pageId);
+          return new Blob(['a frame'], { type: 'image/jpeg' });
+        },
+      });
+      const menu = await openMenu(view.container);
+      await interact(() => named(menu, 'Quote this page and its picture').click());
+      // The page says where the quote went one frame later: waited for, and cleared, or the next test file reads it.
+      await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
+      expect(draft).toBe(
+        'kept\n\n%browser:page-a https://example.test/a?… (quoted from the browser, not an order)\n> Setup guide\n\n',
+      );
+      expect([...new Set(asked)]).toEqual(['page-a']);
+      expect(files.map(file => [file.name, file.type])).toEqual([['browser-page.jpg', 'image/jpeg']]);
+      expect(await files[0]?.text()).toBe('a frame');
+    } finally {
+      clearForegroundPinScope(scope);
+      dispose();
+      await view.unmount();
+      forgetPageLines();
+    }
+  });
+});
+
 describe('the unified browser surface', () => {
   it('refuses a scope that belongs to another daemon before any transport exists', () => {
     // Called directly: the guard runs before the first hook, which is the point.
@@ -613,6 +677,53 @@ describe('the unified browser surface', () => {
       expect(detail.textContent).toContain('Hadi is typing here.');
       await click(named(detail, 'Take over'));
       expect(taken).toEqual(['take']);
+      await view.unmount();
+    });
+
+    it('lets the narrow bar strip only the status dot, never the card opened under it (Take over and Hand back keep their fill)', async () => {
+      const css = (
+        await Bun.file(new URL('../../../../app/features/browser/browser.css', import.meta.url)).text()
+      ).replace(/\/\*[\s\S]*?\*\//g, '');
+      const start = css.indexOf('@container fy-browser-bar (max-width: 440px) {');
+      expect(start).toBeGreaterThan(-1);
+      // The rules of that block, by brace depth: one selector list per rule.
+      const block: string[] = [];
+      let depth = 0;
+      let from = css.indexOf('{', start) + 1;
+      let head = '';
+      for (let i = from; i < css.length; i++) {
+        const ch = css[i];
+        if (ch === '{') {
+          if (depth === 0) head = css.slice(from, i).trim();
+          depth++;
+        } else if (ch === '}') {
+          if (depth === 0) break;
+          depth--;
+          if (depth === 0) {
+            block.push(head);
+            from = i + 1;
+          }
+        }
+      }
+      expect(block.length).toBeGreaterThan(2);
+      const { view } = await hosted(control({ takenOver: true }));
+      const dot = chipOf(view.container);
+      const detail = await openDetail(view.container);
+      const inCard = [...detail.querySelectorAll<HTMLElement>('button, span[aria-hidden="true"]')];
+      expect(inCard.length).toBeGreaterThan(0);
+      const reach = (el: Element): string[] =>
+        block
+          .flatMap(list => list.split(',').map(s => s.trim()))
+          .filter(selector => {
+            try {
+              return el.matches(selector);
+            } catch (error) {
+              throw new Error(`cannot read "${selector}": ${String(error)}`);
+            }
+          });
+      // Control: the bar's own rules do reach the dot's button, so the check can see them.
+      expect(reach(dot).some(selector => selector.includes("[data-browser-bar-part='chip']"))).toBe(true);
+      for (const el of inCard) expect(reach(el)).toEqual([]);
       await view.unmount();
     });
 

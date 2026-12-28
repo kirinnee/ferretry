@@ -39,15 +39,15 @@ Walking the launched path's links therefore shows it (`passes through home-manag
   anything under `/run/current-system/sw/bin` (`environment.systemPackages`): no `home-manager-path`
   on the chain. Reported as a **nix-darwin** or **NixOS** module.
 
-| method           | how it is recognised                                                              | update                                                                         |
-| ---------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `homebrew`       | the resolved path is under `…/Caskroom/<product>/` or `…/Caskroom/<product>@4/`   | **self**: `brew update`, `brew upgrade --cask <product>`, restart              |
-| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element    | **self**: install a guarded locked revision, replace the element, then restart |
-| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)      | **switch**: offer a nix profile install; never silently                        |
-| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)        | **manual**: bump the flake input, then switch                                  |
-| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)              | **manual**: the exact `sudo apt`/`sudo dnf` command                            |
-| `standalone`     | a release archive or `install.sh` binary anywhere else                            | **self**: download, verify the signature, swap, keep a rollback                |
-| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise | **manual**: none — said so                                                     |
+| method           | how it is recognised                                                                                           | update                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `homebrew`       | the resolved path is under `…/Caskroom/<cask>/`, where `<cask>` is `<product>`, `<product>@4` or `<product>@5` | **self**: `brew update`, `brew upgrade --cask <cask>`, restart                  |
+| `nix-profile`    | a store path reached through the user's nix profile, held by a profile element                                 | **self**: install a guarded locked revision, replace the element, then restart  |
+| `nix-shell`      | the launched path is itself a `/nix/store/…` path (an ephemeral `nix shell`)                                   | **switch**: offer a nix profile install; never silently                         |
+| `nix-module`     | a store path reached through home-manager, nix-darwin or NixOS (see above)                                     | **manual**: bump the flake input, then switch                                   |
+| `system-package` | `dpkg` or `rpm` owns the file (`/usr/bin/<daemon>` from the deb/rpm)                                           | **manual**: the exact `sudo apt`/`sudo dnf` command                             |
+| `standalone`     | a release archive or `install.sh` binary anywhere else                                                         | **self**: download, verify the signature, swap, keep a rollback of the programs |
+| `unknown`        | a development build (`bun …/fyd.ts`) or anything the rules above do not recognise                              | **manual**: none — said so                                                      |
 
 Two things deliberately do NOT self-update:
 
@@ -78,9 +78,20 @@ as a switch, not as an update.
 
 ## Knowing the latest version
 
-- **Source**: the GitHub releases API, `GET /repos/<owner>/<product>/releases/latest` — the same
-  release GoReleaser publishes (see [Semantic Release](standards/semantic-release/index.md)). Drafts
-  and prereleases never count. The changelog link is the release page.
+- **Source**: the GitHub releases list, `GET /repos/<owner>/<product>/releases?per_page=20` (newest first) — the same
+  releases GoReleaser publishes (see [Semantic Release](standards/semantic-release/index.md)). A stable build is offered the
+  newest STABLE release of **its own major**: never an older or later major, a draft or a pre-release. It does not ask
+  `releases/latest`, because while 5.x is held that stays on 4.x and a 5.x would hear "up to date" for ever. A test build
+  (`5.0.0-rc.1`) is offered the newest release of its major, pre-releases included. `fy update` reads the same list
+  once and also hears of a later major (told, never installed unasked). One release is about 17 KB, so 20 are about 420 KB; the
+  answer is capped at 1 MiB, in the daemon and in `fy`. **Only the newest 20 are read, on purpose:** once 5.x is being released
+  the newest releases are 5.x, so the first page holds the newest of the running major; paging would cost megabytes for nothing.
+  "Stable" is read from the tag itself — `vX.Y.Z`, no pre-release part, with the `v` — AND GitHub saying it is neither a draft nor a
+  pre-release. If the list is read well and holds releases but none of the running major, the check stays a **failed** one (no new
+  state), with one sentence as its reason ("No 5.x release found yet. This looks like a test build."; the number is the running
+  major, "found" because only the 20 newest are read), so the check time and the last good answer stay on screen. Settings › Updates
+  and `fy` read it as "no release yet", not as a failure. Garbage, an empty list, drafts only, a refused answer and no network keep
+  their old sentences ("GitHub did not name a published release", "GitHub answered 403", "could not reach GitHub"). The changelog link is the release page.
 - **When**: once at boot, then at most every six hours — at the daemon's first look after that, which is
   never more than fifteen minutes late. A version compare only — nothing is
   downloaded until somebody asks for the update.
@@ -95,19 +106,260 @@ as a switch, not as an update.
 ## The rolling preview build
 
 A test build of 5.0 is the GitHub pre-release `v5-preview`, replaced each time the preview app of a newer green build goes live
-([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it, or update to the newest, by running the installer again:
+([CI/CD](standards/ci-cd/index.md#rolling-preview)). Install it with:
 
 ```bash
-curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
 ```
 
-- **It updates by installer only.** It is unsigned, so the standalone updater refuses it (no signature, no trusted key), and the binaries report
-  `5.0.0`, which is not a pre-release version, so the daemon asks `releases/latest` (a v4 release, another major, never offered).
+An Ubuntu desktop has no `curl`; there the same line starts with `wget -nv -O-` in place of `curl` and its options.
+
+- **After v5.0.0 exists** it takes the release by the same press ([From the preview to the release](#from-the-preview-to-the-release)).
+- **It takes the newest one by `fy update`, or by one press in the app** ([below](#one-press-on-the-preview)). The updater of releases is no part of
+  that: a preview has no signature for it to check, and the binaries report `5.0.0`, so it reads the stable list of its own major and finds nothing.
 - **No updater names it.** v4's checks read `releases/latest`, which never lists a pre-release (`parseGitHubLatestRelease` drops `prerelease: true`).
   The tag is not `v<semver>`, so the 5.0 readers (`parseGitHubNewestRelease`, `parseGitHubNewestTag`) skip it through `VersionSchema`.
 - **Which build you hold** is the commit the installer printed; `preview.txt` on the release page names the current one.
 
+### From the preview to the release
+
+Nobody installs anew. When a stable 5.x release is public and its app is live, the release's own files take the place of the test build on the page
+`v5-preview` (`preview.sh release`), and `preview.txt` says `release=v5.0.0`. To a computer that follows the preview it is simply a newer build: the
+button and `fy update` take it, with the copy and the way back of every update.
+
+- **From then on it follows the releases.** The programs it took are the release's own and do not call themselves a preview, so the updater of releases,
+  with its signature, does every later update.
+- **What it trusts for this one step** is what it trusted for every preview: GitHub over TLS and the checksums, no signature.
+- **A computer that was off for longer** finds the newest 5.x release there: each one replaces the files again.
+- **A Nix profile entry on `rebuild/preview`** moves when that branch does; a person of the project pushes it to the release's commit
+  ([the release's steps](standards/semantic-release/index.md#from-v500-on-the-test-app-gets-no-updates-of-its-own)). Such an entry goes on following the branch.
+
+### One press on the preview
+
+Every preview is `5.0.0`, so a version says nothing. Each program carries the time of the commit it was built from (`BUILD_TIME`), and
+`preview.txt` names the same number as `stamp=`: a computer is behind when that one is greater than its own.
+
+- **Who follows the preview:** a program built as one (`FY_RELEASE_TAG=v5-preview`, `PREVIEW_BUILD`), or a Nix profile entry whose own address names the
+  branch `rebuild/preview`. A release build never does, neither in the app nor in `fy update`.
+- **What it trusts:** GitHub over TLS and the checksums there, no signature. A Nix entry trusts the
+  commit the branch names, over TLS, and builds it itself; there is no checksum and no signature either. A release demands a signature
+  ([The standalone binary](#the-standalone-binary)).
+- **The look** is at start, then once an hour, and when a person opens the page. `FY_UPDATE_CHECK=off` switches it off. It never installs by itself.
+- **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
+  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder (large files and unfinished uploads stay out of it, see [Going back](#going-back-to-an-older-build)), the new programs, start. Ferretry runs when it ends, also when it was off before. Never
+  an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
+- **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
+  line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
+- **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
+  Only the one of the last update is kept; the older ones go when an update ended well.
+- **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them by itself. Settings › Updates
+  shows them, and one press there (asked twice, with a passkey given for exactly that act, `delete-older-copies`) deletes the older ones. A copy to keep for good has to be moved to another folder first. The newest three always stay, and so does the copy the way back would use, also when it is older than those.
+- **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
+  how to do it by hand.
+
+#### A computer that is too old for the press
+
+The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
+
+```bash
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/2d90a482bc785429eb9567092150ccf2f70dd154/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
+```
+
+`GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
+(`packages/app/src/client/frozen-routes.ts`): an app of a newer build may call those six on a computer that is behind, where everything else is blocked,
+so the page of such a computer has the button too. Fields may be added; none may go. Both are answered while the computer is locked for this browser, and hold no path.
+
+**The press asks for no passkey** (the owner, 2026-12-26). A person's device that may configure this computer (`fleet.configure`) presses, also one that
+is locked and one that never made a passkey; a device that only reads and chats, a ferret, the Warden, a worker and a connector are refused. That is enough
+because the press carries nothing and can do one thing: put in the newest official build, never an older one, with a copy of the data first. It starts only a
+build that is known to be newer, at most three times an hour for the whole computer, and the count outlives the restart. It unlocks nothing and moves no
+unlock: what was locked before the update is locked after it, and eight hours stay eight hours. The security log keeps every press that reached the door, a
+refused one too, with its device; a caller that is turned away before the door is not in it. A computer of a version before this one still asks one last time.
+
+## The real 5.0 by Nix
+
+`nix profile install github:kirinnee/ferretry/rebuild/preview#v5` is the real 5.0 for use: the preview's hosted app, passkey on,
+`~/.ferretry` as usual ([INSTALLATION.md](../INSTALLATION.md#the-real-50-by-nix-linux-and-apple-silicon)). It is the `-preview` build
+without the test switch. Plain `github:kirinnee/ferretry` is the production build and still links to the version 4 app.
+The branch is `rebuild/preview` because the live app is built from that branch, and the app refuses a daemon whose plugin contracts differ.
+It is built and run on Intel Linux. On ARM Linux the Nix install, the update and the way back ran on a GitHub ARM computer (Dec 25), and so did the installer line and its update. Not tried: a small ARM computer of a person, and the Mac (`aarch64-darwin`).
+Nix needs its `nix-command` and `flakes` features switched on for the install line to work.
+The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
+
+**`fy update` takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
+
+- **A build from before Dec 26, 2026 has no such `fy update`:** it needs [the one line](#a-computer-that-is-too-old-for-the-press) once.
+- **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
+- **Go back:** putting the old programs back is not enough, see [Going back to an older build](#going-back-to-an-older-build).
+- **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
+- **Both builds say `5.0.0`.** A version compare cannot tell the test build from the real one, or one commit from the next.
+
+### The way back only when no stored form changed
+
+A failed update puts the old programs back **only when it is proved that no stored form changed**. In doubt it stays on the new
+version and says so: an old build over a database it does not know is how a machine loses a part of Ferretry.
+
+The updater proves it **from outside**, so it works from the first update and the old build knows nothing of it. It looks at the
+**forms** of what is stored under `state/`, never at what it says: for each database its `user_version` and a hash of its
+`sqlite_master`; for each `.json` or `.jsonl` file its `format` (its first key). A database is read from a copy of the file and
+its `-wal`, made outside the home, so looking changes nothing on disk. Places another program writes in (a harness's own home,
+downloads, the shared history pool, conversation leases) and the update's own folder `state/updates/` are left out.
+
+**A project of more than 50 repositories closes the way back by the programs alone.** The limit is 500 (it was 50): an older build
+refuses the whole project list as soon as one project holds more than 50, and an older build reads a merge order of 100 lines at most
+(which is why a merge order never lists more). So the registry (`projects.json`) is format 2 since the limit moved, with a step that hands
+the old body on: the look above then sees a changed form, and an update that broke off half way keeps the NEW programs instead of putting
+the old ones over a list they refuse. Putting only the old programs back over the new data is no way back for such a computer; the way
+back that works is the one below: the copy of the Ferretry folder from before the update, put back WITH the old programs, holds the old
+list of at most 50. What was done after the update is not in it, as with every way back.
+
+| when                                                                | what is written                                                                                                      |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **before the programs are replaced** (the old daemon may still run) | the first look, synced, in `state/updates/update/forms.json`; a look that cannot be written means nothing is changed |
+| **after the old daemon is stopped, before the new one starts**      | the look at the stop, beside it                                                                                      |
+| **the new one failed**                                              | a look, and a look again after the new one is stopped and proved gone, with no program holding a database open       |
+
+The data is **the same only when it equals BOTH looks**, the one before the swap and the one at the stop (a missing look at the stop is fine): between the swap and the stop the service can start the new programs by itself, and a look taken after that change would hide it. The first look is tried up to three times (the old daemon writes while it is copied); one that cannot be made at all means stay. The rule: no format in both looks is the same. A format that appears, goes away or changes number is **changed**. A new file in a
+folder that already held files of the same ending and format is no reason to stay (every start makes new files of kinds already
+there; `kernel/identity.json` and `kernel/fence-departed/*.json` never say a format). A new file that is the first of its kind in its
+folder, a new folder with stored files, a new database, a database that is gone, or a changed `user_version` or schema is **changed**.
+A look that cannot be made, a missing or damaged first look, a program still holding a database open, or a daemon that would not
+stop are **unchecked**, and unchecked also stays. The known limit: **a new kind of value inside an old form is not seen**.
+When the only difference is something **added** (a new database, or the first file of a new kind), nothing old was changed, but the new programs still stay and the words say "new files were written since the update began", never "changed how your data is stored".
+
+What the guard does when the new one does not report in time:
+
+- **It looks BEFORE it stops anything.** A slow first start is often a rewrite of a big database, and a stopped daemon means nothing reaches the machine. If a form already changed, the new daemon is **not ended** (a rewrite is never cut in half): it is waited for up to about two minutes more. If it answers, the update **worked, late**, and says so. If it never answers, the programs stay, the service stays on (it tries again by itself), and the outcome is `failed` with what happened, that nothing is lost, and one thing to do (`fy daemon status` says why; `fy update` again when a newer version is out).
+- **Nothing changed yet:** it stops the new one, proved gone, and looks once more. Still the same: the old programs come back, as always. Changed after all: the new one is started again and stays.
+- **The old daemon would not stop:** nothing was started, so the programs go back as before.
+
+"Stopped" is said only when it is proved: a service that is loaded is always asked to stop, whatever state it reports (a build that crashes at once is between two starts, and launchd then says `failed` while it is about to start it again); only a job that is not loaded counts as stopped. A direct daemon is stopped by every pid known for it, and with none known after a start was made, nothing is proved and that is said.
+
+Every way back obeys it: standalone, `nix profile rollback`, the nix shell install, an update started from the app (the same updater), and the recovery of a cut-short standalone update. That recovery reads the first look at the next `fy update`: no change = the old programs go back; a change, or no look on disk = the new programs **stay**, and a half-swapped set is first finished forward from the staged files (or, when those are gone, said, with the installer line; the installer removes the update's record and the staged and backup files of the programs it installs, so `fy update` works after it). Homebrew keeps no previous version and has no way back; it only says that the new version stays.
+
+Not covered: no copy of the data, no put-back of data, nothing for older 5.0 builds (an update they cut short left no first look, so it stays).
+
+### Going back to an older build
+
+A newer build may change the shape of a database in your Ferretry folder, for example by adding a table. An older build then refuses that database and leaves it as it is, and the part of Ferretry that needs it does not work.
+Putting the old programs back is therefore not enough.
+
+To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder `FY_HOME` names) made **before** the update, with the daemon stopped. What you did after the copy is not in it.
+
+Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
+
+**Installed by Nix.** To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon:
+
+```bash
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/48625ddcf08c8fe1b5e786b1122fb51a9f048baf/scripts/release/nix-update.sh) update v5
+```
+
+It asks nothing. Ferrets go on running. It first gets the new version, then stops Ferretry, copies and starts it again. Nothing new = nothing stopped.
+
+Ferretry is away while the copy is made: some seconds with a small folder, 1 to 2 minutes with 30 GB, longer on a slow disk. Each copy, also the one on the way back, is as big as the folder. The line starts it only when twice that is free, and it never deletes an older copy.
+
+To go back to the copy the update made, the same script with `back`:
+
+```bash
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/48625ddcf08c8fe1b5e786b1122fb51a9f048baf/scripts/release/nix-update.sh) back v5
+```
+
+It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them. All these folders hold your logins and secrets, so Ferretry's file views refuse them like the Ferretry folder itself.
+
+**Large files stay out of the copy.** A file you sent to a ferret that is bigger than 32 MiB, and an upload that is not finished, are not copied: the copy would take as long as the file is big, and ask for twice its room. They stay in your Ferretry folder, and the update says how many there are before it copies. When you go back, the finished large files move over to the older data by a rename (no second copy, no second name), before anything starts: from every folder called …-newer-… of this folder, the newest first. An upload that is not finished does not move: it stays in the …-newer-… folder, and you send the file again. A large file you sent after the update moves too, but the older data does not list it. A ferret that was made after the copy keeps its files in the …-newer-… folder, and a name that is there already stays as it is. If one move fails, going back goes on, and the last line names the folder and how many files still lie there. If you make a …-newer-… folder your home again by hand, move the large files over the same way: `mv -T <that folder>/state/ferrets/sessions/<ferret>/attachments/large/<id> <your folder>/state/ferrets/sessions/<ferret>/attachments/large/<id>`, for each id, with Ferretry off. A copy made by an older line holds them still, and goes back as it was.
+
+The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.
+
+A browser or phone you removed since the copy can get in again, and one you paired since then must be paired again. When you are back, look with `fy device ls` and remove what should not be there with `fy device revoke <id>`.
+
+The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.
+
+Limits:
+
+- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.
+- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.
+- GitHub answers a computer only so often in an hour. If it does not answer, the line says so and changes nothing: try again in an hour.
+- A shell of su, sudo or cron cannot reach the service Ferretry runs in; the line refuses there. Log in as yourself, for example over SSH.
+
+Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
+
+Linux only. On a Mac the script refuses.
+
+**Installed with the install line.** An update keeps the version from before beside its copy of the data. To go back to both:
+
+```bash
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/2d90a482bc785429eb9567092150ccf2f70dd154/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
+```
+
+It finds out itself how Ferretry was installed, so it is right for a Nix install too. What is said above holds here: it says what will happen, waits for Enter,
+ends the running ferrets, keeps what you did since the copy in a folder called …-newer-…, and deletes nothing.
+
+- Only the version of the last update is kept, so it goes one update back, no further.
+- An older `fy` throws the version from before away when its update ended well. The installer of a build from the evening of Dec 26, 2026 on keeps it all the same
+  (`<copy>.programs.kept`), and the line above finds it. An update to an earlier build with an older `fy` kept none: the line then says so and changes nothing.
+- The new version must still answer `fy --version` and `fy daemon stop`. When it does not, restart the computer, which ends the ferrets, and put both back by
+  hand, with the date of your copy in place of `<date>`:
+
+```bash
+systemctl --user stop fyd
+mv ~/.ferretry ~/.ferretry-newer
+cp -a ~/.ferretry-before-<date> ~/.ferretry
+cp --remove-destination ~/.ferretry-before-<date>.programs/* ~/.local/bin/
+fy daemon restart
+```
+
+### Back to one Ferretry when the installer ran on a Nix computer
+
+The installer line on a computer that has Ferretry by Nix puts a second Ferretry into `~/.local/bin`, and the service then runs that one.
+You see it so: `command -v fy` says `.local/bin/fy` while `~/.nix-profile/bin/fy` is there too, and the Nix line says "this is not a Nix install of Ferretry 5".
+
+Nothing is lost and there is no hurry: the second one works, and `fy update` updates it. To be back on Nix, in a normal terminal, in this order:
+
+1. Put the four programs aside:
+
+   ```bash
+   mkdir ~/ferretry-second && mv ~/.local/bin/fy ~/.local/bin/fyd ~/.local/bin/fyd-browser-worker ~/.local/bin/fyw ~/ferretry-second/
+   ```
+
+2. Open a **new** terminal and run the Nix update line [above](#going-back-to-an-older-build). Its last line decides:
+   - **A green tick:** go on with step 3.
+   - **"Ferretry is updated", but it "does not run as it should yet":** the new version is in. Do **not** put the programs back. Do what the line says, and go on with step 3 when `fy daemon status` is good.
+   - **"NOT done", or only an error of `curl`:** put the programs back, and all is as before. Begin again at step 1 another time.
+
+     ```bash
+     mv ~/ferretry-second/* ~/.local/bin/ && rmdir ~/ferretry-second
+     ```
+
+   - **Cut off, none of these:** run the line again.
+
+3. Give the service to the Nix one:
+
+   ```bash
+   ~/.nix-profile/bin/fy daemon install
+   ```
+
+Ferrets go on running. When `fy daemon status` is good, `~/ferretry-second` may be deleted. A line for `~/.local/bin` in `~/.bashrc` may stay.
+
+- **Do not stop half way.** The second one goes on running without its files, but it does not come back after a restart of the computer, and browser pages do not open.
+- **The update comes before step 3** because the second one is usually newer, and an older build must not start on data a newer one has written.
+- **Never use `back` with the copy step 2 made.** It holds data of the newer second one but is kept with the older Nix build; going back would put the two together.
+
+Tried on Ubuntu with bash (Dec 26). Not tried: zsh, NixOS, Home Manager.
+
 ## Major versions
+
+**A new major is held back from everybody until one line is changed.** `scripts/release/everyone-major` holds one number, the
+major that everybody gets (today `4`), and `scripts/release/is-held.sh` is the only place that says what "held" means: a release
+whose major is not that number (a 5.x now; a late 4.x repair once everybody has 5). A held release is published, but:
+
+- it is not GitHub's "latest" (so `releases/latest`, the installer and every v4 updater still see the 4.x release),
+- the plain Homebrew cask `ferretry` is not updated (it stays on 4.x),
+- nothing is pushed to the apt/yum channel.
+
+A person who wants a held major installs it by name: `brew install --cask kirinnee/ferretry/ferretry@5` (a stable 5.x release
+updates that cask, held or not, unless a newer 5.x on main has overtaken it; until the first one has run, install by the exact tag). If the fact file or the tag cannot be read, the release stops and nothing is published as open.
+To give everybody the next major, change the number in `scripts/release/everyone-major` (4 to 5) in a pull request titled
+`feat(release): ...`; the release it makes goes everywhere. Until a 5.x release has run, `Casks/ferretry@5.rb` does not exist.
 
 **The updater refuses a jump to a new major version.** From 5.x that means 6.0 and later. This
 applies to the latest release and to an explicit `fy update --to 6.0.0`, including `--yes`:
@@ -131,10 +383,14 @@ Use it as part of that release's migration instructions, after preparing the hom
 passes it.
 
 **Package managers bypass this guard.** Plain `brew upgrade`, `brew upgrade --cask ferretry` and
-tools such as topgrade still move the unversioned cask to the next major. So do `nix profile upgrade`
+tools such as topgrade move the unversioned cask to the major that everybody gets (while a new major is held, see above,
+that is still the old one; then the way to the new major is `ferretry@5`). The same holds for the others, once a major is for
+everybody. So do `nix profile upgrade`
 (including `--all`), a home-manager/nix-darwin/NixOS flake-input update followed by a switch,
 `apt upgrade`, `dnf upgrade`, and re-running `install.sh`. None calls the guarded updater. Keep
-those sources pinned until a migration is intended.
+those sources pinned until a migration is intended. While a major is held, the apt/yum repositories and the plain cask stay on
+the old major, and `install.sh` without a version takes GitHub's latest, which is the old major too; only a named version
+(`VERSION=v5.0.0`), `ferretry@5`, or Nix (which follows the main branch) reach the held one.
 
 ### The version judged is the version installed
 
@@ -142,8 +398,10 @@ Homebrew first ensures the tap exists, then runs `brew update`. It reads the ref
 with `HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 <full-cask-name>`, validates its version
 and guards its major. After confirmation or `--when-idle`, it reads the local cask again and refuses
 if the version changed. It then runs `HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade --cask <full-cask-name>`.
-There is no later tap refresh. Both the plain cask and `kirinnee/ferretry/ferretry@4` keep their full
-names in every cask command; the latter can still update within v4 when the global latest release is v5.
+There is no later tap refresh. The plain cask, `kirinnee/ferretry/ferretry@4` and `kirinnee/ferretry/ferretry@5` keep their full
+names in every cask command; `@4` can still update within v4 when the global latest release is v5. While 5.x is held, 5.x is
+installed from `ferretry@5` (the plain cask and `@4` give version 4), and a machine on it updates with
+`brew upgrade --cask kirinnee/ferretry/ferretry@5`.
 
 Nix reads the existing profile element's source, attribute and priority (or uses the product flake
 for a shell switch), then runs `nix flake metadata --refresh --json <source>`. It requires an immutable
@@ -157,10 +415,10 @@ After judging that version, Nix installs only `github:kirinnee/ferretry/<locked-
 The higher numeric priority gives the new element lower precedence, so the old binaries remain active.
 Then `nix profile remove <old-element>` switches to the new artifact. If removal fails, staging is
 rolled back. After a successful switch, one `nix profile rollback` restores the old element's precedence
-from the intermediate generation. A shell switch installs the locked reference directly.
+from the intermediate generation (the programs only). A shell switch installs the locked reference directly.
 
 **Nix updates leave a revision-pinned profile element, and guarded updates remain repeatable.**
-Plain `nix profile upgrade` cannot advance that immutable reference. `fy daemon update` and app updates
+Plain `nix profile upgrade` cannot advance that immutable reference. `fy update` and app updates
 recognise `github:kirinnee/ferretry/<40-hex-revision>` as the updater's own pin: they resolve the product
 flake again, read and guard the next revision's version, then replace the element by the same safe
 sequence. A second patch update works just like the first; a next-major candidate still requires its migration.
@@ -170,7 +428,8 @@ source change.
 Immediately before every restart, including service-definition repair and rollback, the updater reads
 the installed executable's version again. Without `--major`, an unexpectedly installed newer major is
 refused without restarting: the running daemon stays up, and the message names the way back —
-`nix profile rollback`, putting the previous binaries back, or for Homebrew reinstalling the previous release
+`nix profile rollback`, putting the previous binaries back, or for Homebrew reinstalling the previous release (these put back the programs only: see
+[Going back to an older build](#going-back-to-an-older-build))
 (a v4 install has the `ferretry@4` cask for it: `brew uninstall --cask ferretry && brew install --cask kirinnee/ferretry/ferretry@4 && fy daemon restart`). An unreadable
 version also refuses a restart. Manager installs must report exactly the judged version in the final
 health check; a newer major can never pass merely by being greater than the requested version.
@@ -181,6 +440,9 @@ and `brew upgrade`. In that remaining race, brew can still install the next majo
 (for a v4 install `brew uninstall --cask ferretry && brew install --cask kirinnee/ferretry/ferretry@4 && fy daemon restart`).
 
 ### Homebrew: the way back to v4
+
+There are three casks, and they conflict with each other (each links the same four programs): `ferretry` (what everybody gets),
+`ferretry@4` and `ferretry@5` (stable 5.x releases only, never a pre-release). The text below is about `ferretry@4`.
 
 Starting with the guarded v4 release, every **4.x release** generates and commits
 `Casks/ferretry@4.rb`, with that release's archive URLs and SHA-256 checksums. GoReleaser publishes
@@ -199,16 +461,19 @@ fy daemon restart
 The two casks install the same executable names, so remove the unversioned cask first. If migration
 already happened, restore the v4 home backup as the migration prompt explains before restarting v4.
 An unmigrated v4 home needs no conversion to run v4 again. The `@4` cask follows v4 patch and minor releases;
-`brew upgrade` of the plain `ferretry` cask continues to follow the latest major.
+`brew upgrade` of the plain `ferretry` cask follows the major that everybody gets (`scripts/release/everyone-major`), not a held one.
+The committed plain cask has no `ferretry@5` line in its conflicts: a person who installs `ferretry@5` is checked by that cask's own list.
 
 A `ferretry@4` package cannot deliver v5. Both `fy daemon update --major --to 5.0.0` and a latest-v5
 update with `--major` refuse before refreshing or changing anything. After preparing the home as
 the migration explains, switch the cask explicitly:
 
 ```bash
-brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry
+brew uninstall --cask ferretry@4 && brew install --cask kirinnee/ferretry/ferretry@5
 fy daemon restart
 ```
+
+`ferretry@5` is the way while 5.x is held (the plain cask is still 4.x then). Once 5 is for everybody the plain `ferretry` cask is 5.x too, and either works.
 
 On a normal Homebrew install, the v4 launchd plist records the selected PATH link, usually
 `/opt/homebrew/bin/fyd`, without resolving it into a versioned Caskroom path. The cask swap relinks
@@ -227,8 +492,8 @@ it does not require a still-existing old Caskroom executable.
 ## Applying an update
 
 `fy update` is the one implementation. The app's **Update** button asks the daemon, which
-starts `fy update --run --to <version> --report <file>` (the `fy` beside the daemon
-executable; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
+starts `fy update --run --yes --to <version> --report <file>` (the `fy` beside the daemon
+executable; `--yes`, because the person already said yes in the app and the process has no terminal to ask at; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
 survive the daemon's own restart: the systemd unit uses `KillMode=process` and the launchd agent
 `AbandonProcessGroup`, for the same reason the session panes do.
 
@@ -246,8 +511,10 @@ Every self-update is the same transaction:
    `--major`. Before any restart the installed version is read again. After restarting, `/healthz` must
    report that installed version within 30 seconds. Wrong, unreadable or older versions fail validation.
    A newly discovered newer major leaves the running daemon up and prints recovery instructions.
-6. **Roll back** when it does not: `nix profile rollback`, or putting the previous standalone binary
-   back, then restart again and confirm the previous version serves.
+6. **Roll back** when it does not, **but only when no stored form changed**
+   ([the guard](#the-way-back-only-when-no-stored-form-changed)): `nix profile rollback`, or putting the previous standalone binary
+   back, then try to restart and check whether the previous version serves. That puts back the programs only, and a version that answers does not prove that every database
+   opened: see [Going back to an older build](#going-back-to-an-older-build). When a form did change, or that could not be checked, the new version stays and the outcome says so.
 7. **Report** the outcome. The new daemon reads the report file and shows it in the app.
 
 The restart in step 4 is made by the `fy` that is running the update — the **previous** release — so
@@ -255,6 +522,61 @@ it writes the service definition with that release's engine options (the `BUN_JS
 `DAEMON_RUNTIME_TUNING`, which a daemon reads only as it starts). The new release's engine options
 therefore apply from the next restart made by the new `fy`: `fy daemon restart`, `start` or `install`
 once the update has finished.
+
+### A restart keeps the port the daemon had
+
+A daemon that no service manager owns (started by hand, or by `fy daemon start`) is restarted — by `fy daemon restart`, an
+update or its rollback, which all take the one restart — on the address the OLD daemon really had, read from its run
+record before it is stopped. Without this the new daemon fell back to 7457: a daemon started with `FY_PORT=7873` came
+back on 7457 and, when another daemon held it, died with the home left empty.
+
+**The port**, in this order: `FY_PORT` in the shell that runs the restart (blank counts as not set), the port
+`config/connections.yaml` `direct.port` has in effect (only when that file exists), the old daemon's port. With no daemon
+running there is no port to keep: only the shell's `FY_PORT` is handed on, and `fyd` reads the file itself. An update that
+finishes the recovery of ANOTHER home never gives that home this shell's `FY_PORT`. When one of
+them is known it is ALWAYS handed on as `--port`, the default 7457 included: the CLI does not guess what `fyd` would have
+chosen alone, because `fyd` judges that from the file on disk first. It is never put in the new daemon's environment, so
+nothing the daemon starts can inherit it, and every `fyd` a rollback can reach (v4.99 on) knows the flag. The one
+exception is a shell `FY_PORT=0` (any free port): no `--port` parser accepts 0, so it goes on as the variable the shell
+had, and the real port is said once the daemon runs. The old daemon's host follows the same rule (`--host`, when it is not
+127.0.0.1); `direct.host` is advertised, never bound, so it has no say.
+
+**Before anything is stopped** the restart looks at what it can: a shell `FY_PORT` that is no port is refused, and when the
+port MOVES (to another than the old daemon's) the new bind is tried — a taken port, a port this user may not bind, a host
+that is no address of this computer are each refused in one sentence naming the port, what named it and the reason, and
+the old daemon keeps running, the same process. A restart that moves the port says so in one line (old port, new port,
+what named it) only AFTER the new daemon runs there.
+
+**The restart follows the PROCESS, never an address.** The old daemon is read once, inside the claim that stops it: its pid,
+its start identity and the address it has. The stop is over when THAT process (pid and start identity) has ended — not
+when nothing answers at some address: with `FY_HOME` unset and the old record gone the address falls back to 7457, where
+another home's daemon may answer, and the wait does not mistake that answer for the old daemon. The time limit and the
+harder second stop stay. A daemon under a service manager keeps the old rule (the manager owns its process).
+
+**An update that fails restarts a second time** (its way back). By then nothing answers, so the address read inside the
+first claim is carried back — handed out even when the start after it fails: the old build returns on ITS port and host,
+whatever the shell and the configuration say now. The way back looks at what is live first: when the replacement serves
+on another port B and the old address A cannot be bound (taken or denied), A is tried BEFORE B is stopped and B keeps
+running, said in one sentence. If the old build still serves (the first restart was refused before it stopped anything),
+it is not restarted again — judged at the SAVED address and by the very pid that was serving, so another daemon of the
+same version answering at the fallback address never makes a daemon that is down look "still serving". The old build is asked at the SAVED host and port (never through the general lookup, which
+falls back to 7457), so an old build that writes no run record (v4) still counts.
+
+**Success counts only for the process this start launched.** The new daemon counts as serving when the answer comes from
+the process the start launched: the same pid and, where the handle has one, the same start identity (a pid used again
+is not it). Where the launched process is a launcher that started `fyd` as a child, the answer counts when this home's run
+record names the answering pid, it is not the daemon replaced, and the launcher still lives — also when the way back
+asks at the saved address. **Changed rule: with a
+start awaited, "no run record" is no longer a pass** — an answer from a process this start did not launch (another child
+of the same home, another home's daemon) is never ours. A new daemon that does not come up is said plainly: its port, the reason when its log names one,
+what is true now (looked at, not assumed: no daemon, or which pid answers) and the next step; the command exits non-zero
+and never says "restarted". A daemon under systemd or launchd is restarted by the manager, as before, and none of this
+applies to it.
+
+**What this cannot close.** The look, the stop and the start are three steps: a port that was free when looked at can be
+taken before the new daemon binds it. The restart then fails with the words above, and an update's way back returns to
+the old address if that is free. Declared GAP: `fy daemon start` after a crash, and the daemon a first command starts on
+its own, do not read the old record: they still choose the port by the daemon's own rule.
 
 Homebrew keeps no previous cask version, so a failed Homebrew update cannot be rolled back
 automatically. That is a declared GAP: the outcome says so and names `fy daemon logs`.
@@ -281,9 +603,9 @@ at any step names the manual recovery. The cask clears macOS quarantine in its o
 By hand:
 
 ```bash
-brew update && brew upgrade --cask ferretry && fy daemon restart
+brew update && brew upgrade --cask kirinnee/ferretry/ferretry@5 && fy daemon restart   # use the cask you installed from
 # if the tap is wedged:
-brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry
+brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask kirinnee/ferretry/ferretry@5
 ```
 
 ### The standalone binary
@@ -335,7 +657,7 @@ uses the original daemon's running state and state-home path, durably recorded b
 recovery starts or restarts that home's daemon through the normal lifecycle and checks it reports the restored version before clearing
 the journal or looking up a release. If it was stopped, recovery leaves it stopped, **unless** a daemon is running that reports another version than the restored one: the owner started it
 from the build that never proved itself, so recovery restarts it on the restored set and says so. A failure leaves `restored` for the next invocation and
-says how to get out for the journal's recorded home (`FY_HOME=<that home> fy daemon logs`, then `FY_HOME=<that home> fy daemon restart` until it reports the restored version), then run `fy update` again; that retry finishes once the recorded home already reports the restored version and restarts nothing.
+says how to get out for the journal's recorded home (`FY_HOME=<that home> fy daemon logs`, then `FY_HOME=<that home> fy daemon restart` until it reports the restored version), then run `fy update` again; that retry finishes once the recorded home already reports the restored version and restarts nothing. If the restored version refuses a database, more restarts do not help: see [Going back to an older build](#going-back-to-an-older-build).
 Recovery restores a previously running daemon even if the owner deliberately stopped it after the crash: the journal preserves the
 state before the interrupted update, and cannot distinguish a later owner stop from that interruption; the command says so before starting it.
 Journals from earlier builds of this change without that field retain the health-probe behavior: restart only if a daemon answers now.
@@ -354,16 +676,29 @@ The waiting state is still shown if the installed daemon cannot answer `--versio
 **First upgrade from a build without this journal:** that first update runs the older updater, so it has none of the transaction or recovery guarantees above. Stop the daemon and worker, install one complete matching release with the installer, then restart them. Later updates run this journal-aware updater and have the guarantee described here.
 
 **No key, no self-update.** A build that carries no release key refuses the standalone update and
-prints the `install.sh` command, which verifies checksums only. Signing is set up once by the owner:
+prints the `install.sh` command, which verifies checksums only. 5.0.0 is the first release that carries one.
+
+**The release key** was made on 2026-12-24 in memory and put straight into the `DAEMON_RELEASE_SIGNING_KEY` secret of the
+`daemon-release` environment. It was never written to a disk, **there is no copy**, and nobody has seen it. Only a run of a tag
+`v*.*.*` can use that environment. Its public half is in `DAEMON_RELEASE_KEYS` (`packages/plugins/updates/contract/keys.ts`).
+`cd.yaml` signs each release with it; `scripts/ci/sign-daemon-release.sh` refuses a key whose public half is not listed.
+
+**The key is lost** (the secret was deleted or overwritten): nothing is unsafe, but no new release can be signed for the builds already
+installed. Make a new key, put its public half in the list, and release. A standalone install that knows only the old key refuses that
+release and prints the install line; its owner runs that line **once**, and from then on updates work again.
+
+**The key has leaked:** first delete the secret (`gh secret delete DAEMON_RELEASE_SIGNING_KEY --env daemon-release`). A thief also needs to
+put files on this repository's GitHub release before the key is of use to them, so check who can. Then the same steps as for a lost key, and take the old public half **out** of the list. A build that still lists it goes on trusting
+it, so say in the release notes that every standalone install must run the install line once.
+
+To make a new one, in memory only (the secret takes the private key as a PKCS#8 PEM; the public half is printed only when the secret was stored):
 
 ```bash
-openssl genpkey -algorithm ed25519 -out daemon-release-key.pem
-openssl pkey -in daemon-release-key.pem -pubout -outform DER | openssl base64 -A | tr '+/' '-_' | tr -d '='
+key="$(openssl genpkey -algorithm ed25519)"
+printf '%s\n' "$key" | gh secret set DAEMON_RELEASE_SIGNING_KEY --env daemon-release &&
+  printf '%s\n' "$key" | openssl pkey -pubout -outform DER | openssl base64 -A | tr '+/' '-_' | tr -d '='
+unset key
 ```
-
-Put the private PEM in the `DAEMON_RELEASE_SIGNING_KEY` secret of the `daemon-release` environment,
-add the printed public key to `DAEMON_RELEASE_KEYS` in `packages/plugins/updates/contract/keys.ts`, and delete the local PEM. `cd.yaml` signs when the
-secret is present; `scripts/ci/sign-daemon-release.sh` refuses a key whose public half is not listed.
 
 ## Safety
 
@@ -407,7 +742,7 @@ failing (`packages/protocol/src/lib/daemon-restart.ts`):
 - **Who waits.** A ferret always does (`FY_SESSION_ID` is set): it only exists because a daemon ran
   it, so a daemon that refuses it is restarting. A person waits only while a restart is known to be
   underway — `fy daemon restart` (and so every update) leaves `<state home>/restarting.json`, which
-  expires on its own after two minutes — so `fy list` against a daemon somebody _stopped_ still fails at
+  expires on its own after two minutes — so `fy status` against a daemon somebody _stopped_ still fails at
   once. `fy daemon …` itself never waits: those verbs are the restart.
 - **How long.** Up to 60 seconds from the first failure, looking again after 250 ms, 500 ms, 1 s, then
   every 2 s. It says `fy: daemon restarting, retrying for up to 60s…` once, on stderr (never on the MCP
@@ -540,11 +875,13 @@ around either. The agent hands the person the command instead:
 | `GET /v1/daemon/update`            | the `DaemonUpdateView`                                   |
 | `POST /v1/daemon/update`           | start an update (`now` / `when-idle`)                    |
 | `PATCH /v1/daemon/update/settings` | turn automatic install on or off                         |
+| `GET`, `POST /v1/update-door`      | the rolling preview: is a newer one there, and take it   |
 
 ## Declared GAPs
 
 - Homebrew updates cannot be rolled back automatically (Homebrew keeps no previous cask).
-- The standalone path refuses until the owner sets up the release key above.
+- The release key has no copy: if its secret is lost, every standalone install needs the install line once (above).
+- A preview or `-rc` build is not signed: a standalone install takes it only through the installer.
 - `apt`/`dnf` and module installs show steps; they never self-update.
 
 ## Updating Claude Code and Codex
@@ -572,17 +909,17 @@ explicit yes, and never on a timer.**
   `classifyHarnessInstall` (`packages/protocol/src/lib/harness-update.ts`) adds only what a harness has
   and the daemon does not.
 
-| method             | recognised by (on the resolved path unless said)                                      | update                                                                               | rollback                         |
-| ------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------- |
-| Homebrew cask      | `…/Caskroom/<cask>/`                                                                  | **self**: `brew update`, `brew upgrade --cask <cask>`                                | none (declared GAP)              |
-| nix profile        | a store path reached through the user's profile, held by a profile element            | **self**: resolve/guard the locked revision, install it, then remove the old element | `nix profile rollback`           |
-| nix shell          | the launched path is itself a store path                                              | **manual**: `nix profile install nixpkgs#<attr>`                                     | —                                |
-| Nix module         | home-manager / nix-darwin / NixOS, told apart exactly as for the daemon               | **manual**: `nix flake update nixpkgs`, then the ONE switch command                  | —                                |
-| npm global         | `…/lib/node_modules/<package>/` — the prefix is reported, and nvm/fnm/asdf/mise named | **self**: `<prefix>/bin/npm install -g --prefix <prefix> <pkg>@<v>`                  | the same install of the previous |
-| pnpm / Bun / Volta | `pnpm/global`, `.bun/install/global`, or a launched path under `.volta`               | **self**: `pnpm add -g`, `bun add -g`, `volta install` `<pkg>@<v>`                   | the same install of the previous |
-| Homebrew formula   | `…/Cellar/<formula>/`                                                                 | **self**: `brew update`, `brew upgrade <formula>`                                    | none                             |
-| Claude installer   | `~/.local/share/claude/…` (Claude Code only)                                          | **self**: `claude update`, or `claude install <v>` for a chosen one                  | `claude install <previous>`      |
-| standalone         | anything else                                                                         | **manual**: Claude's `install.sh`, or Codex's release / npm                          | —                                |
+| method             | recognised by (on the resolved path unless said)                                      | update                                                                                                | rollback                         |
+| ------------------ | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Homebrew cask      | `…/Caskroom/<cask>/`                                                                  | **self**: `brew update`, `brew upgrade --cask <cask>`                                                 | none (declared GAP)              |
+| nix profile        | a store path reached through the user's profile, held by a profile element            | **self**: resolve/guard the locked revision, install it, then remove the old element                  | `nix profile rollback`           |
+| nix shell          | the launched path is itself a store path                                              | **manual**: `nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#<attr>"` | —                                |
+| Nix module         | home-manager / nix-darwin / NixOS, told apart exactly as for the daemon               | **manual**: `nix flake update nixpkgs`, then the ONE switch command                                   | —                                |
+| npm global         | `…/lib/node_modules/<package>/` — the prefix is reported, and nvm/fnm/asdf/mise named | **self**: `<prefix>/bin/npm install -g --prefix <prefix> <pkg>@<v>`                                   | the same install of the previous |
+| pnpm / Bun / Volta | `pnpm/global`, `.bun/install/global`, or a launched path under `.volta`               | **self**: `pnpm add -g`, `bun add -g`, `volta install` `<pkg>@<v>`                                    | the same install of the previous |
+| Homebrew formula   | `…/Cellar/<formula>/`                                                                 | **self**: `brew update`, `brew upgrade <formula>`                                                     | none                             |
+| Claude installer   | `~/.local/share/claude/…` (Claude Code only)                                          | **self**: `claude update`, or `claude install <v>` for a chosen one                                   | `claude install <previous>`      |
+| standalone         | anything else                                                                         | **manual**: Claude's `install.sh`, or Codex's release / npm                                           | —                                |
 
 **A store path is asked before the npm layout**, because nixpkgs' `claude-code` is itself a
 `lib/node_modules/@anthropic-ai/claude-code` inside the store. A module install reports the flake
@@ -603,7 +940,7 @@ measurement on one machine is evidence for that behaviour, not the guard's claim
 so the constant moves only with the flake.
 
 - An update **past** the verified version needs an explicit yes: a second question in the app
-  ("Update anyway"), `--allow-unverified` for `fy harness update` (**`--yes` never implies it**), and
+  ("Update anyway"), `--allow-unverified` for `fy harness <claude-code|codex> update` (**`--yes` never implies it**), and
   `confirmUnverified: true` on the route, which otherwise answers `409 harness_update_unverified` with
   both versions.
 - A method that installs a chosen version (npm, pnpm, Bun, Volta, Claude's installer) is offered the
@@ -616,7 +953,7 @@ so the constant moves only with the flake.
   publish first. Homebrew and nixpkgs follow it, sometimes days later, which a result says
   ("This install method does not have 0.163.0 yet").
 - **When**: only when somebody looks — `GET /v1/harnesses/update` (the panel opening, the Machines
-  list's update dot on a Settings visit, `fy harness status`). An answer is reused for five minutes.
+  list's update dot on a Settings visit, `fy harness <claude-code|codex> status`). An answer is reused for five minutes.
   **There is no timer and no boot check**, and `FY_UPDATE_CHECK=off` switches the ask off.
 - **The installed version** comes from running the located file's `--version` with a throwaway `HOME`
   and every proxy pointed at a port nothing listens on, so it can read no login and reach no network.
@@ -642,13 +979,13 @@ outlive. One update per harness at a time (`409 harness_update_in_progress`).
 
 ### Surface
 
-| surface                                                                               | what                                                           |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `fy harness status [--json]`                                                          | each harness: path and rule, method, version, verified, newest |
-| `fy harness update [claude\|codex] [--to <v>\|verified] [--yes] [--allow-unverified]` | update one or both, waiting for the outcome                    |
-| `GET /v1/harnesses/update`                                                            | the `HarnessUpdateView`; asks npm when the last answer is old  |
-| `POST /v1/harnesses/update`                                                           | start one harness's update                                     |
-| Settings › Machine › **Agent CLIs**                                                   | the same, with the update dot on the machine list              |
+| surface                                                                                    | what                                                          |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `fy harness <claude-code\|codex> status [--json]`                                          | path and rule, method, version, verified, newest              |
+| `fy harness <claude-code\|codex> update [--to <v>\|verified] [--yes] [--allow-unverified]` | update that one, waiting for the outcome                      |
+| `GET /v1/harnesses/update`                                                                 | the `HarnessUpdateView`; asks npm when the last answer is old |
+| `POST /v1/harnesses/update`                                                                | start one harness's update                                    |
+| Settings › Machine › **Agent CLIs**                                                        | the same, with the update dot on the machine list             |
 
 Governance is the daemon update's own (`ownerOnly`): `fleet` `use` to read, `configure` plus a passkey
 step-up from a remote device to start, and never a ferret. The start is audited as `security.changed`
@@ -674,10 +1011,10 @@ The Updates plugin (`packages/plugins/updates`) owns `/v1/daemon/update` (view, 
   daemon holds the edit for the owner (`202` with the sentence) instead of applying it. Whether a remote device also
   confirms with a passkey is Gate's step-up decision for the act, not a handler's.
 - **Two things the daemon half takes from the host, because the kernel ports do not carry them yet:** the running
-  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run`) and the config
+  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run --yes`) and the config
   write door. Without the first, the routes answer `503 update_host_unavailable` instead of guessing a version; without
-  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run` (the transaction that
+  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run --yes` (the transaction that
   restarts the daemon) likewise needs the `fy` shell's machine ports and exits `69` without them.
-- **Release signing.** `DAEMON_RELEASE_KEYS` (empty until the owner sets up signing) and
+- **Release signing.** `DAEMON_RELEASE_KEYS` (the key made for 5.0.0) and
   `DAEMON_RELEASE_SIGNATURE_CONTEXT` are exported by the plugin's contract; `scripts/ci/sign-daemon-release.sh` finds
   each by name and refuses to sign with a key that is not listed.

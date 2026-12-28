@@ -36,13 +36,13 @@ function preview(text: string): string {
 }
 
 /** One line per message: its tick, who sent it, its words, and — while it waits — why. */
-export function renderQueue(messages: readonly QueuedMessage[]): readonly string[] {
+export function renderQueue(messages: readonly QueuedMessage[], startWait?: string): readonly string[] {
   if (messages.length === 0) return ['Nothing queued.'];
   return messages.map(message => {
     const who = message.fromName ?? SENDER[message.sender];
     const why =
       message.state === 'queued' && message.waitReason !== undefined
-        ? ` — waiting: ${WAITING[message.waitReason]}`
+        ? ` — waiting: ${message.waitReason === 'launching' && startWait !== undefined ? startWait : WAITING[message.waitReason]}`
         : '';
     const failure = message.state === 'failed' && message.failure !== undefined ? ` — ${message.failure}` : '';
     return `${MARK[message.state]}  ${message.id}  ${who}: ${preview(message.text)}${why}${failure}`;

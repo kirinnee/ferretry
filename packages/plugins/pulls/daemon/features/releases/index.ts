@@ -2,7 +2,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/contract';
-import { PULLS_CODES, type PullEndpoints, type ReleaseEntry } from '../../../contract/index.ts';
+import { MAX_RELEASE_REPOS, PULLS_CODES, type PullEndpoints, type ReleaseEntry } from '../../../contract/index.ts';
 import type { GithubClient } from '../../adapters/github/client.ts';
 import { reposOf } from '../watch/repos.ts';
 import { readReleases, type ReleaseScope } from './read.ts';
@@ -30,7 +30,10 @@ export const releasesHandler =
     const project = await deps.projects.find(id.data);
     if (project === undefined) throw new ApiError(404, 'Ferretry has no project with that id', PULLS_CODES.notFound);
     const accounts = await deps.accounts.list();
-    const refs = reposOf(project, accounts);
+    const all = reposOf(project, accounts);
+    // More than the answer may hold are not read (each costs GitHub questions every minute the tab is open), and the answer says how many.
+    const refs = all.slice(0, MAX_RELEASE_REPOS);
+    const notListed = all.length - refs.length;
     const scopes: ReleaseScope[] = [];
     const slots: (ReleaseEntry | undefined)[] = [];
     for (const ref of refs) {
@@ -43,5 +46,5 @@ export const releasesHandler =
     }
     const read = [...(await readReleases(deps.github, scopes, deps.nowMs))];
     const repos = slots.map(slot => slot ?? (read.shift() as ReleaseEntry));
-    return { project: project.id, repos };
+    return { project: project.id, repos, ...(notListed > 0 ? { notListed } : {}) };
   };

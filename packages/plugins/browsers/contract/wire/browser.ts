@@ -540,3 +540,9 @@ export const BrowserErrorCodeSchema = z.enum([
   'upstream_failed',
 ]);
 export type BrowserErrorCode = z.infer<typeof BrowserErrorCodeSchema>;
+
+/**
+ * The code a PERSON's refused launch carries when this computer has no Chrome program (same words, same 503 as `launch_failed`), so the
+ * panel can offer the way to get one. An older app does not know it and shows the message as it always did.
+ */
+export const BROWSER_NO_CHROME_CODE = 'no_chrome';

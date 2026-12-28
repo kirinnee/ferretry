@@ -1,3 +1,4 @@
+import { nixLine } from '@ferretry/std';
 import { classifyInstallMethod, planUpdate, releaseFlakeReference } from '@ferretry/plugin-updates/contract';
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { IDaemonOutput, IDaemonPrompt } from './machine.ts';
@@ -82,7 +83,7 @@ export class NixProfileSwitch {
     const flake = releaseFlakeReference();
     if (!this.deps.interactive()) {
       this.deps.out.warn(
-        `to fix it, run \`nix profile install ${flake}\`, then \`${this.deps.clientName} daemon install\` from a new shell`,
+        `to fix it, run \`${nixLine(`profile install ${flake}`)}\`, then \`${this.deps.clientName} daemon install\` from a new shell`,
       );
       return undefined;
     }

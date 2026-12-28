@@ -144,7 +144,7 @@ describe('AnalyticsOverviewPage', () => {
     const output = text(renderer);
     expect(output).toContain('Last 14 days · all 2 machines');
     expect(output).toContain('$146.40');
-    expect(output).toContain('1 of 9 sessions unpriced, not included');
+    expect(output).toContain('1 of 9 sessions without a list price, not included');
     expect(output).toContain('% of input from cache');
     expect(output).toContain('per session');
     expect(output).toContain('Busiest day');
@@ -222,7 +222,7 @@ describe('AnalyticsOverviewPage', () => {
     await choose(renderer, 'analytics-top-order', 'cost');
     const output = text(renderer);
     expect(output).toContain('≥ $1.00');
-    expect(output).toContain('unpriced');
+    expect(output).toContain('without a list price');
     expect(output).toContain('Last 14 days · this machine');
   });
 
@@ -263,7 +263,7 @@ describe('AnalyticsOverviewPage', () => {
     );
     await settle();
     const output = text(renderer);
-    expect(output).toContain('Unpriced');
+    expect(output).toContain('No list price');
     expect(output).toContain('Not recorded for these sessions');
     expect(output).toContain('—');
   });
@@ -293,6 +293,54 @@ describe('AnalyticsOverviewPage', () => {
     );
     await settle();
     expect(text(one)).toContain('1 busy day was only partly listed, so the figures for it are a lower bound.');
+  });
+
+  it('says in one quiet line how many sessions are not counted again yet, marks the sums, and both are gone once all are', async () => {
+    const marked = async (rows: Parameters<typeof rawResponse>[0]) => {
+      const renderer = overview(async (_daemon, query) => rawResponse(rows, query), [MACHINES[0]!]);
+      await settle();
+      return renderer;
+    };
+    const mixed = await marked([
+      rawRow({ id: 'old', day: '2026-10-14', countedOldWay: true }),
+      rawRow({ id: 'new', day: '2026-10-14' }),
+    ]);
+    const lines = mixed.root.findAllByProps({ 'data-analytics-recount': '' });
+    expect(lines).toHaveLength(1);
+    expect(text(mixed)).toContain('1 session is not counted again yet, so these numbers will still change.');
+    expect(text(mixed)).toContain('~$2.00');
+    const whole = await marked([
+      rawRow({ id: 'old', day: '2026-10-14' }),
+      rawRow({ id: 'new', day: '2026-10-14', atLeast: true }),
+    ]);
+    expect(whole.root.findAllByProps({ 'data-analytics-recount': '' })).toHaveLength(0);
+    expect(text(whole)).not.toContain('~');
+    expect(text(whole)).toContain('≥ $2.00');
+    expect(text(whole)).toContain('1 session may have cost more');
+  });
+
+  it('says "at least" the same way for a price that is only a floor, on every dollar figure of the page', async () => {
+    const renderer = overview(
+      async (_daemon, query) =>
+        rawResponse(
+          [rawRow({ id: 'long', day: '2026-10-14', equivalentApiCostUsdMicros: 5_200_000, costFloor: 'long_prompt' })],
+          query,
+        ),
+      [MACHINES[0]!],
+    );
+    await settle();
+    const page = text(renderer);
+    expect(page).toContain('14 Oct · ≥ $5.20 · 1 session');
+    expect(page).toContain('14 Oct≥ $5.20');
+    expect(page).toContain('1 session may have cost more');
+    // The figure, Over time and its table, the splits and the top sessions: not one of them says a plain $5.20.
+    expect(page.split('$5.20').length - 1).toBeGreaterThan(3);
+    expect(page.split('$5.20').length).toBe(page.split('≥ $5.20').length);
+    const amounts = renderer.root
+      .findAll(node => node.props['data-split-amount'] !== undefined && node.type === 'span')
+      .map(node => node.children.join(''));
+    expect(amounts.length).toBeGreaterThan(0);
+    expect(new Set(amounts)).toEqual(new Set(['≥ $5.20']));
   });
 
   it('names a machine that did not answer, and shows the ones that did while a slow one is out', async () => {
@@ -384,6 +432,8 @@ describe('overviewChartPoints', () => {
       activeTurns: 0,
       wallMs: 0,
       wallUnknown: 0,
+      oldCounts: { waiting: 0, kept: 0 },
+      costFloors: 0,
     };
     const points = overviewChartPoints(
       [
@@ -400,7 +450,7 @@ describe('overviewChartPoints', () => {
       [false, true],
     ]);
     expect(points[0]!.readout).toBe('12 Oct · $0.00 · 3 sessions · only partly listed');
-    expect(points[1]!.readout).toBe('13 Oct · $0.00 · 1 session · 1 unpriced');
+    expect(points[1]!.readout).toBe('13 Oct · $0.00 · 1 session · 1 without a list price');
   });
 });
 

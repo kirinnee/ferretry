@@ -422,9 +422,16 @@ describe('a source with its own index', () => {
     const tasks = new IndexedSource('cards', 'card');
     const asks = new IndexedSource('asks', 'ask');
     const { service } = build([tasks, asks]);
-    for (const q of ['F291', '&f291', '^A3', 'a3', '!A3']) await service.search(query(q));
-    expect(tasks.asked.map(request => request.named)).toEqual(['F291', 'F291', undefined, undefined, undefined]);
-    expect(asks.asked.map(request => request.named)).toEqual([undefined, undefined, 'A3', 'A3', 'A3']);
+    for (const q of ['F291', '&f291', '^A3', 'a3', '!A3', '#T3']) await service.search(query(q));
+    expect(tasks.asked.map(request => request.named)).toEqual([
+      'F291',
+      'F291',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(asks.asked.map(request => request.named)).toEqual([undefined, undefined, 'A3', 'A3', 'A3', 'A3']);
     await service.search(query('relay'));
     expect(tasks.asked.at(-1)).not.toHaveProperty('named');
   });
@@ -786,7 +793,7 @@ describe('a source with its own index', () => {
         return id === 'A12' ? { kind: 'found', key: 'lead/A12' } : { kind: 'missing' };
       },
     });
-    await service.search(query('relay', { topic: '^A12' }), { ferret: 'sub' });
+    await service.search(query('relay', { topic: 'A12' }), { ferret: 'sub' });
     // The raiser's key is NOT what the stores get: a task may name the topic under another ferret's key.
     expect(tasks.asked[0]).toMatchObject({ topic: 'A12' });
     expect(resolved).toEqual([['A12', 'sub']]);

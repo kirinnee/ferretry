@@ -10,6 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import { codexTokenRefresh } from '../../../daemon/adapters/credentials/token-refresh.ts';
+import {
+  type CodexRefreshEvidence,
+  classifyCodexRefreshFailure,
+} from '../../../daemon/lib/credentials/token-refresh.ts';
 import { programAbsent } from '../../../daemon/lib/shared/located-program.ts';
 
 const folders: string[] = [];
@@ -25,6 +29,12 @@ async function codexOnPath(body: string): Promise<string> {
   await chmod(join(folder, 'codex'), 0o700);
   return `${folder}:/usr/bin:/bin`;
 }
+
+/** What the login would be judged as from a refresh attempt that ran and said something; `undefined` when it did not run. */
+const verdictOf = (attempt: { readonly outcome: string; readonly evidence?: CodexRefreshEvidence }) =>
+  attempt.outcome === 'ran' && attempt.evidence !== undefined
+    ? classifyCodexRefreshFailure(attempt.evidence)
+    : undefined;
 
 const target = { kind: 'codex', home: '/nonexistent/codex-home' } as never;
 const clock = systemClock();
@@ -84,6 +94,31 @@ describe('the Codex renewal path', () => {
       evidence: { codes: ['refresh_token_expired'], unauthorized: true },
     });
     should(JSON.stringify(attempt)).not.containEql('sk-TESTONLY');
+  });
+
+  it('should read the refusal RECORDED from the real provider (401, token_expired) as a login that must sign in again', async () => {
+    // The two lines the pinned Codex printed on its own stderr when the real token endpoint answered HTTP 401 to a made-up
+    // refresh token, word for word (recorded on a real run; nothing of that run's headers or ids is kept here).
+    const path = await codexOnPath(
+      'cat >/dev/null & echo "Failed to refresh token status=401 Unauthorized" >&2; echo "Failed to refresh token: Your access token could not be refreshed. Please log out and sign in again." >&2; sleep 1',
+    );
+    const refresh = codexTokenRefresh(bunSpawn({ PATH: path }), clock);
+
+    const attempt = await refresh.refresh(target, never);
+
+    should(attempt).deepEqual({ outcome: 'ran', evidence: { codes: [], unauthorized: true } });
+    should(verdictOf(attempt)).equal('rejected');
+  });
+
+  it('should NOT judge a login from the recorded words when no 401 stands on a refresh line', async () => {
+    const path = await codexOnPath(
+      'cat >/dev/null & echo "Failed to refresh token: Your access token could not be refreshed. Please log out and sign in again." >&2; sleep 1',
+    );
+    const refresh = codexTokenRefresh(bunSpawn({ PATH: path }), clock);
+
+    const attempt = await refresh.refresh(target, never);
+
+    should(verdictOf(attempt)).equal('transient');
   });
 
   it('should stop at once when the credential says the work is done, killing the child', async () => {

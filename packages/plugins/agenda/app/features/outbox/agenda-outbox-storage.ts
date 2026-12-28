@@ -1,12 +1,13 @@
 /**
  * The outbox's storage in a browser: one IndexedDB object store of entries keyed by request id, in the agenda's own
  * database (`fy-agenda-outbox`), apart from any cache, so a cache that is emptied can never take an answer the owner gave
- * and has not yet got through. Every row carries `format: 1`; a row of another format is read as absent. The database is
+ * and has not yet got through. Every row carries its format (`1`, or `2` for a reply to a round and for a refused answer, which an app
+ * from before those must leave alone); a row of another format is read as absent. The database is
  * opened once and reused; a failed open is retried by the next call rather than remembered.
  */
 
 import { databaseName, RECORD_FORMAT } from '../../shell.ts';
-import type { AgendaOutboxBackend, AgendaOutboxEntry } from './agenda-outbox.ts';
+import { type AgendaOutboxBackend, type AgendaOutboxEntry, LATER_ROW_FORMAT } from './agenda-outbox.ts';
 
 export const AGENDA_OUTBOX_DATABASE = databaseName('agenda-outbox');
 export const AGENDA_OUTBOX_STORE = 'outbox';
@@ -14,7 +15,8 @@ export const AGENDA_OUTBOX_STORE = 'outbox';
 const isCurrentRow = (row: unknown): row is AgendaOutboxEntry =>
   typeof row === 'object' &&
   row !== null &&
-  (row as { readonly format?: unknown }).format === RECORD_FORMAT &&
+  ((row as { readonly format?: unknown }).format === RECORD_FORMAT ||
+    (row as { readonly format?: unknown }).format === LATER_ROW_FORMAT) &&
   typeof (row as { readonly id?: unknown }).id === 'string';
 
 const requestResult = <T>(request: IDBRequest<T>): Promise<T> =>

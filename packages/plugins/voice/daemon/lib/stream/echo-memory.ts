@@ -2,6 +2,7 @@ import {
   ECHO_TAIL_MS,
   ECHO_WORDS_KEPT,
   echoWordsOf,
+  FILLERS,
   isBackchannel,
   isEchoOf,
   isStopWordOnly,
@@ -16,7 +17,7 @@ interface HeardPiece {
   readonly read: readonly string[];
   /** Which reply: every hush starts a new one (`ReplyOut`'s hush count), so a replacement never inherits the old words. */
   readonly reply: number;
-  /** When its first sound went down (stream clock, ms). */
+  /** When its first sound plays (stream clock, ms): sound goes down up to two seconds before that. */
   readonly startMs: number;
   /** When its sound is projected to end (stream clock, ms). */
   endMs: number;
@@ -34,10 +35,12 @@ interface HeardPiece {
  * Words stay in memory only, like `Said`: never logged, never written.
  */
 export class EchoMemory {
-  private readonly pieces: HeardPiece[] = [];
+  private pieces: HeardPiece[] = [];
   private kept = 0;
 
-  /** A piece of reply `reply` went down as sound at `startMs`, projected to finish at `endMs`. */
+  constructor(private readonly nowMs: () => number) {}
+
+  /** A piece of reply `reply` went down as sound that plays from `startMs` to `endMs`. */
   line(text: string, reply: number, startMs: number, endMs: number): void {
     const words = wordsOf(text).slice(-ECHO_WORDS_KEPT);
     if (words.length === 0) return;
@@ -52,9 +55,16 @@ export class EchoMemory {
     if (newest !== undefined) newest.endMs = Math.max(newest.endMs, endMs);
   }
 
+  /** The person stopped the reply at `atMs`: what would have played after it was never heard. */
+  cut(atMs: number): void {
+    this.pieces = this.pieces.filter(piece => piece.startMs < atMs);
+    for (const piece of this.pieces) piece.endMs = Math.min(piece.endMs, atMs);
+    this.kept = this.pieces.reduce((sum, piece) => sum + piece.words.length, 0);
+  }
+
   /**
    * The words of the reply that was playing at `atMs` (the newest whose sound had begun by then) whose sound ended no earlier
-   * than {@link ECHO_TAIL_MS} before it, oldest first, at most {@link ECHO_WORDS_KEPT}.
+   * than {@link ECHO_TAIL_MS} before it, oldest first, at most {@link ECHO_WORDS_KEPT}. Never one that has not played yet.
    */
   recent(atMs: number | undefined): readonly string[] {
     return this.window(atMs, piece => piece.words);
@@ -69,8 +79,9 @@ export class EchoMemory {
     if (atMs === undefined) return [];
     const reply = this.pieces.findLast(piece => piece.startMs <= atMs)?.reply;
     if (reply === undefined) return [];
+    const now = this.nowMs();
     const words = this.pieces
-      .filter(piece => piece.reply === reply && piece.endMs >= atMs - ECHO_TAIL_MS)
+      .filter(piece => piece.reply === reply && piece.startMs <= now && piece.endMs >= atMs - ECHO_TAIL_MS)
       .flatMap(pick);
     return words.length > ECHO_WORDS_KEPT ? words.slice(words.length - ECHO_WORDS_KEPT) : words;
   }
@@ -118,6 +129,16 @@ export function isFragment(text: string): boolean {
 }
 
 /**
+ * True when the WHOLE utterance is "stop it" (hesitations aside: `Stop it.`, `Stop it, er.`). Not part of `isStopWordOnly`, which about
+ * eighteen places read, also in silence, where "Stop it." may be meant for the work: it is the cut only over a playing reply. A longer
+ * one ("stop it from printing", "please stop it") is an instruction and is sent.
+ */
+export function isStopItOnly(text: string): boolean {
+  const words = wordsOf(text).filter(word => !FILLERS.has(word));
+  return words.length === 2 && words[0] === 'stop' && words[1] === 'it';
+}
+
+/**
  * Whether a finished chat turn said over the reply is the listener's noise (`Mm-hm`), the cut itself (a bare "Stop."), a lone
  * non-word letter (`S.`, said while the reply plays, `fragment`), or the reply's own words coming back. The first two are as before (only over the reply); an echo also counts in the tail just after.
  * The exact-word check (`isEchoOf`) decides. The newer matcher (`splitEcho`) only COUNTS, in `voice.stream.echo_checked`: what it
@@ -126,7 +147,7 @@ export function isFragment(text: string): boolean {
 export function overReplyDrop(input: OverReplyInput): OverReplyDrop | undefined {
   if (!input.chat) return undefined;
   if (input.over && isBackchannel(input.text)) return 'backchannel';
-  if (input.over && isStopWordOnly(input.text)) return 'stop_word';
+  if (input.over && (isStopWordOnly(input.text) || isStopItOnly(input.text))) return 'stop_word';
   if (input.over && isFragment(input.text)) {
     input.log.info('voice.stream.fragment_dropped', { stream: input.stream, turn: input.turn });
     return 'fragment';

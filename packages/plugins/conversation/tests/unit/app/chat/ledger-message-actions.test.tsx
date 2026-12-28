@@ -112,6 +112,28 @@ describe('which actions a message offers', () => {
     expect(await actionKeys(delivered)).toEqual([]);
   });
 
+  test('a message that will still go into the ferret cannot be put away, only taken back; one that is settled can', async () => {
+    const offers = async (overrides: Partial<LedgerSendRecord>): Promise<boolean> =>
+      (
+        await actionKeys(render(<LedgerMessage {...handlers} onDismiss={() => undefined} record={record(overrides)} />))
+      ).includes('dismiss');
+    const queue = (state: 'queued' | 'typing' | 'failed' | 'unconfirmed') =>
+      ({ fate: 'accepted', queue: { state } }) as Partial<LedgerSendRecord>;
+
+    const waiting = [{}, { fate: 'queued' }, { held: true }, { typedNotSent: true }, queue('queued'), queue('typing')];
+    for (const each of waiting as Partial<LedgerSendRecord>[])
+      expect([each, await offers(each)]).toEqual([each, false]);
+    const settled = [
+      { fate: 'cancelled' },
+      { fate: 'timed_out' },
+      { fate: 'unaccounted' },
+      { withdrawn: true },
+      queue('failed'),
+      queue('unconfirmed'),
+    ];
+    for (const each of settled as Partial<LedgerSendRecord>[]) expect([each, await offers(each)]).toEqual([each, true]);
+  });
+
   test('shows only the actions the page wired, and nothing for a bodyless message', async () => {
     expect(await actionKeys(render(<LedgerMessage record={record()} write={async () => {}} />))).toEqual(['copy']);
     expect(await actionKeys(render(<LedgerMessage onCancel={noop} record={record()} />))).toEqual(['cancel', 'copy']);

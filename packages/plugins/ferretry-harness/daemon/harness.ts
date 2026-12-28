@@ -11,7 +11,13 @@ import {
   type TailFileHarness,
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
-import { acpTailFile, FERRETRY_ACP_RECORDS, type AcpApi, type AcpRecord } from '@ferretry/plugin-acp/contract';
+import {
+  acpDirectSwitch,
+  acpTailFile,
+  FERRETRY_ACP_RECORDS,
+  type AcpApi,
+  type AcpRecord,
+} from '@ferretry/plugin-acp/contract';
 import { milliseconds, ok, type JsonValue } from '@ferretry/std';
 import {
   FERRETRY_HARNESS_NOT_OFFERED,
@@ -255,6 +261,17 @@ export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
         return transcriptUsage(await records(ferret)).filter(turn => since === undefined || turn.at >= since);
       },
     },
+    // The model and effort of a running agent are its own `model` and `reasoning_effort` options; it answers what it now runs.
+    directSwitch: acpDirectSwitch(acp, {
+      to: ({ model, effort }) => ({
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { reasoning_effort: effort }),
+      }),
+      from: confirmed => ({
+        ...(confirmed.model === undefined ? {} : { model: confirmed.model }),
+        ...(confirmed.reasoning_effort === undefined ? {} : { effort: confirmed.reasoning_effort }),
+      }),
+    }),
     // The agent's sessions live in each ferret's own home; none is the owner's own history to import.
     conversations: { list: async () => [] },
   };

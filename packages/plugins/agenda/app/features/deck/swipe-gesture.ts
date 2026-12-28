@@ -28,13 +28,23 @@ const INTERACTIVE =
 export const startsOnInteractive = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest(INTERACTIVE) !== null;
 
-/** Whether a key pressed at `target` belongs to a field, menu or dialog it is in: then no arrow key is the deck's. */
-export const ownsKeys = (target: EventTarget | null): boolean =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    target.closest(
-      'input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [role="listbox"], [role="dialog"], [role="slider"]',
-    ) !== null);
+/** The sheet the deck itself stands in is a dialog too: that one is no dialog OVER the deck. */
+const holdsDeck = (box: Element): boolean =>
+  box.matches('[role="dialog"]') && box.querySelector('[data-deck]') !== null;
+
+/** Whether a key pressed at `target` belongs to a field, menu or dialog it is in: then no arrow key is the deck's, and no swipe starts. */
+export const ownsKeys = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const owner = target.closest(
+    'input, textarea, select, [contenteditable="true"], [role="menu"], [role="menuitem"], [role="listbox"], [role="dialog"], [role="slider"]',
+  );
+  return owner !== null && !holdsDeck(owner);
+};
+
+/** Whether a menu or a dialog is open over the deck: then the arrow keys are theirs. */
+export const overlayOpen = (): boolean =>
+  [...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"]')].some(box => !holdsDeck(box));
 
 /** A drag within this slope of the horizontal is a swipe, not a scroll: a thumb never travels a straight line. */
 const SIDEWAYS_SLOPE = 0.75;

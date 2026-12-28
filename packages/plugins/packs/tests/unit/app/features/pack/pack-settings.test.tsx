@@ -60,7 +60,9 @@ describe('Settings › Pack mode', () => {
     await waitForText(root, 'A change is waiting');
     expect(root.querySelector('[data-pack-outcome]')?.getAttribute('data-pack-outcome')).toBe('pending');
 
-    expect(textOf(must(root.querySelector('[data-pack-jev-cap]'), 'cap'))).toBe('Daily cap: $0.25 (default $0.25)');
+    expect(textOf(must(root.querySelector('[data-pack-jev-cap]'), 'cap'))).toBe(
+      'Daily cap: $0.25 (default $0.25). Not in effect yet.',
+    );
     expect(textOf(root)).toContain('Jev is not wired in this build yet: nothing is ranked by it and nothing is spent');
     const jev = must(root.querySelector<HTMLInputElement>('[data-choice="jev"] input'), 'jev');
     await click(jev);

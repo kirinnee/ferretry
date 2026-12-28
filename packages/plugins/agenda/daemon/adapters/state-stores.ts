@@ -1,7 +1,8 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { MODES, NUDGES, REST_NUDGES, type RestNudgesFile, SEEN } from '../../contract/index.ts';
+import { MODES, NOTICES, NUDGES, REST_NUDGES, type RestNudgesFile, SEEN } from '../../contract/index.ts';
 import { pruneRecords, type RestNudgeRecord, type RestNudgeStore } from '../lib/rest-nudge.ts';
 import type { NudgeMark, NudgeStore } from '../lib/turn-nudge.ts';
+import type { NoticesStore } from '../lib/notices.ts';
 import type { SeenStore } from '../lib/seen.ts';
 import { emptySeen } from '../lib/seen.ts';
 
@@ -17,6 +18,22 @@ export class StateSeenStore implements SeenStore {
 
   async update(change: Parameters<SeenStore['update']>[0]): Promise<void> {
     const result = await this.state.update(SEEN, current => change(current ?? emptySeen()));
+    if (!result.ok) throw new Error(result.error.sentence);
+  }
+}
+
+/** `state/agenda/notices.json`. A damaged file refuses rather than reading as empty: "never seen" and "since now" are both wrong answers. */
+export class StateNoticesStore implements NoticesStore {
+  constructor(private readonly state: StatePort) {}
+
+  async read() {
+    const read = await this.state.read(NOTICES);
+    if (!read.ok) throw new Error(read.error.sentence);
+    return read.value;
+  }
+
+  async update(change: Parameters<NoticesStore['update']>[0]): Promise<void> {
+    const result = await this.state.update(NOTICES, current => change(current));
     if (!result.ok) throw new Error(result.error.sentence);
   }
 }

@@ -8,7 +8,13 @@ import { localArrival } from '@ferretry/kernel/host';
 export async function call(
   routes: Readonly<Record<string, RouteHandler>>,
   key: string,
-  init: { readonly path?: string; readonly body?: unknown; readonly governance?: unknown } = {},
+  init: {
+    readonly path?: string;
+    readonly body?: unknown;
+    readonly governance?: unknown;
+    /** What Gate stamped on the call: its credential and its actor. */
+    readonly standing?: object;
+  } = {},
 ): Promise<ApiResponse> {
   const [method = 'GET', pattern = '/'] = key.split(' ');
   const path = init.path ?? pattern;
@@ -32,5 +38,6 @@ export async function call(
     },
     params,
     ...(init.governance === undefined ? {} : { governance: init.governance }),
+    ...init.standing,
   } as never);
 }

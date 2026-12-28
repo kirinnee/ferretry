@@ -15,28 +15,36 @@ import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
-import type { InputRequest } from '../../../contract/index.ts';
+import { type InputRequest, InputsChanged } from '../../../contract/index.ts';
 import { listAllInputRequests, observeInput } from '../../lib/input-api.ts';
 import { asksCode, titleWords } from '../../lib/input-card.ts';
 import type { VaultClient } from '../../shell.tsx';
+import { readFerretNames } from '../../lib/ferret-names.ts';
 import { InputCard } from './input-card.tsx';
 
 /** A card older than this was observed a while ago: opening it reads the request again at once. */
 export const STALE_CARD_MS = 60_000;
 
 /** One input request as a card of the Requests modal. */
-export function inputCard(client: VaultClient, request: InputRequest): RequestCard {
+export function inputCard(client: VaultClient, request: InputRequest, agentName?: string): RequestCard {
   return {
     key: request.id,
     ask: request.agendaItemId,
     pending: request.state === 'pending',
     rank: asksCode(request) ? 0 : 1,
     raisedAt: request.raisedAt,
-    title: titleWords(request, 'The ferret'),
+    title: titleWords(request, agentName ?? 'The ferret'),
     staleAfterMs: STALE_CARD_MS,
     observe: () => observeInput(client, request),
     render: ({ onDone, onRefresh }) => (
-      <InputCard client={client} embedded onDone={onDone} onRefresh={onRefresh} request={request} />
+      <InputCard
+        {...(agentName === undefined ? {} : { agentName })}
+        client={client}
+        embedded
+        onDone={onDone}
+        onRefresh={onRefresh}
+        request={request}
+      />
     ),
   };
 }
@@ -46,9 +54,22 @@ export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient
   return {
     list: async () => {
       const listed = await listAllInputRequests(client);
-      return listed.flatMap(each => (each.kind === 'open' ? [inputCard(client, each.request)] : []));
+      // A card is named by its ferret when the list of ferrets can be read: "Tal signs in", never a guess.
+      const names = listed.some(each => each.kind === 'open')
+        ? await readFerretNames(client)
+        : new Map<string, string>();
+      return listed.flatMap(each =>
+        each.kind === 'open' ? [inputCard(client, each.request, names.get(each.request.sessionId))] : [],
+      );
     },
-    subscribe: changed => client.subscribe?.(AsksChangedV2, changed) ?? (() => undefined),
+    // Both wake-ups: the ask is announced a moment BEFORE the machine holds the request it stands for, so Vault's own
+    // `InputsChanged` (sent when the list really holds the new state) is the one that cannot be missed.
+    subscribe: changed => {
+      const stops = [client.subscribe?.(AsksChangedV2, changed), client.subscribe?.(InputsChanged, changed)];
+      return () => {
+        for (const stop of stops) stop?.();
+      };
+    },
   };
 }
 

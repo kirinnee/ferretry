@@ -1,8 +1,10 @@
 /**
  * The marks a step frame keeps on itself while the page is open (compose/step-page-frame.css reads them):
  *
- *   data-stuck="true"  the actions are pinned to the bottom edge with more of the page below them (a page taller than the
- *                      screen); the actions are the block's last child, so a displaced one is exactly a stuck one.
+ *   data-stuck="true"  the actions are pinned to the bottom edge AND something of the page is really hidden behind them (the body
+ *                      reaches under the foot, a page taller than the screen). The actions are the block's last child, so a displaced one
+ *                      is a pinned one; pinned with nothing of the body behind it (only the foot's own empty room) is not stuck, so a page
+ *                      that fits keeps its painting under the foot.
  *   data-kb="open"     a phone's keyboard covers the lower part of the screen while a text field has focus; `--vvh` is the
  *                      height still visible. iOS Safari ignores `interactive-widget=resizes-content`, so the frame sizes
  *                      itself (design s02 §2.3), top-aligns, and rests the actions right on top of the keyboard.
@@ -70,8 +72,12 @@ export function useStepFrameMarks(
         });
       }
       // The footer is the block's last child: its natural slot ends where the block ends; anything above that is the pin.
-      const displaced = block.getBoundingClientRect().bottom - actions.getBoundingClientRect().bottom > 1;
-      if (displaced) actions.dataset.stuck = 'true';
+      const foot = actions.getBoundingClientRect();
+      const displaced = block.getBoundingClientRect().bottom - foot.bottom > 1;
+      // ... and it is "stuck" only while the body (or the note above Next) really reaches under it.
+      const body = block.querySelector('.fy-spf__main');
+      const hidden = body !== null && body.getBoundingClientRect().bottom > foot.top + 1;
+      if (displaced && hidden) actions.dataset.stuck = 'true';
       else delete actions.dataset.stuck;
     };
     const schedule = (): void => {

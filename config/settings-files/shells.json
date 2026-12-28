@@ -1,0 +1,51 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "approvedHash": {
+        "pattern": "^sha256-[A-Za-z0-9+/]{43}=$",
+        "type": "string"
+      },
+      "description": {
+        "maxLength": 300,
+        "type": "string"
+      },
+      "flake": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "floating": {
+        "default": false,
+        "type": "boolean"
+      },
+      "nixpkgs": {
+        "additionalProperties": false,
+        "properties": {
+          "narHash": {
+            "pattern": "^sha256-[A-Za-z0-9+/]{43}=$",
+            "type": "string"
+          },
+          "rev": {
+            "pattern": "^[0-9a-f]{40}$",
+            "type": "string"
+          }
+        },
+        "required": ["rev", "narHash"],
+        "type": "object"
+      },
+      "packages": {
+        "items": {
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$",
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "shells",
+  "x-kind": "collection",
+  "x-name": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+}

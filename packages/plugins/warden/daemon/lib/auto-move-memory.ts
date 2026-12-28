@@ -1,11 +1,13 @@
 import { HOUR_MS } from './auto-move-words.ts';
 import { sameEpisode } from './move-retry.ts';
+import { proposalOfKey } from './move-proposal.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import {
   type LoginEndRecord,
   type AutoMoveMemory,
   type AutoMoveSubject,
   endKey,
+  loginYesKey,
   sessionMemory,
   withEnd,
   withSession,
@@ -113,6 +115,36 @@ export function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
   return subject.resetAt === undefined ? `h${String(Math.floor(nowMs / HOUR_MS))}` : `r${String(subject.resetAt)}`;
 }
 
+/**
+ * Whether the owner's Yes of THIS end of the login lets a ferret move although it still holds an OLDER No. The Yes to the one question for an
+ * ended login promises to move ALL of its ferrets, so an earlier No gives way:
+ * - a No about an END of this login (the raise key of the row that holds it names the login's end) goes by the END, never by the clock:
+ *   an earlier end's No gives way, a No of THIS end never does (the ferret's own row, or the login's `loginNo`);
+ * - a No of another kind (a usage limit, a budget, a verdict) names no end, and can be given AFTER the Yes (its question may stand open when
+ *   the login ends): it gives way only when its `rejectedAt` is readable and strictly before the Yes of this end; the same time, a later one
+ *   or no time at all holds it.
+ * A No that names no login or another login (it cannot be checked), a Yes for another target, or no Yes at all never pass. `to` absent: the
+ * Yes names the target.
+ */
+export function yesOverOlderNo(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  no: { readonly raiseKey?: string; readonly rejectedAt?: string },
+  to?: string,
+): boolean {
+  if (subject.trigger !== 'login_ended') return false;
+  const key = loginYesKey(subject.agent, episodeOf(subject, 0));
+  const yes = memory.loginYes?.[key];
+  if (yes === undefined || (to !== undefined && yes.to !== to)) return false;
+  if (memory.loginNo?.[key] !== undefined) return false;
+  const given = proposalOfKey(no.raiseKey);
+  if (given === undefined || given.from !== subject.agent) return false;
+  if (given.trigger === 'login_ended') return loginYesKey(given.from, given.episode) !== key;
+  const saidAt = instantMs(no.rejectedAt);
+  const yesAt = instantMs(yes.at);
+  return saidAt !== undefined && yesAt !== undefined && saidAt < yesAt;
+}
+
 /** A return to the same login within an hour/reset must not replay that earlier stay's Asks raise key. */
 export function proposalEpisode(memory: AutoMoveMemory, id: string, episode: string): string {
   const since = instantMs(sessionMemory(memory, id).stay?.since) ?? 0;
@@ -126,6 +158,32 @@ export const vetoEpisode = (subject: AutoMoveSubject): string =>
 /** The owner was already asked off this login: time never clears an open question or an owner veto. */
 export const proposedFrom = (memory: AutoMoveMemory, subject: Pick<AutoMoveSubject, 'id' | 'agent'>): boolean =>
   sessionMemory(memory, subject.id).proposed?.from === subject.agent;
+
+/**
+ * Whether the owner already holds a question about ANOTHER ferret that stands on the login this one stands on, and so why this
+ * ferret is asked nothing: an OPEN question holds while it is open; a No holds only for the limit it was given for (the reset it names), so
+ * it never silences the login for a later limit, and never for longer than that limit lasts. An open question about a ferret that no
+ * longer sits at a limit of this login (stopped, resumed, moved) is moot: it mutes nobody (`stillThere`: the ferrets this look found at a limit).
+ */
+export function questionAboutLogin(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  nowMs: number,
+  stillThere: ReadonlySet<string>,
+): 'open' | 'no' | undefined {
+  let found: 'open' | 'no' | undefined;
+  for (const [id, entry] of Object.entries(memory.sessions)) {
+    const asked = entry.proposed;
+    if (id === subject.id || asked === undefined || asked.from !== subject.agent) continue;
+    if (asked.rejected !== true) {
+      if (stillThere.has(id)) return 'open';
+      continue;
+    }
+    const episode = proposalOfKey(asked.raiseKey)?.episode;
+    if (episode?.startsWith(episodeOf(subject, nowMs)) === true) found = 'no';
+  }
+  return found;
+}
 
 export const sameMemory = (left: AutoMoveMemory, right: AutoMoveMemory): boolean =>
   JSON.stringify(left) === JSON.stringify(right);

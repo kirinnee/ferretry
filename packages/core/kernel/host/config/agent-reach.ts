@@ -24,6 +24,11 @@
  * file copied onto disk is held like any unacknowledged edit until `fy config confirm`. Whoever adds a folder here must
  * give its def a `loosens` that holds every change.
  *
+ * `mcp/<n>.yaml` and `claude-code/hooks/<n>.yaml` are held for an AGENT the same way (a server and a hook each start a
+ * program in every ferret that uses them), through the def's `heldForAgents`, NOT its `loosens`: the owner's own ways in
+ * write through plugin routes and `PUT /v1/config/file`, where a `loosens` sentence costs a paired device a passkey. The kernel
+ * asks `heldForAgents` of an agent's write and of a text that reached the disk unacknowledged, never of the owner's.
+ *
  * NOT MAPPED, a declared GAP (docs/config-files.md, the agent's tools):
  * - `presets/<n>.yaml`: no declared successor (Logins to rule whether `endpoints/` is one).
  *

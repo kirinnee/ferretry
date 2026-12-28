@@ -11,14 +11,17 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DAEMON_RUNTIME_TUNING } from '../../../../cli/src/lib/daemon/runtime-tuning.ts';
 
 export interface CompiledDaemon {
   readonly home: string;
-  readonly url: string;
+  url: string;
   /** A process has no route meter: the in-process daemon's meter wraps its own dispatcher. */
   readonly routeMeter?: undefined;
   adminToken(): Promise<string>;
   stop(): Promise<void>;
+  /** The daemon stopped and booted again over the SAME home (a service manager's restart); `url` then names the new port. */
+  restart(): Promise<void>;
 }
 
 export interface CompiledDaemonOptions {
@@ -49,6 +52,8 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
   const parent = mkdtempSync(join(tmpdir(), 'fyd-'));
   const home = join(parent, 'h');
   const environment: Record<string, string> = {
+    // The engine options `fy` starts every real daemon with, from their one place: what is measured here is a real daemon's.
+    ...DAEMON_RUNTIME_TUNING,
     PATH: options.path,
     HOME: join(parent, 'user-home'),
     FY_HOME: home,
@@ -102,16 +107,22 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
     await halt(first.child);
     await options.seed?.(home);
-    const second = await boot();
-    return {
+    let running = await boot();
+    const daemon: CompiledDaemon = {
       home,
-      url: second.url,
+      url: running.url,
       adminToken: () => adminTokenOf(home),
       stop: async () => {
-        await halt(second.child);
+        await halt(running.child);
         rmSync(parent, { recursive: true, force: true });
       },
+      restart: async () => {
+        await halt(running.child);
+        running = await boot();
+        daemon.url = running.url;
+      },
     };
+    return daemon;
   } catch (error) {
     rmSync(parent, { recursive: true, force: true });
     throw error;

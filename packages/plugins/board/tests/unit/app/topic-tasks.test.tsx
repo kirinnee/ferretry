@@ -338,11 +338,11 @@ describe('the read behind the panels', () => {
   });
 });
 
-const draw = async (view: ReturnType<typeof topicTasks>): Promise<HTMLElement> => {
+const draw = async (view: ReturnType<typeof topicTasks>, given: Record<string, unknown> = {}): Promise<HTMLElement> => {
   const Panel = view as (props: PanelProps) => ReactNode;
   mounted = await mount(
     <RouterProvider>
-      <Panel {...({ subject: 'A7' } as PanelProps)} />
+      <Panel {...({ subject: 'A7', ...given } as PanelProps)} />
     </RouterProvider>,
   );
   await settle();
@@ -466,6 +466,24 @@ describe('the health line panel', () => {
       topicHealthLine(fake(async () => response([task('F1', 'done', { stage: 'failed' })])).runtime),
     );
     expect(bad.querySelector('.kt-badge')?.getAttribute('data-tone')).toBe('err');
+  });
+
+  it('tells the page whether the topic holds tasks and watches: once it is known, and yes where it cannot be read', async () => {
+    const watch = task('F2', 'doing', { kind: 'watch' });
+    for (const [answer, told] of [
+      [() => new Promise(() => undefined), []],
+      [async () => response([]), [{ tasks: false, watches: false }]],
+      [async () => response([task('F1', 'doing')]), [{ tasks: true, watches: false }]],
+      [async () => response([task('F1', 'doing'), watch]), [{ tasks: true, watches: true }]],
+      [async () => response([task('F1', 'doing')], true), [{ tasks: true, watches: true }]],
+      [async () => Promise.reject(new Error('nope')), [{ tasks: true, watches: true }]],
+    ] as const) {
+      const heard: unknown[] = [];
+      await draw(topicHealthLine(fake(answer).runtime), { onHolds: (holds: unknown) => void heard.push(holds) });
+      expect(heard).toEqual([...told]);
+      await mounted?.unmount();
+    }
+    mounted = null;
   });
 
   it('draws nothing while reading, when the read failed or when the topic has no task', async () => {

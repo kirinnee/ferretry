@@ -16,8 +16,9 @@ import {
   xauthorityEntry,
   xvfbLaunchArguments,
 } from '../index.ts';
-import type { ListenerProverPort } from './listener-prover.ts';
+import type { ListenerProverPort, ProcessTreePort } from './listener-prover.ts';
 import type { BrowserLoginChild, BrowserLoginRuntime } from './login-window.ts';
+import { processIsAlive, readSingletonLock } from './profile-store.ts';
 
 // Permanent per-file exemption (DECISIONS-2 #20): the display cookie and the one-shot VNC password are private files
 // (0600 in a 0700 folder, written by rename) that Xvfb and x11vnc read by path, which no kernel port writes; spawns and time already go through
@@ -126,9 +127,6 @@ const DEFAULT_TIMING = {
   pollIntervalMs: 100,
   terminateGraceMs: 3_000,
 } as const;
-
-/** Chrome's only startup signal when it is launched without a debugging port. */
-const chromeStartupMarker = 'SingletonLock';
 
 /** The file x11vnc reads its password out of and then deletes (`-passwdfile rm:`). */
 const vncPasswordName = 'vnc-password';
@@ -446,11 +444,13 @@ export interface BrowserLoginRuntimeOptions extends BrowserLoginTiming {
   readonly spawn?: BrowserLoginSpawner;
   readonly run?: BrowserLoginProgramReader;
   readonly exists?: (candidate: string) => boolean;
+  /** Whether a process of this computer is alive; the real signal-0 check by default. */
+  readonly isProcessAlive?: (pid: number) => boolean;
   /** Whether anything is accepting TCP on loopback at this port — asked only where the listener cannot be proven. */
   readonly probePort?: (port: number) => Promise<boolean>;
   readonly freePort?: () => Promise<number>;
   /** Proves the VNC port is held by the x11vnc this window started. Required. */
-  readonly listenerProver: ListenerProverPort;
+  readonly listenerProver: ListenerProverPort & ProcessTreePort;
   /** Which loopback ports `browserPorts` asks for, read at every window start; absent means random. */
   readonly ports?: () => Promise<ResolvedBrowserPorts>;
 }
@@ -476,9 +476,10 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
   private readonly spawner: BrowserLoginSpawner;
   private readonly reader: BrowserLoginProgramReader;
   private readonly exists: (candidate: string) => boolean;
+  private readonly isProcessAlive: (pid: number) => boolean;
   private readonly probePort: (port: number) => Promise<boolean>;
   private readonly freePortOf: () => Promise<number>;
-  private readonly prover: ListenerProverPort;
+  private readonly prover: ListenerProverPort & ProcessTreePort;
   /** The private screens other identities' windows hold right now. */
   private readonly identityDisplays = new Map<string, BrowserDisplayPort>();
 
@@ -490,6 +491,7 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
     this.timing = resolveTiming(options, options.processes.clock);
     this.terminateGraceMs = options.terminateGraceMs ?? DEFAULT_TIMING.terminateGraceMs;
     this.exists = options.exists ?? (candidate => existsSync(candidate));
+    this.isProcessAlive = options.isProcessAlive ?? processIsAlive;
     this.spawner =
       options.spawn ??
       (([program, ...args], environment) => {
@@ -615,15 +617,30 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
    * window is mapped — and that is sufficient here, because x11vnc attaches to the DISPLAY rather
    * than to a window: a viewer that connects a moment early sees the screen the window then appears
    * on, and a Chrome that failed to start is reported as the launch failure it is.
+   *
+   * The lock is a LINK to no file (`<computer>-<pid>`), so it is READ, never followed. It counts only when
+   * it is another link than the one lying there before the start (`lockBefore`), names this computer and a
+   * living pid, and that pid is the started program or one below it (a wrapper script starts the real Chrome).
+   * Where the process tree cannot be read (no `/proc`), a living pid and a new link are enough.
    */
   // read-scoped: none — it waits for the sign-in window's Chrome to start and shows no page text
-  async waitForChrome(profile: string, child: BrowserLoginChild): Promise<void> {
+  async waitForChrome(profile: string, child: BrowserLoginChild, lockBefore?: string): Promise<void> {
     await awaitReady({
       what: 'Chrome',
       child,
-      ready: () => this.exists(join(profile, chromeStartupMarker)),
+      ready: async () => {
+        const lock = await readSingletonLock(profile, this.hostname);
+        if (lock.kind !== 'held' || lock.text === lockBefore || !this.isProcessAlive(lock.pid)) return false;
+        return (await this.prover.inTree(child.pid, lock.pid)) !== false;
+      },
       timing: this.timing,
     });
+  }
+
+  // read-scoped: none — it reads the text of the profile's lock link and shows no page text
+  async chromeLock(profile: string): Promise<string | undefined> {
+    const lock = await readSingletonLock(profile, this.hostname);
+    return lock.kind === 'held' ? lock.text : undefined;
   }
 
   /**

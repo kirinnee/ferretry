@@ -30,8 +30,12 @@ const verdictLag = async (): Promise<number> => {
   });
   fake.voice = CALLER;
   await r.talk(4_000, true);
-  // Keep the phone talking (the stream needs its echoes) until the verdict is logged, for at most two seconds.
-  for (let at = 0; at < 50 && !r.logs.some(line => line.fields?.verdict !== undefined); at += 1) await r.talk(200);
+  // The silence that ends the turn, a step at a time with real time passing between, as in `endOfTurn` below: the embed and the
+  // decode take 30 real ms each, and the stream's own clock costs none.
+  for (let at = 0; at < 150 && !r.logs.some(line => line.fields?.verdict !== undefined); at += 1) {
+    await r.talk(40);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
   const judged = r.logs.find(line => line.fields?.verdict !== undefined);
   expect(judged).toBeDefined();
   return (judged?.at ?? 0) - decodeEnded;

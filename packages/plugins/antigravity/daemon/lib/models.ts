@@ -1,4 +1,5 @@
 import type { HarnessRuntimeModels } from '@ferretry/core-ferrets/contract';
+import type { AcpOptionNames } from '@ferretry/plugin-acp/contract';
 
 /**
  * The Gemini rows of `agy models` as antigravity.google/docs/cli/headless documents them (read 2026-11-28). Each slug there
@@ -58,3 +59,17 @@ export function modelChoice(model: string, effort: string | undefined): Antigrav
   if (row === undefined) return { model };
   return { model: row.id, thought_level: slug.slice(row.id.length + 1) };
 }
+
+/**
+ * How agy's own options read as a request and as an answer. A model it REPORTS is read in its family words: agy may name the
+ * model with its effort on the end (`gemini-3.1-pro-high` for `gemini-3.1-pro`), and that is the same model, so a change is never
+ * called "kept" or "taken" for a difference of suffix alone.
+ */
+export const antigravityOptionNames: AcpOptionNames = {
+  to: ({ model, effort }) =>
+    model === undefined ? (effort === undefined ? undefined : { thought_level: effort }) : modelChoice(model, effort),
+  from: confirmed => ({
+    ...(confirmed.model === undefined ? {} : { model: modelChoice(confirmed.model, undefined).model }),
+    ...(confirmed.thought_level === undefined ? {} : { effort: confirmed.thought_level }),
+  }),
+};

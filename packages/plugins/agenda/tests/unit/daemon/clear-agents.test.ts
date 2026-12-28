@@ -85,6 +85,21 @@ describe('AgendaAgentClearer', () => {
     expect(await openOn(world, 'a')).toHaveLength(3);
   });
 
+  it('a topic is no item: a clear neither counts nor closes it', async () => {
+    const closed: string[] = [];
+    const rows = [
+      { id: 'A1', type: 'topic', about: { kind: 'ferret', ref: 'a' }, raisedBy: 'agent' },
+      { id: 'A2', type: 'agenda', about: { kind: 'ferret', ref: 'a' }, raisedBy: 'agent' },
+    ];
+    const clearer = new AgendaAgentClearer({ agentFerrets: async () => ['a' as FerretId] }, {
+      find: async () => ({ rows, next: null }),
+      close: async (ref: string) => void closed.push(ref),
+    } as never);
+    expect(await clearer.preview()).toEqual({ cleared: 1, ferrets: 1 });
+    expect(await clearer.clear()).toEqual({ cleared: 1, ferrets: 1 });
+    expect(closed).toEqual(['A2']);
+  });
+
   it('M2: a ferret’s OWN ask that names a task is its backlog: a clear dismisses it', async () => {
     const world = build();
     world.ferrets.push('a');
@@ -100,6 +115,71 @@ describe('AgendaAgentClearer', () => {
       { requestId: 'raise:own' as never, raiseKey: 'test:own' },
     );
     expect(await world.clearer.clear()).toEqual({ cleared: 1, ferrets: 1 });
+  });
+
+  describe('one ferret that a person stops', () => {
+    const NOTE = 'not needed any more: the owner stopped its ferret';
+
+    it('counts its open items, whatever its mode, and changes nothing on a dry run', async () => {
+      const world = build();
+      await raiseAsk(world.store, 'lead', 'l1');
+      await raiseAsk(world.store, 'lead', 'l2');
+      await raiseTaskAsk(world.store, 'lead', 'c1');
+      await raiseAsk(world.store, 'other', 'o1');
+      expect(await world.clearer.ofFerret('lead' as FerretId, { dryRun: true, by: 'host' })).toEqual({
+        cleared: 2,
+        ferrets: 1,
+      });
+      expect(await world.clearer.ofFerret('none' as FerretId, { dryRun: true, by: 'host' })).toEqual({
+        cleared: 0,
+        ferrets: 0,
+      });
+      expect(world.closed).toEqual([]);
+    });
+
+    it('closes each as dismissed, never as an answer, and leaves the task’s ask and other ferrets’ alone', async () => {
+      const world = build();
+      await raiseAsk(world.store, 'lead', 'l1');
+      await raiseTaskAsk(world.store, 'lead', 'c1');
+      await raiseAsk(world.store, 'other', 'o1');
+      expect(await world.clearer.ofFerret('lead' as FerretId, { dryRun: false, by: 'device:d1' })).toEqual({
+        cleared: 1,
+        ferrets: 1,
+      });
+      expect(world.closed).toEqual([
+        { id: 'A1', reason: 'dismissed', note: NOTE, requestId: 'agenda.stopped:A1', by: 'device:d1' },
+      ]);
+      expect(await openOn(world, 'lead')).toEqual(['A2']);
+      expect(await openOn(world, 'other')).toEqual(['A3']);
+    });
+
+    it('an item that stays open is an error, after the others were closed; an unreadable list is one too', async () => {
+      const world = build({ refuse: ['A1'], unreadable: ['broken'] });
+      await raiseAsk(world.store, 'lead', 'l1');
+      await raiseAsk(world.store, 'lead', 'l2');
+      await expect(world.clearer.ofFerret('lead' as FerretId, { dryRun: false, by: 'host' })).rejects.toThrow(
+        'refused',
+      );
+      expect(await openOn(world, 'lead')).toEqual(['A1']);
+      await expect(world.clearer.ofFerret('broken' as FerretId, { dryRun: true, by: 'host' })).rejects.toThrow(
+        'unreadable',
+      );
+    });
+
+    it('an item that somebody closed in the same moment is no error', async () => {
+      const row = { id: 'A1', type: 'agenda', about: { kind: 'ferret', ref: 'lead' }, raisedBy: 'agent' };
+      let reads = 0;
+      const clearer = new AgendaAgentClearer({ agentFerrets: async () => [] }, {
+        find: async () => ({ rows: reads++ === 0 ? [row] : [], next: null }),
+        close: async () => {
+          throw new Error('it is closed');
+        },
+      } as never);
+      expect(await clearer.ofFerret('lead' as FerretId, { dryRun: false, by: 'host' })).toEqual({
+        cleared: 1,
+        ferrets: 1,
+      });
+    });
   });
 
   it('dismisses every open ask of the agent ferrets as the owner, and counts what actually went', async () => {

@@ -89,6 +89,10 @@ export interface MoneyHints {
   readonly finalRows?: ReadonlyMap<string, number | null>;
   /** Ids of ended rows that were read and have no price (calls made, nothing to price them with): counted, not "not counted yet". */
   readonly unpricedRows?: ReadonlySet<string>;
+  /** Ids of final rows whose cost is "at least" that much: the sum they are in is a floor too. */
+  readonly floorRows?: ReadonlySet<string>;
+  /** Ids of final rows not counted again yet: the route's figure is the right one, the row stands only where the route has none. */
+  readonly oldRows?: ReadonlySet<string>;
   /** The tree read failed or was cut: archived ferrets may be missing, so the total is a floor. */
   readonly treeIncomplete?: boolean;
 }
@@ -99,6 +103,7 @@ export interface MoneyHints {
 export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {}): SessionMoney | undefined => {
   const { own, previous, finalRows = new Map<string, number | null>(), treeIncomplete = false } = hints;
   const unpricedRows = hints.unpricedRows ?? new Set<string>();
+  const isFloor = (rowId: string): boolean => hints.floorRows?.has(rowId) === true;
   const self = cost.sessions.find(member => String(member.id) === id);
   if (self === undefined) return undefined;
   const others = cost.sessions.filter(member => member !== self);
@@ -108,8 +113,10 @@ export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {})
   const mineFloor = mine.floor || (mineFinalMissing && mine.micros !== null);
   const named = new Set(cost.sessions.map(member => String(member.id)));
   const rest = others.map(member => {
-    const row = member.state === 'stopped' ? finalRows.get(String(member.id)) : undefined;
-    const better = row === undefined || row === null ? undefined : { micros: row, floor: false };
+    const memberId = String(member.id);
+    const old = hints.oldRows?.has(memberId) === true && known(member);
+    const row = member.state === 'stopped' && !old ? finalRows.get(memberId) : undefined;
+    const better = row === undefined || row === null ? undefined : { micros: row, floor: isFloor(memberId) };
     return { member, figure: figureOf(member, better, previous) };
   });
   // Ended ferrets the route cannot name (archived 72 hours after they ended) stand for themselves by their rows; a row with no
@@ -122,7 +129,7 @@ export const sessionMoney = (cost: LiveCost, id: string, hints: MoneyHints = {})
       id: rowId,
       figure:
         micros !== null
-          ? { micros, floor: false }
+          ? { micros, floor: isFloor(rowId) }
           : last === undefined
             ? { micros: null, floor: false }
             : { micros: last, floor: true },

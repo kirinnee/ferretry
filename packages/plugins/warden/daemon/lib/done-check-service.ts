@@ -13,6 +13,7 @@
  */
 
 import { OfflineRefusedError } from './offline-guard.ts';
+import { TurnQuestionHeld } from './over-guard.ts';
 import {
   DONE_ASK_MESSAGE,
   DONE_MAX_ASKS_PER_LOOK,
@@ -33,6 +34,7 @@ import type { MachineMembersStore } from './machine-notices.ts';
 import type { NudgeReceipt } from './remedy.ts';
 import type { WardenAction } from './protocol.ts';
 import { instantMs, isoFromMs } from './time.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
 /** The owner's settings this look reads: the Warden is on, may nudge (the question) and may kill (the stop). */
@@ -125,7 +127,7 @@ export class WardenDoneCheck {
   /** The cheap test made before anything more is read of a ferret: an autonomous one, live, idle at its prompt for a while. */
   private candidate(session: WardenSessionView): boolean {
     return (
-      session.config.mode === 'auto' &&
+      drivenMayRun('done-check', session.config.mode) &&
       session.config.label !== WARDEN_LABEL &&
       session.config.wardenLineage !== true &&
       !isTerminalStatus(session.state.status) &&
@@ -274,8 +276,9 @@ export class WardenDoneCheck {
     try {
       delivered = (await this.ports.ask(id, DONE_ASK_MESSAGE)).delivered;
     } catch (error) {
-      // Refused at the call because the internet went: nothing was asked, so the write-ahead is taken back and the question is asked online.
-      if (error instanceof OfflineRefusedError) {
+      // Refused at the call because the internet went, or not the Warden's this idle: nothing was asked, so the write-ahead is
+      // taken back and the question is asked online, or at the next idle the judge does not hold.
+      if (error instanceof OfflineRefusedError || error instanceof TurnQuestionHeld) {
         await this.patch(id, undefined);
         return;
       }

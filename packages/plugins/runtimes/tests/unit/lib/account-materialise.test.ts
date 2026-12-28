@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { codexLoginProvider } from '@ferretry/plugin-logins/contract';
 import should from 'should';
 import { AGENT_BASE_INSTRUCTION, tomlString } from '../../../daemon/lib/account/fixed-layer.ts';
 import { EMPTY_RUNTIME_IDS, type RuntimeIds } from '../../../daemon/lib/account/ids.ts';
@@ -11,6 +12,8 @@ import {
   RUNTIME_STATE_DIRECTORY,
 } from '../../../daemon/lib/account/materialise.ts';
 import { type AccountModel, type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { launchModelEnvironment } from '../../../daemon/lib/launch-model.ts';
+import { starterModelsOf } from '../../../daemon/lib/models/catalog.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation } from '../../../daemon/lib/provisioning.ts';
 import { MANAGED_MARKER, shellQuote } from '../../../daemon/lib/wrappers.ts';
@@ -393,7 +396,7 @@ describe('materialiseFleet', () => {
     });
   });
 
-  it("should link a host Codex runtime to the person's own auth.json", () => {
+  it("should sign a host Codex wrapper in through the person's own auth.json, and publish no link to it", () => {
     // Arrange
     const model = modelOf({
       credentials: {
@@ -406,7 +409,8 @@ describe('materialiseFleet', () => {
     const result = plan(model);
 
     // Assert
-    should(only(result, `${HOME_B}/auth.json`)).match({ source: '/home/person/.codex/auth.json', dangling: true });
+    should(wrapperOf(result, 'codex-default')).containEql("_fy_auth_target='/home/person/.codex/auth.json'");
+    should(at(result, `${HOME_B}/auth.json`)).be.empty();
     should(at(result, '/fy/fleet/credentials/codex-work')).be.empty();
   });
 
@@ -570,6 +574,33 @@ describe('materialiseFleet', () => {
       GITHUB_TOKEN: '${secret:GH_TOKEN}',
       KIMI_API_KEY: '${secret:MOONSHOT_API_KEY}',
     });
+  });
+
+  it('should start the wrapper on exactly the flags a ferret’s start takes from the login’s template (one builder)', () => {
+    // Arrange — one login (made up), seen two ways: as the model the wrapper is planned from, and as the template Logins publishes
+    const codexProvider = {
+      id: 'kimi',
+      name: 'Kimi',
+      baseUrl: 'https://api.moonshot.ai/v1',
+      keyVariable: 'KIMI_API_KEY',
+    };
+    const env = { KIMI_API_KEY: '${secret:MOONSHOT_API_KEY}' };
+    const model = modelOf({
+      credentials: {
+        'claude-you': { harness: 'claude', store: 'host' },
+        'codex-work': { harness: 'codex', store: 'environment', env, codexProvider },
+      },
+    });
+
+    // Act
+    const wrapper = wrapperOf(plan(model), 'codex-default');
+    const ferret = codexLoginProvider({ kind: 'templates', id: 'codex-work', harness: 'codex', env, codexProvider });
+
+    // Assert — flag for flag, in the same order, and never the key
+    should(ferret?.kind).eql('provider');
+    const words = (ferret?.kind === 'provider' ? ferret.args : []).map(word => `'${word}'`).join(' ');
+    should(wrapper).containEql(words);
+    should(words).not.containEql('MOONSHOT');
   });
 
   it('should keep a runtime from launching when its Codex provider cannot be put together, and say why', () => {
@@ -764,6 +795,19 @@ describe('materialiseFleet', () => {
     should(result.manifest.accounts[0]).match({ available: false, unavailableReason: reason });
     should(result.manifest.accounts[1]).match({ available: true, unavailableReason: null });
     should(wrapperOf(result, 'claude-default')).containEql(reason);
+  });
+
+  it('should refuse, never fall back to a plain command, for the harness whose tool could not be looked for', () => {
+    // Act
+    const result = plan(modelOf(), { notLookedFor: ['claude'] });
+
+    // Assert: the sentence in the row and in the wrapper; the other harness still launches.
+    const reason = 'Ferretry could not look for Claude Code on this machine; it looks again by itself';
+    should(result.manifest.accounts[0]).match({ available: false, unavailableReason: reason });
+    should(result.manifest.accounts[1]).match({ available: true, unavailableReason: null });
+    should(wrapperOf(result, 'claude-default'))
+      .containEql(`echo 'ferretry: claude-default cannot start: ${reason}' >&2\nexit 1`)
+      .and.not.containEql('exec claude');
   });
 
   it('should have each wrapper exec the harness path the caller resolved, per harness', () => {
@@ -1110,6 +1154,48 @@ describe('materialiseFleet', () => {
         should(text ?? '').not.containEql('lit');
       });
 
+      it('should give a hand-made login with another address and an opus value a fable slot of the same model', () => {
+        const exported = (env: Record<string, string>, claudeEnv: Record<string, string>) =>
+          wrapperExports(
+            wrapperOf(plan(login(agent, { ANTHROPIC_AUTH_TOKEN: SECRET_VALUE, ...env }, claudeEnv)), 'claude-loge'),
+          );
+        const maker = { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' };
+        // another address + opus value: fable follows it
+        should(exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4' })).containEql({
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 'glm-5.4',
+        });
+        // another address, no opus value: as today
+        should(exported(maker, {})).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        // the person’s own fable stays
+        should(
+          exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-5.4', ANTHROPIC_DEFAULT_FABLE_MODEL: 'mine' }),
+        ).containEql({
+          ANTHROPIC_DEFAULT_FABLE_MODEL: 'mine',
+        });
+        // an opus value that is itself a Claude name: that proxy serves Claude and may serve the real Fable, so nothing is written
+        for (const name of ['claude-opus-5-6', 'anthropic/claude-opus-5-6'])
+          should(exported(maker, { ANTHROPIC_DEFAULT_OPUS_MODEL: name })).not.have.property(
+            'ANTHROPIC_DEFAULT_FABLE_MODEL',
+          );
+        // Claude’s own address, and no address: as today
+        should(
+          exported(
+            { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' },
+            { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6' },
+          ),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        should(exported({}, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'kimi-k3' })).not.have.property(
+          'ANTHROPIC_DEFAULT_FABLE_MODEL',
+        );
+        // a cloud (Foundry: no address, the person’s own deployments): as today
+        should(
+          exported({ CLAUDE_CODE_USE_FOUNDRY: '1' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'my-deployment' }),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+        should(
+          exported({ ...maker, CLAUDE_CODE_USE_FOUNDRY: '1' }, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'my-deployment' }),
+        ).not.have.property('ANTHROPIC_DEFAULT_FABLE_MODEL');
+      });
+
       it('should leave the catalog’s tier slots (model pins) in the process environment only', () => {
         // Act
         const result = plan(
@@ -1371,6 +1457,81 @@ describe('materialiseFleet', () => {
         },
       });
 
+    // TWO PLACES THAT MUST AGREE: the launcher script and the launch that reads the published row. Each login kind, with a Claude opus
+    // and with a maker's: a Claude name writes no fable in either (unless the maker's list holds a Fable of its own, as OpenRouter's
+    // does); a maker's model is written by at least one, and the same by both.
+    const OPENROUTER_FABLE = '~anthropic/claude-fable-latest[1m]';
+    describe.each([
+      ['a login made by hand', undefined],
+      ['a custom gateway', 'custom-gateway'],
+      ['LiteLLM', 'litellm'],
+      ['GLM', 'zai-glm'],
+      ['OpenRouter', 'openrouter'],
+    ] as const)('the script and the launch agree on fable: %s', (_label, preset) => {
+      const wrapperExports = (wrapper: string): Record<string, string> =>
+        Object.fromEntries(
+          [...wrapper.matchAll(/^export ([A-Z0-9_]+)='([^']*)'$/gm)].map(match => [match[1], match[2]] as const),
+        );
+      const run = (opus: string) => {
+        const result = plan(
+          modelOf({
+            credentials: {
+              loge: {
+                harness: 'claude',
+                store: 'environment',
+                ...(preset === undefined ? {} : { preset }),
+                env: {
+                  ANTHROPIC_BASE_URL: 'https://gateway.example.test/anthropic',
+                  ANTHROPIC_AUTH_TOKEN: '${secret:GATEWAY_KEY}',
+                  ANTHROPIC_DEFAULT_OPUS_MODEL: opus,
+                },
+              },
+            },
+            runtimes: { 'claude-loge': { credential: 'loge', profile: 'default' } },
+          }),
+          { modelCatalogs: sources },
+        );
+        const exported = wrapperExports(wrapperOf(result, 'claude-loge'));
+        const account = result.manifest.accounts[0] as NonNullable<(typeof result.manifest.accounts)[number]>;
+        return {
+          script: exported.ANTHROPIC_DEFAULT_FABLE_MODEL,
+          launch: launchModelEnvironment(account)?.ANTHROPIC_DEFAULT_FABLE_MODEL,
+          opus: exported.ANTHROPIC_DEFAULT_OPUS_MODEL,
+        };
+      };
+      it('a Claude opus value writes no fable in either place, unless the maker’s own list pins it', () => {
+        const { script, launch, opus } = run('claude-opus-5-6');
+        if (preset === 'openrouter') {
+          // OpenRouter's list holds a Fable of its own and pins `fable` to it, whatever opus the person wrote.
+          should(script).equal(OPENROUTER_FABLE);
+          if (launch !== undefined) should(launch).equal(script);
+        } else if (preset === 'zai-glm') {
+          // The list pins the slots itself and lays them over the person's value: fable is the list's opus, in both places.
+          should(script).equal(opus);
+          if (launch !== undefined) should(launch).equal(script);
+        } else {
+          should(script).be.undefined();
+          should(launch).be.undefined();
+        }
+      });
+      it('a maker’s opus value gives fable that model, and where both write it they write the same', () => {
+        const { script, launch, opus } = run('glm-5.4');
+        const effective = launch ?? script;
+        should(effective).not.be.undefined();
+        if (script !== undefined && launch !== undefined) should(launch).equal(script);
+        should(effective).equal(preset === 'openrouter' ? OPENROUTER_FABLE : opus);
+      });
+    });
+
+    it('should keep a fable model the person wrote on the login to the letter', () => {
+      const wrapper = wrapperOf(
+        plan(glmModel({ ANTHROPIC_DEFAULT_FABLE_MODEL: 'my-fable' }), { modelCatalogs: sources }),
+        'claude-default',
+      );
+      should(wrapper).containEql("export ANTHROPIC_DEFAULT_FABLE_MODEL='my-fable'");
+      should(wrapper).not.containEql("ANTHROPIC_DEFAULT_FABLE_MODEL='glm-5.3'");
+    });
+
     it("should offer the login's catalog, launch on its default and pin the tier slots over a stale copy", () => {
       // Act — the login file still holds the tier pin an older preset copied into it
       const result = plan(glmModel({ ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-4.6' }), { modelCatalogs: sources });
@@ -1379,6 +1540,8 @@ describe('materialiseFleet', () => {
       const wrapper = wrapperOf(result, 'claude-default');
       should(wrapper).containEql("export ANTHROPIC_DEFAULT_OPUS_MODEL='glm-5.3'");
       should(wrapper).containEql("export ANTHROPIC_DEFAULT_HAIKU_MODEL='glm-5.3-flash'");
+      // `fable` follows `opus`, so it never leaves for this login under Claude's own name.
+      should(wrapper).containEql("export ANTHROPIC_DEFAULT_FABLE_MODEL='glm-5.3'");
       should(wrapper).not.containEql('glm-4.6');
       should(wrapper).containEql("'--model' 'glm-5.3'");
       const account = result.manifest.accounts[0];
@@ -1405,6 +1568,128 @@ describe('materialiseFleet', () => {
       // Assert
       should(result.manifest.accounts[0]?.models[0]).match({ id: 'glm-5.3', available: false });
       should(result.manifest.accounts[0]?.defaultModel).equal('glm-5.3-flash');
+    });
+
+    it('should publish the model the person’s Claude settings name, when they chose no model set', () => {
+      const own = (layers: readonly string[]) =>
+        plan(
+          modelOf({
+            components: { ...COMPONENTS, settings: { own: { harness: 'claude', file: 'own.json' } } },
+            profiles: { default: { layers: [...layers] } },
+          }),
+          { modelCatalogs: sources, bodies: { settings: { own: { model: 'haiku[1m]' } } } },
+        ).manifest.accounts[0];
+
+      const settings = own([...DEFAULT_LAYERS.filter(layer => layer !== 'modelSets/claude'), 'settings/own']);
+      should(settings?.defaultModel).equal('claude-haiku-5-5');
+      // The published default says it all: no variable beside it, which a check of an MCP server would wrongly run with.
+      should(settings?.launchEnv ?? {}).not.have.property('ANTHROPIC_MODEL');
+
+      // A model set they chose for this runtime is closer than their general settings.
+      const chosen = own([...DEFAULT_LAYERS, 'settings/own']);
+      should(chosen?.defaultModel).equal('claude-opus-5-5');
+      should(chosen?.launchEnv ?? {}).not.have.property('ANTHROPIC_MODEL');
+    });
+
+    /** Where something Ferretry cannot read decides the model, the answer is the one it always gave: these three pass on the old rule too. */
+    describe('a model decided by what cannot be read', () => {
+      const LISTED = sources.catalogs.anthropic?.claude?.models ?? [];
+      const SHIPPED = LISTED.find(model => model.default)?.id;
+      const withoutSet = DEFAULT_LAYERS.filter(layer => layer !== 'modelSets/claude');
+      const key = (more: Record<string, unknown>) => ({
+        'claude-you': { harness: 'claude', store: 'environment', ...more },
+        'codex-work': { harness: 'codex', store: 'ferretry' },
+      });
+      const published = (credentials: unknown, own: Record<string, unknown>, layers: readonly string[]) =>
+        plan(
+          modelOf({
+            ...(credentials === undefined ? {} : { credentials: credentials as never }),
+            components: { ...COMPONENTS, settings: { own: { harness: 'claude', file: 'own.json', ...own } } } as never,
+            profiles: { default: { layers: [...layers, 'settings/own'] } },
+          }),
+          { modelCatalogs: sources, bodies: { settings: { own: { model: 'haiku' } } } },
+        ).manifest.accounts[0];
+
+      it('should keep the shipped default where the model is a secret, and publish the secret by name only', () => {
+        const env = { ANTHROPIC_API_KEY: '${secret:KEY}', ANTHROPIC_MODEL: '${secret:MODEL}' };
+        const account = published(key({ preset: 'anthropic-api-key', env }), {}, withoutSet);
+        should(account?.defaultModel).equal(SHIPPED);
+        should(account?.models.map(model => model.id)).eql(LISTED.map(model => model.id));
+        should(account?.secretEnv).have.property('ANTHROPIC_MODEL');
+      });
+
+      it('should keep the model set of a key with no preset, which has no list and so names no model for a start', () => {
+        const account = published(key({ env: { ANTHROPIC_API_KEY: '${secret:KEY}' } }), {}, DEFAULT_LAYERS);
+        should(account?.defaultModel).equal('claude-opus-5-5');
+        should(account?.models.map(model => model.id)).eql(['claude-opus-5-5', 'claude-sonnet-5-5']);
+        should(account).not.have.property('modelCatalog');
+      });
+
+      it('should keep the shipped default where a flag leaves the person’s own settings out', () => {
+        const account = published(undefined, { flags: ['--setting-sources=project'] }, withoutSet);
+        should(account?.defaultModel).equal(SHIPPED);
+        should(account?.models.map(model => model.id)).eql(LISTED.map(model => model.id));
+      });
+    });
+
+    it('should keep a pinned model of the last row that this release does not know, only while the login can use it', () => {
+      // Arrange — the row was published with glm-5.3; the release that starts now knows glm-5.3-flash alone
+      const { zai } = sources.catalogs;
+      if (zai?.claude === undefined) throw new Error('the fixture has no zai catalog');
+      const flash = zai.claude.models.filter(model => model.id === 'glm-5.3-flash');
+      const release = {
+        ...sources,
+        catalogs: {
+          ...sources.catalogs,
+          zai: {
+            ...zai,
+            claude: { ...zai.claude, tiers: undefined, models: flash.map(m => ({ ...m, default: true })) },
+          },
+        },
+      };
+      const last = plan(glmModel({}), { modelCatalogs: sources }).manifest;
+      const refused = 'glm-5.3 is no longer offered for claude-you; pick a model or use Update now';
+      const base = glmModel({});
+      const model = {
+        ...base,
+        runtimes: { ...base.runtimes, 'claude-default': { ...base.runtimes['claude-default'], refused } },
+      } as AccountModel;
+
+      // Act
+      const kept = plan(model, { modelCatalogs: release, last });
+      const gone = plan(model, {
+        modelCatalogs: release,
+        last,
+        availableModels: { 'claude-you': ['glm-5.3-flash'] },
+      });
+
+      // Assert
+      should(kept.manifest.accounts[0]).match({ available: true, defaultModel: 'glm-5.3' });
+      should(wrapperOf(kept, 'claude-default')).not.containEql('no longer offered');
+      should(gone.manifest.accounts[0]).match({ available: false, defaultModel: 'glm-5.3-flash' });
+      should(wrapperOf(gone, 'claude-default')).containEql('no longer offered');
+    });
+
+    it('should judge the shipped set by the login’s own list, not by the model the last row ran on', () => {
+      // Arrange — the profile holds the set Ferretry ships (one model: the default of Claude’s list) and the person’s settings name Haiku
+      const starter = starterModelsOf(sources).claude as string;
+      const model = modelOf({
+        components: {
+          ...COMPONENTS,
+          modelSets: { ...COMPONENTS.modelSets, 'ferretry-claude': { models: [starter], default: starter } },
+          settings: { own: { harness: 'claude', file: 'own.json' } },
+        } as never,
+        profiles: { default: { layers: ['modelSets/ferretry-claude', 'settings/own'] } },
+      });
+      const bodies = { settings: { own: { model: 'haiku' } } };
+
+      // Act — the publish that made the row, then the one in the first moment after a restart: the built-in list and that row
+      const first = plan(model, { modelCatalogs: sources, bodies }).manifest;
+      const after = plan(model, { modelCatalogs: sources, bodies, last: first }).manifest;
+
+      // Assert — the settings still come before the shipped set, so a new ferret is not started on another model than the page shows
+      should(first.accounts[0]?.defaultModel).equal('claude-haiku-5-5');
+      should(after.accounts[0]?.defaultModel).equal('claude-haiku-5-5');
     });
 
     describe("a Codex runtime's own picker", () => {

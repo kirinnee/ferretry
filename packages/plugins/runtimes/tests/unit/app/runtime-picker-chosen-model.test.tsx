@@ -42,7 +42,7 @@ interface Daemon {
 }
 
 /** A daemon whose switch command stays in flight until the test says so. */
-const daemon = (): Daemon => {
+const daemon = (running = 'claude-sonnet-5'): Daemon => {
   const roster = runtimeCatalog(runtimeView({ wrapper: 'claude-you' }));
   let release: (outcome: 'ok' | 'refused') => void = () => undefined;
   const held = new Promise<'ok' | 'refused'>(resolve => {
@@ -60,7 +60,7 @@ const daemon = (): Daemon => {
             id: 's-1',
             harness: 'claude-code',
             runtime: 'claude-you',
-            model: 'claude-sonnet-5',
+            model: running,
             state: 'idle',
             ...(state.observed === undefined ? {} : { observedModel: state.observed }),
             ...(state.observedAt === undefined ? {} : { observedModelEvidenceAt: state.observedAt }),
@@ -204,5 +204,20 @@ describe('the model chip when the harness answers with the model that was alread
     );
     expect(chipOf(root).textContent).toBe('Sonnet 5');
     expect(chipOf(root).title).toContain('asked for claude-opus-5 · served claude-sonnet-5');
+  });
+});
+
+describe('the model chip names a model as a person says it, also when no list names it', () => {
+  it('shows Opus 5.5 for claude-opus-5-5, so the whole name fits on a phone', async () => {
+    const state = daemon('claude-opus-5-5');
+    const Picker = createRuntimePicker(state.client) as unknown as FunctionComponent<PanelProps>;
+    mounted = await mount(createElement(Picker, { subject: 's-1' } as PanelProps));
+    const root = mounted.container;
+    await settleUntil(
+      () => chipOf(root).textContent === 'Opus 5.5',
+      () => `the chip said the words of the id; drew: ${chipOf(root).textContent ?? ''}`,
+      interact,
+    );
+    expect(chipOf(root).title).toContain('claude-opus-5-5');
   });
 });

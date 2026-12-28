@@ -68,11 +68,11 @@ two differ. The registries design this extends is [catalogs.md](catalogs.md). Ca
 - When someone shares with you, a dot appears on Sharing.
 
 ```
- Sharing                                      [ kirin-box ▾ ]   ← the app's own machine selection, not a second switcher
+ Sharing                                      [ studio-box ▾ ]   ← the app's own machine selection, not a second switcher
  ┌──────────────┬────────────────┬──────────┬──────────┐
  │ My registries  │ Shared with me │ People   │ Skills   │
  └──────────────┴────────────────┴──────────┴──────────┘
- Kirin's skills · default        12 items · 3 people          [ Share ] [ ⋯ ]
+ Sam's skills · default        12 items · 3 people          [ Share ] [ ⋯ ]
  Writing kit                      4 items · 1 person           [ Share ] [ ⋯ ]
  Links
    pdf-tools   public link · v3 · 41 installs · expires in 6 d [ Copy ] [ ⋯ ]
@@ -235,7 +235,7 @@ The alternative is decision D8.
 
 **For the person who installed it**
 
-- Each install shows its pin: `pdf-tools · v2 · from Kirin`.
+- Each install shows its pin: `pdf-tools · v2 · from Sam`.
 - **When a newer version exists:**
   - you see _Update to v3_;
   - tap _See changes_ to get the diff computed by your own machine against the bytes it really has (design §2.6);

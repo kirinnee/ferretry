@@ -28,7 +28,6 @@ beforeAll(async () => {
     JSON.stringify({ format: 1, createdBy: 'rounds-sit', createdAt: STAMP }),
   );
   await Bun.write(path.join(home, 'config/limits.yaml'), 'enabled: false\n');
-  await Bun.write(path.join(home, 'config/plugins.yaml'), 'work: on\n');
   const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
   const port = probe.port;
   await probe.stop(true);
@@ -46,8 +45,24 @@ beforeAll(async () => {
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
     NO_COLOR: '1',
   };
+  // Nobody said a word about plugins here: watches are on by themselves, and loops are not.
+  await boot(home);
+}, 100_000);
+
+afterAll(async () => {
+  await stop();
+  if (temp !== undefined) await rm(temp, { recursive: true, force: true });
+});
+
+async function boot(home: string): Promise<void> {
   const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'));
-  child = Bun.spawn([...launch.cmd], { cwd: ROOT, env: { ...env, ...launch.env }, stdout: 'pipe', stderr: 'pipe' });
+  logs = '';
+  const started = Bun.spawn([...launch.cmd], {
+    cwd: ROOT,
+    env: { ...env, ...launch.env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   let ready = false;
   const pump = async (stream: ReadableStream<Uint8Array>) => {
     for await (const chunk of stream) {
@@ -55,26 +70,26 @@ beforeAll(async () => {
       if (/\bfyd \S+ ready \(/u.test(logs)) ready = true;
     }
   };
-  void pump(child.stdout as ReadableStream<Uint8Array>);
-  void pump(child.stderr as ReadableStream<Uint8Array>);
+  child = started;
+  void pump(started.stdout as ReadableStream<Uint8Array>);
+  void pump(started.stderr as ReadableStream<Uint8Array>);
   const until = Date.now() + 90_000;
   while (!ready && Date.now() < until) {
-    if (child.exitCode !== null) throw new Error(`fyd exited early:\n${logs.slice(-3000)}`);
+    if (started.exitCode !== null) throw new Error(`fyd exited early:\n${logs.slice(-3000)}`);
     await Bun.sleep(200);
   }
   if (!ready) throw new Error(`fyd never became ready:\n${logs.slice(-3000)}`);
   admin = (await readFile(path.join(home, 'state/gate/admin-token'), 'utf8')).trim();
-}, 100_000);
+}
 
-afterAll(async () => {
-  if (child !== undefined) {
-    child.kill('SIGTERM');
-    await Promise.race([child.exited, Bun.sleep(10_000)]);
-    if (child.exitCode === null) child.kill('SIGKILL');
-    await child.exited;
-  }
-  if (temp !== undefined) await rm(temp, { recursive: true, force: true });
-});
+async function stop(): Promise<void> {
+  if (child === undefined) return;
+  child.kill('SIGTERM');
+  await Promise.race([child.exited, Bun.sleep(10_000)]);
+  if (child.exitCode === null) child.kill('SIGKILL');
+  await child.exited;
+  child = undefined;
+}
 
 async function fy(args: readonly string[]) {
   const cli = Bun.spawn([process.execPath, path.join(ROOT, 'packages/cli/bin/fy.ts'), ...args], {
@@ -100,6 +115,17 @@ describe('fy watch over the real daemon', () => {
     const bad = await fy(['watch', 'show', 'nope']);
     expect(bad.code).not.toBe(0);
     expect(bad.err).toContain('not usable');
+  }, 60_000);
+
+  test('and loops are off in the same home: the answer names the way to them', async () => {
+    for (const verb of [
+      ['round', 'show', 'F12'],
+      ['loop', 'list'],
+    ]) {
+      const refused = await fy(verb);
+      expect(refused.code).not.toBe(0);
+      expect(refused.err).toContain('plugin on rounds');
+    }
   }, 60_000);
 
   test('a watch is refused with its sentence: no ferret to wake, a blank target, a rule that is not one', async () => {

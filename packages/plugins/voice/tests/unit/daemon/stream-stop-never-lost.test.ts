@@ -81,7 +81,7 @@ describe('(b) a bare stop over the reply goes to the ferret once, whether or not
     expect(r.sent[0]).toContain(STOP_AND_WAIT);
     expect(r.sent[0]).toContain('[cut after: nothing]');
     expect(r.sent[0]).not.toContain('(voice');
-    expect(r.sentIds).toEqual([`spk123:stop:${turnNumber}`]);
+    expect(r.sentIds).toEqual([`spk123-stop-${turnNumber}`]);
     await r.talk(20_000);
     expect(r.sent).toHaveLength(1);
   });
@@ -146,7 +146,7 @@ describe('(b) a bare stop over the reply goes to the ferret once, whether or not
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
     await r.talk(STOP_ALONE_MS + 5_000);
     expect(r.sent).toHaveLength(2);
-    expect(r.sentIds[0]).toMatch(/:heard:/u);
+    expect(r.sentIds[0]).toMatch(/-heard-/u);
     expect(r.sent[0]).not.toContain(STOP_AND_WAIT);
     expect(r.sent[1]).toContain(STOP_AND_WAIT);
     await r.talk(30_000);
@@ -158,7 +158,7 @@ describe('(b) a bare stop over the reply goes to the ferret once, whether or not
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, r.snapshot().last?.turn));
     await r.talk(STOP_ALONE_MS + 5_000);
     expect(r.sent).toHaveLength(1);
-    expect(r.sentIds[0]).toMatch(/:heard:/u);
+    expect(r.sentIds[0]).toMatch(/-heard-/u);
   });
 
   test('a stream that ended, or a grant taken away, before the bound sends nothing', async () => {
@@ -211,7 +211,7 @@ describe("B1/B2: only the caller's bare stop goes to the ferret, over the reply 
       expect(r.sent).toHaveLength(1);
       await r.talk(STOP_ALONE_MS + 5_000);
       expect(r.sent).toHaveLength(1);
-      expect(r.sentIds.filter(id => id.includes(':stop:'))).toEqual([]);
+      expect(r.sentIds.filter(id => id.includes('-stop-'))).toEqual([]);
       // Over the reply it was dropped as the cut itself (a bare stop word), not some other way.
       const codes = r.logs.filter(each => each.message === 'voice.stream.dropped').map(each => each.fields?.code);
       if (overReply) expect(codes.at(-1)).toBe('stop_word');
@@ -285,7 +285,7 @@ describe("B3: a cut that lands while the machine's own stop is in flight is not 
     for (let at = 0; at < 6_000 && r.snapshot().last?.outcome !== 'dropped'; at += 40) await r.talk(40, at < 600);
     const turnNumber = r.snapshot().last?.turn;
     for (let at = 0; at < STOP_ALONE_MS + 2_000 && r.sentIds.length === 0; at += 40) await r.talk(40);
-    expect(r.sentIds).toEqual([`spk123:stop:${turnNumber}`]);
+    expect(r.sentIds).toEqual([`spk123-stop-${turnNumber}`]);
     // The send is still in flight when the page's cut, naming the stop's turn, arrives.
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, turnNumber));
     await r.talk(1_000);
@@ -336,7 +336,7 @@ describe("R1: cutting the reply AUDIO is always safe; stopping the ferret's WORK
       // The tuning line says what went out: the lock did not vouch, so no stop and wait.
       expect(asked(r).map(each => each.fields?.sent)).toEqual([false]);
       expect(r.sent.filter(each => each.includes('[interrupted:'))).toEqual([]);
-      expect(r.sentIds.filter(id => id.includes(':stop:'))).toEqual([]);
+      expect(r.sentIds.filter(id => id.includes('-stop-'))).toEqual([]);
     },
   );
 

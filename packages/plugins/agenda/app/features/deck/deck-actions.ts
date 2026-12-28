@@ -3,7 +3,6 @@
  * default time); no answer is ever on it.
  */
 
-import { SKIP_STAMP } from './deck-words.ts';
 import { laterUntil, type SortPreferences } from '../../lib/sort-preferences.ts';
 
 type SwipeAct = 'skip' | 'later' | 'nothing';
@@ -21,6 +20,3 @@ export const deckActions = (preferences: SortPreferences): DeckActions => ({
   right: preferences.right,
   laterAt: now => laterUntil(preferences.later, now),
 });
-
-/** The words on the ground a card uncovers while the finger is down. */
-export const STAMP: Record<SwipeAct, string> = { skip: SKIP_STAMP, later: 'Later', nothing: 'Does nothing' };

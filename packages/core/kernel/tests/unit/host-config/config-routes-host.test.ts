@@ -28,6 +28,7 @@ import { localArrival } from '../../../host/listener.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
+import { unwatched } from '../host/no-watcher.ts';
 import { noWorkers } from '../host/no-workers.ts';
 
 const roots: string[] = [];
@@ -132,7 +133,7 @@ async function boot(existing?: string) {
     home,
     version: '5.0.0',
     adapters: {
-      ...realAdapters(home, () => {}, { binary: 'fy' }),
+      ...unwatched(realAdapters(home, () => {}, { binary: 'fy' })),
       workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
@@ -410,5 +411,23 @@ test('KEYED-ETAG GET /v1/config/file through the host: the etag is keyed by this
     expect(await etagOf(other.host)).not.toBe(before);
   } finally {
     await other.host.stop();
+  }
+});
+
+test('a ferret’s credential is refused on the config write the chat card’s Undo of "On all my devices" uses, whatever file it names', async () => {
+  const { host, file } = await boot();
+  try {
+    const refused = await host.dispatch(
+      call('PUT', '/v1/config/file', {
+        caller: 'wren',
+        where: 'host',
+        body: { path: 'layout.yaml', text: 'overrides:\n  nav:\n    side: bottom\n' },
+      }),
+    );
+    expect(refused.status).toBe(403);
+    expect(json(refused).code).toBe('person_only');
+    await expect(readFile(file, 'utf8')).rejects.toThrow();
+  } finally {
+    await host.stop();
   }
 });

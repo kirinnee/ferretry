@@ -4,11 +4,9 @@ export {
   Badge,
   BottomSheet,
   Button,
-  ContextMenu,
   SelectBox,
   cn,
   Textarea,
-  type MenuAnchor,
   useDialogFocus,
   useNow,
 } from '@ferretry/app/ui';

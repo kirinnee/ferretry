@@ -9,8 +9,10 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { FORM_ANSWER_LIMIT, formAnswer } from '../../../../app/lib/ask-answer.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -100,7 +102,7 @@ describe('an older form on its page', () => {
 
   it('keeps every pick when nobody knows the answer arrived', async () => {
     const { root, table } = await open();
-    table.runtime.answers.give = async () => 'maybe';
+    table.runtime.answers.post = async () => ({ kept: false, outcome: Promise.resolve('maybe') });
     await pick(root, '1', 'North');
     await click(root, '[data-form-send]');
     await spin();

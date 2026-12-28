@@ -385,11 +385,11 @@ export class SessionSendService {
   private async reattemptLocked(id: SessionId, sendId: string, options: ReattemptOptions): Promise<SendRecord> {
     return await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
-      if (current === undefined) throw new SendRefused(`session ${id} has no send ${sendId}`);
+      if (current === undefined) throw new SendRefused('this ferret has no such message');
       const judged = options.by === 'daemon' ? options.expected : undefined;
       if (judged && (current.attempt !== judged.attempt || current.attemptAt !== judged.attemptAt)) return current;
       if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
-      if (current.fate === 'delivered') throw new SendRefused(`send ${sendId} is already delivered`);
+      if (current.fate === 'delivered') throw new SendRefused('this message is already delivered');
       // A PERSON may only retry what the daemon proved absent (or force an unconfirmed one); an open
       // send is the tracker's alone to retype, because only the tracker has just proven it absent.
       const permitted =
@@ -399,21 +399,21 @@ export class SessionSendService {
       if (!permitted)
         throw new SendRefused(
           current.fate === 'unaccounted'
-            ? `send ${sendId} may still have landed; send it again anyway to retry it`
-            : `send ${sendId} is ${current.fate} and cannot be retried`,
+            ? 'this message may still have landed; send it again anyway to retry it'
+            : `this message is ${current.fate} and cannot be retried`,
         );
       if (current.held === true || current.path === 'revive' || current.path === 'revive-queue')
-        throw new SendRefused(`send ${sendId} rides a revive; revive the session to deliver it`);
+        throw new SendRefused('this message rides a revive; revive the session to deliver it');
       const target = await this.require(id);
       authorizeSend(target, []);
       const observed = await this.ports.terminal.observe(id);
       if (routeSend(target, observed) === 'revive')
-        throw new SendRefused(`session ${id} has no live agent to retype ${sendId} into; revive it first`);
+        throw new SendRefused('this ferret has no live agent to type the message into; revive it first');
       // A parked composer is Codex's own accepted submission, not a copy of this send to rule out and not a
       // draft to quote: wait (the tracker reads `busy` as "not yet"), type nothing, press nothing.
       if (observed.startupParked === true)
         throw new SendRetypeWithheld(
-          `session ${id} is still starting; its agent is holding an earlier message until startup ends, so send ${sendId} is not typed yet`,
+          'this ferret is still starting; its agent is holding an earlier message until startup ends, so this message is not typed yet',
           'busy',
         );
       const author = options.by === 'person' ? 'human' : (current.senderKind ?? 'daemon');
@@ -431,18 +431,18 @@ export class SessionSendService {
       if (where === 'queue') {
         if (options.by === 'daemon') return await this.provenHeld(id, current);
         throw new SendRetypeWithheld(
-          `send ${sendId} is held in the agent's own queue and will be read at its next turn`,
+          "this message is held in the agent's own queue and will be read at its next turn",
           'held',
         );
       }
       if (where === 'composer')
         throw new SendRetypeWithheld(
-          `send ${sendId} is typed in the agent's composer and not sent; press Enter instead`,
+          "this message is typed in the agent's composer and not sent; press Enter instead",
           'held',
         );
       if (where === 'unreadable' && options.force !== true)
         throw new SendRetypeWithheld(
-          `the agent's screen could not be read to rule out a held copy of send ${sendId}; send it again anyway to retry it`,
+          "the agent's screen could not be read to rule out a held copy of this message; send it again anyway to retry it",
           'unreadable',
         );
       // Another send's pointer left typed is finished first; this one's own is never, because the
@@ -450,20 +450,20 @@ export class SessionSendService {
       const { target: ready, pane } = await this.withoutStrandedPointer(target, observed, sendId);
       const routing = routeSend(ready, pane);
       if (routing === 'revive')
-        throw new SendRefused(`session ${id} has no live agent to retype ${sendId} into; revive it first`);
+        throw new SendRefused('this ferret has no live agent to type the message into; revive it first');
       // A send NOTHING was ever typed for goes in at an idle prompt only, never into the harness's queue: the queue
       // types a long body as a pointer to a fresh file the ledger does not name, so the tracker could not prove that
       // copy and would type the body again. It waits out the turn instead (the tracker looks again within seconds).
       if (current.untyped === true && routing !== 'idle')
         throw new SendRetypeWithheld(
-          `send ${sendId} was never typed and the agent is mid-turn, so it is typed when the turn ends`,
+          'this message was never typed and the agent is mid-turn, so it is typed when the turn ends',
           'busy',
         );
       // The hard guard (`typedIntoBusyPane`): never a second copy behind a running turn unless forced.
       const midTurn = paneMidTurn(ready, pane);
       if (midTurn && typedIntoBusyPane(current) && options.force !== true)
         throw new SendRetypeWithheld(
-          `send ${sendId} was already typed into this agent mid-turn, so it is typed again only once the turn ` +
+          'this message was already typed into this agent mid-turn, so it is typed again only once the turn ' +
             'ends; send it again anyway to queue another copy now',
           'busy',
         );
@@ -487,13 +487,14 @@ export class SessionSendService {
         // Marked BEFORE the keys, like the attempt itself: a crash mid-retype must still count it.
         ...(midTurn ? { busyTyped: true } : {}),
       });
-      if (next === undefined) throw new SendRefused(`send ${sendId} could not be re-attempted`);
+      if (next === undefined) throw new SendRefused('this message could not be re-attempted');
       // Said once something WAS attempted, never before it: a retype the pane refused before its first key typed
       // nothing and is not a retry (a round that withholds every time would otherwise read as one retry per round).
       const attempted = async (): Promise<void> =>
         await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
       try {
         if (routing === 'idle') {
+          let queueText = text;
           try {
             await this.ports.terminal.deliver(id, text, sender);
             await attempted();
@@ -504,21 +505,21 @@ export class SessionSendService {
             // A send NOTHING was ever typed for (`untyped`: no copy anywhere) then takes the road a first send takes at
             // that answer (`deliverOrQueue`): the harness's own queue, once. It is NEVER taken by a send that already
             // went anywhere: a message handed to a harness's queue is invisible until it lands, so no look can prove it
-            // absent, and queueing it again is the second copy. Nor by a body that would ride the queue as a pointer to a
-            // file the ledger does not name (the tracker could not prove that copy).
-            if (
-              !(error instanceof SendPaneNotReady) ||
-              error.why !== 'busy' ||
-              current.untyped !== true ||
-              midTurn ||
-              isFileBackedQueue(text, this.settings)
-            )
+            // absent, and queueing it again is the second copy. A body that would ride the queue as a pointer to a file
+            // writes that file FIRST and names it in the row, as a first send does (`queue`): the tracker then looks for
+            // the pointer the pane holds. A file that could not be written types nothing and the retry waits.
+            if (!(error instanceof SendPaneNotReady) || error.why !== 'busy' || current.untyped !== true || midTurn)
               throw error;
+            if (isFileBackedQueue(text, this.settings)) {
+              const pointer = await this.fileForRetry(id, sendId, text);
+              if (pointer === undefined) throw error;
+              queueText = pointer;
+            }
           }
           // Marked BEFORE the keys, as a first send's queue is: from here on the guard above and the tracker know it went to
           // a queue, whatever the attempt's own answer is.
           const marked = (await this.ports.ledger.settle(id, sendId, { busyTyped: true })) ?? next;
-          const outcome = await this.ports.terminal.queue(id, text, sender);
+          const outcome = await this.ports.terminal.queue(id, queueText, sender);
           await attempted();
           return (await this.queued(id, marked, outcome)) ?? marked;
         }
@@ -545,11 +546,11 @@ export class SessionSendService {
         // A pane that never came to a prompt is waited out, like one mid-turn: the tracker looks again.
         if (error instanceof SendPaneNotReady)
           throw new SendRetypeWithheld(
-            `the agent never came to a prompt (${error.message}), so send ${sendId} was not typed again`,
+            `the agent never came to a prompt (${error.message}), so this message was not typed again`,
             'busy',
           );
         throw new SendRetypeWithheld(
-          `the agent's composer could not be read to prove it empty, so send ${sendId} was not typed again`,
+          `the agent's composer could not be read to prove it empty, so this message was not typed again`,
           'unreadable',
         );
       }
@@ -950,10 +951,10 @@ export class SessionSendService {
     return await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined || current.fate === 'withdrawn')
-        throw new SendRefused(`session ${id} has no send ${sendId}`);
+        throw new SendRefused('this ferret has no such message');
       if (current.fate === 'cancelled') return current;
       if (current.fate === 'delivered')
-        throw new SendRefused(`send ${sendId} is already delivered; the agent has read it and it cannot be taken back`);
+        throw new SendRefused('this message is already delivered; the agent has read it and it cannot be taken back');
       const effect = await this.cancelEffect(id, current);
       const next = await this.ports.ledger.settle(id, sendId, {
         fate: 'cancelled',
@@ -963,7 +964,7 @@ export class SessionSendService {
         deadlineAt: undefined,
         retryable: undefined,
       });
-      if (next === undefined) throw new SendRefused(`send ${sendId} could not be cancelled`);
+      if (next === undefined) throw new SendRefused('this message could not be cancelled');
       await this.ports.repository.journal(id, 'control.send_cancelled', { sendId, from: current.fate, effect });
       return next;
     });
@@ -991,10 +992,10 @@ export class SessionSendService {
     const record = await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined || current.fate === 'withdrawn')
-        throw new SendRefused(`session ${id} has no send ${sendId}`);
+        throw new SendRefused('this ferret has no such message');
       if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered' || current.fate === 'cancelled')
-        throw new SendRefused(`send ${sendId} is ${current.fate}; there is nothing to submit`);
+        throw new SendRefused(`this message is ${current.fate}; there is nothing to submit`);
       // The same refusal a normal send gets (`authorizeSend`): with a structured question open, an Enter answers it.
       authorizeSend(await this.require(id), []);
       // Codex parks a submission made during its startup and has already accepted it: the composer shows the
@@ -1002,7 +1003,9 @@ export class SessionSendService {
       this.refuseWhileParked(id, await this.ports.terminal.observe(id));
       const outcome = await this.ports.terminal.submitComposer(id, current.matchText ?? current.message);
       if (outcome === 'absent')
-        throw new SendRefused(`send ${sendId} is not sitting in the agent's composer, so Enter was not pressed`);
+        throw new SendRefused(
+          "Your message is not in the agent's box any more, so Enter was not pressed. Look in the chat whether it arrived.",
+        );
       await this.ports.repository.journal(id, 'control.send_submitted', { sendId, outcome });
       if (outcome === 'holding') return current;
       return await this.entered(await this.require(id), current);
@@ -1432,6 +1435,22 @@ export class SessionSendService {
         await this.ports.ledger.settle(id, record.sendId, { matchText: delivered, attemptAt: this.ports.clock.now() }),
     );
     return settled ?? record;
+  }
+
+  /**
+   * The one-line pointer a retry of a long, never-typed send queues in place of its text: the body is written to
+   * `channel/queued-<send id>.md` and the row REVISED to `native-file` (matchText = the pointer, payloadFile = the path)
+   * before any key, so the tracker and the Warden look for exactly what the pane will hold. `undefined`: nothing may be
+   * typed (a file that could not be written, a row that could not be revised); the retry waits as it did.
+   */
+  private async fileForRetry(id: SessionId, sendId: string, text: string): Promise<string | undefined> {
+    const file = await this.ports.turns.writeQueuedPayload(id, sendId, text).catch(() => undefined);
+    if (file === undefined) return undefined;
+    const pointer = queuedPayloadInstruction(file);
+    const revised = await this.ports.ledger
+      .revise(id, sendId, { path: 'native-file', matchText: pointer, payloadFile: file })
+      .catch(() => undefined);
+    return revised === undefined ? undefined : pointer;
   }
 
   /** Retains a message the reviver would not carry, so an explicit revive can still deliver it. */

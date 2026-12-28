@@ -39,19 +39,8 @@ export function turnFileOfInstruction(message: string): string | undefined {
   return path === '' ? undefined : path;
 }
 
-/** How the turn-one document opens, above the task it assigns. */
-const ASSIGNED_TASK_HEADING = '# Assigned task\n\n';
-
-/** The turn-one document an agent reads. */
-export function assignedTaskDocument(prompt: string): string {
-  return `${ASSIGNED_TASK_HEADING}${prompt}\n`;
-}
-
-/** The prompt an assigned-task document was made from (the inverse of {@link assignedTaskDocument}); `undefined` for any other text. */
-export function promptOfAssignedTask(document: string): string | undefined {
-  if (!document.startsWith(ASSIGNED_TASK_HEADING) || !document.endsWith('\n')) return undefined;
-  return document.slice(ASSIGNED_TASK_HEADING.length, document.length - 1);
-}
+/** The turn-one document and its inverse live in the contract, beside every reader outside Ferrets that needs them. */
+export { assignedTaskDocument, promptOfAssignedTask } from '../../../contract/assigned-task.ts';
 
 /** What surrounds the path in a queued-message pointer, typed into a BUSY pane (today's protocol, word for word). */
 const QUEUED_POINTER_HEAD = 'Read the queued message file at ';
@@ -67,11 +56,17 @@ export function queuedMessageInstruction(payloadFile: string): string {
  * written to a file in the ferret's own `channel/` folder and the queue is handed the one-line pointer instead: a long
  * paste into a working harness's composer is the one the queue proof least often recognises.
  */
-const NATIVE_QUEUE_INLINE_MAX_CHARS = 1_000;
+const NATIVE_QUEUE_INLINE_MAX_CHARS = 500;
+/** The most lines typed inline: the same number Mailbox keeps (`NATIVE_QUEUE_INLINE_MAX_LINES`), and the same way of counting them. */
+const NATIVE_QUEUE_INLINE_MAX_LINES = 5;
+
+/** The lines of a text as the queue rule counts them: line ends of either kind, and no empty tail (Mailbox's `queueLinesOf`). */
+const queueLinesOf = (payload: string): number =>
+  payload.replaceAll('\r\n', '\n').replace(/\n+$/u, '').split('\n').length;
 
 /** Whether a native-queue ride must go through a file rather than the composer (today's `isFileBackedQueue`). */
 export function isFileBackedQueue(payload: string): boolean {
-  return payload.length > NATIVE_QUEUE_INLINE_MAX_CHARS;
+  return payload.length > NATIVE_QUEUE_INLINE_MAX_CHARS || queueLinesOf(payload) > NATIVE_QUEUE_INLINE_MAX_LINES;
 }
 
 /**

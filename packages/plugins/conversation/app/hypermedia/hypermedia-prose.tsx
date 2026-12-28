@@ -1,6 +1,7 @@
-import type { ProseProps, ProseTerm } from '@ferretry/app';
+import { type ProseProps, type ProseTerm, ReferenceSurfaceProvider, useReferenceSurface } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
-import { memo, useId, useSyncExternalStore } from 'react';
+import { memo, type ReactNode, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react';
+import { PAGE_FENCES } from '../render/page-fences.ts';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
@@ -9,9 +10,10 @@ import { PENDING_READING_ATTRIBUTE, PLAIN_TEXT_NOTE, PlainFallback, TOO_LARGE_NO
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
 import { PLUGIN_TEXT_INLINE_DEF, usePluginProse } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
-import { fileKeyPath } from './file-link.ts';
 import { ReferenceProofProvider } from './reference-proof.tsx';
+import { useFileLinks } from './use-file-links.ts';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
+import { useWideTables } from './use-wide-tables.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
@@ -62,10 +64,21 @@ const INLINES: readonly InlineDef[] = [
  * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
  * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
  */
-export function ProvidedProse({ postProcessing, ...own }: ProseProps) {
+export function ProvidedProse({ postProcessing, illustrations, ...own }: ProseProps) {
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
-  return <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
+  // Asked FIRST: a stranger's text is lent no door, on a page that draws neither. Its `<voice>` is the text it is: nothing is cut out of it as a
+  // spoken line, and no plugin is handed it.
+  if (own.strangers !== undefined) return <HypermediaDocument {...own} />;
+  const prose = <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
+  return illustrations === true ? <PageDoor>{prose}</PageDoor> : prose;
+}
+
+/** A page that asked to draw illustrations is lent the narrower page door, on top of the surface it already has (never the chat's door). */
+function PageDoor({ children }: { readonly children: ReactNode }) {
+  const surface = useReferenceSurface();
+  const lent = useMemo(() => ({ ...surface, fences: PAGE_FENCES }), [surface]);
+  return <ReferenceSurfaceProvider surface={lent}>{children}</ReferenceSurfaceProvider>;
 }
 
 export interface HypermediaProseProps {
@@ -88,6 +101,8 @@ export interface HypermediaProseProps {
    * the author's cap says why it is plain, and a rewrite of the SAME key keeps its last drawing until the new one is read (never another key's).
    */
   readonly fileKey?: string;
+  /** The text is of strangers (see `ProseProps`): what stands for it until it is read, and when it cannot be. */
+  readonly strangers?: ProseProps['strangers'];
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -97,6 +112,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   terms,
   plugins,
   fileKey,
+  strangers,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -107,12 +123,26 @@ const HypermediaDocument = memo(function HypermediaDocument({
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
   const { rich, box, line } = usePluginProse(read, plugins, arriving);
+  const message = useRef<HTMLDivElement | null>(null);
+  useWideTables(message, rich?.doc);
+  // One box, two that need it: the plugins' "seen on screen", and the tables.
+  const { ref: seenRef } = box;
+  const messageRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      message.current = element;
+      seenRef(element);
+    },
+    [seenRef],
+  );
+  // The reading of a link inside a file comes only for a file's text, a moment after the file is drawn.
+  const fileLinks = useFileLinks(fileKey !== undefined);
   return (
-    <ReferenceProofProvider text={text} fileBase={fileKeyPath(fileKey)}>
+    <ReferenceProofProvider text={text} fileBase={fileLinks?.fileKeyPath(fileKey) ?? null} fileLinks={fileLinks}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
         {...box}
+        ref={messageRef}
         data-hm-header={header}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >
@@ -129,6 +159,8 @@ const HypermediaDocument = memo(function HypermediaDocument({
               variant={variantOf(shape)}
             />
           </DrawableFyRenderBodies>
+        ) : strangers !== undefined ? (
+          strangers.standIn
         ) : (
           // Until the document arrives, and for good when it cannot: the text as it is. The note is for a message that was NOT
           // read (too slow, failed, over a pre-parse limit, no worker); one over the author's cap is text without it, as before.

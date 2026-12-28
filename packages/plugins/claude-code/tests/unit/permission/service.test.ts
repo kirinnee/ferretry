@@ -168,6 +168,23 @@ describe('PermissionAnswerService.answer', () => {
     should(pane.writes).eql([]);
   });
 
+  it('refuses an Allow on a command not known whole in true words, and types nothing; Deny still answers', async () => {
+    // Arrange: the title scrolled out, so nobody can say what is asked
+    const UNREAD = ['  rm -rf x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n');
+    const pane = new ScriptedPane([UNREAD]);
+    const service = new PermissionAnswerService(pane, recordingSleep().sleep, TIMING);
+
+    // Act
+    const error = await refusalOf(service.answer('s1', choice(UNREAD, 1)));
+
+    // Assert
+    should(error.refusal).equal('invalid_choice');
+    should(error.message).equal(
+      'the command could not be read whole, so it can only be denied here; to allow it, answer it at the terminal. Nothing was sent.',
+    );
+    should(pane.writes).eql([]);
+  });
+
   it('refuses an unlisted choice, and types nothing', async () => {
     // Arrange
     const pane = new ScriptedPane([BASH]);
@@ -453,4 +470,35 @@ describe('PermissionAnswerService — an unknown cursor is never confirmed', () 
     should(result.cleared).be.true();
     should(pane.writes).eql(['Escape']);
   });
+});
+
+describe('PermissionAnswerService.answer, a question whose id the build before wrote down', () => {
+  // The ids of the two MCP screens as the build before read them (it kept only the first and the last row of the dialog).
+  const OLD_ID = { 'claude-2.1.220-mcp': 'cfe6b47ae5404258', 'claude-2.1.281-mcp': '157f40c3f50ccfa5' } as const;
+
+  for (const name of Object.keys(OLD_ID) as (keyof typeof OLD_ID)[]) {
+    it(`${name}: the old id answers gone and types nothing; the open question is shown again under its new id and answered once`, async () => {
+      // Arrange
+      const screen = fixture(name);
+      const shown = parsePermissionPrompt(screen) as NonNullable<ReturnType<typeof parsePermissionPrompt>>;
+      const pane = new KeyPane(screen, IDLE);
+      const service = new PermissionAnswerService(pane, recordingSleep().sleep, TIMING);
+
+      // Act: a card still holding the id the old build wrote down
+      const error = await refusalOf(service.answer('s1', { kind: 'choice', requestId: OLD_ID[name], number: 1 }));
+
+      // Assert: refused as gone, nothing typed, and the pane's own question is named under the new id
+      should(OLD_ID[name]).not.equal(shown.id);
+      should(error.refusal).equal('gone');
+      should(error.current?.id).equal(shown.id);
+      should(pane.keys).eql([]);
+
+      // Act: the same question under the id this build reads answers once
+      const answered = await service.answer('s1', { kind: 'choice', requestId: shown.id, number: 1 });
+
+      // Assert
+      should(answered.cleared).be.true();
+      should(pane.keys).eql(['Enter']);
+    });
+  }
 });

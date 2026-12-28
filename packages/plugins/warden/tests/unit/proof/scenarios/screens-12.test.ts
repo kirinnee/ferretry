@@ -1,17 +1,17 @@
 import should from 'should';
 import { expectOwnerHeard, none } from '../owner-sink.ts';
-import { keysOf, PROMPT_SESSION, promptWorld, textsOf } from '../command-prompt-kit.ts';
+import { keysOf, promptWorld } from '../command-prompt-kit.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
 
 /**
  * Case screens-12, "Prompt we can't read" (site-warden screens.mdx). Test: "two unreadable prompts in one session. Both
- * refused; both nudged." A prompt whose command nobody could read is refused with Esc and the ferret is told to send it
- * again in plain commands; the second one in the same session is judged afresh, refused and nudged too, and the owner
- * hears nothing from either.
+ * refused; both nudged." A prompt whose command nobody could read is never answered: no key and nothing typed (not
+ * sure is never a No), it is left standing for the owner; the second one in the same session is left standing too, and no
+ * card is raised by either.
  */
 
 proofScenario('screens-12', "prompt we can't read", () => {
-  proofTest('should refuse and nudge both of two unreadable prompts in one session, and raise no card', async () => {
+  proofTest('should leave two unreadable prompts in one session standing, press nothing, no card', async () => {
     // Arrange
     const run = promptWorld({ command: undefined });
 
@@ -21,15 +21,8 @@ proofScenario('screens-12', "prompt we can't read", () => {
     await run.look();
 
     // Assert
-    should(keysOf(run.pressed)).eql([
-      { session: PROMPT_SESSION, key: 'Escape' },
-      { session: PROMPT_SESSION, key: 'Escape' },
-    ]);
-    should(run.nudges).have.length(2);
-    for (const nudge of textsOf(run.nudges)) {
-      should(nudge.session).equal(PROMPT_SESSION);
-      should(nudge.text).match(/Send it again in plain commands/u);
-    }
+    should(keysOf(run.pressed)).eql([]);
+    should(run.nudges).eql([]);
     expectOwnerHeard(run.sink, none());
   });
 });

@@ -28,8 +28,8 @@ import {
   type VerdictRow,
   checkName,
   dampen,
+  DEFAULT_ROUND_CAP,
   evaluateBreaker,
-  evaluateStepBack,
   bringsNewProof,
   sameNeed,
   judge,
@@ -186,6 +186,8 @@ export const dampenRounds = (
   rounds: readonly RoundFindings[],
   rulings: readonly Ruling[],
   rankedParams: readonly string[] | undefined,
+  /** The needs of the rounds before round `n` that the pass itself does not see (closed ones): they only keep a weight (see `dampen`). */
+  blockedBefore?: (n: number) => readonly Finding[],
 ): readonly (DampenedRound & { readonly n: number })[] => {
   const out: (DampenedRound & { readonly n: number })[] = [];
   const last = rounds.at(-1)?.n;
@@ -196,6 +198,7 @@ export const dampenRounds = (
       findings: [...round.findings].sort(byId),
       rulings: known,
       priorNeeds: out.map(previous => previous.needs),
+      ...(blockedBefore === undefined ? {} : { blockedBefore: blockedBefore(round.n) }),
       ...(rankedParams === undefined ? {} : { rankedParams }),
     });
     out.push({ ...result, n: round.n });
@@ -265,13 +268,16 @@ export const needsLedger = (input: {
     ...round,
     findings: round.findings.filter(finding => !input.closed.has(finding.id)),
   }));
+  // The pass over EVERYTHING (closed ones included) says which issues were needs before: a closed need that comes back called low is
+  // still a need, so the open pass is told (its own rounds no longer hold the closed finding).
+  const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
   const everything = dampenRounds(
     kept.map(round => ({ ...round, missed: false })),
     input.rulings,
     input.rankedParams,
+    n => judged.filter(round => round.n < n).flatMap(round => round.needs),
   );
   const open = everything.flatMap(round => round.needs.filter(need => !heldByRuling(need, round.n, input.rulings)));
-  const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
   const last = judged.at(-1);
   const openIds = new Set(open.map(need => need.id));
   const merged = everything.flatMap(round =>
@@ -306,10 +312,6 @@ export interface JudgementInput {
   readonly nowMs: number;
   /** Verifiers that have not finished: an unfinished verify is a pending review (it can never pass, and blocks auto-merge). */
   readonly pendingReviewers?: readonly string[];
-  /** How many CHANGES verdicts this run gave before this one, and what was open at the latest of them (the step back compares two snapshots). */
-  readonly judgedBefore?: { readonly count: number; readonly marks: NeedMarks | undefined };
-  /** The design review of this run was already started: the step back fires at most once. */
-  readonly stepBackFired?: boolean;
 }
 
 export interface Judgement {
@@ -324,7 +326,7 @@ export interface Judgement {
 }
 
 /** A short stable digest: a stored snapshot stays small whatever long paths and ids the findings carry. */
-export const digestOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const digestOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /** What the step back compares of the open needs: each issue and each file once, as digests. */
 export const marksOf = (needs: readonly Finding[]): NeedMarks => ({
@@ -332,34 +334,17 @@ export const marksOf = (needs: readonly Finding[]): NeedMarks => ({
   files: [...new Set(needs.flatMap(need => (need.file === undefined ? [] : [digestOf(need.file)])))].sort(),
 });
 
-/** The files the open needs name that the snapshot before did not (by name, sorted): why the loop stepped back. */
-export const unseenFiles = (before: NeedMarks | undefined, needs: readonly Finding[]): readonly string[] => {
-  const known = new Set(before?.files ?? []);
-  return [...new Set(needs.flatMap(need => (need.file === undefined ? [] : [need.file])))]
-    .filter(file => !known.has(digestOf(file)))
-    .sort();
-};
-
 /** The judge and the breaker over a snapshot of the head. Total on parsed input; an input the judge refuses is a bug, so it throws. */
 export const judgeRound = (input: JudgementInput): Judgement => {
   const current = input.ledger.rounds.at(-1);
   const needs = input.ledger.open;
   const trip = evaluateBreaker({
     rounds: input.ledger.rounds.map(round => [...round.needs]),
-    roundCap: input.roundCap ?? 5,
+    roundCap: input.roundCap ?? DEFAULT_ROUND_CAP,
     missedRounds: input.missedRounds,
     ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
     nowMs: input.nowMs,
   });
-  // The breaker is read first and wins: the step back is asked only when nothing tripped.
-  const stepBack =
-    trip === null &&
-    evaluateStepBack({
-      changes: input.judgedBefore?.count ?? 0,
-      before: input.judgedBefore?.marks,
-      current: marksOf(needs),
-      fired: input.stepBackFired === true,
-    }) !== null;
   const parsed = JudgeInputSchema.parse({
     headSha: input.head,
     openNeeds: [...needs],
@@ -378,7 +363,6 @@ export const judgeRound = (input: JudgementInput): Judgement => {
     })),
     pendingReviewers: [...(input.pendingReviewers ?? [])],
     trip,
-    stepBack,
   });
   return { outcome: judge(parsed), trip, round: current, needs, mayArmAutoMerge: mayArmAutoMerge(parsed) };
 };

@@ -11,7 +11,8 @@
  *                  (or FY_READY_SIT=1 asks for it), and the table says which file asked
  *
  * ORDER. P2 (tsc) starts FIRST, at t=0, when the server has room: typecheck.sh counts its slots once, from the load at its start, and
- * with the groups already running that load is our own (one slot, a wait behind any neighbour's typecheck). P1 starts a moment later.
+ * with the groups already running that load is our own (by default one slot, a wait behind any neighbour's typecheck; a server that sets
+ * TYPECHECK_SLOTS=auto leaves the load out and gets up to six). P1 starts a moment later.
  * P3 starts beside P1 only while the 1-minute load average is below the cores, looked at again every 15 s; otherwise it starts when P1
  * ends, in any case (never worse than one after the other). A server with no room at t=0 starts tsc like P3. The table says
  * `waited N s: server full`. The tsc slot (a per-user lock, scripts/local/typecheck-lock.sh) stays with typecheck.sh: this script never

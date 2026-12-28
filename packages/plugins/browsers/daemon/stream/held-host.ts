@@ -65,10 +65,13 @@ export function heldViewerHost(
           frame => {
             const act = async (): Promise<boolean> =>
               (await kernel.act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))).ok;
+            // A PERSON's viewer is still held where a picture is (a value just typed shows), but a lock that only closes the tab to the
+            // FERRET (a sign-in run holds it) must not blind its owner: the act runner stamps what a browser callback asks as the ferret's.
             if (delivery === undefined) {
-              void act()
-                .then(ok => {
-                  if (ok) onFrame(frame);
+              void kernel
+                .act(pageTarget(frame.pageId), 'stream', async () => ({ kind: 'content' as const }))
+                .then(answer => {
+                  if (answer.ok || answer.error.refused === 'input_pending') onFrame(frame);
                 })
                 .catch(() => undefined);
               return;
@@ -104,6 +107,8 @@ export function heldViewerHost(
         },
       };
     },
+    // The pace this screen wishes its page's cast to keep: only the caller that holds the screen is heard (the service refuses another alike).
+    pictureMode: (sessionId, viewerId, castMs) => host.setViewerPace?.(sessionId, { id: viewerId, caller }, castMs),
     dispatchHumanInput: async (sessionId, input, viewerId, page, layout) => {
       if (!mayType) throw new ViewerInputRefused();
       await host.dispatchHumanInput(sessionId, input, { id: viewerId, caller }, page, layout);

@@ -1,6 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  WARDEN_BOOT_LOOK_MAX_MS,
+  WARDEN_BOOT_LOOK_QUIET_MS,
   WARDEN_TRIGGER_DEBOUNCE_MS,
   WARDEN_TRIGGER_MIN_GAP_MS,
   WardenSweepLoop,
@@ -353,6 +355,125 @@ describe('bringing a sweep forward on an event', () => {
 
     // Assert
     should(scheduler.delays).deepEqual([WARDEN_TRIGGER_DEBOUNCE_MS, WARDEN_TRIGGER_MIN_GAP_MS - 10_000]);
+  });
+
+  describe('the look after a computer restart handed ferrets over', () => {
+    it('should look once, 3 s after the last of 24 hand-overs that came over 3 seconds, and see them all', async () => {
+      // Arrange
+      const runner = new RecordingRunner();
+      const scheduler = new ManualScheduler();
+      const loop = new WardenSweepLoop(runner, scheduler);
+      await loop.arm();
+      await settle();
+      const armedCalls = runner.calls.length;
+
+      // Act: a hand-over every 125 ms, 24 of them, then quiet
+      for (let handOver = 0; handOver < 24; handOver += 1) {
+        loop.triggerAfterBoot();
+        scheduler.now += 125;
+      }
+      scheduler.elapse();
+      await settle();
+
+      // Assert: each hand-over moved the one look; exactly one sweep followed
+      should(scheduler.delays).have.length(24);
+      should(scheduler.delays.every(delay => delay === WARDEN_BOOT_LOOK_QUIET_MS)).be.true();
+      should(scheduler.timerCancels).equal(23);
+      should(runner.calls).have.length(armedCalls + 1);
+    });
+
+    it('should look at 15 s after the first hand-over when they never stop, and take the rest in the next look', async () => {
+      // Arrange
+      const runner = new RecordingRunner();
+      const scheduler = new ManualScheduler();
+      const loop = new WardenSweepLoop(runner, scheduler);
+      await loop.arm();
+      await settle();
+      const armedCalls = runner.calls.length;
+
+      // Act: one every 2 s for 14 s, and the look comes at 15 s however many more would follow
+      for (let elapsed = 0; elapsed <= 14_000; elapsed += 2_000) {
+        loop.triggerAfterBoot();
+        scheduler.now += 2_000;
+      }
+      scheduler.elapse();
+      await settle();
+      const first = runner.calls.length - armedCalls;
+      loop.triggerAfterBoot();
+
+      // Assert: the 8th hand-over (at 14 s) was cut to the 1 s left of the 15 s; the one after the look opens a new window of 3 s
+      should(scheduler.delays.slice(0, 8)).deepEqual([3_000, 3_000, 3_000, 3_000, 3_000, 3_000, 3_000, 1_000]);
+      should(scheduler.delays.at(-1)).equal(WARDEN_BOOT_LOOK_QUIET_MS);
+      should(first).equal(1);
+      should(WARDEN_BOOT_LOOK_MAX_MS).equal(15_000);
+    });
+
+    it('should work again for a second restart a minute later', async () => {
+      // Arrange
+      const scheduler = new ManualScheduler();
+      const loop = new WardenSweepLoop(new RecordingRunner(), scheduler);
+      await loop.arm();
+      loop.triggerAfterBoot();
+      scheduler.elapse();
+      scheduler.now += 60_000;
+
+      // Act
+      const again = loop.triggerAfterBoot();
+
+      // Assert
+      should(again).be.true();
+      should(scheduler.delays).deepEqual([WARDEN_BOOT_LOOK_QUIET_MS, WARDEN_BOOT_LOOK_QUIET_MS]);
+    });
+
+    it('should keep the gap of an ordinary event after it, and not use up the gap of one before it', async () => {
+      // Arrange: an ordinary event sweep at the start
+      const scheduler = new ManualScheduler();
+      const loop = new WardenSweepLoop(new RecordingRunner(), scheduler);
+      await loop.arm();
+      loop.trigger();
+      scheduler.elapse();
+      scheduler.now += 20_000;
+      loop.triggerAfterBoot();
+      scheduler.elapse();
+      scheduler.now += 10_000;
+
+      // Act: an ordinary event 30 s after the ordinary sweep, 10 s after the boot look
+      loop.trigger();
+
+      // Assert: it still waits what is left of ITS gap (60 s - 30 s), and the boot look did not move it
+      should(scheduler.delays.at(-1)).equal(WARDEN_TRIGGER_MIN_GAP_MS - 30_000);
+    });
+
+    it('should not wait the gap of an ordinary event for the boot look, and should be ignored before the loop is armed', async () => {
+      // Arrange
+      const scheduler = new ManualScheduler();
+      const loop = new WardenSweepLoop(new RecordingRunner(), scheduler);
+      should(loop.triggerAfterBoot()).be.false();
+      await loop.arm();
+      loop.trigger();
+      scheduler.elapse();
+      scheduler.now += 1_000;
+
+      // Act: a hand-over 1 s after an ordinary sweep
+      loop.triggerAfterBoot();
+
+      // Assert: 3 s, not the 59 s the ordinary gap would have asked for
+      should(scheduler.delays.at(-1)).equal(WARDEN_BOOT_LOOK_QUIET_MS);
+    });
+
+    it('should drop a look that is waiting when the loop is disarmed', async () => {
+      // Arrange
+      const scheduler = new ManualScheduler();
+      const loop = new WardenSweepLoop(new RecordingRunner(), scheduler);
+      const disarm = await loop.arm();
+      loop.triggerAfterBoot();
+
+      // Act
+      disarm();
+
+      // Assert
+      should(scheduler.timerCancels).equal(1);
+    });
   });
 
   it('should swallow a failed event sweep', async () => {

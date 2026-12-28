@@ -28,11 +28,12 @@
 import { daemonOfClient, useEveryDaemon } from '@ferretry/app';
 import { readPress } from '@ferretry/app/ui';
 import { forgetSetupScanAhead, readSetupScanAhead } from './machine-scan.ts';
+import { useGithubAccountRead } from './github-account-read.ts';
 import { type RuntimesRead, useRuntimesRead, withRuntimesRead } from './runtimes-made.ts';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import type { StepSegmentMemory } from '@ferretry/kernel/contract';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import {
   flattenFlow,
@@ -46,9 +47,19 @@ import {
 } from '../../lib/index.ts';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater } from './client-later.ts';
-import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
+import { finishingOf, PROJECTS_PLUGIN } from './finishing.ts';
+import { nowSaved, readNotSaved } from './not-saved.ts';
+import {
+  forgetProjectDraft,
+  markProjectSetupShown,
+  PROJECT_SETUP_STEP,
+  settleProjectSetup,
+  unfinishedProjectSetup,
+} from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
+import { useAway } from './use-away.ts';
+import { useHeldWalkedSteps, withWalkedSteps } from './walked-steps.ts';
 import {
   advance,
   AGENTS_KEY,
@@ -137,6 +148,8 @@ export interface SetupFlow {
   readonly upcoming: readonly FlowStep[];
   readonly canBack: boolean;
   readonly progress: ProgressRead | undefined;
+  /** The steps walked in the /start stepper, held from when this setup opened: Express draws them in front of its own bar too. */
+  readonly walked: readonly string[];
   /** Every answer the machine did not take, oldest first; one entry per step. */
   readonly unsaved: readonly Unsaved[];
   /** The move counter of this run: pass it back with `next`, `back`, `later` and `skip` so a stale page's call is ignored. */
@@ -163,6 +176,14 @@ export interface SetupFlow {
   readonly runtimesRead: RuntimesRead;
   /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
   readonly toSettle: readonly FlowStep[];
+  /** Defaults whose save failed while the machine was away are about to run again. */
+  readonly redoing: boolean;
+  /** Try again was pressed and waits for a default that still runs. */
+  readonly retrying: boolean;
+  /** How many answers were sent to the machine and are not answered yet. */
+  readonly unheard: number;
+  /** The steps the machine has not said are saved: still to settle, sent and not answered, or a default that was left for later. */
+  readonly notSaved: readonly FlowStep[];
   /** A defaulted step ended: record it (done, found, skipped or left for later). */
   readonly settled: (step: FlowStep, how: Settled, wrote: boolean) => void;
   /** The person pressed Change on a default's closing row (see the closing page). */
@@ -171,8 +192,10 @@ export interface SetupFlow {
   readonly offers: readonly FlowStep[];
   /** Tries every unsaved answer again. */
   readonly retrySave: () => void;
-  /** Tries one step's unsaved answer again. */
-  readonly retryStep: (key: string) => void;
+  /** The machine has not been online for a while. */
+  readonly away: boolean;
+  /** The name of the machine being set up. */
+  readonly machine: string | undefined;
 }
 
 export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFlow {
@@ -205,27 +228,43 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     direction: 'forward',
     visit: 0,
   });
+  const targetRow = rows.find(row => row.daemon === target);
+  // Back after it was away: the answers it did not take are sent again (use-answers.ts), so the closing page goes on by itself.
+  const { away, returns, open } = useAway(targetRow?.online ?? false, targetRow?.locked ?? false);
   const {
     failed,
     outcomes,
     applied,
+    answered: answeredInRun,
+    unheard,
+    left,
+    pressed,
+    redo,
+    maySend,
     answeredOf,
     answeredKeys,
     sendDaemon,
     answer,
     settled,
     tookOver,
-    retryStep,
     retrySave,
     reset,
-  } = useAnswers(client, target, env);
+  } = useAnswers(client, target, env, { returns, open });
   /** The run as the last render saw it (for guards that must not wait for the next render). */
   const runNow = useRef<RunState | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
   /** Bumped when a segment's memory changes, so the page counter (which reads it) is drawn again. */
   const [, setMemoryRead] = useState(0);
+  /** The run this page takes over from one the shell drew before it, while that one was finishing (finishing.ts). */
+  const [resumed] = useState(() => finishingOf(target));
   /** Segment memory: per plugin, this run only, never stored. */
-  const memory = useRef(new Map<string, StepSegmentMemory>());
+  const memory = useRef(
+    new Map<string, StepSegmentMemory>(
+      resumed === undefined ? [] : [[PROJECTS_PLUGIN, { openHref: resumed.href, firstFerretId: resumed.ferret }]],
+    ),
+  );
+  /** The machine and attempt whose plan was read: a machine that is gone for a moment and comes back is not read again. */
+  const planRead = useRef<string | undefined>(undefined);
   /** The pages the end of the run already told the machine about (a page still marked not needed when the run ends). */
   const toldAtEnd = useRef(new Set<string>());
   /** The pages truly drawn in this run: an offer page is walked only after one of them (`passesOffer`). */
@@ -233,7 +272,6 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const stage = useRef(loading);
   stage.current = loading;
   runNow.current = run;
-  const targetRow = rows.find(row => row.daemon === target);
   const targetReady = targetRow !== undefined;
 
   // C59 O8-4 / O8-15: the machine's own Claude Code and Codex setup (tools, logins, runtimes, versions) is read ONCE, the moment
@@ -254,6 +292,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   // One read of every paired machine, once the machine being set up can be reached.
   useEffect(() => {
     if (target === undefined || !targetReady) return;
+    const plan = `${target}\n${attempt}`;
+    // Read again, the run would begin again: its answers, and what it still has to save, would be gone.
+    if (planRead.current === plan) return;
     let live = true;
     setLoading({ kind: 'loading' });
     // Try again is the person's own act: its read may raise the passkey prompt a first, quiet read must not. Only the
@@ -299,14 +340,22 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       const pages = pagesOf(flow);
       const later = readLater(env.current.storage());
       const answered = answeredBefore(pages, later, flow.harnesses);
+      // A default an earlier run could not save is still named to the person (not-saved.ts): opening the setup runs its save again.
+      const named = readNotSaved().get(mine.daemon);
+      const owed = (step: FlowStep): boolean =>
+        named?.has(step.key) === true && (step.phase === 'client' || step.state === 'later');
       const unaskedAnswered = new Set(
         [...unaskedSteps(flow.daemon), ...unaskedSteps(flow.client)]
-          .filter(step => isAnsweredBefore(step, later))
+          .filter(step => isAnsweredBefore(step, later) && !owed(step))
           .map(step => step.key),
       );
       if (!live) return;
+      // An answer can be saved while only its reply was lost, or finished on another device: the machine says it here.
+      for (const { plugin, id, state } of landed.get(mine.daemon)?.steps ?? [])
+        if (state !== 'pending' && state !== 'later') nowSaved(mine.daemon, `${plugin}.${id}`);
       setLoading({ kind: 'ready', flow, pages, answered, unaskedAnswered, journey: address.journey });
-      setRun(startRun(pages, answered));
+      planRead.current = plan;
+      setRun(resumed === undefined ? startRun(pages, answered) : finishRun(startRun(pages, answered), pages, answered));
       reset();
       toldAtEnd.current = new Set();
       drawn.current = new Set();
@@ -317,7 +366,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     return () => {
       live = false;
     };
-  }, [target, targetReady, attempt, address.journey, reset]);
+  }, [target, targetReady, attempt, address.journey, reset, resumed]);
 
   const ready = loading.kind === 'ready' ? loading : undefined;
   const pages = ready?.pages ?? [];
@@ -341,7 +390,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const shown = useCallback(
     (step: FlowStep): void => {
       drawn.current.add(step.key);
-      if (step.key === PROJECT_SETUP_STEP && target !== undefined)
+      if ((step.key === PROJECT_SETUP_STEP || isOffer(step.key)) && target !== undefined)
         markProjectSetupShown(env.current.storage(), target, env.current.now());
     },
     [target],
@@ -387,7 +436,10 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   useEffect(() => {
     if (run.at !== END) return;
     // Before the steps are read the run sits at END too: only a run that was read and has ended forgets the project draft.
-    if (target !== undefined && ready !== undefined) forgetProjectDraft(env.current.storage(), target);
+    if (target !== undefined && ready !== undefined) {
+      forgetProjectDraft(env.current.storage(), target);
+      settleProjectSetup(env.current.storage(), target, env.current.now());
+    }
     for (const key of run.notNeeded) {
       const step = pages.find(candidate => candidate.key === key);
       // A page that holds an answer (before the run or during it) keeps it: `skipped` would replace its found / done state.
@@ -399,11 +451,25 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   }, [run.at, run.notNeeded, pages, answered, sendDaemon, answeredOf, target, ready]);
 
   // The closing summary ticks Runtimes only when the machine has a runtime (runtimes-made.ts).
-  const runtimesRead = useRuntimesRead(targetRow?.client, run.at === END);
+  const runtimesRead = useRuntimesRead(targetRow?.client, run.at === END, returns);
+  // The small "Connect GitHub" card goes when an account is already there (github-account-read.ts).
+  const githubRead = useGithubAccountRead(targetRow?.client, run.at === END, returns);
 
   // An offer reached with nothing drawn before it (a finished setup whose project page passed itself over) is passed over too.
   // It is decided here, before the page is drawn (a page draws, and so counts as drawn, the moment it mounts), and kept by the effect.
-  const offerPassed = run.at !== END && passesOffer(run.at, drawn.current);
+  // The device left project setup unfinished on this machine (read once per machine, before this run writes its own mark).
+  const resumedHere = useMemo(
+    () => target !== undefined && unfinishedProjectSetup(env.current.storage()) === target,
+    [target],
+  );
+  const offerPassed =
+    run.at !== END &&
+    passesOffer(
+      run.at,
+      drawn.current,
+      resumedHere,
+      pages.some(page => page.key === PROJECT_SETUP_STEP && !answered.has(page.key) && !passedOver(run).has(page.key)),
+    );
   const live = offerPassed ? markNotNeeded(run, pages, answered, run.at) : run;
   runNow.current = live;
   useEffect(() => {
@@ -412,12 +478,52 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
 
   const unasked = ready === undefined ? [] : [...unaskedSteps(ready.flow.daemon), ...unaskedSteps(ready.flow.client)];
   const unaskedAnswered = ready?.unaskedAnswered ?? new Set<string>();
-  /** Not yet answered: before the run, and in it (the ref is set the moment an answer is made, before its record lands). */
+  /** Not yet answered: before the run, and in it (from the moment an answer is made, before its record lands). State only: see use-answers.ts. */
   const unsettled = (step: FlowStep): boolean =>
-    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && answeredOf(step.key) === undefined;
+    !unaskedAnswered.has(step.key) && !(step.key in outcomes) && !answeredInRun.has(step.key);
   const toSettle =
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
-  const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
+  // Back after it was away, or Try again was pressed: the defaults whose save failed are run once more, before the page goes on. Never
+  // beside one that still runs: the host that draws it keeps what ended, and would not run a step it has seen end.
+  const [redone, setRedone] = useState(0);
+  const redoing =
+    (pressed || (returns !== redone && open)) &&
+    toSettle.length === 0 &&
+    left.size > 0 &&
+    ![...left.keys()].some(key => unheard.has(key));
+  useEffect(() => {
+    if (!redoing) return;
+    if (pressed) {
+      setRedone(returns);
+      redo();
+      return;
+    }
+    let live = true;
+    void maySend().then(may => {
+      if (!live) return;
+      setRedone(returns);
+      if (may) redo();
+    });
+    return () => {
+      live = false;
+    };
+  }, [redoing, pressed, returns, maySend, redo]);
+  // The small "Connect GitHub" card on the last page: only for a person who skipped the page or never saw it (a finished setup
+  // passed it over), never for one who answered it. The page is a real page of the run now; an `asked: false` offer still counts.
+  const offers = [...pages, ...unasked].filter(
+    (step, index, all) =>
+      isOffer(step.key) &&
+      // No card while the read is out (it would be drawn and go): it comes with the answer "none" or "unknown".
+      !(step.key === 'projects.github' && (githubRead === 'there' || githubRead === 'reading')) &&
+      all.findIndex(other => other.key === step.key) === index &&
+      !answered.has(step.key) &&
+      (unsettled(step) || outcomes[step.key] === 'later' || outcomes[step.key] === 'skipped'),
+  );
+  const notSaved = [
+    ...toSettle,
+    ...unheard.values(),
+    ...unasked.filter(step => outcomes[step.key] === 'later' && !isOffer(step.key) && !unheard.has(step.key)),
+  ];
   const page = pages.find(candidate => candidate.key === live.at);
   const hidden = passedOver(live);
   const firstAfter = page === undefined ? live : advance(live, pages, answered);
@@ -429,7 +535,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     );
   const memoryOf = (plugin: string) => memory.current.get(plugin) ?? {};
   const picked = pickedOf(memoryOf('onboarding'));
-  const progress =
+  // The steps walked in the /start stepper: held from when this setup opened, so ten idle minutes on one page cannot take them away.
+  const walked = useHeldWalkedSteps(page?.key);
+  const progress = withWalkedSteps(
     ready === undefined || page === undefined
       ? undefined
       : progressOf(
@@ -452,7 +560,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
               .map(candidate => candidate.key),
           ]),
           page.key,
-        );
+        ),
+    walked,
+  );
   return {
     loading: loading.kind,
     flow: ready?.flow,
@@ -463,6 +573,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     upcoming,
     canBack: live.trail.some(key => !hidden.has(key)),
     progress,
+    walked,
     unsaved: Object.values(failed),
     visit: live.visit,
     target,
@@ -504,10 +615,15 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     ),
     runtimesRead,
     toSettle,
+    redoing,
+    retrying: pressed,
+    unheard: unheard.size,
+    notSaved,
     settled,
     tookOver,
     offers,
     retrySave,
-    retryStep,
+    away,
+    machine: targetRow?.machine,
   };
 }

@@ -27,8 +27,8 @@ const source = (over: Over = {}): AccountMoveSummary =>
   });
 const stopped = (over: Over = {}): AccountMoveSummary => source({ state: 'stopped', ...over });
 
-const ATOMI = chosenAccount('codex-auto-atomi', 'codex', {
-  displayName: 'Atomi Codex',
+const ACORN = chosenAccount('codex-auto-acorn', 'codex', {
+  displayName: 'Acorn Codex',
   defaultModel: 'gpt-5.6-terra',
   models: [
     { id: 'gpt-5.6-terra', available: true },
@@ -69,7 +69,7 @@ const show = async (over: Partial<ChangeAccountProps> & { move?: MoveFerret } = 
         seen.cancels += 1;
       }}
       onMoved={next => seen.moved.push(next)}
-      slot={fakeSlot([LOGE, ATOMI])}
+      slot={fakeSlot([LOGE, ACORN])}
       summary={source()}
       {...rest}
       {...props}
@@ -124,7 +124,7 @@ const datalist = (root: HTMLElement): readonly (string | null)[] =>
 
 describe('moveRequestKey', () => {
   it('is stable for one target and distinct for every field a reader can change', () => {
-    const target = { agent: 'codex-auto-atomi', model: 'gpt-5.6-sol', allowContextDowngrade: false } as const;
+    const target = { agent: 'codex-auto-acorn', model: 'gpt-5.6-sol', allowContextDowngrade: false } as const;
     expect(moveRequestKey('f1', target)).toBe(moveRequestKey('f1', { ...target }));
     expect(moveRequestKey('f1', target)).not.toBe(moveRequestKey('f1', { ...target, agent: 'codex-auto-loge' }));
     expect(moveRequestKey('f1', target)).not.toBe(moveRequestKey('f1', { ...target, model: 'other' }));
@@ -153,25 +153,25 @@ describe('ChangeAccount', () => {
 
   it('hands the account slot the ferret’s own harness, and lets the slot propose the wrapper', async () => {
     const log: SlotLog = { fields: [] };
-    const { root, seen } = await show({ slot: fakeSlot([LOGE, ATOMI], log) });
+    const { root, seen } = await show({ slot: fakeSlot([LOGE, ACORN], log) });
     expect(log.fields[0]?.harness).toBe('codex');
     expect(log.fields[0]?.value).toBe('codex-auto-loge');
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await review(root);
     await press(root, 'Move and relaunch');
-    expect(seen.moves[0]?.target.agent).toBe('codex-auto-atomi');
+    expect(seen.moves[0]?.target.agent).toBe('codex-auto-acorn');
   });
 
   it('submits one normalised target for the ferret, then reports the authoritative summary', async () => {
-    const moved = stopped({ runtime: 'codex-auto-atomi' });
+    const moved = stopped({ runtime: 'codex-auto-acorn' });
     const { root, seen } = await show({ move: async () => moved, summary: stopped() });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await setValue(modelField(root), '   ');
     await review(root);
     expect(control(root, 'Relaunch on selected runtime')).toBeDefined();
     await press(root, 'Relaunch on selected runtime');
 
-    expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-atomi', allowContextDowngrade: false }]);
+    expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-acorn', allowContextDowngrade: false }]);
     expect(typeof seen.moves[0]?.requestId).toBe('string');
     expect(seen.moved).toEqual([moved]);
   });
@@ -187,7 +187,7 @@ describe('ChangeAccount', () => {
 
   it('says the window is unknown for a model whose name states none, and never guesses a smaller one', async () => {
     const { root } = await show();
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await setValue(modelField(root), 'gpt-5.6-terra');
     expect(text(root)).toContain('Context window: unknown here');
     expect(text(root)).not.toContain('200,000');
@@ -197,13 +197,13 @@ describe('ChangeAccount', () => {
 
   it('says nothing about the window when the model stays the same, even though its name states none', async () => {
     const { root } = await show();
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     expect(text(root)).not.toContain('Context window: unknown');
   });
 
   it('says nothing about the window when both sides state it', async () => {
     const { root } = await show();
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await setValue(modelField(root), 'gpt-5.6-terra[1m]');
     expect(text(root)).not.toContain('Context window: unknown');
     expect(text(root)).not.toContain('This appears to reduce');
@@ -234,14 +234,14 @@ describe('ChangeAccount', () => {
         calls.push(target);
         if (calls.length === 1) {
           throw refusal(
-            'codex-auto-atomi serves gpt-5.6-terra with a 200000-token window and this session is running in 1000000',
+            'codex-auto-acorn serves gpt-5.6-terra with a 200000-token window and this session is running in 1000000',
             'context_downgrade_refused',
           );
         }
         return moved;
       },
     });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await setValue(modelField(root), 'gpt-5.6-terra');
     await review(root);
     await press(root, 'Move and relaunch');
@@ -256,8 +256,8 @@ describe('ChangeAccount', () => {
     await press(root, 'Move with smaller window');
 
     expect(calls).toEqual([
-      { agent: 'codex-auto-atomi', model: 'gpt-5.6-terra', allowContextDowngrade: false },
-      { agent: 'codex-auto-atomi', model: 'gpt-5.6-terra', allowContextDowngrade: true },
+      { agent: 'codex-auto-acorn', model: 'gpt-5.6-terra', allowContextDowngrade: false },
+      { agent: 'codex-auto-acorn', model: 'gpt-5.6-terra', allowContextDowngrade: true },
     ]);
     expect(seen.moved).toEqual([moved]);
   });
@@ -265,10 +265,10 @@ describe('ChangeAccount', () => {
   it('offers the daemon-suggested 1M model without silently accepting a downgrade', async () => {
     const { root } = await show({
       move: async () => {
-        throw refusal('codex-auto-atomi serves gpt-5.6-terra with a 200000-token window', 'context_downgrade_refused');
+        throw refusal('codex-auto-acorn serves gpt-5.6-terra with a 200000-token window', 'context_downgrade_refused');
       },
     });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await setValue(modelField(root), 'gpt-5.6-terra');
     await review(root);
     await press(root, 'Move and relaunch');
@@ -310,7 +310,7 @@ describe('ChangeAccount', () => {
         return stopped();
       },
     });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await review(root);
     await press(root, 'Move and relaunch');
 
@@ -330,7 +330,7 @@ describe('ChangeAccount', () => {
         throw refusal('no account named missing', 'unknown_agent');
       },
     });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await review(root);
     await press(root, 'Move and relaunch');
 
@@ -350,7 +350,7 @@ describe('ChangeAccount', () => {
         throw forbidden;
       },
     });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await review(root);
     await press(root, 'Move and relaunch');
     expect(text(root)).toContain('this device may not use the fleet capability');
@@ -362,7 +362,7 @@ describe('ChangeAccount', () => {
       resolveFirst = resolve;
     });
     const { root, seen, rerender } = await show({ move: () => pending });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await review(root);
     const action = control(root, 'Move and relaunch');
     await interact(() => {
@@ -392,7 +392,7 @@ describe('ChangeAccount', () => {
         throw refusal('in-flight work refuses this move', 'move_refused');
       },
     });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await review(root);
     await press(root, 'Move and relaunch');
     await press(root, 'Retry safety check');
@@ -418,7 +418,7 @@ describe('ChangeAccount', () => {
 
   it('offers the chosen account’s available models as suggestions without writing one', async () => {
     const { root, seen } = await show({ summary: stopped({ model: undefined }) });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
 
     expect(modelField(root).value).toBe('');
     expect(datalist(root)).toEqual(['gpt-5.6-terra', 'gpt-5.6-sol']);
@@ -426,12 +426,12 @@ describe('ChangeAccount', () => {
     await review(root);
     await press(root, 'Relaunch on selected runtime');
     // Blank stays blank: the daemon resolves the account's own default.
-    expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-atomi', allowContextDowngrade: false }]);
+    expect(seen.moves.map(move => move.target)).toEqual([{ agent: 'codex-auto-acorn', allowContextDowngrade: false }]);
   });
 
   it('drops the previous account’s suggestions as soon as the wrapper is typed over', async () => {
     const seenFields: { onValueChange: (next: string) => void }[] = [];
-    const base = fakeSlot([LOGE, ATOMI]);
+    const base = fakeSlot([LOGE, ACORN]);
     const { root } = await show({
       summary: stopped({ model: undefined }),
       slot: field => {
@@ -439,7 +439,7 @@ describe('ChangeAccount', () => {
         return base(field);
       },
     });
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     expect(datalist(root)).toEqual(['gpt-5.6-terra', 'gpt-5.6-sol']);
     await interact(() => seenFields.at(-1)?.onValueChange('codex-auto-elsewhere'));
     expect(datalist(root)).toEqual([]);
@@ -447,7 +447,7 @@ describe('ChangeAccount', () => {
 
   it('resets its draft when another ferret is shown', async () => {
     const { root, rerender } = await show();
-    await pickAccount(root, 'codex-auto-atomi');
+    await pickAccount(root, 'codex-auto-acorn');
     await setValue(modelField(root), 'something-else');
     await rerender({ summary: source({ id: 'another-ferret', model: 'gpt-5.6-terra' }) });
     expect(modelField(root).value).toBe('gpt-5.6-terra');

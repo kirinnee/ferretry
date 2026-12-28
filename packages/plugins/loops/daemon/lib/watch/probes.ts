@@ -47,6 +47,11 @@ export interface ProbeDeps {
   readonly place: (ferret: FerretId, command: readonly string[]) => Promise<Result<readonly string[], string>>;
   /** The lead's own work folder, as a fenced root handle. */
   readonly work: (ferret: FerretId) => RootHandle;
+  /**
+   * Asked DIRECTLY before a launch or a read, with the folder the run is about to use: is this still the watch, the start, the lead
+   * and the folder the owner approved? Anything else, or a question that cannot be answered, is `false` and nothing runs.
+   */
+  readonly confirm: (approved: ApprovedWatch, folder: string) => Promise<boolean>;
   readonly github: GithubReader | undefined;
 }
 
@@ -174,11 +179,11 @@ export class ProbeRunner {
     try {
       switch (probe.kind) {
         case 'command':
-          return await this.child(approved.lead, ['sh', '-c', probe.target], probe, signal, finish, 'tail');
+          return await this.child(approved, ['sh', '-c', probe.target], probe, signal, finish, 'tail');
         case 'http':
-          return await this.child(approved.lead, httpArgv(probe), probe, signal, finish, 'http');
+          return await this.child(approved, httpArgv(probe), probe, signal, finish, 'http');
         case 'file':
-          return await this.file(approved.lead, probe, finish);
+          return await this.file(approved, probe, signal, finish);
         case 'github':
           return await this.github(probe, signal, finish);
       }
@@ -189,17 +194,22 @@ export class ProbeRunner {
   }
 
   private async child(
-    lead: FerretId,
+    approved: ApprovedWatch,
     argv: readonly string[],
     probe: Probe,
     signal: AbortSignal,
     finish: (status: Observation['status'], rest?: Omit<Observation, 'at' | 'status'>) => ProbeRun,
     clip: 'tail' | 'http',
   ): Promise<ProbeRun> {
+    const { lead } = approved;
     const folder = this.deps.work(lead).resolve('');
     if (!folder.ok) return finish('error');
     const placed = await this.deps.place(lead, argv);
     if (!placed.ok || placed.value.length === 0) return finish('error');
+    // The last question before the launch (the preparation above awaited): the same watch, start, lead and folder, and no stop since.
+    // Nothing awaits between this answer and `start`, so what was confirmed is what runs.
+    if (signal.aborted || !(await this.deps.confirm(approved, folder.value))) return finish('error');
+    if (signal.aborted) return finish('error');
     const [program, ...args] = placed.value as readonly [string, ...string[]];
     const handle = this.deps.spawn.start(program, args, {
       cwd: folder.value,
@@ -297,15 +307,23 @@ export class ProbeRunner {
   }
 
   private async file(
-    lead: FerretId,
+    approved: ApprovedWatch,
     probe: Probe,
+    signal: AbortSignal,
     finish: (status: Observation['status'], rest?: Omit<Observation, 'at' | 'status'>) => ProbeRun,
   ): Promise<ProbeRun> {
-    const root = this.deps.work(lead);
+    const root = this.deps.work(approved.lead);
+    const folder = root.resolve('');
     const path = root.resolve(probe.target);
-    if (!path.ok) return finish('error');
+    if (!folder.ok || !path.ok) return finish('error');
+    if (signal.aborted || !(await this.deps.confirm(approved, folder.value))) return finish('error');
     const stat = await root.stat(path.value);
     if (stat === undefined || stat.kind !== 'file' || stat.size > MAX_PROBE_FILE_BYTES) return finish('error');
+    // The last question again, directly before the read (the stat above awaited): a watch stopped or changed since is read by nobody.
+    // Nothing awaits between this answer and the start of the read.
+    if (signal.aborted || !(await this.deps.confirm(approved, folder.value))) return finish('error');
+    // Cancelled while the approval was being confirmed: nothing is read.
+    if (signal.aborted) return finish('error');
     const text = await root.readText(path.value, MAX_PROBE_FILE_BYTES);
     return finish('ok', decide(clipTail(text), {}));
   }

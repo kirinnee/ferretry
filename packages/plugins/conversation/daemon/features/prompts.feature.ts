@@ -1,6 +1,7 @@
 import { PromptAsks, type PromptRoster } from '../prompts/adapters/prompt-asks.ts';
 import { StatePromptRecords } from '../prompts/adapters/state-prompt-records.ts';
-import type { PromptRead } from '../prompts/lib/prompt-wait.ts';
+import { type PromptRead, questionStands } from '../prompts/lib/prompt-wait.ts';
+import { QUESTION_ANSWERED_STATE, QUESTION_STATE } from '../../contract/index.ts';
 import { parseSessionId } from '../seams/ferret-id.ts';
 import type { ConversationFeature } from './types.ts';
 
@@ -18,6 +19,11 @@ export default {
       async ferret => (await ferrets.prompt?.(parseSessionId(ferret))) as PromptRead | undefined,
       new StatePromptRecords(kernel.state),
       message => kernel.log.warn(message),
+      () => Date.parse(kernel.clock.now()),
+      async ferret => {
+        const stored = await kernel.state.read(QUESTION_STATE, ferret);
+        return questionStands(stored, await kernel.state.read(QUESTION_ANSWERED_STATE, ferret));
+      },
     );
     /** Said once until the ferret list reads again, not on every 2 s look. */
     let promptRosterFailing = false;
@@ -33,6 +39,7 @@ export default {
             name: ferret.name,
             unnamed: ferret.unnamed,
             state: ferret.state,
+            ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
           }));
           const known = new Set<string>(live.map(ferret => ferret.id));
           const owed = (await promptAsks.owed()).filter(id => !known.has(id));

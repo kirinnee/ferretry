@@ -5,11 +5,18 @@
  * moves the flow on. A refusal says one sentence and stays.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import { RuntimeCatalogSchema, SetupScanSchema } from '@ferretry/plugin-runtimes/contract';
+import { interact, type Mounted, mount, must, settleUntil, WithSlotPanels } from '@ferretry/app/testing';
+import { MESSAGE_BOX_SLOT, type MessageBoxSlotProps } from '@ferretry/core-ferrets/contract';
+import type { ReactElement, ReactNode } from 'react';
+import {
+  RuntimeCatalogSchema,
+  RuntimeLabelSchema,
+  SetupScanSchema,
+  WITH_NAMES,
+} from '@ferretry/plugin-runtimes/contract';
 import { FirstFerretStep } from '../../../app/views/first-ferret-step.tsx';
 import { attemptKey } from '../../../app/views/first-ferret-model.ts';
-import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, emit, PROJECT, refusal, scripted } from './support/client.ts';
 import { stepRecorder } from './support/step-recorder.ts';
 
 const SCAN = 'GET /v1/runtimes/setup/scan';
@@ -64,7 +71,11 @@ const CODEX = runtime('codex-default', 'codex');
 
 const home = { path: '/home/k', crumbs: [{ name: '~', path: '/home/k' }], entries: [], truncated: false };
 
-const open = async (routes: Record<string, unknown>, calls: Call[] = []) => {
+const open = async (
+  routes: Record<string, unknown>,
+  calls: Call[] = [],
+  wrap: (node: ReactElement) => ReactElement = node => node,
+) => {
   const recorder = stepRecorder('client');
   const client = scripted(
     {
@@ -78,7 +89,7 @@ const open = async (routes: Record<string, unknown>, calls: Call[] = []) => {
     },
     calls,
   );
-  const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+  const mounted = await mount(wrap(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />));
   await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
   return { recorder, mounted, calls };
 };
@@ -100,6 +111,220 @@ const chosenRow = (mounted: Mounted): string | undefined =>
 const forget = (): void => globalThis.localStorage?.clear();
 beforeEach(forget);
 afterEach(forget);
+
+describe('the First ferret step follows a tool that becomes ready while it is open', () => {
+  it('offers the second tool once the machine says its runtimes moved, keeping the prompt and the quiet reads (red before: read once)', async () => {
+    const calls: Call[] = [];
+    let ready = catalog(CLAUDE);
+    const recorder = stepRecorder('client');
+    const client = scripted(
+      {
+        [SCAN]: scan(['/work/atlas']),
+        [RUNTIMES]: () => ready,
+        [LIST]: [],
+        [FOLDERS]: home,
+      },
+      calls,
+    );
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
+    expect(mounted.container.querySelector('[data-first-ferret-runtime]')).toBeNull();
+    // Something is typed: it must stay.
+    const box = prompt(mounted);
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'my own first job');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    ready = catalog(CLAUDE, CODEX);
+    const before = calls.filter(call => call.route === RUNTIMES).length;
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-first-ferret-runtime]') !== null,
+      'the tool dropdown, now that two tools are ready',
+      interact,
+    );
+    const again = calls.filter(call => call.route === RUNTIMES);
+    expect(again.length).toBeGreaterThan(before);
+    // The background read is quiet, and the scan (the folders) is not read again.
+    expect(again.at(-1)?.quiet).toBe(true);
+    expect(calls.filter(call => call.route === SCAN)).toHaveLength(1);
+    expect(prompt(mounted).value).toBe('my own first job');
+    await mounted.unmount();
+  });
+});
+
+describe('the First ferret step: an event during the first read', () => {
+  const held = (later: () => unknown) => {
+    let release: () => void = () => undefined;
+    const open = new Promise<void>(resolve => (release = resolve));
+    let asked = 0;
+    return {
+      route: async () => {
+        asked += 1;
+        if (asked === 1) {
+          await open;
+          return catalog(CLAUDE);
+        }
+        return later();
+      },
+      asked: () => asked,
+      release: () =>
+        interact(async () => {
+          release();
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }),
+    };
+  };
+  const mountHeld = async (later: () => unknown) => {
+    const recorder = stepRecorder('client');
+    const run = held(later);
+    const client = scripted({ [SCAN]: scan(['/work/atlas']), [RUNTIMES]: run.route, [LIST]: [], [FOLDERS]: home });
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
+    return { recorder, run, client, mounted };
+  };
+
+  it('the event answers FIRST: the first read lands with ITS list (two tools), not the older one (red before: the event answer was dropped)', async () => {
+    const { recorder, run, client, mounted } = await mountHeld(() => catalog(CLAUDE, CODEX));
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => run.asked() === 2, 'the event read is asked', interact);
+    await run.release();
+    await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
+    expect(
+      mounted.container.querySelector('[data-first-ferret-runtime]'),
+      'two tools are ready: the dropdown',
+    ).not.toBeNull();
+    // The folders the first read found are kept.
+    expect(mounted.container.textContent).toContain('atlas');
+    await mounted.unmount();
+  });
+
+  it('the event read FAILS while the first is on its way: the first answer is drawn', async () => {
+    const { recorder, run, client, mounted } = await mountHeld(() => refusal(502, 'relay dropped'));
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => run.asked() === 2, 'the event read is asked', interact);
+    await run.release();
+    await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
+    expect(mounted.container.querySelector('[data-first-ferret-failed]')).toBeNull();
+    expect(mounted.container.textContent).toContain('atlas');
+    await mounted.unmount();
+  });
+});
+
+describe('the First ferret step that already says it FAILED hears the tools come back', () => {
+  const gate = () => {
+    let open: () => void = () => undefined;
+    const promise = new Promise<void>(resolve => (open = resolve));
+    return { promise, open };
+  };
+  const failed = (mounted: Mounted) => mounted.container.querySelector('[data-first-ferret-failed]');
+  const dropdown = (mounted: Mounted) => mounted.container.querySelector('[data-first-ferret-runtime]');
+  const turns = () => interact(async () => new Promise(resolve => setTimeout(resolve, 10)));
+
+  it('(a) the first read failed, then the machine says its runtimes moved: tools and folders are drawn, no press (red before: the failure stayed)', async () => {
+    const calls: Call[] = [];
+    let asked = 0;
+    const recorder = stepRecorder('client');
+    const client = scripted(
+      {
+        [SCAN]: scan(['/work/atlas']),
+        [RUNTIMES]: () => {
+          asked += 1;
+          return asked === 1 ? refusal(502, 'relay dropped') : catalog(CLAUDE, CODEX);
+        },
+        [LIST]: [],
+        [FOLDERS]: home,
+      },
+      calls,
+    );
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => failed(mounted) !== null, 'the page says it failed', interact);
+    expect(dropdown(mounted)).toBeNull();
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => dropdown(mounted) !== null, 'the tools, without a press of Try again', interact);
+    expect(failed(mounted)).toBeNull();
+    // Folders and tools were both read anew, as Try again does.
+    expect(calls.filter(call => call.route === SCAN).length).toBeGreaterThanOrEqual(2);
+    expect(mounted.container.textContent).toContain('atlas');
+    await mounted.unmount();
+  });
+
+  it('(b) the first read FAILS while the event read is on its way, which then lands well: the same (red before: the failure stayed)', async () => {
+    const first = gate();
+    const event = gate();
+    let asked = 0;
+    const recorder = stepRecorder('client');
+    const client = scripted({
+      [SCAN]: scan(['/work/atlas']),
+      [RUNTIMES]: async () => {
+        asked += 1;
+        if (asked === 1) {
+          await first.promise;
+          return refusal(502, 'relay dropped');
+        }
+        if (asked === 2) await event.promise;
+        return catalog(CLAUDE, CODEX);
+      },
+      [LIST]: [],
+      [FOLDERS]: home,
+    });
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => asked === 1, 'the first read is asked', interact);
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => asked === 2, 'the event read is asked', interact);
+    first.open();
+    await settleUntil(() => failed(mounted) !== null, 'the first read failed: the page says so', interact);
+    event.open();
+    await turns();
+    await settleUntil(() => dropdown(mounted) !== null, 'the tools, without a press of Try again', interact);
+    expect(failed(mounted)).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('an event read that FAILS changes nothing on a failed page: no read loop, the sentence stays', async () => {
+    let asked = 0;
+    const recorder = stepRecorder('client');
+    const client = scripted({
+      [SCAN]: scan(['/work/atlas']),
+      [RUNTIMES]: () => {
+        asked += 1;
+        return refusal(502, 'relay dropped');
+      },
+      [LIST]: [],
+      [FOLDERS]: home,
+    });
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => failed(mounted) !== null, 'the page says it failed', interact);
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await turns();
+    const readsAfterEvent = asked;
+    await turns();
+    expect(asked, 'no further reads without a press').toBe(readsAfterEvent);
+    expect(failed(mounted)).not.toBeNull();
+    await mounted.unmount();
+  });
+});
+
+describe('the First ferret step names runtimes as Settings does', () => {
+  it('asks for the names the owner gave: a runtime renamed "Work" is "Work", the other on its login "Claude"', async () => {
+    // The daemon as the real one answers: no names asked, no label in the answer.
+    const one = { id: 'login-one', store: 'host', status: 'ready' };
+    const rows = [
+      { ...runtime('claude-a', 'claude-code'), credential: one, label: RuntimeLabelSchema.parse('Work') },
+      { ...runtime('claude-b', 'claude-code'), credential: one },
+    ];
+    const { mounted } = await open({
+      [RUNTIMES]: (call: Call) =>
+        RuntimeCatalogSchema.parse({
+          format: 'present',
+          runtimes: rows.map(row => (call.query?.names === WITH_NAMES.names ? row : { ...row, label: undefined })),
+        }),
+    });
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain('Work');
+    expect(text).not.toContain('claude-a');
+  });
+});
 
 describe('the First ferret step', () => {
   it('draws the prompt first, prefilled with the first job and its chip pressed', async () => {
@@ -212,7 +437,7 @@ describe('the First ferret step', () => {
   });
 
   it('a chosen folder inside a project starts the ferret there, in that project, and makes no new project (B5-19 S2)', async () => {
-    const inside = refusal(422, 'zinc is inside nitroso, which is already a project.', 'inside_project');
+    const inside = refusal(422, 'zinc is inside lantern, which is already a project.', 'inside_project');
     Object.assign(inside, { body: { code: 'inside_project', project: { id: PROJECT.id, name: PROJECT.name } } });
     const { recorder, calls } = await open({ [LIST]: [PROJECT], [REGISTER]: inside });
     await start(recorder);
@@ -309,5 +534,149 @@ describe('the First ferret step', () => {
     const buttons = [...mounted.container.querySelectorAll('button')].map(node => node.textContent ?? '');
     expect(buttons.some(text => /start ferret/iu.test(text))).toBe(false);
     expect(mounted.container.querySelectorAll('.kt-btn-primary, [data-variant="primary"]')).toHaveLength(0);
+  });
+});
+
+describe('the First ferret step and the message box slot', () => {
+  const holder: { props?: MessageBoxSlotProps } = {};
+  const box = (): MessageBoxSlotProps => must(holder.props, 'the box was drawn');
+  const stub = (props: Record<string, unknown>): ReactNode => {
+    holder.props = props as unknown as MessageBoxSlotProps;
+    return <section data-stub-box="" />;
+  };
+  const withBox = (node: ReactElement): ReactElement => (
+    <WithSlotPanels slots={{ [MESSAGE_BOX_SLOT]: [{ plugin: 'conversation', id: 'message-box', view: stub }] }}>
+      {node}
+    </WithSlotPanels>
+  );
+  const file = (name: string, content: string) => ({ name, type: 'text/plain', blob: new Blob([content]) });
+  beforeEach(() => {
+    holder.props = undefined;
+  });
+
+  it('draws the shared box in place of its textarea, with the footer as the one Start (no button of its own in the box)', async () => {
+    const { mounted } = await open({}, [], withBox);
+    expect(mounted.container.querySelector('[data-first-ferret-prompt]')).toBeNull();
+    expect(box().words).toContain('');
+    expect(box().sendFromHost).toBe(0);
+    expect(box().files).toEqual({ max: 16, maxTotalBytes: 20 * 1024 * 1024 });
+  });
+
+  it('the footer press goes through the box, and its files travel inline in the start', async () => {
+    const calls: Call[] = [];
+    const { recorder } = await open({}, calls, withBox);
+    await start(recorder);
+    expect(box().sendFromHost).toBe(1);
+    await interact(async () => await box().onSend([file('a.txt', 'abc')]));
+    await settled(recorder, 'the start');
+    const body = calls.find(call => call.route === START)?.body as { initialAttachments?: unknown };
+    expect(body.initialAttachments).toEqual([{ filename: 'a.txt', mime: 'text/plain', base64: 'YWJj' }]);
+    expect(recorder.calls).toContain('next');
+  });
+
+  it('a refused start rejects (the box keeps words and files), the page says it beside the footer Start, and the repeat is the same request', async () => {
+    let tries = 0;
+    const calls: Call[] = [];
+    const { mounted } = await open(
+      {
+        [START]: () => {
+          tries += 1;
+          return tries === 1 ? refusal(502, 'The tool is busy') : { id: 'ferret-1' };
+        },
+      },
+      calls,
+      withBox,
+    );
+    let failure: unknown;
+    await interact(async () => {
+      failure = await box()
+        .onSend([file('a.txt', 'abc')])
+        .then(
+          () => undefined,
+          (caught: unknown) => caught,
+        );
+    });
+    expect(failure).toBeInstanceOf(Error);
+    expect(mounted.container.querySelector('[data-first-ferret-refused]')?.textContent).toContain('The tool is busy');
+    await interact(async () => await box().onSend([file('a.txt', 'abc')]));
+    const ids = calls.filter(call => call.route === START).map(call => call.headers?.['x-fy-request-id']);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('keeps a start with files as its digest, never the body; after a reload the footer waits until the files are added again', async () => {
+    const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
+    void box().onSend([file('big.bin', 'x'.repeat(2000))]);
+    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    const kept = localStorage.getItem(attemptKey('workstation')) ?? '';
+    expect(kept).toMatch(/[0-9a-f]{64}/u);
+    expect(kept).not.toContain('initialAttachments');
+    expect(kept).not.toContain('eHh4eHh4');
+    await first.mounted.unmount();
+    holder.props = undefined;
+    // Reloaded: the daemon knows nothing of that request, so the files must be added again.
+    const again = await open({ 'GET /v1/ferrets/by-request/:requestId': refusal(404, 'none') }, [], withBox);
+    await settleUntil(() => again.recorder.act?.disabled === true, 'the footer waits', interact);
+    expect(box().blocked).toContain('Add the files again');
+    await interact(() => box().onFiles?.([{ name: 'big.bin', size: 2000 }]));
+    await settleUntil(() => again.recorder.act?.disabled === false, 'the footer is ready', interact);
+  });
+
+  it('after a start with a file was answered, the next visit finds nothing cut off: it stays, with no sentence about lost files', async () => {
+    const first = await open({}, [], withBox);
+    await interact(async () => await box().onSend([file('a.txt', 'abc')]));
+    expect(localStorage.getItem(attemptKey('workstation'))).toBeNull();
+    await first.mounted.unmount();
+    holder.props = undefined;
+    const again = await open(
+      { 'GET /v1/ferrets/by-request/:requestId': { id: 'ferret-1', state: 'running' } },
+      [],
+      withBox,
+    );
+    expect(again.recorder.calls).not.toContain('next');
+    expect(again.mounted.container.querySelector('[data-first-ferret-lost-files]')).toBeNull();
+    expect(box().blocked ?? '').not.toContain('files are gone');
+  });
+
+  it('NEW words with a known first ferret go nowhere: no start, the words stay, and the link to that ferret stands', async () => {
+    const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
+    void box().onSend([file('big.bin', 'x'.repeat(2000))]);
+    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    await first.mounted.unmount();
+    holder.props = undefined;
+    const calls: Call[] = [];
+    const again = await open(
+      { 'GET /v1/ferrets/by-request/:requestId': { id: 'ferret-9', state: 'starting' } },
+      calls,
+      withBox,
+    );
+    await interact(() => box().onFiles?.([{ name: 'other.bin', size: 5 }]));
+    let failure: unknown;
+    await interact(async () => {
+      failure = await box()
+        .onSend([file('other.bin', 'other')])
+        .then(
+          () => undefined,
+          (caught: unknown) => caught,
+        );
+    });
+    expect(failure).toBeInstanceOf(Error);
+    expect(calls.filter(call => call.route === START)).toHaveLength(0);
+    expect(again.recorder.calls).not.toContain('next');
+    expect(again.mounted.container.querySelector('[data-first-ferret-went-through]')).not.toBeNull();
+  });
+
+  it('a reload that finds the ferret already started goes on to it', async () => {
+    const first = await open({ [START]: () => new Promise(() => undefined) }, [], withBox);
+    void box().onSend([file('big.bin', 'x'.repeat(2000))]);
+    await interact(async () => await new Promise(done => setTimeout(done, 20)));
+    await first.mounted.unmount();
+    holder.props = undefined;
+    const again = await open(
+      { 'GET /v1/ferrets/by-request/:requestId': { id: 'ferret-9', state: 'running' } },
+      [],
+      withBox,
+    );
+    await settleUntil(() => again.recorder.calls.includes('next'), 'goes on to the ferret', interact);
   });
 });

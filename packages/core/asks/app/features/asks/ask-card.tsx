@@ -9,7 +9,7 @@ import { Button, Textarea } from '@ferretry/app/ui';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
 import { hasOpenTaskAsk } from '../../../contract/index.ts';
-import { reasonOf } from './asks-api.ts';
+import { answerReasonOf } from './asks-api.ts';
 import {
   type WaitingAsk,
   choiceResponse,
@@ -54,7 +54,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
       () => setBusy(null),
       (error: unknown) => {
         setBusy(null);
-        setFailure(reasonOf(error));
+        setFailure(answerReasonOf(error));
       },
     );
   };
@@ -184,7 +184,12 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
           {hasOpenTaskAsk(item) ? ' A try-it on it still waits for you.' : null}
         </p>
       ) : null}
-      {control.kind === 'elsewhere' ? (
+      {control.kind === 'elsewhere' && item.input !== undefined ? (
+        <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">
+          Type it in the box that opens on this page. It goes straight to where it is asked for.
+        </p>
+      ) : null}
+      {control.kind === 'elsewhere' && item.input === undefined ? (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-muted">
           This kind of ask is not answered here. Answer it with{' '}
           <code>

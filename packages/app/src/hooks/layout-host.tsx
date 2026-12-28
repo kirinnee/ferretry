@@ -180,7 +180,9 @@ export function PluginLayoutHost({
   if (reason !== undefined)
     return (
       <>
-        <Notice action={off}>This layout cannot be shown on this machine: {reason}. Showing the normal layout.</Notice>
+        <Notice action={off}>
+          This layout cannot be shown on this machine: {reason.replace(/[.\s]+$/u, '')}. Showing the normal layout.
+        </Notice>
         {children}
       </>
     );

@@ -33,6 +33,7 @@ import {
   browserTargetOf,
 } from '../../contract/wire/target.ts';
 import { BrowserTransportError } from '../worker/protocol.ts';
+import { type ChromeAsked, chromeSentence } from '../chrome-question/service.ts';
 import type { SurfaceControl } from './control.ts';
 import { DEFAULT_BROWSER_IDENTITY, type SurfaceControlRequest } from '../../contract/index.ts';
 import type { AgentSurface, SurfaceControlView, SurfaceController } from '../../contract/wire/control.ts';
@@ -50,6 +51,9 @@ import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
 import { maskedPageText } from '../masked-text.ts';
 import type { BrowserToolCall } from '../../contract/wire/tool-call.ts';
+import type { TabAct } from './sign-in-drive.ts';
+import { announcing } from './counted-act.ts';
+import { actOf } from './tab-act.ts';
 
 /**
  * THE BROWSER TOOLS: today's `AgentToolService`, its `browser.*` half, moved.
@@ -200,10 +204,16 @@ export interface BrowserToolPorts {
   readonly sealed?: SealedGate;
   /** Solves a token check a page shows when stealth is in effect (B5 D7); absent, a check is the owner's alone. */
   readonly captcha?: CheckSolver;
+  /** The owner's question when a ferret finds no Chrome (absent: the ferret keeps its old words). */
+  readonly chromeQuestion?: ChromeAsked;
   /** Told when a person takes a page over, so a secure paste still waiting for it is refused at once (P2-5). */
   readonly takeovers?: {
     landed(sessionId: string, keys: readonly string[]): Promise<void>;
   };
+  /** A person's takeover of a tab, on the list a sign-in run is judged on ("nobody but the Vault acted"); every write is counted at the kernel seam (`counted-act.ts`). */
+  readonly tabActs?: { record(key: string, act: TabAct): void };
+  /** The tabs a sign-in run holds now: a refused call on one says so in the run's words. */
+  readonly signInHolds?: { has(page: string): boolean };
 }
 
 /** The tools that change what a person would see, and so put up the driving marker. */
@@ -367,6 +377,12 @@ export class BrowserTools {
     return await this.scope.run(scope, async () => await this.callIn(caller, call));
   }
 
+  /** A failure in this domain's words; a ferret's launch that found no Chrome gets the one sentence of the Chrome question. */
+  private async failure(error: unknown): Promise<BrowserToolError | undefined> {
+    const said = chromeSentence(error, this.scope.getStore(), this.ports.chromeQuestion);
+    return said === undefined ? translate(error) : new BrowserToolError('unavailable', said);
+  }
+
   private async callIn(caller: ToolCaller, call: BrowserToolCall): Promise<BrowserToolAnswer> {
     let note: { placed(page: ActedPage | undefined): void } | undefined;
     const seen: { surface?: ResolvedSurface } = {};
@@ -389,11 +405,16 @@ export class BrowserTools {
       // ferret could have steered are not kept. Until the call ends it counts on every page (I100).
       if (caller.kind === 'agent' && actsOnPage(call))
         note = this.ports.pageActs?.acted(caller.sessionId, call.tool === 'browser.eval') ?? undefined;
-      // The page is known only once the call has run: dispatch resolves it.
-      const answer = await this.dispatch(caller, call, seen);
+      // The page is known only once the call has run: dispatch resolves it. Every write it makes is counted at the kernel seam
+      // (`counted-act.ts`); the call only says what its first write is (a click names its box, an open its address).
+      const answer = await announcing(
+        actOf(call),
+        async () => await this.dispatch(caller, call, seen),
+        call.tool === 'browser.open' ? caller.sessionId : undefined,
+      );
       return await solveCheck(this.ports.captcha, caller, seen.surface, answer);
     } catch (error) {
-      throw await this.withheld(caller, call, translate(error) ?? error);
+      throw await this.withheld(caller, call, (await this.failure(error)) ?? error);
     } finally {
       if (note !== undefined) note.placed(await this.actedPage(caller.sessionId, seen.surface));
     }
@@ -439,7 +460,7 @@ export class BrowserTools {
       if (pageId === undefined) return;
       await this.assertAgentMay(ferret, await this.resolve(ferret, pageId));
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 
@@ -484,7 +505,7 @@ export class BrowserTools {
     try {
       return await this.alive(sessionId, await this.ports.control.view(sessionId, 'browser'));
     } catch (error) {
-      throw await this.withheld({ kind: 'person', sessionId }, undefined, translate(error) ?? error);
+      throw await this.withheld({ kind: 'person', sessionId }, undefined, (await this.failure(error)) ?? error);
     }
   }
 
@@ -509,7 +530,7 @@ export class BrowserTools {
         asked: mine(view.asked),
       };
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 
@@ -519,6 +540,7 @@ export class BrowserTools {
       const surface = await this.resolve(sessionId, request.key);
       if (request.action === 'takeover') {
         await this.ports.control.takeover(sessionId, surface, by);
+        this.ports.tabActs?.record(surface.id, { by: 'owner' });
         // Told after it landed, and never failing it: a card that cannot be refused now is refused when it is allowed.
         await this.ports.takeovers
           ?.landed(
@@ -530,7 +552,7 @@ export class BrowserTools {
       else await this.ports.control.hand(sessionId, surface, by);
       return await this.controlView(sessionId);
     } catch (error) {
-      throw await this.withheld({ kind: 'person', sessionId }, undefined, translate(error) ?? error);
+      throw await this.withheld({ kind: 'person', sessionId }, undefined, (await this.failure(error)) ?? error);
     }
   }
 
@@ -584,12 +606,18 @@ export class BrowserTools {
   private async heldPage(
     sessionId: string,
     key: string,
-  ): Promise<{ readonly id: string; readonly reference: string } | undefined> {
+  ): Promise<{ readonly id: string; readonly reference: string; readonly signIn?: boolean } | undefined> {
     const found = await this.ports.browser
       .status(sessionId)
       .then(status => status.pages.find(page => page.name === key || page.id === key))
       .catch(() => undefined);
-    return found === undefined ? undefined : { id: found.id, reference: surfaceReference(found.name ?? found.id) };
+    return found === undefined
+      ? undefined
+      : {
+          id: found.id,
+          reference: surfaceReference(found.name ?? found.id),
+          ...(this.ports.signInHolds?.has(found.id) === true ? { signIn: true } : {}),
+        };
   }
 
   // ── the page tools' host (`../target/tools`, bound by `./page-host.ts`) ──────────────────────────────────────────
@@ -608,7 +636,7 @@ export class BrowserTools {
       if (caller.kind === 'agent') await this.assertAgentMay(caller.sessionId, surface);
       return surface;
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 
@@ -691,7 +719,7 @@ export class BrowserTools {
           ...(identifierFields === undefined ? {} : { identifierFields }),
         };
       } catch (error) {
-        throw await this.inputFailure(caller, surface, translate(error) ?? error);
+        throw await this.inputFailure(caller, surface, (await this.failure(error)) ?? error);
       }
     });
   }
@@ -733,7 +761,7 @@ export class BrowserTools {
     try {
       await this.announce(caller, surface, message ?? true, true);
     } catch (error) {
-      throw translate(error) ?? error;
+      throw (await this.failure(error)) ?? error;
     }
   }
 

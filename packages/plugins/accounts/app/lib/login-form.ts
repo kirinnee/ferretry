@@ -63,7 +63,7 @@ export const passwordLengthProblem = (length: number): string | undefined =>
 
 export const passwordProblem = (password: string): string | undefined => passwordLengthProblem(password.length);
 
-/** A handle offered while a label is typed: `GitHub (kirinnee)` → `GITHUB_KIRINNEE`. Editable by the owner. */
+/** A handle offered while a label is typed: `GitHub (sam-oss)` → `GITHUB_SAM_OSS`. Editable by the owner. */
 export const handleFromLabel = (label: string): string =>
   label
     .toUpperCase()

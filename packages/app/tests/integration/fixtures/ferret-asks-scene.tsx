@@ -14,6 +14,7 @@ import { createRoot } from 'react-dom/client';
 import type { TransportAnswer, TransportRequest } from '../../../src/client/transport.ts';
 import { type DaemonlessPorts, registeredDaemonless } from '../../../src/connect/provides.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
+import { DEFAULT_LAYOUT } from '@ferretry/plugin-layouts/contract';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { DeviceLayoutStore, storedOverrides } from '../../../src/layout/device-layout.ts';
 import type { PasskeyHandler, PasskeyProvision } from '../../../src/passkey/passkey.ts';
@@ -103,6 +104,30 @@ const processes = {
   ],
 };
 
+/**
+ * `?badtheme=1`: the owner's theme file is one that tries to hide text: text and ground the same colour, a transparent text colour,
+ * a type size of 0 and of 0px, a control height of 0, a type size of 900px, a see-through focus ring. The app must draw the palette's own pair and sizes (`theme/contrast-floor.ts`).
+ */
+const BAD_MODE = {
+  fg: '#808080',
+  bg: '#808080',
+  'card-bg': '#808080',
+  'fg-soft': 'transparent',
+  'text-sm': '0',
+  'text-base': '0px',
+  'text-md': '0',
+  'control-h': '0',
+  // A size far too big, and a focus ring that cannot be seen.
+  'text-lg': '900px',
+  'focus-color': 'transparent',
+  // A gap in % (a padding of six times the width) and a soft accent the colour of the accent ink.
+  'flow-4': '600%',
+  'accent-soft': '#4f52d6',
+  // One harmless colour, so a test can tell the file has been applied and the bad parts of it left out.
+  'accent-border': '#0b57d0',
+};
+const BAD_THEME = { id: 'bad', label: 'Bad', light: BAD_MODE, dark: BAD_MODE };
+
 const grants = {
   capabilities: ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets'].map(capability => ({
     capability,
@@ -149,6 +174,8 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
       note: 'Agenda mode applies from the ferret’s next launch.',
     });
   if (path === '/v1/agenda/asks') return json(askPage);
+  if (path === '/v1/layouts/current' && params.get('badtheme') === '1')
+    return json({ layout: DEFAULT_LAYOUT, theme: BAD_THEME });
   if (path === '/v1/ferrets/zoe/snapshot') return json(consolePane);
   if (path === '/v1/ferrets/zoe/processes') return json(processes);
   if (request.method === 'DELETE' && path.startsWith('/v1/ferrets/zoe/terminals/')) {
@@ -258,8 +285,21 @@ const storage = memoryStore();
 startOnStudio(storage);
 // `?sidepanels=queue,ferret-info` makes this device list exactly those `ferret.side` panels (what a layout like Compact lists).
 const sidePanels = params.get('sidepanels');
-if (sidePanels !== null)
-  writeRecord(storage, APP_STORAGE.layout, storedOverrides({ panels: { 'ferret.side': sidePanels.split(',') } }));
+// `?badlayout=1` is a file that tries to hide what must be seen: it lists NO panel above the composer and none in "Needs you", and no
+// place but Ferrets in the nav. The shell draws them anyway (`layout/required-parts.ts`).
+const badLayout = params.get('badlayout') === '1';
+if (sidePanels !== null || badLayout)
+  writeRecord(
+    storage,
+    APP_STORAGE.layout,
+    storedOverrides({
+      panels: {
+        ...(sidePanels === null ? {} : { 'ferret.side': sidePanels.split(',') }),
+        ...(badLayout ? { 'conversation.above-composer': [], 'home.needs': [] } : {}),
+      },
+      ...(badLayout ? { nav: { items: ['ferrets'] } } : {}),
+    }),
+  );
 
 const root = document.getElementById('root');
 if (root !== null)

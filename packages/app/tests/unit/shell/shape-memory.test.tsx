@@ -557,7 +557,7 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
     client.stop();
   });
 
-  test('a plugin list that never answers is unreadable after the deadline: the socket closes once, retryably, and is asked again by the re-read plan', async () => {
+  test('with a list remembered, a plugin list that never answers is a machine that is away: the socket waits, and opens by itself', async () => {
     let answered = false;
     const transport = new FakeTransport((request: TransportRequest) => {
       if (request.path === '/v1/plugins') return answered ? json(inventoryOf(withSocket)) : never;
@@ -567,6 +567,36 @@ describe('a bootstrap read that never answers cannot hold sockets for ever', () 
       transport,
       surfaces: withSocket,
       remembered: remembered(),
+      bootstrapDeadlineMs: 30,
+      rereadAfterMs: [20],
+      openingGraceMs: 0,
+    });
+    const { closes, listeners } = closing();
+    client.forPackage('stream').socket('GET /v1/stream', {}, listeners);
+    void client.start();
+    await wait(30);
+    await wait(5);
+    expect(client.away).toBe(true);
+    expect(client.inventory?.kind).toBe('read');
+    expect(transport.sockets).toHaveLength(0);
+    expect(closes).toEqual([]);
+    answered = true;
+    for (let turn = 0; turn < 10; turn += 1) await wait(20);
+    expect(client.away).toBe(false);
+    expect(transport.sockets).toHaveLength(1);
+    expect(closes).toEqual([]);
+    client.stop();
+  });
+
+  test('with nothing remembered, a plugin list that never answers is unreadable after the deadline: the socket closes once, retryably, and is asked again by the re-read plan', async () => {
+    let answered = false;
+    const transport = new FakeTransport((request: TransportRequest) => {
+      if (request.path === '/v1/plugins') return answered ? json(inventoryOf(withSocket)) : never;
+      return json({ protocol: 1, version: '5.0.0' });
+    });
+    const client = new DaemonClient({
+      transport,
+      surfaces: withSocket,
       bootstrapDeadlineMs: 30,
       rereadAfterMs: [20],
       openingGraceMs: 0,

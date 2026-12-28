@@ -18,7 +18,6 @@ import { clipText } from '../v2/text.ts';
  * [needs more info ^A3 «ask»] <note>
  * [discuss ^A3 «title»] The owner wants to talk this through before answering: <note>. Reply in chat …
  * [re ^A5 «title», ^A7 «title»] <the owner's words>
- * (A heading written before the sigil change says `!A3`; it is still read, never written.)
  * ```
  *
  * A burst of board answers is delivered as one message: each form, in the order given, a blank line apart.
@@ -86,11 +85,19 @@ const DISMISSED_NO_REASON = 'Not needed — the owner dismissed this without a r
 const DISMISSED_LEAD = 'Not needed: ';
 const NEEDS_INFO_NO_NOTE = 'The owner needs more information.';
 
+/**
+ * Where a ferret writes its answer to the owner on an item it rewrites. Every hint that teaches the rewrite says it with this one sentence, so
+ * the three kinds of item are never taught as one: the new kind has `where`, a `-k info` item has `why`, and only an item without `type:` takes
+ * an `answer:` line (the new kind refuses that key).
+ */
+export const ANSWER_ON_ITEM =
+  'with your answer in `where` (a `-k info` item: in `why`; an item without `type:`: in `context`, plus an `answer:` line)';
+
 /** What a discussion says before the owner's note, and what it says after it. */
 const DISCUSS_LEAD = 'The owner wants to talk this through before answering: ';
 const DISCUSS_NO_NOTE = 'no note';
 const discussTail = (binary: string, id: string): string =>
-  `. Reply in chat to clear it up; then answer it (\`${binary} agenda put ${id} --file f\` with an \`answer:\` line) or close it if the premise was wrong (\`${binary} agenda done ${id}\`).`;
+  `. Reply in chat to clear it up; then answer it (\`${binary} agenda put ${id} --file f\` ${ANSWER_ON_ITEM}) or close it if the premise was wrong (\`${binary} agenda done ${id}\`).`;
 
 const named = (item: AgendaMessageItem): string => `${askReference(item.id)} «${agendaQuote(item.quote)}»`;
 

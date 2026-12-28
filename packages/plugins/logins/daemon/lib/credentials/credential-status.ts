@@ -65,12 +65,15 @@ import {
   SingleFlight,
 } from './token-refresh.ts';
 import {
+  type FleetUsageWindow,
   type FleetCredentialSignal,
   type FleetUsageProbeResult,
   FleetUsageWindowSchema,
   type PassiveUsageRecord,
+  rebasedPassiveUsage,
 } from './usage.ts';
 import type { CredentialStoreResolution, StoredCredentialResolution } from './credentials.ts';
+import { type SeenWindow, seenWindowsOf } from './host-sign-in.ts';
 import type { LoginEndedReason } from '../../../contract/index.ts';
 
 const epochMilliseconds = z.number().int().nonnegative();
@@ -248,8 +251,25 @@ const present = (value: unknown): value is string => typeof value === 'string' &
  * 2.1.327; MEASURED on claude-4's file: `loginEnded: "time_limit"`, `refreshToken: ""`, `expiresAt: 0`).
  */
 export type ClaudeAuthFacts =
-  | { readonly state: 'none' }
-  | { readonly state: 'ended'; readonly reason: LoginEndedReason };
+  | { readonly state: 'none'; readonly planType?: ClaudePlan }
+  | { readonly state: 'ended'; readonly reason: LoginEndedReason; readonly planType?: ClaudePlan };
+
+/** OUR word for the size of a Claude plan: Pro, Max (5 times Pro) or Ultra (10 times Pro, called "Max 20x" before 30 October). */
+export type ClaudePlan = 'pro' | 'max' | 'ultra';
+
+/**
+ * The plan a Claude credential names (`subscriptionType`, `rateLimitTier`), turned into OUR word; the raw words never go further.
+ * A plan we cannot place (Team, Enterprise, a Max with no tier, a word not seen before) is `undefined`: "not known", never a guess.
+ */
+export function claudePlanOf(credential: Readonly<Record<string, unknown>>): ClaudePlan | undefined {
+  const type = present(credential.subscriptionType) ? credential.subscriptionType.toLowerCase() : undefined;
+  const tier = present(credential.rateLimitTier) ? credential.rateLimitTier.toLowerCase() : '';
+  if (type === 'pro') return 'pro';
+  if (type === 'ultra') return 'ultra';
+  if (type !== 'max') return undefined;
+  if (tier.includes('ultra') || tier.includes('20x')) return 'ultra';
+  return tier.includes('5x') ? 'max' : undefined;
+}
 
 const LOGIN_ENDED_WORDS: ReadonlySet<string> = new Set(['time_limit', 'refresh_expired', 'revoked', 'rejected']);
 
@@ -268,12 +288,18 @@ export function readClaudeAuthFacts(material: CredentialMaterial): ClaudeAuthFac
   }
   if (root === undefined) return { state: 'none' };
   const credential = asRecord(root.claudeAiOauth) ?? root;
+  const plan = claudePlanOf(credential);
+  const planType = plan === undefined ? {} : { planType: plan };
   const word = credential.loginEnded;
   if (present(word))
-    return { state: 'ended', reason: LOGIN_ENDED_WORDS.has(word) ? (word as LoginEndedReason) : 'rejected' };
+    return {
+      state: 'ended',
+      reason: LOGIN_ENDED_WORDS.has(word) ? (word as LoginEndedReason) : 'rejected',
+      ...planType,
+    };
   if (credential.refreshToken === '' && credential.expiresAt === 0)
-    return { state: 'ended', reason: 'refresh_expired' };
-  return { state: 'none' };
+    return { state: 'ended', reason: 'refresh_expired', ...planType };
+  return { state: 'none', ...planType };
 }
 
 const OPENAI_AUTH_CLAIM = 'https://api.openai.com/auth';
@@ -359,12 +385,16 @@ const UNREADABLE_CREDENTIAL_FACTS: LocalCredentialFacts = {
   codex: { state: 'unreadable' },
 };
 
-/** Claude's ended facts, carried only when the file says the login ended (a healthy file adds nothing to the facts). */
+/** Claude's facts, carried only when the file says the login ended or names a plan we can place (else a healthy file adds nothing). */
 function endedFacts(harness: HarnessKind, material: CredentialMaterial): { readonly claude?: ClaudeAuthFacts } {
   if (!isKind(harness, 'claude')) return {};
   const claude = readClaudeAuthFacts(material);
-  return claude.state === 'ended' ? { claude } : {};
+  return claude.state === 'ended' || claude.planType !== undefined ? { claude } : {};
 }
+
+/** A decided status with the plan of its file, when the file named one (display and the weight of the number only). */
+const withPlan = (decided: CredentialStatus, planType: ClaudePlan | undefined): CredentialStatus =>
+  planType === undefined || decided.planType !== undefined ? decided : { ...decided, planType };
 
 /** One read's material as facts, given the digest the reader took of it. The material is not kept. */
 export function localCredentialFacts(
@@ -402,7 +432,7 @@ const CredentialStatusSchema = z.strictObject({
   lastCheckedAt: epochMilliseconds.optional(),
   /** The newest check could not conclude, and the word rests on older evidence (or none). */
   lastCheckInconclusive: z.boolean(),
-  /** Codex: the plan the login is on, when its id token said. Display only. */
+  /** The plan the login is on, in OUR word (Codex: its id token's; Claude: pro, max or ultra from its file). Display, and the weight of the Status number. */
   planType: z.string().min(1).optional(),
   /**
    * Set when the LOGIN ENDED (its own file said so, or a Codex refresh was refused for good): why, as the closed set
@@ -495,9 +525,12 @@ export function decideHostClaudeStatus(local: LocalCredentialFacts, now: number)
     now,
     ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
   });
-  return decided.word === 'needs_sign_in' && decided.reason !== 'not_signed_in'
-    ? decided
-    : status('ready', 'host_terminal', {});
+  return withPlan(
+    decided.word === 'needs_sign_in' && decided.reason !== 'not_signed_in'
+      ? decided
+      : status('ready', 'host_terminal', {}),
+    local.claude?.planType,
+  );
 }
 
 export interface CodexStatusInput {
@@ -747,6 +780,39 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
   return { fiveHour: newest.fiveHour ?? {}, weekly: newest.weekly ?? {}, source: newest.source, at: newest.at };
 }
 
+/** How long a login FILE that appears waits after the last read of the same tool's terminal sign-in, by anybody. */
+export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
+
+/**
+ * How often one login's usage may be read on behalf of a move (the Warden, just before it moves a ferret off a login near its
+ * limit, wants the target's number): at most once a minute for each login. Never by a timer; the caller asks, the read is the one
+ * free usage read, and nothing but the number is kept. The terminal's own sign-in is never read for it.
+ */
+const MOVE_READ_MS = 60 * 1_000;
+
+/** How long each window lasts, for a reading whose company named no reset. */
+const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
+
+/**
+ * A reading without the windows that have reset since it was taken. For a login nothing reads again by itself (a sign-in
+ * shared with the terminal): its last number may be days old, and "100% used" from before a reset would go on saying the
+ * login is at its limit. An older window is UNKNOWN, never 0%.
+ */
+export function usageStillRunning(
+  reading: CredentialUsageReading | undefined,
+  now: number,
+): CredentialUsageReading | undefined {
+  if (reading === undefined) return undefined;
+  const { fiveHour, weekly, ...taken } = reading;
+  const runs = (window: FleetUsageWindow | undefined, lasts: number): window is FleetUsageWindow =>
+    window !== undefined && (window.resetAt ?? reading.at + lasts) > now;
+  return {
+    ...taken,
+    ...(runs(fiveHour, WINDOW_MS.fiveHour) ? { fiveHour } : {}),
+    ...(runs(weekly, WINDOW_MS.weekly) ? { weekly } : {}),
+  };
+}
+
 /** A free read's answer, as a usage reading — or nothing, when it measured nothing. */
 export function activeUsageReading(
   source: 'anthropic-usage' | 'codex-usage',
@@ -801,9 +867,28 @@ export interface ActiveUsageRead {
   readonly local: LocalCredentialFacts;
 }
 
+/** What the terminal's own Claude sign-in says about itself (see {@link CredentialStatusService.hostClaudeHealth}). */
+export type HostClaudeHealth =
+  | { readonly kind: 'alive' }
+  | {
+      readonly kind: 'ended';
+      readonly reason: LoginEndedReason;
+      /** What the file proved, as words that hold no part of a token: two looks agree only when this is the same. */
+      readonly proof: string;
+    }
+  | { readonly kind: 'unknown' };
+
 /** What reading a host login's file yields: facts with no token in them, or the reason there are none. */
 export type HostCredentialFacts =
-  | { readonly outcome: 'found'; readonly facts: LocalCredentialFacts }
+  | {
+      readonly outcome: 'found';
+      readonly facts: LocalCredentialFacts;
+      /**
+       * A short digest of the sign-in's own renewal token, computed by the adapter: it names WHICH sign-in the terminal holds, so a
+       * number taken under another one is not taken for this one. Absent when the file names none; never a token.
+       */
+      readonly signIn?: string;
+    }
   | { readonly outcome: 'absent' }
   | { readonly outcome: 'unreadable'; readonly reason: string };
 
@@ -815,6 +900,11 @@ export interface CredentialStatusPorts {
   local(resolution: StoredCredentialResolution, options?: CredentialReadOptions): Promise<LocalCredentialFacts>;
   /** The newest passive reading for a credential: its statusLine file, or its attributed rollouts. */
   passiveUsage(subject: CredentialSubject): Promise<PassiveUsageRecord | undefined>;
+  /**
+   * Stores `record` as the passive reading of the credential in place of the one there, whatever its figures (a real read that found
+   * a LOWER number for the same window: a limit reset by hand). Absent: nothing is stored (a store with no passive file).
+   */
+  rebasePassiveUsage?(subject: CredentialSubject, record: PassiveUsageRecord): Promise<void>;
   /**
    * The free read — one bodyless GET, and the Codex one is never login evidence — made with a token from
    * ONE read of the store, whose facts come back with the answer so nothing reads the store again.
@@ -829,6 +919,23 @@ export interface CredentialStatusPorts {
    * the keychain) condemns nothing.
    */
   hostFacts?(harness: 'claude'): Promise<HostCredentialFacts>;
+  /**
+   * What is left on the person's OWN sign-in (`store: host`): one free read with that sign-in's token, already reduced to
+   * numbers by the adapter. Nothing when there are none. Called by {@link CredentialStatusService.readHostUsage} only.
+   */
+  hostUsage?(harness: HarnessKind): Promise<CredentialUsageReading | undefined>;
+  /**
+   * The passive number (the status line's `usage.json`) of a login kept in the terminal, ONLY while the terminal still holds the sign-in
+   * it was taken under: `signIn` is the digest of the sign-in now ({@link HostCredentialFacts}). The adapter keeps the digest the
+   * number was taken under; a different or unknown one (or none kept yet) removes the old number and keeps the new digest, so
+   * another account's 96% is never shown for this one and never held over a lower new number (the rule is `host-sign-in.ts`). `proof`:
+   * the windows of a real read of the account the terminal holds now.
+   */
+  hostPassiveUsage?(
+    subject: CredentialSubject,
+    signIn: string,
+    proof?: readonly SeenWindow[],
+  ): Promise<PassiveUsageRecord | undefined>;
   /**
    * The NAMES the vault holds (never a value; `undefined` when it cannot be listed). An environment login is Ready only
    * when every `${secret:NAME}` it names is among them. Absent: that is not judged.
@@ -892,6 +999,36 @@ export class CredentialStatusService {
     return { view: await this.#view(subject, false, local), local };
   }
 
+  /**
+   * What the terminal's own Claude sign-in says about itself, for the login health job's MARK only: one read of its own
+   * file, nothing written, renewed, refreshed or leased. `ended` only when the file is PROVABLY dead (the same rule that
+   * puts "Needs sign-in" on its row, {@link decideHostClaudeStatus}); `alive` when it was read and is not; `unknown` when
+   * it is absent, unreadable, half written, holds no OAuth sign-in, cannot be read at all or no reader is wired: that condemns and restores nothing.
+   */
+  async hostClaudeHealth(): Promise<HostClaudeHealth> {
+    if (this.ports.hostFacts === undefined) return { kind: 'unknown' };
+    let read: HostCredentialFacts;
+    try {
+      read = await this.ports.hostFacts('claude');
+    } catch {
+      return { kind: 'unknown' };
+    }
+    if (read.outcome !== 'found') return { kind: 'unknown' };
+    const decided = decideHostClaudeStatus(read.facts, this.ports.now());
+    if (decided.word !== 'needs_sign_in') {
+      // Alive means a file that READS as a signed-in login (an access token in it, not provably dead). A file that cannot be parsed, is half
+      // written or holds no OAuth sign-in at all says nothing: it neither condemns nor clears.
+      const shape = read.facts.shape;
+      return shape.kind === 'tokens' && shape.hasAccess ? { kind: 'alive' } : { kind: 'unknown' };
+    }
+    // A file that says it ended names why; one whose access token ran out with nothing to renew it is a refresh that cannot happen.
+    return {
+      kind: 'ended',
+      reason: decided.ended ?? 'refresh_expired',
+      proof: JSON.stringify([decided.reason, decided.ended ?? null, decided.since ?? null]),
+    };
+  }
+
   /** The status and usage from what is already known. No network, no refresh. */
   async view(subject: CredentialSubject, options: CredentialViewOptions = {}): Promise<CredentialStatusView> {
     return await this.#view(subject, options.settled !== true && this.busy(subject.id));
@@ -911,7 +1048,7 @@ export class CredentialStatusService {
       if (resolution !== undefined) {
         const passive = await this.#passive(subject);
         if (needsActiveUsageRead(passive, this.ports.now(), this.ports.usageIntervalMs)) {
-          local = await this.#activeRead(subject.id, resolution);
+          local = await this.#activeRead(subject, resolution);
         }
       }
       return await this.#view(subject, false, local);
@@ -931,14 +1068,85 @@ export class CredentialStatusService {
       await renewing.catch(() => undefined);
       return await this.#flight.run(subject.id, async () => {
         const resolution = stored(subject.resolution);
-        const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+        const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
         return await this.#view(subject, false, local);
       });
     }
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
+      return await this.#view(subject, false, local);
+    });
+  }
+
+  /** When each tool's terminal sign-in was last asked about, by anybody: what {@link readHostUsage} limits a file by. */
+  readonly #hostAskedAt = new Map<HarnessKind, number>();
+  /**
+   * What the last read of each tool's terminal sign-in said. By TOOL and not by login: every login shared with the terminal
+   * is that one sign-in, and a number kept under a login's name would be shown for another account when the login changes
+   * its kind or its name is used again.
+   */
+  readonly #hostRead = new Map<HarnessKind, CredentialUsageReading>();
+  /** The sign-in the terminal held when each tool's last read was made; a read of another sign-in does not count. */
+  readonly #hostReadSignIn = new Map<HarnessKind, string | undefined>();
+
+  /**
+   * The free usage read of a sign-in shared with the terminal, and the view after it. Its own door, because the owner
+   * allowed that token for this read only: {@link observe} and {@link checkNow} (which a start also runs) never make it. The
+   * answer is numbers and is not login evidence, so it never touches the status. A read that brings none drops
+   * the last: the terminal may be signed in to another account by now, whose limit the old number is not.
+   *
+   * A `person` (Check now, a finished sign-in) always reads. A login `file` that appears reads at most once in
+   * {@link HOST_FILE_READ_MS} for each tool, whatever the login is called: a ferret can write a login file, take it away and
+   * write it again, and must not make the owner's token go out as often as it likes.
+   */
+  async readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView> {
+    const { harness } = subject.resolution;
+    const askedAt = this.#hostAskedAt.get(harness);
+    if (by === 'file' && askedAt !== undefined && this.ports.now() - askedAt < HOST_FILE_READ_MS)
+      return await this.#view(subject, false);
+    // Marked before anything waits, so two files that appear together are one read.
+    if (subject.resolution.store === 'host') this.#hostAskedAt.set(harness, this.ports.now());
+    return await this.#flight.run(subject.id, async () => {
+      if (subject.resolution.store === 'host' && this.ports.hostUsage !== undefined) {
+        const signInBefore = this.#tracksSignIn(subject.resolution) ? await this.#hostSignIn() : undefined;
+        const reading = await this.ports.hostUsage(harness).catch(() => undefined);
+        if (reading === undefined) {
+          this.#hostRead.delete(harness);
+          this.#hostReadSignIn.delete(harness);
+        } else {
+          // The sign-in is read before the number was asked for and again after it came: a sign-in in between puts the number under
+          // none, never under the new one.
+          const after = this.#tracksSignIn(subject.resolution) ? await this.#hostSignIn() : undefined;
+          const signIn = after !== undefined && after === signInBefore ? after : undefined;
+          this.#hostRead.set(harness, reading);
+          this.#hostReadSignIn.set(harness, signIn);
+          await this.#proveHostRead(subject, signIn, reading);
+        }
+      }
+      return await this.#view(subject, false);
+    });
+  }
+
+  /** When each login was last read on behalf of a move: what {@link readForMove} limits a login by. */
+  readonly #moveAskedAt = new Map<string, number>();
+
+  /**
+   * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
+   * at most once a minute for each login. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
+   * the number. The terminal's own sign-in is NEVER read here: the owner allowed that read for a login added, signed in or checked
+   * by a person, and for nothing else.
+   */
+  async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
+    if (subject.resolution.store === 'host') return await this.#view(subject, false);
+    const asked = this.#moveAskedAt.get(subject.id);
+    if (asked !== undefined && this.ports.now() - asked < MOVE_READ_MS) return await this.#view(subject, false);
+    // Marked before anything waits, so two asks together are one read.
+    this.#moveAskedAt.set(subject.id, this.ports.now());
+    return await this.#flight.run(subject.id, async () => {
+      const resolution = stored(subject.resolution);
+      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
       return await this.#view(subject, false, local);
     });
   }
@@ -978,7 +1186,11 @@ export class CredentialStatusService {
   }
 
   /** The free read, folded into the head. The facts of the material it read, when the read happened. */
-  async #activeRead(id: string, resolution: StoredCredentialResolution): Promise<LocalCredentialFacts | undefined> {
+  async #activeRead(
+    subject: CredentialSubject,
+    resolution: StoredCredentialResolution,
+  ): Promise<LocalCredentialFacts | undefined> {
+    const id = subject.id;
     let read: ActiveUsageRead | undefined;
     try {
       read = await this.ports.activeUsage(resolution);
@@ -1001,6 +1213,11 @@ export class CredentialStatusService {
       next = foldClaudeSignal(next, result.credentialSignal, at, read?.local.fingerprint);
     }
     await this.ports.heads.write(id, next);
+    // A real read that finds the same window LOWER than the stored passive number takes its place (a limit reset by hand).
+    if (usage !== undefined && this.ports.rebasePassiveUsage !== undefined) {
+      const rebased = rebasedPassiveUsage(await this.#passive(subject), usage);
+      if (rebased !== undefined) await this.ports.rebasePassiveUsage(subject, rebased).catch(() => undefined);
+    }
     return read?.local;
   }
 
@@ -1061,7 +1278,7 @@ export class CredentialStatusService {
         harness,
         status:
           (await this.#hostStatus(subject.resolution)) ?? decideStorelessStatus(subject.resolution, await this.#held()),
-        usage: chooseCredentialUsage([]),
+        usage: await this.#hostUsageOf(subject),
       };
     }
     const head = (await this.ports.heads.read(subject.id)) ?? {};
@@ -1070,14 +1287,17 @@ export class CredentialStatusService {
     const now = this.ports.now();
     const decided = byHarness(resolution.harness, {
       claude: () =>
-        decideClaudeStatus({
-          local: localReadingAt(local, now),
-          head,
-          ...(passive === undefined ? {} : { passive }),
-          checking,
-          now,
-          ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
-        }),
+        withPlan(
+          decideClaudeStatus({
+            local: localReadingAt(local, now),
+            head,
+            ...(passive === undefined ? {} : { passive }),
+            checking,
+            now,
+            ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
+          }),
+          local.claude?.planType,
+        ),
       codex: () => decideCodexStatus({ ...codexLocalOf(local), head, checking, now }),
     });
     return {
@@ -1089,6 +1309,86 @@ export class CredentialStatusService {
         head.activeUsage,
       ]),
     };
+  }
+
+  /** The last numbers of a sign-in shared with the terminal, while their windows still run. */
+  #hostUsage(subject: CredentialSubject, current?: string): CredentialUsageReading | undefined {
+    if (subject.resolution.store !== 'host') return undefined;
+    const { harness } = subject.resolution;
+    // Where the sign-in is told apart, a read counts only for the sign-in it was made under.
+    if (
+      this.#tracksSignIn(subject.resolution) &&
+      (current === undefined || this.#hostReadSignIn.get(harness) !== current)
+    )
+      return undefined;
+    return usageStillRunning(this.#hostRead.get(harness), this.ports.now());
+  }
+
+  /** The usage of a login with no store of ours: the last Check now and the status line's number, the newer one, while their windows run. */
+  async #hostUsageOf(subject: CredentialSubject): Promise<CredentialUsage> {
+    const signIn = this.#tracksSignIn(subject.resolution) ? await this.#hostSignIn() : undefined;
+    return chooseCredentialUsage([
+      this.#hostUsage(subject, signIn),
+      usageStillRunning(await this.#hostPassive(subject, signIn), this.ports.now()),
+    ]);
+  }
+
+  /** Whether the numbers of a login kept in the terminal are tied to the sign-in they were taken under (Claude, with both ports wired). */
+  #tracksSignIn(resolution: CredentialStoreResolution): boolean {
+    return (
+      resolution.store === 'host' &&
+      isKind(resolution.harness, 'claude') &&
+      this.ports.hostFacts !== undefined &&
+      this.ports.hostPassiveUsage !== undefined
+    );
+  }
+
+  /** The digest of the sign-in the terminal holds now; `undefined` when it cannot be told (then no number counts, nothing is changed). */
+  async #hostSignIn(): Promise<string | undefined> {
+    try {
+      const read = await this.ports.hostFacts?.('claude');
+      return read?.outcome === 'found' ? read.signIn : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The status line's own number for a Claude sign-in kept in the terminal, while the terminal holds the sign-in it was taken under
+   * (see {@link CredentialStatusPorts.hostPassiveUsage}). Nothing reads the token and nothing goes out: the file's digest and the
+   * folder's own numbers only. Unknown whether it is the same sign-in: no number.
+   */
+  async #hostPassive(
+    subject: CredentialSubject,
+    signIn: string | undefined,
+  ): Promise<CredentialUsageReading | undefined> {
+    if (signIn === undefined || !this.#tracksSignIn(subject.resolution)) return undefined;
+    try {
+      const record = await this.ports.hostPassiveUsage?.(subject, signIn);
+      return record === undefined ? undefined : passiveUsageReading(record);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * A real read (Check now) of the terminal's sign-in is proof of the account it is for: it is kept with that sign-in's digest, it
+   * tells the folder which windows are the account's own, and a LOWER figure of the same window takes the status line number's place.
+   */
+  async #proveHostRead(
+    subject: CredentialSubject,
+    signIn: string | undefined,
+    real: CredentialUsageReading,
+  ): Promise<void> {
+    if (signIn === undefined || this.ports.hostPassiveUsage === undefined) return;
+    try {
+      const proof = seenWindowsOf(real, this.ports.now());
+      const kept = await this.ports.hostPassiveUsage(subject, signIn, proof);
+      const rebased = kept === undefined ? undefined : rebasedPassiveUsage(kept, real);
+      if (rebased !== undefined) await this.ports.rebasePassiveUsage?.(subject, rebased);
+    } catch {
+      // a number that cannot be lowered stays as it was
+    }
   }
 
   /** A Claude login kept in the terminal, from its own file; `undefined` when it cannot be read (then it is not condemned). */

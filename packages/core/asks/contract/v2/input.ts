@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AgendaFormFieldSchema,
   agendaTabNameProblem,
+  MAX_AGENDA_FIELDS,
   MAX_AGENDA_TAB_NAME_LENGTH,
   MAX_AGENDA_TABS,
   MAX_AGENDA_TABS_LENGTH,
@@ -15,6 +16,11 @@ export const MAX_TITLE = 240;
 export const MAX_WHY = 2_048;
 /** What an ask says the owner is to do when its raiser named nothing: it tells a reader nothing about THIS ask, so a page may leave it out. */
 export const DEFAULT_HOW_TO_RESOLVE = 'Answer this item on the agenda (it records who answered).';
+/** The two stock sentences of a notice (`fy notify`, a rule's notice): they say nothing about THIS notice, so a page leaves them out. Any other words a notice carries are what the person has to do. */
+export const NOTICE_READ_THEN_GOT_IT = 'Read it, then press Got it.';
+export const NOTICE_ONLY_TO_READ = 'Only to read. It goes once you have seen it.';
+/** The stock line a notice carried until opening it stopped clearing it: a notice still open from then holds it, and it says nothing to do. */
+export const NOTICE_OLD_OPEN_CLEARS = 'Read it in the agenda; opening it clears it.';
 export const MAX_CONTEXT = 64_000;
 export const MAX_OPTIONS = 12;
 export const MAX_OPTION = 120;
@@ -45,7 +51,7 @@ export const ASK_KINDS = [
   'agenda',
 ] as const;
 type AskKindName = (typeof ASK_KINDS)[number];
-/** What `agenda:summary` counts the small agenda of a one-off request under (a code to type, an approval on the phone, a login to sign in again): the request has a line of its own. */
+/** What `agenda:summary` counts a request under that is stored as a notice (an approval on the phone, a login to sign in again): it has a line of its own, and it is no notice that asks nothing. */
 export const ONE_OFF_COUNT = 'oneoff';
 
 /**
@@ -205,6 +211,11 @@ export const AnswerInputSchema = z.strictObject({
         z.array(z.string().max(MAX_OPTION).refine(storableText, UNSTORABLE_TEXT_MESSAGE)).max(MAX_OPTIONS),
       ]),
     )
+    .optional(),
+  /** The ids of the values that were filled in from an earlier round and sent untouched: his words of then, not of now. */
+  fromBefore: z
+    .array(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/u))
+    .max(MAX_AGENDA_FIELDS)
     .optional(),
   /** The ask's `version` the answerer read: refused `ask_changed` once the ferret replaced the ask. */
   version: z.number().int().positive().optional(),

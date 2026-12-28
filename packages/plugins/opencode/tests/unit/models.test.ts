@@ -325,6 +325,24 @@ test('a z.ai login made before the opencode half lists the Coding Plan models on
   expect(await opencodeModels(f.logins, 'old', now)).toEqual({ choices: [] });
 });
 
+test('a DeepSeek login lists its models at DeepSeek, and none at another address, where OpenCode is not started', async () => {
+  const f = fixture();
+  const at = (address: string) =>
+    f.logins.setTemplates([
+      {
+        id: 'ds',
+        kind: 'templates',
+        harness: HarnessKeySchema.parse('claude-code'),
+        preset: 'deepseek',
+        env: { DEEPSEEK_API_KEY: '${secret:MY_DEEPSEEK}', ANTHROPIC_BASE_URL: address },
+      },
+    ]);
+  at('https://api.deepseek.com/anthropic');
+  expect((await opencodeModels(f.logins, 'ds', now)).choices[0]?.id).toBe('deepseek/deepseek-flash');
+  at('https://gateway.example.com/anthropic');
+  expect(await opencodeModels(f.logins, 'ds', now)).toEqual({ choices: [] });
+});
+
 test('a login with an opencode half and no preset is matched by that half’s variable name', async () => {
   const f = fixture();
   f.logins.setTemplates([
@@ -523,7 +541,7 @@ test('a preset or catalog names the provider, and metadata alone still lists not
       kind: 'templates',
       harness: HarnessKeySchema.parse('opencode'),
       preset: 'deepseek',
-      env: { DEEPSEEK_BASE_URL: 'https://example.test' },
+      env: { DEEPSEEK_BASE_URL: 'https://api.deepseek.com' },
     },
   ]);
   expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
@@ -533,10 +551,21 @@ test('a preset or catalog names the provider, and metadata alone still lists not
       kind: 'templates',
       harness: HarnessKeySchema.parse('opencode'),
       preset: 'deepseek',
-      env: { DEEPSEEK_BASE_URL: 'https://example.test', DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' },
+      env: { DEEPSEEK_BASE_URL: 'https://api.deepseek.com', DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' },
     },
   ]);
   expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
+  // The same login at another address: OpenCode is not started on it, so nothing is listed.
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'deepseek',
+      env: { DEEPSEEK_BASE_URL: 'https://example.test', DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' },
+    },
+  ]);
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
 });
 
 test('Bedrock: a bearer token alone lists; a key id alone does not; the key id with its secret does (an explicit credential rule, not a suffix)', async () => {
@@ -587,4 +616,21 @@ test('a key ID is never a credential by itself, for any provider without an expl
     },
   ]);
   expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+});
+
+test('a login at another address than its preset lists no OpenCode model, and one at its own address does', async () => {
+  const logins = hostedFixture({ noHalf: true });
+  const login = (id: string, address: string) => ({
+    id,
+    kind: 'templates' as const,
+    harness: HarnessKeySchema.parse('opencode'),
+    preset: 'zai-glm',
+    claude: { env: { ANTHROPIC_BASE_URL: address, ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' } },
+  });
+  logins.setTemplates([
+    login('moved', 'https://other.example.com/api/anthropic'),
+    login('home', 'https://api.z.ai/api/anthropic'),
+  ]);
+  expect(await opencodeModels(logins, 'moved', now)).toEqual({ choices: [] });
+  expect((await opencodeModels(logins, 'home', now)).default).toBe('zai-coding-plan/glm-5.4');
 });

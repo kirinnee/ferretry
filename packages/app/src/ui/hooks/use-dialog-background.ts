@@ -38,7 +38,8 @@ export function useDialogBackground(open: boolean, host: RefObject<HTMLElement |
     }
     hosts.push(element);
     for (const sibling of document.body.children) {
-      if (sibling === element) continue;
+      // The page's own lines (`page-lines.tsx`) are drawn over a dialog: still read out, and still to be dismissed.
+      if (sibling === element || sibling.hasAttribute('data-page-lines')) continue;
       const claim = claims.get(sibling) ?? { inert: sibling.hasAttribute('inert'), owners: new Set<HTMLElement>() };
       claim.owners.add(element);
       claims.set(sibling, claim);

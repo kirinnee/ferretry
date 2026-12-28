@@ -15,7 +15,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
-import type { LiveCost } from '../../../contract/index.ts';
+import { type LiveCost, notCountedAgainLine } from '../../../contract/index.ts';
 import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
@@ -35,6 +35,7 @@ import {
   analyticsRangeDays,
   DEFAULT_ANALYTICS_RANGE,
   durationAxisTicks,
+  figureSign,
   formatAxisDuration,
   formatAxisUsd,
   formatCount,
@@ -98,7 +99,7 @@ const ORDER_LABELS: Readonly<Record<TopSessionOrder, string>> = {
 const ORDER_UNKNOWN: Readonly<Record<TopSessionOrder, string>> = {
   tokens: 'not counted',
   duration: 'not timed',
-  cost: 'unpriced',
+  cost: 'without a list price',
 };
 
 const TOKEN_SERIES: readonly MetricChartSeries[] = TOKEN_KINDS.map((kind, index) => ({
@@ -126,15 +127,18 @@ export const overviewChartPoints = (
         ? TOKEN_KINDS.map(kind => bucket.totals.tokens[kind])
         : [metricReading(bucket.totals, metric).value];
     const total = values.reduce((sum, value) => sum + value, 0);
+    const sign = figureSign(bucket.totals, metric);
     return {
       key: bucket.key,
       label,
       values,
+      // The chart's own table says "at least" too, never the plain sum.
+      ...(sign === '' ? {} : { texts: values.map(value => `${sign}${formatMetric(metric, value)}`) }),
       flagged: unknown > 0 || bucket.partial,
       empty: bucket.countedSessions === 0,
       readout: [
         label,
-        formatMetric(metric, total),
+        `${sign}${formatMetric(metric, total)}`,
         plural(bucket.countedSessions, 'session'),
         ...(unknown > 0 ? [`${unknown} ${UNKNOWN_WORDS[metric]}`] : []),
         ...(bucket.partial ? ['only partly listed'] : []),
@@ -147,7 +151,13 @@ const splitProps = (rows: readonly OverviewRow[], split: OverviewSplit, metric: 
   label: `${METRIC_TITLES[metric]} ${SPLIT_TITLES[split].toLowerCase()}`,
   rows: overviewGroups(rows, split, metric).map(group => {
     const reading = metricReading(group.totals, metric);
-    return { key: group.key, value: reading.value, unknown: reading.unknown, sessions: group.totals.sessions };
+    return {
+      key: group.key,
+      value: reading.value,
+      unknown: reading.unknown,
+      sessions: group.totals.sessions,
+      sign: figureSign(group.totals, metric),
+    };
   }),
   format: (value: number) => formatMetric(metric, value),
   unknownWord: UNKNOWN_WORDS[metric],
@@ -185,6 +195,9 @@ export function AnalyticsOverviewPage({
   // What is on screen. A new read replaces it whole, and never clears it first (see `overview-refresh.ts`).
   const [loaded, setLoaded] = useState<Loaded>(EMPTY_LOADED);
   const [costs, setCosts] = useState<readonly CostRead[] | undefined>(undefined);
+  // Whether any computer has ever answered the running read on this page: once true it stays true while the page is open, a change of
+  // period included. A line that vanishes after a number stood there would look like "nothing is running".
+  const runningEverKnown = useRef(false);
   const visible = useDocumentVisible();
   // A page that opens while hidden reads nothing until it is looked at.
   const [seen, setSeen] = useState(visible);
@@ -324,7 +337,16 @@ export function AnalyticsOverviewPage({
   const pending = machines.length - reads.length;
   const summary = machinesSummary(reads, machines.length);
   const updated = answered.length === 0 ? undefined : updatedWords(loaded, timeZone ?? 'UTC');
-  const running = costs === undefined ? undefined : runningNowLine(runningNow(costs), costs.length);
+  const runningRead = costs === undefined ? undefined : runningNow(costs);
+  if (runningRead !== undefined && costs !== undefined && runningRead.silent.length < costs.length)
+    runningEverKnown.current = true;
+  // Never answered yet and nobody answers: no line (an empty "not known" over the numbers on opening). Answered once: "not known" as before.
+  const running =
+    runningRead === undefined || costs === undefined
+      ? undefined
+      : runningRead.silent.length === costs.length && !runningEverKnown.current
+        ? undefined
+        : runningNowLine(runningRead, costs.length);
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
@@ -451,17 +473,20 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
       >
         <Figure
           label="Equivalent API cost"
-          value={allUnpriced ? 'Unpriced' : formatUsd(totals.costMicros)}
+          value={allUnpriced ? 'No list price' : `${figureSign(totals, 'cost')}${formatUsd(totals.costMicros)}`}
           warn={totals.unpriced > 0}
           note={
-            totals.unpriced > 0
-              ? `${totals.unpriced} of ${plural(totals.sessions, 'session')} unpriced, not included`
-              : 'At API rates; not what a plan bills'
+            [
+              ...(totals.unpriced > 0
+                ? [`${totals.unpriced} of ${plural(totals.sessions, 'session')} without a list price, not included`]
+                : []),
+              ...(totals.costFloors > 0 ? [`${plural(totals.costFloors, 'session')} may have cost more`] : []),
+            ].join(' · ') || 'At API rates; not what a plan bills'
           }
         />
         <Figure
           label="Tokens"
-          value={formatTokens(tokens)}
+          value={`${figureSign(totals, 'tokens')}${formatTokens(tokens)}`}
           note={
             [
               ...(input > 0 ? [`${Math.round((100 * totals.tokens.cacheRead) / input)}% of input from cache`] : []),
@@ -471,7 +496,7 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
         />
         <Figure
           label="Turns"
-          value={formatCount(totals.turns)}
+          value={`${figureSign(totals, 'turns')}${formatCount(totals.turns)}`}
           note={totals.sessions > 0 ? `${(totals.turns / totals.sessions).toFixed(1)} per session` : 'No sessions'}
         />
         <Figure
@@ -537,9 +562,16 @@ function OverviewSections({
   const cool = useDataView() === 'cool';
   const buckets = bucketing === 'day' ? overview.days : overviewWeeks(overview.days, overview.rows);
   const points = overviewChartPoints(buckets, metric, bucketing);
+  const recount = notCountedAgainLine(overview.oldCounts);
   return (
     <FoldPage page={INSIGHTS_FOLD_PAGE}>
       <Figures overview={overview} />
+
+      {recount === null ? null : (
+        <p className="m-0 text-meta text-muted" data-analytics-recount="">
+          {recount}
+        </p>
+      )}
 
       {overview.partialDays > 0 && (
         <p role="status" className="m-0 text-meta text-warn">
@@ -584,7 +616,7 @@ function OverviewSections({
                   : value => formatTokens(value)
             }
             {...(metric === 'active' ? { axisTicks: durationAxisTicks } : {})}
-            flagNote={`has ${UNKNOWN_WORDS[metric]} sessions`}
+            flagNote={`some sessions are ${UNKNOWN_WORDS[metric]}`}
             emptyText="Nothing in this period."
           />
         </section>
@@ -645,6 +677,12 @@ const ORDER_FORMAT: Readonly<Record<TopSessionOrder, (value: number) => string>>
   tokens: formatTokens,
   duration: formatDuration,
   cost: value => formatUsd(Math.round(value * 1_000_000)),
+};
+
+const ORDER_METRIC: Readonly<Record<TopSessionOrder, OverviewMetric>> = {
+  tokens: 'tokens',
+  duration: 'active',
+  cost: 'cost',
 };
 
 const orderUnknown = (session: OverviewTopSession, order: TopSessionOrder): number =>
@@ -768,7 +806,9 @@ function TopSessionRow({
               : undefined
           }
         >
-          {value === null ? ORDER_UNKNOWN[order] : `${unknown > 0 ? '≥ ' : ''}${ORDER_FORMAT[order](value)}`}
+          {value === null
+            ? ORDER_UNKNOWN[order]
+            : `${figureSign(session.totals, ORDER_METRIC[order]) || (unknown > 0 ? '≥ ' : '')}${ORDER_FORMAT[order](value)}`}
         </span>
         <span className="col-span-2 min-w-0 truncate text-2xs text-muted">{meta.join(' · ')}</span>
       </RouteLink>

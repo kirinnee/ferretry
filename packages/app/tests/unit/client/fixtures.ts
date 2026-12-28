@@ -68,7 +68,7 @@ export class FakeTransport implements DaemonTransport {
   /** A feed that answers as soon as it is asked for (a scene's machine that is simply up), instead of waiting for `openFeed()`. */
   autoOpenFeed = false;
   #eventListener: ((event: RawEvent) => void) | undefined;
-  #feedClosed: ((reason: string, code?: number) => void) | undefined;
+  #feedClosed: Parameters<DaemonTransport['events']>[1] | undefined;
   #feedOpened: (() => void) | undefined;
   #reconnect = new Set<() => void>();
 
@@ -81,7 +81,7 @@ export class FakeTransport implements DaemonTransport {
 
   events(
     listener: (event: RawEvent) => void,
-    onClose?: (reason: string, code?: number) => void,
+    onClose?: Parameters<DaemonTransport['events']>[1],
     onOpen?: () => void,
   ): () => void {
     this.eventStreams += 1;
@@ -118,6 +118,11 @@ export class FakeTransport implements DaemonTransport {
   /** The event feed dropped, with the close code the daemon (or the carrier) ended it with, if any. */
   dropFeed(code?: number): void {
     this.#feedClosed?.('dropped', code);
+  }
+
+  /** The daemon refused the event feed with an answer of its own (`401 unlock_required` from a locked machine). */
+  refuseFeed(refusal: { readonly status: number; readonly body: unknown }): void {
+    this.#feedClosed?.('the stream was refused', undefined, refusal);
   }
 
   emit(event: RawEvent): void {

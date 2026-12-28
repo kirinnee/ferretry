@@ -360,3 +360,11 @@ test('a removal that landed and then failed leaves no answer behind: asked again
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
   expect(await ledger.owed()).toHaveLength(1);
 });
+
+test('every ferret asked about at this daemon start counts as brought back (the core, or the Warden in its own time)', async () => {
+  const ledger = new StateBootRecovery(wardenState(), fixedClock(at));
+  expect([...ledger.broughtBack()]).toEqual([]);
+  await ledger.take(input, true, at, 'boot');
+  await ledger.take({ ...input, ferret: ferretId('other') }, true, at, 'unknown');
+  expect([...ledger.broughtBack()].sort()).toEqual(['lost', 'other']);
+});

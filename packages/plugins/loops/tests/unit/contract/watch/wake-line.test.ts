@@ -46,6 +46,24 @@ describe('wakeLine', () => {
     should(line(quietRun(5), seen({ status: 'error' }))).endWith('This one: probe failed.');
   });
 
+  test('an exit code is said once, also when a second rule found something; a value keeps its own place', () => {
+    const exit = { kind: 'exit-nonzero' } as const;
+    const phrase = { kind: 'contains', text: 'refused', ignoreCase: false } as const;
+    const says = (observation: Observation, watched: Parameters<typeof decide>[2]) =>
+      wakeLine(quietRun(2), observation, decide(observation, quietRun(2), watched), clock);
+    should(says(seen({ exitCode: 1 }), [exit])).endWith('until now. This one: exit code 1.');
+    const refused = seen({ exitCode: 1, text: 'connection refused' });
+    for (const both of [
+      [exit, phrase],
+      [phrase, exit],
+    ])
+      should(says(refused, both)).endWith('This one: exit code 1 and the text held a watched phrase.');
+    should(says(seen({ exitCode: 0, text: 'connection refused' }), [exit, phrase])).endWith(
+      'This one: exit code 0, the text held a watched phrase.',
+    );
+    should(says(seen({ exitCode: 1, value: 820 }), [exit])).endWith('This one: 820, exit code 1.');
+  });
+
   test('a doubt wake names what was seen', () => {
     should(line(quietRun(2), seen({ exitCode: 0 }))).endWith(
       'This one: exit code 0, no rule or filter could say it was quiet.',

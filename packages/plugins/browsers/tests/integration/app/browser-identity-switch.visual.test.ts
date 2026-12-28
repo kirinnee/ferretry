@@ -1,11 +1,15 @@
-/** What is typed over one identity's page never lands in another's: input waits for the new page's first painted frame. */
+/**
+ * What is typed over one identity's page never lands in another's: input waits for the new page's first painted frame.
+ * And what one finger on that page means, with Chrome's own touch: up and down scrolls, everything else is the mouse.
+ */
 import { describe, expect, it } from 'bun:test';
 import { visualScene } from '@ferretry/app/testing/browser';
 
 const scene = visualScene({ entry: 'fixtures/browser-identity-switch-scene.tsx', from: import.meta.dir });
 const FRAME =
   '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#789"/></svg>';
-type Fixture = { sent: { pageId?: string }[]; frame(p: string, n: string): void; show(p: string): void };
+type Sent = { pageId?: string; type?: string; deltaY?: number; y?: number };
+type Fixture = { sent: Sent[]; fit(): void; frame(p: string, n: string): void; show(p: string): void };
 const sentPages = (page: import('playwright-core').Page) =>
   page.evaluate(() => (window as unknown as { fixture: Fixture }).fixture.sent.map(message => message.pageId));
 describe('a display handed from one identity’s page to another’s (phone)', () => {
@@ -71,6 +75,33 @@ describe('a display handed from one identity’s page to another’s (phone)', (
       expect(new Set(whileA)).toEqual(new Set(['p1']));
       expect(new Set(after.slice(before))).toEqual(new Set(['work-p1']));
       expect(after.length).toBeGreaterThan(before);
+
+      await page.evaluate(() => (window as unknown as { fixture: Fixture }).fixture.fit());
+      await page.locator('.fy-remote-browser-canvas[data-fit]').waitFor();
+      const picture = (await page.locator('.fy-remote-browser-input').boundingBox()) ?? { x: 0, y: 0, height: 0 };
+      const touch = await page.context().newCDPSession(page);
+      /** One finger from the middle of the picture, in ten steps; answers what was sent for it. */
+      const draw = async (across: number, down: number): Promise<Sent[]> => {
+        const from = (await sentPages(page)).length;
+        const at = (step: number) => ({
+          x: picture.x + 150 + (across * step) / 10,
+          y: picture.y + picture.height / 2 + (down * step) / 10,
+        });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(0)] });
+        for (let step = 1; step <= 10; step += 1)
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(step)] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        return await page.evaluate(n => (window as unknown as { fixture: Fixture }).fixture.sent.slice(n), from);
+      };
+      const up = await draw(0, -100);
+      expect([...new Set(up.map(message => message.type))], 'a finger drawn up only scrolls').toEqual(['mouseWheel']);
+      // The page is 300 high and its picture as high as it is on this screen: the page moves with the finger.
+      const moved = up.reduce((sum, message) => sum + (message.deltaY ?? 0), 0);
+      expect(Math.round((moved * picture.height) / 300)).toBe(100);
+      const sideways = (await draw(60, 0)).map(message => message.type);
+      expect([sideways[0], sideways.at(-1)]).toEqual(['mousePressed', 'mouseReleased']);
+      expect(sideways).not.toContain('mouseWheel');
+      expect((await draw(0, 0)).map(message => message.type)).toEqual(['mousePressed', 'mouseReleased']);
       expect(run.errors).toEqual([]);
     }));
 });

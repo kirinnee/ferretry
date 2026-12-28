@@ -223,7 +223,7 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     expect(none.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
   });
 
-  test('with dispatch OFF the plan is a plain reading as before dispatch existed: no taker is asked, nothing is reserved, an unheld make is assigned, an emergency names its victim', async () => {
+  test('with dispatch OFF the plan is a plain reading as before dispatch existed: a taker is asked only whose rounds go on, nothing is reserved, an unheld make is assigned, an emergency names its victim', async () => {
     const seen: string[][] = [];
     const base = {
       startFerrets: async (tasks: readonly string[]) => (seen.push([...tasks]), new Map<string, number>([['F12', 3]])),
@@ -239,7 +239,7 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     );
     off.set.live.add('h-1');
     const report = await off.planner.preview();
-    expect(seen).toEqual([]);
+    expect(seen).toEqual([['F12', 'F13']]);
     expect(report.dispatchMode).toBe('off');
     expect(report.plan?.assign.map(each => each.card)).toEqual(['F14', 'F13']);
     expect(report.plan?.stalled).toEqual([]);
@@ -492,6 +492,79 @@ describe('a task that changed after the plan was made is judged again from its o
     expect(report.resumed).toEqual([]);
     expect(stageOf(r, 'F3')).toBe('stalled');
     expect(r.tasks.get('F3')?.work?.resumeTo).toBe('spec');
+  });
+});
+
+describe('a cost nobody knows under a spend limit', () => {
+  const ON = {
+    dispatch: 'on' as const,
+    capacity: { machine: { usdPerDay: 5 }, projects: { [PROJECT]: { usdPerDay: 3 } } },
+  };
+  const doubt = (noPrice: number, uncertain: number, ...named: string[]) => ({
+    noPrice,
+    named: named.map(ferret => ({ ferret })),
+    uncertain,
+  });
+  const reads =
+    (over: SpentToday['doubt'], projectMicros = 0): PlannerPorts['spent'] =>
+    async () => ({
+      machineMicros: projectMicros,
+      byProjectMicros: new Map([[PROJECT, projectMicros]]),
+      ...(over === undefined ? {} : { doubt: over }),
+    });
+  const plans = async (spent: PlannerPorts['spent'], goesOn?: () => Promise<boolean>, work: object = ON) =>
+    await rig([named('F1', { kind: 'find-out' })], work, {
+      dispatching: true,
+      spent,
+      ...(goesOn === undefined ? {} : { goesOn }),
+    }).planner.preview();
+
+  test('starts nothing until the owner says go on, and names every ferret once over the scopes', async () => {
+    const both = reads({
+      machine: doubt(2, 1, 'amber', 'birch'),
+      projects: new Map([[PROJECT, doubt(1, 0, 'amber')]]),
+    });
+    for (const goesOn of [undefined, async () => false]) {
+      const report = await plans(both, goesOn);
+      expect(report.plan?.assign).toEqual([]);
+      expect(report.plan?.stalled).toMatchObject([{ card: 'F1', code: 'no-price' }]);
+      expect(report.noPrice).toEqual({ count: 2, ferrets: [{ ferret: 'amber' }, { ferret: 'birch' }], uncertain: 1 });
+    }
+    const told = await plans(both, async () => true);
+    expect(told.plan?.assign).toMatchObject([{ card: 'F1' }]);
+    expect(told.noPrice).toBeUndefined();
+  });
+
+  test('a project alone is held the same way, and the owner’s word does not hide what counts as the most it can be', async () => {
+    const mine = { projects: new Map([[PROJECT, doubt(1, 1, 'amber')]]) };
+    expect((await plans(reads(mine))).plan?.stalled).toMatchObject([{ code: 'no-price' }]);
+    const over = (await plans(reads(mine, 3_000_000), async () => true)).plan?.stalled[0];
+    expect(over).toMatchObject({ code: 'spend', why: expect.stringContaining('known only as "at least"') });
+  });
+
+  test('says that prices are all that is missing only when it is so in every scope that lacks one', async () => {
+    const lacking = { ...doubt(1, 0, 'amber'), onlyPricesMissing: true as const };
+    const only = async (machine: typeof lacking | ReturnType<typeof doubt>, project: typeof machine) =>
+      (await plans(reads({ machine, projects: new Map([[PROJECT, project]]) }))).noPrice?.onlyPricesMissing;
+    expect(await only(lacking, lacking)).toBe(true);
+    // A scope where every ferret has a price has no say.
+    expect(await only(lacking, doubt(0, 1))).toBe(true);
+    expect(await only(doubt(2, 0, 'amber', 'birch'), lacking)).toBeUndefined();
+  });
+
+  test('the owner is not asked for a word when every ferret has a price, nor while the board starts nothing by itself', async () => {
+    let asked = 0;
+    const goesOn = async (): Promise<boolean> => {
+      asked += 1;
+      return false;
+    };
+    const priced = await plans(reads({ machine: doubt(0, 1), projects: new Map() }), goesOn);
+    expect([priced.plan?.assign.length, priced.noPrice]).toEqual([1, undefined]);
+    const off = await plans(reads({ machine: doubt(1, 0, 'amber'), projects: new Map() }), goesOn, {
+      ...ON,
+      dispatch: 'off',
+    });
+    expect([off.plan?.assign.length, off.noPrice, asked]).toEqual([1, undefined, 0]);
   });
 });
 

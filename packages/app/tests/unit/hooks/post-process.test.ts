@@ -1,13 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { type HookAttachment, HookBus, type HookRequest } from '../../../src/hooks/bus.ts';
-import {
-  MAX_PROCESSORS,
-  MAX_TEXT_FOR_PLUGIN,
-  plainTextOf,
-  postProcess,
-  postProcessBy,
-  processorsFor,
-} from '../../../src/hooks/post-process.ts';
+import { MAX_TEXT_FOR_PLUGIN, plainTextOf, postProcess, postProcessBy } from '../../../src/hooks/post-process.ts';
+import { MAX_PROCESSORS, processorsFor } from '../../../src/hooks/processors.ts';
 import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
 import { entry, HASH_A, withClient } from '../loading/support.ts';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';

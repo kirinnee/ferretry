@@ -11,16 +11,20 @@ import { BoardError } from './errors.ts';
  * no focus task in an open lane, the ferret gets ONE queued message telling it to make one, or to record
  * why not with `fy task skip "<why>"`.
  *
- * - **Only where the board is on** (`board-switch.ts`). The board is opt-in, so a ferret on a board that is
- *   off has nothing to be told: most work needs no task.
+ * - **Only where the board is on** (`board-switch.ts`). A ferret on a board the owner turned off has
+ *   nothing to be told, and one from before boards were on by default is not told off for that work.
  * - **Evidence, not inference.** Only the turn's own tool calls count. A read-only turn (questions,
  *   research, a plan) never triggers it, however long.
+ * - **The work of a task that just ended is work of a task** ({@link isWorkOfEnded}): it was set to done in this very turn, or the turn only commits or
+ *   pushes what a finished one left.
  * - **At most once an hour per session.** The send id carries the hour, so a turn end observed twice (a
  *   replayed journal, a restart) is one send, and the check remembers when it last spoke so two turns in
  *   the same hour are one nudge.
  * - **A recorded skip silences it** until the session takes a task, which clears the skip (the session owns
  *   both facts, `config.focusCard` and `config.boardSkip`).
  * - **A turn the nudge started is never checked**, so a reply to it cannot start a loop.
+ * - **Never a helper's or a round role's turn**, and never a lead's whose task has no plan or no rounds: those are judged first
+ *   by `../work/built-first-service.ts`, which says when this check has nothing to add.
  * - **Silence when unsure.** A task or a session that cannot be read says nothing rather than guessing.
  *
  * Pure except {@link BoardTurnCheck}, which reads and sends through its ports.
@@ -39,12 +43,12 @@ export const BOARD_CHECK_TAIL = 400;
 export const BOARD_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 /** The tools that write a file: Claude's edit tools and Codex's patch. */
-const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch']);
+export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch']);
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 /** The shell command a tool call ran, if it ran one: `command` or `cmd`, as a string or an argv. */
-const commandOf = (input: unknown): string | undefined => {
+export const commandOf = (input: unknown): string | undefined => {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined;
   const { command, cmd } = input as { readonly command?: unknown; readonly cmd?: unknown };
   const value = command ?? cmd;
@@ -61,17 +65,22 @@ const mutatingCommands = (binary: string): readonly (readonly [RegExp, string])[
   [new RegExp(`(?:^|[\\s/;&|(])${escapeRegExp(binary)}\\s+new\\b`, 'u'), `${binary} new`],
 ];
 
-/** The tool calls of the session's last turn: everything after its last user-channel message. */
-const lastTurn = (
-  events: readonly TranscriptEvent[],
-): { readonly opener: string; readonly turn: TranscriptEvent[]; readonly startedAt: string | undefined } => {
+/** A session's last turn: the message that opened it, what followed, and when it began. */
+export interface Turn {
+  readonly opener: string;
+  readonly events: readonly TranscriptEvent[];
+  readonly startedAt: string | undefined;
+}
+
+/** The session's last turn: everything after its last user-channel message. */
+export const lastTurn = (events: readonly TranscriptEvent[]): Turn => {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index] as TranscriptEvent;
     if (event.kind === 'message' && event.role === 'user' && event.inputSource !== 'harness') {
-      return { opener: event.text, turn: events.slice(index + 1), startedAt: event.timestamp };
+      return { opener: event.text, events: events.slice(index + 1), startedAt: event.timestamp };
     }
   }
-  return { opener: '', turn: [...events], startedAt: undefined };
+  return { opener: '', events: [...events], startedAt: undefined };
 };
 
 /**
@@ -79,7 +88,7 @@ const lastTurn = (
  * read-only turn, and for a turn the nudge itself started.
  */
 export function mutatingWork(events: readonly TranscriptEvent[], binary: string): readonly string[] {
-  const { opener, turn } = lastTurn(events);
+  const { opener, events: turn } = lastTurn(events);
   const opened = opener.trimStart();
   // A nudge typed before it lost its `[board] ` tag still started the turn it opened.
   if (opened.startsWith(BOARD_CHECK_OPENING) || opened.startsWith(`[board] ${BOARD_CHECK_OPENING}`)) return [];
@@ -109,6 +118,17 @@ export const boardCheckSendId = (ferret: string, now: number): string =>
 /** Whether a task is still being worked: not dropped, and not in a closed lane. */
 export const isOpenTask = (response: TaskResponse): boolean =>
   response.card.dropped === null && workLaneCategory(response.card.laneId) !== 'closed';
+
+/** The mutating work that hands over what was made before, and makes nothing. */
+const HANDS_OVER: ReadonlySet<string> = new Set(['git commit', 'git push', 'gh pr create']);
+
+/** Whether the turn's work was that of its task, though the task is closed now: it ended while the turn ran, or the turn only handed over what it had made. */
+const isWorkOfEnded = ({ card }: TaskResponse, startedAt: string | undefined, seen: readonly string[]): boolean => {
+  if (card.dropped !== null) return false;
+  if (seen.every(label => HANDS_OVER.has(label))) return true;
+  const ended = card.history.findLast(event => event.type === 'staged')?.at;
+  return startedAt !== undefined && ended !== undefined && Date.parse(ended) >= Date.parse(startedAt);
+};
 
 /** What the check reads and how it sends. */
 export interface BoardTurnCheckPorts {
@@ -150,22 +170,24 @@ export class BoardTurnCheck {
     const last = this.lastNudged.get(ferret);
     if (last !== undefined && now - last < BOARD_CHECK_INTERVAL_MS) return false;
     if (!(await this.ports.readable(ferret))) return false;
-    const seen = mutatingWork(await this.ports.tail(ferret, BOARD_CHECK_TAIL), this.binary);
+    const events = await this.ports.tail(ferret, BOARD_CHECK_TAIL);
+    const seen = mutatingWork(events, this.binary);
     if (seen.length === 0) return false;
     if (!(await this.ports.boardOn(ferret))) return false;
     if ((await this.ports.focus.skipOf(ferret)) !== null) return false;
-    if (await this.hasOpenCard(ferret)) return false;
+    if (await this.wasOnTask(ferret, lastTurn(events).startedAt, seen)) return false;
     await this.ports.send(ferret, boardCheckSendId(ferret, now), boardCheckMessage(this.binary));
     this.lastNudged.set(ferret, now);
     await this.ports.record(ferret, seen);
     return true;
   }
 
-  private async hasOpenCard(ferret: string): Promise<boolean> {
+  private async wasOnTask(ferret: string, startedAt: string | undefined, seen: readonly string[]): Promise<boolean> {
     const focus = await this.ports.focus.focusOf(ferret);
     if (focus === null) return false;
     try {
-      return isOpenTask(await this.ports.card(focus));
+      const task = await this.ports.card(focus);
+      return isOpenTask(task) || isWorkOfEnded(task, startedAt, seen);
     } catch (error) {
       if (error instanceof BoardError && error.code === 'not-found') return false;
       throw error;

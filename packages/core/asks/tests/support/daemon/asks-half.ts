@@ -25,13 +25,14 @@ import {
 } from '@ferretry/kernel/testing';
 import type { AgendaFerretsContext } from '../../../contract/index.ts';
 import asksDaemon from '../../../daemon/index.ts';
+import { AsksRulesFile } from '../../../contract/rules.ts';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
 import manifest from '../../../manifest.ts';
 import { vaultLikeRedaction } from './vault-like-scope.ts';
 
 /** Asks' kernel state port over a real home folder, as the daemon opens it (`<home>/state/asks/`): the one database. */
 const asksStateAt = (home: string) =>
-  state.createStatePort({ home, pluginId: 'asks', files: [AsksDbFile], fs: state.createNodeHostFs() });
+  state.createStatePort({ home, pluginId: 'asks', files: [AsksDbFile, AsksRulesFile], fs: state.createNodeHostFs() });
 
 const FERRET_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
@@ -212,14 +213,18 @@ export async function asksHalf(
       body?: unknown,
       standing: CallStanding = ownerStanding(),
       governance?: CallerGovernance,
+      query: Readonly<Record<string, string>> = {},
     ): Promise<Answered> {
-      const handler = half.routes[key];
+      // The topic object's five routes are built here and mounted by the Topics plugin, from its own view.
+      const topicRoutes = (asksV2For('topics') as { readonly topicRoutes?: Readonly<Record<string, RouteHandler>> })
+        .topicRoutes;
+      const handler = half.routes[key] ?? topicRoutes?.[key];
       if (handler === undefined) throw new Error(`no handler for ${key}`);
       const [method, path] = key.split(' ') as [string, string];
       const request: ApiRequest = {
         method,
         path,
-        query: new Map(),
+        query: new Map(Object.entries(query).map(([name, value]) => [name, [value]])),
         // A client sends a fresh request id with every call; a human's answer is refused without one.
         headers: new Map([['x-fy-request-id', crypto.randomUUID()]]),
         arrival: testArrival(owner()),

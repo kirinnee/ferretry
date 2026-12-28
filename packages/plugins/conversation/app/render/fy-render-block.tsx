@@ -91,6 +91,7 @@ import { FyRenderMedia } from './fy-render-media.tsx';
 import { FyRenderSandbox, type FyRenderSandboxFailure } from './fy-render-sandbox.tsx';
 import { documentMode, documentThemeName, readTheme, THEME_ATTRIBUTES } from './fy-render-theme.ts';
 import { FyRenderViewport } from './fy-render-viewport.tsx';
+import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
 
 /**
  * How long new bytes must stop changing before they replace what is on screen.
@@ -285,6 +286,9 @@ export function FyRenderBlock({
   const block = useSettledBlock(arriving, settleMs);
   const presentation = fyRenderPresentation(block);
   const { near, visible, held } = useViewportPresence(hostRef);
+  /** A media block whose file could not be read just now: nothing is drawn, so a slow link may offer it again. */
+  const [unread, setUnread] = useState(false);
+  useKeepDrawn(near && !unread);
   const sourcePanelId = useId();
 
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -657,6 +661,7 @@ export function FyRenderBlock({
         block={block}
         key={`media:${generation.current}:${revision}`}
         onShape={setMediaRow}
+        onUnread={setUnread}
         {...(readWorkspaceMedia === undefined ? {} : { readWorkspaceMedia })}
       />
     ) : picture && svgSize !== null ? (

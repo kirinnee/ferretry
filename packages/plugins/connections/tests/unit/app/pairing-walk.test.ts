@@ -458,6 +458,15 @@ describe('what a failed pairing says', () => {
     expect(fixList(message)).toHaveLength(2);
   });
 
+  test('a relay with no place left for this machine says to close a page; one that is only busy says to wait', async () => {
+    const said = (reason: string) =>
+      failureOf({ [hostOf(DIRECT)]: { kind: 'dead' }, [hostOf(RELAY)]: { kind: 'absent', code: 4429, reason } }, RELAY);
+    expect(await said('session limit reached')).toBe(
+      'Too many pages of this machine are open. Close Ferretry on another device, then try the same link again.',
+    );
+    expect(await said('too many connections')).toContain('is busy right now. Wait a minute and try again.');
+  });
+
   test('P31 failure sentences name a host and port only — never a path, so the fingerprint stays out', async () => {
     const run = await walkOver(
       { [hostOf(DIRECT)]: { kind: 'dead' }, [hostOf(RELAY)]: { kind: 'absent', code: 4429 } },

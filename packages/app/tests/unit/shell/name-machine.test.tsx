@@ -14,6 +14,7 @@ import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { type KeyValueStore, memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { useBanner } from '../../../src/shell/banner-queue.ts';
 import { NameThisMachine } from '../../../src/shell/name-machine.tsx';
 import { interact, must, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
@@ -39,6 +40,7 @@ const setupManifest = {
     screens: [
       { id: 'flow', path: 'flow', chrome: 'none' },
       { id: 'plain', path: 'plain' },
+      { id: 'over', path: 'over', layer: 'overlay' },
       { id: 'name', path: 'name', chrome: 'none' },
     ],
   },
@@ -65,11 +67,21 @@ function NameFlowPage() {
     </>
   );
 }
+/** An ordinary page of the machine (as a chat is) with the banner that comes after the naming offer in the queue. */
+function PlainPage() {
+  const { turn } = useBanner('ws', 'update', true);
+  return (
+    <p data-testid="plain" data-update-turn={String(turn)}>
+      a plain page
+    </p>
+  );
+}
 const setupApp = implementApp(setupManifest, {
   build: () => ({
     screens: {
       flow: () => <p data-testid="flow">the flow</p>,
-      plain: () => <p data-testid="plain">a plain page</p>,
+      plain: () => <PlainPage />,
+      over: () => <p data-testid="over">an item</p>,
       name: () => <NameFlowPage />,
     },
   }),
@@ -204,10 +216,18 @@ async function boot(options: Options = {}) {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
   };
+  /** Goes to another address of the app without a new document, as a press on a link does. */
+  const go = async (path: string): Promise<void> => {
+    await interact(() => {
+      window.history.pushState(null, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle();
+  };
   const recover = (): void => {
     machine.recovered = true;
   };
-  return { view, list, transport, step, writes, press, typeName, recover, pairedStorage };
+  return { view, list, transport, step, writes, press, typeName, go, recover, pairedStorage };
 }
 
 let open: Awaited<ReturnType<typeof boot>> | undefined;
@@ -351,14 +371,90 @@ describe('Name this machine', () => {
     expect(open.step()?.textContent).toContain('invisible');
   });
 
-  test('a chrome-less setup screen draws no second name form; an ordinary screen still draws the strip', async () => {
+  test('a chrome-less setup screen and an ordinary screen draw no name form by themselves; the machine’s Home does', async () => {
     open = await boot({ path: '/d/ws/flow', pairing: { askName: true } });
     expect(open.view.container.querySelector('[data-testid="flow"]')).not.toBeNull();
     expect(open.view.container.querySelectorAll('[data-name-machine]')).toHaveLength(0);
     await open.view.unmount();
     open = await boot({ path: '/d/ws/plain', pairing: { askName: true } });
     expect(open.view.container.querySelector('[data-testid="plain"]')).not.toBeNull();
+    expect(open.view.container.querySelectorAll('[data-name-machine]')).toHaveLength(0);
+    await open.view.unmount();
+    open = await boot({ pairing: { askName: true } });
     expect(open.view.container.querySelectorAll('[data-name-machine]')).toHaveLength(1);
+  });
+
+  test('an offer that waited behind another page is not used up: it is there on Home later, and leaves again with Home', async () => {
+    open = await boot({ path: '/d/ws/plain', pairing: { askName: true } });
+    expect(open.step()).toBeNull();
+    // Not shown, so a new document would still offer it.
+    expect(new DaemonList({ storage: open.pairedStorage, now: () => 2 }).namePending('ws')).toBe(true);
+    await open.go('/d/ws');
+    expect(open.step()?.textContent).toContain('Name this machine');
+    await open.go('/d/ws/plain');
+    expect(open.step()).toBeNull();
+  });
+
+  test('an offer that waits for Home holds no other banner back', async () => {
+    open = await boot({ path: '/d/ws/plain', pairing: { askName: true } });
+    expect(
+      open.view.container.querySelector('[data-testid="plain"]')?.getAttribute('data-update-turn'),
+      'the update banner has its turn',
+    ).toBe('true');
+  });
+
+  test('pressed for beside the switcher, the step opens on the page the person is on, also while an offer waits', async () => {
+    for (const pairing of [{}, { askName: true } as const]) {
+      open = await boot({ path: '/d/ws/plain', pairing });
+      expect(open.step()).toBeNull();
+      await open.press('[data-name-machine-offer]');
+      expect(open.step()?.textContent).toContain('Name this machine');
+      expect(open.view.container.querySelector('[data-name-machine-offer]')).toBeNull();
+      await open.press('[data-name-machine-skip]');
+      expect(open.step()).toBeNull();
+      await open.go('/d/ws');
+      expect(open.step(), 'answered once, it is not asked again on Home').toBeNull();
+      await open.view.unmount();
+    }
+    open = undefined;
+  });
+
+  test('under an overlay there is no naming card: a link opened cold keeps the cursor, and the card is on Home after it closes', async () => {
+    open = await boot({ path: '/d/ws/over', pairing: { askName: true } });
+    expect(open.view.container.querySelector('[data-testid="over"]')).not.toBeNull();
+    expect(open.step()).toBeNull();
+    expect(new DaemonList({ storage: open.pairedStorage, now: () => 2 }).namePending('ws')).toBe(true);
+    await open.press('[data-overlay-close]');
+    expect(window.location.pathname).toBe('/d/ws');
+    expect(open.step()?.textContent).toContain('Name this machine');
+  });
+
+  test('an overlay takes away the card the person pressed for, and the button for it, until it closes', async () => {
+    open = await boot({ path: '/d/ws/plain' });
+    const offer = (): HTMLElement | null => open?.view.container.querySelector('[data-name-machine-offer]') ?? null;
+    await open.go('/d/ws/over');
+    expect(offer(), 'a press could open nothing here').toBeNull();
+    await open.go('/d/ws/plain');
+    await open.press('[data-name-machine-offer]');
+    expect(open.step()).not.toBeNull();
+    await open.go('/d/ws/over');
+    expect({ card: open.step() !== null, button: offer() !== null }).toEqual({ card: false, button: false });
+    await open.go('/d/ws/plain');
+    expect(open.step()).not.toBeNull();
+  });
+
+  test('a typed name that could not be saved waits for Home too, and is still there', async () => {
+    open = await boot({
+      path: '/d/ws/plain',
+      pairing: { askName: true, chosenName: 'Studio box' },
+      writeAnswer: json({ error: 'this device may not configure this machine', code: 'forbidden' }, 403),
+    });
+    expect(open.step()).toBeNull();
+    await open.go('/d/ws');
+    expect(open.step()?.textContent).toContain('The name you chose while pairing was not saved');
+    expect(must(open.view.container.querySelector<HTMLInputElement>('#name-machine-field'), 'field').value).toBe(
+      'Studio box',
+    );
   });
 
   test('on a flow page, Enter in the field while Next is saving writes the name once', async () => {

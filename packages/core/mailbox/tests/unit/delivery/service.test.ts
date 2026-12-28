@@ -125,11 +125,15 @@ class FakeLedger implements SendLedger {
     return { record, created: true };
   }
 
+  /** A revision that throws, as a ledger that cannot be written does. */
+  reviseThrows: Error | undefined;
+
   async revise(
     _id: SessionId,
     sendId: string,
     patch: Partial<Pick<SendRecord, 'path' | 'matchText' | 'payloadFile' | 'held' | 'turn'>>,
   ): Promise<SendRecord | undefined> {
+    if (this.reviseThrows !== undefined) throw this.reviseThrows;
     if (this.reviseRefuses) return undefined;
     const current = this.records.get(sendId);
     if (current === undefined) return undefined;
@@ -260,6 +264,8 @@ class FakeTurnStore implements SendTurnStore {
   readonly calls: string[] = [];
   readonly documents: string[] = [];
   writeFailure: Error | undefined;
+  /** A queued-payload file that cannot be written. */
+  queuedWriteFailure: Error | undefined;
 
   async writeTurn(_id: SessionId, turn: number, document: string): Promise<string> {
     this.calls.push('writeTurn');
@@ -270,6 +276,7 @@ class FakeTurnStore implements SendTurnStore {
 
   async writeQueuedPayload(_id: SessionId, sendId: string, payload: string): Promise<string> {
     this.calls.push('writeQueuedPayload');
+    if (this.queuedWriteFailure !== undefined) throw this.queuedWriteFailure;
     this.documents.push(payload);
     return `/state/channel/queued-${sendId}.md`;
   }
@@ -1285,15 +1292,66 @@ describe('re-attempting a send under its original id', () => {
       should(terminal.calls).not.containEql('queue');
     });
 
-    it('does not queue a body that would ride the queue as a pointer to a file the ledger does not name', async () => {
+    it('writes a long body to its file FIRST, names the file in the row, and queues the one-line pointer', async () => {
+      for (const long of ['x'.repeat(501), 'a\nb\nc\nd\ne\nf']) {
+        const { service, terminal, ledger, turns } = await settled('accepted', {
+          untyped: true,
+          message: long,
+          matchText: long,
+        });
+        terminal.notReady = busy;
+
+        const record = await service.reattempt(ID, 'send-1', { by: 'daemon' });
+
+        should(turns.calls).containEql('writeQueuedPayload');
+        should(turns.documents).containEql(long);
+        should(terminal.calls.filter(call => call === 'queue')).have.length(1);
+        should(terminal.typed[0]).containEql('/state/channel/queued-send-1.md');
+        should(terminal.typed[0]).not.containEql('x'.repeat(50));
+        should(ledger.only()).match({
+          path: 'native-file',
+          payloadFile: '/state/channel/queued-send-1.md',
+          busyTyped: true,
+        });
+        should(ledger.only().matchText).equal(terminal.typed[0]);
+        should(record).match({ fate: 'queued', busyTyped: true });
+      }
+    });
+
+    it('waits, typing nothing, when the body is long and its row cannot be revised to name the file', async () => {
+      for (const failure of ['refuses', 'throws'] as const) {
+        const long = 'x'.repeat(1_500);
+        const { service, terminal, ledger } = await settled('accepted', {
+          untyped: true,
+          message: long,
+          matchText: long,
+        });
+        terminal.notReady = busy;
+        if (failure === 'refuses') ledger.reviseRefuses = true;
+        else ledger.reviseThrows = new Error('ledger unwritable');
+
+        const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+        should(withheld).be.instanceof(SendRetypeWithheld);
+        should(terminal.calls).not.containEql('queue');
+      }
+    });
+
+    it('waits, typing nothing, when the body is long and its file cannot be written', async () => {
       const long = 'x'.repeat(1_500);
-      const { service, terminal } = await settled('accepted', { untyped: true, message: long, matchText: long });
+      const { service, terminal, ledger, turns } = await settled('accepted', {
+        untyped: true,
+        message: long,
+        matchText: long,
+      });
       terminal.notReady = busy;
+      turns.queuedWriteFailure = new Error('disk full');
 
       const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
 
       should(withheld).be.instanceof(SendRetypeWithheld);
       should(terminal.calls).not.containEql('queue');
+      should(ledger.only()).match({ untyped: true });
     });
 
     it('queues only for the busy answer: a dialog at the idle write is still waited out', async () => {
@@ -1401,7 +1459,7 @@ describe('re-attempting a send under its original id', () => {
     should((refusedOpen as Error).message).match(/accepted and cannot be retried/);
     should((refusedDelivered as Error).message).match(/already delivered/);
     should(refusedEnded).be.instanceof(SendRefused);
-    should((missing as Error).message).match(/has no send nope/);
+    should((missing as Error).message).match(/this ferret has no such message/);
   });
 
   it('refuses a revive-borne send and a session with no live agent, typing nothing', async () => {
@@ -1798,7 +1856,7 @@ describe('cancelling a send', () => {
       /already delivered/u,
     );
     should(((await withdrawn.service.cancel(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
-      /has no send send-1/u,
+      /this ferret has no such message/u,
     );
     should(((await stuck.service.cancel(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
       /could not be cancelled/u,
@@ -1850,7 +1908,7 @@ describe('pressing Enter for a message typed and not sent', () => {
 
     should(await holding.service.submit(ID, 'send-1')).match({ typedNotSent: true });
     should(((await absent.service.submit(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
-      /not sitting in the agent's composer/u,
+      /not in the agent's box any more, so Enter was not pressed/u,
     );
     should(await lost.service.submit(ID, 'send-1')).match({ typedNotSent: true });
   });
@@ -1863,10 +1921,10 @@ describe('pressing Enter for a message typed and not sent', () => {
       /is cancelled; there is nothing to submit/u,
     );
     should(((await withdrawn.service.submit(ID, 'send-9').catch((error: unknown) => error)) as Error).message).match(
-      /has no send send-9/u,
+      /this ferret has no such message/u,
     );
     should(((await withdrawn.service.submit(ID, 'send-1').catch((error: unknown) => error)) as Error).message).match(
-      /has no send send-1/u,
+      /this ferret has no such message/u,
     );
   });
 });
@@ -2273,7 +2331,7 @@ describe('a pointer of ours left typed in the composer — the owner’s stuck t
     const refused = await built.service.reattempt(ID, 'send-1', { by: 'person' }).catch((error: unknown) => error);
 
     should(refused).be.instanceof(SendRefused);
-    should((refused as Error).message).match(/session .* has no live agent to retype send-1 into; revive it first/);
+    should((refused as Error).message).match(/this ferret has no live agent to type the message into; revive it first/);
     should(built.terminal.calls.filter(call => call === 'submitComposer')).have.length(1);
     should(built.terminal.typed).be.empty();
   });

@@ -1,8 +1,20 @@
 import { harnessFrom } from '../lib/harnesses.ts';
-import { milliseconds } from '@ferretry/std';
-import { RUNTIME_START_KEY, RuntimeStart, type FerretId } from '../../contract/index.ts';
+import { jsonObject, milliseconds } from '@ferretry/std';
+import {
+  FerretDetailsFile,
+  FerretLaunchBasisFiles,
+  PERSON_ORIGIN,
+  RUNTIME_START_KEY,
+  RuntimeStart,
+  type FerretId,
+  type LaunchOrigin,
+} from '../../contract/index.ts';
+import { SessionMoveError } from '../lib/runtime/mounts/session-move.ts';
+import { SessionRuntimeError } from '../lib/session/runtime-control/types.ts';
+import { parseSessionId } from '../lib/session-id.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
 import { FerretRuntimeControl, runtimeQuarantineState } from '../lib/session/runtime-control/index.ts';
+import { restartWords } from '../lib/session/runtime-control/restart-words.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** The CLI a quarantined session tells a human to type. */
@@ -61,6 +73,68 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       if (runtime === undefined) return undefined;
       const source = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
       return source === 'unavailable' ? undefined : await source.catalog?.(runtime);
+    },
+    directSwitchOf: ferret => {
+      const key = registry.get(ferret)?.harness;
+      return key === undefined ? undefined : harnessFrom(hooks, key)?.directSwitch;
+    },
+    // What the ferret now runs, written where each reader of it looks: its start options (a resume starts the agent with them),
+    // the launch basis (so the change is not then called "restart needed") and its session document (the readout, the list, Usage).
+    recordChoice: async (ferret, change) => {
+      const before = registry.detailsOf(ferret);
+      const options = {
+        ...before?.options,
+        ...(change.model === undefined ? {} : { model: change.model }),
+        ...(change.effort === undefined ? {} : { effort: change.effort }),
+      };
+      const details = { ...before, options };
+      await kernel.state.write(FerretDetailsFile, details, ferret);
+      registry.putDetails(ferret, details);
+      const basis = await kernel.state.read(FerretLaunchBasisFiles, ferret);
+      if (basis.ok && basis.value !== undefined && change.model !== undefined)
+        await kernel.state.write(FerretLaunchBasisFiles, { ...basis.value, model: change.model }, ferret);
+      await sessionStore.updateConfig(parseSessionId(ferret), current => ({
+        ...(jsonObject(current) ?? {}),
+        ...(change.model === undefined
+          ? {}
+          : { model: change.model, modelHint: change.model, launchModelSource: 'requested' }),
+        ...(change.effort === undefined ? {} : { launchReasoningEffort: change.effort }),
+      }));
+    },
+    // NOT LIVE: the ferret is relaunched on its own runtime and conversation with the change, through the move onto its own
+    // runtime, so the same gate refuses work that would be lost, and in the same words.
+    restartOn: async (ferret, change, _requestId, caller) => {
+      const moves = f.late.moves;
+      const runtime = registry.get(ferret)?.runtime;
+      if (moves === undefined || runtime === undefined)
+        throw new SessionRuntimeError(
+          'refused',
+          'this ferret has no runtime recorded, so Ferretry cannot restart it with another model',
+        );
+      if (caller === ferret)
+        throw new SessionRuntimeError(
+          'refused',
+          'this agent has to restart to change its model, and a ferret cannot restart itself; ask the person to change it',
+        );
+      const view = await directory.get(parseSessionId(ferret));
+      // A change of effort alone keeps the model the ferret is on.
+      const model = change.model ?? view?.config.model;
+      const origin: LaunchOrigin = caller === undefined ? PERSON_ORIGIN : { kind: 'agent', ferret: caller };
+      try {
+        await moves.move.move(ferret, {
+          agent: runtime,
+          ...(model === undefined ? {} : { model }),
+          ...(change.effort === undefined ? {} : { effort: change.effort }),
+          retune: true,
+          allowContextDowngrade: false,
+          forceInflight: false,
+          origin,
+          movedBy: caller === undefined ? 'owner' : `session:${caller}`,
+        });
+      } catch (error) {
+        if (!(error instanceof SessionMoveError)) throw error;
+        throw new SessionRuntimeError(error.failure === 'failed' ? 'failed' : 'refused', restartWords(error, model));
+      }
     },
     clock: { now: () => kernel.clock.now() },
     sleeper: { sleep: async delay => await kernel.clock.sleep(milliseconds(delay)) },

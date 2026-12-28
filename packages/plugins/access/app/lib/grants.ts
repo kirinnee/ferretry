@@ -117,7 +117,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'loosen-config': 'put a configuration change into effect',
   'clone-secrets': 'copy secrets to another machine',
   'loosen-security': 'make this machine ask for your passkey less often',
-  'registry-install': 'install something from a shared registry',
+  'registry-install': 'install a tool, or something from a shared registry, on this computer',
   'publish-registry': 'make a registry public so anyone can read and install it',
   'share-registry': 'share a registry with someone',
   'publish-code': 'Publish or export plugin code from this review',
@@ -130,7 +130,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-paste-rule': 'let Ferretry paste a sealed copy for ferrets without asking, under this one paste rule',
   'show-terminals': 'show open terminals',
   'test-browser-proxy': 'test the browser proxy',
-  'approve-connector': 'approve a Claude connector',
+  'approve-connector': 'approve an app for the MCP server',
   'approve-sign-in-grant': 'let a ferret sign in',
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
@@ -140,6 +140,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'reveal-value': 'reveal this one value',
   'export-accounts': 'export exactly these accounts and included parts',
   'copy-accounts': 'copy exactly these accounts, and whether their 2FA codes go, to the one machine shown',
+  'delete-older-copies': 'delete the older copies of your data',
 };
 
 /**

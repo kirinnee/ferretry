@@ -303,8 +303,8 @@ describe('writeAll: one held document holds the whole set', () => {
       held: [{ path: 'updates.yaml', sentences: ['raises the limit from 5 to 50'] }],
       sentence:
         'updates.yaml (raises the limit from 5 to 50) loosens what this machine may spend or do, so the whole set is ' +
-        'held for the owner: none of its 2 documents was written and nothing in it took effect. Ask the owner to make ' +
-        'this change.',
+        'held for the owner: none of its 2 documents was written and nothing in it took effect. To finish it, make ' +
+        'this change at the machine.',
     });
     // the tightening beside it did not take effect either, and nothing waits on disk
     expect(new Map(h.base.snapshot())).toEqual(before);

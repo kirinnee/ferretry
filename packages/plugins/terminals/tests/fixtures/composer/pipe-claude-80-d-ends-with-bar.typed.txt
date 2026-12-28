@@ -1,0 +1,2 @@
+run a | b |
+(mode type, newline key M-Enter, width 80)

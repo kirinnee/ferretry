@@ -1,3 +1,4 @@
+import { nixLine, PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { daemonTitle } from '../daemons/daemon-list.ts';
 import {
   compareVersions,
@@ -35,10 +36,12 @@ export type StopKind =
   /** The machine is newer than the app (or the same version, a different build): reloading gets the new app. */
   | 'needs-reload'
   /** The address names a machine this browser holds no pairing for. */
-  | 'not-paired';
+  | 'not-paired'
+  /** Nothing has answered for the grace and nothing was drawn before: the page stops waiting and says so. */
+  | 'silent';
 
 /** What the page's one main button does. */
-type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new';
+type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new' | 'retry';
 
 export interface StopFacts {
   readonly kind: StopKind;
@@ -48,8 +51,14 @@ export interface StopFacts {
   readonly reason?: string;
   /** Which core piece or why the read failed, for the reference line (names and ids only). */
   readonly detail?: string;
+  /** For `unreadable`: the relay refused this page for one of its counts. */
+  readonly relayRefused?: true;
+  /** Beside it: it had no place left for this page. */
+  readonly placesTaken?: true;
   /** The status the machine answered, for `turned-away`. */
   readonly status?: number;
+  /** Since when the machine has not answered (epoch ms), when it is known: said on the page as its own line. */
+  readonly since?: number;
   /**
    * For `needs-reload` (and the command of `needs-update`): the version BOTH sides report when they are equal. Then the direction is unknowable (every 5.0
    * preview build is `5.0.0`), so the page must not claim the machine is newer: an older machine would loop on Reload.
@@ -60,6 +69,19 @@ export interface StopFacts {
   readonly sameBuild?: true;
   /** For `needs-reload`: a reload was seen to bring the app this page runs again (`newer-app.ts`). */
   readonly newerApp?: 'not-yet' | 'still-not-yet';
+  /** For `unreadable`: the machine answered, with a list that names nothing. The repair is on the machine, not on the way to it. */
+  readonly empty?: true;
+}
+
+/** Another way to update, under "It did not work": when it is the right one, what it does, and its line. */
+interface StopWay {
+  readonly id: 'installer' | 'nix' | 'here';
+  /** When this way is the right one. */
+  readonly heading: string;
+  /** What the line does, in plain words (and nothing the line does not do). */
+  readonly note: string;
+  /** The line; `undefined` when the note gives the steps in words. */
+  readonly command?: string;
 }
 
 export interface MachineStop {
@@ -72,17 +94,53 @@ export interface MachineStop {
   readonly next?: string;
   /** The command a person runs on the machine, when the repair is one. */
   readonly command?: string;
+  /** Everything a person needs only when the one line or the button did not do it: closed, under "It did not work". */
+  readonly trouble?: { readonly note?: string; readonly ways: readonly StopWay[] };
   readonly primary: { readonly action: StopAction; readonly label: string };
   /** A small line for a person helping: the code or the piece, never in the headline. */
   readonly reference: string;
 }
 
 /**
- * The repair for a machine on the same version number but an older build. `fy update` cannot do it: with equal versions
- * it answers "already up to date" (`updater.ts` `#refreshDefinition`). The preview installs as the nix profile entry
- * `preview` (`nix profile install …#preview`), which a refreshed upgrade moves to the newest build; then the daemon restarts.
+ * The repair for a machine on the same version number but an older build is `UPDATE_LINE` (`@ferretry/std`, the one spelling): it runs a
+ * script that finds out itself how Ferretry was installed, copies the data, updates and starts Ferretry. That machine's own `fy update` may
+ * be too old to do it. The page asks no question: everything else, a Mac above all, is under "It did not work".
  */
-const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh preview && fy daemon restart';
+const oneLine = (name: string): string =>
+  `Run this in a terminal on ${name}: it keeps a copy of your data, then updates and starts Ferretry.`;
+
+/** A Mac with the install line: the installer itself (`install-lines.ts`). It makes no copy, and says so before the line. */
+const macInstaller = (name: string): StopWay => ({
+  id: 'installer',
+  heading: 'On a Mac, installed with the install line',
+  note: `This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. The pairing link at the end is not needed: press Ctrl+C. ${runOn(name)}`,
+  command: PREVIEW_INSTALLER,
+});
+
+/** A Mac with Nix, in words: the script of the one line is for Linux. */
+const macNix = (name: string): StopWay => ({
+  id: 'nix',
+  heading: 'On a Mac, installed with Nix',
+  note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry of your nix profile (find its name with ${nixLine('profile list')}) with ${nixLine('profile upgrade --refresh <name>')}, then start the daemon again with fy daemon restart.`,
+});
+
+/** The first words under "It did not work". */
+const LINE_SAYS_WHY =
+  'The last row the line prints says what is wrong and what to do. If it says that Ferretry is updated, wait two minutes, then press Reload. Your data is in another folder than ~/.ferretry? Run export FY_HOME=<that folder> in that terminal first.';
+
+/** What the page of a machine that is, or may be, behind shows when the version numbers are equal. */
+const updateByLine = (name: string): Pick<MachineStop, 'command' | 'trouble'> => ({
+  command: UPDATE_LINE,
+  trouble: { note: LINE_SAYS_WHY, ways: [macInstaller(name), macNix(name)] },
+});
+
+/**
+ * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
+ * no promise that the page opens by itself afterwards: by reading, a new connection reads the machine's version again
+ * (`daemon-client.ts` `onReconnect` → `#reread`) and `stopOf` finds no stop, but a reader showed that an idle page may stay, and how
+ * long it takes is not measured. So the page says: press Reload if it is still here.
+ */
+const runOn = (name: string): string => `Run this in a terminal on ${name}:`;
 
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
@@ -145,6 +203,33 @@ export function describeStop(facts: StopFacts): MachineStop {
         reference: 'Reference: no session could be opened for this pairing.',
       };
     case 'unreadable':
+      // The relay answered that every place is taken: the machine runs, and "check that it is reachable" would be untrue.
+      if (facts.placesTaken === true)
+        return {
+          kind: 'unreadable',
+          headline: `Too many pages of ${name} are open`,
+          why: 'Close Ferretry in another tab or on another device. This page then goes on by itself.',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'the relay has no place left'}.`,
+        };
+      if (facts.relayRefused === true)
+        return {
+          kind: 'unreadable',
+          headline: `Can't read what ${name} offers right now`,
+          why: 'Too many connections were opened within a minute. The app keeps trying on its own, and this passes within a minute.',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'the relay refused this page'}.`,
+        };
+      if (facts.empty === true)
+        return {
+          kind: 'unreadable',
+          headline: `Can't read what ${name} offers right now`,
+          why: `${name} answered, but it can't say what this browser may use. Some of its settings may wait for your yes.`,
+          next: `Run this in a terminal on ${name}. It says what waits for you:`,
+          command: 'fy config status',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'this machine sent an empty plugin list'}.`,
+        };
       return {
         kind: 'unreadable',
         headline: `Can't read what ${name} offers right now`,
@@ -165,9 +250,15 @@ export function describeStop(facts: StopFacts): MachineStop {
       return {
         kind: 'needs-update',
         headline: `Update ${name} to keep using it`,
-        why: `This app is newer than ${name}. Run the command below on that machine, then reload here.`,
-        // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
-        command: facts.sameVersion === undefined ? UPDATE_DAEMON_COMMAND : UPDATE_SAME_VERSION_COMMAND,
+        // On one version number the build stamp is what showed it is older.
+        // Bare `fy update` (versions differ) makes no copy: it stays until the updater with the copy inside has landed, before 5.0.1.
+        ...(facts.sameVersion === undefined
+          ? {
+              why: `This app is newer than ${name}. Update it, then press Reload if this page is still here.`,
+              next: runOn(name),
+              command: UPDATE_DAEMON_COMMAND,
+            }
+          : { why: oneLine(name), ...updateByLine(name) }),
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };
@@ -184,8 +275,9 @@ export function describeStop(facts: StopFacts): MachineStop {
         return {
           kind: 'needs-reload',
           headline: `This app and ${name} are different builds`,
-          why: `Both say version ${facts.sameVersion}, so the app cannot tell which one is older. Reload once to get the newest app. If this page comes back, ${name} is the older one: run the command below on it, then reload here. (\`fy update\` would say it is already up to date, because the version number is the same. If \`nix profile list\` shows the Ferretry entry under another name than "preview", use that name.)`,
-          command: UPDATE_SAME_VERSION_COMMAND,
+          why: `Both say version ${facts.sameVersion}, so the app cannot tell which is older. Reload once. If this page comes back, update ${name}.`,
+          next: oneLine(name),
+          ...updateByLine(name),
           primary: { action: 'reload', label: 'Reload' },
           reference: buildReference(facts.detail),
         };
@@ -205,6 +297,14 @@ export function describeStop(facts: StopFacts): MachineStop {
         primary: { action: 'reload', label: 'Reload' },
         reference: buildReference(facts.detail),
       };
+    case 'silent':
+      return {
+        kind: 'silent',
+        headline: `${name} isn't answering`,
+        why: `The app stopped waiting for it. It may be switched off, asleep or out of reach. You can try again, use another computer, or remove this one from this device.`,
+        primary: { action: 'retry', label: 'Try again' },
+        reference: 'Reference: no answer within the wait.',
+      };
     case 'not-paired':
       return {
         kind: 'not-paired',
@@ -214,6 +314,58 @@ export function describeStop(facts: StopFacts): MachineStop {
         reference: 'Reference: no pairing for this address.',
       };
   }
+}
+
+/** Whether this page is about a machine that is, or may be, behind: only there its update door is asked. */
+export const mayBeBehind = (facts: StopFacts): boolean =>
+  facts.kind === 'needs-update' && facts.sameVersion !== undefined;
+
+/**
+ * What the full page says of the press. "One press updates it" only where there is something to press (or the door does not say): while the
+ * newer program is still being published it says so, and when the computer could not look at all it promises no button.
+ */
+const pressWords = (machine: string, behind: boolean | null | undefined): string =>
+  behind === false
+    ? `This app is newer than ${machine}. The new version is being made ready.`
+    : behind === null
+      ? `This app is newer than ${machine}.`
+      : `This app is newer than ${machine}. One press updates it.`;
+
+/**
+ * The page once the machine's update door has said how it was installed. A machine that can be updated by a press shows only the button; its
+ * command goes under "It did not work". A Mac gets its own way in place of the line, which is for Linux. Without a door the page stays.
+ */
+export function waysOfDoor(
+  stop: MachineStop,
+  name: string | undefined,
+  door: { readonly can: string; readonly way: string; readonly behind?: boolean | null } | undefined,
+): MachineStop {
+  if (door === undefined || stop.trouble === undefined) return stop;
+  const { command: _command, next: _next, ...rest } = stop;
+  if (door.can === 'press')
+    return {
+      ...rest,
+      why: pressWords(the(name), door.behind),
+      trouble: {
+        ways: [
+          {
+            id: 'here',
+            heading: 'Update in a terminal',
+            note: `The same on ${the(name)} itself:`,
+            command: UPDATE_DAEMON_COMMAND,
+          },
+        ],
+      },
+    };
+  const own = door.way === 'mac' ? macInstaller(the(name)) : door.way === 'mac-nix' ? macNix(the(name)) : undefined;
+  if (own === undefined) return stop;
+  return {
+    ...rest,
+    why: `This app is newer than ${the(name)}. Update it, then press Reload.`,
+    next: own.note,
+    ...(own.command === undefined ? {} : { command: own.command }),
+    trouble: { ways: [] },
+  };
 }
 
 /**
@@ -228,7 +380,13 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
   if (runtime.isReplaced(daemon)) return { kind: 'replaced', machine };
   if (runtime.isRefused(daemon)) return { kind: 'refused', machine };
   const connection = runtime.connection(daemon);
-  if (connection.kind === 'unreachable') return { kind: 'no-key', machine };
+  const quiet = runtime.quiet(daemon);
+  const since = quiet === undefined ? {} : { since: quiet.since };
+  if (connection.kind === 'unreachable') return { kind: 'no-key', machine, ...since };
+  // Dialling, or connected with no plugin list read or remembered: nothing was ever drawn, and the grace has run out. The page stops
+  // waiting and says so; a machine with something drawn keeps its page and gets the thin bar instead.
+  if (quiet?.long === true && !runtime.drawable(daemon) && runtime.wholeDaemonLine(daemon) === undefined)
+    return { kind: 'silent', machine, since: quiet.since };
   if (connection.kind !== 'connected') return undefined;
   if (runtime.wholeDaemonLine(daemon) === undefined) return undefined;
   const inventory = connection.client.inventory;
@@ -241,7 +399,14 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
   if (inventory?.kind === 'unreadable') {
     const refusal = inventory.refusal;
     return refusal === undefined
-      ? { kind: 'unreadable', machine, ...withDetail }
+      ? {
+          kind: 'unreadable',
+          machine,
+          ...withDetail,
+          ...(inventory.relayRefused === true ? { relayRefused: true as const } : {}),
+          ...(inventory.empty === true ? { empty: true as const } : {}),
+          ...(inventory.placesTaken === true ? { placesTaken: true as const } : {}),
+        }
       : {
           kind: 'turned-away',
           machine,

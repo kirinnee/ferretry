@@ -60,8 +60,8 @@ describe('"That was me": a dropped turn is sent once, under its own send id', ()
     await r.talk(400);
     expect(r.sent).toHaveLength(2);
     expect(r.sent[1]).toContain('the video says buy now');
-    expect(r.sendIds[1]).toBe(`spk123:${dropped}`);
-    expect(claims(r)).toEqual([{ turn: dropped, outcome: 'sent', sendId: `spk123:${dropped}` }]);
+    expect(r.sendIds[1]).toBe(`spk123-${dropped}`);
+    expect(claims(r)).toEqual([{ turn: dropped, outcome: 'sent', sendId: `spk123-${dropped}` }]);
     // `last` is the newest turn's outcome and is not touched: the page must not think a turn is still open.
     expect(r.snapshot().last).toMatchObject({ turn: dropped, outcome: 'dropped', code: 'other_speaker' });
   });
@@ -74,8 +74,8 @@ describe('"That was me": a dropped turn is sent once, under its own send id', ()
     claim(r, dropped);
     await r.talk(400);
     expect(r.sent).toHaveLength(2);
-    expect(r.sendIds).toEqual([expect.stringMatching(/^spk123:/u), `spk123:${dropped}`]);
-    expect(claims(r)).toEqual([{ turn: dropped, outcome: 'sent', sendId: `spk123:${dropped}` }]);
+    expect(r.sendIds).toEqual([expect.stringMatching(/^spk123-/u), `spk123-${dropped}`]);
+    expect(claims(r)).toEqual([{ turn: dropped, outcome: 'sent', sendId: `spk123-${dropped}` }]);
   });
 
   test('a turn the machine does not hold answers with the fixed code and sends nothing', async () => {
@@ -105,7 +105,7 @@ describe('"That was me": a dropped turn is sent once, under its own send id', ()
     claim(r, newest);
     await r.talk(400);
     expect(r.sent).toHaveLength(2); // the caller's turn, and the newest dropped one
-    expect(claims(r)).toEqual([{ turn: newest, outcome: 'sent', sendId: `spk123:${newest}` }]);
+    expect(claims(r)).toEqual([{ turn: newest, outcome: 'sent', sendId: `spk123-${newest}` }]);
   });
 
   test('a send that fails leaves the turn claimable: it says failed, and a second tap sends it', async () => {
@@ -119,7 +119,7 @@ describe('"That was me": a dropped turn is sent once, under its own send id', ()
     claim(r, dropped);
     await r.talk(400);
     expect(r.sent).toHaveLength(2);
-    expect(claims(r)).toEqual([{ turn: dropped, outcome: 'sent', sendId: `spk123:${dropped}` }]);
+    expect(claims(r)).toEqual([{ turn: dropped, outcome: 'sent', sendId: `spk123-${dropped}` }]);
   });
 
   test('a claim after the grant to chat is revoked sends nothing: the stream says so and closes', async () => {

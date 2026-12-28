@@ -17,6 +17,8 @@ import { ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   type InputFieldValue,
+  InputFieldRaiseSchema,
+  InputRaiseSchema,
   type InputTarget,
   type InputTargetAdapter,
   type InputTargetFacts,
@@ -80,6 +82,7 @@ import {
 } from './adapters/terminal/index.ts';
 import { ControlModeTmuxProcess, type ControlChild } from './adapters/tmux/control-tmux-process.ts';
 import { KernelTmuxProcess, TMUX_PROGRAM } from './adapters/tmux/kernel-tmux-process.ts';
+import { tmuxUnavailableOn } from './adapters/tmux/tmux-unavailable.ts';
 import { ServerScopedTmuxProcess } from './adapters/tmux/server-scoped-tmux-process.ts';
 import { TmuxServerScopeSlot } from './lib/cgroups/tmux-server.ts';
 import { TmuxRunner, ferretTmuxSession } from './adapters/tmux/tmux-runner.ts';
@@ -132,9 +135,11 @@ import { HeldFiles } from './adapters/held-pipes/files.ts';
 import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 import { HeldPipes } from './adapters/held-pipes/service.ts';
+import { TmuxServerLauncher } from './adapters/tmux/server-launch.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
 import { openEnvironment } from './lib/terminal/every-terminal-environment.ts';
+import { ownKillPath } from './lib/terminal/own-kill-path.ts';
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
@@ -253,17 +258,16 @@ const TerminalPushApprovalInputSchema = PhoneApprovalAskSchema.omit({ target: tr
   name: z.string().min(1).max(80),
 });
 
-/** `terminal_request_input`'s card of one value: today's single-value terminal card. */
+/**
+ * `terminal_request_input`'s card of one value, in the VAULT'S words: the owner's page reads the request by that schema and drops one it cannot read,
+ * so a word of our own here is a box that never shows and a ferret that waits for ever.
+ */
+const { target: _target, fields: _fields, factor: _factor, source: _source, ...VaultRaise } = InputRaiseSchema.shape;
 const TerminalValueInputSchema = z.strictObject({
+  ...VaultRaise,
   name: z.string().min(1).max(80),
-  prompt: z.string().trim().min(1).max(280),
-  sensitivity: z.enum(['secret', 'private', 'code', 'plain']),
-  label: z.string().min(1).max(64).optional(),
-  submit: z.enum(['offer-owner', 'auto', 'never']).optional(),
-  expiresInSeconds: z.number().int().optional(),
-  blocking: z.boolean().optional(),
-  chain: z.string().optional(),
-  secretHint: z.string().optional(),
+  sensitivity: InputFieldRaiseSchema.shape.sensitivity,
+  label: InputFieldRaiseSchema.shape.label,
   push: z.literal(false).optional(),
 });
 
@@ -404,6 +408,12 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   /** The machine proxy's environment for what an agent opens (Proxies' port; unbound, or switch off, adds nothing). */
   const agentEnvironment = async (): Promise<Readonly<Record<string, string>>> =>
     (await ctx.uses.proxies.current()?.ferretEnvironment()) ?? {};
+  /** Ferretry's own `pkill` and `killall` first on the `PATH` of what an AGENT opens: Ferrets owns the files and names the folder. */
+  const agentOwnKill = ownKillPath(
+    async () => await ferrets.ownKillFolder?.(),
+    () => kernel.hostFacts.launchGuard().searchPath,
+    message => log.warn(message),
+  );
   /**
    * When the proxy environment cannot be built the open is refused, and the refusal says why in a sentence the agent (and the
    * app) reads: a bare forwarder error would reach the agent as "The tool failed.". `refuse` picks the error taxonomy
@@ -441,6 +451,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       processes.limits,
       openEnvironmentFor('terminal', message => new TerminalRuntimeError(message)),
       refusedAround('terminal', message => new TerminalRuntimeError(message)),
+      undefined,
+      agentOwnKill,
     );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
   const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
@@ -715,7 +727,16 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         async (name, env) => await kernel.paths.whichFor(name, env),
       )
     : undefined;
+  // ONE launcher with ONE queue for every pane this daemon starts (a Claude or Codex ferret AND a held agent): tmux's
+  // `update-environment` belongs to the whole server and is set and put back inside one launch, so two must never overlap.
+  const launcher = new TmuxServerLauncher({
+    tmux,
+    spawn: kernel.spawn,
+    socketPath,
+    locate: async name => await kernel.paths.which(name),
+  });
   const runner = new TmuxRunner({
+    launcher,
     scopes: panes,
     // A stop that ended the session drops the pane and compacts its ring in terminals.json (CORE-1c).
     ended: async ferret => await panes.forget(ferret),
@@ -726,10 +747,13 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     log,
     spawn: kernel.spawn,
     locate: async name => await kernel.paths.which(name),
+    // No tmux, or one too old to run a ferret: said before a start writes anything, never of a ferret that already runs.
+    unavailable: tmuxUnavailableOn(kernel, tmux),
     socketPath,
     instantOf: seconds => instantFromEpochMs(seconds * 1_000),
     now: () => kernel.clock.now(),
     wrap: async (ferret, command) => await processes.limits.command(ferret, command),
+    guardPane: processes.guardPane,
     // `identify` and `signalDescendant` (c58-37): the pane's root start, and the one proved-descendant signal.
     processes: paneProcessHost(kernel.spawn),
     // A stop waits on this clock for the session and every process under it to be gone before it says so.
@@ -771,6 +795,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         openEnvironmentFor('job', message => new JobRuntimeError(message)),
         undefined,
         refusedAround('job', message => new JobRuntimeError(message)),
+        agentOwnKill,
       ),
     attachmentStore,
     {
@@ -951,7 +976,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     of: async ferret => (await service.list(ferret).catch(() => ({ terminals: [] }))).terminals,
     holders: async () => await service.holders(),
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
-    liveness: async ferret => await processes.look.liveness(ferret).catch(() => ({})),
+    liveness: async (ferret, options) => await processes.look.liveness(ferret, options).catch(() => ({})),
     paneBrowsers: async ferret => await processes.look.browsers(ferret),
     // Who has the ferret's OWN pane open: the Console's polling lease and any person's tmux client (read only).
     paneWatchers: async ferret => await processes.look.watchers(ferret),
@@ -964,17 +989,15 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const placement = new LimitsPlacement(processes.limits);
 
   // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
-  const heldPipes = new HeldPipes(
-    kernel.spawn,
-    kernel.clock,
+  const heldPipes = new HeldPipes({
+    clock: kernel.clock,
     tmux,
-    new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
-    new HostProcessProof(),
-    hostPlatform === 'linux',
-    undefined,
-    process.execPath,
-    async name => await kernel.paths.which(name),
-  );
+    launcher,
+    files: new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
+    proof: new HostProcessProof(),
+    supported: hostPlatform === 'linux',
+    which: async name => await kernel.paths.which(name),
+  });
 
   const routes = terminalRouteHandlers(subsystem);
   return {
@@ -986,8 +1009,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
           capture: async (ferret, extent, ink) => {
-            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts).
-            consoleWatch.read(ferret);
+            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts). The
+            // chat page's activity line polls it too, but only for the visible frame (`scope=screen`, the one reader that asks): a page
+            // that merely SHOWS the ferret is no person at its keys, so it takes no lease. The Console asks for the history.
+            if (extent !== 'screen') consoleWatch.read(ferret);
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
@@ -1074,6 +1099,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         const pruned = await pruneEndedPanes({
           panes,
           tmux: new KernelTmuxProcess(boundedSpawn(kernel.spawn, IDENTITY_SCRUB_TIMEOUT_MS), socketPath),
+          pause: async ms => await new Promise<void>(resolve => kernel.clock.after(milliseconds(ms), resolve)),
         });
         if (pruned > 0) log.info('dropped ended panes from terminals.json', { count: pruned });
       } catch {

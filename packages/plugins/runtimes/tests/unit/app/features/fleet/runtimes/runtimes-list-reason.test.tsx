@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  type MachineView,
   type RuntimeCatalog,
   RuntimeCatalogSchema,
   type RuntimeView,
@@ -56,12 +57,6 @@ const open = async (client: Parameters<typeof RuntimesTab>[0]['client']) => {
   return view;
 };
 
-const card = (container: ParentNode, name: string): Element =>
-  must(container.querySelector(`[data-runtime-card="${name}"]`), name);
-
-const reasonOf = (container: ParentNode, name: string): string | null =>
-  card(container, name).querySelector('[data-runtime-reason]')?.textContent ?? null;
-
 describe('the one rule for why a runtime cannot start', () => {
   it('is the daemon’s launch reason, or the unsupported-harness sentence, and null for a runtime that can', () => {
     expect(runtimeUnavailableReason(runtime({ name: 'ok' }))).toBeNull();
@@ -82,42 +77,70 @@ describe('the one rule for why a runtime cannot start', () => {
   });
 });
 
+/** A runtime's row on the page of its agent: its one `AgentRow`. */
+const agentRow = (container: ParentNode, name: string): Element =>
+  must(container.querySelector(`[data-agent-row="${name}"]`), name);
+
+/** The one line a row says about what stops it ("Signed out", "Not installed", a daemon reason), or null. */
+const problemOf = (container: ParentNode, name: string): string | null =>
+  agentRow(container, name).querySelector('.fy-agent-row__problem')?.textContent ?? null;
+
+const rowNames = (container: ParentNode): string[] =>
+  [...container.querySelectorAll('[data-agent-row]')].map(row => row.getAttribute('data-agent-row') ?? '');
+
+/** Opens the page of one runtime, the way its Open link does. */
+const openPageOf = async (client: Parameters<typeof RuntimesTab>[0]['client'], name: string, tools?: MachineView) => {
+  window.location.hash = `#machines/studio-mac/runtimes/${name}`;
+  const view = await mount(
+    <RuntimesTab
+      client={client}
+      machineName="studio-mac"
+      machine={tools ?? machine()}
+      online
+      checking={false}
+      onRetry={() => undefined}
+    />,
+  );
+  await settle();
+  return view;
+};
+
 describe('Runtimes list: why a runtime cannot start', () => {
   const marks = (container: ParentNode): number => container.querySelectorAll('[data-status-shape]').length;
 
-  it('says the reason in one line under the name, with one button that helps, and no mark at all', async () => {
+  it('says the reason in one line on the row, with an Open link to the runtime’s page, and no mark at all', async () => {
     const view = await open(
       scripted(reads([runtime({ name: 'claude-default' }), broken('claude-old', 'Profile Old does not exist')])),
     );
-    expect(reasonOf(view.container, 'claude-old')).toBe('Profile Old does not exist');
-    const row = card(view.container, 'claude-old');
-    // The one button stands in place of the switch.
+    expect(problemOf(view.container, 'claude-old')).toBe('Profile Old does not exist');
+    const row = agentRow(view.container, 'claude-old');
+    // The row has no switch of its own now: the switch is on the runtime's page.
     expect(row.querySelector('[data-disable-toggle]')).toBeNull();
-    const help = row.querySelectorAll('[data-runtime-help]');
-    expect(help).toHaveLength(1);
-    expect(help[0]?.textContent).toBe('See why');
-    expect(help[0]?.getAttribute('href')).toBe('#machines/studio-mac/runtimes/claude-old');
+    const links = row.querySelectorAll('a[data-runtime-row]');
+    expect(links).toHaveLength(1);
+    expect(links[0]?.textContent).toBe('Open');
+    expect(links[0]?.getAttribute('href')).toBe('#machines/studio-mac/runtimes/claude-old');
     expect(marks(view.container), 'no dot, no "Can’t start" word').toBe(0);
     expect(row.textContent).not.toContain('Ready');
     await view.unmount();
   });
 
-  it('leaves a working runtime’s row with its model and its switch, and no reason, no mark', async () => {
-    const view = await open(
-      scripted(reads([runtime({ name: 'claude-default' }), broken('claude-old', 'Profile Old does not exist')])),
-    );
-    expect(reasonOf(view.container, 'claude-default')).toBeNull();
-    const row = card(view.container, 'claude-default');
-    expect(row.querySelector('[data-runtime-details]')?.textContent).toEndWith('Sonnet 5.5');
-    expect(row.querySelector('[data-disable-toggle]')?.getAttribute('aria-checked')).toBe('true');
-    expect(row.querySelector('[data-runtime-help]')).toBeNull();
+  it('leaves a working runtime’s row with its model, and no reason, no mark; its switch is on its page', async () => {
+    const routes = reads([runtime({ name: 'claude-default' }), broken('claude-old', 'Profile Old does not exist')]);
+    const view = await open(scripted(routes));
+    expect(problemOf(view.container, 'claude-default')).toBeNull();
+    const row = agentRow(view.container, 'claude-default');
+    expect(row.querySelector('.fy-agent-row__model')?.textContent).toEndWith('Sonnet 5.5');
     expect(marks(row)).toBe(0);
     await view.unmount();
+    const page = await openPageOf(scripted(routes), 'claude-default');
+    expect(page.container.querySelector('[data-disable-toggle]')?.getAttribute('aria-checked')).toBe('true');
+    await page.unmount();
   });
 
   it('names a harness Runtimes cannot drive with the same sentence the pickers show', async () => {
     const view = await open(scripted(reads([runtime({ name: 'odd', harness: 'gemini-cli' })])));
-    expect(reasonOf(view.container, 'odd')).toBe(unsupportedHarnessSentence('gemini-cli'));
+    expect(problemOf(view.container, 'odd')).toBe(unsupportedHarnessSentence('gemini-cli'));
     await view.unmount();
   });
 
@@ -135,142 +158,139 @@ describe('Runtimes list: why a runtime cannot start', () => {
       ),
     );
     // A signed-out login says "Signed out" on its runtime's row, in the place of the daemon's longer sentence.
-    expect(reasonOf(view.container, 'a')).toBe('Signed out');
-    expect(reasonOf(view.container, 'b')).toBeNull();
-    expect(reasonOf(view.container, 'c')).toBe('Claude Code is not installed on this machine');
-    expect(reasonOf(view.container, 'd')).toBe('Profile Old does not exist');
-    expect(view.container.querySelectorAll('[data-runtime-reason]')).toHaveLength(3);
+    expect(problemOf(view.container, 'a')).toBe('Signed out');
+    expect(problemOf(view.container, 'b')).toBeNull();
+    expect(problemOf(view.container, 'c')).toBe('Claude Code is not installed on this machine');
+    expect(problemOf(view.container, 'd')).toBe('Profile Old does not exist');
+    expect(view.container.querySelectorAll('.fy-agent-row__problem')).toHaveLength(3);
     await view.unmount();
   });
 
-  it('says “Needs a key” on the row of a login that is a key, with the one Add key that goes to the login', async () => {
-    const view = await open(
-      scripted(
-        reads([
-          broken('a', 'Add its key to launch', {
-            credential: { id: 'claude-glm', store: 'environment', status: 'needs_sign_in' },
-          }),
-        ]),
-      ),
-    );
-    const help = card(view.container, 'a').querySelector('[data-runtime-help]');
-    expect(reasonOf(view.container, 'a')).toBe('Needs a key');
-    expect(help?.textContent).toBe('Add key');
-    expect(help?.getAttribute('href')).toContain('claude-glm');
+  it('says “Needs a key” on the row of a login that is a key, and its page has the one Add key that goes to the login', async () => {
+    const routes = reads([
+      broken('a', 'Add its key to launch', {
+        credential: { id: 'claude-glm', store: 'environment', status: 'needs_sign_in' },
+      }),
+    ]);
+    const view = await open(scripted(routes));
+    expect(problemOf(view.container, 'a')).toBe('Needs a key');
     await view.unmount();
+    const page = await openPageOf(scripted(routes), 'a');
+    const help = page.container.querySelectorAll('[data-runtime-note="sign-in"] [data-runtime-sign-in]');
+    expect(help).toHaveLength(1);
+    expect(help[0]?.textContent).toBe('Add key');
+    expect(help[0]?.getAttribute('href')).toContain('claude-glm');
+    await page.unmount();
   });
 
-  it('says “Signed out” on the row of a signed-out login, with the one Sign in that goes to the login, and not the tool’s own longer reason', async () => {
-    const view = await open(
-      scripted(
-        reads([
-          broken('a', 'Login claude-personal needs sign-in', {
-            credential: { id: 'claude-personal', store: 'host', status: 'needs_sign_in' },
-          }),
-        ]),
-      ),
-    );
-    const row = card(view.container, 'a');
-    expect(reasonOf(view.container, 'a')).toBe('Signed out');
+  it('says “Signed out” on the row of a signed-out login, and its page has the one Sign in that goes to the login, not the tool’s own longer reason', async () => {
+    const routes = reads([
+      broken('a', 'Login claude-personal needs sign-in', {
+        credential: { id: 'claude-personal', store: 'host', status: 'needs_sign_in' },
+      }),
+    ]);
+    const view = await open(scripted(routes));
+    const row = agentRow(view.container, 'a');
+    expect(problemOf(view.container, 'a')).toBe('Signed out');
     expect(row.textContent).not.toContain('Login claude-personal needs sign-in');
-    expect(row.querySelectorAll('[data-runtime-help]')).toHaveLength(1);
-    expect(row.querySelector('[data-runtime-help]')?.textContent).toBe('Sign in');
-    expect(row.querySelector('[data-runtime-help]')?.getAttribute('data-runtime-help')).toBe('sign-in');
-    expect(row.querySelector('[data-runtime-help]')?.getAttribute('href')).toContain('sign-ins');
     expect(marks(view.container)).toBe(0);
     await view.unmount();
+    const page = await openPageOf(scripted(routes), 'a');
+    const help = page.container.querySelectorAll('[data-runtime-note="sign-in"] [data-runtime-sign-in]');
+    expect(help).toHaveLength(1);
+    expect(help[0]?.textContent).toBe('Sign in');
+    expect(help[0]?.getAttribute('href')).toContain('sign-ins');
+    await page.unmount();
   });
 
-  it('says “Not installed” with the Install button when the tool is not on the machine, and no See why', async () => {
+  it('says “Not installed” on the row when the tool is not on the machine, and its page has the Install that acts', async () => {
+    const routes = reads([
+      runtime({ name: 'cx', harness: 'codex', credential: { id: 'codex', store: 'host', status: 'ready' } }),
+    ]);
+    const notHere = machine({ tools: [{ harness: 'codex', label: 'Codex', installed: false }] });
     const view = await mount(
       <RuntimesTab
-        client={scripted(
-          reads([
-            runtime({ name: 'cx', harness: 'codex', credential: { id: 'codex', store: 'host', status: 'ready' } }),
-          ]),
-        )}
+        client={scripted(routes)}
         machineName="studio-mac"
-        machine={machine({ tools: [{ harness: 'codex', label: 'Codex', installed: false }] })}
+        machine={notHere}
         online
         checking={false}
         onRetry={() => undefined}
       />,
     );
     await settle();
-    const row = card(view.container, 'cx');
-    expect(reasonOf(view.container, 'cx')).toBe('Not installed');
-    expect(row.querySelector('[data-runtime-help="look"]')).toBeNull();
-    expect(row.querySelector('[data-install-harness], [data-install]')).not.toBeNull();
+    expect(problemOf(view.container, 'cx')).toBe('Not installed');
     await view.unmount();
+    const page = await openPageOf(scripted(routes), 'cx', notHere);
+    expect(
+      page.container.querySelector(
+        '[data-runtime-note="missing"] [data-install-panel], [data-runtime-note="missing"] [data-install]',
+      ),
+    ).not.toBeNull();
+    await page.unmount();
   });
 
-  it('shows a switched-off runtime by its switch, never a warning or Ready, and does not repeat its note', async () => {
-    const view = await open(
-      scripted(
-        reads([
-          broken('off', 'off is switched off', { disabled: { source: 'runtime', reason: 'on hold' } }),
-          runtime({ name: 'on' }),
-        ]),
-      ),
-    );
-    expect(reasonOf(view.container, 'off')).toBeNull();
-    expect(card(view.container, 'off').querySelector('[data-disable-note]')).not.toBeNull();
-    const toggle = must(card(view.container, 'off').querySelector('[data-disable-toggle]'), 'its switch');
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(toggle.textContent).toBe('Off');
-    expect(card(view.container, 'off').querySelector('[data-runtime-help]')).toBeNull();
+  it('shows a switched-off runtime as “Switched off”, never a warning or Ready, with its switch on its page', async () => {
+    const routes = reads([
+      broken('off', 'off is switched off', { disabled: { source: 'runtime', reason: 'on hold' } }),
+      runtime({ name: 'on' }),
+    ]);
+    const view = await open(scripted(routes));
+    expect(problemOf(view.container, 'off')).toBe('Switched off');
+    expect(agentRow(view.container, 'off').textContent).not.toContain('Ready');
     expect(marks(view.container)).toBe(0);
     // In the one list the switched-off one stands last.
-    const order = [...view.container.querySelectorAll('[data-runtime-card]')];
-    expect(order.map(row => row.getAttribute('data-runtime-card'))).toEqual(['on', 'off']);
+    expect(rowNames(view.container)).toEqual(['on', 'off']);
     await view.unmount();
+    const page = await openPageOf(scripted(routes), 'off');
+    expect(page.container.querySelector('[data-disable-note]')).not.toBeNull();
+    const toggle = must(page.container.querySelector('[data-disable-toggle]'), 'its switch');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(toggle.textContent).toBe('Off');
+    await page.unmount();
   });
 
-  it('lists every switched-off runtime last, with its own switch and no reason for what else was wrong', async () => {
-    const view = await open(
-      scripted(
-        reads([
-          broken('off-old', 'Profile Old does not exist', {
-            disabled: { source: 'runtime' },
-            credential: { id: 'login-one', store: 'host', status: 'ready' },
-          }),
-          broken('off-in', 'Login claude-personal needs sign-in', {
-            disabled: { source: 'runtime' },
-            credential: { id: 'login-two', store: 'host', status: 'needs_sign_in' },
-          }),
-          runtime({ name: 'on' }),
-        ]),
-      ),
-    );
+  it('lists every switched-off runtime last, each “Switched off” and with no reason for what else was wrong', async () => {
+    const routes = reads([
+      broken('off-old', 'Profile Old does not exist', {
+        disabled: { source: 'runtime' },
+        credential: { id: 'login-one', store: 'host', status: 'ready' },
+      }),
+      broken('off-in', 'Login claude-personal needs sign-in', {
+        disabled: { source: 'runtime' },
+        credential: { id: 'login-two', store: 'host', status: 'needs_sign_in' },
+      }),
+      runtime({ name: 'on' }),
+    ]);
+    const view = await open(scripted(routes));
     expect(view.container.querySelector('[data-fold]'), 'no fold: they are rows like the others').toBeNull();
-    expect(
-      [...view.container.querySelectorAll('[data-runtime-card]')].map(row => row.getAttribute('data-runtime-card')),
-    ).toEqual(['on', 'off-old', 'off-in']);
-    for (const name of ['off-old', 'off-in']) {
-      expect(card(view.container, name).querySelector('[data-disable-toggle]')?.getAttribute('aria-checked')).toBe(
-        'false',
-      );
-      expect(reasonOf(view.container, name)).toBeNull();
-    }
+    expect(rowNames(view.container)).toEqual(['on', 'off-old', 'off-in']);
+    for (const name of ['off-old', 'off-in']) expect(problemOf(view.container, name)).toBe('Switched off');
     expect(marks(view.container)).toBe(0);
     await view.unmount();
+    for (const name of ['off-old', 'off-in']) {
+      const page = await openPageOf(scripted(routes), name);
+      expect(page.container.querySelector('[data-disable-toggle]')?.getAttribute('aria-checked')).toBe('false');
+      await page.unmount();
+    }
   });
 
   it('wraps a long reason inside the row', async () => {
     const long = `Profile ${'very-long-profile-name-'.repeat(8)} does not exist`;
     const view = await open(scripted(reads([broken('long', long)])));
-    const line = must(card(view.container, 'long').querySelector('[data-runtime-reason]'), 'reason');
+    const line = must(agentRow(view.container, 'long').querySelector('.fy-agent-row__problem'), 'reason');
     expect(line.textContent).toBe(long);
     expect(line.className).not.toContain('truncate');
     expect(line.className).not.toContain('whitespace-nowrap');
-    // The wrapping is the stylesheet's, on the line the reason sits in; the unit tier does not lay a page out, so read the rule.
-    const css = readFileSync(
-      join(import.meta.dir, '../../../../../../app/features/fleet/runtimes/runtime-list.css'),
-      'utf8',
-    );
-    expect(css).not.toContain('text-overflow: ellipsis');
-    expect(css).not.toContain('white-space: nowrap');
-    expect(line.className).toContain('block');
+    // The wrapping is the stylesheet's, on the lines the reason sits in; the unit tier does not lay a page out, so read the rules.
+    const css = readFileSync(join(import.meta.dir, '../../../../../../../../app/src/ui/agent-row.css'), 'utf8');
+    const ruleOf = (selector: string): string =>
+      css.slice(css.indexOf(`${selector} {`), css.indexOf('}', css.indexOf(`${selector} {`)));
+    for (const selector of ['.fy-agent-row__second', '.fy-agent-row__problem']) {
+      expect(ruleOf(selector), selector).not.toContain('text-overflow: ellipsis');
+      expect(ruleOf(selector), selector).not.toContain('white-space: nowrap');
+    }
+    expect(ruleOf('.fy-agent-row__second')).toContain('overflow-wrap: anywhere');
     await view.unmount();
   });
 
@@ -285,8 +305,8 @@ describe('Runtimes list: why a runtime cannot start', () => {
         onRetry={() => undefined}
       />,
     );
-    expect(view.container.querySelector('[data-runtime-reason]')).toBeNull();
-    expect(view.container.querySelector('[data-runtime-card]')).toBeNull();
+    expect(view.container.querySelector('.fy-agent-row__problem')).toBeNull();
+    expect(view.container.querySelector('[data-agent-row]')).toBeNull();
     await view.unmount();
   });
 
@@ -296,8 +316,8 @@ describe('Runtimes list: why a runtime cannot start', () => {
         reads([runtime({ name: 'c', credential: { id: 'claude-personal', store: 'host', status: 'checking' } })]),
       ),
     );
-    expect(reasonOf(view.container, 'c')).toBeNull();
-    expect(card(view.container, 'c').querySelector('[data-runtime-details]')).not.toBeNull();
+    expect(problemOf(view.container, 'c')).toBeNull();
+    expect(agentRow(view.container, 'c').querySelector('.fy-agent-row__model')).not.toBeNull();
     expect(view.container.querySelector('[data-status-shape]')).toBeNull();
     await view.unmount();
   });
@@ -307,7 +327,7 @@ describe('Runtimes list: why a runtime cannot start', () => {
     expect(must(view.container.querySelector('[data-runtimes-failed]'), 'failed').textContent).toContain(
       'didn’t answer',
     );
-    expect(view.container.querySelector('[data-runtime-reason]')).toBeNull();
+    expect(view.container.querySelector('.fy-agent-row__problem')).toBeNull();
     await view.unmount();
   });
 
@@ -324,12 +344,12 @@ describe('Runtimes list: why a runtime cannot start', () => {
     });
     const harness = live(base);
     const view = await open(harness.client);
-    expect(reasonOf(view.container, 'claude-old')).toBe('Profile Old does not exist');
+    expect(problemOf(view.container, 'claude-old')).toBe('Profile Old does not exist');
     await interact(() => harness.emit('runtimes.changed', { runtimes: ['ok'], profiles: [], modelSets: [] }));
     await settle();
     expect(must(view.container.querySelector('[role="alert"]'), 'alert').textContent).toContain('didn’t answer');
-    expect(reasonOf(view.container, 'claude-old')).toBe('Profile Old does not exist');
-    expect(reasonOf(view.container, 'ok')).toBeNull();
+    expect(problemOf(view.container, 'claude-old')).toBe('Profile Old does not exist');
+    expect(problemOf(view.container, 'ok')).toBeNull();
     await view.unmount();
   });
 });

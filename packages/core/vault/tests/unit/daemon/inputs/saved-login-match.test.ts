@@ -48,7 +48,7 @@ const browser = (origin: string): InputTargetFacts => ({
 
 describe('which saved login is for a target', () => {
   it('should key a local program by this machine’s short name', () => {
-    should(targetMatchKey(terminal('sudo', 'sudo -v'), 'Kirin-Box.local')).equal('sudo@kirin-box');
+    should(targetMatchKey(terminal('sudo', 'sudo -v'), 'studio-box.local')).equal('sudo@studio-box');
     should(targetMatchKey(terminal('gpg', 'gpg --sign'), 'laptop')).equal('gpg@laptop');
     should(shortHost('  ')).be.undefined();
     should(targetMatchKey(terminal('sudo', 'sudo'), '')).be.undefined();
@@ -56,10 +56,10 @@ describe('which saved login is for a target', () => {
 
   it('should key nothing when the program is unproved, so a shell named sudo never gets the sudo login one-tap', () => {
     const disguised = { ...terminal('sudo', 'sudo -v'), program: undefined } as InputTargetFacts;
-    should(targetMatchKey(disguised, 'kirin-box')).be.undefined();
+    should(targetMatchKey(disguised, 'studio-box')).be.undefined();
     // The proved program decides, not the name the process gave itself.
     const proved = { ...terminal('bash', 'bash'), program: 'sudo' } as InputTargetFacts;
-    should(targetMatchKey(proved, 'kirin-box')).equal('sudo@kirin-box');
+    should(targetMatchKey(proved, 'studio-box')).equal('sudo@studio-box');
   });
 
   it('should key nothing when a proved program reads key by key: ssh -t would relay the password (L2)', () => {
@@ -71,12 +71,12 @@ describe('which saved login is for a target', () => {
   });
 
   it('should key ssh, scp and sftp by the destination on the command line', () => {
-    should(targetMatchKey(terminal('ssh', 'ssh -p 2222 -i key kirin@Build.Example.com'), 'box')).equal(
+    should(targetMatchKey(terminal('ssh', 'ssh -p 2222 -i key sam@Build.Example.com'), 'box')).equal(
       'ssh@build.example.com',
     );
     should(targetMatchKey(terminal('scp', 'scp -P 22 file.txt'), 'box')).equal('scp@file.txt');
     should(remoteHostOf('ssh -o StrictHostKeyChecking=no -- host.example')).equal('host.example');
-    should(remoteHostOf('ssh ssh://kirin@host.example:2222')).equal('host.example');
+    should(remoteHostOf('ssh ssh://sam@host.example:2222')).equal('host.example');
     should(remoteHostOf('ssh -v')).be.undefined();
     should(targetMatchKey(terminal('ssh', 'ssh -v'), 'box')).be.undefined();
   });
@@ -173,9 +173,9 @@ describe('what a card offers', () => {
       offers: [],
     });
     should(savedFor('private', 'sudo@box', EMPTY)).deepEqual({ match: 'sudo@box', offers: [] });
-    should(savedFor('plain', undefined, listing([account('U', { username: 'kirin' })], []))).deepEqual({
+    should(savedFor('plain', undefined, listing([account('U', { username: 'sam' })], []))).deepEqual({
       saves: 'username',
-      offers: [{ id: 'U', label: 'u', username: 'kirin', fills: 'username', matched: false, elsewhere: [] }],
+      offers: [{ id: 'U', label: 'u', username: 'sam', fills: 'username', matched: false, elsewhere: [] }],
     });
   });
 
@@ -270,13 +270,13 @@ describe('the one-tap primary: chosen ONLY among the sign-ins the daemon matched
 });
 
 describe('matching stays exact over sign-ins (invariant 9)', () => {
-  const google = site('GOOGLE_KIRIN', ['accounts.google.com']);
+  const google = site('GOOGLE_SAM', ['accounts.google.com']);
   const app = site('APP', ['login.example.com'], { match: ['app.example.com'] });
-  const list = listing([account('GOOGLE_KIRIN', { label: 'Google (kirin@)' }), account('APP')], [google, app]);
+  const list = listing([account('GOOGLE_SAM', { label: 'Google (sam@)' }), account('APP')], [google, app]);
 
   it("should match the provider's sign-in on the provider's page", () => {
     should(savedFor('secret', 'accounts.google.com', list).offers[0]).containDeep({
-      id: 'GOOGLE_KIRIN',
+      id: 'GOOGLE_SAM',
       matched: true,
       signIn: google.id,
     });
@@ -299,15 +299,15 @@ describe('matching stays exact over sign-ins (invariant 9)', () => {
   });
 
   it('should match a terminal by its program and host, and ssh by its destination, exactly', () => {
-    const sudo = tty('SUDO', 'sudo', 'kirin-box');
-    const ssh = tty('BUILD', 'ssh', 'kirin-box', 'build.example.com');
+    const sudo = tty('SUDO', 'sudo', 'studio-box');
+    const ssh = tty('BUILD', 'ssh', 'studio-box', 'build.example.com');
     const boxes = listing([account('SUDO'), account('BUILD')], [sudo, ssh]);
-    should(savedFor('secret', 'sudo@kirin-box', boxes).offers[0]).containDeep({ id: 'SUDO', signIn: sudo.id });
+    should(savedFor('secret', 'sudo@studio-box', boxes).offers[0]).containDeep({ id: 'SUDO', signIn: sudo.id });
     should(savedFor('secret', 'ssh@build.example.com', boxes).offers[0]).containDeep({ id: 'BUILD', signIn: ssh.id });
     for (const key of [
-      'su@kirin-box',
+      'su@studio-box',
       'sudo@other-box',
-      'ssh@kirin-box',
+      'ssh@studio-box',
       'ssh@build.example.com.evil',
       'scp@build.example.com',
     ])
@@ -316,13 +316,13 @@ describe('matching stays exact over sign-ins (invariant 9)', () => {
 });
 
 describe('a site that signs in through a provider (secrev-1201 L5)', () => {
-  const google = site('GOOGLE_KIRIN', ['accounts.google.com']);
+  const google = site('GOOGLE_SAM', ['accounts.google.com']);
   const vercel = site('VERCEL', ['vercel.com'], {
-    method: { kind: 'google', via: 'GOOGLE_KIRIN' },
-    via: { account: { id: 'GOOGLE_KIRIN', label: 'Google (kirin@)' }, signIn: google.id },
+    method: { kind: 'google', via: 'GOOGLE_SAM' },
+    via: { account: { id: 'GOOGLE_SAM', label: 'Google (sam@)' }, signIn: google.id },
   });
   const accounts = [
-    account('GOOGLE_KIRIN', { label: 'Google (kirin@)', username: 'kirin@x.test' }),
+    account('GOOGLE_SAM', { label: 'Google (sam@)', username: 'sam@x.test' }),
     account('VERCEL', { label: 'Vercel', fields: { password: false } }),
     account('UNRELATED', { label: 'Unrelated' }),
   ];
@@ -332,19 +332,19 @@ describe('a site that signs in through a provider (secrev-1201 L5)', () => {
     should(saved.signIn).deepEqual({
       id: 'VERCEL',
       label: 'Vercel',
-      method: { kind: 'google', via: 'GOOGLE_KIRIN' },
-      via: { id: 'GOOGLE_KIRIN', label: 'Google (kirin@)' },
+      method: { kind: 'google', via: 'GOOGLE_SAM' },
+      via: { id: 'GOOGLE_SAM', label: 'Google (sam@)' },
     });
     should(saved.offers).deepEqual([]);
-    should(signInFor('sudo@kirin-box', listing(accounts, [google, vercel]))).be.undefined();
+    should(signInFor('sudo@studio-box', listing(accounts, [google, vercel]))).be.undefined();
   });
 
   it('should never put the provider one tap away there, even when its via link is gone', () => {
-    // v1 VERCEL went via GOOGLE_KIRIN, which signed in nowhere: the link was dropped, the method kept.
+    // v1 VERCEL went via GOOGLE_SAM, which signed in nowhere: the link was dropped, the method kept.
     const dropped = site('VERCEL', ['vercel.com'], { method: { kind: 'google' } });
     const saved = savedFor('secret', 'vercel.com', listing(accounts, [dropped]));
     should(saved.signIn?.method.kind).equal('google');
-    should(saved.offers.map(offer => offer.id)).not.containEql('GOOGLE_KIRIN');
+    should(saved.offers.map(offer => offer.id)).not.containEql('GOOGLE_SAM');
     should(saved.offers).deepEqual([]);
   });
 
@@ -354,8 +354,8 @@ describe('a site that signs in through a provider (secrev-1201 L5)', () => {
       { id: 'password', sensitivity: 'secret' as const },
     ];
     const saved = savedForFields(fields, 'vercel.com', listing(accounts, [google, vercel]));
-    should(saved.signIn?.via?.id).equal('GOOGLE_KIRIN');
-    should(saved.offers.map(offer => offer.id)).not.containEql('GOOGLE_KIRIN');
+    should(saved.signIn?.via?.id).equal('GOOGLE_SAM');
+    should(saved.offers.map(offer => offer.id)).not.containEql('GOOGLE_SAM');
   });
 
   it('I130 should never offer a provider by hand anywhere it is not matched', () => {
@@ -364,9 +364,9 @@ describe('a site that signs in through a provider (secrev-1201 L5)', () => {
   });
 
   it('should still offer the provider where its own login domains make it matched', () => {
-    const both = site('GOOGLE_KIRIN', ['accounts.google.com', 'vercel.com']);
+    const both = site('GOOGLE_SAM', ['accounts.google.com', 'vercel.com']);
     const saved = savedFor('secret', 'vercel.com', listing(accounts, [both, vercel]));
-    should(saved.offers.find(offer => offer.id === 'GOOGLE_KIRIN')).containDeep({ matched: true, signIn: both.id });
+    should(saved.offers.find(offer => offer.id === 'GOOGLE_SAM')).containDeep({ matched: true, signIn: both.id });
   });
 });
 
@@ -497,12 +497,11 @@ describe('the account a code card is titled from', () => {
  */
 describe('who the page is signing in', () => {
   const GOOGLE = 'accounts.google.com';
-  const kirin = () =>
-    account('ACCOUNTS_GOOGLE_COM', { label: 'accounts.google.com', username: 'kirinnee97@gmail.com' });
+  const sam = () => account('ACCOUNTS_GOOGLE_COM', { label: 'accounts.google.com', username: 'sam-oss@mail.example' });
 
-  it('I143 I157 should offer no one-tap of kirinnee97 to a page signing in ernest@atomi, and say so (the owner scenario)', () => {
-    const saved = savedFor('secret', GOOGLE, listing([kirin()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
-      typedUsername: 'ernest@atomi.tech',
+  it('I143 I157 should offer no one-tap of sam-oss@mail.example to a page signing in sam@acorn.example, and say so (the owner scenario)', () => {
+    const saved = savedFor('secret', GOOGLE, listing([sam()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
+      typedUsername: 'sam@acorn.example',
     });
 
     should(saved.offers.some(offer => offer.primary === true)).be.false();
@@ -510,17 +509,17 @@ describe('who the page is signing in', () => {
     should(saved.differentFrom).deepEqual({
       id: 'ACCOUNTS_GOOGLE_COM',
       label: 'accounts.google.com',
-      username: 'kirinnee97@gmail.com',
+      username: 'sam-oss@mail.example',
     });
-    should(saved.typedUsername).equal('ernest@atomi.tech');
+    should(saved.typedUsername).equal('sam@acorn.example');
     // Save as suggests a NEW account named for who is signing in, never the saved one.
-    should(saved.newAccount).deepEqual({ id: 'GOOGLE_ERNEST', label: 'Google · ernest@atomi.tech' });
+    should(saved.newAccount).deepEqual({ id: 'GOOGLE_SAM', label: 'Google · sam@acorn.example' });
     should(saved.suggest).deepEqual(saved.newAccount);
   });
 
   it('should keep the one-tap when the page signs in the saved account’s own username, whatever its case', () => {
-    const saved = savedFor('secret', GOOGLE, listing([kirin()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
-      typedUsername: '  KirinNee97@gmail.com ',
+    const saved = savedFor('secret', GOOGLE, listing([sam()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
+      typedUsername: '  Sam-OSS@Mail.example ',
     });
 
     should(offersOf(saved)).deepEqual([['ACCOUNTS_GOOGLE_COM', true, 'only']]);
@@ -586,20 +585,20 @@ describe('who the page is signing in', () => {
 });
 
 describe('an account saved for ANOTHER site is only a second step, never the default (B137-B)', () => {
-  const okta = site('LIFTOFF_OKTA_COM', ['liftoff.okta.com']);
+  const okta = site('OFFICE_OKTA_COM', ['office.okta.com']);
   const google = site('ACCOUNTS_GOOGLE_COM', ['accounts.google.com']);
   const bare = account('BARE');
-  const list = listing([account('LIFTOFF_OKTA_COM'), account('ACCOUNTS_GOOGLE_COM'), bare], [okta, google]);
+  const list = listing([account('OFFICE_OKTA_COM'), account('ACCOUNTS_GOOGLE_COM'), bare], [okta, google]);
 
   it('should keep another site’s account out of the one-tap and say where it signs in', () => {
     const saved = savedFor('secret', 'accounts.google.com', list);
-    const okt = saved.offers.find(offer => offer.id === 'LIFTOFF_OKTA_COM');
+    const okt = saved.offers.find(offer => offer.id === 'OFFICE_OKTA_COM');
     should(okt).deepEqual({
-      id: 'LIFTOFF_OKTA_COM',
-      label: 'liftoff_okta_com',
+      id: 'OFFICE_OKTA_COM',
+      label: 'office_okta_com',
       fills: 'password',
       matched: false,
-      elsewhere: ['liftoff.okta.com'],
+      elsewhere: ['office.okta.com'],
     });
     should(saved.offers.filter(offer => offer.primary === true).map(offer => offer.id)).deepEqual([
       'ACCOUNTS_GOOGLE_COM',
@@ -608,11 +607,11 @@ describe('an account saved for ANOTHER site is only a second step, never the def
   });
 
   it('should offer it as the only account on a site nothing signs in at, still by hand and never primary', () => {
-    const saved = savedFor('secret', 'accounts.google.com', listing([account('LIFTOFF_OKTA_COM')], [okta]));
+    const saved = savedFor('secret', 'accounts.google.com', listing([account('OFFICE_OKTA_COM')], [okta]));
     should(saved.offers.map(offer => [offer.id, offer.matched, offer.primary === true])).deepEqual([
-      ['LIFTOFF_OKTA_COM', false, false],
+      ['OFFICE_OKTA_COM', false, false],
     ]);
-    should(saved.offers[0]?.elsewhere).deepEqual(['liftoff.okta.com']);
+    should(saved.offers[0]?.elsewhere).deepEqual(['office.okta.com']);
     should(saved).not.have.property('differentFrom');
   });
 
@@ -621,7 +620,7 @@ describe('an account saved for ANOTHER site is only a second step, never the def
     should(saved.offers.map(offer => [offer.id, offer.elsewhere])).deepEqual([
       ['ACCOUNTS_GOOGLE_COM', undefined],
       ['BARE', []],
-      ['LIFTOFF_OKTA_COM', ['liftoff.okta.com']],
+      ['OFFICE_OKTA_COM', ['office.okta.com']],
     ]);
   });
 
@@ -644,10 +643,10 @@ describe('an account saved for ANOTHER site is only a second step, never the def
       { id: 'email', sensitivity: 'plain' as const },
       { id: 'password', sensitivity: 'secret' as const },
     ];
-    const withName = listing([account('LIFTOFF_OKTA_COM', { username: 'kirin' })], [okta]);
+    const withName = listing([account('OFFICE_OKTA_COM', { username: 'sam' })], [okta]);
     const saved = savedForFields(fields, 'accounts.google.com', withName);
     should(saved.offers.map(offer => [offer.id, offer.matched, offer.elsewhere])).deepEqual([
-      ['LIFTOFF_OKTA_COM', false, ['liftoff.okta.com']],
+      ['OFFICE_OKTA_COM', false, ['office.okta.com']],
     ]);
   });
 });

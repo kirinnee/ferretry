@@ -35,7 +35,7 @@ const DECISIONS: readonly { readonly id: PackDecisionMode; readonly label: strin
   {
     id: 'jev',
     label: 'Jev decides',
-    hint: 'Jev reads the same routing prompt and ranks the models available now for each task. Jev is not wired in this build yet: nothing is ranked by it and nothing is spent, so the routing prompt’s order is used.',
+    hint: 'Jev reads the same routing prompt and ranks the models available now for each task. Jev is not wired in this build yet: nothing is ranked by it and nothing is spent. The asking ferret still picks the model.',
   },
 ];
 
@@ -100,7 +100,7 @@ const JEV_CAP: NumberSetting = {
   section: 'jev',
   key: 'usdPerDay',
   label: 'Jev’s daily cap (USD)',
-  hint: 'Per UTC day, separate from the Warden’s own cap. When it is reached, the routing prompt’s order is used.',
+  hint: 'Once Jev is connected: per UTC day, separate from the Warden’s own cap; when it is reached, the routing prompt’s order is used.',
   min: 0,
   max: 100,
   step: 0.05,
@@ -288,7 +288,8 @@ function PackPanel({
             options={DECISIONS.map(option => ({ id: option.id, title: option.label, line: option.hint }))}
           />
           <span className="text-meta leading-base text-warn" data-pack-jev-cap="">
-            Daily cap: ${config.jev.usdPerDay.toFixed(2)} (default ${DEFAULT_PACK_CONFIG.jev.usdPerDay.toFixed(2)})
+            Daily cap: ${config.jev.usdPerDay.toFixed(2)} (default ${DEFAULT_PACK_CONFIG.jev.usdPerDay.toFixed(2)}). Not
+            in effect yet.
           </span>
           {pick === null ? null : (
             <div className="flex flex-wrap gap-2">

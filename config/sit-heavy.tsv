@@ -1,0 +1,15 @@
+# The SIT files that boot a daemon INSIDE the bun test process and stay there, dealt 3 and 3 (so: no half holds more than half of them) before the rest
+# is dealt by seconds (scripts/ci/sit-halves.ts `deal`). Why: a file that calls startDaemon from scripts/test/two-release runs the daemon in the
+# test process itself and every boot stays until that process ends (the head comment of tools-hand-over.sit.test.ts says so); one bun process runs
+# a half's files one after another, so what in-process daemons left BEFORE a file plus the biggest file AFTER them is the half's peak.
+# MEASURED (daven, Dec 24, train E2 3a33e3a4ec, two whole halves over time, own cgroup, compiled programs, homes on /dev/shm): half a held 0.8 GB after
+# start-line, 1.75 after tools-hand-over, 2.67 after wait-restart and stayed there: peak 3270 MiB; half b held about 1.0 to 1.6 GB: peak 2650 MiB.
+# Run 51437007957 (train 24j): SIT (b) was Killed (exit 137) at import.sit on a 4 GB runner.
+# The two biggest starters, tools-hand-over and wait-restart, are not here: they run each in a process of their own (ISOLATED in sit-halves.ts),
+# so two of them never add up. The rest of the in-process starters are listed here. copy-setup and shell-first-tmux-server need about 1.5 GB WHILE
+# they run and give it back; the three Codex files need almost nothing: they do not belong here.
+# A SIT file whose text mentions two-release must be in this table or in ISOLATED, else `sit-halves.ts check` is red and says so.
+# Format: <file><TAB><why>
+packages/core/ferrets/tests/sit/start-line.sit.test.ts	boots the daemon in the test process (about 0.8 GB held after it)
+packages/core/ferrets/tests/sit/signal.sit.test.ts	boots the daemon in the test process
+packages/core/ferrets/tests/sit/wait-words.sit.test.ts	boots the daemon in the test process

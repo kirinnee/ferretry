@@ -5,7 +5,7 @@ import type { SerialRun } from '../../lib/projects/serial.ts';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import { FOCUS_COLUMNS } from './board-db-sql.ts';
 import type { BoardDb } from './lazy-db.ts';
-import { refusalOf } from './sqlite-task-store.ts';
+import { refusalOf, writeRefusalOf } from './sqlite-task-store.ts';
 
 const SECTION = 'board:focus';
 /** Rows one page of {@link SqliteFerretFocus.focusOfAll} reads (halved when a page is too large). */
@@ -86,7 +86,7 @@ export class SqliteFerretFocus implements FerretFocus {
           page = Math.max(1, Math.floor(page / 2));
           continue;
         }
-        throw this.damaged('read', 'every ferret', refusalOf(rows.error).message);
+        throw this.damaged('read', 'every ferret', refusalOf(rows.error));
       }
       for (const row of rows.value) all.set(row.ferret, refOf(row.task));
       const last = rows.value.at(-1);
@@ -125,14 +125,15 @@ export class SqliteFerretFocus implements FerretFocus {
       'SELECT ferret, task, anchor, skip_reason, skip_at FROM focus_rows WHERE ferret = ? LIMIT 1',
       [ferret],
     );
-    if (!rows.ok) throw this.damaged('read', ferret, refusalOf(rows.error).message);
+    if (!rows.ok) throw this.damaged('read', ferret, refusalOf(rows.error));
     return rows.value[0];
   }
 
-  private damaged(what: 'read' | 'written', ferret: string, sentence: string): BoardUnavailableError {
-    const message = `the board's focus could not be ${what} for ${ferret}: ${sentence}`;
+  private damaged(what: 'read' | 'written', ferret: string, refusal: Error): BoardUnavailableError {
+    const message = `the board's focus could not be ${what} for ${ferret}: ${refusal.message}`;
     this.diagnostics.warn(message);
-    return new BoardUnavailableError(message);
+    // A file another version wrote keeps its words; every other refusal is the fixed ones.
+    return new BoardUnavailableError(message, refusal instanceof BoardUnavailableError ? refusal.message : undefined);
   }
 
   private async write(ferret: string, sql: string, params: readonly unknown[]): Promise<void> {
@@ -143,7 +144,7 @@ export class SqliteFerretFocus implements FerretFocus {
         request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
         statements: [{ sql, params }],
       });
-      if (!done.ok) throw this.damaged('written', ferret, refusalOf(done.error).message);
+      if (!done.ok) throw this.damaged('written', ferret, writeRefusalOf(done.error));
     });
   }
 }

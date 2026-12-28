@@ -137,7 +137,15 @@ export function helloMachine({
           installed = true;
           return { outcomes: [{ harness: 'claude-code', outcome: 'installed', command: 'x', output: [] }] };
         case 'GET /v1/runtimes':
-          return { runtimes: [runtime('deepseek'), ...others.map(other => runtime(other.name, other.available))] };
+          // The login a sign-in plan makes is `claude`: its runtime is here as well, so the first look of sayHello finds one and never waits
+          // for it. That wait is a real 500 ms timer, which the unit-real-guard fails when a loaded machine lets it run out inside the test.
+          return {
+            runtimes: [
+              runtime('deepseek'),
+              ...(others.some(other => other.name === 'claude') ? [] : [runtime('claude')]),
+              ...others.map(other => runtime(other.name, other.available)),
+            ],
+          };
         case 'GET /v1/runtimes/machine':
           return {
             name: 'studio',

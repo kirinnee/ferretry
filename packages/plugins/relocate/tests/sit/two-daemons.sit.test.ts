@@ -3,6 +3,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
 import { FULL_DEVICE_GRANTS, LIMITED_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { toBase64Url, WebCryptoSessionCrypto } from '@ferretry/kernel/session';
 import type { Machine } from '../../app/lib/move.ts';
@@ -28,7 +29,8 @@ setDefaultTimeout(180_000);
  * A → B is asserted point by point below, and every request and answer the device saw is searched for any secret value.
  */
 const ROOT = path.resolve(import.meta.dir, '../../../../..');
-const STAMP = '2026-11-27T00:00:00.000Z';
+/** A day ago by the REAL clock the daemons run on: a device or passkey idle for 30 days is refused, so a fixed date turns this red one day. */
+const STAMP = new Date(Date.now() - 86_400_000).toISOString();
 const CONVERSATION = '0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21';
 /** Synthetic values: the secret B's login holds, and an attachment that is not text. */
 const LOGIN_SECRET = 'SYNTHETIC-LOGIN-VALUE-u16-5c1e9a';
@@ -124,7 +126,7 @@ async function sandbox(name: string): Promise<Sandbox> {
   );
   const port = await claimTestPort();
   const url = `http://127.0.0.1:${port}`;
-  const passkey = await testPasskey(full.id, 'https://ferretry.pages.dev', STAMP);
+  const passkey = await testPasskey(full.id, HOSTED_APP_ORIGIN, STAMP);
   await writeFile(
     path.join(home, 'state/access/passkeys.json'),
     JSON.stringify({ format: 1, passkeys: [passkey.record] }),
@@ -443,9 +445,9 @@ beforeAll(async () => {
   expect(stored.status, stored.text).toBe(200);
   expect((await admin(b, 'POST', '/v1/secrets', { name: 'SIT_DEVICE_TOKEN', value: DEVICE_TOKEN })).status).toBe(200);
   for (const value of Object.values(fixture.secrets)) seededCredentials.add(value);
-  // The login names a secret, so the owner confirms it (the loosening is held for them): as the owner would at the machine.
+  // Files written on the disk (a login that names a secret, a runtime, a profile) wait for the owner, who allows them as at the machine.
   const held = (await admin(b, 'GET', '/v1/config/status')).json.pending as { path: string; etag: string }[];
-  for (const pending of held.filter(item => item.path.startsWith('logins/'))) {
+  for (const pending of held.filter(item => /^(?:logins|runtimes|profiles)\//u.test(item.path))) {
     const confirmed = await admin(b, 'POST', '/v1/config/confirm', { path: pending.path, etag: pending.etag });
     expect(confirmed.status, confirmed.text).toBe(200);
   }

@@ -34,7 +34,7 @@
 
 import { TERMINAL_ENDED_CLOSE_CODE, type TerminalListView, type TerminalView } from '../../contract/index.ts';
 import './web-terminals.css';
-import { Check, Clipboard, Pencil, Plus, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
+import { Check, Clipboard, Pencil, Plus, RefreshCw, SquareTerminal, TextSelect, Trash2, X } from 'lucide-react';
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -45,12 +45,15 @@ import {
 } from 'react';
 import {
   describeSurfaceOwnership,
+  ownMarks,
   RECONNECTING_GRACE_MS,
   type SurfaceOwnership,
+  surfaceQuoteFrom,
   useCloseSurfaceAsk,
   useDocumentVisible,
   useFullscreen,
   usePanelIntent,
+  useViewPlace,
   useWorkspaceInstanceList,
 } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
@@ -60,6 +63,7 @@ import {
   KEYBOARD_CAPTURE_ATTRIBUTE,
   Spinner,
   useBusyAction,
+  useInputModality,
   useLinkBehaviour,
 } from '@ferretry/app/ui';
 import { type DaemonConnection, type DaemonSessionScope, grantRefusalText } from '../shell.ts';
@@ -72,6 +76,8 @@ import {
 } from '../lib/terminal-co-control.ts';
 import { terminalCloseAsk } from '../lib/terminal-close-ask.ts';
 import { terminalInstance } from '../lib/instance-tabs.ts';
+import { fingerScroll } from '../lib/finger-scroll.ts';
+import { markedPlace, markedText } from '../lib/terminal-marks.ts';
 import { terminalFontFamily } from '../lib/terminal-font.ts';
 import {
   describeHyperlinkMismatch,
@@ -324,12 +330,16 @@ interface TerminalCanvasProps {
   readonly scope: DaemonSessionScope;
   readonly terminal: TerminalView;
   readonly active: boolean;
+  /** On screen, whether or not its shell still runs: what an ended shell printed can be marked too. */
+  readonly shown: boolean;
   readonly scrollback: number;
   readonly dependencies: TerminalDeckDependencies;
   readonly onLink: (state: TerminalLinkState) => void;
   readonly onSelection: (selection: string) => void;
   readonly interceptInput: (data: string) => string;
   readonly onInputPort?: ((port: TerminalInputPort | null) => void) | undefined;
+  /** Handed the way to mark all the lines on the screen: a finger cannot mark in an emulator. `null` when the pane goes. */
+  readonly onMarkScreen: (mark: (() => void) | null) => void;
 }
 
 /**
@@ -344,12 +354,14 @@ function TerminalCanvas({
   scope,
   terminal,
   active,
+  shown,
   scrollback,
   dependencies,
   onLink,
   onSelection,
   interceptInput,
   onInputPort,
+  onMarkScreen,
 }: TerminalCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<import('@xterm/xterm').Terminal | null>(null);
@@ -357,6 +369,8 @@ function TerminalCanvas({
   const streamRef = useRef<TerminalStream | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
   const onLinkRef = useRef(onLink);
   const onSelectionRef = useRef(onSelection);
   onLinkRef.current = onLink;
@@ -365,6 +379,17 @@ function TerminalCanvas({
   interceptRef.current = interceptInput;
   const onInputPortRef = useRef(onInputPort);
   onInputPortRef.current = onInputPort;
+  const onMarkScreenRef = useRef(onMarkScreen);
+  onMarkScreenRef.current = onMarkScreen;
+  // The SHELL's id for this machine: the message box is registered under it.
+  const machine = useViewPlace()?.daemon;
+  const quotedRef = useRef<{ readonly machine: string | undefined; readonly key: string }>({
+    machine,
+    key: terminal.id,
+  });
+  quotedRef.current = { machine, key: terminal.name ?? terminal.id };
+  /** Takes back what this pane said is marked. */
+  const leaveMarksRef = useRef<() => void>(() => {});
   // Links open where Settings › "Open links in" says, like every chat link. The hook is read through
   // a ref: the emulator is built once per (dependencies, scrollback), and the setting changes under it.
   const links = useLinkBehaviour();
@@ -390,7 +415,9 @@ function TerminalCanvas({
     let observer: ResizeObserver | undefined;
     let stopWatchingTheme = () => {};
     let stopWatchingFont = () => {};
+    let stopFinger = () => {};
     let selectionDisposable: { dispose(): void } | undefined;
+    let renderDisposable: { dispose(): void } | undefined;
     let dataDisposable: { dispose(): void } | undefined;
     let binaryDisposable: { dispose(): void } | undefined;
     let linkDisposable: { dispose(): void } | undefined;
@@ -438,6 +465,7 @@ function TerminalCanvas({
           if (xterm.options.fontFamily !== font) xterm.options.fontFamily = font;
         });
         xterm.open(host);
+        stopFinger = fingerScroll(host, xterm);
         terminalRef.current = xterm;
         fitRef.current = fit;
 
@@ -459,7 +487,31 @@ function TerminalCanvas({
         };
         dataDisposable = xterm.onData(value => send(new TextEncoder().encode(interceptRef.current(value))));
         binaryDisposable = xterm.onBinary(value => send(bytesFromBinaryString(value)));
-        selectionDisposable = xterm.onSelectionChange(() => onSelectionRef.current(xterm.getSelection()));
+        const offerMarks = (): void => {
+          const { machine: daemon, key } = quotedRef.current;
+          if (daemon === undefined || !shownRef.current || !xterm.hasSelection()) {
+            leaveMarksRef.current();
+            return;
+          }
+          leaveMarksRef.current = ownMarks.offer({
+            text: markedText(xterm),
+            source: { daemon, ...surfaceQuoteFrom('terminal', key) },
+            place: markedPlace(host, xterm),
+            clear: () => xterm.clearSelection(),
+          });
+        };
+        selectionDisposable = xterm.onSelectionChange(() => {
+          onSelectionRef.current(xterm.getSelection());
+          offerMarks();
+        });
+        // The marks move with the output: the button moves with them, or hides while they are out of sight.
+        let marksTop = 0;
+        renderDisposable = xterm.onRender(() => {
+          const top = xterm.buffer.active.viewportY;
+          if (top === marksTop) return;
+          marksTop = top;
+          if (ownMarks.read()?.place.commonAncestorContainer === host) offerMarks();
+        });
 
         const fitAndResize = (): void => {
           if (!activeRef.current || host.clientWidth < 1 || host.clientHeight < 1) return;
@@ -498,9 +550,12 @@ function TerminalCanvas({
       observer?.disconnect();
       stopWatchingTheme();
       stopWatchingFont();
+      stopFinger();
       dataDisposable?.dispose();
       binaryDisposable?.dispose();
       selectionDisposable?.dispose();
+      renderDisposable?.dispose();
+      leaveMarksRef.current();
       linkDisposable?.dispose();
       terminalRef.current?.dispose();
       terminalRef.current = null;
@@ -521,6 +576,22 @@ function TerminalCanvas({
     });
     return () => publish(null);
   }, [active, readyVersion]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readyVersion is the re-run trigger
+  useEffect(() => {
+    const xterm = terminalRef.current;
+    if (!shown || xterm === null) return;
+    const hand = onMarkScreenRef.current;
+    hand(() => {
+      const top = xterm.buffer.active.viewportY;
+      xterm.selectLines(top, top + xterm.rows - 1);
+    });
+    return () => {
+      hand(null);
+      // A pane that is no longer on screen has nothing marked for the page.
+      leaveMarksRef.current();
+    };
+  }, [shown, readyVersion]);
 
   // `readyVersion` and `reopenVersion` are in the list although the body never
   // reads them: they ARE the triggers. The first fires once the emulator exists
@@ -697,6 +768,8 @@ export function SessionTerminalDeck({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [link, setLink] = useState<Record<string, TerminalLinkState>>({});
   const [selection, setSelection] = useState<Record<string, string>>({});
+  const { touchAffected } = useInputModality();
+  const markScreenRef = useRef<(() => void) | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1126,18 +1199,31 @@ export function SessionTerminalDeck({
             )}
             {surfaceStatus}
             <div aria-label="Terminal actions" className="kt-webterm__actions" role="toolbar">
-              <Button
-                aria-label="Copy selection"
-                disabled={(selection[active.id] ?? '') === '' || copying.pending}
-                busy={copying.spinner}
-                aria-busy={copying.pending || undefined}
-                icon={<Clipboard aria-hidden="true" size={14} />}
-                onClick={() => void copying.run()}
-                size="sm"
-                title="Copy selection"
-                type="button"
-                variant="ghost"
-              />
+              {touchAffected && (selection[active.id] ?? '') === '' ? (
+                // A finger cannot mark words in an emulator: this marks what is on the screen, to copy or to quote.
+                <Button
+                  aria-label="Mark what is on the screen"
+                  icon={<TextSelect aria-hidden="true" size={14} />}
+                  onClick={() => markScreenRef.current?.()}
+                  size="sm"
+                  title="Mark what is on the screen"
+                  type="button"
+                  variant="ghost"
+                />
+              ) : (
+                <Button
+                  aria-label="Copy selection"
+                  disabled={(selection[active.id] ?? '') === '' || copying.pending}
+                  busy={copying.spinner}
+                  aria-busy={copying.pending || undefined}
+                  icon={<Clipboard aria-hidden="true" size={14} />}
+                  onClick={() => void copying.run()}
+                  size="sm"
+                  title="Copy selection"
+                  type="button"
+                  variant="ghost"
+                />
+              )}
               <FullscreenToggle active={fullscreen.active} onToggle={fullscreen.toggle} />
               <Button
                 aria-label="Rename terminal"
@@ -1196,6 +1282,9 @@ export function SessionTerminalDeck({
                   dependencies={dependencies}
                   interceptInput={interceptInput}
                   onInputPort={onInputPort}
+                  onMarkScreen={mark => {
+                    markScreenRef.current = mark;
+                  }}
                   onLink={state => {
                     if (closingRef.current.has(terminal.id)) return;
                     if (state === 'ended') setEndedTerminals(current => ({ ...current, [terminal.id]: terminal }));
@@ -1209,6 +1298,7 @@ export function SessionTerminalDeck({
                     )
                   }
                   scope={scope}
+                  shown={streaming && terminal.id === shownId}
                   scrollback={list?.limits.scrollbackLines ?? 5_000}
                   terminal={terminal}
                 />

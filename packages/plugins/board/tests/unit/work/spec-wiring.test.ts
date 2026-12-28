@@ -42,6 +42,8 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
   ]);
   const raised: unknown[] = [];
   const wiring = specWiring({
+    tell: undefined,
+    lines: { judge: async () => 'tell' },
     ports: {
       store: world.store,
       clock: world.ports.clock,
@@ -50,12 +52,15 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
       serial: world.ports.serial,
       valid: (task: never) => task,
       actorOf: async () => ({ kind: 'owner' }) as never,
+      reviews: world.reviews,
     } as never,
     host: world.board,
     asks: {
       raiseAgenda: async input => (raised.push(input), 'A9') as never,
       find: async () => ({ rows: [] }) as never,
+      show: async () => undefined,
       close: async () => undefined,
+      closeIfRevision: async () => ({ consumed: false }),
       topicFields: async () => undefined,
       ...(setAutonomy === undefined ? {} : { setTopicAutonomy: setAutonomy as never }),
     },

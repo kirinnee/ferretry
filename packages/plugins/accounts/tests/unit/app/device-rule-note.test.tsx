@@ -58,7 +58,7 @@ describe('the rule count under a device’s revoke', () => {
   it('draws only a count: never an account, a username or a rule id', async () => {
     const { html } = await noteFor({ list: ruleList({ rules: [handRule()] }) }, PHONE);
     expect(html).not.toContain('github work');
-    expect(html).not.toContain('kirin@atomi.cloud');
+    expect(html).not.toContain('sam@acorn.example');
   });
 });
 

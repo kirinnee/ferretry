@@ -583,7 +583,7 @@ it('should reconcile a failed make task with live round roles even when another 
     {},
     ferrets,
   );
-  sources.push({ liveRoles: async () => [{ task: 'F3', ferret: 'h-9', project: top().projectId }] });
+  sources.push({ workers: async () => [{ task: 'F3', ferret: 'h-9', project: top().projectId }] });
   let orders = 0;
   takers.push({
     dispatch: async () => {

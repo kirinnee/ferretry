@@ -906,10 +906,10 @@ describe('a send to a ferret still working on its turn goes to the harness’s o
 
 describe('ruling #45: the queue is told WHICH send it carries, so a message that goes by file is named by its row', () => {
   /** Ferrets' own rule, stood in for here: over this many characters the pane is typed a pointer to a file, never the text. */
-  const INLINE_MAX = 1_000;
+  const INLINE_MAX = 500;
   const POINTER = (sendId: string) => `read channel/queued-${sendId}.md`;
   /**
-   * What Ferrets' harness does with a queued message (its own tests prove the real file: written 0600, the 1000/1001
+   * What Ferrets' harness does with a queued message (its own tests prove the real file: written 0600, the 500/501
    * boundary, a fresh id for one outside the grammar): a long text is written to `queued-<sendId>.md` and the pane is
    * typed its one-line pointer. Records what the PANE was typed and what files exist.
    */
@@ -1280,6 +1280,51 @@ describe('the typing hold is the check each delivery carries (G9)', () => {
     await expect(hold()).rejects.toBeInstanceOf(TypingHeld);
     ferrets.script.observe = () => pane(false);
     await hold();
+    await host.stop();
+  });
+});
+
+describe('the Warden’s one go-on message to a ferret the owner drives, through the real Mailbox half', () => {
+  const pane = (typing: boolean) =>
+    Promise.resolve(ok({ alive: true, dead: false, promptReady: true, activeWork: false, typing }));
+
+  test('a person typing: the message is KEPT with its reason, the Warden takes it back, and nothing is typed after the person stops', async () => {
+    const { host, clock, ferrets, api } = await conversation(undefined, OPEN, { mode: 'interactive' });
+    ferrets.script.observe = () => pane(true);
+
+    const sent = await api().send(F1, { kind: 'warden' }, { message: 'the limit has reset, go on', sendId: 'go-1' });
+    expect(sent).toMatchObject({ ok: true, value: { waitReason: 'typing' } });
+    expect(deliveredWithHold(ferrets)).toEqual([]);
+    const cancelled = await api().cancelSend(F1, 'go-1');
+    expect(cancelled).toMatchObject({ ok: true });
+    ferrets.script.observe = () => pane(false);
+    await passed(clock, 20_000);
+
+    expect(deliveredWithHold(ferrets)).toEqual([]);
+    await host.stop();
+  });
+
+  test('the same message, NOT taken back, is typed once after the person stops: the cancel is what stops it', async () => {
+    const { host, clock, ferrets, api } = await conversation(undefined, OPEN, { mode: 'interactive' });
+    ferrets.script.observe = () => pane(true);
+    await api().send(F1, { kind: 'warden' }, { message: 'the limit has reset, go on', sendId: 'go-2' });
+    ferrets.script.observe = () => pane(false);
+
+    await passed(clock, 20_000);
+
+    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'the limit has reset, go on' }]);
+    await host.stop();
+  });
+
+  test('a quiet pane: typed once, with no wait reason, so nothing is cancelled', async () => {
+    const { host, ferrets, api } = await conversation(undefined, OPEN, { mode: 'interactive' });
+    ferrets.script.observe = () => pane(false);
+
+    const sent = await api().send(F1, { kind: 'warden' }, { message: 'the limit has reset, go on', sendId: 'go-3' });
+
+    expect(sent.ok).toBe(true);
+    expect(sent.ok && sent.value.waitReason).toBeUndefined();
+    expect(deliveredWithHold(ferrets)).toEqual([{ text: 'the limit has reset, go on' }]);
     await host.stop();
   });
 });

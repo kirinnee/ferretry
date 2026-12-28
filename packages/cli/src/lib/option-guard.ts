@@ -38,20 +38,30 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     'asks', // the item verbs (`agenda add|show|ls|done|dismiss`) read the same way …
     new Set([
       'notify', // … but `notify` reads by name, and so do the verbs of the two objects and of the Requests:
+      'agenda guide',
+      'agenda all', // (reads no option at all, so the shell refuses an unknown one for it)
       'topic new',
       'topic show <id>',
       'topic put <id>',
       'topic ls',
+      'topic items <id>',
       'topic agenda new',
       'topic agenda show <id>',
       'topic agenda put <id>',
-      'topic agenda ls',
       'topic agenda answer <id>',
+      'agenda doc new',
+      'agenda doc show <id>',
+      'agenda doc put <id>',
+      'agenda doc answer <id>',
       'topic autonomy <id> <value>',
       'topic pin <id> <text>',
       'topic unpin <id> <pin-id>',
       'request ls',
       'request end <id>',
+      'agenda rule add <words...>', // the owner's rules: each reads by name, so the shell refuses an unknown option for it
+      'agenda rule replace <id> <words...>',
+      'agenda rule drop <id>',
+      'agenda rules',
     ]),
   ],
   ['browsers', new Set<string>()], // `parseVerb` against each verb's flag table

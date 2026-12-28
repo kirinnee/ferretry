@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { isFerretsOpenItems } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps, ScreenProps } from '@ferretry/kernel/manifest';
 import { Component, createElement, type ReactNode, Suspense } from 'react';
 import { lazyComponent } from '../../../app/lazy.ts';
@@ -47,21 +48,24 @@ describe('the half’s surfaces', () => {
   test('names every screen, panel and setting the manifest declares, and loads each on first use', async () => {
     const { client } = clientOf();
     const half = app.build?.({ manifest, client });
-    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
+    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask']);
     expect(Object.keys(half?.settings ?? {})).toEqual(['agenda']);
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
+      'agenda-message',
       'ferret-agenda',
       'ferret-agenda-line',
       'ferret-agenda-mode',
       'home-needs',
       'needs-you',
       'notification-mute',
+      'topic-decisions',
+      'topic-log',
     ]);
     expect((half?.panels['notification-mute'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
     expect((half?.panels['needs-you'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
   });
 
-  test('draws the Agenda screen from one list request (the topics it adds chips from are read after, by their own query)', async () => {
+  test('draws the Agenda screen from one list request of the items and one of the Requests (the topics it adds chips from are read after, by their own query)', async () => {
     const { world, client } = clientOf();
     const half = app.build?.({ manifest, client });
     const container = await draw(half?.screens.agenda as AppComponent<never>, { params: {} } satisfies ScreenProps);
@@ -74,8 +78,11 @@ describe('the half’s surfaces', () => {
       interact,
     );
     expect(
-      world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks' && each.query?.type === undefined),
-    ).toHaveLength(1);
+      world.daemon.asked
+        .filter(each => each.route === 'GET /v1/agenda/asks' && each.query?.type !== 'topic')
+        .map(each => each.query?.requests)
+        .sort(),
+    ).toEqual(['none', 'only']);
   });
 
   test('draws the ask screen, the ferret’s agenda panel and the Agenda settings', async () => {
@@ -109,6 +116,11 @@ describe('what Agenda provides to the shell', () => {
     expect(typeof (hook as { needing?: unknown }).needing).toBe('function');
     const badge = provides.navBadges?.agenda?.({ client } as never);
     expect(badge?.count()).toBe(0);
+  });
+
+  test('provides ferrets.open-items over a machine’s client, for the window that stops a ferret', () => {
+    const { client } = clientOf();
+    expect(isFerretsOpenItems(provides.hooks?.['ferrets.open-items']?.({ client } as never))).toBe(true);
   });
 
   test('forgets a machine’s queued answers when the person unpairs it', async () => {
@@ -151,6 +163,7 @@ describe('the lazily loaded views', () => {
     const provides = app.shell;
     await load(half?.panels['ferret-agenda-line'], { subject: 'ferret-1' });
     await load(half?.panels['ferret-agenda-mode'], { subject: 'ferret-1' });
+    await load(half?.panels['agenda-message']);
     await load(half?.settings.agenda, {});
     await load(provides.deviceSettings?.['notification-mute']);
     await load(provides.device?.['deep-link'], { rows: [] });

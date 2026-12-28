@@ -2,11 +2,14 @@
  * `@ferretry/core-asks/contract/v2`: AsksApi v2, the one Asks API. The barrel `../index.ts` holds only the agenda snapshot
  * and its helpers (until G1b), and does not re-export this.
  */
+export * from './agenda-reply.ts';
+export * from './answer-right.ts';
 export * from './answers.ts';
 export * from './api.ts';
 export * from './authority.ts';
 export * from './find.ts';
 export * from './harness-prompt.ts';
+export * from './heavy-answers.ts';
 export * from './ids.ts';
 export * from './input.ts';
 export * from './one-off.ts';
@@ -14,14 +17,24 @@ export * from './reconcile-one-off.ts';
 export { clipText, unstorablePath, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 export * from './page.ts';
 export * from './item-page.ts';
+export * from './links.ts';
 export * from './receipts.ts';
+export * from './right-questions.ts';
 export { ferretInTitle, idInWords, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from './notice-words.ts';
 export * from './search.ts';
 export * from './sources.ts';
 export * from './state.ts';
+export * from './task-link.ts';
 export * from './requests.ts';
+export * from './request-rows.ts';
+export * from './told-rows.ts';
 export * from './changes.ts';
 export * from './topics.ts';
+export * from './topic-cards.ts';
+export * from './topic-close.ts';
+export * from './topic-groups.ts';
+export * from './topic-read.ts';
+export * from './questions.ts';
 
 // Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
 export {
@@ -29,8 +42,10 @@ export {
   agendaFormProblems,
   type AgendaFormField,
 } from '../snapshot/agenda.ts';
-export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
+export { ANSWER_ON_ITEM, parseAgendaMessage } from '../snapshot/agenda-message.ts';
+export * from './commit-press.ts';
 export * from './delivery.ts';
+export * from './delivery-text.ts';
 export * from './document.ts';
 
 /**
@@ -40,14 +55,25 @@ export * from './document.ts';
 export {
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,
+  askIdOfTopicReference,
   askReference,
+  requireTopicId,
   stripAskReferenceSigil,
+  TOPIC_REFERENCE_BODY,
+  TOPIC_REFERENCE_SIGIL,
+  topicReference,
 } from '../snapshot/ask-reference.ts';
 export {
   type AgendaBoardContext,
   AgendaContext,
   TOPIC_ACTIVITY_KEYS,
   TopicActivity,
+  AgendaModes,
+  type AgendaModesSource,
+  TopicsLive,
+  TopicsModes,
+  type TopicsModesSource,
+  type TopicsLiveSource,
   type TopicActivitySource,
   type WatchActivitySource,
 } from '../context.ts';
@@ -62,6 +88,7 @@ export {
   isRequestAsk,
   oneLine,
   REQUEST_PUSH_BODY,
+  AGENDA_PUSH_KIND,
   REQUEST_PUSH_KIND,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
@@ -89,3 +116,4 @@ export { agendaNotificationPath, requestNotificationPath } from '../snapshot/not
 // What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
 export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';
 export { clipLines } from './clip-lines.ts';
+export { ferretSaysOf } from './ferret-says.ts';

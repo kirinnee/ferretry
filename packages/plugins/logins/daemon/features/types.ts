@@ -68,6 +68,8 @@ interface LateBindings {
   status?: CredentialStatusService;
   /** The logins list, Check now and Test (the `credentials` feature). */
   credentials?: FleetCredentialsService;
+  /** Reads the quota of a sign-in just made or added, and says when it is in (the `credentials` feature). Never rejects. */
+  newUsage?: (loginId: string, by: 'person' | 'file') => Promise<void>;
   /** One login as the list shows it (the `credentials` feature). */
   view?: SharedLoginsApi['get'];
   /** The health job's counter and ended level (the `health` feature). */

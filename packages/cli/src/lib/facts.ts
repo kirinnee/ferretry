@@ -10,7 +10,7 @@
  * plugin whose verb runs. `tests/unit/facts.test.ts` proves the generated facts equal what {@link factsOf} reads from the
  * manifests this `fy` is built with, so the two cannot drift.
  */
-import type { Manifest, RouteDecl, SocketDecl, ToolDecl, VerbDecl } from '@ferretry/kernel/manifest';
+import type { Manifest, RouteDecl, SettableDecl, SocketDecl, ToolDecl, VerbDecl } from '@ferretry/kernel/manifest';
 
 /** A port token as the plugin graph reads it: its name only. */
 interface PortName {
@@ -24,6 +24,8 @@ export interface ManifestFacts {
   readonly core: boolean;
   /** In the fixed chat set simple mode keeps (`chatSet: true` in the manifest). */
   readonly chatSet?: true;
+  /** Off until the owner's own line turns it on (`startsOff: true` in the manifest). */
+  readonly startsOff?: true;
   readonly kinds: readonly Manifest['kinds'][number][];
   readonly words?: NonNullable<Manifest['words']>;
   /** The verb lines its `cli` half implements, with their help. */
@@ -34,6 +36,8 @@ export interface ManifestFacts {
   readonly needs: Readonly<Record<string, PortName>>;
   readonly uses: Readonly<Record<string, PortName>>;
   readonly provides: Readonly<Record<string, PortName>>;
+  /** The settings a person can ask a ferret for (`ui.settables`), for `fy setting`; absent when it declares none. */
+  readonly settables?: readonly SettableDecl[];
   /** `permissions.cliEnvReads`: the environment names its `cli` half may read. */
   readonly cliEnvReads?: readonly string[];
 }
@@ -50,6 +54,7 @@ export function factsOf(manifest: Manifest): ManifestFacts {
     version: manifest.version,
     core: manifest.core,
     ...(manifest.chatSet === true ? { chatSet: true as const } : {}),
+    ...(manifest.startsOff === true ? { startsOff: true as const } : {}),
     kinds: [...manifest.kinds],
     ...(manifest.words === undefined ? {} : { words: manifest.words }),
     cli: actions?.cli ?? [],
@@ -59,6 +64,7 @@ export function factsOf(manifest: Manifest): ManifestFacts {
     needs: portNames(manifest.needs),
     uses: portNames(manifest.uses),
     provides: portNames(manifest.provides),
+    ...((manifest.ui?.settables ?? []).length === 0 ? {} : { settables: manifest.ui?.settables ?? [] }),
     ...(manifest.permissions?.cliEnvReads === undefined ? {} : { cliEnvReads: manifest.permissions.cliEnvReads }),
   };
 }

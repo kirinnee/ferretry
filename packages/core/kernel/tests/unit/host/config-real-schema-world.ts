@@ -109,12 +109,12 @@ async function boot(at: string, kind?: DeclaredKind) {
   return service;
 }
 
-/** The answer a boot of a real kind with its hostile text must give: refused with its problems capped, or read. */
+/** The answer a boot of a real kind with its hostile text must give: refused with its problems capped, or read (in effect, or waiting for the owner). */
 function checkAnswer(service: HostConfig, kind: DeclaredKind): void {
   const status = service.status?.();
   const file = status?.files.find(entry => entry.path === kind.path);
   const issues = (status?.issues ?? []).filter(issue => issue.path === kind.path);
-  if (file?.state === 'ok') expect(issues).toEqual([]);
+  if (file?.state === 'ok' || file?.state === 'pending') expect(issues).toEqual([]);
   else {
     expect(file?.state).toBe('invalid');
     expect(issues.length).toBeGreaterThan(0);

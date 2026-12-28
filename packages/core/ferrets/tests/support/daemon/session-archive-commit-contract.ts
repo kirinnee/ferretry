@@ -47,6 +47,12 @@ function documentsPort(docs: Map<string, Doc>): StatePort {
     append: async () => {
       throw new Error('the fixture holds no journal');
     },
+    appendAll: async () => {
+      throw new Error('the fixture holds no journal');
+    },
+    encodedBytes: () => {
+      throw new Error('the fixture holds no journal');
+    },
     makeDurable: async () => {
       throw new Error('the fixture performs no filesystem durability calls');
     },

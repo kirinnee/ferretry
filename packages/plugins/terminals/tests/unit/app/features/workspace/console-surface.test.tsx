@@ -285,6 +285,9 @@ describe('the Console surface', () => {
       for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
     });
     expect(calls.find(call => call.key === 'GET /v1/ferrets/:ferretId/snapshot')?.query?.live).toBe('true');
+    // The Console reads the history, never `scope=screen`: the daemon takes no "a person has the Console open" lease from a screen
+    // read (the chat page's activity line), so a Console that asked for one would be taken for a page that only shows the ferret.
+    expect(calls.find(call => call.key === 'GET /v1/ferrets/:ferretId/snapshot')?.query?.scope).toBeUndefined();
     expect(calls.map(call => call.key)).toContain('POST /v1/ferrets/:ferretId/console/input');
   });
 });

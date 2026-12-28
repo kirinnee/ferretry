@@ -10,8 +10,8 @@
  * Three rules the daemon side already enforces and this must not undo:
  *   - unknown is not zero. A wrapper with no usage record renders an explicit
  *     "quota —", never a confident "0%".
- *   - an auth failure is not a quota. `authOk === false` means the wrapper
- *     needs logging in, which is a different problem and says so.
+ *   - an auth failure is not a quota. `authOk === false` means the login
+ *     needs a person (a sign-in, or its key), which is a different problem and says so.
  *   - AT LIMIT is not merely "100%". It is the state that stops work, so it
  *     takes the one piece of real colour and weight in this component.
  *
@@ -83,7 +83,7 @@ export function quotaReaches(quota: Quota | null | undefined, minPercent: number
 }
 
 /**
- * The quota a list row's chip draws at `minPercent`: the ONE window that is running out most ("5h 72%", not "5h 72% · wk 88%"), so the
+ * The quota a list row's chip draws at `minPercent`: the ONE window that is running out most ("5h 72%", not "5h 72% · 1w 88%"), so the
  * chip stays tiny and its width is known (the 5-hour window on a tie). `null` when nothing reaches it (`quotaReaches`).
  */
 export function quotaChip(quota: Quota | null | undefined, minPercent: number): Quota | null {
@@ -99,7 +99,7 @@ export function quotaChip(quota: Quota | null | undefined, minPercent: number): 
       weeklyPercent: undefined,
       weeklyResetAt: undefined,
     };
-  // At limit or signed out with no figure reaching it: the readout's own sentence ("at limit", "quota auth!") stands alone.
+  // At limit or signed out with no figure reaching it: the readout's own sentence ("at limit", "login needs you") stands alone.
   const fiveWins = five >= week;
   return {
     ...quota,
@@ -155,9 +155,9 @@ export function QuotaReadout({
     return (
       <span
         className={cn('mono shrink-0 text-warn', className)}
-        title="this wrapper is not logged in — the fleet reports no usage. Sign its login in under Settings › Machines › Sign-ins."
+        title="Usage is not known: this login needs you. Open it under Settings › Machines › Logins."
       >
-        quota auth!
+        login needs you
       </span>
     );
   }
@@ -193,7 +193,7 @@ export function QuotaReadout({
     <span className={cn('mono inline-flex shrink-0 items-center gap-1', className)} title={title}>
       {five != null && <span className={tone(five)}>5h {five}%</span>}
       {five != null && week != null && <span className="text-border">·</span>}
-      {week != null && <span className={tone(week)}>wk {week}%</span>}
+      {week != null && <span className={tone(week)}>1w {week}%</span>}
       {quota.atLimit && <span className="kt-label rounded-badge bg-err-bg px-1 text-err">at limit</span>}
     </span>
   );

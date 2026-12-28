@@ -134,7 +134,7 @@ export function sessionConfig(id: string, fields: Record<string, unknown> = {}):
     incarnation: `${id}-1`,
     runtimeGeneration: 1,
     name: 'zelda',
-    agent: 'claude-auto-atomi',
+    agent: 'claude-auto-acorn',
     harness: 'claude',
     modelHint: '',
     mode: 'auto',

@@ -272,6 +272,9 @@ describe('analytics pricing contract', () => {
       'zai',
       'minimax',
       'alibaba',
+      'google',
+      'mistral',
+      'xai',
     ]);
   });
 

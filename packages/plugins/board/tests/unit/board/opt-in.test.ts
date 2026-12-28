@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { TRACK_ASK_COMMAND } from '../../../contract/index.ts';
 import {
   type AnsweredAsk,
   approvalProblem,
@@ -157,8 +158,17 @@ describe("the owner's Yes", () => {
 describe('the refusal', () => {
   it('should say the board is off, what to do instead and how to ask', () => {
     should(offBoardRefusal('ferretry')).equal(
-      'The ferretry board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …). To track it anyway, ask first: fy agenda add -k yesno "Track this on the board?" --premise "<what you are doing>" --context "<why it needs a task>" — then, once the owner says Yes, fy task new … --approval <ask>.',
+      'The ferretry board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add --file f). To track it anyway, ask first; once the owner says Yes: fy task new … --approval <item>. The question, as one command:\n' +
+        TRACK_ASK_COMMAND,
     );
+  });
+
+  it('should name no agenda and no way to ask through it while the Agenda is off, whatever approval was named', () => {
+    const words =
+      'The ferretry board is off, so this work needs no task: do it, and tell the owner in the chat. Tasks are made here once the owner turns this board on.';
+    should(offBoardRefusal('ferretry', undefined, false)).equal(words);
+    should(offBoardRefusal('ferretry', 'the owner did not answer Yes to ^A12', false)).equal(words);
+    should(words).not.match(/agenda|ask first|--approval/iu);
   });
 
   it('should say why a named approval did not count', () => {

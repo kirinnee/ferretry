@@ -43,12 +43,12 @@ import {
 import { targetRef } from '@ferretry/core-vault/contract';
 import type { WorktreeGuard } from '../../lib/terminal/worktree-guard.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
-import { agentScopeInCommand, LAUNCH_WRAPPER_PROGRAMS, MANAGER_ENVIRONMENT_NAMES } from '../../lib/cgroups/scope.ts';
+import { followPane, type GuardPane } from '../../lib/cgroups/pane-placement.ts';
+import { agentScopeInCommand, LAUNCH_WRAPPER_PROGRAMS } from '../../lib/cgroups/scope.ts';
 import { sessionTarget } from '../../lib/tmux/address.ts';
-import { tmuxStartDirectory } from '../../lib/tmux/format-escape.ts';
 import { maskedScreen } from '../../lib/tmux/screen-mask.ts';
 import { DEAD_REPLY_PANE, FreshReads, parsePaneSize, replyPaneOf } from '../../lib/tmux/reply-pane.ts';
-import { PANE_EXIT_FACTS, parsePaneExits } from '../../lib/tmux/pane-exit.ts';
+import { PANE_EXIT_FACTS, type PaneExitFacts, parsePaneExits } from '../../lib/tmux/pane-exit.ts';
 import { killSessionArguments, paneActivityFormat, remainOnExitArguments } from '../../lib/tmux/commands.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
 import { harnessController, harnessTurnLook, launchChainOf, type LaunchChain } from '../../lib/tmux/harness-screen.ts';
@@ -62,6 +62,7 @@ import { paneBlockingDialog, readDialogFrame } from '../../lib/tmux/harness-dial
 import { paneBlockingPermission } from '../../lib/tmux/permission-prompt.ts';
 import { LaunchGuardRefusal, RealHarnessRefusedError, type TmuxLaunchGuard } from '../../lib/tmux/harness-guard.ts';
 import { TMUX_PROGRAM } from './kernel-tmux-process.ts';
+import { ENVIRONMENT_NAME, type ServerLauncher, TmuxServerLauncher } from './server-launch.ts';
 import type { DoomedProcess, ProcessSnapshot } from './session-tree-end.ts';
 import { SessionStop } from './session-stop.ts';
 import { captureFrame, ComposerUnconfirmedError, type DeliverySleep } from './composer-fill.ts';
@@ -162,17 +163,8 @@ const MAX_TMUX_SESSION_NAME_LENGTH = 80;
 
 /** A pane id as tmux prints one. */
 const PANE_ID = /^%(?:0|[1-9][0-9]*)$/u;
-const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-
-/**
- * The two names a pane's `systemd-run --user --scope` (the ferret-limits wrapper) finds the user manager by. The kernel
- * gives them, and only them, to every `tmux` client it spawns (its `MANAGER_ENVIRONMENT_NAMES`; a test holds the two
- * lists equal), so a server this daemon starts already has them. They are ALSO copied into each new ferret session from
- * the launching client, and kept in the server's `update-environment` afterwards, because a server started by an older
- * build has neither in its global environment and lives on across a daemon update: without them the wrapper exits 1
- * before the harness runs ("Failed to connect to bus: No medium found"). Neither is a secret: no value is a credential.
- */
-export const PANE_MANAGER_NAMES: readonly string[] = MANAGER_ENVIRONMENT_NAMES;
+/** The two manager names a launch keeps in the server's `update-environment` (owned by the launcher). */
+export { PANE_MANAGER_NAMES } from './server-launch.ts';
 
 /** What tmux is asked about a pane: id, process, dead, the session holding it, and when that session began. */
 const PANE_FACTS = '#{pane_id}|#{pane_pid}|#{pane_dead}|#{session_name}|#{session_created}';
@@ -310,6 +302,11 @@ export interface TmuxRunnerOptions {
   readonly typing?: TypingHold;
   readonly spawn: SpawnPort;
   /**
+   * The daemon's ONE launcher with its ONE queue (`server-launch.ts`), shared with the held pipes. Absent: this runner makes its own,
+   * which is only right where nothing else launches panes on this tmux server.
+   */
+  readonly launcher?: ServerLauncher;
+  /**
    * Where a bare program name is on the DAEMON's own PATH (`kernel.paths.which`: a lookup, nothing is run). A launch hands the
    * tmux client the ferret's environment, and a program name is found on THAT environment's PATH: a project shell's PATH holds
    * its own folders only, so `tmux` was not found and a shell that carries a `tmux` of its own would have been the one that
@@ -317,11 +314,14 @@ export interface TmuxRunnerOptions {
    * the bare name, as before.
    */
   readonly locate?: (name: string) => Promise<string | undefined>;
+  /** Why no ferret can start on this computer now ({@link Runner.unavailable}); absent: this runner is never said to be blocked. */
+  readonly unavailable?: () => Promise<string | undefined>;
   readonly socketPath: string;
   readonly instantOf: (epochSeconds: number) => Instant;
   readonly now: () => Instant;
   /** The argv the pane execs: the harness's command inside the ferret's limits (docs/ferret-limits.md). */
   readonly wrap?: (ferret: string, command: readonly string[]) => Promise<readonly string[]>;
+  readonly guardPane?: GuardPane;
   /** Told of every pane this runner started or adopted, with the ferret it runs (the processes and attach proof). */
   readonly remember?: (ferret: string, running: RunningFerret) => Promise<void>;
   /** The kernel guards every delivery write; sleeps use its clock. Absent: delivery refuses before any keys. */
@@ -371,12 +371,30 @@ function blockingOf(frame: string): 'permission' | 'dialog' | undefined {
   return paneBlockingDialog(frame) !== undefined ? 'dialog' : undefined;
 }
 
+/**
+ * A dead pane tmux has given NO status and NO signal for. Measured on Ubuntu's tmux 3.4 (the walk of 24 Dec, a real Claude
+ * 2.1.353 ended with TERM or KILL while it thought): tmux says the pane is dead but keeps its exit status back until ANY later
+ * child of that server ends — waiting alone never brings it (longest seen 107 s), one small child does (the code was there 0.3 s
+ * later). So the runner reads again, steps of {@link EXIT_STATUS_STEP_MS} for at most {@link EXIT_STATUS_STEPS} steps (5 s), and
+ * starts ONE small child on that same server (`run-shell true`, never into a pane) at the first look and again at step
+ * {@link EXIT_STATUS_POKE_AGAIN_STEP}. Still empty after that: "not recorded" (the Warden still takes that for a crash until its own outcome exists).
+ */
+const EXIT_STATUS_STEP_MS = 250;
+const EXIT_STATUS_STEPS = 20;
+const EXIT_STATUS_POKE_AGAIN_STEP = 8;
+/** The longest one such child is waited for, so a server that hangs holds the reader for this long and nobody else. */
+const EXIT_STATUS_POKE_LIMIT_MS = 2_000;
+
 export class TmuxRunner implements Runner {
   readonly key = 'tmux' as RunnerKey;
   /** One launch at a time: `update-environment` is a server-wide option, set and put back inside one launch. */
   #launching: Promise<unknown> = Promise.resolve();
   /** Frames by pane id: recaptured when activity changes, remasked on every look, forgotten when gone or stopped. */
   readonly #frames = new Map<string, CapturedFrame>();
+  /** Panes that stayed dead with no status through the whole wait: asked again, they answer at once (the settle asks twice). */
+  readonly #exitUnknown = new Set<string>();
+  /** The one small child being run on the server right now, shared by every pane that asks while it runs. */
+  #poking: Promise<void> | undefined;
   /** A stop increments this after forgetting its frame: an in-flight look may never put that frame back. */
   #stopEpoch = 0;
   /** One capture per pane for a pane draft, held for 150 ms (`replyPane`). */
@@ -384,12 +402,21 @@ export class TmuxRunner implements Runner {
 
   readonly #launches = new Map<string, LaunchChain>();
   readonly #stopper: SessionStop;
+  readonly #launcher: ServerLauncher;
   private controller(port: TmuxCommandPort, handle: RunnerHandle) {
     return harnessController(port, this.#launches.get(handle));
   }
 
   constructor(private readonly options: TmuxRunnerOptions) {
     this.#stopper = new SessionStop(options, handle => this.facts(handle));
+    this.#launcher =
+      options.launcher ??
+      new TmuxServerLauncher({
+        tmux: options.tmux,
+        spawn: options.spawn,
+        socketPath: options.socketPath,
+        ...(options.locate === undefined ? {} : { locate: options.locate }),
+      });
   }
 
   async start(spec: RunSpec): Promise<Result<RunningFerret, StartRefusal>> {
@@ -438,6 +465,10 @@ export class TmuxRunner implements Runner {
     if (ferret !== undefined) this.#stopper.rememberPane(ferret, handle);
     await this.options.remember?.(ferret ?? facts.session.slice(FERRET_TMUX_PREFIX.length), running);
     return ok(running);
+  }
+
+  async unavailable(): Promise<string | undefined> {
+    return await this.options.unavailable?.();
   }
 
   async alive(handle: RunnerHandle, ferret?: FerretId): Promise<boolean> {
@@ -506,7 +537,9 @@ export class TmuxRunner implements Runner {
    * the ferret's own (named by the ferret, every target the exact `=name`), and `list-panes -s` lists that exact pane id
    * with `pane_dead` 1. A live pane, a pane id the session does not hold (a relaunch replaced it), a session that is not
    * there (that is {@link TmuxRunner.gone}) and every refusal that proves nothing answer `undefined`. It answers the
-   * status and signal only, never what the pane shows ({@link TmuxRunner.deadScreen}). Only asks.
+   * status and signal only, never what the pane shows ({@link TmuxRunner.deadScreen}). A dead pane tmux has given no status or
+   * signal for yet is asked for (one small child on the server, see {@link EXIT_STATUS_STEPS}) and waited for up to 5 s through the
+   * runner's sleep port; this wait is outside the ferret's queue, so a person's Stop never waits for it.
    */
   async exited(ferret: FerretId, handle: RunnerHandle): Promise<RunnerExit | undefined> {
     if (!PANE_ID.test(handle)) return undefined;
@@ -516,16 +549,62 @@ export class TmuxRunner implements Runner {
     } catch {
       return undefined;
     }
-    const listed = await this.options.tmux
-      .execute(['list-panes', '-s', '-t', `=${session}`, '-F', PANE_EXIT_FACTS])
-      .catch(() => undefined);
-    if (listed === undefined || listed.code !== 0) return undefined;
-    const pane = parsePaneExits(listed.stdout).find(candidate => candidate.paneId === handle);
-    if (pane === undefined || !pane.dead) return undefined;
-    return {
+    const key = `${ferret}|${handle}`;
+    const look = async (): Promise<PaneExitFacts | undefined> => {
+      const listed = await this.options.tmux
+        .execute(['list-panes', '-s', '-t', `=${session}`, '-F', PANE_EXIT_FACTS])
+        .catch(() => undefined);
+      if (listed === undefined || listed.code !== 0) return undefined;
+      const pane = parsePaneExits(listed.stdout).find(candidate => candidate.paneId === handle);
+      return pane === undefined || !pane.dead ? undefined : pane;
+    };
+    const answer = (pane: PaneExitFacts): RunnerExit => ({
       ...(pane.status === undefined ? {} : { status: pane.status }),
       ...(pane.signal === undefined ? {} : { signal: pane.signal }),
-    };
+    });
+    const known = (pane: PaneExitFacts): boolean => pane.status !== undefined || pane.signal !== undefined;
+    let pane = await look();
+    if (pane === undefined) {
+      this.#exitUnknown.delete(key);
+      return undefined;
+    }
+    if (known(pane)) {
+      this.#exitUnknown.delete(key);
+      return answer(pane);
+    }
+    if (this.#exitUnknown.has(key)) return {};
+    // Dead and nothing known: tmux holds the status back until another child of its server ends, so it is asked for, not waited for.
+    const wait = this.options.sleep;
+    for (let step = 0; step < (wait === undefined ? 1 : EXIT_STATUS_STEPS); step++) {
+      if (step === 0 || step === EXIT_STATUS_POKE_AGAIN_STEP) await this.#poke();
+      else await wait?.(EXIT_STATUS_STEP_MS);
+      pane = await look();
+      if (pane === undefined) {
+        this.#exitUnknown.delete(key);
+        return undefined;
+      }
+      if (known(pane)) {
+        this.#exitUnknown.delete(key);
+        return answer(pane);
+      }
+    }
+    this.#exitUnknown.add(key);
+    return {};
+  }
+
+  /** One small child on this runner's tmux server, never into a pane; bounded; shared while it runs; a failure is no answer. */
+  async #poke(): Promise<void> {
+    if (this.#poking === undefined) {
+      const run = this.options.tmux.execute(['run-shell', 'true']).then(
+        () => undefined,
+        () => undefined,
+      );
+      const limit = this.options.sleep?.(EXIT_STATUS_POKE_LIMIT_MS) ?? Promise.resolve();
+      this.#poking = Promise.race([run, limit]).finally(() => {
+        this.#poking = undefined;
+      });
+    }
+    await this.#poking;
   }
 
   /**
@@ -1338,82 +1417,21 @@ export class TmuxRunner implements Runner {
       if (panes.code !== 0 || flags.length === 0 || !flags.every(flag => flag === '1')) return err('failed');
       await this.options.tmux.execute(['kill-session', '-t', exact]);
     }
-    // Started without the handle, so the server never holds a ferret's values in its own environment. ONE client does
-    // all of it: a server with no session exits at once (`exit-empty`), so a bare `start-server` does not outlive the
-    // call that made it, and the read that follows would find no server on a machine that had none (every reboot).
-    // Inside the one client the server is alive for each command after it; it is kept alive past the client by turning
-    // `exit-empty` off, and the launch script (or the failure path below) puts the value read here back.
-    const before = await this.options.tmux.execute([
-      'start-server',
-      ';',
-      'show-options',
-      '-sv',
-      'exit-empty',
-      ';',
-      'set-option',
-      '-s',
-      'exit-empty',
-      'off',
-      ';',
-      'show-options',
-      '-gv',
-      'update-environment',
-    ]);
-    if (before.code !== 0) return err('unavailable');
-    const [exitEmptyLine = '', ...optionLines] = before.stdout.split('\n');
-    const exitEmpty = exitEmptyLine.trim() === 'off' ? 'off' : 'on';
-    const read = optionLines
-      .join('\n')
-      .split(/\s+/u)
-      .map(name => name.trim())
-      .filter(name => name !== '');
-    // What is put back: the server's own list plus the manager names, so a later session (an agent terminal or job,
-    // whose client carries them too) is given them as well. Only the launch's OWN names are ever taken out again.
-    const kept = [...read, ...PANE_MANAGER_NAMES.filter(name => !read.includes(name))];
-    await this.#stopper.recordScope(spec.ferret, agentScopeInCommand(command));
-    const script = [
-      scriptLine(['set-option', '-g', 'update-environment', [...kept, ...names].join(' ')]),
-      scriptLine([
-        'new-session',
-        '-d',
-        '-P',
-        '-F',
-        '#{pane_id}|#{pane_pid}',
-        '-s',
-        session,
-        '-c',
-        tmuxStartDirectory(spec.cwd),
-        '--',
-        program,
-        ...args,
-      ]),
-      // The pane has copied its environment at fork: what the spec says must not outlive that is removed from the SESSION now.
-      ...scrub.map(name => scriptLine(['set-environment', '-t', `=${session}`, '-u', name])),
-      scriptLine(['set-option', '-g', 'update-environment', kept.join(' ')]),
-      scriptLine(['set-option', '-s', 'exit-empty', exitEmpty]),
-    ].join('');
-    const tmuxProgram = (await this.options.locate?.(TMUX_PROGRAM).catch(() => undefined)) ?? TMUX_PROGRAM;
-    const created = await this.options.spawn.run(
-      tmuxProgram,
-      ['-u', '-S', this.options.socketPath, 'source-file', '-'],
-      { stdin: script, env: spec.env, cwd: spec.cwd, forFerret: spec.ferret },
-    );
-    const [paneId = '', pid = ''] = created.stdout.trim().split('|');
-    if (created.exitCode !== 0 || !PANE_ID.test(paneId)) {
-      // Whatever the script did, the option is put back from a client that holds no values.
-      await this.options.tmux.execute([
-        'set-option',
-        '-g',
-        'update-environment',
-        kept.join(' '),
-        ';',
-        'set-option',
-        '-s',
-        'exit-empty',
-        exitEmpty,
-      ]);
-      return err('failed');
-    }
+    // The server dance (start-server, `update-environment` borrowed for this one client and put back, the session, the scrub) is
+    // the daemon's ONE launcher with ONE queue, shared with the held pipes: two launches never overlap inside it.
+    const started = await this.#launcher.launch({
+      ferret: spec.ferret,
+      session,
+      cwd: spec.cwd,
+      startDirectory: spec.cwd,
+      command: [program, ...args],
+      env: spec.env,
+      names,
+      scrub,
+      prepare: async () => await this.#stopper.recordScope(spec.ferret, agentScopeInCommand(command)),
+    });
+    if (!started.ok) return err(started.error);
+    const { paneId, pid } = started.value;
     await this.options.tmux.execute(remainOnExitArguments(session));
     const process = Number(pid);
     const running: RunningFerret = {
@@ -1426,6 +1444,9 @@ export class TmuxRunner implements Runner {
     if (chain === undefined) this.#launches.delete(paneId);
     else this.#launches.set(paneId, chain);
     await this.options.remember?.(spec.ferret, running);
+    followPane(this.options.guardPane, spec.ferret, running.pid, command, scope =>
+      this.#stopper.recordScopeIf(spec.ferret, agentScopeInCommand(command), scope),
+    );
     return ok(running);
   }
 }

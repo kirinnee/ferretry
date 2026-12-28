@@ -234,7 +234,7 @@ export const READING_VERSION = 'Reading this version on your machine…';
 export const NO_COMPARISON = 'This machine could not compare the two versions. Read the full review before you update.';
 export const DONE_UPDATING = 'Done';
 
-/** `v2 to v3 on kirin-box` */
+/** `v2 to v3 on studio-box` */
 export function moveSubtitle(installedVersion: number, version: number, machineName: string): string {
   return `v${String(installedVersion)} to v${String(version)} on ${machineName}`;
 }

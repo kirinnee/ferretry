@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
 import { ShellContext, type ShellModel } from '../shell/context.tsx';
+import type { Authority } from '../shell/view-place.tsx';
+
+const OPEN: Authority = Object.freeze({ kind: 'open' });
 
 /** One panel a suite places in a slot: the plugin and id it is declared under, and what it draws (its props in). */
 export interface PlacedPanel {
@@ -28,12 +31,17 @@ export function WithSlotPanels({
   const shell = {
     runtime: {
       // A page mounted in these slots may read an app hook; no plugin here provides one.
+      // No surfaces listed: every plugin reads as offered, as outside a shell.
+      surfaces: [],
       appHook: (): unknown => undefined,
       deviceSync: (): undefined => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
       blockedLine: (_daemon: string, plugin: string) => blocked[plugin],
+      // A page that asks what this device may do, with a client that names its machine: it may.
+      authority: () => OPEN,
+      pluginOff: () => false,
       reach: () => ({}),
       place: () => null,
       half: (_daemon: string, plugin: string) => ({

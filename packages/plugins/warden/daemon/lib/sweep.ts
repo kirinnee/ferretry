@@ -89,7 +89,9 @@ import {
   wardenInvestigatorSequence,
 } from './protocol.ts';
 import { displayAgentName } from './foreign.ts';
-import type { JevJudgement, JevQuestionSet, TriageGuardPort } from './jev.ts';
+import type { DecisionSpend } from './decisions.ts';
+import { costToBook } from './spend-stop.ts';
+import { type JevJudgement, type JevQuestionSet, judgeAskChars, type TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
 import { moveTriggers, subjectOf } from './auto-move.ts';
@@ -125,6 +127,7 @@ import { recordWardenAsk, recordWardenJevCheck, wardenAskActor, wardenHistory, w
 import type { WardenAnomaly, WardenDetectResult } from './detect.ts';
 import type { WardenReadScope } from './ferret-view.ts';
 import { detectAnomalies, fingerprintAnomalies, isWardenScannableStatus } from './detect.ts';
+import { type DrivenLook, type DrivenSighting, drivenSightings } from './driven-sightings.ts';
 import {
   planWardenEscalations,
   planWardenRemedy,
@@ -161,7 +164,7 @@ import {
   type WardenJevCheckLog,
 } from './jev-checks.ts';
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
-import { forgetJevBefore, optionalLast, withJevBefore, withJevHandoff } from './jev-memory.ts';
+import { forgetJevBefore, jevHeldBy, noteJevBusy, optionalLast, withJevBefore, withJevHandoff } from './jev-memory.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { sendToLead } from './lead-teller.ts';
@@ -260,6 +263,8 @@ import { scannedAfter, sweptField } from './scanned.ts';
 import { changedFields, type WardenSaveOptions } from './save-options.ts';
 import { secondLook } from './second-look.ts';
 import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
+import { type IdleAloneRow, seedOverdueFromIdleAlone } from './idle-alone.ts';
+import { runIdleAlone, type WardenIdleAlonePort } from './idle-alone-run.ts';
 import { instantMs } from './time.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import {
@@ -271,10 +276,12 @@ import {
   leftAloneFor,
   leftAloneNote,
   leftAloneSentence,
+  capBackLabel,
   pacedUntilLabel,
 } from './sweep-words.ts';
 import {
   effectiveLayers,
+  estimateAskUsd,
   forgetPassedOn,
   guardBackingOff,
   guardHealthAfter,
@@ -297,6 +304,7 @@ import {
   type WardenTextRedactor,
   type WardenTriageEvidence,
   wardenSavings,
+  withoutCost,
   wardenSpend,
 } from './triage.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
@@ -393,6 +401,8 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
+  /** The sentence to show while the settings file cannot be read and the Warden runs with everything off; `undefined` otherwise. */
+  unread?(): string | undefined;
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -413,6 +423,8 @@ export interface WardenAgentInventory {
   currentName(reference: string): Promise<string | undefined>;
   /** The machine's default runtime, read fresh: the investigation login when the owner chose none. */
   defaultRuntime(): Promise<string | undefined>;
+  /** The sign-in (credential) a runtime runs on, or `undefined` when it is not known: two runtimes on one sign-in share its limit. */
+  loginOf?(runtime: string): Promise<string | undefined>;
 }
 
 interface WardenUsageReader {
@@ -579,11 +591,20 @@ interface WardenOrphanList {
 }
 
 export interface WardenSweepPorts {
+  /**
+   * SEE AND TELL for the ferrets the owner drives (`driven-sightings.ts`): what this sweep saw of them, handed over every sweep
+   * (an empty list too, which is how a notice of a sighting that is gone closes). It presses nothing, starts nothing, stops nothing.
+   */
+  readonly driven?: { readonly tell: (sightings: readonly DrivenSighting[]) => Promise<void> };
   /** Host pressure pauses optional triage and starts; durable queues remain intact. */
   readonly investigationsHeld?: () => boolean;
+  /** Jev's one small question is held only for the daemon's own lateness or memory; unset = it follows `investigationsHeld`. */
+  readonly jevHeld?: () => boolean;
   readonly orphans: WardenOrphanList;
   /** The Jev guard, built for the guard settings in effect. It holds no key: see `speedups/jev.ts`. */
   readonly guard: (settings: WardenGuardConfig) => TriageGuardPort;
+  /** The one stop for every Jev ask (`spend-stop.ts`): the big check claims its room in one step and books its cost there. Unset (a test): the stored day only. */
+  readonly spend?: DecisionSpend;
   readonly evidence: WardenTriageEvidenceReader;
   /** The vault redactor every Jev snapshot passes through before anything leaves the machine. */
   readonly redactor: WardenTextRedactor;
@@ -619,6 +640,8 @@ export interface WardenSweepPorts {
   readonly exchanges?: WardenExchangeReader;
   /** Ferrets stuck on an unsent message of ours. Absent: none is looked for. */
   readonly stuckInput?: WardenStuckInputPort;
+  /** A ferret that works alone and stopped without saying done (`idle-alone.ts`). Absent: none is looked for. */
+  readonly idleAlone?: WardenIdleAlonePort;
   /** The existing fix for the screen behind a stuck queue, tried once per episode (`inbox-fix.ts`). Absent: none. */
   readonly inboxFix?: WardenInboxFix;
   /** Ferrets whose messages wait in Ferretry's queue far past due. Absent: none is looked for. */
@@ -695,6 +718,27 @@ interface TriageBudget {
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
 
+/**
+ * How long after a look's end its price may be taken. The price is final once taken, and Usage may still hold a row from a pass made
+ * WHILE the look ran (a long look would be booked for ever at half its price): until this has passed the estimate stands.
+ */
+const PRICE_SETTLE_MS = 10 * 60_000;
+
+/** The account and model the last look ran on, read from the records the Warden keeps anyway (no new fact is stored). */
+export function lastLookOf(state: WardenRuntimeState): {
+  readonly last?: { readonly agent: string; readonly model?: string };
+} {
+  const latest = (state.investigations ?? [])
+    .filter(record => record.agent !== undefined)
+    .reduce<WardenInvestigationRecord | undefined>(
+      (best, record) => (best === undefined || record.startedAt > best.startedAt ? record : best),
+      undefined,
+    );
+  return latest?.agent === undefined
+    ? {}
+    : { last: { agent: latest.agent, ...(latest.model === undefined ? {} : { model: latest.model }) } };
+}
+
 /** The one field the run view carries that is not an anomaly list. */
 interface EscalationOutcome {
   readonly spawned?: string;
@@ -754,6 +798,18 @@ export class WardenSweepService {
   private readonly ports: WardenSweepPorts;
   /** Why the machine item was last refused, until it lands again: said once, not on every sweep that repeats it. */
   private orphanItemRefusal: string | undefined;
+  /** When this daemon began to look: a turn that ended before it is the resting fleet's, never an episode (`idle-alone.ts`). */
+  private readonly watchSinceMs: number;
+  private idleRows: readonly IdleAloneRow[] = [];
+  private idleHeldForLoad = false;
+  private idleHeldForHour = false;
+  /** Whether this daemon start came after a computer restart, decided at the first idle-alone look. */
+  private readonly idleRestart: { decided: boolean; atMs?: number | undefined } = { decided: false };
+
+  /** The ferrets stuck NOW with no lead to tell, as rows of the one "Stuck work" item (empty until a sweep has looked). */
+  idleAloneRows(): readonly IdleAloneRow[] {
+    return this.idleRows;
+  }
 
   constructor(
     ports: WardenSweepPorts,
@@ -762,6 +818,7 @@ export class WardenSweepService {
   ) {
     // Every state write carries the daily rollup, so no call site has to remember to fold it.
     this.ports = { ...ports, state: this.countingBlessings(withDailyRollup(ports.state, ports.nowMs)) };
+    this.watchSinceMs = ports.nowMs();
   }
 
   /**
@@ -794,10 +851,15 @@ export class WardenSweepService {
   async view(): Promise<WardenConfigView> {
     const stored = await this.storedConfig();
     const resolved = await this.resolveLogin(stored.config);
+    const unread = this.ports.config.unread?.();
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
+      warnings: [
+        ...(unread === undefined ? [] : [unread]),
+        ...stored.warnings,
+        ...wardenConfigWarnings(stored.config, resolved),
+      ],
       login: resolved.login,
     };
   }
@@ -1016,7 +1078,7 @@ export class WardenSweepService {
         'cap',
         capPaced(budget.spend, 'investigation')
           ? `This hour’s share of the investigation cap ($${(stored.config.caps.investigationUsdPerDay * HOURLY_CAP_SHARE).toFixed(2)} of $${stored.config.caps.investigationUsdPerDay.toFixed(2)} a day) is spent. Try again at ${pacedUntilLabel(budget.spend.pacedUntil, this.ports.reportedZone())}.`
-          : `Today’s investigation cap ($${stored.config.caps.investigationUsdPerDay.toFixed(2)}) is reached. Raise it in Settings › Warden, or wait until midnight UTC.`,
+          : `Today’s investigation cap ($${stored.config.caps.investigationUsdPerDay.toFixed(2)}) is reached. Raise it in Settings › Warden, or wait until ${capBackLabel(nowMs, this.ports.reportedZone())}.`,
       );
     const at = new Date(nowMs).toISOString();
     const queue = (state.assignedQueue ?? []).filter(anomaly => anomaly.sessionId !== sessionId);
@@ -1173,6 +1235,35 @@ export class WardenSweepService {
   }
 
   /**
+   * The ferrets the owner drives, seen and told and nothing more (`driven-sightings.ts`). A failure to tell is said in the log and
+   * never stops the sweep.
+   */
+  private async tellDriven(
+    scannable: readonly WardenFleetSession[],
+    nowMs: number,
+    config: WardenConfig,
+    fleet: readonly WardenFleetSession[],
+    look: DrivenLook,
+  ): Promise<void> {
+    if (this.ports.driven === undefined) return;
+    try {
+      await this.ports.driven.tell(
+        drivenSightings(
+          scannable,
+          nowMs,
+          { ...wardenDetectOptions(config), loadFactor: loadFactor(this.ports.fleet.hostLoad?.()) },
+          fleet,
+          look,
+        ),
+      );
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_driven_unread', {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
    * One sweep.
    *
    * `force` is a manual `warden run --spawn`: it bypasses the enabled flag, the
@@ -1244,6 +1335,13 @@ export class WardenSweepService {
     state = reviveRun.state;
     const moveRun = await this.moveLimited(state, fleet, config, nowMs);
     state = moveRun.state;
+    // After the revive and the move, and after the machine's one unwatched line is known: what they started or moved is no longer
+    // what was seen, and a stalled monitor is no ferret's fault.
+    if (options.force || config.enabled)
+      await this.tellDriven(scannable, nowMs, config, fleet, {
+        unwatched: unwatched !== undefined,
+        handled: new Set([...reviveRun.revived, ...moveRun.moved]),
+      });
     const anomalies = detected.anomalies.filter(
       anomaly =>
         !reviveRun.revived.has(anomaly.sessionId) &&
@@ -1311,10 +1409,35 @@ export class WardenSweepService {
             at,
             force: options.force,
           });
+    // A ferret that works alone and stopped without saying done: ONE push, then the way up (`idle-alone.ts`). It goes first, so the
+    // overdue nudge of the same silence is not typed a second time.
+    const idled = await runIdleAlone({
+      idleAlone: this.ports.idleAlone,
+      sends: this.ports.exchanges?.sends,
+      nudge: async (ferret, message) => await this.ports.remedies.nudge(ferret, message),
+      journal: (type, data) => this.ports.journal.record(type, data),
+      fleet,
+      state: told,
+      enabled: options.force || config.enabled,
+      mayNudge: config.mayActAlone.nudge,
+      overdue: new Set(overdue.anomalies.map(anomaly => anomaly.sessionId)),
+      watchSinceMs: this.watchSinceMs,
+      cli: this.settings.clientName,
+      at,
+      down: this.down,
+      stretch: loadFactor(this.ports.fleet.hostLoad?.()),
+      heldForLoad: this.idleHeldForLoad,
+      heldForHour: this.idleHeldForHour,
+      lastRows: this.idleRows,
+      restartLatch: this.idleRestart,
+    });
+    this.idleRows = idled.rows;
+    this.idleHeldForLoad = idled.heldForLoad;
+    this.idleHeldForHour = idled.heldForHour;
     const overdueTold = await this.escalateOverdue({
       ...overdue,
       fleet,
-      state: told,
+      state: seedOverdueFromIdleAlone(idled.state, overdue.exchanges),
       config,
       at,
       force: options.force,
@@ -1665,6 +1788,10 @@ export class WardenSweepService {
           stopCapability: capability,
         },
         { targetId },
+        // A second look on a ferret: never on its own login, never on the account or model of the last look.
+        {
+          ownLogins: await this.runtimesOnLoginOf(target.config.agent, input.login.accounts),
+        },
       );
       state = result.state;
       if (result.started === undefined) {
@@ -1788,14 +1915,15 @@ export class WardenSweepService {
     /** Jev was refused at its chokepoint (the internet is down): what it was to judge is neither settled nor handed on. */
     readonly offline: boolean;
   }> {
-    if (this.ports.investigationsHeld?.() === true) return { state, passed: [], offline: false };
+    if (jevHeldBy(this.ports))
+      return { state: noteJevBusy(state, anomalies, this.ports.journal), passed: [], offline: false };
     let next = state;
     const passed: WardenAnomaly[] = [];
     let capped = false;
     let offline = false;
     const nowMs = this.ports.nowMs();
     for (const anomaly of anomalies) {
-      if (this.ports.investigationsHeld?.() === true) break;
+      if (jevHeldBy(this.ports)) break;
       const key = passedOnKey(anomaly);
       const tried = jevActStanding(next.backoff ?? {}, anomaly, nowMs);
       if (tried?.standing === 'landing') continue;
@@ -1964,11 +2092,25 @@ export class WardenSweepService {
       };
     }
     // ONE call per flag: every judgement still open after the facts, each its own yes/no question.
-    const asked = await this.judge(config, {
+    const request = {
       snapshot,
       questions: plan.judgements.map(id => ({ id, ...JEV_JUDGEMENT_QUESTIONS[id] })),
       ...(plan.nudgeMessages === undefined || !offered.includes('nudge') ? {} : { nudgeMessages: plan.nudgeMessages }),
-    });
+    };
+    // This ask's own estimate must fit the day and the hour with what is spent (the first ask is no exception to the stop): one that
+    // does not is not sent, and is said once on the page like any flag Jev's cap kept from being asked.
+    const askChars = judgeAskChars(request, config.guard.model);
+    // With the one stop bound the room is claimed in ONE step (what every lane has stored or on its way counts); a day that cannot be read is closed.
+    const ticket =
+      this.ports.spend === undefined ? undefined : await this.ports.spend.claim(askChars).catch(() => undefined);
+    if (
+      this.ports.spend === undefined
+        ? !jevWithinBudget(today, config.caps, nowMs, estimateAskUsd(askChars, config.guard.usdPerMillionInputTokens))
+        : ticket === undefined
+    )
+      return { state: await this.noteCapSkip(state, anomaly, config, investigating, nowMs) };
+    const asked = await this.judge(config, request);
+    ticket?.settle(asked === undefined ? 0 : costToBook(asked));
     // The provider was never called: nothing is recorded (no failure, no backoff, no spend) and the flag is asked again later.
     if (asked === undefined) return { state, offline: true };
     const judgement: JevJudgement = asked;
@@ -1985,7 +2127,12 @@ export class WardenSweepService {
     };
     let next: WardenRuntimeState = {
       ...state,
-      triageDay: recordGuardDecision(today, decision, outcome, nowMs),
+      triageDay: recordGuardDecision(
+        today,
+        this.ports.spend === undefined ? decision : withoutCost(decision),
+        outcome,
+        nowMs,
+      ),
       guard: guardHealthAfter(health, decision, nowMs),
     };
     this.ports.journal.record('fleet.warden_guarded', {
@@ -2253,15 +2400,22 @@ export class WardenSweepService {
     nowMs: number,
   ): Promise<{ readonly state: WardenRuntimeState; readonly revived: ReadonlySet<string> }> {
     const service = this.ports.revive;
-    if (service === undefined || (await this.down())) return { state, revived: new Set() };
+    if (service === undefined) return { state, revived: new Set() };
+    // Offline the pass does not run: the service may only WRITE its one row for each ferret that waits (never start, ask or tell).
+    const offline = await this.down();
     let next = state;
+    const persist = async (revive: WardenRuntimeState['revive'], actions: readonly WardenAction[]): Promise<void> => {
+      let written: WardenRuntimeState = { ...next, revive };
+      for (const action of actions) written = this.recordAction(written, action);
+      next = written;
+      await this.ports.state.write(next);
+    };
     try {
-      const result = await service.run({ fleet, config, revive: state.revive, nowMs }, async (revive, actions) => {
-        let written: WardenRuntimeState = { ...next, revive };
-        for (const action of actions) written = this.recordAction(written, action);
-        next = written;
-        await this.ports.state.write(next);
-      });
+      if (offline) {
+        await service.holdOffline({ fleet, config, revive: state.revive, nowMs }, persist);
+        return { state: next, revived: new Set() };
+      }
+      const result = await service.run({ fleet, config, revive: state.revive, nowMs }, persist);
       return { state: next, revived: result.revived };
     } catch (error) {
       this.ports.journal.record('fleet.warden_revive_failed', { message: failureMessage(error) });
@@ -3293,7 +3447,9 @@ export class WardenSweepService {
     for (const record of records) {
       const finished = record.finishedAt ?? (live.has(record.id) || record.startedAt === at ? undefined : at);
       const finishedMs = finished === undefined ? undefined : Date.parse(finished);
-      const worthAsking = record.costUsd === undefined && finishedMs !== undefined && nowMs - finishedMs < 86_400_000;
+      const sinceEnd = finishedMs === undefined ? undefined : nowMs - finishedMs;
+      const worthAsking =
+        record.costUsd === undefined && sinceEnd !== undefined && sinceEnd >= PRICE_SETTLE_MS && sinceEnd < 86_400_000;
       // A finished investigator's report is the summary of its last `signal done`; only a read through the artifacts
       // adapter files it (masked, never over a report already filed). Done for every finished record, not only an
       // assignment's, and for a day — the summary may land after the session stops, so an absent one is retried.
@@ -3301,7 +3457,11 @@ export class WardenSweepService {
         await this.ports.artifacts.readReport(record.reportPath).catch(() => undefined);
       const costUsd = worthAsking ? await this.ports.costs.costUsd(record.id).catch(() => undefined) : undefined;
       if (costUsd !== undefined && Number.isFinite(costUsd) && costUsd >= 0)
-        average = { count: average.count + 1, totalUsd: average.totalUsd + costUsd };
+        average = {
+          count: average.count + 1,
+          totalUsd: average.totalUsd + costUsd,
+          maxUsd: Math.max(average.maxUsd ?? 0, costUsd),
+        };
       priced.push({
         ...record,
         ...(finished === undefined ? {} : { finishedAt: finished }),
@@ -3335,7 +3495,8 @@ export class WardenSweepService {
     readonly force: boolean;
   }): Promise<{ readonly state: WardenRuntimeState; readonly outcome: EscalationOutcome }> {
     const { config, force } = input;
-    if (this.ports.investigationsHeld?.() === true)
+    // A held start stops here, unless Jev's one small question is still allowed: it is asked first, and the investigator stays held.
+    if (this.ports.investigationsHeld?.() === true && (force || !config.layers.jev || jevHeldBy(this.ports)))
       return { state: input.state, outcome: { message: 'machine pressure holds investigations' } };
     let state = input.state;
     if (!force && !config.enabled) return { state, outcome: { message: 'the Warden is off (enabled=false)' } };
@@ -3380,7 +3541,13 @@ export class WardenSweepService {
       return {
         state,
         outcome: {
-          message: investigationsOffMessage(budget.layers, anomalies.length, budget.spend, this.ports.reportedZone()),
+          message: investigationsOffMessage(
+            budget.layers,
+            anomalies.length,
+            budget.spend,
+            this.ports.reportedZone(),
+            nowMs,
+          ),
         },
       };
 
@@ -3722,6 +3889,7 @@ export class WardenSweepService {
     state: WardenRuntimeState,
     request: Omit<WardenSpawnRequest, 'agent' | 'model'>,
     context: Readonly<Record<string, unknown>>,
+    rotation?: { readonly ownLogins?: readonly string[] },
   ): Promise<{
     readonly state: WardenRuntimeState;
     readonly started?: {
@@ -3749,7 +3917,7 @@ export class WardenSweepService {
     let investigator = issued.name;
     if (investigator === undefined) return { state: next, exhausted: false, error: NO_INVESTIGATOR_NAME };
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const picked = await this.pickAccount(accounts, config, next, tried);
+      const picked = await this.pickAccount(accounts, config, next, tried, rotation);
       next = picked.state;
       if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
       if (picked.account === undefined) return { state: next, exhausted: attempt === 0, error };
@@ -3830,11 +3998,32 @@ export class WardenSweepService {
    * whose cause has passed. Exhaustion is reported EDGE-triggered: one event per
    * episode, not one per sweep, or the journal would fill with the same fact.
    */
+  /**
+   * The configured runtimes that run on the SAME sign-in as a ferret's runtime, the runtime itself included: two runtimes on one login
+   * share its limit, so a look on either would land on the login that just ran dry. Unknown sign-ins compare by runtime name alone.
+   */
+  private async runtimesOnLoginOf(
+    runtime: string | undefined,
+    accounts: readonly WardenAccount[],
+  ): Promise<readonly string[]> {
+    if (runtime === undefined) return [];
+    const loginOf = this.ports.agents.loginOf?.bind(this.ports.agents);
+    const own = await loginOf?.(runtime).catch(() => undefined);
+    if (own === undefined || loginOf === undefined) return [runtime];
+    const same: string[] = [runtime];
+    for (const account of accounts) {
+      if (account.agent === runtime) continue;
+      if ((await loginOf(account.agent).catch(() => undefined)) === own) same.push(account.agent);
+    }
+    return same;
+  }
+
   private async pickAccount(
     accounts: readonly WardenAccount[],
     config: WardenConfig,
     state: WardenRuntimeState,
     tried: ReadonlySet<string> = new Set(),
+    rotation?: { readonly ownLogins?: readonly string[] },
   ): Promise<{
     readonly state: WardenRuntimeState;
     readonly account?: WardenAccount;
@@ -3862,6 +4051,14 @@ export class WardenSweepService {
       state: reconciled.state,
       nowMs,
       excluded: tried,
+      ...(rotation === undefined
+        ? {}
+        : {
+            rotation: {
+              ...(rotation.ownLogins === undefined ? {} : { ownLogins: rotation.ownLogins }),
+              ...lastLookOf(state),
+            },
+          }),
     });
 
     // Every login left has failed to start this spawn: that is not exhaustion, and nothing is recorded.
@@ -3894,6 +4091,10 @@ export class WardenSweepService {
         reason: 'preferred account unhealthy',
       });
     }
+    // A preference that could not be kept is said once in the journal: the look still runs, on the best that is left.
+    for (const sentence of selection.relaxed ?? [])
+      this.ports.journal.record('fleet.warden_rotation_relaxed', { agent: selection.account.agent, sentence });
+    const relaxedNote = selection.relaxed?.[0];
     return {
       state: { ...state, failover: selection.state },
       account: selection.account,
@@ -3901,7 +4102,7 @@ export class WardenSweepService {
         policy,
         selection: selection.reason,
         configuredFirst: configuredFirst === '' ? selection.account.agent : configuredFirst,
-        skipped: selection.skipped,
+        skipped: relaxedNote === undefined ? selection.skipped : { ...selection.skipped, rotation: relaxedNote },
       },
     };
   }

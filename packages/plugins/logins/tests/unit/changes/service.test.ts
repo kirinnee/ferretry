@@ -24,6 +24,8 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
     etag: async () => 'synthetic-etag',
     presets: async () => [],
     machineName: () => 'this machine',
+    newKeys: { add: async () => 'exists', takeBack: async () => false },
+    savedKey: async () => true,
     usedBy: async () => [],
     view: async id =>
       id === 'work'
@@ -48,6 +50,8 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
       writes.push({ id, removed: true });
       return WRITTEN;
     },
+    absent: () => false,
+    countedOn: async () => false,
     changed: (id, change) => events.push({ id, change }),
     now: () => tick,
     mintId: () => {
@@ -94,6 +98,17 @@ describe('LoginChangeService', () => {
     should(outcome).deepEqual({ outcome: 'applied' });
     should(writes).deepEqual([{ id: 'work', patch: { label: 'Work' } }]);
     should(events).deepEqual([{ id: 'work', change: 'edited' }]);
+  });
+
+  it('should take back only a login of a name nobody had: a file that is there, or waits for the owner, makes it no new one', async () => {
+    for (const absent of [true, false]) {
+      const { service } = world({ absent: () => absent, etag: async () => 'e' });
+      const add = await service.stage({ kind: 'login.add', id: 'amber', harness: 'claude-code', store: 'ferretry' });
+      await service.apply(add.id, 'route', 'phone');
+      const remove = await service.stage({ kind: 'login.remove', id: 'amber' });
+      should(await service.takesBack(remove.id, 'phone')).equal(absent);
+      should(await service.takesBack(remove.id, 'laptop')).equal(false);
+    }
   });
 
   it('should say which file a change saves and which runtimes are on the login', async () => {
@@ -387,6 +402,81 @@ describe('changeRoutes', () => {
     should(unknown).containDeep({ status: 404, code: 'login_change_unknown' });
     should(invalid).containDeep({ status: 400, code: 'invalid_request' });
   });
+
+  it('should give a staged change back at once, so a cancelled passkey window holds nothing', async () => {
+    const { service } = world();
+    const routes = changeRoutes(service);
+    const staged = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } });
+    const id = (JSON.parse(String((staged as { body: unknown }).body)) as { id: string }).id;
+
+    const discarded = await call(routes, 'DELETE /v1/logins/changes/:changeId', {
+      path: `/v1/logins/changes/${id}`,
+    });
+    const applied = await call(routes, 'POST /v1/logins/changes/:changeId/apply', {
+      path: `/v1/logins/changes/${id}/apply`,
+    }).catch(caught => caught);
+    const again = await call(routes, 'DELETE /v1/logins/changes/:changeId', { path: `/v1/logins/changes/${id}` });
+
+    should(JSON.parse(String((discarded as { body: unknown }).body))).deepEqual({ discarded: true });
+    should(applied).containDeep({ status: 404, code: 'login_change_unknown' });
+    should(JSON.parse(String((again as { body: unknown }).body))).deepEqual({ discarded: true });
+  });
+
+  it('should let a ninth change be staged once one of eight is given back, and not before', async () => {
+    const minted = { count: 0 };
+    const { service } = world({
+      mintId: () => {
+        minted.count += 1;
+        return `chg${String(minted.count)}`;
+      },
+    });
+    const routes = changeRoutes(service);
+    const ids: string[] = [];
+    for (let at = 0; at < 8; at += 1) {
+      const staged = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } });
+      ids.push((JSON.parse(String((staged as { body: unknown }).body)) as { id: string }).id);
+    }
+    const full = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } }).catch(
+      caught => caught,
+    );
+    await call(routes, 'DELETE /v1/logins/changes/:changeId', { path: `/v1/logins/changes/${ids[0] ?? ''}` });
+    const ninth = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } });
+
+    should(full).containDeep({ status: 409 });
+    should(JSON.parse(String((ninth as { body: unknown }).body))).have.property('id');
+  });
+
+  it('should let only the device that staged a change, or the machine itself, give it back', async () => {
+    const { service } = world();
+    const view = await service.stage({ kind: 'login.enable', id: 'work' }, { by: 'device-a' });
+
+    service.discard(view.id, 'route', 'device-b');
+    const stillThere = await service.apply(view.id, 'route', 'device-a');
+    const second = await service.stage({ kind: 'login.enable', id: 'work' }, { by: 'device-a' });
+    service.discard(second.id, 'route', 'device-a');
+    const third = await service.stage({ kind: 'login.enable', id: 'work' }, { by: 'device-a' });
+    service.discard(third.id, 'route');
+
+    should(stillThere).deepEqual({ outcome: 'applied' });
+    should(await service.apply(second.id, 'route').catch(caught => caught)).containDeep({
+      code: 'login_change_unknown',
+    });
+    should(await service.apply(third.id, 'route').catch(caught => caught)).containDeep({
+      code: 'login_change_unknown',
+    });
+  });
+
+  it('should not let the route give back a removal that waits for runtimes to move off the login, while the port may', async () => {
+    const { service } = world();
+    const view = await service.stage({ kind: 'login.remove', id: 'work' }, { usersMovedFirst: ['a-runtime'] });
+
+    service.discard(view.id, 'route');
+    const stillHeld = service.view(view.id);
+    service.discard(view.id, 'port');
+
+    should(stillHeld.id).equal(view.id);
+    should(() => service.view(view.id)).throw();
+  });
 });
 
 // ── Removing a login that runtimes use (C10) — Logins asks `logins.used-by` and fails closed ─────────────────────
@@ -620,10 +710,10 @@ describe('LoginChangeService: removing a login', () => {
     kind: 'refused',
     reason: 'would_hold',
     issues: [],
-    sentences: ['login "work"\'s daily hard limit in dollars is removed (was 5)'],
+    sentences: ['login "work" is removed, which may leave a budget that counts and stops it'],
   };
-  const BUDGET_FIRST =
-    'This login has a budget, so it was not removed: first drop its budget (you confirm that), then remove the login.';
+  const OWNER_REMOVES =
+    'This login was not removed: a budget may count on it, so only you can remove it. Do it in Ferretry and confirm it there.';
 
   it('should remove a budgeted login in ONE step when the kernel lets the removal in (the owner)', async () => {
     const { service, writes, events } = world({ files: () => BUDGETED });
@@ -636,7 +726,7 @@ describe('LoginChangeService: removing a login', () => {
     should(events).deepEqual([{ id: 'work', change: 'removed' }]);
   });
 
-  it('should refuse a budgeted removal the kernel would hold, naming both steps, with nothing removed or held (the port and the route)', async () => {
+  it('should refuse a removal the kernel would hold, saying who can make it, with nothing removed or held (the port and the route)', async () => {
     const held = world({ files: () => BUDGETED, remove: async () => WOULD_HOLD });
     const port = loginChangesPort(held.service);
 
@@ -648,8 +738,8 @@ describe('LoginChangeService: removing a login', () => {
     }).catch(caught => caught);
 
     should(viaPort.code).equal('login_change_refused');
-    should(viaPort.message).equal(BUDGET_FIRST);
-    should(viaRoute).containDeep({ status: 409, code: 'login_change_refused', message: BUDGET_FIRST });
+    should(viaPort.message).equal(OWNER_REMOVES);
+    should(viaRoute).containDeep({ status: 409, code: 'login_change_refused', message: OWNER_REMOVES });
     should(held.events).deepEqual([]);
     should(held.writes).deepEqual([]);
   });
@@ -786,5 +876,57 @@ describe('the Logins port parses what the route parses', () => {
 
     should(outcome).deepEqual({ outcome: 'applied' });
     should(writes).deepEqual([{ id: 'work', removed: true }]);
+  });
+});
+
+describe('LoginChangeService: a change that sends the key to another address', () => {
+  const gateway = (url: string): LoginFile =>
+    ({
+      harness: 'claude-code',
+      store: 'environment',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: url },
+    }) as LoginFile;
+
+  it('should need the owner’s own confirmation when an env edit moves the address, and not when it moves none', async () => {
+    const w = world();
+    w.setFiles(new Map([['work', gateway('https://old.example.test')]]));
+    const edit = (url: string) =>
+      w.service.stage({
+        kind: 'login.env',
+        id: 'work',
+        env: { ANTHROPIC_AUTH_TOKEN: { keep: true }, ANTHROPIC_BASE_URL: url },
+      });
+
+    const moved = await edit('https://new.example.test');
+    const same = await edit('https://old.example.test');
+
+    should(moved.addsSecretReferences).equal(true);
+    should(same.addsSecretReferences).be.undefined();
+  });
+
+  it('should put the new host first, then the old one, at the front of the change’s consequences', async () => {
+    const w = world();
+    w.setFiles(new Map([['work', gateway('https://old.example.test')]]));
+
+    const view = await w.service.stage({
+      kind: 'login.env',
+      id: 'work',
+      env: { ANTHROPIC_AUTH_TOKEN: { keep: true }, ANTHROPIC_BASE_URL: 'https://new.example.test' },
+    });
+
+    should(view.consequences[0]).equal('login "work" would send its key to new.example.test (now old.example.test)');
+    should(view.consequences[1]).equal('new address: https://new.example.test/');
+    const label = await w.service.stage({ kind: 'login.label', id: 'work', label: 'Work' });
+    should(label.consequences.some(line => line.includes('would send'))).equal(false);
+  });
+
+  it('should not ask about an address when the label is all that changes', async () => {
+    const w = world();
+    w.setFiles(new Map([['work', gateway('https://old.example.test')]]));
+
+    const label = await w.service.stage({ kind: 'login.label', id: 'work', label: 'Work' });
+
+    should(label.addsSecretReferences).be.undefined();
   });
 });

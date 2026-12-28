@@ -29,6 +29,7 @@ import {
   InsightsScreen,
   ModelPricingTab,
   PerformanceTab,
+  StatusScreen,
   QuotaPanel,
 } from './views.tsx';
 
@@ -51,6 +52,7 @@ const half = implementApp(manifest, {
         insights: () => createElement(InsightsScreen, { client, view: 'overview' }),
         'insights-query': () => createElement(InsightsScreen, { client, view: 'query' }),
         'insights-system': () => createElement(InsightsScreen, { client, view: 'system' }),
+        status: () => createElement(StatusScreen, { client }),
       },
       panels: {
         // `props` are Ferrets' (`ferrets.list-row-mark`): narrowed here, a row that hands none draws nothing.

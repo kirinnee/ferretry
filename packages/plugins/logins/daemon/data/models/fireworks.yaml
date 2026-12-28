@@ -1,0 +1,122 @@
+# Fireworks's models for Claude Code and Codex. Prices are its own list prices, read on its pages.
+label: Fireworks
+docs: https://docs.fireworks.ai/serverless/pricing
+verified: '2026-12-26'
+unverified:
+  - "This maker's pages read list no cache-write price: a written token is charged as input."
+  - 'No page read states a price step for a very long prompt or an end day for a price.'
+  - "Fireworks' price page lists Standard prices; Priority, Spot, Flex and Ultra-fast modes cost differently and are not used."
+  - 'The GLM 5.3 Flash page read gave no context window, so none is shown.'
+claude:
+  tiers:
+    opus: accounts/fireworks/models/glm-5p4
+    sonnet: accounts/fireworks/models/glm-5p4
+    haiku: accounts/fireworks/models/glm-5p3-flash
+    subagent: accounts/fireworks/models/glm-5p3-flash
+  models:
+    - id: accounts/fireworks/models/glm-5p4
+      price:
+        provider: zai
+        input: 1.4
+        output: 4.4
+        cacheRead: 0.26
+        cacheWrite: 1.4
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: GLM 5.4
+      tier: best
+      context: 1000000
+      reasoning: true
+      default: true
+    - id: accounts/fireworks/models/kimi-k3p1-pro
+      price:
+        provider: moonshot
+        input: 2
+        output: 10
+        cacheRead: 0.2
+        cacheWrite: 2
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: Kimi K3.1 Pro
+      tier: best
+      context: 1000000
+      reasoning: true
+    - id: accounts/fireworks/models/deepseek-v4p1-flash-1214
+      price:
+        provider: deepseek
+        input: 0.15
+        output: 0.6
+        cacheRead: 0.003
+        cacheWrite: 0.15
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: DeepSeek V4.1 Flash 1214
+      tier: balanced
+      context: 1000000
+      reasoning: true
+    - id: accounts/fireworks/models/glm-5p3-flash
+      price:
+        provider: zai
+        input: 0.15
+        output: 0.5
+        cacheRead: 0.03
+        cacheWrite: 0.15
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: GLM 5.3 Flash
+      tier: fast
+      reasoning: true
+codex:
+  models:
+    - id: accounts/fireworks/models/glm-5p4
+      price:
+        provider: zai
+        input: 1.4
+        output: 4.4
+        cacheRead: 0.26
+        cacheWrite: 1.4
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: GLM 5.4
+      tier: best
+      context: 1000000
+      reasoning: true
+      default: true
+    - id: accounts/fireworks/models/kimi-k3p1-pro
+      price:
+        provider: moonshot
+        input: 2
+        output: 10
+        cacheRead: 0.2
+        cacheWrite: 2
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: Kimi K3.1 Pro
+      tier: best
+      context: 1000000
+      reasoning: true
+    - id: accounts/fireworks/models/deepseek-v4p1-flash-1214
+      price:
+        provider: deepseek
+        input: 0.15
+        output: 0.6
+        cacheRead: 0.003
+        cacheWrite: 0.15
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: DeepSeek V4.1 Flash 1214
+      tier: balanced
+      context: 1000000
+      reasoning: true
+    - id: accounts/fireworks/models/glm-5p3-flash
+      price:
+        provider: zai
+        input: 0.15
+        output: 0.5
+        cacheRead: 0.03
+        cacheWrite: 0.15
+        source: https://docs.fireworks.ai/serverless/pricing
+        verified: '2026-12-26'
+      label: GLM 5.3 Flash
+      tier: fast
+      reasoning: true

@@ -12,7 +12,7 @@ export class ConversationPassiveChannel implements PassiveChannelPort {
   async setEnvironment(): Promise<void> {}
 
   async reinstruct(ferretId: string, message: string): Promise<string> {
-    const sent = await this.conversation.send(ferretId as FerretId, { kind: 'owner' }, { message });
+    const sent = await this.conversation.send(ferretId as FerretId, { kind: 'owner', feature: 'Lessons' }, { message });
     if (!sent.ok) throw new Error(sent.error.message);
     return sent.value.sendId ?? `lessons-${sent.value.disposition}`;
   }

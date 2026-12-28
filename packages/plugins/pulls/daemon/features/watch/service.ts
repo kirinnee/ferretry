@@ -19,10 +19,12 @@ import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts'
 import { intervalFor, isViewed } from './cadence.ts';
 import { eventsOf, type WatchEventLine } from './events.ts';
 import { observeRepo, type Observation } from './observe.ts';
+import { SLOW_EVERY_MS } from './main-read.ts';
 import { Pacer } from './pacing.ts';
 import { PokeBook } from './pokes.ts';
 import { hasReader, reposOf, type WatchedRepoRef } from './repos.ts';
 import type { WatchStore } from './store.ts';
+import { fitSnapshot, tellablePulls } from './fit.ts';
 import { buzzOf, summaryBuzzOf, type PullBuzz } from './words.ts';
 
 export interface WatchDeps {
@@ -65,9 +67,36 @@ interface Hold {
   readonly untilMs: number;
 }
 
+/**
+ * Repositories this project's watch could read (an account is there) and has not read yet: the first read of a big project takes a
+ * while. A repository whose FIRST look failed (renamed, deleted, no access) is counted apart as `unreadable`: it is not "still to come".
+ */
+const unread = (
+  watching: boolean,
+  refs: readonly WatchedRepoRef[],
+  snapshot: WatchSnapshot | undefined,
+  failedFirst: ReadonlySet<string>,
+): { readonly waiting: number; readonly unreadable: number } => {
+  if (!watching) return { waiting: 0, unreadable: 0 };
+  const open = refs.filter(
+    ref =>
+      ref.account !== undefined &&
+      !(snapshot?.repos ?? []).some(each => each.account === ref.account?.id && sameRepo(each.repo, ref.repo)),
+  );
+  const unreadable = open.filter(
+    ref => ref.account !== undefined && failedFirst.has(lookKey(ref.account.id, ref.repo)),
+  ).length;
+  return { waiting: open.length - unreadable, unreadable };
+};
+
+/** A repository without the times of its looks: a look that found nothing new is not a move (and writes nothing, tells nobody). */
+const steady = ({ checkedAt: _at, runsAt: _runs, main, release, ...rest }: WatchedRepo) => ({
+  ...rest,
+  ...(main === undefined ? {} : { main: { ...main, lookedAt: undefined, checksAt: undefined } }),
+  ...(release === undefined ? {} : { release: { ...release, lookedAt: undefined } }),
+});
 const samePulls = (a: readonly WatchedRepo[], b: readonly WatchedRepo[]): boolean =>
-  JSON.stringify(a.map(({ checkedAt: _at, ...rest }) => rest)) ===
-  JSON.stringify(b.map(({ checkedAt: _at, ...rest }) => rest));
+  JSON.stringify(a.map(steady)) === JSON.stringify(b.map(steady));
 
 /**
  * One repository AS ONE ACCOUNT reads it: what a look, a due time and a poke are each kept under. Two projects that link the
@@ -96,13 +125,15 @@ type Shared = Map<string, Promise<Result<Observation, ReadFailure>>>;
 
 /** At most this many of a pass's looks may be edge looks, so the level timer always has its share. */
 const POKED_PER_PASS = MAX_LOOKS_PER_PASS / 2;
+/** The most places of a pass the project a screen shows may take while another project is also due. */
+const SHOWN_PER_PASS = 5;
 
 const sameRepo = (
   a: { readonly owner: string; readonly name: string },
   b: { readonly owner: string; readonly name: string },
 ): boolean => a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase();
 
-const withoutTime = ({ checkedAt: _at, ...rest }: WatchedRepo) => rest;
+const withoutTime = steady;
 
 /** The PR numbers whose summary differs between two looks (one side missing counts), in ascending order. */
 function changedNumbers(before: readonly WatchedPull[], after: readonly WatchedPull[]): number[] {
@@ -159,6 +190,10 @@ interface DueLook {
 export class WatchService {
   /** When each repository of each project was last asked about (by {@link lookKey}). */
   readonly #lastLook = new Map<string, number>();
+  /** Repositories (by {@link lookKey}) whose first look failed and that nothing was ever kept of: told apart from "not read yet". */
+  readonly #failedFirst = new Set<string>();
+  /** When each repository's default branch name and newest release were last asked: they are asked at most every five minutes. */
+  readonly #slowAsked = new Map<string, number>();
   /** The looks the edge asked for ({@link WatchService.poke}). */
   readonly #pokes = new PokeBook();
   /** What the background watch has spent per account this hour. */
@@ -180,6 +215,9 @@ export class WatchService {
   markViewed(): void {
     this.#lastRead = this.deps.nowMs();
   }
+
+  /** Which project a screen shows, and when it last said so: that project's repositories are looked at before the others'. */
+  readonly #onScreen = new Map<string, number>();
 
   /** One pass over every project that is due. Total: a failure is logged, never thrown. */
   tick(): Promise<void> {
@@ -220,11 +258,28 @@ export class WatchService {
         }
       }
       // A poked repository first (up to its share of the pass), then the longest-waiting, and only a few: the rest are due again.
-      const all = [...due.values()].sort((a, b) => a.last - b.last);
+      // The project on a screen comes first (its repositories before any other's), then the longest-waiting.
+      const shown = (look: DueLook): boolean => look.projects.some(each => isViewed(this.#onScreen.get(each.id), now));
+      const all = [...due.values()].sort((a, b) => Number(shown(b)) - Number(shown(a)) || a.last - b.last);
       const pokedFirst = all.filter(look => look.poked).slice(0, POKED_PER_PASS);
       const chosenKeys = new Set(pokedFirst.map(look => look.key));
       // The level timer's looks come next, then any poked ones left over: a burst of pokes never starves the timer.
-      for (const look of [...all.filter(each => !each.poked), ...all.filter(each => each.poked)]) {
+      // The shown project takes at most SHOWN_PER_PASS of the places, so a big project left open never starves the others (they go by
+      // the longest wait, as before); places the others do not need are given back to it.
+      const ordered = [...all.filter(each => !each.poked), ...all.filter(each => each.poked)];
+      let shownTaken = [...chosenKeys].filter(key => all.some(look => look.key === key && shown(look))).length;
+      const passedOver: DueLook[] = [];
+      for (const look of ordered) {
+        if (chosenKeys.size >= MAX_LOOKS_PER_PASS) break;
+        if (chosenKeys.has(look.key)) continue;
+        if (shown(look) && shownTaken >= SHOWN_PER_PASS) {
+          passedOver.push(look);
+          continue;
+        }
+        if (shown(look)) shownTaken += 1;
+        chosenKeys.add(look.key);
+      }
+      for (const look of passedOver) {
         if (chosenKeys.size >= MAX_LOOKS_PER_PASS) break;
         chosenKeys.add(look.key);
       }
@@ -367,6 +422,8 @@ export class WatchService {
       const askedAt = this.deps.nowMs();
       // Read BEFORE the look is marked met: the burst's branches are asked for in every look of it.
       const branches = this.#pokes.branchesOf(key);
+      const slowDue = askedAt - (this.#slowAsked.get(key) ?? Number.NEGATIVE_INFINITY) >= SLOW_EVERY_MS;
+      if (slowDue) this.#slowAsked.set(key, askedAt);
       this.#lastLook.set(key, askedAt);
       this.#pokes.looked(key, askedAt);
       // One read for every project that links this account and repository in this pass.
@@ -378,6 +435,19 @@ export class WatchService {
           earlier?.pulls ?? [],
           linked,
           branches,
+          {
+            held: {
+              runs: earlier?.runs,
+              runsAt: earlier?.runsAt,
+              runsFull: earlier?.runsFull,
+              runsProblem: earlier?.runsProblem,
+              activeRuns: earlier?.activeRuns,
+              main: earlier?.main,
+              release: earlier?.release,
+            },
+            nowIso: new Date(askedAt).toISOString(),
+            slowDue,
+          },
         );
         shared.set(key, asked);
       }
@@ -387,23 +457,34 @@ export class WatchService {
       if (!seen.ok) {
         // Keep the last good look and say why this one did not answer (a code of ours).
         if (earlier !== undefined) repos.push({ ...earlier, problem: seen.error.code });
+        else this.#failedFirst.add(key);
         continue;
       }
+      this.#failedFirst.delete(key);
       const entry: WatchedRepo = {
         repo,
         account: account.id,
         login: account.login,
         pulls: [...seen.value.pulls],
         ...(seen.value.activeRuns > 0 ? { activeRuns: seen.value.activeRuns } : {}),
+        ...(seen.value.morePulls === true ? { morePulls: true } : {}),
+        ...(seen.value.runs === undefined ? {} : { runs: [...seen.value.runs] }),
+        ...(seen.value.runsAt === undefined ? {} : { runsAt: seen.value.runsAt }),
+        ...(seen.value.runsProblem === undefined ? {} : { runsProblem: seen.value.runsProblem }),
+        ...(seen.value.runsFull === true ? { runsFull: true } : {}),
+        ...(seen.value.main === undefined ? {} : { main: seen.value.main }),
+        ...(seen.value.release === undefined ? {} : { release: seen.value.release }),
         checkedAt: now,
       };
       repos.push(entry);
       if (earlier === undefined || JSON.stringify(withoutTime(earlier)) !== JSON.stringify(withoutTime(entry)))
         moves.push({ repo: `${repo.owner}/${repo.name}`, numbers: changedNumbers(earlier?.pulls ?? [], entry.pulls) });
-      if (earlier !== undefined) lines.push(...eventsOf(earlier.pulls, seen.value.pulls, seen.value.ended));
+      if (earlier !== undefined)
+        lines.push(...eventsOf(earlier.pulls, tellablePulls(earlier, seen.value.pulls), seen.value.ended));
     }
-    const after: WatchSnapshot = { repos };
-    const moved = before === undefined || !samePulls(before.repos, repos);
+    // Cut by bytes BEFORE it is compared or written: what is compared next time is exactly what was kept this time.
+    const after: WatchSnapshot = fitSnapshot({ repos });
+    const moved = before === undefined || !samePulls(before.repos, after.repos);
     const kept = await this.#exclusive(async () => {
       // The project, its link or its account went while GitHub was being read: nothing of this look is kept or told.
       if (this.#epoch(project.id, accountIdsOf(refs)) !== epoch || !(await this.#stillLinked(project, refs)))
@@ -461,8 +542,15 @@ export class WatchService {
    * same answer (the daemon's own snapshot, never GitHub) without telling the watch a screen is looking, so a quiet
    * repository keeps its slow pace. The project page's "needs you" strip reads this way.
    */
-  async overview(options: { readonly passive?: boolean } = {}): Promise<WatchOverview> {
+  async overview(options: { readonly passive?: boolean; readonly project?: string } = {}): Promise<WatchOverview> {
     if (options.passive !== true) this.markViewed();
+    if (options.project !== undefined) {
+      this.#onScreen.delete(options.project);
+      this.#onScreen.set(options.project, this.deps.nowMs());
+      // A screen names one project at a time: a few remembered is plenty, and the table never grows.
+      for (const old of [...this.#onScreen.keys()].slice(0, Math.max(0, this.#onScreen.size - 16)))
+        this.#onScreen.delete(old);
+    }
     const config = this.deps.config();
     const [projects, accounts] = await Promise.all([this.deps.projects(), this.deps.accounts()]);
     const out: WatchProjectView[] = [];
@@ -471,6 +559,7 @@ export class WatchService {
       const snapshot = await this.#snapshot(project.id);
       const refs = reposOf(project, accounts);
       const known = new Set(accounts.map(account => account.id));
+      const counts = unread(settings.watch, refs, snapshot, this.#failedFirst);
       // The accounts it reads as, not only those with something kept: a first read that was refused still shows why.
       const paused = accountIdsOf(refs)
         .map(id => this.deps.github.budget.pausedUntil(id as GitAccountId, 'rest'))
@@ -483,6 +572,8 @@ export class WatchService {
         // A snapshot of an account that is gone is not shown (its next look drops it).
         repos: (snapshot?.repos ?? []).filter(repo => known.has(repo.account)),
         needsAccount: refs.filter(ref => ref.account === undefined).map(ref => ref.repo),
+        ...(counts.waiting === 0 ? {} : { waiting: counts.waiting }),
+        ...(counts.unreadable === 0 ? {} : { unreadable: counts.unreadable }),
         ...(paused.length === 0 ? {} : { pausedUntil: new Date(Math.max(...paused)).toISOString() }),
       });
     }
@@ -504,7 +595,10 @@ export class WatchService {
     this.#backoff.delete(account);
     this.#pacer.forget(account);
     for (const key of [...this.#lastLook.keys()])
-      if (key.startsWith(`${account.toLowerCase()}|`)) this.#lastLook.delete(key);
+      if (key.startsWith(`${account.toLowerCase()}|`)) {
+        this.#lastLook.delete(key);
+        this.#slowAsked.delete(key);
+      }
     this.#pokes.forget(`${account.toLowerCase()}|`);
     await this.#exclusive(async () => {
       for (const project of await this.deps.store.projects()) {

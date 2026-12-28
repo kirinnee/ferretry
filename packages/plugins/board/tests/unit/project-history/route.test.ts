@@ -35,7 +35,7 @@ const stub = () => {
 describe('GET /v1/board/history', () => {
   test('reads the query as the schema spells it, a field given empty as not given, and answers the page', async () => {
     const { handlers, seen } = stub();
-    const answered = await handlers[KEY](call({ project: PROJECT_ID, topic: '^A12', before: '', limit: '10' }));
+    const answered = await handlers[KEY](call({ project: PROJECT_ID, topic: 'A12', before: '', limit: '10' }));
     expect(answered.status).toBe(200);
     expect(JSON.parse(answered.body as string)).toEqual(served);
     expect(seen).toEqual([{ project: PROJECT_ID, topic: 'A12', limit: 10 }]);

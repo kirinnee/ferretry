@@ -359,9 +359,12 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
           sessions: async () =>
             (await ports.sessions()).map(session => {
               const record = ferretOf(session.id);
-              return record !== undefined && record.state !== 'stopped'
-                ? session
-                : { ...session, state: { ...session.state, status: 'stopped' as const } };
+              if (record === undefined || record.state === 'stopped')
+                return { ...session, state: { ...session.state, status: 'stopped' as const } };
+              // The launch time is in the ferret's RECORD (its newest launch), not in state.json: a limit the transcript shows
+              // from before it is the leftover of an earlier login (a move), not a limit of now.
+              const launchedAt = record.launches?.at(-1)?.at;
+              return launchedAt === undefined ? session : { ...session, state: { ...session.state, launchedAt } };
             }),
           yieldToLoop: deps.yieldToLoop,
           // An open question is a person being asked: the look reads it as `needs-input`, as it does a recorded one.

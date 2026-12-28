@@ -147,7 +147,7 @@ export const registered = (index: number) =>
 export const unregistered = (index: number) =>
   `2026-10-21T10:05:00Z WRN Unregistered tunnel connection connIndex=${String(index)} error="context canceled"`;
 
-type Scripted<T> = ProvisionerAnswer<T> | ((request: unknown) => ProvisionerAnswer<T>);
+type Scripted<T> = ProvisionerAnswer<T> | ((request: unknown) => ProvisionerAnswer<T> | Promise<ProvisionerAnswer<T>>);
 
 /**
  * The hosted provisioner, verifying every signed request over ITS OWN host with the shared transcript

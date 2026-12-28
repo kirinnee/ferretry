@@ -106,6 +106,31 @@ describe('whoApproves: a plan follows its spec', () => {
   });
 });
 
+describe('whoApproves: a tiny task with a loop', () => {
+  test('a tiny make task with "loop: yes" takes its three-line plan at once: no yes, whoever had the idea and whatever the topic says', () => {
+    for (const idea of ['owner', 'agent', 'mix'] as const)
+      for (const autonomy of ['ask', 'own'] as const)
+        expect(whoApproves(input({ idea, autonomy, tinyWithLoop: true }))).toMatchObject({
+          approver: 'none',
+          reasons: [{ code: 'tiny-with-loop' }],
+        });
+  });
+  test('it is false by default and for any other kind: the owner is asked as before', () => {
+    expect(whoApproves(input({ tinyWithLoop: false }))).toMatchObject({ approver: 'owner' });
+    expect(whoApproves(input({ kind: 'act', idea: 'agent', autonomy: 'ask', tinyWithLoop: true }))).toMatchObject({
+      approver: 'owner',
+    });
+  });
+  test('the owner triggers still win: a new decision, a crossed bound, a hard-to-undo tag', () => {
+    expect(codes({ tinyWithLoop: true, decisions: ['new'] })).toEqual(['new-decision']);
+    expect(codes({ tinyWithLoop: true, crossedBound: true })).toEqual(['crossed-bound']);
+    expect(codes({ tinyWithLoop: true, riskTags: ['data'] })).toEqual(['hard-to-undo-risk']);
+  });
+  test('a plan still follows its spec', () => {
+    expect(codes({ subject: 'plan', tinyWithLoop: true })).toEqual(['plan-follows-spec']);
+  });
+});
+
 describe('whoApproves: a mitigation of an emergency', () => {
   const mitigation = (overrides: Partial<ApprovalInput> = {}) =>
     whoApproves(input({ kind: 'act', idea: 'agent', autonomy: 'ask', mitigation: true, ...overrides }));
@@ -145,5 +170,24 @@ describe('ApprovalInputSchema', () => {
   });
   test('an unknown key is refused', () => {
     expect(ApprovalInputSchema.safeParse({ ...input(), size: 'tiny' }).success).toBe(false);
+  });
+});
+
+describe('a design', () => {
+  const design = (over: Partial<ApprovalInput> = {}) =>
+    whoApproves(input({ subject: 'design', idea: 'agent', autonomy: 'own', boundStated: false, ...over }));
+  test('follows the rules of a make spec, whatever its task is', () => {
+    expect(design().approver).toBe('none');
+    expect(design({ autonomy: 'ask' }).approver).toBe('owner');
+    expect(design({ idea: 'owner' }).approver).toBe('owner');
+    expect(design({ decisions: ['new'] }).reasons[0]?.code).toBe('new-decision');
+    expect(design({ riskTags: ['data'] }).approver).toBe('owner');
+  });
+  test('is not let through by a question’s bound, nor by a tiny plan’s loop, which let a spec run on', () => {
+    const question = { kind: 'find-out', boundStated: true, idea: 'owner' } as const;
+    expect(design(question).approver).toBe('owner');
+    expect(design({ ...question, subject: 'spec' }).approver).toBe('none');
+    expect(design({ tinyWithLoop: true, idea: 'owner' }).approver).toBe('owner');
+    expect(design({ tinyWithLoop: true, idea: 'owner', subject: 'spec' }).approver).toBe('none');
   });
 });

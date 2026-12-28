@@ -70,32 +70,6 @@ describe('runFy', () => {
     should(calls.args).deepEqual(['c1']);
   });
 
-  it('should run the old fy card spelling as fy task, say so on stderr once, and leave it out of every help text', async () => {
-    // Arrange: the old noun is the shell's hidden alias; the plugin declares only `task`.
-    const calls: { args?: readonly string[] } = {};
-    const old = fakeWorld({ registry: registryOf(boardEntry(calls)) });
-    const current = fakeWorld({ registry: registryOf(boardEntry()) });
-
-    // Act
-    const oldCode = await runFy(['card', 'move', 'c1', '--to', 'done'], old.world);
-    const currentCode = await runFy(['task', 'move', 'c1', '--to', 'done'], current.world);
-
-    // Assert: the same verb ran, with the same words, and only the old spelling printed the hint
-    should(oldCode).equal(currentCode);
-    should(calls.args).deepEqual(['c1']);
-    should(old.io.stdout()).equal(current.io.stdout());
-    should(old.io.stderr()).equal('`fy card` is now `fy task`\n');
-    should(current.io.stderr()).equal('');
-
-    // Assert: no help lists it
-    const help = fakeWorld({ registry: registryOf(boardEntry()) });
-    await runFy(['--help'], help.world);
-    should(help.io.stdout()).not.match(/^ +card\b/mu);
-    should(help.io.stdout()).not.containEql('fy card');
-    await runFy(['help', 'task', 'move'], help.world);
-    should(help.io.stdout()).not.containEql('fy card');
-  });
-
   it('should answer a skeleton half with the not-built-yet sentence and exit 69', async () => {
     const { world, io } = fakeWorld({ registry: registryOf(skeletonEntry(boardManifest)) });
     should(await runFy(['board'], world)).equal(69);
@@ -107,6 +81,41 @@ describe('runFy', () => {
     const { world, io } = fakeWorld({ registry: registryOf(entry(boardManifest, 'h-board', half)) });
     should(await runFy(['board'], world)).equal(69);
     should(io.stderr()).equal('Cards are on the Work page.\n');
+  });
+
+  it('should hand a plugin verb the terminal question, and none where no person would see it', async () => {
+    const said: unknown[] = [];
+    const asking = entry(
+      boardManifest,
+      'h-board',
+      implementCli(boardManifest, {
+        build: ctx => {
+          const ask = async (): Promise<number> => {
+            said.push(await ctx.prompt?.('Name?'), await ctx.confirm?.('Go on?'), await ctx.confirm?.('Sure? [y/N]'));
+            return 0;
+          };
+          return { verbs: { board: ask, 'task show': ask, 'task move': ask } };
+        },
+      }),
+    );
+    // At a terminal; off one; its errors redirected; for a program; in a ferret's own pane.
+    for (const place of [
+      { isTty: true },
+      { isTty: false },
+      { isTty: true, stderrIsTty: false },
+      { isTty: true, args: ['--json'] },
+      { isTty: true, environment: { FY_SESSION_ID: 'made-up-ferret' } },
+    ]) {
+      const { world, io } = fakeWorld({ registry: registryOf(asking) });
+      await runFy(['task', 'show', 'c1', ...(place.args ?? [])], {
+        ...world,
+        ...(place.stderrIsTty === undefined ? {} : { stderrIsTty: place.stderrIsTty }),
+        environment: { ...world.environment, ...place.environment },
+        io: Object.assign(io, { isTty: place.isTty }),
+        prompt: { ask: async question => (question === 'Go on? [y/N]' ? ' Yes ' : question) },
+      });
+    }
+    should(said).eql(['Name?', true, false, ...Array<undefined>(12).fill(undefined)]);
   });
 
   it('should hand a plugin verb events through the guarded connection, opened when it first listens', async () => {
@@ -270,9 +279,7 @@ describe('runFy', () => {
       inventory: inventoryOf({ id: 'board', on: false, contract: 'h-board' }),
     });
     should(await runFy(['task', 'show'], world)).equal(69);
-    should(io.stderr()).containEql(
-      'Board is off until you turn Work on: `fy plugin on board` (Board and Agenda come on together; it restarts the daemon).',
-    );
+    should(io.stderr()).containEql('Board is turned off: turn it on with `fy plugin on board`.');
     should(transport.sent).deepEqual([]);
   });
 

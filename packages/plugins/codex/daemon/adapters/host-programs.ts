@@ -7,7 +7,7 @@
  * without Nix simply has no nix facts.
  */
 import type { SpawnPort } from '@ferretry/kernel/contract';
-import { seconds } from '@ferretry/std';
+import { NIX_FEATURE_ARGS, seconds } from '@ferretry/std';
 import type { ExecutableResolverPort } from '../lib/update/ports.ts';
 
 /** How long one fact-finding command may take before its answer is 'no'. */
@@ -89,7 +89,7 @@ export class HostPrograms implements ExecutableResolverPort {
 
   /** `nix profile list --json`, parsed; `undefined` without Nix or when it did not answer. */
   async nixProfile(): Promise<unknown> {
-    const listed = await this.#answer('nix', ['profile', 'list', '--json']);
+    const listed = await this.#answer('nix', [...NIX_FEATURE_ARGS, 'profile', 'list', '--json']);
     if (listed === undefined) return undefined;
     try {
       return JSON.parse(listed);

@@ -20,6 +20,7 @@ import { useDocumentVisible } from '@ferretry/app/ui';
 import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
 import { type LanePicture, PictureLane } from '../../lib/picture-lane.ts';
 import type { PictureLayout } from '../../../contract/wire/picture-layout.ts';
+import { useFingerOnPage } from './use-finger-on-page.ts';
 import { REMOTE_BROWSER_COVER_BUTTON, RemoteBrowserCover } from './remote-browser-cover.tsx';
 import { KEYBOARD_CAPTURE_ATTRIBUTE } from '@ferretry/app/ui';
 import {
@@ -74,6 +75,8 @@ export interface RemoteBrowserViewerHandle {
   readonly releaseKeys: () => void;
   /** True while any pointer is held down on the picture: the host lays the page out anew only after it is let go, or a drag ends elsewhere. */
   readonly pointerHeld: () => boolean;
+  /** The picture of `pageId` that is on screen now; nothing while another page's, or none, is. */
+  readonly picture: (pageId: string) => Blob | undefined;
 }
 
 export interface RemoteBrowserViewerProps {
@@ -187,6 +190,7 @@ interface Arrived extends LanePicture {
   /** The layout size the page had when the picture was taken, when the daemon says. */
   readonly layout: PictureLayout | undefined;
   readonly screen: number;
+  readonly jpeg: Blob;
 }
 
 /**
@@ -256,7 +260,7 @@ export function RemoteBrowserViewer({
   const paintedLayoutRef = useRef<PictureLayout | undefined>(undefined);
   /** Each frame that has arrived but may not be painted yet, by its object URL: it counts as painted only once the image has loaded it. */
   const arrivedFramesRef = useRef(
-    new Map<string, { readonly pageId: string; readonly layout: PictureLayout | undefined }>(),
+    new Map<string, { readonly pageId: string; readonly layout: PictureLayout | undefined; readonly jpeg: Blob }>(),
   );
   const frameContainerRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -454,9 +458,19 @@ export function RemoteBrowserViewer({
       sendKey: pressKey,
       releaseKeys: releasePressedKeys,
       pointerHeld: () => pressedPointersRef.current.size > 0,
+      picture: pageId => {
+        const shown = arrivedFramesRef.current.get(imageRef.current?.getAttribute('src') ?? '');
+        return shown?.pageId === pageId ? shown.jpeg : undefined;
+      },
     }),
     [insertText, pressKey, releasePressedKeys],
   );
+
+  // The surface under the finger is gone (the picture stopped): nobody hears it lifted, and one still counted as down would leave every
+  // later finger the second one, which does not scroll.
+  useEffect(() => {
+    if (!canInteract) pressedPointersRef.current.clear();
+  }, [canInteract]);
 
   useEffect(() => {
     if (!interactive || !isActive || typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -546,7 +560,11 @@ export function RemoteBrowserViewer({
         previousUrlRef.current = picture.url;
         previousPageRef.current = picture.pageId;
         // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
-        arrivedFramesRef.current.set(picture.url, { pageId: picture.pageId, layout: picture.layout });
+        arrivedFramesRef.current.set(picture.url, {
+          pageId: picture.pageId,
+          layout: picture.layout,
+          jpeg: picture.jpeg,
+        });
         shownScaleRef.current = picture.scale;
         shownArrivalRef.current = picture.arrival;
         setFrameUrl(picture.url);
@@ -564,8 +582,10 @@ export function RemoteBrowserViewer({
     earlyFrameRef.current = null;
     const offerFrame = (frame: NonNullable<ReturnType<typeof decodeRemoteBrowserFrame>>): void => {
       arrivalRef.current += 1;
+      const jpeg = new Blob([frame.jpegBytes], { type: 'image/jpeg' });
       lane.offer({
-        url: createObjectUrl(new Blob([frame.jpegBytes], { type: 'image/jpeg' })),
+        url: createObjectUrl(jpeg),
+        jpeg,
         scale: frame.scale,
         arrival: arrivalRef.current,
         pageId: frame.pageId,
@@ -692,7 +712,8 @@ export function RemoteBrowserViewer({
     onDisplayStateChange?.(displayState);
   }, [displayState, onDisplayStateChange]);
 
-  const framePoint = (event: { clientX: number; clientY: number }): { readonly x: number; readonly y: number } => {
+  /** Where the picture is on this screen, and the size the page has under it. */
+  const pictureOnScreen = () => {
     // The image is authoritative: even if a host stylesheet accidentally grows
     // the transparent surface, letterbox clicks must not be mapped as page
     // pixels. Tests can still inject the same measurement seam as before.
@@ -701,10 +722,16 @@ export function RemoteBrowserViewer({
       (imageRef.current === null ? null : pictureRect(imageRef.current)) ??
       frameRef.current?.getBoundingClientRect() ??
       null;
-    if (rect === null || viewport === undefined) return { x: 0, y: 0 };
+    if (rect === null || viewport === undefined) return null;
     // Counted with the layout of the picture that is painted, which is the one the person pressed over; the page's size in the last status
     // (every 2.5 s) is only for a picture that names none.
-    const layout = paintedLayoutRef.current ?? viewport;
+    return { rect, layout: paintedLayoutRef.current ?? viewport };
+  };
+
+  const framePoint = (event: { clientX: number; clientY: number }): { readonly x: number; readonly y: number } => {
+    const picture = pictureOnScreen();
+    if (picture === null) return { x: 0, y: 0 };
+    const { rect, layout } = picture;
     return remoteCanvasPoint(rect, layout.width, layout.height, event.clientX, event.clientY);
   };
 
@@ -748,44 +775,76 @@ export function RemoteBrowserViewer({
     );
   };
 
-  const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (layoutOnItsWay()) {
-      droppedPointersRef.current.add(event.pointerId);
-      event.preventDefault();
-      return;
-    }
-    pressedPointersRef.current.set(event.pointerId, remotePointerButton(event.button));
-    event.currentTarget.setPointerCapture(event.pointerId);
-    if (event.pointerType === 'touch') {
-      // Prevent the canvas's default focus from stealing focus back after
-      // the pane moves it to its real textarea/IME seam.
-      event.preventDefault();
-      onTouchInputFocus?.();
-    }
+  const pressTouch = (event: ReactPointerEvent<HTMLElement>): void => {
+    onTouchInputFocus?.();
     sendPointer(event, 'mousePressed');
   };
-
-  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    const pressedButton = pressedPointersRef.current.get(event.pointerId);
-    if (droppedPointersRef.current.delete(event.pointerId)) return;
-    pressedPointersRef.current.delete(event.pointerId);
-    sendPointer(event, 'mouseReleased', pressedButton);
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-  };
-
-  const onWheel = (event: ReactWheelEvent<HTMLElement>) => {
-    event.preventDefault();
+  const sendWheel = (
+    event: ReactPointerEvent<HTMLElement> | ReactWheelEvent<HTMLElement>,
+    deltaX: number,
+    deltaY: number,
+  ) =>
     sendInput({
       kind: 'mouse',
       type: 'mouseWheel',
       ...framePoint(event),
       button: 'none',
       buttons: 0,
-      deltaX: event.deltaX,
-      deltaY: event.deltaY,
+      deltaX,
+      deltaY,
       modifiers: remoteInputModifiers(event),
     });
+  const finger = useFingerOnPage({
+    // Nothing is shown to a finger whose surface is gone: its press would never be let go of.
+    shown: () =>
+      canInteract && paintedPageRef.current !== undefined
+        ? `${identityRef.current} ${paintedPageRef.current}`
+        : undefined,
+    press: pressTouch,
+    scroll: (start, pixels) => {
+      const picture = pictureOnScreen();
+      if (picture === null) return;
+      sendWheel(start, 0, (pixels * picture.layout.height) / Math.max(1, picture.rect.height));
+      onHumanActivity?.('pointer');
+    },
+  });
+
+  const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (layoutOnItsWay()) {
+      droppedPointersRef.current.add(event.pointerId);
+      event.preventDefault();
+      return;
+    }
+    const alone = pressedPointersRef.current.size === 0;
+    pressedPointersRef.current.set(event.pointerId, remotePointerButton(event.button));
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.pointerType === 'touch') {
+      // Prevent the canvas's default focus from stealing focus back after
+      // the pane moves it to its real textarea/IME seam.
+      event.preventDefault();
+      // At 1:1 the picture is larger than its box and a finger stays the mouse it was.
+      if (!(fit && finger.down(event, alone))) pressTouch(event);
+      return;
+    }
+    sendPointer(event, 'mousePressed');
+  };
+
+  const movePointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!finger.move(event)) sendPointer(event, 'mouseMoved');
+  };
+
+  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pressedButton = pressedPointersRef.current.get(event.pointerId);
+    if (droppedPointersRef.current.delete(event.pointerId)) return;
+    pressedPointersRef.current.delete(event.pointerId);
+    if (!finger.up(event)) sendPointer(event, 'mouseReleased', pressedButton);
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
+  const onWheel = (event: ReactWheelEvent<HTMLElement>) => {
+    event.preventDefault();
+    sendWheel(event, event.deltaX, event.deltaY);
   };
 
   const onKey = (event: ReactKeyboardEvent<HTMLElement>, type: 'keyDown' | 'keyUp') => {
@@ -952,7 +1011,7 @@ export function RemoteBrowserViewer({
               {...{ [KEYBOARD_CAPTURE_ATTRIBUTE]: '' }}
               onFocus={() => sinkRef.current?.focus()}
               onPointerDown={beginPointer}
-              onPointerMove={event => sendPointer(event, 'mouseMoved')}
+              onPointerMove={movePointer}
               onPointerUp={finishPointer}
               onPointerCancel={finishPointer}
               onWheel={onWheel}

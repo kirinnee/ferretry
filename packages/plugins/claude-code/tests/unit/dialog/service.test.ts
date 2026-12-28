@@ -144,6 +144,25 @@ describe('DialogAnswerService.answer — a choice', () => {
     should(slept).eql([10, 10]);
   });
 
+  it('answers the auto-mode notice (a full page with one answer) by one Enter, and Esc by one Escape', async () => {
+    // Arrange
+    const notice = fixture('claude-2.1.353-auto-mode-notice-80');
+    const enter = new ScriptedPane([notice, notice, IDLE]);
+    const cancelled = new ScriptedPane([notice, notice, IDLE]);
+
+    // Act
+    const entered = await new DialogAnswerService(enter, recordingSleep().sleep, TIMING).answer(
+      's1',
+      choice(notice, 1),
+    );
+    await new DialogAnswerService(cancelled, recordingSleep().sleep, TIMING).answer('s1', pressEsc(notice));
+
+    // Assert
+    should(entered).eql({ dialogId: idOf(notice), cleared: true });
+    should(enter.writes).eql([ENTER]);
+    should(cancelled.writes).eql([ESC]);
+  });
+
   it('moves the cursor with arrows, waits for it to arrive, and only then presses Enter', async () => {
     // Arrange: the first read before the arrows, then the cursor has not moved yet, then it has, then gone.
     const pane = new ScriptedPane([REVIEW, REVIEW, MOVED, IDLE]);

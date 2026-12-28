@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_HOW_TO_RESOLVE } from '@ferretry/core-asks/contract/v2';
+import {
+  DEFAULT_HOW_TO_RESOLVE,
+  NOTICE_OLD_OPEN_CLEARS,
+  NOTICE_ONLY_TO_READ,
+  NOTICE_READ_THEN_GOT_IT,
+} from '@ferretry/core-asks/contract/v2';
+import { sourcedQuote } from '@ferretry/app';
 import {
   aboutOf,
   backgroundOf,
   isLong,
+  isLinksTab,
   isWhereTab,
   joinTabs,
   needOf,
   plainTitle,
   quotesPart,
+  saidOnce,
   recommendedOf,
   sectionQuote,
 } from '../../../app/lib/ask-view.ts';
@@ -21,6 +29,18 @@ describe('quotesPart', () => {
   it('knows a question about a part by the quote Ask writes', () => {
     expect(quotesPart('Hello\n\n> Background: old\n\nwhy?')).toBe(true);
     expect(quotesPart('a > b')).toBe(false);
+  });
+
+  it('knows marked words by the quote the Quote button writes, also when every line starts with spaces or a tab', () => {
+    for (const marked of [
+      'the bench',
+      '    const a = 1;',
+      '\tconst a = 1;',
+      '  if (a) {\n    b();\n  }',
+      '\n    after an empty line',
+    ])
+      expect(quotesPart(`${sourcedQuote(marked, { token: '^A1' })}\n\nWhy is this 1?`)).toBe(true);
+    for (const own of ['Use 1.', '>5 people', '> ', '>', 'a >  b']) expect(quotesPart(own)).toBe(false);
   });
 });
 
@@ -43,6 +63,14 @@ describe('the tabs of an ask', () => {
     const names = ['Where we are', 'where we are now', 'Full picture'];
     expect(names.map(name => isWhereTab({ name, body: 'x' }))).toEqual([true, true, false]);
   });
+
+  it('knows the tab of the links the text does not hold', () => {
+    expect(['Links', ' links ', 'Links we had'].map(name => isLinksTab({ name, body: 'x' }))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
 });
 
 describe('the words of an ask', () => {
@@ -61,10 +89,15 @@ describe('the words of an ask', () => {
     expect(backgroundOf(undefined)).toBeUndefined();
   });
 
-  it('leaves out the stock "answer this item", which says nothing about this ask, and what a notice says to do', () => {
+  it('leaves out the stock sentences, which say nothing about this ask; a notice that says what to do keeps its words', () => {
     expect(needOf({ type: 'task', howToResolve: DEFAULT_HOW_TO_RESOLVE })).toBeUndefined();
     expect(needOf({ type: 'task', howToResolve: undefined })).toBeUndefined();
-    expect(needOf({ type: 'notice', howToResolve: 'Read it.' })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: NOTICE_READ_THEN_GOT_IT })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: NOTICE_ONLY_TO_READ })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: NOTICE_OLD_OPEN_CLEARS })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: 'Sign in again on Settings, then press Got it.' })).toBe(
+      'Sign in again on Settings, then press Got it.',
+    );
     expect(needOf({ type: 'task', howToResolve: ' Pick one. ' })).toBe('Pick one.');
   });
 
@@ -80,8 +113,10 @@ describe('the words of an ask', () => {
 
   it('knows a long part by its length or its lines', () => {
     expect(isLong('short')).toBe(false);
-    expect(isLong('x'.repeat(241))).toBe(true);
-    expect(isLong('a\n'.repeat(9))).toBe(true);
+    expect(isLong('x'.repeat(240))).toBe(false);
+    expect(isLong('a\n'.repeat(9))).toBe(false);
+    expect(isLong('x'.repeat(641))).toBe(true);
+    expect(isLong('a\n'.repeat(17))).toBe(true);
   });
 
   it('quotes a part with its label, and a long one cut at a word', () => {
@@ -91,5 +126,13 @@ describe('the words of an ask', () => {
     expect(long.length).toBeLessThan(110);
     // The marks of a list are not words of the quote.
     expect(sectionQuote('Where we are', '- **One**\n- two')).toBe('Where we are: One; two');
+  });
+});
+
+describe('the ferret’s own idea', () => {
+  it('keeps its part even when the words only repeat the title, the one place that says nobody asked for it', () => {
+    const kept = saidOnce('Move the bench', { about: 'Move the bench', idea: true });
+    expect(kept.about).toBe('Move the bench');
+    expect(saidOnce('Move the bench', { about: 'Move the bench' }).about).toBeUndefined();
   });
 });

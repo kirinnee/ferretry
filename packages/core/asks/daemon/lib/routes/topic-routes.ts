@@ -22,11 +22,23 @@ import {
   ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
+  TopicCloseSchema,
   TOPIC_OWNER_WRITE_HEADER,
+  TOPIC_ROUTE_KEYS,
+  type TopicRouteKey,
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
-import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import { ferretOf } from '@ferretry/core-gate/contract';
+import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
+import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
+import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
+import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
+import { contextTooPoor, SentBack } from '../topics/context-cold.ts';
+import { contextProblem } from '../topics/context-needed.ts';
+import { firstTabProblem } from '../topics/first-tab-words.ts';
+import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
+import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
@@ -58,6 +70,12 @@ export function topicRoutes(
   checks = true,
   /** Who started whom: a sub-ferret raises nothing for the owner, the same refusal as `add` with flags. */
   subFerrets?: SubFerretDirectory,
+  /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a Request). */
+  agendaOn?: AgendaOn,
+  /** Whether topics are on for a ferret: off, its own new topic is refused, `newTopic` inside an item too. */
+  topicsOn?: TopicsOn,
+  /** Refuses what a helper or a background ferret puts before the owner, and hands the words to its lead; absent, the plain refusal of a helper. */
+  refuseRaise: RefuseRaise = raiseRefusal({ subFerrets: subFerrets ?? NO_SUB_FERRETS }),
 ) {
   const create =
     createWith ??
@@ -73,6 +91,32 @@ export function topicRoutes(
       }
     };
   const existing = (call: Call): boolean => isOwner(actorId(call));
+  /** Whether the call comes from an app over the MCP server: by what it IS (its credential), never by its name. */
+  const inChat = (call: Call): boolean => call.credential?.tokenClass === 'connector';
+
+  /**
+   * The limit of a header, held for a FERRET's own write only (`checks` on, never the owner; a daemon part raising through the service never
+   * comes here). One sentence names every part that is too long, refused 400 `invalid` before anything is stored.
+   */
+  const headersHeld = (by: string, headers: Parameters<typeof headerProblem>[0]): void => {
+    if (!checks || isOwner(by)) return;
+    const problem = headerProblem(headers);
+    if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
+  };
+
+  const sentBack = new SentBack();
+  const hinted = new SentBack();
+  /** An item that asks says what it is about, and the first tab of every item is short: held for a FERRET's own write as the headers are. */
+  const contextHeld = (by: string, item: ItemCreate['item']): void => {
+    if (!checks || isOwner(by)) return;
+    const problem = contextProblem(item);
+    if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
+    const long = firstTabProblem(item);
+    if (long !== undefined) throw new NoEffectError(400, long, 'invalid');
+    // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
+    const poor = contextTooPoor(item);
+    if (poor !== undefined && sentBack.first(`${by}|${item.title}`)) throw new NoEffectError(400, poor, 'invalid');
+  };
 
   /**
    * An item written through the one door. A sub-ferret raises nothing for the owner. The near checks (the item against the ferret's own open ones,
@@ -80,16 +124,27 @@ export function topicRoutes(
    * equal adds at once make one; a repeat of a request finds what it made and is never refused.
    */
   const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
-    if (subFerrets !== undefined && !isOwner(by)) {
-      const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
-      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+    if (!isOwner(by)) {
+      await refuseRaise(by, () => wordsOfItem(body.item));
+      await refuseWhileOff(agendaOn, by);
     }
-    return await service.createItem('asks', body, { requestId, by }, { near: checks });
+    headersHeld(by, { about: body.item.about });
+    contextHeld(by, body.item);
+    // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
+    const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
+    return await service.createItem(
+      'asks',
+      body,
+      { requestId, by },
+      { near: checks, ...(topicsOff ? { topicsOff: true as const } : {}) },
+    );
   };
 
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
+      if (!isOwner(actorId(call))) await refuseTopicWhileOff(topicsOn, actorId(call));
+      headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       return jsonResponse(
         await service.createTopic('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, undefined, {
           near: checks,
@@ -108,6 +163,10 @@ export function topicRoutes(
         }),
       );
     }),
+    'GET /v1/topic-overview': guarded(async call => {
+      const ferret = queryValue(call.request, 'ferret');
+      return jsonResponse(await service.topicCards('asks', ferret === undefined ? {} : { ferret }));
+    }),
     'GET /v1/topics/:id': guarded(async call => {
       const read = await service.readTopic(pathId(call) as never, { existing: existing(call) });
       return read === undefined ? notThere() : jsonResponse(read);
@@ -116,28 +175,74 @@ export function topicRoutes(
       const read = await service.previousTopic(pathId(call) as never);
       return read === undefined ? notThere() : jsonResponse(read);
     }),
+    // The owner closes a topic (it is archived, a ferret's new work on it is refused) and opens it again; nobody else may.
+    'POST /v1/topics/:id/close': guarded(async call => {
+      const body = await parseBody(call.request, TopicCloseSchema);
+      return jsonResponse(await service.closeTopic(actorId(call), pathId(call) as never, body.why));
+    }),
+    'POST /v1/topics/:id/open': guarded(async call =>
+      jsonResponse(await service.openTopic(actorId(call), pathId(call) as never)),
+    ),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
+      headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
         requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
-      return jsonResponse(
-        await service.replaceTopic(
-          'asks',
-          pathId(call) as never,
-          body,
-          { requestId: requestIdOf(call), by: actorId(call) },
-          { ferret: checks && !isOwner(actorId(call)) },
-        ),
+      const by = actorId(call);
+      const ferret = checks && !isOwner(by);
+      // What stood before, read only for a ferret's write: an append-only write earns one hint per ferret and topic (never a refusal).
+      const before = ferret
+        ? await service.readTopic(pathId(call) as never, { existing: false }).catch(() => undefined)
+        : undefined;
+      const written = await service.replaceTopic(
+        'asks',
+        pathId(call) as never,
+        body,
+        { requestId: requestIdOf(call), by },
+        { ferret },
       );
+      const appended =
+        written.changed &&
+        before !== undefined &&
+        onlyAppended(before.topic.tabs, body.topic.tabs) &&
+        hinted.first(`${by}|${pathId(call)}`);
+      return jsonResponse(appended ? { ...written, hint: APPEND_HINT } : written);
     }),
     'POST /v1/agendas': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
       if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
+      if (!isOwner(by) && either.body.request === undefined) {
+        await refuseRaise(by, () => wordsOfAgenda(either.body));
+        await refuseWhileOff(agendaOn, by);
+      }
       return jsonResponse(await create('asks', either.body, { requestId: requestIdOf(call), by }, checks));
     }),
     'GET /v1/agendas': guarded(async call => {
       const topic = queryValue(call.request, 'topic');
+      // `?ferret=<id>` instead of a topic: the open items that ferret raised, each with its topic. A ferret reads only its own.
+      const ferret = queryValue(call.request, 'ferret');
+      if (topic === undefined && ferret !== undefined) {
+        const caller = ferretOf(call);
+        if (caller !== undefined && caller !== ferret)
+          throw new NoEffectError(403, 'a ferret reads only its own items', 'forbidden');
+        const [agendas, own] = await Promise.all([service.ownAgendas(ferret), service.ownTopics(ferret)]);
+        // The ferret's own open topics, each as a topic read gives it, so a page that lists them needs no route of the Topics plugin.
+        // While topics are off the field is left out and `topicsOff` says why (an older daemon says nothing).
+        // The page of `fy agenda all` is printed after a compaction, where the words of the start stand again: it says how the switch is NOW.
+        const mode = await agendaOn?.(ferret).catch(() => undefined);
+        return jsonResponse({
+          agendas,
+          ...(mode === undefined ? {} : { agendaMode: mode ? 'on' : 'off' }),
+          ...(own === undefined
+            ? { topicsOff: true }
+            : {
+                topics: own.topics,
+                ...(own.unread.length === 0 ? {} : { topicsUnread: own.unread }),
+                ...(own.more ? { topicsMore: true } : {}),
+              }),
+        });
+      }
       if (topic === undefined) throw new NoEffectError(400, 'name the topic: ?topic=A12', 'invalid');
       const parsed = AskIdSchema.safeParse(topic);
       if (!parsed.success) throw new NoEffectError(400, 'the topic is not an ask id', 'invalid');
@@ -167,7 +272,9 @@ export function topicRoutes(
       );
     }),
     'GET /v1/agendas/:id': guarded(async call => {
-      const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) });
+      const chat = inChat(call);
+      // An old ask has no whole read over the MCP server: it is read there from its ferret's list, which leaves out what it must not say.
+      const read = await service.readAgenda(pathId(call) as never, { existing: existing(call) && !chat, inChat: chat });
       return read === undefined ? notThere() : jsonResponse(read);
     }),
     'GET /v1/agendas/:id/previous': guarded(async call => {
@@ -177,12 +284,15 @@ export function topicRoutes(
     'PUT /v1/agendas/:id': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaReplaceSchema, ItemReplaceSchema));
       const meta = { requestId: requestIdOf(call), by: actorId(call) };
-      if (either.door === 'item')
+      if (either.door === 'item') {
+        headersHeld(meta.by, { about: either.body.item.about });
+        contextHeld(meta.by, either.body.item);
         return jsonResponse(
           await service.replaceItem('asks', pathId(call) as never, either.body, meta, {
             ferret: checks && !isOwner(meta.by),
           }),
         );
+      }
       const body = either.body;
       return jsonResponse(
         await service.replaceAgenda(
@@ -206,11 +316,30 @@ export function topicRoutes(
     }),
     'POST /v1/agendas/:id/answer': guarded(async call => {
       const body = await parseBody(call.request, AgendaReplyInputSchema);
-      const { until } = await service.answerAgenda('asks', pathId(call) as never, body, {
-        requestId: requestIdOf(call),
-        by: actorId(call),
-      });
+      const { until } = await service.answerAgenda(
+        'asks',
+        pathId(call) as never,
+        body,
+        { requestId: requestIdOf(call), by: actorId(call) },
+        { inChat: inChat(call) },
+      );
       return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
     }),
   } as const;
+}
+
+/**
+ * The routes of {@link topicRoutes} cut in two: the five of the topic object (`/v1/topics…`), which the Topics plugin declares and
+ * mounts, and the rest (the agenda's), which Asks still mounts. The handlers are the same ones; only who mounts them differs.
+ */
+export function splitObjectRoutes<R extends { readonly [K in TopicRouteKey]: RouteHandler }>(
+  all: R,
+): { readonly topics: { readonly [K in TopicRouteKey]: RouteHandler }; readonly rest: Omit<R, TopicRouteKey> } {
+  const topics = Object.fromEntries(TOPIC_ROUTE_KEYS.map(key => [key, all[key]])) as {
+    readonly [K in TopicRouteKey]: RouteHandler;
+  };
+  const rest = Object.fromEntries(
+    Object.entries(all).filter(([key]) => !(TOPIC_ROUTE_KEYS as readonly string[]).includes(key)),
+  ) as Omit<R, TopicRouteKey>;
+  return { topics, rest };
 }

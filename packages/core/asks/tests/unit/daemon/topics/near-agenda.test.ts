@@ -56,7 +56,7 @@ describe('topic agenda new and put carry the same checks as add and put', () => 
       agenda: agenda(topic, 'Which relay plan should we pick?'),
     });
     expect(again.status).toBe(400);
-    expect(JSON.stringify(again.body)).toContain(`fy topic agenda put ${id} --file f`);
+    expect(JSON.stringify(again.body)).toContain(`fy agenda doc put ${id} --file f`);
     const other = await send('POST', '/v1/agendas', lead, {
       agenda: agenda(topic, 'Pick the relay plan, again'),
       newItem: { reason: 'this one is for Asia' },
@@ -88,7 +88,7 @@ describe('topic agenda new and put carry the same checks as add and put', () => 
     const half = await put(lead, body, now.etag);
     expect(half.status).toBe(400);
     expect(JSON.stringify(half.body)).toContain('--still-true context,whereWeAre');
-    expect(JSON.stringify(half.body)).toContain('topic agenda put');
+    expect(JSON.stringify(half.body)).toContain('agenda doc put');
     const claimsChanged = await put(lead, body, now.etag, ['premise', 'context', 'whereWeAre']);
     expect(claimsChanged.status).toBe(400);
     expect((await put(lead, body, now.etag, ['context', 'whereWeAre'])).status).toBe(200);
@@ -149,5 +149,19 @@ describe('the reason is text like any other', () => {
     expect(refused.status).toBe(400);
     const listed = JSON.stringify(jsonBody(await send('GET', '/v1/agendas', human)));
     expect(listed).not.toContain('Bad reason');
+  });
+});
+
+describe('a question the machine raises by its own rule', () => {
+  test('passes the near check with its own reason, once; the same title is still the same title', async () => {
+    const lead = agentIn('f-ag-split');
+    const topic = await topicOf(lead, 'Big topic');
+    const first = await send('POST', '/v1/agendas', lead, { agenda: agenda(topic, 'Pick the big plan') });
+    expect(first.status).toBe(200);
+    const split = { agenda: agenda(topic, 'Pick the big plan now'), newItem: { reason: 'split of A1 into “Small”' } };
+    const raisedOnce = await send('POST', '/v1/agendas', lead, split);
+    expect(raisedOnce.status).toBe(200);
+    const withoutReason = await send('POST', '/v1/agendas', lead, { agenda: agenda(topic, 'Pick the big plan') });
+    expect(withoutReason.status).toBe(400);
   });
 });

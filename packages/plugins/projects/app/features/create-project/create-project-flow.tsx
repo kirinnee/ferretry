@@ -80,6 +80,8 @@ export function CreateProjectFlow({
   const [found, setFound] = useState<readonly ProjectRepo[]>([]);
   // Defaults: the runtime picked ('' is the machine's), the one the project's file names, and the worktrees adopted.
   const [runtime, setRuntime] = useState('');
+  // The name the picked runtime was shown by (the stored name is what is saved and sent).
+  const [runtimeName, setRuntimeName] = useState('');
   const [savedRuntime, setSavedRuntime] = useState('');
   const [adopted, setAdopted] = useState(0);
   const [linked, setLinked] = useState<readonly string[]>([]);
@@ -189,6 +191,7 @@ export function CreateProjectFlow({
             progress={progress}
             runtime={runtime}
             onRuntimeChange={setRuntime}
+            onRuntimeName={setRuntimeName}
             saved={savedRuntime}
             onLoaded={setSavedRuntime}
             onAdopted={setAdopted}
@@ -202,6 +205,7 @@ export function CreateProjectFlow({
             accounts={accounts}
             {...(daemon === undefined ? {} : { daemon })}
             runtime={runtime}
+            {...(runtimeName === '' ? {} : { runtimeName })}
             adopted={adopted}
             {...(projectHref === undefined ? {} : { projectHref })}
             {...(onNavigate === undefined ? {} : { onNavigate })}

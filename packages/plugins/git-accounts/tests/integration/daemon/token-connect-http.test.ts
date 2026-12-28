@@ -10,6 +10,7 @@ import { GITHUB_TOKEN_SCOPES } from '../../../contract/index.ts';
 import { FetchGithubHttp } from '../../../daemon/adapters/github-http.ts';
 import type { AccountBook } from '../../../daemon/lib/accounts.ts';
 import { TokenConnect } from '../../../daemon/lib/token-connect.ts';
+import { breathe } from '../../support/breathe.ts';
 
 const TOKEN = `ghp_${'w5Rt'.repeat(9)}`;
 
@@ -87,7 +88,7 @@ const reset = () => {
   status = 200;
 };
 const connector = (fake: AccountBook) =>
-  new TokenConnect({ http: new FetchGithubHttp(loopback), book: fake, accepted: () => undefined });
+  new TokenConnect({ http: new FetchGithubHttp(loopback, breathe), book: fake, accepted: () => undefined });
 
 describe('a token over a real socket', () => {
   test('crosses it once, as the bearer of GET /user at api.github.com, and the scopes header decides', async () => {

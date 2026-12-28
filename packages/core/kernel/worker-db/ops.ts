@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { LedgerReceipt } from '../contract/http.ts';
-import type { SqliteHandle, SqliteStep } from '../contract/index.ts';
+import { NEWER_FILE_WORDS, type SqliteHandle, type SqliteStep } from '../contract/index.ts';
 import { capsOf } from '../contract/once.ts';
 import { StoreDamagedError } from '../host/state/errors.ts';
 import { describeFault } from '../host/state/format.ts';
@@ -293,7 +293,11 @@ export function openSchema(
     throw new StoreDamagedError({
       file,
       reason: 'schema',
-      sentence: `${file} was not built from this schema (its stored schema hash differs); it is left untouched`,
+      // A hash this build does not know is a file another version wrote; no hash at all is not that, and keeps the old words.
+      sentence:
+        found === undefined
+          ? `${file} has no stored schema hash, so it was not built from this schema; it is left untouched`
+          : NEWER_FILE_WORDS,
     });
   const backfill = step?.backfill;
   const resumed =

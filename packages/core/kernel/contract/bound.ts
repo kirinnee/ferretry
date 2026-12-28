@@ -88,6 +88,13 @@ export interface Admission<Standing extends object = CallStanding, Member extend
    */
   judgeConfigAccess?(input: ConfigAccessJudgement): ConfigAccessVerdict;
   /**
+   * Opens ONE loosening act for a LIST of held edits (`POST /v1/config/confirm-set`): the passkey proof that was proved for
+   * `subject` (the list's own digest, made by the kernel from the list in the body) is taken once and covers every file of
+   * the act until `end`. The kernel is a leaf and cannot open Gate's act itself. A caller that holds no such proof is
+   * answered with the step-up demand naming that subject; a ferret is refused. An absent method, or one that throws, refuses.
+   */
+  openConfigSetAct?(input: ConfigSetActRequest): ConfigSetAct;
+  /**
    * Told after every handler of a descriptor that has `audit: { record }`, once per call, with the final status —
    * the handler's own refusals (an `ApiError`) and failures included, as today's audited-route decorator recorded
    * every outcome of the handler. A call admission refused, or a plugin not serving, never reached a handler and is
@@ -119,6 +126,19 @@ export interface SecretSendNote {
  * tightens): judged like `confirm`, without the passkey that putting a loosening into effect needs.
  */
 export type ConfigAct = 'read' | 'write' | 'confirm' | 'discard';
+
+/** What Gate is asked to open for a list of held edits: the subject its passkey is bound to, and who is calling. */
+export interface ConfigSetActRequest {
+  /** The list's digest, made by the kernel, never taken from the body. */
+  readonly subject: string;
+  readonly actor: Actor;
+  readonly standing?: CallStanding;
+}
+
+/** An open act (`end` closes it, always, in a `finally`), or Gate's own refusal (a step-up demand naming the subject, a refusal). */
+export type ConfigSetAct =
+  | { readonly allowed: true; end(): void }
+  | { readonly allowed: false; readonly response: ApiResponse };
 
 /** What Gate is asked before the kernel's config routes touch one file. */
 export interface ConfigAccessJudgement {
@@ -158,6 +178,13 @@ export interface ConfigWriteJudgement {
    * work it spawns. The kernel sets it alone: a plugin's input that carries it is never read. The judge is synchronous.
    */
   readonly secretAdd?: true;
+  /**
+   * Set by the kernel ONLY for a `ConfigPort.writeAsCaller` of a def that holds something for agents (`heldForAgents`),
+   * never by a plugin: `sentences` are empty and the question is whether the call in progress is a PERSON. 'apply' is a
+   * person: a device or the host admin, whatever its grants. 'hold' is anything else: a ferret's credential, the Warden,
+   * a job with no call in progress, a standing that is gone. No passkey is asked or claimed: it only tells who calls.
+   */
+  readonly agentCall?: true;
   /** Who the call in progress runs as. */
   readonly actor: Actor;
   /**

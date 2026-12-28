@@ -5,7 +5,8 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { MergeClaimsState, MergeGrantsState, MergeRequestsState } from '../../contract/index.ts';
+import { MergeClaimsState, MergeGrantsState, MergeRequestsState, START_RULES } from '../../contract/index.ts';
+import { AskPasses } from '../../daemon/features/gh-ask/passes.ts';
 import { MERGE_WAIT_MS, mergeWiring, type MergeWiringPorts } from '../../daemon/features/merge-consent/wiring.ts';
 import type { MergeTarget } from '../../daemon/features/merge-consent/resolver.ts';
 
@@ -48,6 +49,11 @@ function boot(extra: Partial<MergeWiringPorts> = {}) {
     board: () => undefined,
     loops: () => undefined,
     api: async () => ({ status: 404, body: {}, headers: {} }),
+    passes: new AskPasses(),
+    devices: async () => [],
+    rules: () => START_RULES,
+    rulesMoved: () => undefined,
+    audit: async () => undefined,
     ...extra,
   };
   return { ports, store, timers, flags };
@@ -71,6 +77,37 @@ describe('merge consent, wired', () => {
     expect(verdict).toMatchObject({ allowed: false, reason: 'unreviewed' });
     expect(verdict).toMatchObject({ sentence: expect.stringContaining('there is no board here') });
     expect(world.store.asks.size).toBe(0);
+  });
+
+  test('with Loops off every refusal stands, sends the lead to the owner, and says no word of rounds or a judge', async () => {
+    const card = {
+      id: 'F1',
+      work: { kind: 'make', stage: 'work' },
+      links: { prs: [{ url: 'https://github.com/acme/app/pull/12', mergedAt: null }] },
+      effectiveTopic: null,
+      owner: 'lead-1',
+      assignee: null,
+      parent: null,
+    };
+    const gate = async () => ({ unit: [{ id: 'F1' }], linking: [{ id: 'F1' }], unreadable: [] });
+    const failing = async () => {
+      throw new Error('disk');
+    };
+    const boards = {
+      'only the owner merges on this machine': { card: async () => card, mergeGate: gate },
+      'could not be read': { card: async () => card, mergeGate: failing },
+      'there is no board here': undefined,
+    };
+    for (const [why, board] of Object.entries(boards)) {
+      const world = boot({ board: () => board as never });
+      const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
+      const sentence = verdict.allowed ? '' : verdict.sentence;
+      expect(verdict).toMatchObject({ allowed: false, reason: 'unreviewed' });
+      expect(sentence).toContain(why);
+      expect(sentence).toContain('Ask the owner to merge it on GitHub.');
+      expect(sentence).not.toMatch(/loop|round|judge/iu);
+      expect(world.store.asks.size).toBe(0);
+    }
   });
 
   test('passed but on no topic: the owner is asked, after the wait, with a deadline armed', async () => {
@@ -123,7 +160,8 @@ describe('merge consent, wired', () => {
     });
     mergeWiring(world.ports);
     await new Promise(done => setTimeout(done, 5));
-    expect(calls).toBe(2);
+    // Joined at the second look; the third is for the rows that are no longer at Ask me.
+    expect(calls).toBe(3);
   });
 
   test('the old-grant routes resolve through Ferrets, and with Ferrets off a name is taken as an id', async () => {

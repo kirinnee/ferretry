@@ -44,6 +44,8 @@ export interface ShaperOptions {
   /** A name for logs and results (`site`, `daemon`). */
   readonly label: string;
   readonly upstream: { readonly hostname: string; readonly port: number };
+  /** The loopback port to listen on; omitted, an ephemeral one. A walk that replaces a machine at the same address names the old port. */
+  readonly port?: number;
   readonly profile: LinkProfile;
   /** In [0, 1); a seeded one makes a run repeatable. Default `Math.random`. */
   readonly random?: () => number;
@@ -309,7 +311,7 @@ export const startShaper = (options: ShaperOptions): Shaper => {
   const pipeOf = new WeakMap<Socket<unknown>, Pipe>();
   const listener: TCPSocketListener<unknown> = Bun.listen({
     hostname: '127.0.0.1',
-    port: 0,
+    port: options.port ?? 0,
     socket: {
       open(socket) {
         const pipe = new Pipe(state, socket);

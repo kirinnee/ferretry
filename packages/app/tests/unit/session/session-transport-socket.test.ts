@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { CarrierSocketEvents } from '../../../src/session/session-transport.ts';
 import { SessionTransport } from '../../../src/session/session-transport.ts';
 import { decodeFrame, FRAME_KINDS, SESSION_PROTOCOL_ID } from '../../../src/session/wire/index.ts';
+import { settleUntil } from '../../../src/testing/settle.ts';
 import {
   LEASE_ENDS,
   newDaemonIdentity,
@@ -69,9 +70,17 @@ async function streamDaemon() {
       },
     };
   };
+  /** The page has asked for its stream: the real handshake before it takes a busy machine longer than a fixed count of turns. */
+  const asked = () =>
+    settleUntil(
+      () => sent.includes('stream'),
+      'the stream request',
+      work => work(),
+    );
   return {
     identity,
     dial,
+    asked,
     /** Whether the session closed the carrier, and the sealed record kinds it sent before that. */
     carrier: () => ({ closed: carrierClosed, sent: [...sent] }),
     /** The daemon's `stream-opened`, delivered whether or not the session is still waiting for it. */
@@ -85,12 +94,12 @@ async function streamDaemon() {
       await settle();
     },
     accept: async () => {
-      await settle();
+      await asked();
       await accept?.();
       await settle();
     },
     refuse: async (status: number, body: string) => {
-      await settle();
+      await asked();
       await deliver?.(
         await (daemon as ScriptedDaemon).record({ t: 'stream-refused', protocol: SESSION_PROTOCOL_ID, status, body }),
       );
@@ -279,7 +288,7 @@ describe('a stream closed before the daemon accepts it', () => {
       onClose: (reason, code) => seen.push(`close ${code ?? ''} ${reason}`),
     });
     // The `stream` record has left; the daemon has not answered it yet.
-    await settle();
+    await daemon.asked();
     await settle();
     if (how === 'transport') transport.close();
     else socket.close(1000, 'the viewer left');

@@ -5,6 +5,7 @@ import {
   GIT_ACCOUNT_CODES,
   GitMergeGrantEndpoints,
   MERGE_GRANTS_ENDED,
+  MERGE_GRANTS_ENDED_WITHOUT_TOPICS,
   MergeGrantFerretSchema,
 } from '../../../contract/index.ts';
 import type { EndedGrants } from './grants.ts';
@@ -18,6 +19,8 @@ type FerretReference =
 export interface MergeGrantRouteDeps {
   readonly grants: Pick<EndedGrants, 'list' | 'remove'>;
   readonly resolve: (reference: string) => Promise<FerretReference>;
+  /** Whether the Topics plugin is on, asked at each call. Absent: on. */
+  readonly topicsLive?: () => boolean;
 }
 
 /**
@@ -46,7 +49,11 @@ export function mergeGrantRoutes(deps: MergeGrantRouteDeps) {
     },
     grant: async ({ call }) => {
       ownerOnly(call);
-      throw new ApiError(410, MERGE_GRANTS_ENDED, GIT_ACCOUNT_CODES.invalidRequest);
+      throw new ApiError(
+        410,
+        deps.topicsLive?.() === false ? MERGE_GRANTS_ENDED_WITHOUT_TOPICS : MERGE_GRANTS_ENDED,
+        GIT_ACCOUNT_CODES.invalidRequest,
+      );
     },
     revoke: async ({ call, params }) => {
       ownerOnly(call);

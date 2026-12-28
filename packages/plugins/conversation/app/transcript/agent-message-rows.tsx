@@ -15,12 +15,12 @@ import { type MouseEvent, type ReactNode, useId, useState } from 'react';
 import { linkNudgePullRequests } from './board-nudge.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useTaskPullRequests } from './task-pull-requests.tsx';
-import { ferretryLine, ferretryRest } from '../composer/ferretry-sender.ts';
+import { ferretryLine } from '../composer/ferretry-sender.ts';
 import type { InstructionsUpdate } from './instructions-update.ts';
-import { clockOfInstant, useScreenHref } from '@ferretry/app';
+import { clockOfInstant } from '@ferretry/app';
 import { ferretryChip, stripFraming } from '../chat/message-framing.ts';
 import type { PeerFrom } from '../chat/peer-message.ts';
-import { peerPreview } from '../chat/peer-preview.ts';
+import { HandoffFiles, useHandoffSource, useOwnMessageFiles } from '../chat/handoff-message.tsx';
 import type { ResolvedAgent } from '@ferretry/app';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
 import { Markdown } from '@ferretry/app';
@@ -46,7 +46,7 @@ type Rhythm = Record<string, string | undefined>;
 /** What a peer message says about itself, beside the sender's name. A plain note says nothing. */
 const KIND_LABEL: Readonly<Record<PeerFrom['kind'], string | undefined>> = {
   message: undefined,
-  question: 'waiting for a reply',
+  question: 'waits for a reply',
   reply: 'replied',
 };
 
@@ -77,57 +77,38 @@ export function PeerName({
   return <Markdown className="fy-peer-reference" text={`:${agent.name}`} {...surface} />;
 }
 
-/**
- * "Open conversation with tomi" — a real link, so a modifier-click still opens a new tab. The row says
- * only "Open chat ›" — the words the Inbox already uses for the same move, and short enough that the
- * label is never cut to fit the foot's one line (a control's words are never truncated). The sender's
- * name is already the header of the task this foots, and the name is still spoken — the link's
- * accessible name keeps it, screen-reader-only.
- */
-function OpenConversation({ agent, surface }: { readonly agent: ResolvedAgent; readonly surface: ReferenceSurface }) {
-  const navigate = surface.onNavigate;
-  const to = useScreenHref()(agent.daemonId, 'conversation', 'chat', { ferret: agent.sessionId });
-  if (navigate === undefined || to === undefined) return null;
-  const open = (event: MouseEvent<HTMLAnchorElement>): void => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    event.preventDefault();
-    navigate(to);
-  };
-  return (
-    <a className="fy-peer-open" href={to} onClick={open}>
-      Open chat
-      <span aria-hidden="true"> ›</span>
-      <span className="sr-only"> with {displayCallsign(agent.name)}</span>
-    </a>
-  );
-}
+/** Whether a press lands on something that has its own answer (a link, a control) or ends a text selection: then it opens nothing. */
+const pressIsElsewhere = (event: MouseEvent<HTMLElement>): boolean =>
+  (event.target as HTMLElement).closest('a, button') !== null || (globalThis.getSelection?.()?.toString() ?? '') !== '';
 
 /**
- * A ferret's message at rest: the sender chip above and the first line (about 120 characters) here, with
- * "Show more" for the rest. A message that fits in its preview has nothing to open, so no control shows.
- * The control itself lives on the foot (`PeerMessageRow`), which owns the open state and `detailId` —
- * the id of the text the control opens — because the two must name the same text from two places.
+ * A ferret's message at rest: TWO LINES of its words (CSS clamp, nothing measured). A press on the words opens the rest and a second
+ * press closes it, unless the press is a link's or ends a selection. The toggle stays in the page for the keyboard and a screen
+ * reader, out of sight until it has focus. It owns the open state's `detailId`.
  */
 function PeerBody({
   children,
   detailId,
   open,
-  preview,
-  truncated,
+  onToggle,
 }: {
   readonly children: ReactNode;
   readonly detailId: string;
   readonly open: boolean;
-  readonly preview: string;
-  readonly truncated: boolean;
+  readonly onToggle: () => void;
 }) {
-  if (!truncated) return <>{children}</>;
-  return open ? (
-    <div id={detailId}>{children}</div>
-  ) : (
-    <p className="fy-peer-preview" data-peer-preview="" id={detailId}>
-      {preview}
-    </p>
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the keyboard and a screen reader have the toggle button
+    <div
+      className="fy-peer-text"
+      data-open={open ? '' : undefined}
+      id={detailId}
+      onClick={event => {
+        if (!pressIsElsewhere(event)) onToggle();
+      }}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -136,7 +117,6 @@ export function PeerMessageRow({
   peer,
   rhythm,
   body,
-  text,
 }: {
   readonly entry: TranscriptEntry;
   readonly peer: PeerFrom;
@@ -147,15 +127,15 @@ export function PeerMessageRow({
   readonly text?: string;
 }) {
   const surface = useReferenceSurface();
-  const words = body === undefined ? stripFraming(entry.text).body : text;
+  const framed = body === undefined ? stripFraming(entry.text).body : '';
+  // A short message with files names them in a list under the words (the delivered copies): the words and the files, never the path.
+  // A ferret's words are Markdown and are never offered to the panels that draw the OWNER's words.
+  const files = useOwnMessageFiles(framed, entry.send);
+  const filesSource = useHandoffSource();
   const name = displayCallsign(peer.name);
-  const agent = provedPeer(surface, peer);
   const kind = KIND_LABEL[peer.kind];
-  // The message's two quiet controls — "Show more" for a bulky one, the sender's own conversation —
-  // and where this send is, as the same small receipt mark the reader's own bubbles wear.
   const [open, setOpen] = useState(false);
   const detailId = useId();
-  const { preview, truncated } = peerPreview(words ?? '');
   return (
     <article
       className="fy-message fy-message-peer"
@@ -164,59 +144,46 @@ export function PeerMessageRow({
       data-transcript-kind="user"
       {...rhythm}
     >
+      {/* THE HEAD LINE: the name (it opens that ferret's chat), one quiet word, the time and ticks at the end. No round letter, no word
+          "ferret" (a screen reader still hears it), no foot. */}
       <header>
-        <span aria-hidden="true" className="fy-peer-avatar">
-          {name.charAt(0)}
-        </span>
-        <span className="sr-only">Message from ferret</span>
+        <span className="sr-only">Message from ferret {name}</span>
         <PeerName peer={peer} surface={surface} />
-        <span className="fy-peer-role">ferret</span>
         {kind === undefined ? null : (
           <span className="fy-peer-kind" data-peer-kind={peer.kind}>
             {kind}
           </span>
         )}
-        {peer.label === undefined ? null : (
+        {peer.label !== 'blocker' ? null : (
           <span className="fy-peer-label" data-peer-label={peer.label}>
             {peer.label}
           </span>
         )}
+        <MessageFooter clock={clockOfInstant(entry.at)} record={entry.send} side="other" />
       </header>
-      <PeerBody detailId={detailId} open={open} preview={preview} truncated={truncated}>
-        {body ?? <Markdown className="fy-peer-body" text={stripFraming(entry.text).body} {...surface} />}
+      <PeerBody detailId={detailId} onToggle={() => setOpen(current => !current)} open={open}>
+        {body ??
+          (files === null ? (
+            <Markdown className="fy-peer-body" text={framed} {...surface} />
+          ) : (
+            <>
+              {files.message.trim() === '' ? null : (
+                <Markdown className="fy-peer-body" text={files.message} {...surface} />
+              )}
+              <HandoffFiles attachments={files.attachments} source={filesSource} />
+            </>
+          ))}
       </PeerBody>
-      {/* The whole foot is ONE row — the controls at the left, the time and ticks pushed to the right
-          (`MessageFooter`'s `lead`, the handoff's "via turn file" move) — where each used to take a
-          row of its own under the message. */}
-      <MessageFooter
-        clock={clockOfInstant(entry.at)}
-        lead={
-          truncated || agent !== null ? (
-            <span className="fy-peer-controls">
-              {truncated ? (
-                <button
-                  aria-controls={detailId}
-                  aria-expanded={open}
-                  className="fy-peer-more"
-                  data-peer-more=""
-                  onClick={() => setOpen(current => !current)}
-                  type="button"
-                >
-                  {open ? 'Show less' : 'Show more'}
-                </button>
-              ) : null}
-              {truncated && agent !== null ? (
-                <span aria-hidden="true" className="fy-peer-sep">
-                  ·
-                </span>
-              ) : null}
-              {agent === null ? null : <OpenConversation agent={agent} surface={surface} />}
-            </span>
-          ) : undefined
-        }
-        record={entry.send}
-        side="other"
-      />
+      <button
+        aria-controls={detailId}
+        aria-expanded={open}
+        className="fy-peer-more"
+        data-peer-more=""
+        onClick={() => setOpen(current => !current)}
+        type="button"
+      >
+        {open ? 'Show less' : 'Show more'}
+      </button>
     </article>
   );
 }
@@ -263,7 +230,7 @@ export function InstructionsUpdateRow({
       {...rhythm}
     >
       <Cog aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text">
+      <span className="fy-system-text" data-system-more={update.sections.length === 0 ? undefined : ''}>
         <span className="sr-only">Ferretry: </span>
         {update.headline}
         {update.sections.length === 0 ? null : (
@@ -318,7 +285,7 @@ export function HandoffNoticeRow({
       {...rhythm}
     >
       <Cog aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text">
+      <span className="fy-system-text" data-system-more={details === null ? undefined : ''}>
         <span className="sr-only">Ferretry: </span>
         {headline}
         {details === null ? null : (
@@ -389,6 +356,12 @@ const FEATURE_ICONS: Readonly<Record<string, LucideIcon>> = {
   Delivery: Send,
 };
 
+/** What a watch wakes its ferret with (`wakeMessage` of the watches). */
+const WATCH_WAKE = /^Watch &?[A-Za-z]+\d+: /u;
+/** One plugin sends the words of loops and of watches; a person reads which of the two spoke. */
+const partOf = (feature: string, body: string): string =>
+  feature === 'Loops' && WATCH_WAKE.test(body) ? 'Watches' : feature;
+
 /**
  * Any message Ferretry itself typed into a ferret's chat — a Warden nudge, an agenda reminder, a delivery
  * notice — as one compact system line: the part of Ferretry's icon, its name, one line of what it said, and
@@ -408,7 +381,8 @@ export function FerretryMessageRow({
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const Icon = FEATURE_ICONS[feature] ?? Cog;
-  const { line, long } = ferretryLine(stripFraming(text).body);
+  const { body } = stripFraming(text);
+  const { line, long } = ferretryLine(body);
   return (
     <div
       className="fy-message fy-message-system fy-message-chrome"
@@ -418,12 +392,12 @@ export function FerretryMessageRow({
       {...rhythm}
     >
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text">
+      <span className="fy-system-text" data-system-more={long ? '' : undefined}>
         <span className="fy-system-label" data-sender-chip>
-          Ferretry · {feature}
+          Ferretry · {partOf(feature, body)}
         </span>
         <span aria-hidden="true"> · </span>
-        {line}
+        <span className="fy-system-line">{line}</span>
         {long ? (
           <>
             <span aria-hidden="true"> · </span>
@@ -442,7 +416,7 @@ export function FerretryMessageRow({
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
       {open ? (
         <div className="fy-system-detail" data-ferretry-detail="" data-system-detail="" id={detailId}>
-          <p>{ferretryRest(stripFraming(text).body)}</p>
+          <p>{stripFraming(text).body}</p>
         </div>
       ) : null}
     </div>

@@ -13,6 +13,7 @@ export interface FakeHostOptions extends Partial<ExecutableFacts> {
   readonly which?: (name: string) => string | undefined;
   readonly launch?: UpdateHostPort['launchUpdate'];
   readonly restart?: UpdateHostPort['launchRestart'];
+  readonly previewRun?: UpdateHostPort['previewRun'];
 }
 
 export function fakeHost(
@@ -40,6 +41,13 @@ export function fakeHost(
         launched.push(target);
         return { kind: 'started' };
       }),
+    launchPreview: async () => {
+      launched.push('preview');
+      return { kind: 'started' };
+    },
+    previewRun: overrides.previewRun ?? (async () => undefined),
+    homeCopies: async () => ({ copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false }),
+    deleteOlderCopies: async () => ({ kind: 'started' }),
     launchRestart:
       overrides.restart ??
       (async () => {

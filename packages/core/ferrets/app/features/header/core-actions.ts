@@ -31,7 +31,8 @@ export interface CoreActionContext {
   readonly restart: () => Promise<void>;
   /** Pins or unpins the ferret to the top of the sidebar. Absent where a host cannot reach the route. */
   readonly setPinned?: (pinned: boolean) => Promise<void>;
-  readonly stop: () => Promise<void>;
+  /** Opens the one window that asks before a ferret is stopped ("Stop ferret…", `stop-ferret.tsx`). */
+  readonly askStop: () => void;
   readonly resume: () => Promise<void>;
   readonly renderRename: (host: FerretActionFormHost) => ReactNode;
 }
@@ -138,15 +139,12 @@ export const CORE_FERRET_ACTIONS: readonly FerretActionContribution<CoreActionCo
     build: context =>
       context.canControl && !over(context.ferret)
         ? {
-            kind: 'confirm',
+            kind: 'run',
             id: FERRET_ACTION_IDS.stop,
             label: 'Stop ferret…',
             icon: Square,
             danger: true,
-            question: `Stop ${context.name}?`,
-            consequence: 'The CLI exits; the transcript stays.',
-            confirmLabel: 'Stop ferret',
-            run: context.stop,
+            run: context.askStop,
           }
         : null,
   },

@@ -66,6 +66,12 @@ fy secret rm STRIPE_KEY --project <project-id>
   The caller never supplies its own project. A ferret outside any project (`unfiled`), one Ferrets does not hold (an
   archived record has left memory), an unreadable answer or no Ferrets at all reaches **the machine's secrets only** —
   never another project's.
+- **A ferret may ASK for typed secrets, many at once.** `secret_request` raises ONE input request of up to 12 rows (secret rows the owner types,
+  ordinary rows the ferret reads): the value goes from the owner's box straight to the Vault, one write per row, and **no route, result,
+  journal event, audit line, message or log carries it**. The owner can leave a row empty, must tick "Replace it" per row that would
+  overwrite, and sees where each applies; a typed secret has no host limit until the owner sets one. The ferret learns names and statuses
+  only; it can then **use** a saved name as `${secret:NAME}` but never read it, and the request says so in those words. The contract is
+  [input requests](input-requests.md#typed-secrets-and-ordinary-rows-on-one-request).
 - **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
   `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
   (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
@@ -732,6 +738,32 @@ admin token. In order:
   from the shell its commands run in — `FY_SESSION_TOKEN` included. Ferretry does not override that choice.
   A launch hands a ferret only that name, so with those excludes on a Codex ferret's `fy` refuses (step 3): leave them
   off (measured on Codex 0.156.1, whose default strips nothing).
+- **Codex copies its shell environment into a file.** At every start Codex writes `shell_snapshots/<id>.sh` into the ferret's own
+  Codex home (`state/codex/agent-homes/<ferret>/`, mode 664), one `declare -x NAME=…` line per variable. A login's own KEY
+  (the provider's `env_key`, or `OPENAI_API_KEY` / `CODEX_API_KEY` of a plain API-key login, as its template says with a
+  `${secret:NAME}` reference) would sit there as a plain file: a copy, which breaks "a credential is stored once and never copied".
+  So a launch of such a login adds one `-c shell_environment_policy.set.<NAME>=""` per key variable, last in the argv. Measured on
+  Codex 0.170.0 with a made-up key, protocol and typed channel, at start, Restart CLI, compaction and revive: the key is in no file of
+  the machine home, the commands the model runs see an EMPTY variable (a sub-shell too), `FY_SESSION_TOKEN` stays so `fy` works, and
+  the provider still reads its key itself and is authenticated. It is `set`, not `exclude`, on purpose: a `-c` list REPLACES a list
+  we cannot see (a project's own `config.toml`), while a dotted `set` key joins the table and drops nothing of the person's. A login
+  with no key of its own, and every other ferret, launches with the same argv byte for byte. Snapshot files an earlier launch left
+  are removed: the ferret's own folder at EVERY launch (a ferret moved from a key login to a sign-in keeps no old file), and once at the daemon's start those of every STOPPED ferret (never a
+  running one, whose Codex reads them; Codex writes a new one at the next start). Nothing takes the folder along: purge never
+  touches the harness's home (`modules/purge.ts` header), a Codex conversation travels as its rollout file only
+  (`adapters/relocation.ts`, `sessions/…/rollout-*.jsonl`), and the history pool is its own tree outside `agent-homes`
+  (`docs/design/shared-history.md`). **Left:** (1) another secret the login carries ON PURPOSE for the commands a ferret runs (a
+  `GITHUB_TOKEN`) is NOT emptied, because that would break the person's work: Codex writes it into the same snapshot file, as plain
+  Codex does; the clean-up of old files covers those files too, new ones hold it again. (2) What the person's own `.zshrc` or shell
+  files export reaches the snapshot as in plain Codex. (3) A `set` of the same name in a layer Codex applies after our flag (none
+  known; a project's `.codex/config.toml` was not measured) is not ours to undo. (4) The program itself must hold the key to reach its
+  provider, so a ferret on this login can still read it from Codex's own process (`/proc/<pid>/environ`, same user): this stops COPIES IN
+  FILES, not that. (5) A login whose file waits for a yes or is broken is published as a WITHHELD template (no variable names), so no
+  keep-out flag is made for it while its launcher still carries the key; the template's own fix is Logins' (the version in effect decides),
+  and the clean-up of old files covers it meanwhile. (6) The start-up sweep asks "stopped" twice, right before the removal, but a start
+  can still land in the milliseconds between; a ferret whose snapshot is removed under a running Codex goes on without it, its commands
+  still work, and Codex writes a new one only at its next start (measured with Codex 0.170.0). (7) After the update a RUNNING keyed ferret is not restarted by itself: its launch record reads "a restart
+  applies the change" (`launchSettings` drifts on the settings section) until it is restarted.
 - **The yaml log switches are cleared, and the daemon's workers are told so.** The `yaml` library prints every token it
   parses when `LOG_TOKENS` or `LOG_STREAM` is set, and a config text can hold a credential, so `fy`, `fyd` and the
   converter delete both first. That deletion does not reach a `new Worker(url)` given no options object or a
@@ -1259,10 +1291,11 @@ account signs in at one place, a website or a terminal tool. The model is in
 [input requests](input-requests.md#accounts-and-sign-ins-data-model); this is the store.
 The code is `packages/plugins/accounts/daemon/lib/accounts.ts`.
 
-| File                                                    | Holds                                                                       | Written by                      |
-| ------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------- |
-| `state/accounts/accounts.json`                          | the index, `format: 1`: accounts by handle, sign-ins by id. Nothing secret. | every change (the commit point) |
-| Accounts' sealed `login-secrets.json` document in Vault | secret fields, sealed under the vault's key, filed under account keys       | a change that seals a value     |
+| File                                                    | Holds                                                                                                                                         | Written by                                                                                                                                          |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state/accounts/accounts.json`                          | the index, `format: 1`: accounts by handle, sign-ins by id. Nothing secret.                                                                   | every change (the commit point)                                                                                                                     |
+| Accounts' sealed `login-secrets.json` document in Vault | secret fields, sealed under the vault's key, filed under account keys                                                                         | a change that seals a value                                                                                                                         |
+| `state/accounts/sign-in-ways.json`                      | the way of each site, `format: 1`, `0600`: origins and kinds, two dates; one per exact start, 200 at most. No value, path, query or username. | the Vault's `keepWay` / `forgetWay` once a sign-in worked ([input requests › A sign-in is one request](input-requests.md#a-sign-in-is-one-request)) |
 
 **The sweep keeps every seal an account points at: its password AND each 2FA key's seed.** The list it keeps is
 built from one function in the protocol (`sealedNamesOf`); a sweep that walked only the password would delete
@@ -1389,7 +1422,7 @@ account of the same name. If that rewrite fails the account act stands and the l
 is ignored with a warning on `GET /v1/config/status`.
 
 **Honest limit of the project default.** The project that picks a default is the board's stamp on the session. An
-Unfiled ferret can influence that stamp (a `.git` written in its own folder lets `fy task create` adopt a registered
+Unfiled ferret can influence that stamp (a `.git` written in its own folder lets `fy task new` adopt a registered
 project), so "Default for <project>" is only as trustworthy as the board stamp. It can only reorder sign-ins the daemon
 matched, and the owner's tap is still the permission. Closing the adoption path is a follow-up. _RF-2: this route becomes `caller: 'person'`._
 
@@ -1473,12 +1506,12 @@ pairing code, widening a device or any other act takes. Both directions are test
 
 **From the command line**, `fy account factor add <ACCOUNT> --totp` shows the warning, takes the key at a hidden
 prompt (a base32 key or an `otpauth://totp` link), stages it and puts an item in the app's Inbox — "Save automatic codes to
-your account on github.com? Asked by fy on kirin-box at 14:02 UTC" — then waits. The item's words name the place only
+your account on github.com? Asked by fy on studio-box at 14:02 UTC" — then waits. The item's words name the place only
 (agenda text is every ferret's to read); the app's item names the account and what the key says it is for, read from
 the stage on a route that reads the accounts. Allow it in the app with your passkey and it
 prints "Saved"; Deny, or two minutes, and nothing is saved. It first asks the daemon whether it reports
 `accounts.2fa-keys.1`, and on one that does not (v4.190 to v4.196 list accounts but have no 2FA key routes) says
-"this machine's daemon is too old for 2FA keys: update it (fy daemon update), then run this again" before anything is
+"this machine's daemon is too old for 2FA keys: update it (fy update), then run this again" before anything is
 typed. Every Inbox item belongs to a session. Run from the owner's own terminal, where no session is current, the daemon puts
 the item under the most recently active live session, so the item still reaches the owner's Inbox and `--session <id>`
 is not needed (it still works, and names the session when you want a particular one). Where no session is running at
@@ -1815,7 +1848,7 @@ stops.
 ### Terminal rules: sudo, su or doas
 
 The owner may also make a rule for **sudo, su or doas on this machine** (owner decision !A197): the sign-in's one
-`tool@host` key (`sudo@kirin-box`), the password only, **1 day by default and 7 at most**, made with the same passkey,
+`tool@host` key (`sudo@studio-box`), the password only, **1 day by default and 7 at most**, made with the same passkey,
 pinned and suspended by the same triggers as a page rule. The staged rule and the owner's view carry `root: true` /
 the `root` flag. The summary carries no warnings at all: the red block (`SIGN_IN_RULE_ROOT_WARNING`, then
 `SIGN_IN_RULE_TERMINAL_RESIDUAL`) is drawn from the structured `root` flag, on the sheet, the machine view, the
@@ -3181,6 +3214,15 @@ become a seventh holder. `housekeeping.enabled: false` in `daemon.json` runs the
 thread, as before the worker existed. The token reaches its provider or — for the idle bench and the CI budget,
 through `FY_USAGE_PROBE_ORIGIN` — a server on this machine; any other origin is refused.
 
+**The person's own terminal sign-in** (`store: host`) gets the same one read, by the owner's decision of 2026-12-23 ("Yes, only for that"),
+when a person presses Check now or finishes a sign-in, and when a login file appears, that one at most once in 10 minutes for
+each tool, because a ferret can write a file too. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
+Logins open exactly two sign-in files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and beside them only Claude Code's account
+file `~/.claude.json`, from which two ids (the account's and its organisation's, never a token) are taken when a conversation is continued on this sign-in; it follows no link. The file is read and its
+token used and dropped inside ONE function on the main thread (`host-sign-in-usage.ts`), not on the worker, whose protocol is kept
+without any field a sign-in could travel in; only percentages, reset times and the instant come back, no digest. Nothing is ever renewed or written there, and an
+expired sign-in sends no request. A Mac's keychain is not opened for it.
+
 ## A key an import files, create-only (`VaultApi.putNew`)
 
 The setup's import (Runtimes) finds API keys in a machine's own Claude Code and Codex settings and files them in the Vault
@@ -3196,6 +3238,9 @@ could not apply. The write it gets is **create-only**, and nothing wider:
   (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
   Proxies declares it too, for `PROXY_POOL_<NAME>_USER` / `PROXY_POOL_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
   effect (never replacing an existing write). Its prefix-restricted grant has no take-back or stored-value comparison member. Removing a proxy keeps the credentials unless the owner explicitly selects their deletion through the existing Secrets route ([proxies.md](proxies.md)).
+- **Logins declares it too**, for the one new key a person pastes while setting up a tool of a login (`login.half` with `fresh`). The key comes
+  with the apply of that change, from a caller asked for `secrets.configure` as well as `fleet.configure`; it is filed under a free name before
+  the login is written, and taken back when the login is not. A held name is refused and kept. No staged change, answer or record carries it.
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
   this caller's own, reads nothing out and records `import-take-back`. This existing import-only grant is not handed to prefix-restricted filing callers such as Proxies. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
@@ -3273,9 +3318,8 @@ secret ("Per-session scoping" above), and a GitHub token is too strong for that.
   file is out of the seam: ferrets clone and push with `git` and the account's SSH key, never through `gh`.
   - the argv must pass a strict **allow-list of subcommand + flags**, not a deny-list: - `api` (REST or GraphQL on `api.github.com` only; one endpoint) takes only `-X/--method`, `-H/--header`,
     `-f/--raw-field key=value` and `--paginate`. `-F/--field`, `--input`, any argument starting with `@` or
-    containing `=@`, and an endpoint that is not an `api.github.com` path are refused; - `pr` (`list view diff checks comment review create edit close reopen merge`), `issue` (`list view create comment edit
-close reopen`), `run` (`list view watch cancel rerun`), `workflow` (`list view`), `repo view`, `release`
-    (`list view`) and `search` (`repos issues prs code commits`) take no flag that names a file or directory
+    containing `=@`, and an endpoint that is not an `api.github.com` path are refused; - every other command is one the table names and holds open
+    (`packages/plugins/git-accounts/contract/gh-acts.ts`, "Ferretry's `gh`" below), and takes no flag that names a file or directory
     (`--body-file`, `-F`, `--notes-file`, `--input`) and no `--hostname`;
   - **`--jq`/`-q` runs only in a separate tokenless formatter**, never in the child holding the token. The daemon strips
     the filter, runs the bound `gh` with `--json` fields (the `api` command already returns JSON), then sends only its
@@ -3637,6 +3681,41 @@ account's **agent socket and git settings**, and only then. One resolver decides
 repository's own account, else the project's first account. A link to an account that no longer exists gives **nothing**
 (never another account). A folder outside every project, or an account with no key Ferretry made, changes nothing.
 
+**A folder that is no repository itself** (the project's folder above its repositories, a notes folder beside them, an empty project;
+the ownership table's lines 8a and 8b, `packages/plugins/projects/contract/resolver.ts`). What Git gets is fixed when a ferret starts, so the
+folder it starts in decides:
+
+- **One account:** the repositories below the folder all have it, or (none below) all repositories of the project, attached ones
+  included. The ferret gets it as if it worked in one of them: same key, same `gh`, same check of every push, the same question before the
+  default branch. An empty project gives its first account.
+- **Different accounts:** the ferret starts and Ferretry does not guess. Git stays the person's own, but **a push to a linked repository is
+  closed**. One sentence names the repositories and says to start the ferret in the repository's own folder. `gh` is decided anew at every
+  call, so it works inside one of them.
+- **A folder with no account of its own above linked repositories** (a "code" folder; a project whose repositories below belong to other
+  projects): the same, a push to a linked repository is closed, everything else stays as it is.
+- Git over ssh to **another host** is refused in the first case, as from inside a linked repository: only the account's host goes through
+  the helper.
+- **Not** for a project with no linked account, for the home project, nor in the home folder itself or above: Git there stays the person's own.
+  The same for any folder outside every linked project with no linked repository below it. A ferret there pushes as the person, also
+  into a linked repository it walks to.
+
+**How a push is closed** (`daemon/lib/closed-pushes.ts`): the ferret's Git reads one more settings file, which sends a push to any repository
+linked on this computer to a path that cannot exist, `/dev/null/start-this-ferret-in-the-own-folder-of/OWNER/NAME`. It fails at once, before a
+program or the network is asked. The person's own Git settings stay and count as before. The file is written at a start and when a project changes, so a
+repository linked later is closed too. More than about 200 linked repositories: no identity instead, and the ferret is told that `git push`, `pull`, `fetch` and
+`clone` over GitHub do not work there, a public repository included; a ferret that runs already keeps the list it had. A repository the scan of its
+project never listed (it stops at 500 repositories, at its folder limit and at its time) is not known, so it is not closed.
+**The file gone or broken while a ferret runs:** nothing opens. The start itself forbids Git ssh and https, and only the file allows them again
+(as the person has them), so without it every push and fetch ends with `transport 'ssh' not allowed`; a broken file ends every Git command with
+`bad config line`. The ferret is told what that means. The next start, or the next change of a project, writes the file again.
+It stops a **mistake**, not a program that means to get round it. Not caught: a remote with a `pushurl` of its own, an address with a
+name or token in it (such text is never written down), other capital letters or an extra slash, rare spellings without `.git` (`github.com:`, `http://`, port 443), an
+`insteadOf` in the repository's own settings or in an `includeIf` of the person's, and a repository of a linked project on another host than GitHub. Closed too much: a repository called `app.git…` beside a linked `app` (names with `.github`, `.gitlab`
+and `.gitops` are not), and, when the person's own settings put a token into the address, every name that begins with a linked one.
+Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a linked project: it says so and does nothing.
+
+- A ferret that runs already keeps what it was given. Restart it to get the account.
+
 - **What the pane gets** (a `pane-env` launch part, `core/ferrets`' seam; plain names and paths, never a value read
   from anywhere): `SSH_AUTH_SOCK`, and `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` for `user.name`,
   `user.email` (`<id>+<login>@users.noreply.github.com`, an address GitHub counts as verified), and, for what is
@@ -3689,7 +3768,7 @@ an ssh agent socket a login set stays in the environment (ignored by `IdentityAg
 holds the person's OWN key is not blocked: it was never Ferretry's. An account with no key Ferretry made (none, or the
 person's own) is launched exactly as before and gets no sentence. Only the unavailable-key case changes the
 environment. A served push key sets both `core.sshCommand` and `GIT_SSH_COMMAND`, so a login's own command cannot
-accidentally bypass the helper. Projects without a connected account and plain folders keep their own Git setup,
+accidentally bypass the helper. Projects without a connected account, and plain folders outside every linked project, keep their own Git setup (a push to a linked repository apart, above),
 unchecked, until setup.
 
 P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
@@ -3712,10 +3791,72 @@ A ferret's `gh` is a shim (B10, below) that asks the daemon to run the real `gh`
 an empty private folder, with an empty `gh` config, through `GitAccountsApi.run` (the seam described under "A Git
 account's token"). The token is never in the ferret's environment, never in a response, a log or the audit.
 
+**What a ferret may do on GitHub: the rows (`acts` in `config/git-accounts.yaml`).** One table (`contract/gh-acts.ts`) names every
+`gh` command and REST write, and each row stands at Off, Ask me or On: a row the file does not name stands at its start value, so a
+machine with no file behaves as before. `gh api` follows the same rows as the command, and a GraphQL text needs every row that
+looks. The rows bind **ferrets only**: the person's own `fy gh` keeps the start values. Three places ask them, and the seam
+(`GitAccountsService.run`) is the authority: it reads the file in effect at each call, and again right before the send, so a row
+changed to Off while a run waits is seen. Ask me asks the person (below), or is refused with a sentence where no question exists. `merge` has no row in the file yet
+(its own consent gate decides), and Delete has no On.
+
+- **A change towards On is a loosening, held for the owner**, judged on the value in effect: removing a line, the `acts` key or the
+  file is a loosening for a row that stood at Off, and a first file that names a row above its start is held. The held change says which
+  row and from what to what. A change towards Off applies at once.
+- **A file that does not check** keeps its last good version, but never looser than the start value, row by row. With NO version in
+  effect (damage) every row that writes is closed, a merge included, with a sentence naming the file; the rows that only look stand as
+  they start.
+- **What this does not stop:** a ferret's shell runs as the same user, so a `gh` started by its full path with the person's own sign-in
+  on that computer, or the person's own SSH key, is outside Ferretry's `gh` and outside these rows, today and after.
+
+**The question at Ask me.** A ferret's command whose row stands at Ask me goes to the person as one agenda question with `Allow once` and
+`No`. Asked for: `workflow run|enable|disable`, `release create|edit|delete|delete-asset`, `variable set|delete`, `secret delete`,
+`label delete` and `issue delete`; and the everyday ones: `pr create|edit|comment|review|close|reopen|ready|update-branch|lock|unlock`,
+`issue create|edit|comment|close|reopen|lock|unlock|pin|unpin`, `run rerun|cancel` and `label create|edit`. Refused at Ask me, with a sentence: `release upload`, `cache delete`, gists, GitHub projects, a new
+repository, `secret set`, and `gh api` (the sentence names the plain command: one form is shown, bound and sent).
+
+- **Nobody is asked about what is refused anyway**: folder, account, project, repository, flags and Vault values are judged first, and all of
+  them again right before the send.
+- **Shown = bound = sent.** The final command is made before the question: the repository, a release's target as a full commit, a workflow's
+  branch or tag. That one is shown and bound by its full name (`refs/heads/…`) and sent by its short one, the only form GitHub's documentation
+  names; a name that can mean two things is refused. `label delete` gets the `--yes` without which `gh` refuses it; an empty variable is refused. A release is refused while a draft has the same tag. That list is shown whole (a long text in a tab of its own; what cannot be shown whole is refused, never cut), and the yes is bound
+  to its hash together with what GitHub had then: the commit of the branch or tag, the release and its files, the value and time of a
+  variable, the label, the issue. It is read again right before the send; a difference is a new question. What a ferret wrote, and every name
+  from GitHub, stands in code it cannot close, with unseen signs written out.
+- **What nobody can take back stands first** ("This cannot be undone.", "Seen by everybody, at once."), and its `Allow once` is drawn as a danger, `No`
+  calm. A workflow says first that what it publishes or costs cannot be taken back, and keeps the ordinary button: the run itself can be stopped,
+  and most workflows are tests, so a red button at each of them would soon mean nothing. The page knows it by the raise key (`right-questions.ts` in Asks), never by the words. A swipe or a key never answers a question.
+- **The question stays open for up to 24 hours**, and closes when its ferret ends or takes it back (`gh ask` lists a ferret's open questions,
+  `gh ask back A12` takes one back). At most three per ferret are open at once. The same command asked again is the same question, after a
+  restart too.
+- **A yes counts once, for 30 minutes from the press**, and only from a paired device; words beside it are no yes. It is written down as used
+  before the send, so a send that failed is not repeated by it. A No holds 30 minutes. The ferret is told and runs its command again.
+- **The seam stays the authority.** It opens the row for one pass that only the daemon can make, for this account and this very command, used up
+  at the seam's last look at the rows. Off, or a file that cannot be read, closes the command whatever was answered.
+- What is kept is one small file per ferret (`state/git-accounts/gh-asks/`): hashes, the question's number and whether it was used, never the
+  command. A question with the long buttons also keeps the row, the repository, the account, the project and who can see the repository. A yes counts only
+  through it. A file that cannot be read is no question: the person is asked anew.
+- **"For 1 hour" and "For today"** stand under `Allow once` and `No` where a later command can do little harm. They let the shown command through, and until
+  they end also what the same ferret does later in the same row, project, account and repository. "Today" ends at the next midnight on that computer's clock,
+  told on the page as the hour of the device that reads it when the two stand in different zones
+  (not offered in the last hour before it). Only the commands of a closed list have them (`LEAVABLE`, `gh-ask/leave.ts`): the everyday ones, without
+  `pr review --approve` and `--request-changes`, `pr close --delete-branch`, `pr edit --base` and `run rerun`; a command of two rows at Ask me is asked too. In a
+  repository everybody can see, the question says that everybody reads what is written before the person does.
+- **The leave is the person's answer, never the file.** At every command, and again right before the send, the agenda is asked: is this question about this
+  ferret, does its raise key hold this row, repository, account, project and visibility, did a device that is still paired press a long button, and is
+  now between that press and its end. All refusals run as before, and what is sent is the daemon's own plan of the command.
+- **What stands allowed is shown** in Settings › ‹machine› › GitHub, above the rows, and above the message box of that ferret's chat: the row, the repository, until when, and
+  "Take back" (`GET` and `DELETE /v1/git-accounts/gh-leaves`, `fleet.use`, a person's; it only takes away, so it asks for no passkey). The ferret is told.
+- **What ends a leave early:** "Take back", its ferret ends or gives it back (`gh ask back A12`), the device that gave it is removed, who can see the repository changes,
+  or its row leaves Ask me: that ends it for good, also when the row comes back. The security log has a line when it is given, when it is taken back and for each
+  command sent under it. **GAP:** a row turned Off and back in the file while the daemon does not run is not seen.
+- **GAP:** a workflow starts on a branch or tag, never on a commit, so a push in the moment between the last read and GitHub's start is not seen.
+  The same holds for `pr create`, `pr review` and `pr ready`: GitHub takes the branch as it stands when the command arrives. With
+  `pr close --delete-branch` a push in that moment goes with the branch.
+
 **Which account, which repository.**
 
 - The account is B4's one resolver (`accountForFolder`) on the `cwd`: folder → project → the repository's own account →
-  the project's first account. Outside a project linked to an account the call is refused with "This folder is in no
+  the project's first account; above the repositories, the one account they all have. Outside a project linked to an account the call is refused with "This folder is in no
   project linked to a GitHub account… Link one on the project page." **The host's own `gh` is never a fallback.**
 - **A ferret may only name its own folder (or one below it)**, checked against the folder Ferrets recorded for that
   ferret (its real path), so it cannot pick a neighbouring project's account by naming that path (but see the GAP below on a broad folder). The account is also resolved from the ferret's OWN folder, and a `cwd` that resolves to a different project or account (a project nested below the ferret's folder) is refused, so a nested project cannot lend a ferret another account. A ferret may not
@@ -3724,29 +3865,29 @@ account's token"). The token is never in the ferret's environment, never in a re
   `-R OWNER/NAME` unless the argv already names one, and filled into a `gh api` endpoint's `{owner}`/`{repo}`. **No file
   in an agent's folder is opened**: not `.git/config`, not `.git/HEAD`. So a repository's own git config (`core.fsmonitor`,
   `core.sshCommand`, filters) and hooks can never run with the token, and a remote an agent edited changes nothing. A
-  consequence: `gh pr create` needs `--head <branch>` (the client fills it), and a folder the project has not scanned
+  consequence: above exactly one repository that one is taken by itself; above several the refusal names them (up to ten) with their
+  accounts, and `gh` works inside one or with `-R`. `gh pr create` needs `--head <branch>` (the client fills it), and a folder the project has not scanned
   needs `-R`.
 
-**The policy** (`gh-policy.ts`, pure) is an allow-list of commands and subcommands in front of the seam, and it says what
-to do instead:
+**The policy** (`gh-policy.ts`, pure) stands in front of the seam and says what to do instead:
 
-| Form                                                                                                                                                                      | Answer points to                                                     |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `auth` (anything but `auth status`), `auth status -t/--show-token`                                                                                                        | "Ferretry's gh never shows its token"                                |
-| `auth status`                                                                                                                                                             | answered by the daemon from the account record; no run               |
-| `--version`, `help`, `--help` anywhere                                                                                                                                    | bound gh runs without a token or linked account, with empty config   |
-| `config` (any)                                                                                                                                                            | nothing to configure                                                 |
-| `extension`/`ext`, `alias`, `codespace`/`cs`, an unknown top-level name                                                                                                   | not available                                                        |
-| `pr checkout`/`co`, `repo clone`/`sync`, `repo fork --clone`, `repo create --source/--push`, `gist clone`, `issue develop --checkout`, `run download`, `release download` | "use git: `git fetch origin pull/12/head:pr-12 && git switch pr-12`" |
-| `--hostname` (any)                                                                                                                                                        | github.com only                                                      |
-| `--body-file`, `-F`, `--notes-file`, `--input`                                                                                                                            | pass the text itself                                                 |
-| `--jq`/`-q` (including `--jq=…`, `-q…`)                                                                                                                                   | separate bound jq/gojq; empty environment; JSON stdin only           |
-| `--template`/`-T`                                                                                                                                                         | use --jq instead                                                     |
-| `pr create` without `--head`, or with `--fill`                                                                                                                            | give `--head`, `--title`, `--body`                                   |
+| Form                                                                                      | Answer points to                                                     |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `auth` (anything but `auth status`), `auth status -t/--show-token`                        | "Ferretry's gh never shows its token"                                |
+| `auth status`                                                                             | answered by the daemon from the account record; no run               |
+| `--version`, `help`, `--help` anywhere                                                    | bound gh runs without a token or linked account, with empty config   |
+| `config` (any)                                                                            | nothing to configure                                                 |
+| `extension`/`ext`, `alias`, `codespace`/`cs`, an unknown top-level name                   | not available                                                        |
+| `pr checkout`/`co`, `repo clone`/`sync`, `gist clone`, `run download`, `release download` | "use git: `git fetch origin pull/12/head:pr-12 && git switch pr-12`" |
+| `--hostname` (any)                                                                        | github.com only                                                      |
+| `--body-file`, `-F` with `pr` and `issue`                                                 | read on the ferret’s side and sent as text                           |
+| any other `--body-file`, `-F`, `--notes-file`, `--input`                                  | pass the text itself                                                 |
+| `--jq`/`-q` (including `--jq=…`, `-q…`)                                                   | separate bound jq/gojq; empty environment; JSON stdin only           |
+| `--template`/`-T`                                                                         | use --jq instead                                                     |
+| `pr create` without `--head`, or with `--fill`                                            | give `--head`, `--title`, `--body`                                   |
 
-**The seam stays the authority.** `GitAccountsApi.run` (B1) has its own, narrower allow-list, reviewed on its own, and
-every call that passes here must pass there too, so **the effective surface is the intersection**. Its sentence is passed
-on when it refuses. B9 widens nothing under it; widening it needs a lead decision and a security review of its own.
+**The seam stays the authority.** `GitAccountsApi.run` (B1) checks every call again, the commands by the same table and the flags by its own
+rule; its sentence is passed on when it refuses. Opening a row needs a security review of its own.
 
 Bounds: 120 s per stage (gh and any tokenless formatter; a followed run, `run watch` or `pr checks --watch`, gets the seam's 300 s ceiling); at most 4 runs at
 once per ferret (including help/version, even with no linked account); **4 MiB per stream, enforced where the output is read**: the seam runs `gh` through the kernel's
@@ -3791,11 +3932,21 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
   gets that project's account for its own folder. Ferretry does not claim a ferret cannot use another project's
   account: it claims a ferret cannot pick one by naming a path other than its own work folder's.
 
-**GAP — what the plan wanted and the seam still refuses.** No stdin and no file slots (`--body-file`, `-F`, `--input`,
-`release upload`, `gist create` from files); no `repo create|edit|fork`, `secret`, `variable`, `label`, `cache`, `ruleset`,
-`gist`, `project`, `org`, `browse`, `status`, `pr ready|status`, `workflow run|enable|disable`, `release create|edit|delete`,
-`issue delete|lock|pin|transfer|develop`: they pass the policy above and are then refused by the seam with its
-sentence. Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
+**One table says what a ferret may do on GitHub** (`packages/plugins/git-accounts/contract/gh-acts.ts`): every command and every REST write has a
+row, and the sentences, the seam and the project fence ask the same table, so `gh api` follows the row of the command, reading and writing. A
+GraphQL query can ask for everything at once, so it needs every row that looks. Of headers a ferret sends `Accept`, `X-GitHub-Api-Version` and
+`If-None-Match` only. **What no row names is
+refused**: a command a later `gh` adds, an unknown path, a GraphQL mutation, commit statuses and check results. Open by itself: pull requests, issues
+and CI as before, marking a draft as ready, updating a branch, labels, pin and lock, and all reading (variables, the NAMES of secrets, workflows, rules,
+caches, gists and projects too). At Ask me from the start: starting a workflow, releases, a new repository, setting a variable or a
+secret, and deleting; Off: gists and GitHub projects. The refusal names the row. Never: the token, `gh`'s config, extensions, aliases.
+**Updating a branch** writes the pull request's own branch, so it is read right before: a branch in another repository is refused, and one that is its
+repository's default branch is a push to it, which only the person lets through; GitHub gets the commit that was read and updates no other. **A text from a file** (`--body-file`, or `-` for standard input, up
+to 65,536 characters) is read by the ferret's own process with its own rights and sent as text; the daemon opens no file a ferret names. A command
+that holds a value of the Vault is refused, wherever in it the value stands. **GAP:** `gh pr close --delete-branch` deletes a branch and is open, as a
+`git push --delete` is.
+
+Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
 whose remote changed since reads the old one until Projects rescans.
 
 ### A ferret merges only with consent (owner, Q4 and point 21: `git-accounts`, `pulls`)
@@ -3989,9 +4140,9 @@ the pane. It prints the variable's NAME and never a value.
   and no token, so it can do nothing as the account; it can still use the _host's_ `gh` sign-in if the host's `gh` reads
   a token from somewhere Ferretry does not set (`GH_TOKEN` exported by a login or a shell rc). Ferretry cannot stop a
   process of the same user from reading the user's own files; `fy gh-doctor` says when it happens.
-- **GAP: no stdin and no files.** `fy gh` sends the argument list and the folder only. B9's seam refuses every flag that
-  reads a local file, so there is nothing to send them to (`--body-file`, `-F`, `--input`, `-` for stdin): pass the text
-  itself.
+- **Files.** `fy gh` sends the argument list and the folder only. The text of a `--body-file` is read by `fy gh` itself, from the checkout the
+  ferret stands in (never a whole home folder) or a temp folder (a link in either is refused) or standard input, and sent as an argument: a guard against a slip, not a wall. Every
+  other flag that reads a local file is refused.
 - **The client must be discoverable in a trusted install.** Discovery runs no client and excludes
   state-home folders. The installed client is pinned to its real path and rechecked before exec. A missing or
   untrusted client refuses linked launches; the next launch tries again. **GAP:** the shim itself remains a same-user file,

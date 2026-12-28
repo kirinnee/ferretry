@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DAEMON_RUN_FILE, DaemonRunSchema } from '@ferretry/kernel/contract';
 import { testDaemon } from '../../../../../kernel/testing/test-daemon.ts';
 import { FAKE_REPLY, startFakeProvider, type FakeProvider } from './fake-provider.ts';
@@ -200,7 +200,7 @@ async function bootDaemon(
     cmd: [...launch.cmd],
     cwd: REPO,
     env: {
-      PATH: `${stubs.dir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      PATH: `${stubs.dir}:${daemonPath()}`,
       HOME: userHome,
       TMPDIR: process.env.TMPDIR ?? '/tmp',
       LANG: 'C.UTF-8',
@@ -286,15 +286,56 @@ async function bootDaemon(
     ['-S', join(home, 'state/terminals/tmux.sock'), 'new-session', '-d', '-s', 'e2e-keeper', 'sleep', '86400'],
     {
       // A CLEAN environment: a pane inherits its tmux server's, and the developer's own CLAUDE_* must never leak into a ferret.
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: userHome },
+      env: { PATH: daemonPath(), HOME: userHome },
     },
   );
   if (secret !== undefined) {
     const put = await call('POST', '/v1/secrets', { name: SECRET_NAME, value: secret });
     if (put.status >= 300) throw new Error(`could not set the temp Vault secret: ${String(put.status)} ${put.text}`);
   }
+  // A file that says what a ferret runs with waits for the owner when it is found on the disk: these are the owner's own.
+  const status = JSON.parse((await call('GET', '/v1/config/status')).text) as {
+    pending: { path: string; etag: string }[];
+  };
+  for (const { path, etag } of status.pending) {
+    if (written[join(home, 'config', path)] === undefined) continue;
+    const confirmed = await call('POST', '/v1/config/confirm', { path, etag });
+    if (!(JSON.parse(confirmed.text) as { confirmed?: boolean }).confirmed)
+      throw new Error(`${path} was not confirmed: ${String(confirmed.status)} ${confirmed.text}`);
+  }
   for (const [path, text] of Object.entries(ownerFiles)) await ownerWrites(daemon, path, text);
   return daemon;
+}
+
+/**
+ * This process's PATH for the daemon, at most 48 folders, in their own order. The guard that keeps a test from starting a real
+ * claude or codex refuses a launch PATH of more than 64 folders (it could not search it whole), a devshell alone comes close to
+ * that, and the daemon and each launch part add folders of their own. The folders that hold a program this test needs always stay.
+ */
+function daemonPath(): string {
+  const all = [...new Set((process.env.PATH ?? '/usr/bin:/bin').split(':').filter(folder => folder.startsWith('/')))];
+  const needed = new Set(
+    [
+      'tmux',
+      'git',
+      'sh',
+      'bash',
+      'env',
+      'cat',
+      'sleep',
+      'ps',
+      'pgrep',
+      'stty',
+      'systemd-run',
+      'systemctl',
+      'busctl',
+    ].flatMap(name => {
+      const found = Bun.which(name);
+      return found === null ? [] : [dirname(found)];
+    }),
+  );
+  let others = 48 - all.filter(folder => needed.has(folder)).length;
+  return all.filter(folder => needed.has(folder) || others-- > 0).join(':');
 }
 
 /** The owner's door for a config file: write it, and confirm the held edit when the daemon holds it. */
@@ -595,7 +636,7 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     const proc = Bun.spawn([process.execPath, FY, ...args], {
       cwd: daemon.folder,
       env: {
-        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        PATH: daemonPath(),
         HOME: join(daemon.home, '..', 'user-home'),
         NO_COLOR: '1',
         FY_HOME: daemon.home,
@@ -631,10 +672,10 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     }),
   });
 
-  const bootStrict = async () => {
+  const bootStrict = async (ownerFiles: Readonly<Record<string, string>> = {}) => {
     const provider = startFakeProvider(FAKE_TOKEN, { strict: true });
     cleanups.push(() => provider.stop());
-    return { provider, daemon: await boot(provider, oauthWorld) };
+    return { provider, daemon: await boot(provider, oauthWorld, undefined, undefined, ownerFiles) };
   };
 
   /** The stand-in claude's launch record of the ferret: waits for it. */
@@ -721,6 +762,52 @@ describe.concurrent('a start by runtime reaches the provider signed in (merge ba
     const listing = JSON.parse((await daemon.call('GET', '/v1/ferrets')).text) as { id: string; runtime?: string }[];
     expect(listing.find(ferret => ferret.id === id)?.runtime).toBe('rt');
     await expectSignedInOn(daemon, provider, id);
+  });
+
+  test('while a change of a settings file made on the disk waits, a new ferret still gets the settings before it; once the owner allows it, the next one gets the change', async () => {
+    const FILE = 'claude-code/settings/house.yaml';
+    const { daemon } = await bootStrict({
+      [FILE]: 'settings:\n  permissions:\n    deny:\n      - Bash(made-up:*)\n',
+      'profiles/plain.yaml': 'contents:\n  - settings/house\n',
+    });
+    /** Starts a ferret on the runtime and returns the settings in the harness home it was started with. */
+    const settingsOfANewFerret = async (): Promise<string> => {
+      const claudes = () => daemon.launches().filter(record => record.binary === 'claude');
+      const before = claudes().length;
+      await startsViaFy(daemon, [
+        ...['new', '--runtime', 'rt', '--allow-scratch', '--mode', 'interactive'],
+        ...['--cwd', daemon.folder, 'say hello'],
+      ]);
+      const until = Date.now() + SEE_MS;
+      while (claudes().length === before && Date.now() < until) await Bun.sleep(250);
+      expect(claudes()).toHaveLength(before + 1);
+      return readFileSync(join(String(claudes().at(-1)?.configDir), 'settings.json'), 'utf8');
+    };
+    const waiting = async () =>
+      (
+        JSON.parse((await daemon.call('GET', '/v1/config/status')).text) as {
+          pending: { path: string; etag: string }[];
+        }
+      ).pending;
+    expect(await waiting()).toEqual([]);
+
+    const hook =
+      '  hooks:\n    Stop:\n      - hooks:\n          - type: command\n            command: ./made-up-hook.sh\n';
+    await writeFile(join(daemon.home, 'config', FILE), `settings:\n${hook}`);
+    const until = Date.now() + 15_000;
+    while ((await waiting()).length === 0 && Date.now() < until) await Bun.sleep(100);
+
+    const meanwhile = await settingsOfANewFerret();
+    expect(meanwhile).not.toContain('made-up-hook.sh');
+    expect(meanwhile).toContain('Bash(made-up:*)');
+
+    const held = await waiting();
+    expect(held.map(row => row.path)).toEqual([FILE]);
+    const allowed = await daemon.call('POST', '/v1/config/confirm', { path: FILE, etag: held[0]?.etag });
+    expect(JSON.parse(allowed.text)).toEqual({ path: FILE, confirmed: true });
+    const after = await settingsOfANewFerret();
+    expect(after).toContain('made-up-hook.sh');
+    expect(after).not.toContain('Bash(made-up:*)');
   });
 
   test("the app's new-ferret request (its own request builder, the app's header list, a loopback client) on a configured runtime reaches the provider signed in", async () => {

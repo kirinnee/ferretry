@@ -25,7 +25,7 @@
  */
 
 import { Terminal } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStickToBottom } from '@ferretry/app';
 import { JumpToLatest, useLinkBehaviour } from '@ferretry/app/ui';
 import { type DaemonConnection, type DaemonSessionScope, daemonSessionKey } from '../shell.ts';
@@ -75,6 +75,41 @@ export interface TerminalSnapshotViewProps {
 /** How the pane's text meets its edge. */
 type PaneMode = 'fit' | 'wrap' | 'scroll';
 
+/**
+ * Whether the element is on screen now: not under a `hidden` or `display: none` ancestor. The `hidden` attribute and the inline `display` are walked, and a browser's own `checkVisibility` is asked too.
+ */
+const isShown = (element: HTMLElement): boolean => {
+  // Both say so: a DOM whose `checkVisibility` ignores the `hidden` attribute still has the walk, and a browser has both.
+  for (let node: HTMLElement | null = element; node !== null; node = node.parentElement)
+    if (node.hasAttribute('hidden') || node.style.display === 'none') return false;
+  return typeof element.checkVisibility === 'function' ? element.checkVisibility() : true;
+};
+
+/**
+ * Whether the pane's box is really shown (a closed side panel, a hidden tab or a sheet that is not open has none): read at once when it
+ * mounts, then kept by an `IntersectionObserver` on it, which also hears a panel being shown or hidden later. Before the first read it is
+ * NOT shown, so a panel that is never opened never reads.
+ */
+const useShown = (element: RefObject<HTMLElement | null>): boolean => {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const target = element.current;
+    if (target === null) {
+      setShown(true);
+      return undefined;
+    }
+    setShown(isShown(target));
+    if (typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(entries => {
+      const last = entries.at(-1);
+      if (last !== undefined) setShown(last.isIntersecting);
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [element]);
+  return shown;
+};
+
 export const TerminalSnapshotView = ({
   daemon,
   scope,
@@ -120,7 +155,14 @@ export const TerminalSnapshotView = ({
     contentKeys: [text],
   });
 
+  // The pane reads only while its box is really shown: the chat mounts every side panel, hidden, also one nobody opened, and a hidden
+  // Console that read every 3 s counted as a person at the Console and carried the whole scrollback for nothing.
+  const shown = useShown(viewportRef);
+  /** True from the moment polling starts to the moment it stops: no read (a timer's, or a write's) is made outside it. */
+  const reading = useRef(false);
+
   const poll = useCallback(async () => {
+    if (!reading.current) return;
     if (typeof document !== 'undefined' && document.hidden) return;
     try {
       const snapshot = await readSnapshot(daemon, scope);
@@ -139,6 +181,8 @@ export const TerminalSnapshotView = ({
   }, [daemon, live, now, readSnapshot, scope]);
 
   useEffect(() => {
+    if (!shown) return undefined;
+    reading.current = true;
     let timer: ReturnType<typeof setInterval> | null = null;
     const start = (): void => {
       if (timer !== null) return;
@@ -158,9 +202,10 @@ export const TerminalSnapshotView = ({
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       stop();
+      reading.current = false;
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [poll]);
+  }, [poll, shown]);
 
   // A write just landed: show what it did now, not up to a poll interval later.
   useEffect(() => {

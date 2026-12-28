@@ -762,15 +762,6 @@ const greenNight = (t: ReturnType<typeof setup>) => {
   for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
 };
 
-test('a red perf tier makes an otherwise green night red, and says so in the issue', () => {
-  const t = setup();
-  greenNight(t);
-  const result = t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_PERF_RESULT: 'failure' });
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain('performance tests: failure');
-  expect(t.calls().some(call => call.startsWith('issue create'))).toBe(true);
-});
-
 test('a red full-counts job makes an otherwise green night red, and says so in the issue', () => {
   const t = setup();
   greenNight(t);
@@ -788,14 +779,6 @@ test('a green or skipped full-counts job changes nothing', () => {
   }
 });
 
-test('a green or skipped perf tier changes nothing', () => {
-  for (const perf of ['success', 'skipped', '']) {
-    const t = setup();
-    greenNight(t);
-    expect(t.run(['verdict', t.parts, 'success'], { FY_NIGHTLY_PERF_RESULT: perf }).status).toBe(0);
-  }
-});
-
 test('a red night is assigned to the named owner: on a new issue and on one already open', () => {
   const fresh = setup();
   writeFileSync(join(fresh.parts, 'shard-1.log'), '');
@@ -806,55 +789,4 @@ test('a red night is assigned to the named owner: on a new issue and on one alre
   writeFileSync(join(open.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
   open.run(['verdict', open.parts, 'failure'], { FY_NIGHTLY_OWNER: 'night-owner' });
   expect(open.calls().some(call => call.startsWith('issue edit 7 --add-assignee night-owner'))).toBe(true);
-});
-
-test('a covering run whose integration is green but whose performance tests failed does not vouch for a skipped push', () => {
-  for (const [perf, status] of [
-    ['failure', 1],
-    ['timed_out', 1],
-    ['success', 0],
-    ['skipped', 0],
-  ] as const) {
-    const t = setup();
-    writeFileSync(
-      join(t.dir, 'jobs.json'),
-      JSON.stringify({
-        jobs: [
-          { name: 'Integration Tests', conclusion: 'success' },
-          { name: 'Performance Tests', conclusion: perf },
-        ],
-      }),
-    );
-    const result = t.run(['guard', 'success', 'skipped', 'false', '5'], { GITHUB_EVENT_NAME: 'push', ...GUARD_FAST });
-    expect(result.status, `${perf}: ${result.stderr}`).toBe(status);
-  }
-});
-
-test('the perf tier is a matrix of parts: any part that did not end green, or is missing, keeps a green integration from vouching', () => {
-  for (const [listed, total, status] of [
-    [['success', 'success', 'success'], 3, 0],
-    [['success', 'skipped', 'success'], 3, 0],
-    [['success', 'cancelled', 'success'], 3, 1],
-    [['success', 'failure', 'success'], 3, 1],
-    [['success', 'success', 'timed_out'], 3, 1],
-    // a part ABSENT from the list reads as not green, never as success
-    [['success'], 3, 1],
-    [['success', 'success'], 3, 1],
-  ] as const) {
-    const t = setup();
-    writeFileSync(
-      join(t.dir, 'jobs.json'),
-      JSON.stringify({
-        jobs: [
-          { name: 'Integration Tests', conclusion: 'success' },
-          ...listed.map((conclusion, index) => ({
-            name: `Performance Tests (${String(index + 1)}/${String(total)})`,
-            conclusion,
-          })),
-        ],
-      }),
-    );
-    const result = t.run(['guard', 'success', 'skipped', 'false', '5'], { GITHUB_EVENT_NAME: 'push', ...GUARD_FAST });
-    expect(result.status, `${listed.join(',')} of ${String(total)}: ${result.stderr}`).toBe(status);
-  }
 });

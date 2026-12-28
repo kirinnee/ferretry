@@ -56,6 +56,11 @@ interface Row {
   readonly secretAdded?: string;
   /** For a file no edit of which loosens (and none did today): a change that is applied at once, and why. */
   readonly neverLoosens?: { readonly text: string; readonly why: string };
+  /**
+   * A file that starts a program or says what one runs with (an MCP server, a Claude Code hook, a runtime): an agent's ADD is held for the owner (`heldForAgents`),
+   * so the base is put in effect by the OWNER, and the agent's edits are judged against it.
+   */
+  readonly programs?: true;
 }
 
 /** Today's 14 entries, in 5.0's files (docs/config-files.md, the agent's tools). */
@@ -67,7 +72,7 @@ const ROWS: readonly Row[] = [
   {
     path: 'warden.yaml',
     base: 'enabled: false\n',
-    loosening: { text: 'enabled: true\n', sentence: 'the warden is switched on' },
+    loosening: { text: 'enabled: true\n', sentence: 'The Warden is switched on' },
   },
   {
     path: 'voice.yaml',
@@ -136,9 +141,12 @@ const ROWS: readonly Row[] = [
   },
   {
     path: 'logins/work.yaml',
-    base: 'harness: claude-code\nbudget:\n  daily:\n    hard: 5\n',
-    loosening: { text: 'harness: claude-code\nbudget:\n  daily:\n    hard: 50\n', sentence: 'daily hard limit' },
-    secretAdded: 'harness: claude-code\nbudget:\n  daily:\n    hard: 5\nenv:\n  API_KEY: ${secret:OWNER_KEY}\n',
+    base: 'harness: claude-code\nallowAutoMove: false\n',
+    loosening: {
+      text: 'harness: claude-code\nallowAutoMove: true\n',
+      sentence: 'is allowed for automatic moves',
+    },
+    secretAdded: 'harness: claude-code\nallowAutoMove: false\nenv:\n  API_KEY: ${secret:OWNER_KEY}\n',
   },
   {
     path: 'profiles/p.yaml',
@@ -147,6 +155,7 @@ const ROWS: readonly Row[] = [
   },
   {
     path: 'runtimes/r.yaml',
+    programs: true,
     base: 'login: first\nprofile: p\n',
     loosening: { text: 'login: second\nprofile: p\n', sentence: 'a runtime moves off login "first" to "second"' },
   },
@@ -161,6 +170,7 @@ const ROWS: readonly Row[] = [
   },
   {
     path: 'mcp/github.yaml',
+    programs: true,
     base: 'command: gh-mcp\n',
     secretAdded: 'command: gh-mcp\nenv:\n  TOKEN: ${secret:OWNER_KEY}\n',
   },
@@ -174,7 +184,7 @@ const ROWS: readonly Row[] = [
     base: 'settings:\n  theme: dark\n',
     loosening: {
       text: 'settings:\n  theme: dark\nflags:\n  - --dangerously-skip-permissions\n',
-      sentence: 'a launch flag sets the permission mode (--dangerously-skip-permissions)',
+      sentence: 'the launch flag --dangerously-skip-permissions is not used: Ferretry drops it at every start',
     },
     secretAdded: 'settings:\n  theme: dark\n  env:\n    TOKEN: ${secret:OWNER_KEY}\n',
   },
@@ -183,12 +193,13 @@ const ROWS: readonly Row[] = [
     base: 'settings:\n  model: m\n',
     loosening: {
       text: 'settings:\n  model: m\nflags:\n  - --sandbox\n  - danger-full-access\n',
-      sentence: 'a launch flag sets the permission mode (--sandbox)',
+      sentence: 'the launch flag --sandbox is not used: Ferretry drops it at every start',
     },
     secretAdded: 'settings:\n  model: m\n  env:\n    TOKEN: ${secret:OWNER_KEY}\n',
   },
   {
     path: 'claude-code/hooks/h.yaml',
+    programs: true,
     base: 'hooks: {}\n',
     secretAdded: 'hooks:\n  Stop:\n    - command: ${secret:OWNER_KEY}\n',
   },
@@ -318,7 +329,9 @@ for (const row of HOLD_EVERY)
     const ownerWrites = async (files: ReturnType<typeof world>['files'], text: string): Promise<void> => {
       const { plugin, def } = owning(row.path);
       const name = def.shape === 'file' ? undefined : row.path.slice(def.collection.length + 1, -'.yaml'.length);
-      expect((await files.write(plugin, def, name, text, { confirmedLoosening: true })).kind).toBe('applied');
+      expect((await files.write(plugin, def, name, text, { confirmedLoosening: true, byPerson: true })).kind).toBe(
+        'applied',
+      );
       await files.reload();
     };
     const agentWrites = async (agent: ReturnType<typeof world>['agent'], text: string) =>
@@ -378,6 +391,22 @@ for (const row of HOLD_EVERY)
     });
   });
 
+/** The tight base of a row in effect: an agent's write, or the owner's confirmed one for a file that starts a program. */
+async function putBase(
+  agent: ReturnType<typeof world>['agent'],
+  files: ReturnType<typeof world>['files'],
+  row: Row,
+): Promise<AgentConfigAnswerOf> {
+  if (row.programs !== true)
+    return await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
+  const { plugin, def } = owning(row.path);
+  const name = def.shape === 'file' ? undefined : row.path.slice(def.collection.length + 1, -'.yaml'.length);
+  await files.write(plugin, def, name, row.base, { confirmedLoosening: true, byPerson: true });
+  await files.reload();
+  return { summary: `Wrote ${row.path}; it is in effect.` };
+}
+type AgentConfigAnswerOf = Awaited<ReturnType<ReturnType<typeof world>['agent']['run']>>;
+
 for (const row of ROWS)
   describe(`T-0034 ${row.path}, written by an agent through the real ${owning(row.path).plugin} def`, () => {
     test(`T-0032 T-0033 T-0034 ${row.path}: read, validate and a tight write are in effect`, async () => {
@@ -387,6 +416,7 @@ for (const row of ROWS)
       expect(starter.summary).toBe(`${row.path} does not exist yet; this is the starter a new one begins with.`);
       const checked = await agent.run(call({ tool: 'config.validate', path: row.path, text: row.base }), ferret);
       expect(checked).toEqual({ summary: `${row.path} checks.`, issues: [] });
+      if (row.programs === true) return;
       const written = await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
       expect(written.summary).toBe(`Wrote ${row.path}; it is in effect.`);
       const read = await agent.run(call({ tool: 'config.read', path: row.path }), ferret);
@@ -399,7 +429,7 @@ for (const row of ROWS)
       test(`T-0034 ${row.path}: a loosening edit is HELD and NOT applied: the tighter version stays in effect`, async () => {
         const { agent, files } = world();
         await files.reload();
-        await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
+        await putBase(agent, files, row);
         const before = inEffect(files, row.path);
         const answer = await agent.run(call({ tool: 'config.write', path: row.path, text: loosening.text }), ferret);
         expect(answer.summary).toStartWith(`Wrote ${row.path}, but it loosens what this machine allows (`);
@@ -412,12 +442,12 @@ for (const row of ROWS)
       test(`T-0034 ${row.path}: the OWNER's confirmed loosening is in effect, not held`, async () => {
         const { agent, files } = world();
         await files.reload();
-        await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
+        await putBase(agent, files, row);
         const { plugin, def } = owning(row.path);
         const name = def.shape === 'file' ? undefined : row.path.slice(def.collection.length + 1, -'.yaml'.length);
-        expect((await files.write(plugin, def, name, loosening.text, { confirmedLoosening: true })).kind).toBe(
-          'applied',
-        );
+        expect(
+          (await files.write(plugin, def, name, loosening.text, { confirmedLoosening: true, byPerson: true })).kind,
+        ).toBe('applied');
         await files.reload();
         expect(files.status().held).toEqual([]);
       });
@@ -428,7 +458,7 @@ for (const row of ROWS)
       test(`T-0034 ${row.path}: adding \${secret:OWNER_KEY} is HELD for the owner and NOT applied`, async () => {
         const { agent, files } = world();
         await files.reload();
-        await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
+        await putBase(agent, files, row);
         const before = inEffect(files, row.path);
         const answer = await agent.run(call({ tool: 'config.write', path: row.path, text: secretAdded }), ferret);
         expect(answer.summary).toContain(SECRET_SENTENCE);
@@ -442,7 +472,7 @@ for (const row of ROWS)
       test(`T-0034 ${row.path}: no edit loosens (${change.why}), so a change is in effect at once`, async () => {
         const { agent, files } = world();
         await files.reload();
-        await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
+        await putBase(agent, files, row);
         const answer = await agent.run(call({ tool: 'config.write', path: row.path, text: change.text }), ferret);
         expect(answer.summary).toBe(`Wrote ${row.path}; it is in effect.`);
         expect(files.status().held).toEqual([]);
@@ -452,7 +482,7 @@ for (const row of ROWS)
     test(`T-0034 ${row.path}: a raw secret is refused, nothing is written, and the value is never repeated`, async () => {
       const { agent, files, fs } = world();
       await files.reload();
-      await agent.run(call({ tool: 'config.write', path: row.path, text: row.base }), ferret);
+      await putBase(agent, files, row);
       const answer = await agent.run(
         call({ tool: 'config.write', path: row.path, text: `${row.base}apiToken: ${FAKE_SECRET}\n` }),
         ferret,
@@ -497,12 +527,6 @@ const moves = (extra: string): string => `autoMove:\n  enabled: true\n${extra}`;
 const limits = (base: string, text: string): DoorEdit => ({ path: 'limits.yaml', base, text });
 const lessons = (base: string, text: string): DoorEdit => ({ path: 'lessons.yaml', base, text });
 const packs = (base: string, text: string): DoorEdit => ({ path: 'packs.yaml', base, text });
-const LOGIN = 'harness: claude-code\n';
-const login = (base: string, text: string): DoorEdit => ({
-  path: 'logins/work.yaml',
-  base: LOGIN + base,
-  text: LOGIN + text,
-});
 const VOICE_LOGIN = 'postProcessing:\n  provider: login\n  login: owner-claude\n  style: polish\n';
 const AGENT_CONTROL = ['terminals', 'browsers', 'files', 'ferretrySettings', 'pageScripts'] as const;
 const agentControlOff = `agentControl:\n${AGENT_CONTROL.map(kind => `  ${kind}: false\n`).join('')}`;
@@ -764,18 +788,12 @@ const TODAY_HOLDS: readonly TodayHold[] = [
   {
     today: 'login',
     words: "login \"${id}\"'s ${period} ${level === 'hard' ? 'hard limit' : 'trigger'} in dollars",
-    door: [
-      login('budget:\n  daily:\n    hard: 5\n', 'budget:\n  daily:\n    hard: 50\n'),
-      login('budget:\n  weekly:\n    trigger: 5\n', 'budget:\n  weekly:\n    trigger: 50\n'),
-    ],
+    out: 'a limit in a login file is measured by nobody (Usage reads usage.yaml): a new one is refused, so there is no hold to test',
   },
   {
     today: 'login',
     words: '${what} is removed (was ${String(was)})',
-    door: [
-      login('budget:\n  daily:\n    hard: 5\n', ''),
-      login('budget:\n  daily:\n    hard: 5\n    trigger: 4\n', 'budget:\n  daily:\n    hard: 5\n'),
-    ],
+    out: 'a limit in a login file is measured by nobody (Usage reads usage.yaml): taking one out loosens nothing',
   },
   // runtimes/<n>.yaml → runtimes/<n>.yaml (5.0's kernel-side rule fails closed on any change of login)
   {
@@ -928,7 +946,7 @@ describe("T-0034 every loosening today's hold held, for every file in the agent'
         await files.reload();
         const { plugin, def } = owning(edit.path);
         const name = def.shape === 'file' ? undefined : edit.path.slice(def.collection.length + 1, -'.yaml'.length);
-        const owner = await files.write(plugin, def, name, edit.base, { confirmedLoosening: true });
+        const owner = await files.write(plugin, def, name, edit.base, { confirmedLoosening: true, byPerson: true });
         expect(owner.kind).toBe('applied');
         await files.reload();
         const before = inEffect(files, edit.path);
@@ -1002,7 +1020,9 @@ for (const { path, program } of HARNESS_FILES)
     /** The owner's own write (confirmed), then a reload: what the agent then edits is this. */
     const ownerWrites = async (files: ReturnType<typeof world>['files'], text: string): Promise<void> => {
       const { plugin, def } = owning(path);
-      expect((await files.write(plugin, def, undefined, text, { confirmedLoosening: true })).kind).toBe('applied');
+      expect((await files.write(plugin, def, undefined, text, { confirmedLoosening: true, byPerson: true })).kind).toBe(
+        'applied',
+      );
       await files.reload();
     };
     const agentWrites = async (agent: ReturnType<typeof world>['agent'], text: string) =>

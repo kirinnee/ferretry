@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  answerOf,
   COMMAND_SHOWN_LIMIT,
   type CommandProvenance,
   judgeCommand,
@@ -130,4 +131,21 @@ describe('judgeCommand: provenance', () => {
     should(REFUSAL_HINTS.untrusted).match(/plain read command/u);
     should(refusalNudge('untrusted')).match(/did not run/u);
   });
+});
+
+describe('the three answers: git options before the verb', () => {
+  const answers: readonly (readonly [string, 'yes' | 'no' | 'stand'])[] = [
+    ['git -C x push --force', 'no'],
+    ['git -c a=b push --force-with-lease', 'no'],
+    ['git --no-pager push --delete origin x', 'no'],
+    ['git -C x clean -fd', 'no'],
+    ['git -c a=b status', 'stand'],
+    ['git --no-pager status', 'stand'],
+    ['git -C x push origin HEAD', 'stand'],
+  ];
+  for (const [command, answer] of answers)
+    it(`should answer ${answer} to ${command}`, () => {
+      // Assert
+      should(answerOf(command, undefined, 'transcript')).equal(answer);
+    });
 });

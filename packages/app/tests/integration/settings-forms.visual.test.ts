@@ -107,7 +107,8 @@ const writes = async (page: Page, prefix: string): Promise<number> =>
   );
 
 describe('Settings forms: one save model, said out loud', () => {
-  it('Security: typing a value and leaving the field writes nothing; Save lands, and the saved value is read back after a reload; a locked switch stays locked and says why', async () => {
+  // Every case opens its OWN context and page (`open`), and the fake machine lives in that context's localStorage, so no case reads what another writes: their waits run beside each other.
+  it.concurrent('Security: typing a value and leaving the field writes nothing; Save lands, and the saved value is read back after a reload; a locked switch stays locked and says why', async () => {
     const { page, close } = await open(1_280, 1_000, 'access', 'security');
     try {
       const input = page.locator('[data-security-input="deviceKeyRotationDays"]');
@@ -154,7 +155,7 @@ describe('Settings forms: one save model, said out loud', () => {
   } as const;
   for (const [key, type] of Object.entries(TYPED)) {
     const [plugin, tab] = key.split('/') as [string, string];
-    it(`390: ${key}: Back with an unsaved change asks first; Stay keeps it; Leave leaves`, async () => {
+    it.concurrent(`390: ${key}: Back with an unsaved change asks first; Stay keeps it; Leave leaves`, async () => {
       const { page, close } = await open(390, 844, plugin, tab);
       try {
         await page.locator('[data-setting-savebar]').first().waitFor();
@@ -173,6 +174,51 @@ describe('Settings forms: one save model, said out loud', () => {
         await page.locator('.fy-settings-back').click();
         await dialog.getByRole('button', { name: 'Leave' }).click();
         await page.waitForFunction(() => location.pathname === '/d/ws/settings', null, { timeout: 5_000 });
+
+        // THE BROWSER'S OWN BACK (the phone's Back key) over the same page, reached from the list by a tap.
+        const at = (): string => new URL(page.url()).pathname;
+        const form = `/d/ws/settings/${plugin}/${tab}`;
+        const bar = page.locator('[data-setting-savebar]').first();
+        await page.evaluate(() => {
+          for (const group of document.querySelectorAll('details')) group.open = true;
+        });
+        await page.locator(`a.fy-tab[href="${form}"]`).click();
+        await bar.waitFor();
+        const entries = await page.evaluate(() => history.length);
+        await type(page);
+        await page.goBack();
+        await dialog.waitFor({ timeout: 3_000 });
+        expect(at(), 'the address is the page being asked about').toBe(form);
+        await dialog.getByRole('button', { name: 'Stay' }).click();
+        await dialog.waitFor({ state: 'detached', timeout: 3_000 });
+        expect(await bar.getAttribute('data-state'), 'Back, then Stay: what was typed is still there').toBe('dirty');
+        await page.goBack();
+        await dialog.waitFor({ timeout: 3_000 });
+        await page.goBack();
+        await dialog.waitFor({ state: 'detached', timeout: 3_000 });
+        expect(at(), 'Back while the question is open means Stay').toBe(form);
+        expect(await bar.getAttribute('data-state')).toBe('dirty');
+        await page.goBack();
+        await dialog.getByRole('button', { name: 'Leave' }).click();
+        await page.waitForFunction(() => location.pathname === '/d/ws/settings', null, { timeout: 5_000 });
+        expect(await page.evaluate(() => history.length), 'asking added no entry').toBe(entries);
+        // A clean page: Forward and Back are one press each and ask nothing.
+        await page.goForward();
+        await bar.waitFor();
+        expect(await bar.getAttribute('data-state')).toBe('clean');
+        await page.goBack();
+        await page.waitForFunction(() => location.pathname === '/d/ws/settings', null, { timeout: 5_000 });
+        expect(await dialog.count(), 'nothing unsaved, nothing asked').toBe(0);
+        // A form that is a dialog itself: the question is drawn OVER it (a press reaches only what is on top) and Stay keeps the words.
+        await page.locator('a.fy-tab[href="/d/ws/settings/mcp/mcp"]').evaluate(link => (link as HTMLElement).click());
+        await page.getByRole('button', { name: 'Add…', exact: true }).first().click();
+        const server = page.locator('[data-add-mcp] input[placeholder="sentry"]');
+        await server.fill('made-up');
+        await page.goBack();
+        await dialog.waitFor({ timeout: 3_000 });
+        await shot(page, '390-guard-over-a-dialog');
+        await dialog.getByRole('button', { name: 'Stay' }).click({ timeout: 3_000 });
+        expect(await server.inputValue(), 'the typed name is still there').toBe('made-up');
       } finally {
         await close();
       }
@@ -184,7 +230,7 @@ describe('Settings forms: one save model, said out loud', () => {
       'mode: headless\nproxy:\n  url: http://old-proxy.example.test:3128\n  username: ${secret:PROXY_USER}\n  password: ${secret:PROXY_PASSWORD}\n',
     'fyFake.secrets': JSON.stringify(['PROXY_USER', 'PROXY_PASSWORD']),
   } as const;
-  it('1280: Browser proxy: replacing a stored password is refused up front, and a URL-only change saves once and keeps its result', async () => {
+  it.concurrent('1280: Browser proxy: replacing a stored password is refused up front, and a URL-only change saves once and keeps its result', async () => {
     const { page, close } = await open(1_280, 1_000, 'browsers', 'browser', SAVED_PROXY);
     try {
       await page.locator('[data-browser-proxy-current]').waitFor();

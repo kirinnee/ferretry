@@ -67,7 +67,7 @@ describe('queuedLines', () => {
 
 describe('mergeGateLines', () => {
   it('should name each earlier repo PR once, after the card waits, as the PR to merge first', () => {
-    const first = 'https://github.com/AtomiCloud/zinc/pull/12';
+    const first = 'https://github.com/AcmeHarbor/zinc/pull/12';
     const lines = mergeGateLines({
       waits: [{ card: { id: 'F20' }, on: { id: 'F18' }, until: 'shipped' }],
       repoWaits: [
@@ -75,7 +75,7 @@ describe('mergeGateLines', () => {
         { card: { id: 'F21' }, pr: PR, first },
       ],
     });
-    should(lines).eql(['&F20 waits on &F18 (until shipped)', 'merge AtomiCloud/zinc#12 first']);
+    should(lines).eql(['&F20 waits on &F18 (until shipped)', 'merge AcmeHarbor/zinc#12 first']);
   });
 
   it('should say a first PR that is not a GitHub address as it was given', () => {

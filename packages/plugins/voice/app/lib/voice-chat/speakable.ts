@@ -100,7 +100,7 @@ const MAX_DEPTH = 24;
 
 /** How much one reading may say at a given speed: faster speech fits more words into the same minute. */
 export const readingCapCharacters = (rate: number): number => {
-  const bounded = Number.isFinite(rate) ? Math.min(2, Math.max(0.8, rate)) : 1;
+  const bounded = Number.isFinite(rate) ? Math.min(4, Math.max(0.8, rate)) : 1;
   return Math.round(READING_CHARACTERS_PER_MINUTE * bounded);
 };
 
@@ -337,6 +337,8 @@ const spokenReference = (reference: Reference): string => {
       return `task ${reference.id}`;
     case 'attention':
       return `agenda item ${String(reference.id).replace(/^!/u, '')}`;
+    case 'topic':
+      return `topic ${reference.id.slice(1)}`;
     case 'loop':
       return `loop ${reference.id}`;
     case 'project':
@@ -347,6 +349,8 @@ const spokenReference = (reference: Reference): string => {
       return `skill ${reference.name}`;
     case 'file':
       return basename(reference.path);
+    case 'pull':
+      return `pull request ${String(reference.number)}${reference.path === undefined ? '' : `, ${basename(reference.path)}`}`;
   }
 };
 

@@ -5,11 +5,13 @@ import type { ProfileDraftView, ResolvedEntry } from '../../../../../../contract
 import { ProfilesTab } from '../../../../../../app/features/fleet/profiles/profiles-tab.tsx';
 import { LoginListSchema } from '@ferretry/plugin-logins/contract';
 import {
+  type Call,
   COMMITTED,
   credential,
   LANDED_FILE,
   ROLLBACK_INCOMPLETE,
   ROLLED_BACK,
+  stagedFrom,
   UNRESTORED_PATH,
 } from '../account-support.ts';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
@@ -173,9 +175,9 @@ describe('ProfilesTab — the profile page', () => {
     const runtimes = [...root.querySelectorAll('[data-catalog-link]')].map(link => link.textContent);
     // Each is said as the Runtimes screen says it: its name, the harness in brackets, and how it reaches this profile.
     expect(runtimes).toEqual([
-      'Claude Code login (Claude Code)Through Agent work',
-      'Claude Code login 2 (Claude Code)',
-      'Claude Code login 3 (Claude Code)Through Review',
+      'Claude (Claude Code)Through Agent work',
+      'Claude 2 (Claude Code)',
+      'Claude 3 (Claude Code)Through Review',
     ]);
     expect(text(root, '[data-change-submit]')).toBe('Save changes');
     expect(q(root, '[data-change-submit]').hasAttribute('disabled')).toBe(true);
@@ -560,7 +562,10 @@ describe('ProfilesTab — a new profile', () => {
     expect(q(root, '[data-change-submit]').hasAttribute('disabled')).toBe(true);
     expect(root.querySelector('[data-profile-file]')).toBeNull();
     expect(text(root, '[data-profile-box]')).toContain('this profile');
+    // A typed name alone is unsaved text already: leaving the page asks about it.
+    expect(root.querySelector('[data-unsaved-hint]')).toBeNull();
     await type(root, '[data-profile-name]', 'Default');
+    expect(root.querySelector('[data-unsaved-hint]')).not.toBeNull();
     expect(root.textContent).toContain('You already have a profile called Default.');
     await type(root, '[data-profile-name]', 'Docs');
     expect(text(root, '[data-profile-box]')).toContain('Docs');
@@ -626,9 +631,7 @@ describe('ProfilesTab — delete (E21)', () => {
     await click(root, '[data-profile-delete]');
     const blocked = text(root, '[data-catalog-note="delete"]');
     expect(blocked).toContain('Default is in use, so it can’t be deleted');
-    expect(blocked).toContain(
-      'It is inside Agent work and Review, and these runtimes use it: Claude Code login 2 (Claude Code).',
-    );
+    expect(blocked).toContain('It is inside Agent work and Review, and these runtimes use it: Claude 2 (Claude Code).');
     await click(root, '[data-profile-keep]');
     await click(root, '[data-profile-delete]');
     await click(root, '[data-profile-detach]');
@@ -651,6 +654,34 @@ describe('ProfilesTab — delete (E21)', () => {
     expect(blocked).toContain('Inner is in use, so it can’t be deleted');
     expect(blocked).toContain('It is inside Outer.');
     expect(blocked).not.toContain('these runtimes use it');
+  });
+
+  it('taken out of other profiles, says what that changes for the runtimes behind them before the press', async () => {
+    const catalog = studioCatalog({
+      profiles: profileCatalog([
+        profile('Inner', ['mcp/github'], { baseFor: ['Outer'] }),
+        profile('Outer', ['profile/Inner', 'mcp/github'], { usedBy: ['a'] }),
+      ]),
+      runtimes: runtimeCatalog([runtime('a', 'Outer')]),
+    });
+    const said = 'New ferrets on a will start on Opus 5.6. Now they start on Sonnet 5.5.';
+    const machine = scriptedMachine({
+      catalog,
+      preview: defaultPreview(),
+      stage: (call: Call) => ({ ...stagedFrom(call), consequences: [said] }),
+    });
+    const root = await open(machine);
+    await click(root, '[data-profile-row="Inner"]');
+    await openOrder(root);
+    await click(root, '[data-profile-delete]');
+    expect(stagedChanges(machine)).toEqual([]);
+    await click(root, '[data-profile-detach]');
+    const panel = q(root, '[data-catalog-note="delete"]');
+    expect(text(panel, '[data-profile-delete-consequences]')).toBe(said);
+    expect(panel.textContent).not.toContain('Nothing uses it now');
+    await click(panel, '[data-change-submit]');
+    expect(stagedChanges(machine)).toEqual([{ kind: 'profile.remove', name: 'Inner', removeFromProfiles: true }]);
+    expect(text(root, '[data-profiles-saved]')).toBe('Deleted profile Inner.');
   });
 
   it('moves the runtimes on it to the profile picked and deletes it', async () => {
@@ -678,9 +709,94 @@ describe('ProfilesTab — delete (E21)', () => {
       current.catalog = studioCatalog({ profiles: profileCatalog([profile('Other', ['mcp/github'])]) });
     };
     await click(panel, '[data-change-submit]');
-    expect(stagedChanges(machine)).toEqual([{ kind: 'profile.remove', name: 'Old', switchRuntimesTo: 'Other' }]);
+    // One dry run for each profile picked, and the last one is what was applied: nothing is staged again behind the button.
+    expect(stagedChanges(machine)).toEqual([
+      { kind: 'profile.remove', name: 'Old', switchRuntimesTo: 'New' },
+      { kind: 'profile.remove', name: 'Old', switchRuntimesTo: 'Other' },
+    ]);
     expect(text(root, '[data-profiles-saved]')).toBe('Deleted profile Old.');
     expect(root.querySelector('[data-profiles-page="list"]')).not.toBeNull();
+  });
+
+  describe('a move is tried on the daemon first', () => {
+    const catalog = studioCatalog({
+      profiles: profileCatalog([
+        profile('A codex one', ['mcp/github'], { scope: { kind: 'scoped', scope: 'codex' } }),
+        profile('New', ['mcp/github']),
+        profile('Old', ['mcp/github'], { usedBy: ['a'] }),
+        profile('Other', ['mcp/github']),
+      ]),
+      runtimes: runtimeCatalog([runtime('a', 'Old')]),
+    });
+    const sentence = (target: string): string => `The model changes with ${target}.`;
+    const targetOf = (call: Call): string =>
+      (call.body as { change: { switchRuntimesTo: string } }).change.switchRuntimesTo;
+    const says = (call: Call) => ({ ...stagedFrom(call), consequences: [sentence(targetOf(call))] });
+    const asked = async (overrides: Partial<Machine>, props?: Parameters<typeof tabProps>[1]) => {
+      const machine = scriptedMachine({ catalog, preview: defaultPreview(), stage: says, ...overrides });
+      const root = await open(machine, props);
+      await click(root, '[data-profile-row="Old"]');
+      await openOrder(root);
+      await click(root, '[data-profile-delete]');
+      return { machine, root, panel: q(root, '[data-catalog-note="delete"]') };
+    };
+    const button = (panel: Element) => q(panel, '[data-change-submit]') as HTMLButtonElement;
+
+    it('says what the daemon says before anything is pressed, offers a profile that fits first, and applies just that', async () => {
+      const { machine, root, panel } = await asked({});
+      // The Codex one comes first in the list, but the runtime runs Claude Code.
+      expect(text(panel, '[data-profile-switch]')).toContain('New');
+      expect(text(panel, '[data-profile-delete-consequences]')).toBe(sentence('New'));
+      expect(button(panel).textContent).toBe('Switch 1 runtime and delete Old');
+      await click(panel, '[data-change-submit]');
+      expect(stagedChanges(machine)).toHaveLength(1);
+      expect(text(root, '[data-profiles-saved]')).toBe('Deleted profile Old.');
+    });
+
+    it('takes the button away while another profile is being tried, and never shows the late answer of the first', async () => {
+      const late: (() => void)[] = [];
+      const { panel, root } = await asked({
+        stage: (call: Call) => new Promise(resolve => late.push(() => resolve(says(call)))),
+      });
+      expect(panel.textContent).toContain('Checking what this changes…');
+      expect(button(panel).disabled).toBe(true);
+      await choose(root, '[data-profile-switch]', 'Other');
+      late[1]?.();
+      await settle();
+      expect(text(panel, '[data-profile-delete-consequences]')).toBe(sentence('Other'));
+      late[0]?.();
+      await settle();
+      expect(text(panel, '[data-profile-delete-consequences]')).toBe(sentence('Other'));
+      expect(button(panel).disabled).toBe(false);
+    });
+
+    it('says why the daemon refuses, applies nothing, and asks again on a press', async () => {
+      const { machine, panel } = await asked({ stage: new Error('down') });
+      expect(panel.querySelector('[data-change-refusal]')).not.toBeNull();
+      expect(panel.querySelector('[data-profile-delete-consequences]')).toBeNull();
+      expect(button(panel).textContent).toBe('Check again');
+      machine.stage = says;
+      await click(panel, '[data-change-submit]');
+      expect(text(panel, '[data-profile-delete-consequences]')).toBe(sentence('New'));
+      expect(panel.querySelector('[data-change-refusal]')).toBeNull();
+      expect(machine.calls.some(call => call.route.includes('apply'))).toBe(false);
+    });
+
+    it('asks nothing of a machine that is away', async () => {
+      const { machine, panel } = await asked({}, { online: false });
+      expect(stagedChanges(machine)).toEqual([]);
+      expect(button(panel).disabled).toBe(true);
+    });
+
+    it('asks again before a second press when the apply did not go through', async () => {
+      const { machine, panel } = await asked({ applied: ROLLED_BACK });
+      await click(panel, '[data-change-submit]');
+      expect(text(panel, '[data-change-refusal]')).toContain('rolled back');
+      expect(button(panel).textContent).toBe('Check again');
+      await click(panel, '[data-change-submit]');
+      expect(stagedChanges(machine)).toHaveLength(2);
+      expect(button(panel).textContent).toBe('Switch 1 runtime and delete Old');
+    });
   });
 
   for (const [what, applied, expected] of [

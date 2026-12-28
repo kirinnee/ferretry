@@ -1,11 +1,13 @@
 import { useCallback, useMemo } from 'react';
-import { findLine, type ParsedPatch, parsePatch } from '../../../contract/diff-hunks.ts';
+import { findLine, type LineExtras, type ParsedPatch, parsePatch } from '@ferretry/app/ui';
 import type { PullDetail, PullFile } from '../../../contract/index.ts';
-import { type LineExtras, PullFilesView } from '../diff/index.ts';
+import { PullFilesView, type Reach } from '../diff/index.ts';
 import { usePullFiles } from '../diff/use-pull-files.ts';
 import { OutdatedThreads, placeThreads, ThreadCard, threadsAt, useThreads } from '../threads/index.ts';
 import type { DiffRows } from '../threads/index.ts';
 import type { PullAddress, PullsClient } from '../../lib/client.ts';
+import type { ThingPlace } from '../../lib/thing.ts';
+import { commentName } from '../pr-page/place.ts';
 import { useMaybeCompose } from './context.tsx';
 import { DiffSelectionScope } from './scopes.tsx';
 import { ReplyBox } from './reply-box.tsx';
@@ -37,8 +39,11 @@ export function ReviewableFiles({
   daemon,
   address,
   pull,
+  at,
   refresh = 0,
 }: {
+  /** The comment or the lines a link led to: their file is opened as far as them. */
+  readonly at?: ThingPlace | undefined;
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
@@ -48,7 +53,9 @@ export function ReviewableFiles({
 }) {
   // A second, conditional read of the same files (a `304` for the daemon): the thread placement needs the hunks' rows.
   const files = usePullFiles(client, address.project, address, address.number, refresh).state;
-  const reload = useMaybeCompose()?.threadsReload;
+  const compose = useMaybeCompose();
+  const reload = compose?.threadsReload;
+  const reloadThreads = compose?.reloadThreads;
   const threads = useThreads(client, {
     ...address,
     updatedAt: pull.updatedAt,
@@ -60,6 +67,24 @@ export function ReviewableFiles({
       threads.status === 'ready' ? threads.answer : threads.status === 'failed' ? threads.answer : undefined;
     return known === undefined ? undefined : placeThreads(known.threads, rowsOf(files.answer.files));
   }, [files, threads]);
+
+  // Named lines are known at once: the threads that come in later must not open again what the reader has folded meanwhile.
+  const named = useMemo(
+    (): Reach | undefined =>
+      at === undefined || 'comment' in at
+        ? undefined
+        : { path: at.path, side: at.side ?? 'right', from: at.line, line: at.endLine ?? at.line },
+    [at],
+  );
+  const commented = useMemo((): Reach | undefined => {
+    if (at === undefined || !('comment' in at)) return undefined;
+    for (const threadsOfLine of placement?.onLine.values() ?? [])
+      for (const thread of threadsOfLine)
+        if (thread.comments.some(comment => commentName(comment.url) === at.comment))
+          return { path: thread.path, side: thread.side, line: thread.line };
+    return undefined;
+  }, [at, placement]);
+  const reach = named ?? commented;
 
   const lineExtras = useCallback<LineExtras>(
     at => {
@@ -86,9 +111,22 @@ export function ReviewableFiles({
   return (
     <div className="grid min-w-0 gap-sm">
       {threads.status === 'failed' && (
-        <p className="m-0 text-meta text-warn" data-threads-failed="" role="status">
-          The review threads could not be read: {threads.message}
-        </p>
+        <div className="grid gap-xs text-meta text-warn" data-threads-failed="" role="status">
+          <p className="m-0 flex flex-wrap items-center gap-xs">
+            Review comments could not be read.
+            {reloadThreads === undefined ? null : (
+              <button className="kt-btn kt-btn--sm" onClick={reloadThreads} type="button">
+                Try again
+              </button>
+            )}
+          </p>
+          <details>
+            <summary className="cursor-pointer text-muted">Details</summary>
+            <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words text-muted">
+              {threads.message}
+            </pre>
+          </details>
+        </div>
       )}
       <DiffSelectionScope>
         <PullFilesView
@@ -97,6 +135,7 @@ export function ReviewableFiles({
           lineExtras={lineExtras}
           number={address.number}
           project={address.project}
+          reach={reach}
           refresh={refresh}
           repo={{ provider: 'github', owner: address.owner, name: address.name }}
         />

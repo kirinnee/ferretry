@@ -23,7 +23,7 @@ function fixture(modern = true) {
           keyOnly: async (key: FormKey, only: { launch: string; confirm(): Promise<boolean> }) => {
             guards.push(only.launch);
             if (only.launch !== launch || !(await only.confirm()) || decline)
-              return { ok: false, error: { code: 'confirmation_declined' } };
+              return { ok: false, error: { refused: 'confirmation_declined', reason: 'declined' } };
             sent.push(key);
             return { ok: true, value: undefined };
           },

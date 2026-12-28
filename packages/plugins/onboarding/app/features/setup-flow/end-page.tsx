@@ -7,17 +7,24 @@
  * projectless are the Home card's (`../stepper/project-action.ts`), so the words never differ between the two places.
  * Either one missing (its plugin is paused) leaves the other; both missing leaves just the way to the machine's Home.
  */
-import { daemonHomeHref, daemonSettingsHref, StepPageFrame, useOptionalRouter, useScreenHref } from '@ferretry/app';
+import {
+  daemonHomeHref,
+  daemonSettingsHref,
+  StepPageFrame,
+  useInstallOffer,
+  useOptionalRouter,
+  useScreenHref,
+} from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
 import './end-page.css';
 import type { Unsaved } from './use-answers.ts';
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useMemo, useRef } from 'react';
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import type { RuntimesRead } from './runtimes-made.ts';
 import type { StandingRow } from '../permissions/permissions-model.ts';
-import { DefaultsSummary } from './defaults-summary.tsx';
+import { DefaultsSummary, stepName } from './defaults-summary.tsx';
 import { leftToFinish, SetupSummary } from './setup-summary.tsx';
 import { RouterLink } from '../../views/steps-screen.tsx';
 import { addProjectHref, continueConversationHref, projectAction } from '../stepper/project-action.ts';
@@ -38,6 +45,42 @@ function GithubOffer({ daemon }: { readonly daemon: string }): ReactNode {
   );
 }
 
+/**
+ * "Install Ferretry": one small section, no page of its own, only on a phone that can do it (the browser held an offer: Install and
+ * Skip) or an iPhone or iPad (where to tap: Got it), and never when it is installed or was put away before. Any answer puts it away
+ * for good on this device, and the Home page's line with it (the shell's `useInstallOffer` is one answer for both places).
+ */
+function InstallOffer(): ReactNode {
+  const offer = useInstallOffer();
+  if (offer.kind === null) return null;
+  return (
+    <section className="fy-end__start" data-flow-end-offer="install" aria-label="Install the app">
+      <h2 className="fy-end__heading">Install Ferretry</h2>
+      <p className="fy-end__note">
+        {offer.kind === 'ios-hint'
+          ? 'Tap Share, then Add to Home Screen.'
+          : 'Open it from your home screen, full screen.'}
+      </p>
+      <div className="fy-end__actions">
+        {offer.kind === 'prompt' ? (
+          <>
+            <Button onClick={() => void offer.install()} data-install-accept="">
+              Install
+            </Button>
+            <Button onClick={offer.dismiss} data-install-dismiss="">
+              Skip
+            </Button>
+          </>
+        ) : (
+          <Button onClick={offer.dismiss} data-install-dismiss="">
+            Got it
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function EndPage({
   daemon,
   opens,
@@ -46,6 +89,10 @@ export function EndPage({
   unsaved = [],
   runtimesRead = 'made',
   onRetry,
+  retrying = false,
+  away = false,
+  machine = 'This machine',
+  onLeave,
   offers = [],
   permissionsStanding,
   optionalTools,
@@ -57,9 +104,17 @@ export function EndPage({
   readonly opens?: { readonly label: string; readonly href: string } | undefined;
   readonly onBack: (() => void) | undefined;
   readonly summary: readonly SummaryStep[];
-  /** Answers the machine did not take: each is named, with its own Try again. */
+  /** Answers the machine did not take: each is named as the setup names it, with one button that sends them all again. */
   readonly unsaved?: readonly Unsaved[];
-  readonly onRetry?: (key: string) => void;
+  readonly onRetry?: () => void;
+  /** Try again was pressed and has not begun yet. */
+  readonly retrying?: boolean;
+  /** The machine has not been online for a while: the page says so, and what is left goes on by itself when it is back. */
+  readonly away?: boolean;
+  /** The machine's name: on a phone, "this machine" could be the phone. */
+  readonly machine?: string | undefined;
+  /** The page is left by one of its buttons. */
+  readonly onLeave?: () => void;
   /** The offers this page makes, by step key (`projects.github`): a card each, drawn after the summary. */
   readonly offers?: readonly string[];
   /** Where the machine's runtime check stands: until it has answered (or when it could not), the heading claims nothing. */
@@ -75,8 +130,16 @@ export function EndPage({
 }): ReactNode {
   const router = useOptionalRouter();
   const screenHref = useScreenHref();
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
   const action = useMemo(() => {
-    const go = (href: string | undefined) => (href === undefined ? undefined : () => router?.navigate(href));
+    const go = (href: string | undefined) =>
+      href === undefined
+        ? undefined
+        : () => {
+            leave.current?.();
+            router?.navigate(href);
+          };
     const projects = screenHref(daemon, 'projects', 'projects');
     return projectAction(
       opens === undefined ? go(projects === undefined ? undefined : addProjectHref(projects)) : undefined,
@@ -87,43 +150,67 @@ export function EndPage({
   // The runtime check decides "ready": while it is out (steps pending) or when it failed, the page says only that it is done.
   const failedRead = runtimesRead === 'unread' && summary.some(step => step.plugin === 'runtimes');
   const unsure = summary.some(step => step.state === 'pending') || failedRead;
-  const heading = unsure
-    ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
-    : left.length === 0
-      ? { title: "You're set.", line: 'Your machine is ready.' }
-      : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
-  const home = (): void => router?.navigate(opens?.href ?? daemonHomeHref(daemon));
+  // Only while something still needs the machine: a setup that is all saved stays "You're set."
+  const waiting = away && (unsure || unsaved.length > 0);
+  const notSaved = [...new Set(unsaved.map(item => stepName(item.step)))];
+  const heading = waiting
+    ? {
+        title: `${machine} does not answer`,
+        line:
+          unsaved.length > 0
+            ? 'It is offline. Stay on this page: your answers are saved as soon as it is back.'
+            : 'It is offline. This page goes on by itself when it is back.',
+      }
+    : unsaved.length > 0 && !failedRead
+      ? { title: 'Setup is partly done', line: 'Some of your answers are not saved yet.' }
+      : unsure
+        ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
+        : left.length === 0
+          ? { title: "You're set.", line: 'Your machine is ready.' }
+          : { title: 'Setup is partly done', line: `Still to finish: ${left.join(', ')}.` };
+  const home = (): void => {
+    onLeave?.();
+    router?.navigate(opens?.href ?? daemonHomeHref(daemon));
+  };
   return (
     <StepPageFrame
       title={heading.title}
       line={heading.line}
-      pose={unsure ? 'think' : left.length === 0 ? 'cheer' : 'sit'}
+      pose={unsure || waiting ? 'think' : left.length === 0 && unsaved.length === 0 ? 'cheer' : 'sit'}
       {...(onBack === undefined ? {} : { back: { onClick: onBack } })}
-      next={{ label: opens?.label ?? 'Open this machine', onClick: home }}
+      next={{ label: opens?.label ?? 'Open this machine', plain: waiting, onClick: home }}
     >
       <div className="fy-end" data-flow-end="">
         {unsaved.length === 0 ? null : (
           <div className="fy-sf-unsaved fy-sf-unsaved--end" data-flow-unsaved="">
             <p role="alert" className="fy-sf-note">
-              {unsaved.length === 1 ? 'This answer was not saved:' : `${unsaved.length} answers were not saved:`}
+              {notSaved.length === 1 ? 'This answer was not saved:' : `${notSaved.length} answers were not saved:`}
             </p>
             <ul className="fy-sf-unsaved__list">
-              {unsaved.map(item => (
-                <li key={item.step.key} data-flow-unsaved-step={item.step.key}>
-                  <span>{item.step.title}</span>
-                  <Button size="sm" onClick={() => onRetry?.(item.step.key)} data-flow-retry-save={item.step.key}>
-                    Try again
-                  </Button>
+              {notSaved.map(name => (
+                <li key={name} data-flow-unsaved-step={name}>
+                  {name}
                 </li>
               ))}
             </ul>
+            {waiting ? null : (
+              <Button size="sm" busy={retrying} onClick={onRetry} data-flow-retry-save="">
+                {notSaved.length === 1 ? 'Try again' : 'Try all again'}
+              </Button>
+            )}
           </div>
         )}
         <SetupSummary daemon={daemon} steps={summary} />
         <p className="fy-end__note" data-flow-end-conversations="">
           {PAST_CONVERSATIONS_LINE}
         </p>
-        <DefaultsSummary daemon={daemon} steps={summary} standing={permissionsStanding} onTakeOver={onTakeOver} />
+        <DefaultsSummary
+          daemon={daemon}
+          steps={summary}
+          standing={permissionsStanding}
+          still={waiting || unsaved.length > 0}
+          onTakeOver={onTakeOver}
+        />
         {lateInstalls === undefined ? null : (
           <p className="fy-end__note" role="status" data-flow-end-late-installs="">
             {lateInstalls}
@@ -155,6 +242,7 @@ export function EndPage({
             )}
           </section>
         )}
+        <InstallOffer />
       </div>
     </StepPageFrame>
   );

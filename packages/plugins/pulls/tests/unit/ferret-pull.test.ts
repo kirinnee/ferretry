@@ -2,11 +2,17 @@ import { describe, expect, test } from 'bun:test';
 import { StandInAdmission, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { FERRET_PULL_ROUTE, FerretPullSchema, PR_FLOW_INSTRUCTION, PR_FLOW_PART_ID } from '../../contract/index.ts';
+import {
+  FERRET_PULL_ROUTE,
+  FERRET_PULL_WORDS,
+  FerretPullSchema,
+  PR_FLOW_INSTRUCTION,
+  PR_FLOW_PART_ID,
+} from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { ferretPullRoutes, prFlowLaunchParts } from '../../daemon/features/ferret/index.ts';
 import { tallyChecks } from '../../daemon/features/ferret/read.ts';
-import { scopeOfFolder } from '../../daemon/features/ferret/scope.ts';
+import { scopeOfFolder, standsIn } from '../../daemon/features/ferret/scope.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../fixtures/fake-github/index.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
@@ -448,6 +454,90 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
     expect(FerretPullSchema.parse(answer.json())).toMatchObject({ outcome: 'none', branch: 'feat/none' });
   });
 
+  describe('and where the ferret stands now', () => {
+    const several = info({
+      repos: [
+        { path: 'demo', remote: 'https://github.com/octo/demo.git', provider: 'github' },
+        { path: 'tool', remote: 'https://github.com/octo/tool.git', provider: 'github' },
+      ],
+    });
+    const far = info({
+      id: '22222222-2222-4222-8222-222222222222',
+      name: 'far',
+      path: '/work/demo/far',
+      repos: [{ path: '.', remote: 'https://github.com/octo/far.git', provider: 'github' }],
+    } as Partial<ProjectInfo>);
+    const ask = async (
+      folder: string | undefined,
+      projects: readonly ProjectInfo[] = [several],
+      own = '/work/demo',
+    ) => {
+      const branch = 'feat/x';
+      const github = new FakeGithub();
+      github.rate(5000, NOW_SEC + 3000);
+      seed(github, []);
+      github.set(listPath('main'), []);
+      const host = await boot(github, projects, own);
+      const query = { branch, ...(folder === undefined ? {} : { folder }) };
+      const answer = await host.request('GET', path('f1'), { query, as: owner() });
+      return answer.status === 200 ? FerretPullSchema.parse(answer.json()) : answer.status;
+    };
+
+    test('a ferret above several repositories is answered for the one it stands in, and above them is told so', async () => {
+      expect(await ask('/work/demo/demo/src')).toMatchObject({ outcome: 'pull', number: 9, repo: { name: 'demo' } });
+      expect(await ask('/work/demo')).toMatchObject({
+        why: 'no-repo',
+        message: expect.stringContaining('above the 2 repositories of its project'),
+      });
+      // The strip on the screen names no folder: its sentence is as it was.
+      expect(await ask(undefined)).toMatchObject({ why: 'no-repo', message: FERRET_PULL_WORDS['no-repo'] });
+    });
+
+    test('an inner repository that is detached has no branch: the one of the ferret’s own folder is never lent to it', async () => {
+      const github = new FakeGithub();
+      github.rate(5000, NOW_SEC + 3000);
+      seed(github, []);
+      const host = await boot(github, several, '/work/demo', true, { state: 'branch', branch: 'feat/x' });
+      const told = async (query: Record<string, string>) =>
+        FerretPullSchema.parse((await host.request('GET', path('f1'), { query, as: owner() })).json());
+      expect(await told({ folder: '/work/demo/demo' })).toMatchObject({ outcome: 'unavailable', why: 'no-branch' });
+      expect(await told({ folder: '/work/demo/demo', branch: 'feat/x' })).toMatchObject({ number: 9 });
+      const alone = await boot(github, info(), '/work/demo', true, { state: 'branch', branch: 'feat/x' });
+      const own = await alone.request('GET', path('f1'), { query: { folder: '/work/demo' }, as: owner() });
+      expect(FerretPullSchema.parse(own.json())).toMatchObject({ number: 9 });
+    });
+
+    test('a neighbour repository of the same project is not lent: only what lies in its own folder counts', async () => {
+      expect(await ask('/work/demo/tool', [several], '/work/demo/demo')).toMatchObject({ repo: { name: 'demo' } });
+      for (const [folder, inside] of [
+        ['/w/a', true],
+        ['/w/a/b/', true],
+        ['/w', false],
+        ['/w/ab', false],
+        ['/w/a/../b', false],
+        ['/w/a/./b', false],
+        ['/w/a//b', false],
+      ] as const)
+        expect(standsIn('/w/a', folder), folder).toBe(inside);
+    });
+
+    test('a folder outside its own, one of another project, or one that is no plain path counts for nothing', async () => {
+      const own = info();
+      for (const folder of [
+        '/work/demo/far/src',
+        '/work/other',
+        '/work/demo-two',
+        '/work/demo/../secret',
+        '/work/demo//far',
+      ])
+        expect(await ask(folder, [far, own]), folder).toMatchObject({ outcome: 'pull', project: PROJECT, number: 9 });
+      for (const query of [{ folder: '' }, { folder: `/${'x'.repeat(5000)}` }] as const) {
+        const host = await boot(new FakeGithub());
+        expect((await host.request('GET', path('f1'), { query, as: owner() })).status).toBe(400);
+      }
+    });
+  });
+
   test('says why when it cannot look: no folder, no project, no account, no branch', async () => {
     const why = async (host: Awaited<ReturnType<typeof boot>>, id = 'f1') =>
       FerretPullSchema.parse((await host.request('GET', path(id), { query: { branch: 'b' }, as: owner() })).json());
@@ -480,6 +570,7 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
       accounts: { list: async () => [{ id: FAKE_ACCOUNT }] as never },
       ferrets: () => ({ workFolder: async () => undefined }) as never,
       nowMs: () => NOW_SEC * 1000,
+      watched: async () => ({ projects: [] }),
     })[FERRET_PULL_ROUTE];
     const call = (named: string) =>
       ({

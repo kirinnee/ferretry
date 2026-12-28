@@ -9,7 +9,7 @@ import {
   defineHook,
   definePort,
   defineState,
-  type Loosens,
+  type LooseningPlace,
   neverLoosens,
   type Word,
 } from '@ferretry/kernel/contract';
@@ -19,10 +19,11 @@ import { z } from 'zod';
 import { configDef } from './config-def.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
+import { budgetNote, budgetRefusal } from './budget-place.ts';
+import { keyRouteSentences } from './key-routes.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
-  BUDGET_PERIODS,
   type EndpointFile,
   EndpointFileSchema,
   type EnvironmentLoginTemplate,
@@ -49,21 +50,38 @@ import {
   type ModelPriceCatalog,
   ModelsStateSchema,
   PassiveAssignmentsStateSchema,
+  QuotaHistoryStateSchema,
   type ProviderPresetCatalog,
   LOGIN_NAME,
 } from './wire.ts';
 
+export * from './email-door.ts';
 export * from './login-names.ts';
+export * from './offered-for.ts';
+export * from './login-need.ts';
 export * from './quota-notes.ts';
+export * from './maker-address.ts';
+export * from './maker-hosts.ts';
+export * from './resting-halves.ts';
+export * from './half-setup.ts';
+export * from './read-ago.ts';
+export * from './sign-ins-address.ts';
+export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
 export * from './renewal-wire.ts';
 export * from './renew-now.ts';
 export * from './renewal-words.ts';
 export * from './budget-words.ts';
+export * from './budget-place.ts';
 export * from './wire.ts';
+export { barsOf, barStarts, firstRead, fullDaysUsed } from './quota-burn.ts';
+export * from './quota-credits.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
+export * from './plan-rules.ts';
+export * from './codex-provider.ts';
+export { keyRouteSentences } from './key-routes.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
@@ -128,6 +146,13 @@ export interface LoginsApi {
    * or harness output; never throws for a refusal.
    */
   renewNow(id: string, options: RenewNowOptions): Promise<RenewNowAnswer>;
+  /**
+   * Reads these logins' usage NOW, once, for a caller that is about to move a ferret to one of them (Warden: a ferret stands near its
+   * limit and the number of its targets is too old). The free usage read only, at most once a minute for each login, never a token
+   * refresh, and nothing kept but the number. The terminal's own sign-in (`store: host`) is never read by it. Never throws: a login
+   * that is not here, or whose read fails, keeps its last known number. Absent: a build without it, and the numbers stay as they were.
+   */
+  observeForMove?(ids: readonly string[]): Promise<void>;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */
@@ -253,6 +278,11 @@ export const LoginsUsedBy = defineHook('logins.used-by', {
 export interface LoginBudgets {
   /** The standing of one login, or `undefined` when it has no budget. Synchronous: Usage keeps it in memory. */
   view(loginId: string): LoginBudget | undefined;
+  /**
+   * Whether a budget or limit names this login, measured or not; `undefined` when that cannot be told now (a file that does not check
+   * or waits for the owner). Whoever takes a login away without asking needs a plain `false`. Absent: cannot be told.
+   */
+  names?(loginId: string): boolean | undefined;
 }
 
 /**
@@ -357,6 +387,18 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   schema: PassiveAssignmentsStateSchema,
 });
 
+/** What the daemon keeps of each login's week so the Status page can say how fast it is spent (ids, instants and percentages only). */
+export const LOGINS_QUOTA_HISTORY = defineState({
+  name: 'quota-history',
+  path: 'quota-history.json',
+  store: 'json',
+  format: 1,
+  onDamaged: {
+    narrower: 'a damaged history reads as none held, so the spending bars start again; the next write replaces it',
+  },
+  schema: QuotaHistoryStateSchema,
+});
+
 /**
  * What the login health job last found for each login (`state/logins/health.json`): its sign-in COUNTER, whether it was last
  * read alive, the ended level while it holds, and the last renew-now admission. Ids, counters, words and instants only —
@@ -394,50 +436,58 @@ export const LOGINS_HEALTH = defineState({
 
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
-const raised = (before: number, after: number, what: string): readonly string[] =>
-  after > before ? [`${what} goes up from ${String(before)} to ${String(after)}`] : [];
-
 /**
- * Today's `loginLoosening`, word for word. A login's budget loosens when a limit goes up or goes away: a period
- * dropped, or the whole `budget`. Adding or lowering a limit tightens, and a new login loosens nothing. The login's id
- * is the file name, which the config layer knows; the sentence names it through `id`.
+ * What a login file loosens: the mark "allowed for automatic moves", and the whole file going away. Its `budget` is no part of it:
+ * nothing measures a limit written in a login file (Usage reads config/usage.yaml only), so taking one out or raising it loosens
+ * nothing. The budgets in config/usage.yaml count by login id, and the file cannot see them, so EVERY removal waits: with the login
+ * gone its name is nobody's, and a runtime of that name could be put on another login without a word. The login's id is the file
+ * name; the sentence names it through `id` (`login "work"`, or "this login" where the name is not known).
  */
 export function loginLoosening(
-  id: string,
+  id: string | undefined,
   before: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
   after: Pick<LoginFile, 'budget' | 'allowAutoMove'> | undefined,
 ): readonly string[] {
+  const who = id === undefined ? 'this login' : `login "${id}"`;
   // The mark "allowed for automatic moves" widens what the Warden does on its own: turning it on (absent or false → true)
-  // waits for the owner, a NEW file that carries it included. Turning it off, or deleting the file, only tightens.
+  // waits for the owner, a NEW file that carries it included. Turning it off only tightens.
   const marked =
     after?.allowAutoMove === true && before?.allowAutoMove !== true
-      ? [`login "${id}" is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
+      ? [`${who} is allowed for automatic moves (the Warden may move ferrets to and from it by itself)`]
       : [];
-  if (before === undefined) return marked;
-  if (after === undefined) return before.budget === undefined ? [] : loginLoosening(id, before, {});
-  const budget = BUDGET_PERIODS.flatMap(period =>
-    (['trigger', 'hard'] as const).flatMap(level => {
-      const was = before.budget?.[period]?.[level];
-      const now = after.budget?.[period]?.[level];
-      if (was === undefined) return [];
-      const what = `login "${id}"'s ${period} ${level === 'hard' ? 'hard limit' : 'trigger'} in dollars`;
-      return now === undefined ? [`${what} is removed (was ${String(was)})`] : raised(was, now, what);
-    }),
-  );
-  return [...marked, ...budget];
+  const removed =
+    before !== undefined && after === undefined
+      ? [`${who} is removed, which may leave a budget that counts and stops it`, 'it stays in effect until you say yes']
+      : [];
+  return [...marked, ...removed];
 }
 
-/** The `loosens` of the collection: the leaf's rule gets no file name, so the sentence says "this login". */
-export const loginFileLoosens: Loosens<LoginFile> = (before, after) => loginLoosening('this login', before, after);
+/**
+ * The `loosens` of the collection: the file's name is the login's id. It holds the mark "allowed for automatic moves", the whole file
+ * going away (`loginLoosening`) AND every edit that would send the login's key somewhere it did not go before (`keyRouteSentences`),
+ * in the same words (`login "work"`, or "this login" where the name is not known). A removal says nothing in the second rule, so nobody is
+ * asked twice; a NEW file asks nothing in it either, which is why the removal above is held.
+ */
+export const loginFileLoosens = (
+  before: LoginFile | undefined,
+  after: LoginFile | undefined,
+  place?: LooseningPlace,
+): readonly string[] => [
+  ...loginLoosening(place?.name, before, after),
+  ...keyRouteSentences(place?.name === undefined ? 'this login' : `login "${place.name}"`, before, after),
+];
 
 /** `config/logins/<id>.yaml`. `configure`-axis: a remote editor needs `fleet.configure`. */
 export const LOGINS_CONFIG = configDef(
-  defineConfig({
+  defineConfig<LoginFile>({
     collection: 'logins',
     name: LOGIN_NAME,
     schema: LoginFileSchema,
     axis: 'configure',
     loosens: loginFileLoosens,
+    // A limit written in a login file is measured by nobody (Usage reads config/usage.yaml only): a new one is refused, an old one warns.
+    refuses: (before, after, name) => budgetRefusal(before, after, name),
+    notes: (written, name) => budgetNote(written, name),
     // A login record names the secret its key is made from: the one def whose `${secret:NAME}` counts as Logins' own.
     credentialRecords: true,
   }),
@@ -475,6 +525,7 @@ export const LOGINS_AUDIT = {
   loginTest: 'secrets.used:login-test',
   changeStage: 'fleet.configured:propose',
   changeApply: 'fleet.configured:apply',
+  changeDiscard: 'fleet.configured:discard',
   tokenStart: 'fleet.configured:token-start',
   tokenCode: 'fleet.configured:token-code',
 } as const;

@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
+import { stampGetStarted } from '@ferretry/std';
 
 const here = (relative: string): string => fileURLToPath(new URL(relative, import.meta.url));
 
@@ -170,6 +171,8 @@ export const htmlPagesUnder = (dir: string): readonly (readonly [string, string]
 
 export interface GetStartedPageOptions {
   readonly version: string;
+  /** `FY_RELEASE_TAG`, which decides the page's install lines (see `@ferretry/std`). */
+  readonly tag?: string | undefined;
   /** The page's source, the headers file and the `public/` directory; the real ones unless a suite plants others. */
   readonly pagePath?: string;
   readonly headersPath?: string;
@@ -205,7 +208,7 @@ export function getStartedPagePlugin(options: GetStartedPageOptions): Plugin {
     enforce: 'post',
     generateBundle(_options, bundle: EmittedBundle = {}) {
       const headers = readFileSync(headersPath, 'utf8');
-      const stamped = readFileSync(pagePath, 'utf8').replaceAll('%FY_RELEASE_VERSION%', options.version);
+      const stamped = stampGetStarted(readFileSync(pagePath, 'utf8'), options.version, options.tag);
       const pages: [string, string][] = [['get-started/index.html', stamped]];
       for (const [name, file] of Object.entries(bundle)) {
         const source = htmlSourceOf(name, file);

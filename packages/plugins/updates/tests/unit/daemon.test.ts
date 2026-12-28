@@ -8,7 +8,7 @@ import daemon from '../../daemon/index.ts';
 import type { ConfigDoor, DoorResult } from '../../daemon/lib/config-door.ts';
 import { updateHostUsable } from '../../daemon/lib/host.ts';
 import { fakeHost } from './host.ts';
-import { updateRoutes } from '../../daemon/lib/routes.ts';
+import { copiesRoutes, updateRoutes } from '../../daemon/lib/routes.ts';
 import { DaemonUpdateService } from '../../daemon/lib/service.ts';
 
 const call = (body?: unknown, standing: object = {}): CallContext =>
@@ -408,6 +408,10 @@ describe('turning automatic install on is the owner’s act; turning it off is n
         kind: 'failed' as const,
         reason: 'updates did not declare permissions.updateHost.',
       }),
+      launchPreview: async () => ({ kind: 'failed' as const, reason: 'x' }),
+      previewRun: async () => undefined,
+      homeCopies: async () => ({ copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false }),
+      deleteOlderCopies: async () => ({ kind: 'started' as const }),
       launchRestart: async () => ({
         kind: 'failed' as const,
         reason: 'updates did not declare permissions.updateHost.',
@@ -431,6 +435,74 @@ describe('turning automatic install on is the owner’s act; turning it off is n
       expect([retry.status, json(retry).code]).toEqual([403, STEP_UP_REQUIRED_CODE]);
     }
     expect(writes).toEqual([]);
+  });
+});
+
+describe('the copies the updates left', () => {
+  const VIEW = {
+    copies: [{ stamp: '20261227-121100', kilobytes: 5, older: true }],
+    back: null,
+    unfinishedKilobytes: 0,
+    deleting: false,
+    failed: false,
+  };
+  const SHOWN = { stamps: ['20261227-121100'] };
+  const over = (kind: 'started' | 'changed' | 'busy' = 'started', alive = false) => {
+    const asked: (readonly string[])[] = [];
+    const host = {
+      homeCopies: async () => VIEW,
+      deleteOlderCopies: async (stamps: readonly string[]) => {
+        asked.push(stamps);
+        return { kind };
+      },
+      previewRun: async () => ({ at: '2026-12-27T20:11:00.000Z', alive }),
+    };
+    return { asked, host, routes: copiesRoutes(host, async () => true) };
+  };
+  const DELETE = 'POST /v1/daemon/update/copies/delete';
+
+  test('the list holds dates and sizes and no path; the owner deletes exactly what was shown', async () => {
+    const { routes, asked } = over();
+    expect(json(await routes['GET /v1/daemon/update/copies']())).toEqual(VIEW);
+    const done = await routes[DELETE](call(SHOWN, ownerStanding()));
+    expect([done.status, json(done), asked]).toEqual([202, VIEW, [SHOWN.stamps]]);
+  });
+
+  test('a governed device needs a fresh passkey, a ferret is refused, and a text that is no date never arrives', async () => {
+    const { routes, asked } = over();
+    const stale = await routes[DELETE](call(SHOWN, remoteDevice(false).standing()));
+    // The demand names the act, so the passkey window can say what it is for.
+    expect([stale.status, json(stale)]).toMatchObject([
+      403,
+      { code: STEP_UP_REQUIRED_CODE, demand: { capability: 'fleet', axis: 'configure', act: 'delete-older-copies' } },
+    ]);
+    await expect(routes[DELETE](call(SHOWN, ferretStanding('F1' as never)))).rejects.toMatchObject({ status: 403 });
+    await expect(routes[DELETE](call({ stamps: ['../../etc'] }, ownerStanding()))).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(asked).toEqual([]);
+    const phone = remoteDevice(true);
+    expect((await routes[DELETE](call(SHOWN, phone.standing()))).status).toBe(202);
+    expect([phone.state.spent, asked.length]).toEqual([1, 1]);
+  });
+
+  test('while an update runs nothing is deleted; a list that changed and a second press say so', async () => {
+    const running = over('started', true);
+    const wait = await running.routes[DELETE](call(SHOWN, ownerStanding()));
+    expect([wait.status, json(wait).code, running.asked]).toEqual([409, UPDATE_HOST_CODES.copiesBusy, []]);
+    for (const [kind, code] of [
+      ['changed', UPDATE_HOST_CODES.copiesChanged],
+      ['busy', UPDATE_HOST_CODES.copiesBusy],
+    ] as const) {
+      const answer = await over(kind).routes[DELETE](call(SHOWN, ownerStanding()));
+      expect([answer.status, json(answer).code]).toEqual([409, code]);
+    }
+  });
+
+  test('a daemon that cannot read its own build says so', async () => {
+    const routes = copiesRoutes(over().host, async () => false);
+    expect((await routes['GET /v1/daemon/update/copies']()).status).toBe(503);
+    expect((await routes[DELETE](call(SHOWN, ownerStanding()))).status).toBe(503);
   });
 });
 

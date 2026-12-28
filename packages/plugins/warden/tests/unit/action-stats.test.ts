@@ -170,6 +170,47 @@ describe('watching whether a revive took', () => {
     should(today(actual)?.reviveResults?.progressed).deepEqual({ auto: 0, jev: 0, llm: 0 });
   });
 
+  it('should count a ferret that answered within the first 30 seconds and then waits as progressed', () => {
+    // Arrange: the transcript grew at +10 s and its turn ended at +15 s, nothing since
+    const fleet = [view({ lastTranscriptAt: at(10_000), turnState: 'your-turn', turnStateAt: at(15_000) })];
+
+    // Act
+    const actual = resolveReviveWatch(revived(), fleet, NOON + 2 * MINUTE);
+
+    // Assert
+    should(today(actual)?.reviveResults?.progressed).deepEqual({ auto: 1, jev: 0, llm: 0 });
+    should(actual.reviveWatch).deepEqual([]);
+  });
+
+  it('should count a ferret that stopped on a question after the revive as progressed', () => {
+    // Arrange
+    const fleet = [view({ lastTranscriptAt: at(20_000), turnState: 'needs-input', turnStateAt: at(20_000) })];
+
+    // Act
+    const actual = resolveReviveWatch(revived(), fleet, NOON + 2 * MINUTE);
+
+    // Assert
+    should(today(actual)?.reviveResults?.progressed).deepEqual({ auto: 1, jev: 0, llm: 0 });
+  });
+
+  it('should not count a turn that ended BEFORE the revive, nor an end with no transcript past the revive', () => {
+    // Act
+    const before = resolveReviveWatch(
+      revived(),
+      [view({ lastTranscriptAt: at(5_000), turnState: 'your-turn', turnStateAt: at(-MINUTE) })],
+      NOON + 2 * MINUTE,
+    );
+    const silent = resolveReviveWatch(
+      revived(),
+      [view({ turnState: 'your-turn', turnStateAt: at(15_000) })],
+      NOON + 2 * MINUTE,
+    );
+
+    // Assert: both still watched
+    should(before.reviveWatch).have.length(1);
+    should(silent.reviveWatch).have.length(1);
+  });
+
   it('should not take the resume’s own message in the transcript for progress', () => {
     // Arrange
     const fleet = [view({ lastTranscriptAt: at(5_000) })];

@@ -1,5 +1,11 @@
 import { basename, join } from 'node:path';
 import {
+  OPENING_ATTACHMENTS_HEADING,
+  OPENING_ATTACHMENTS_LEAD_HEAD,
+  OPENING_ATTACHMENTS_LEAD_TAIL,
+  openingFileLine,
+} from '@ferretry/core-mailbox/contract';
+import {
   DocumentExtractionError,
   extractDocxText,
   type ExtractedDocumentText,
@@ -224,7 +230,7 @@ export interface StoredInitialAttachment {
 }
 
 function attachmentLines(attachment: StoredInitialAttachment): readonly string[] {
-  const head = `- \`${attachment.filename}\` — ${attachment.mime}, ${attachment.bytes} bytes — ${attachment.file}`;
+  const head = openingFileLine(attachment);
   if (attachment.extraction !== undefined) {
     const truncation = attachment.extraction.truncated ? ', truncated at the extraction limit' : '';
     return [
@@ -309,6 +315,26 @@ function extractText(bytes: Uint8Array, deflater: RawDeflatePort): ExtractedDocu
   }
 }
 
+/** The words of the section's opening, written once: {@link renderInitialAttachmentSection} writes them, {@link withoutAttachmentSection} finds them. */
+const ATTACHMENTS_HEADING = OPENING_ATTACHMENTS_HEADING;
+const ATTACHMENTS_LEAD_HEAD = OPENING_ATTACHMENTS_LEAD_HEAD;
+const ATTACHMENTS_LEAD_TAIL = OPENING_ATTACHMENTS_LEAD_TAIL;
+
+/**
+ * The opening message of a start WITHOUT the section {@link renderInitialAttachmentSection} appended: Ferretry's words, not the owner's.
+ * The cut is at the last place the heading and the lead sentence stand together, so a message that merely mentions the heading is kept.
+ */
+export function withoutAttachmentSection(text: string): string {
+  const lead = `\n${ATTACHMENTS_HEADING}\n\n${ATTACHMENTS_LEAD_HEAD}`;
+  for (let at = text.lastIndexOf(lead); at >= 0; at = text.lastIndexOf(lead, at - 1)) {
+    const line = text.slice(at + lead.length).split('\n', 1)[0] ?? '';
+    if (/^(?:one file|\d+ files)/u.test(line) && line.endsWith(ATTACHMENTS_LEAD_TAIL))
+      return text.slice(0, at).trimEnd();
+    if (at === 0) break;
+  }
+  return text;
+}
+
 /**
  * The section appended to the opening message, naming every attachment by absolute path.
  *
@@ -322,9 +348,9 @@ export function renderInitialAttachmentSection(attachments: readonly StoredIniti
   const count = attachments.length === 1 ? 'one file' : `${attachments.length} files`;
   return [
     '',
-    '## Attachments',
+    ATTACHMENTS_HEADING,
     '',
-    `This assignment came with ${count}, stored beside this document. Open them by path.`,
+    `${ATTACHMENTS_LEAD_HEAD}${count}${ATTACHMENTS_LEAD_TAIL}`,
     '',
     ...attachments.flatMap(attachment => attachmentLines(attachment)),
     '',

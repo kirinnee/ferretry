@@ -48,8 +48,8 @@ async function boot() {
 describe('a sign-in for one login (the fake GitHub signs in as octo-fake)', () => {
   test('approval by someone else is refused: nothing is stored, and the answer says who and who was needed', async () => {
     const { connect, list, sealed } = await boot();
-    const status = await connect({ expectedLogin: 'adelphi-liong' });
-    expect(status).toEqual({ status: 'wrong_login', expectedLogin: 'adelphi-liong', signedInAs: 'octo-fake' });
+    const status = await connect({ expectedLogin: 'sam-harbor' });
+    expect(status).toEqual({ status: 'wrong_login', expectedLogin: 'sam-harbor', signedInAs: 'octo-fake' });
     expect(await list()).toEqual([]);
     expect(await sealed.tokens?.names()).toEqual([]);
     // The answer never carries the token, and the same answer comes back if the page asks again.
@@ -73,7 +73,7 @@ describe('a sign-in for one login (the fake GitHub signs in as octo-fake)', () =
   });
 
   test('the request names a login as GitHub writes it, and nothing else new', () => {
-    expect(GitConnectRequestSchema.parse({ expectedLogin: 'adelphi-liong' }).expectedLogin).toBe('adelphi-liong');
+    expect(GitConnectRequestSchema.parse({ expectedLogin: 'sam-harbor' }).expectedLogin).toBe('sam-harbor');
     for (const bad of ['', 'a b', '-lead', 'x'.repeat(40), 'a/b'])
       expect(GitConnectRequestSchema.safeParse({ expectedLogin: bad }).success).toBe(false);
     expect(GitConnectRequestSchema.safeParse({ expectedLogin: 'a', token: 'x' }).success).toBe(false);

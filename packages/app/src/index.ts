@@ -49,6 +49,7 @@ export {
   PAIRING_CLEARED_REASON,
   PREFERENCE_CHANGED_REASON,
   STALE_WALK_REASON,
+  RELAY_PLACES_TAKEN,
 } from './session/session-error.ts';
 export { directDial, type DirectDialOptions, directSessionUrl, type SocketLike } from './session/direct-dial.ts';
 export {
@@ -106,13 +107,39 @@ export {
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
 export {
+  useCloseOverlay,
+  useOverlayOwnChat,
+  useOverlayRoute,
+  useOwnOverlayHead,
+  usePageCovered,
+} from './shell/overlay-layers.tsx';
+export { PageStripPlace, usePageStripPlace } from './shell/page-strip.tsx';
+export {
+  type OpenedBy,
+  type TabMenuGesture,
+  useSwallowLiftClick,
+  useTabMenuGesture,
+} from './shell/tab-menu-gesture.ts';
+export {
   type AskRef,
   openRequest,
+  publishRequestCards,
   type RequestCard,
   type RequestCardHooks,
   type RequestKind,
   requestOpens,
+  COMING_MS,
+  expectRequestOnScreen,
+  holdRequestOnScreen,
+  isRequestOnScreen,
   useRegisterRequestKind,
+  settleRequestComing,
+  useRequestComing,
+  useRequestHeld,
+  useRequestOnScreen,
+  useRequestOnScreenTitle,
+  useRequestsOnScreen,
+  useRequestCardAsks,
   useRequestKinds,
 } from './shell/request-kinds.ts';
 
@@ -139,6 +166,7 @@ export {
   isCarrierOutage,
   type SocketListeners,
   type TransportSocket,
+  isCarrierDrop,
 } from './client/transport.ts';
 export type { View } from './surfaces/halves.ts';
 export type { GeneratedSurfaces, SurfaceEntry } from './surfaces/registry.ts';
@@ -158,6 +186,8 @@ export {
 // ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
 export { type Action, useAction } from './hooks/use-action.ts';
 export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
+export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
@@ -167,6 +197,8 @@ export type { NavEntry, PanelRef, ScreenRef, SideHolds } from './layout/engine.t
 export { type NavCatalogItem, useAbsentPanels, useNavCatalog } from './layout/nav-catalog.ts';
 /** @public §5.3: Layouts' navigation chips draw the icon of the place they stand for, at the shell's one size and weight. */
 export { Icon as NavIcon } from './shell/icons.tsx';
+/** @public docs/plugin-loading.md: one tile for a plugin everywhere it is named: its icon from the app's set, else its initials (hidden from a screen reader; the name stands beside it). */
+export { hasIcon, initialsOf, PluginSign } from './shell/plugin-sign.tsx';
 export {
   applyOverrides,
   checkLayout,
@@ -180,13 +212,7 @@ export {
   type Viewport,
 } from './layout/layout.ts';
 /** @public docs/home-page.md: the parts and the count a plugin draws its place on a computer's first page with (`home/home-page.tsx`). */
-export {
-  FactRow,
-  HomeCard,
-  NeedLine,
-  QuietFact,
-  WeekBars,
-} from './home/home-parts.tsx';
+export { FactRow, HomeCard, NeedLine, QuietFact, WeekBars } from './home/home-parts.tsx';
 export {
   NeedsBoard,
   type NeedsAnswer,
@@ -199,6 +225,7 @@ export {
 /** @public docs/home-page.md: a place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
 export { answeredNow, staleAfterGap, useComputerBack } from './home/computer-back.ts';
 export { isOfNow, useAnswersSince } from './home/returned-at.ts';
+export { type JustAsked, type JustAskedRow, useFerretJustAsked, useFerretsAsking } from './home/just-asked.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';
 /** @public Layouts' Settings tab reads and writes this device's own layout choice (§5.3: the app's saved data, no route). */
 export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/use-device-layout.ts';
@@ -214,7 +241,8 @@ export {
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
 export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
-export { requestSidePanel } from './shell/side-panel-request.ts';
+export { useVisitState } from './shell/visit-memory.ts';
+export { hasSidePanelListener, requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
 export { SidePaneToggle } from './shell/side-pane-toggle.tsx';
 export type { AgentProcessFacts } from './shell/ferret-workspace-model.ts';
@@ -227,7 +255,16 @@ export {
 /** @public A panel acts on its host's one-shot request (`PanelIntent`), once per request id and only for the action it owns (§5.2). */
 export { usePanelIntent } from './shell/panel-intent.ts';
 /** @public A plugin's app-wide listener says a panel wants to be shown; the ferret's page shows it, or its row gets the dot (`panel-reveal.ts`, §5.2). */
-export { announcePanelReveal, type PanelRevealEvent, usePanelRevealMark } from './shell/panel-reveal.ts';
+export {
+  announcePanelReveal,
+  type PanelRevealEvent,
+  showPullHere,
+  showTaskHere,
+  showTopicHere,
+  taskBesideAddress,
+  topicAddress,
+  usePanelRevealMark,
+} from './shell/panel-reveal.ts';
 export { forSubject } from './shell/for-subject.ts';
 /** @public A plugin's command bar entries (its app half's `shell.commands`), built per daemon by the bar (§5.1). */
 export {
@@ -244,8 +281,18 @@ export {
   useAppHook,
   useCompiledPlugins,
   useDeviceSync,
+  usePluginOff,
   usePluginOffered,
 } from './shell/app-hooks.ts';
+/** @public `fy setting` (docs/chat-settings.md): a plugin binds the settings it declares, and Conversation's card reads them. */
+export {
+  type SettingBinding,
+  type SettingBindingsProvider,
+  type SettingEverywhere,
+  type SettingHere,
+  type SettingPreviewer,
+  useSettingsHere,
+} from './shell/setting-bindings.ts';
 /** @public docs/harness-dialogs.md: which harness prompt cards (permission, dialog) are shown in a ferret's chat: the card's plugin reports, the chat's ask surfaces read (`shell/harness-prompt-cards.ts`). */
 export {
   harnessPromptCardsOf,
@@ -267,6 +314,8 @@ export {
 /** @public §5.2: the app build this browser runs, and how it stands against the machine (the stop page's own compare), so Updates can say whether it matches. */
 export { useAppBuildStanding, useAppVersion } from './shell/context.tsx';
 export type { BuildStanding } from './shell/runtime.ts';
+/** @public docs/updating.md: the one press that puts the newest preview in, for Settings › Updates; the stop page draws the same. */
+export { UpdateNow, type UpdateDoorHold, updateNowWords, useUpdateDoor } from './shell/update-now.tsx';
 /** @public Where a per-daemon view is drawn — its machine, feed and authority — and how a control shows for it (§5.2; shell contract S1). */
 export {
   type Authority,
@@ -328,6 +377,7 @@ export {
   type InstallPrompt,
   useInstallPrompt,
 } from './shell/install-prompt.ts';
+export { type InstallOffer, type InstallOfferKind, useInstallOffer } from './shell/install-offer.ts';
 export { type NavForm, useNavForm } from './shell/device-panels.tsx';
 export { handOff, type OwnScreenRef, useHandOff, useOwnScreen } from './shell/hand-off.ts';
 
@@ -366,8 +416,20 @@ export { type ClearRegistration, closeShownTags, type ShownNotification, shownTa
 export * from './references/grammar.ts';
 export * from './references/reference-proof.ts';
 export * from './references/listed-proof.ts';
+export * from './references/asked-proof.ts';
 export * from './references/reference-demand.ts';
+export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
+export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
+export {
+  AddressesShown,
+  AddressesStay,
+  useAddressesStay,
+  type LinkPlace,
+  LinkPlaceProvider,
+  type OwnPage,
+  type OwnPages,
+} from './links/own-pages.tsx';
 export { type CodeDecorationRequest, type CodeNode, decoratedCodeNodes } from './references/code-spans.ts';
 
 // ─── browser-side names and records (§9.4) ─────────────────────────────────────────────────────────────────────────
@@ -413,6 +475,7 @@ export {
   referenceHasTrustedOrigin,
 } from './prose/markdown.tsx';
 export { CopyableFence, CopyableSpan } from './prose/markdown-copy.tsx';
+export { CodeCopy } from './prose/code-copy.tsx';
 export { MarkdownTable, type MarkdownTableProps } from './prose/markdown-table.tsx';
 export { cellText, remarkTableLabels } from './prose/remark-table-labels.ts';
 export {
@@ -424,7 +487,19 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export {
+  type HeadingRequest,
+  findHeading,
+  headingWords,
+  scrollToUpperThird,
+  useHeadingLanding,
+} from './prose/heading-landing.ts';
+export { type ChangeBlock, type ChangeSegment, changeSegments } from './prose/change-segments.ts';
+export { ChangesSince } from './prose/changes-since.tsx';
+export { type ChangeReads, changeReads, type DocumentVersions } from './prose/document-versions.ts';
+export { type LiveRead, useLiveRead } from './shared/use-live-read.ts';
 export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
 export {
   browserHeightStorage,
@@ -438,12 +513,15 @@ export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,
   fenceLanguage,
+  type Highlight,
   highlightToHtml,
   isKnownLanguage,
   langFromPath,
   type Tokenizer,
+  useHighlight,
 } from './prose/highlight.ts';
 export {
+  type PageLink,
   type ReferenceFences,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
@@ -496,6 +574,7 @@ export { absoluteTime, relativeTime, statusLabel } from './shared/time-labels.ts
 export {
   viewerClock,
   type ViewerClock,
+  viewerHour,
   viewerizeUtcStamps,
   viewerTime,
   viewerZoneLabel,
@@ -542,6 +621,7 @@ export * from './compose/step-page-frame.tsx';
 export * from './compose/step-progress.tsx';
 export * from './compose/context-readout.ts';
 export * from './compose/context-ring.tsx';
+export * from './compose/rings.tsx';
 export * from './compose/use-location-share.ts';
 export * from './compose/composer-draft.ts';
 export { type DevicePreference, devicePreference } from './storage/device-preference.ts';
@@ -581,6 +661,9 @@ export {
   quotableTranscriptSelectionText,
   useQuoteMenu,
 } from './shared/quote-menu.tsx';
+export { AtMarkedWords, type MarkedPlace } from './shared/at-marked-words.tsx';
+export { ownMarks } from './shared/own-marks.ts';
+export { deliverQuote, QuoteSource, type QuoteSourceOf, useQuoteSource } from './shared/quote-selection.tsx';
 export {
   type ChatScroll,
   type ChatScrollSlot,
@@ -615,8 +698,12 @@ export {
 } from './connect/member.ts';
 
 // ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
-export { PluginsSettings } from './loading/plugins-settings.tsx';
+export { type PluginFacts, type PluginFactsView, usePluginFacts } from './loading/plugin-facts.ts';
 
 // ─── plugin hooks (docs/code-plugins): what a half uses to show what a plugin supplied, never what it may do ───────────────
-export { ProcessedText, useHasProcessors, useSeenOnScreen } from './hooks/processed-text.tsx';
+export { useHasProcessors, useSeenOnScreen } from './hooks/processor-gate.tsx';
+export { ProcessedText } from './hooks/processed-text.tsx';
 export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
+
+// ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───
+export { MachineOfflineLine, useMachineAway, useMachineBack } from './shell/settings-offline-line.tsx';

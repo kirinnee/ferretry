@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { deliveryText } from '../../../../daemon/lib/delivery-text.ts';
+import { deliveryText } from '../../../../contract/v2/index.ts';
 
 test('an approval tells the ferret what the owner said, with its reference and title', () => {
   expect(deliveryText('^A12', 'Ship it?', { effect: 'approve' }, 'host')).toBe(
@@ -125,4 +125,90 @@ test('a to-do read with the form fields too says the steps once: no "(skipped)" 
       open: ['C'],
     }),
   ).toBe('The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «A», «B»\nstill open: «C»');
+});
+
+test('a pressed Commit it says whose changes are meant, before what he wrote; no other press does', () => {
+  const said = (choice: string, more: object = {}) =>
+    deliveryText('^A8', 'Seed labels tidied', { effect: 'choose', choice, ...more } as never, 'host');
+  expect(said('commit-it', { text: 'on a branch please' })).toBe(
+    'The owner answered ^A8 (Seed labels tidied): chose\ncommit-it\nCommit what you changed for it in your folder, and nothing else there.\non a branch please',
+  );
+  expect(said('leave-it')).toBe('The owner answered ^A8 (Seed labels tidied): chose\nleave-it');
+});
+
+test('a pick with its label says the label first and the id behind it; the order for a press still follows from the id', () => {
+  expect(
+    deliveryText(
+      '^A3',
+      'Budget',
+      { effect: 'choose', choice: 'option-1' },
+      'host',
+      undefined,
+      undefined,
+      '500 dollars',
+    ),
+  ).toBe('The owner answered ^A3 (Budget): chose\n500 dollars (option-1)');
+  const press = deliveryText(
+    '^A3',
+    'Result',
+    { effect: 'choose', choice: 'commit-it' },
+    'host',
+    undefined,
+    undefined,
+    'Commit it',
+  );
+  expect(press).toContain('Commit it (commit-it)');
+  expect(press).toContain('Commit what you changed');
+  // A label that is the id itself is not said twice.
+  expect(deliveryText('^A3', 'Pick', { effect: 'choose', choice: 'Blue' }, 'host', undefined, undefined, 'Blue')).toBe(
+    'The owner answered ^A3 (Pick): chose\nBlue',
+  );
+});
+
+test('one send, two parts: the fields, then the words of the message box, marked and last', () => {
+  const both = {
+    effect: 'done',
+    values: { region: 'EU', restart: 'No' },
+    text: 'Not on Fridays.\nAsk me first.',
+  } as const;
+  expect(deliveryText('^A5', 'Night', both, 'host', FORM)).toBe(
+    'The owner answered ^A5 (Night): done\n1. Region: EU\n2. Alerts: (skipped)\n3. Restart: No\nIn the message box: Not on Fridays.\nAsk me first.',
+  );
+  // a to-do: its steps, then the words
+  expect(
+    deliveryText('^A13', 'Three jobs', { effect: 'done', text: 'The paint is wet.' }, 'host', undefined, {
+      done: ['A'],
+      open: ['B'],
+    }),
+  ).toBe(
+    'The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «A»\nstill open: «B»\nIn the message box: The paint is wet.',
+  );
+  // words beside a bare Got it are the only words there are: nothing to tell apart
+  expect(deliveryText('^A13', 'T', { effect: 'done', text: 'Thanks.' }, 'host')).toBe(
+    'The owner answered ^A13 (T): done\nThanks.',
+  );
+});
+
+test('fields that came from an earlier round and were not touched are named, by their labels', () => {
+  expect(
+    deliveryText(
+      '^A5',
+      'Night',
+      { effect: 'done', values: { region: 'EU', restart: 'No' }, fromBefore: ['region'], text: 'Soon.' },
+      'host',
+      FORM,
+    ),
+  ).toBe(
+    'The owner answered ^A5 (Night): done\n1. Region: EU\n2. Alerts: (skipped)\n3. Restart: No\nFrom an earlier round, not touched now: Region\nIn the message box: Soon.',
+  );
+});
+
+test('a form answered in words alone says so: no field is answered and nothing counts as picked', () => {
+  expect(deliveryText('^A5', 'Night', { effect: 'clarify', text: 'Neither, wait.' }, 'host', FORM)).toBe(
+    'The owner answered ^A5 (Night): clarify\nNeither, wait.\n(The form is not filled in: these words are the whole answer.)',
+  );
+  // words on a choice or a Got it have no form to speak of
+  expect(deliveryText('^A5', 'Night', { effect: 'clarify', text: 'Why?' }, 'host')).toBe(
+    'The owner answered ^A5 (Night): clarify\nWhy?',
+  );
 });

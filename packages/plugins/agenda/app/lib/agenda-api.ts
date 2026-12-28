@@ -20,7 +20,7 @@ const AGENDA_MODE_READ = 'GET /v1/ferrets/:ferretId/agenda-mode';
 export const readSessionAgenda = async (client: AgendaCall, ferret: string): Promise<AgendaMode> =>
   AgendaModeSchema.parse(await agendaCall(client, AGENDA_MODE_READ, { params: { ferretId: ferret } }));
 
-/** Switches whether one ferret is told to keep an agenda; it takes effect at that ferret's next launch. */
+/** Switches whether one ferret is told to keep an agenda; it holds from that ferret's next message on. */
 export const patchSessionAgenda = async (
   client: AgendaCall,
   ferret: string,

@@ -9,7 +9,15 @@
 
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef } from 'react';
 import type { BoardModel } from '../lib/board-model.ts';
-import { type LaneStep, keyStep, phoneLanes, shownLane, stepLane, swipeStep } from '../lib/board-phone.ts';
+import {
+  emptyLaneWords,
+  type LaneStep,
+  keyStep,
+  phoneLanes,
+  shownLane,
+  stepLane,
+  swipeStep,
+} from '../lib/board-phone.ts';
 import { type BoardGroupOf, groupTaskCount } from '../lib/board-view.ts';
 import { type BoardTaskEnv, PlacedTask, ShowMore } from './board-views.tsx';
 import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
@@ -23,6 +31,8 @@ export interface PhoneKanbanProps {
   readonly at: string | null;
   readonly onLane: (laneId: string) => void;
   readonly focus?: BoardProjectFocus | undefined;
+  /** False inside a project (its own page names it): no row "name N tasks" over the strip. */
+  readonly headed?: boolean;
 }
 
 interface Touch {
@@ -154,7 +164,7 @@ function PhoneBoard({
       >
         <ul className="fy-board-lane__cards">
           {tasks.length === 0 ? (
-            <li className="fy-board-lane__empty">Nothing here</li>
+            <li className="fy-board-lane__empty">{emptyLaneWords(shown)}</li>
           ) : (
             tasks.map(task => <PlacedTask card={task} env={env} key={task.key} />)
           )}
@@ -168,7 +178,16 @@ function PhoneBoard({
 }
 
 /** One headed strip per project (and machine). */
-export function PhoneKanban({ model, env, projectName, hideClosed, at, onLane, focus }: PhoneKanbanProps) {
+export function PhoneKanban({
+  model,
+  env,
+  projectName,
+  hideClosed,
+  at,
+  onLane,
+  focus,
+  headed = true,
+}: PhoneKanbanProps) {
   const several = model.groups.length > 1;
   return (
     <div className="fy-board-rows">
@@ -180,6 +199,7 @@ export function PhoneKanban({ model, env, projectName, hideClosed, at, onLane, f
           machine={model.multiMachine ? group.machine : null}
           name={projectName(group)}
           projectId={group.projectId}
+          headed={headed}
           several={several}
         >
           <PhoneBoard

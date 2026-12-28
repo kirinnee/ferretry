@@ -135,6 +135,14 @@ async function seed(records: readonly unknown[]): Promise<void> {
   await mkdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)), { recursive: true });
   await writeFile(poolFile(SOURCE), `${records.map(r => JSON.stringify(r)).join('\n')}\n`);
 }
+/** A helper started in the BACKGROUND whose finished notice is not in the conversation: it may still run. */
+const runningHelper = [
+  {
+    ...turn(3, 'assistant'),
+    message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }] },
+  },
+  { ...turn(3, 'user'), toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } },
+];
 const owned = [owner(A), turn(1, 'user'), turn(1, 'assistant'), owner(A), turn(2, 'user'), turn(2, 'assistant')];
 
 const recordsOf = async (path: string) =>
@@ -165,6 +173,64 @@ const resumedId = () => launched.command?.[launched.command.indexOf('--resume') 
 
 beforeEach(() => {
   launched.command = undefined;
+});
+
+/** The pool as it stands: every file name in the conversation's project folder (a judged resume must leave it as it was). */
+const poolFiles = async () =>
+  (await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).sort();
+
+describe('the same judgment asked BEFORE a live pane is stopped (resumeRefusal)', () => {
+  test("a conversation with a helper that may still run is refused with the launch's own sentence, and nothing is written or started", async () => {
+    await seed([...owned, ...runningHelper]);
+    const harness = build();
+    const before = await readFile(poolFile(SOURCE));
+
+    const sentence = await harness.resumeRefusal?.(spec({ account: B }), SOURCE);
+
+    expect(sentence).toMatch(/1 helper that may still be running/u);
+    expect(sentence).toMatch(/it can move when it has finished \(or stop it\), so move it again then/u);
+    expect(await poolFiles()).toEqual([`${SOURCE}.jsonl`]);
+    expect(await readFile(poolFile(SOURCE))).toEqual(before);
+    expect(launched.command).toBeUndefined();
+    // The launch gives the very same refusal, so the question and the launch can never disagree.
+    await expect(harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
+      sentence as string,
+    );
+  });
+
+  test('a target whose account cannot be read, a conversation past the copy bound and one not found are each refused', async () => {
+    await seed(owned);
+    const harness = build();
+    expect(await harness.resumeRefusal?.(spec(), SOURCE)).toMatch(/belongs to a Claude account/u);
+    expect(await harness.resumeRefusal?.(spec({ account: B }), '1c8f5d2b-2e3a-4d4c-8b9f-8a7e6d5c4b3a')).toMatch(
+      /could not be found/u,
+    );
+    await truncate(poolFile(SOURCE), 257 * 1024 * 1024);
+    expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toMatch(/too large to copy/u);
+    // The cap limits only a copy: the same account resumes it as it is.
+    expect(await harness.resumeRefusal?.(spec({ account: A }), SOURCE)).toBeUndefined();
+    expect(await poolFiles()).toEqual([`${SOURCE}.jsonl`]);
+  });
+
+  test('a conversation that may go is not refused, and asking writes no copy: a ferret that only grew still moves', async () => {
+    await seed(owned);
+    const harness = build();
+    expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
+    expect(await harness.resumeRefusal?.(spec({ account: A }), SOURCE)).toBeUndefined();
+    // A ferret that is writing: the conversation grew between two questions and the answer is asked anew.
+    await appendFile(poolFile(SOURCE), `${JSON.stringify(turn(3, 'user'))}\n${JSON.stringify(turn(3, 'assistant'))}\n`);
+    expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
+    expect(await poolFiles()).toEqual([`${SOURCE}.jsonl`]);
+    // And one that starts a subagent between the two questions is refused by the second.
+    await appendFile(poolFile(SOURCE), `${runningHelper.map(record => JSON.stringify(record)).join('\n')}\n`);
+    expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toMatch(/may still be running/u);
+  });
+
+  test('a conversation with no owner record is nothing to refuse', async () => {
+    await seed([turn(1, 'user'), turn(1, 'assistant')]);
+    const harness = build();
+    expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
+  });
 });
 
 describe('moving a Claude ferret onto another Claude login', () => {
@@ -367,19 +433,11 @@ describe('moving a Claude ferret onto another Claude login', () => {
     );
   });
 
-  test('a conversation that ran a subagent is refused rather than copied without its separate transcript', async () => {
-    await seed([
-      ...owned,
-      {
-        type: 'assistant',
-        uuid: 'a3',
-        sessionId: SOURCE,
-        message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }] },
-      },
-    ]);
+  test('a conversation with a helper that may still run is refused rather than copied', async () => {
+    await seed([...owned, ...runningHelper]);
     const harness = build();
     await expect(harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
-      /subagent/u,
+      /may still be running/u,
     );
     expect(launched.command).toBeUndefined();
   });

@@ -23,13 +23,12 @@ nobody's turn. The summary is the whole notification; `--body` is the longer rea
 - A notice only moves the **Inbox badge**. It clears when the owner reads it.
 - `--ping` ALSO buzzes the phone, once. It is for the rare notice that cannot wait for the Inbox.
 - Progress and finishing are never notices. A ferret that is only waiting, or has just finished, tells nobody.
-- `fy attention notify` is the same command under its old name (deprecated, like the rest of `fy attention`).
 - A notice's summary cannot be exactly `agenda`: `fy notify agenda` is the mode switch below.
 
-Every ferret is told this rule, whatever its mode (`NOTIFY_INSTRUCTION` in `@ferretry/fleet`, quoted
-verbatim; `fy` is the binary name):
+A lead is told this rule only while the Agenda plugin is off (`packages/core/asks/instructions/notify.md`, quoted verbatim). With the agenda on no notice is
+taught: only what stands on the agenda is guaranteed to reach the owner, so a result, a blocker and a decision made for them are items. `fy notify` still works there.
 
-> Notify: the owner reads their notices, not your replies. To tell them something worth their time (a result, a blocker, a decision you made for them) run `fy notify "<summary>" [--body "<detail>"]`: a quiet notice. Add `--buzz` only when it must reach their phone now. Never notify progress or chatter.
+> Notify: a notice is a tap on the shoulder, beside what you wrote for the owner, never instead of it. When they should look soon (a blocker, a decision you made for them): `fy notify "<summary>" [--body "<detail>"]`. Add `--buzz` only when it must reach their phone now. Never notify progress.
 
 ## When the phone buzzes
 
@@ -47,6 +46,16 @@ is, a notice without `--ping`, the owner's own moves — moves the Inbox badge a
 A task ask is the task's one signal: it pushes when it is put on its agenda (row 5) and that agenda is left out
 of a stop only while its sole open items are task asks, so a ferret that stops with only such an agenda waiting makes
 no stop push, and a question it asked on the same agenda is counted. An internal task (a ferret's own errand) never asks, so it never buzzes.
+
+**A decision about a task** is such an ask too, with the Agenda on or off: a plan that waits for the yes, work nobody else has seen, a change that
+is not committed. It buzzes once, with its title alone; the tap opens its item on the Agenda, and with the Agenda off the chat of the task's
+ferret, where its buttons are. A result that only wants a Got it never buzzes. Neither does an item that was already open when the daemon
+started, so an update never sends a message about old ones (one raised in the last moment before a stop loses its message). A plan its ferret writes again while it waits is a new item in the place of the
+closed one, so it has its own message: the first one no longer leads to a button. Declared gaps: it comes also while the app is open; with
+the Agenda off nothing takes the line off another device once it is answered.
+
+Every one of these carries the key `agenda`, so a device with **Needs you** switched off shows none of their words, only its one quiet line (a
+push that shows nothing costs the subscription). A Request carries the key `request`, which no switch hides; quiet hours and a muted machine do.
 
 An input always counts as inside the window (row 2), so it pushes once the moment it is raised, unless it is
 **quiet** (below). An
@@ -497,9 +506,9 @@ with the binary's name for `fy`:
 
 ```text
 Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (`fy search`): none fits→open, else closest. `ls`, `show <id>` read them.
-Open: `fy agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (`--term X=meaning`); short points, answer first, no headings. Kinds: choice=ONE question+2–3 `-o "Label: why"`, `--recommend`; reply=open or several asks (one `-q` each); form=several structured answers (`--field`); todo=`--step`s; info=Got it; permission=Approve/Deny. `--blocking`=stuck, `--will-block`=later, `--by <time>`.
-Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `answer <id> "…"` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `patch <id> --file f` (stale→show). Merge: `done <from> --reason "merged into ^A<to>"`, `patch <to> --file`. Owner's words VERBATIM in tab `Conversation`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark `done` when nothing's left.
-Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.
+Open: `fy agenda add --file f`, the whole item as one file (`fy agenda guide` shows one). Title ≤40, ask ≤80. Read cold: no ids/paths/jargon; short points, answer first, no headings.
+Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `put` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `put <id> --file f` (stale→show). Merge: `done <from> --reason "merged into ^A<to>"`, `put <to> --file f`. Owner's words VERBATIM in tab `Conversation`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark `done` when nothing's left.
+Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `got-it`.
 ```
 
 - **The switch** is the session's own recorded setting, `config.agenda` (`sessionAgendaEnabled`, absent
@@ -521,11 +530,10 @@ Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options
   while it is on.
 - **Flipping it from a ferret:** `fy notify agenda` reads the mode, `fy notify agenda on|off` switches it,
   over `GET`/`PATCH /v1/ferrets/:ferretId/agenda-mode` (operator scope; no capability, like the Pack switch).
-  `PATCH` answers `{ view, restartRequired, note }` like the Hypermedia and Pack switches: a running ferret
-  reads its instructions once, at launch, so the change takes effect when the ferret next starts.
-- **The nudge follows the mode.** The turn-end check (the safety net for a reply that asks the owner to act
-  but raised nothing) names `fy agenda add …` for a ferret in agenda mode, and `fy notify …` for one that
-  is not.
+  `PATCH` answers `{ ferret, enabled, restartRequired, note }`. It holds from the ferret's next message on, so `restartRequired` is true only
+  when the line could not be left for it. The contract is [agenda.md § Agenda mode is a switch](agenda.md#agenda-mode-is-a-switch).
+- **The nudge names the agenda, never a notice,** and it is for a ferret whose agenda is on: with the mode off nothing reminds it at the end of a
+  turn (the owner, 2026-12-26: "allow disabling agenda mode per ferret").
 - **Size:** [pack-mode.md](pack-mode.md) has the whole instruction budget (its Size table).
 
 ## Migration

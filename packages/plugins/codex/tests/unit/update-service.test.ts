@@ -377,7 +377,15 @@ describe('updating', () => {
     const service = world.service();
     await service.start({});
     should(world.runs.map(run => [run.executable, ...run.args])).eql([
-      ['/home/kirin/.nix-profile/bin/nix', 'profile', 'upgrade', '--refresh', 'codex'],
+      [
+        '/home/kirin/.nix-profile/bin/nix',
+        '--extra-experimental-features',
+        'nix-command flakes',
+        'profile',
+        'upgrade',
+        '--refresh',
+        'codex',
+      ],
     ]);
     should(await report(service)).containDeep({ outcome: 'succeeded', to: '0.145.0' });
   });

@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import { daemonHomeHref } from '@ferretry/app';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
+import { KINDS, rowsWorld } from './request-fixtures.ts';
 import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
 
 let mounted: Mounted | undefined;
@@ -100,9 +101,16 @@ describe("a ferret's own asks, above its composer", () => {
     expect(kinds.sort()).toEqual(['f1/A1:choice', 'f1/A2:reply', 'f1/A3:permission']);
     expect(root.textContent).not.toContain('Another ferret asks');
     expect(
-      w.calls.filter(call => call.route.startsWith('GET /v1/ferrets/:ferretId')).map(call => call.params?.ferretId),
+      w.calls
+        .filter(call => call.route.startsWith('GET /v1/ferrets/:ferretId') && !call.route.endsWith('/agenda-rules'))
+        .map(call => call.params?.ferretId),
     ).toEqual(['f1']);
-    expect(w.calls.every(call => call.route === 'GET /v1/ferrets/:ferretId/agenda' && call.quiet === true)).toBe(true);
+    // The panel also reads the ferret's rules (`…/agenda-rules`, quiet; the test daemon refuses it, so nothing is drawn): the agenda reads are the rest.
+    expect(
+      w.calls
+        .filter(call => call.route.endsWith('/agenda'))
+        .every(call => call.route === 'GET /v1/ferrets/:ferretId/agenda' && call.quiet === true),
+    ).toBe(true);
   });
 
   it('sends a tapped option as a multiple-choice answer the ferret reads back', async () => {
@@ -125,6 +133,7 @@ describe("a ferret's own asks, above its composer", () => {
     expect(posted?.body).toEqual({
       action: 'resolve',
       id: 'A1',
+      askVersion: 1,
       response: { kind: 'multiple-choice', choice: 'main' },
     });
     expect(await w.answers('f1')).toEqual([{ kind: 'multiple-choice', choice: 'main' }]);
@@ -229,7 +238,8 @@ describe("a ferret's own asks, above its composer", () => {
 
     // Assert
     expect(mounted.container.querySelector('[data-ferret-asks]')).toBeNull();
-    expect(w.calls).toEqual([]);
+    // The ferret's rules are read with Agenda on or off (they are not asks); nothing else is.
+    expect(w.calls.filter(call => !call.route.endsWith('/agenda-rules'))).toEqual([]);
 
     await mounted.unmount();
     mounted = await mount(
@@ -242,7 +252,7 @@ describe("a ferret's own asks, above its composer", () => {
   });
 });
 
-describe('Waiting on you', () => {
+describe('The Inbox without an Agenda', () => {
   it('lists every ferret’s asks, newest first, each with its answer controls and a link to its chat', async () => {
     // Arrange
     const w = await world();
@@ -314,14 +324,12 @@ describe('Waiting on you', () => {
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
     await press(mounted.container, 'Confirm it’s you to see this');
     expect(mounted.container.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
-    expect(w.calls.at(-1)?.quiet).toBe(false);
+    expect(w.calls.findLast(call => call.route === 'GET /v1/ferrets/:ferretId/agenda')?.quiet).toBe(false);
   });
 
-  it('says in one quiet sentence that notices show only with the Agenda on: only when the plugin list says Agenda is not there, with the list empty or not', async () => {
+  it('is the Inbox and speaks of no agenda, whatever the plugin list says, with the list empty or not', async () => {
     // Arrange
-    const SENTENCE = 'Notices from your ferrets and this machine show only with the Agenda on.';
     const w = await world();
-    const sentence = (root: Element) => root.querySelector('[data-notices-need-agenda]')?.textContent;
     const show = async (standing: Standing, hooks: Readonly<Record<string, unknown>> = {}) => {
       await mounted?.unmount();
       mounted = await mount(
@@ -333,25 +341,20 @@ describe('Waiting on you', () => {
       return mounted.container;
     };
 
-    // Act / Assert: the list positively says Agenda is absent, nothing waiting: said, beside the empty line
+    // Act / Assert: the list positively says Agenda is absent, nothing waiting: the Inbox, empty, no sentence about the Agenda
     const empty = await show('missing');
-    expect(sentence(empty)).toBe(SENTENCE);
+    expect(empty.querySelector('h1')?.textContent).toBe('Inbox');
+    expect(empty.querySelector('[data-notices-need-agenda]')).toBeNull();
+    expect(empty.textContent).not.toContain('Agenda');
     expect(empty.querySelector('[data-asks-empty]')).not.toBeNull();
 
-    // A question waiting: the question shows (it does show here) and so does the sentence
+    // A question waiting: the question shows, and still nothing about an agenda
     await w.raise('f1', CHOICE);
-    const asked = await show('missing');
-    expect(sentence(asked)).toBe(SENTENCE);
-    expect(asked.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
-
-    // The Agenda hook is gone but the plugin is still offered (list unread, other build, or listed and allowed): not said
-    for (const standing of ['unread', 'different', 'offered'] as const)
-      expect(sentence(await show(standing)), standing).toBeUndefined();
-
-    // Agenda on: not said
-    const on = await show('offered', AGENDA_ON);
-    expect(sentence(on)).toBeUndefined();
-    expect(on.textContent).not.toContain('show only with the Agenda on');
+    for (const standing of ['missing', 'unread', 'different', 'offered'] as const) {
+      const asked = await show(standing);
+      expect(asked.querySelector('[data-ask="f1/A1"]'), standing).not.toBeNull();
+      expect(asked.textContent, standing).not.toContain('Agenda');
+    }
   });
 
   it('says nothing is waiting, and says where the asks are when Agenda is on', async () => {
@@ -379,9 +382,16 @@ describe('Waiting on you', () => {
       </WithAppHooks>,
     );
     await settle();
-    expect(mounted.container.querySelector('[data-waiting-on-you="agenda"]')?.textContent).toContain('Agenda is on');
+    expect(mounted.container.querySelector('[data-waiting-on-you="agenda"]')?.textContent).toContain(
+      'listed in the Inbox',
+    );
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
-    expect(w.calls.length).toBe(before);
+    expect(
+      w.calls
+        .slice(before)
+        .map(call => call.route)
+        .filter(route => route.includes('/agenda') || route === 'GET /v1/questions'),
+    ).toEqual([]);
   });
 });
 
@@ -484,12 +494,42 @@ describe('a standing recovery task', () => {
     expect(card.textContent).toContain('fy ask answer f1/A1');
     expect(card.textContent).not.toContain('Agenda');
   });
+
+  it('says that a code is typed in the box on the page, and names no terminal command', async () => {
+    const w = await world();
+    await w.half.asksV2For('vault').raise(
+      {
+        kind: 'input',
+        title: 'Type the code',
+        why: 'A sign-in asks for it.',
+        urgency: 2,
+        about: { kind: 'ferret', ref: 'f1' },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'input-1', raiseKey: `vault.input:${'b'.repeat(32)}` },
+    );
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+      </WithAppHooks>,
+    );
+    await settle();
+
+    const card = must(mounted.container.querySelector('[data-ask-kind="elsewhere"]'), 'the code request');
+    expect(card.textContent).toContain('Type it in the box that opens on this page.');
+    expect(card.textContent).not.toContain('fy ask answer');
+  });
 });
 
-describe('Open Agenda', () => {
-  it('moves the browser to Agenda when Agenda is on', async () => {
+describe('an old link to this address', () => {
+  it("goes on to the Inbox (the Agenda's page) by itself when the Agenda is on, and Back does not lead here again", async () => {
     // Arrange
-    const w = await world();
+    const w = rowsWorld({ open: [KINDS.allow], ended: [] });
+    const home = daemonHomeHref('alpha');
+    window.history.replaceState(null, '', `${home}/asks`);
+    const steps = window.history.length;
+
+    // Act
     mounted = await mount(
       <RouterProvider>
         <WithAppHooks provided={AGENDA_ON}>
@@ -498,15 +538,10 @@ describe('Open Agenda', () => {
       </RouterProvider>,
     );
     await settle();
-    const home = daemonHomeHref('alpha');
-
-    // Act
-    const link = must(mounted.container.querySelector('a'), 'the Open Agenda link');
-    await interact(() => link.click());
-    await settle();
 
     // Assert
-    expect(link.textContent).toBe('Open Agenda');
     expect(window.location.pathname).toBe(`${home}/agenda`);
+    expect(window.history.length).toBe(steps);
+    expect(w.calls).toEqual([]);
   });
 });

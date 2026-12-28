@@ -987,7 +987,8 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     });
 
     expect(ended).toBe('session limit reached');
-    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
+    // Every place of the machine is taken: told at once, not dialled again four times.
+    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
     r.fx.layer.close();
   });
 
@@ -1130,7 +1131,7 @@ describe('the walk’s deadlines, winner and failures (R195 R196 R200 R212)', ()
     for (const failure of failures) expect(failure).toBeInstanceOf(Error);
     const choice = r.router.choice(r.fx.daemonId);
     expect(choice?.ok).toBe(false);
-    expect(choice?.passedOver.map(skip => skip.method.kind)).toEqual(['direct', 'webrtc', 'relay']);
+    expect(choice?.passedOver.map(skip => skip.method.kind)).toEqual(['direct', 'relay']);
     r.fx.layer.close();
   });
 });

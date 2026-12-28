@@ -62,7 +62,7 @@ test('V-0257 a missing required program fails; a missing capability or optional 
   expect(by('git')).toMatchObject({
     state: 'warn',
     requirement: 'capability',
-    fix: 'Worktrees, project inspection, and repository features are unavailable.',
+    fix: 'Branches, worktrees and pull requests are unavailable.',
   });
   expect(by('gh')).toMatchObject({
     state: 'warn',

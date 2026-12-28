@@ -9,6 +9,7 @@
  * `blocks` row says why).
  */
 import type { ConfigFileStatus, ConfigPort } from '@ferretry/kernel/contract';
+import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import {
   LOOP_CEILING_CONFIG,
   LOOP_PROJECTS_CONFIG,
@@ -124,7 +125,7 @@ export class Reconciler {
   async startGate(project: string): Promise<StartGate> {
     const halt = await this.store.halt();
     if (halt !== undefined)
-      return { open: false, reason: `all loops are halted (by ${halt.by}); \`fy loop halt --clear\` lifts it` };
+      return { open: false, reason: `all loops are halted (by ${halt.by}); \`${SHOWN_COMMANDS.loopHalt()}\` lifts it` };
     const scopes = [
       { scope: 'machine', what: 'loops.yaml', status: this.config.fileState(LOOP_CEILING_CONFIG) },
       {

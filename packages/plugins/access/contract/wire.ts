@@ -35,9 +35,9 @@ export const BuzzSchema = z.strictObject({
    */
   ferret: z.string().min(1).max(200).optional(),
   /**
-   * What the push is about, for the device's own filter and the worker's rules (a no-session kind: `pr`, `ci`, or
+   * What the push is about, for the device's own filter and the worker's rules (a no-session kind: `pr`, `ci`, `agenda`: an ask, or
    * `request`: a Request, which the worker never groups and keeps on screen until it is acted on). Absent: never hidden by kind.
    */
-  kind: z.enum(['pr', 'ci', 'request']).optional(),
+  kind: z.enum(['pr', 'ci', 'request', 'agenda']).optional(),
 });
 export type Buzz = z.infer<typeof BuzzSchema>;

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type RequestKind, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import type { InputRequest } from '../../../contract/index.ts';
+import { type InputRequest, InputRequestSchema, InputsChanged } from '../../../contract/index.ts';
 import {
   InputRequestSource,
   inputCard,
@@ -30,16 +30,17 @@ const codeCard = (patch: Partial<Record<string, unknown>> = {}): InputRequest =>
     ...patch,
   });
 
-function rig(open: readonly unknown[]) {
+function rig(open: readonly unknown[], ferrets: unknown = {}) {
   const calls: string[] = [];
   let changed: (() => void) | undefined;
   const client = {
     call: async (route: string) => {
       calls.push(route);
+      if (route === 'GET /v1/ferrets') return ferrets;
       return route === 'GET /v1/input-requests' ? { requests: open } : {};
     },
     subscribe: (event: unknown, listener: () => void) => {
-      expect(event).toBe(AsksChangedV2);
+      if (event !== AsksChangedV2) return () => undefined;
       changed = listener;
       return () => {
         changed = undefined;
@@ -73,7 +74,8 @@ describe('Vault’s request kind', () => {
     const kind = inputRequestKind(world.client as never);
     const cards = await kind.list();
     expect(cards.map(each => each.key)).toEqual([id('a'), id('c')]);
-    expect(world.calls).toEqual(['GET /v1/input-requests']);
+    // The list of requests, then the ferrets' names for the sign-in cards' titles (both quiet reads).
+    expect(world.calls).toEqual(['GET /v1/input-requests', 'GET /v1/ferrets']);
     let heard = 0;
     const stop = kind.subscribe?.(() => {
       heard += 1;
@@ -82,6 +84,25 @@ describe('Vault’s request kind', () => {
     expect(heard).toBe(1);
     stop?.();
     expect(world.listening()).toBe(false);
+  });
+
+  it('hears Vault’s own wake-up as well as the ask’s, since the ask is announced before the request is held, and stops with both', async () => {
+    const heard: unknown[] = [];
+    const listeners = new Map<unknown, () => void>();
+    const client = {
+      subscribe: (event: unknown, listener: () => void) => {
+        listeners.set(event, listener);
+        return () => listeners.delete(event);
+      },
+    } as never;
+    const kind = inputRequestKind(client);
+    const stop = kind.subscribe?.(() => heard.push('read'));
+    expect([...listeners.keys()]).toEqual([AsksChangedV2, InputsChanged]);
+    listeners.get(AsksChangedV2)?.();
+    listeners.get(InputsChanged)?.();
+    expect(heard).toHaveLength(2);
+    stop?.();
+    expect(listeners.size).toBe(0);
   });
 
   it('has the machine look at the target again when asked to observe', async () => {
@@ -142,5 +163,47 @@ describe('the vault’s shell hooks', () => {
     const again = await mount(<Elsewhere />);
     await again.unmount();
     expect(other.at(-1)).toEqual([]);
+  });
+});
+
+describe('Vault’s request kind: a sign-in in the dialog', () => {
+  const signInCard = (): InputRequest =>
+    InputRequestSchema.parse({
+      ...terminalRequest({ id: id('d'), agendaItemId: 'A11' }),
+      target: { kind: 'sign-in', key: 'run' },
+      prompt: 'Sign in',
+      observed: undefined,
+      fields: [{ id: 'code', label: 'Code', sensitivity: 'secret' }],
+      signIn: {
+        start: 'https://login.example.com',
+        mode: 'steps',
+        phase: 'ask',
+        steps: [{ origin: 'https://login.example.com', kind: 'code', state: 'now' }],
+      },
+    });
+
+  it('should title a sign-in "signs in" at every step, not "needs a password", with the ferret name when there is one', () => {
+    const { client } = rig([]);
+    expect(inputCard(client, signInCard()).title).toMatch(/A11 · The ferret signs in$/);
+    expect(inputCard(client, signInCard(), 'Tal').title).toMatch(/A11 · Tal signs in$/);
+    expect(inputCard(client, secretCard()).title).toContain('needs');
+  });
+
+  it('should read the ferret names once and give the card its name, in its title and in the sentence under a box', async () => {
+    const request = signInCard();
+    const { client } = rig([request], [{ id: request.sessionId, name: 'tal' }]);
+    const [card] = await inputRequestKind(client).list();
+    expect(card?.title).toMatch(/A11 · Tal signs in$/);
+    const { container } = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    await settle();
+    expect(container.textContent).toContain('Tal never sees your code.');
+  });
+
+  it('should name the card "The ferret" when the list of ferrets cannot be read or has no name for it', async () => {
+    const request = signInCard();
+    const broken = rig([request], 'not a list');
+    expect((await inputRequestKind(broken.client).list())[0]?.title).toMatch(/A11 · The ferret signs in$/);
+    const stranger = rig([request], [{ id: 'other', name: 'tal' }]);
+    expect((await inputRequestKind(stranger.client).list())[0]?.title).toMatch(/A11 · The ferret signs in$/);
   });
 });

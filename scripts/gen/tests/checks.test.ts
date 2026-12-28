@@ -9,7 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
-import { type Finding, buildGraph, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
+import {
+  type Finding,
+  buildGraph,
+  chatSetClosedFindings,
+  chatSetServesFindings,
+  startsOffClosedFindings,
+} from '../lib/graph.ts';
 import { loadManifests, loadWorkspace } from '../lib/workspace.ts';
 import { check as actRunner } from '../../validate/act-runner.ts';
 import { appHookFindings } from '../../validate/app-hooks.ts';
@@ -26,7 +32,7 @@ import {
   readBaseSnapshot,
   routeSecurityFindings,
 } from '../../validate/route-security.ts';
-import { check as glossary, glossaryFindings } from '../../validate/glossary.ts';
+import { check as glossary, glossaryFindings, PLACE_EXCEPTIONS } from '../../validate/glossary.ts';
 import {
   check as guarantees,
   enforcerSymbols,
@@ -399,6 +405,44 @@ describe('chat-set-closed', () => {
     expect(messages([...chatSetClosedFindings(graph), ...chatSetServesFindings(graph)])).toBe('');
     // It loads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
   }, 60_000);
+});
+
+describe('starts-off-closed', () => {
+  const found = async (f: Fixture) =>
+    messages(startsOffClosedFindings((await contextFor(f.root, NO_BASE).model()).graph));
+  const alpha = (extra: string) => ({
+    id: 'alpha',
+    contract: portContract('alpha'),
+    manifestImports: `import { alphaPort } from './contract/index.ts';`,
+    manifest: `${extra}  provides: { alpha: alphaPort },`,
+  });
+  const beta = (extra: string, section = 'needs') => ({
+    id: 'beta',
+    manifestImports: `import { alphaPort } from '../alpha/contract/index.ts';`,
+    manifest: `${extra}  ${section}: { alpha: alphaPort },`,
+  });
+  const pending = { pending: ['alpha', 'beta'] };
+  test('planted: a plugin that starts on needs one that starts off', async () => {
+    expect(await found(ws([alpha('  startsOff: true,\n'), beta('')], pending))).toBe(
+      'beta: needs "alpha", provided by alpha, which starts off',
+    );
+  });
+  test('using it, or needing it while starting off too, passes; so does a plugin that starts off and needs one that starts on', async () => {
+    expect(await found(ws([alpha('  startsOff: true,\n'), beta('', 'uses')], pending))).toBe('');
+    expect(await found(ws([alpha('  startsOff: true,\n'), beta('  startsOff: true,\n')], pending))).toBe('');
+    expect(await found(ws([alpha(''), beta('  startsOff: true,\n')], pending))).toBe('');
+  });
+  test('planted: a core piece and a chat-set plugin cannot start off', async () => {
+    const f = ws(
+      [{ id: 'gate', core: true, manifest: '  startsOff: true,' }, alpha('  startsOff: true,\n  chatSet: true,\n')],
+      {
+        pending: ['gate', 'alpha'],
+      },
+    );
+    const text = await found(f);
+    expect(text).toContain('gate: is core, which is always on: it cannot start off');
+    expect(text).toContain('alpha: is in the chat set, which simple mode keeps on: it cannot start off');
+  });
 });
 
 // ─── import checks ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1136,6 +1180,15 @@ describe('words and glossary', () => {
   });
 });
 
+describe('glossary place exceptions', () => {
+  const index = new Map([['status', 'sitrep']]);
+  test('only the label of the Status screen of Usage carries the banned word, and the word stays banned everywhere else', () => {
+    expect([...PLACE_EXCEPTIONS]).toEqual([['usage screen status', 'Status']]);
+    expect(glossaryFindings('usage screen insights', 'Status', index).length).toBe(1);
+    expect(glossaryFindings('ferrets verb x', "a ferret's whole status", index).length).toBe(1);
+  });
+});
+
 describe('glossary phrase exceptions', () => {
   const index = new Map([
     ['proxy', 'relay'],
@@ -1254,6 +1307,52 @@ describe('route-security', () => {
     expect(messages(routeSecurityFindings(snapshot, now, []))).toContain(
       `route POST /v1/c: loosened against ${S}: demand`,
     );
+  });
+  test('planted: grantOnly added to a demand that asked for a passkey is a loosening; added where there was no demand it is a tightening', () => {
+    const now = [
+      snapshot[0]!,
+      snapshot[1]!,
+      { ...snapshot[2]!, demand: { capability: 'fleet', axis: 'configure', grantOnly: true } },
+      snapshot[3]!,
+    ];
+    expect(messages(routeSecurityFindings(snapshot, now, []))).toContain(
+      `route POST /v1/c: loosened against ${S}: demand`,
+    );
+    const open = [{ table: 'route' as const, key: 'POST /v1/open', minimum: 'operator', caller: 'any', guard: 'none' }];
+    const answered = [
+      {
+        ...open[0]!,
+        capability: { capability: 'fleet', axis: 'configure' },
+        demand: { capability: 'fleet', axis: 'configure', grantOnly: true },
+      },
+    ];
+    expect(messages(looseningFindings(open, answered, 'origin/base', []))).toBe('');
+  });
+  test('a passkey demand that now names its one act is a tightening, and nothing else about a demand is', () => {
+    const asks = { capability: 'fleet', axis: 'configure' };
+    const named = { ...asks, act: 'loosen-config' };
+    const judge = (before: object | undefined, after: object | undefined) => {
+      const row = { table: 'route' as const, key: 'POST /v1/c', guard: 'none', capability: asks };
+      return messages(looseningFindings([{ ...row, demand: before }], [{ ...row, demand: after }], 'origin/base', []));
+    };
+    expect(judge(asks, named)).toBe('');
+    const red = 'route POST /v1/c: loosened against origin/base: demand';
+    const refused: readonly (readonly [string, object | undefined, object | undefined])[] = [
+      ['the act removed', named, asks],
+      ['the act swapped for another', named, { ...asks, act: 'add-device' }],
+      ['the act without a name', asks, { ...asks, act: '' }],
+      ['the passkey dropped with the act named', asks, { ...named, grantOnly: true }],
+      ['a narrowing with the act named', asks, { ...named, narrowing: true }],
+      ['the proof left to the handler', asks, { ...named, boundProof: true }],
+      ['the owner’s switch may skip it', asks, { ...named, promptsAsUse: true }],
+      ['another capability', asks, { ...named, capability: 'terminal' }],
+      ['another axis', asks, { ...named, axis: 'use' }],
+      ['a use that names an act', { ...asks, axis: 'use' }, { ...named, axis: 'use' }],
+      ['a demand that asked for no passkey', { ...asks, grantOnly: true }, { ...named, grantOnly: true }],
+      ['no demand any more', asks, undefined],
+    ];
+    for (const [what, before, after] of refused)
+      expect([what, judge(before, after)]).toEqual([what, expect.stringContaining(red)]);
   });
   test('the base snapshot catches a loosening that was also written into the committed snapshot', () => {
     const now = [{ ...snapshot[0]!, minimum: 'authenticated' }];

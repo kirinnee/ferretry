@@ -8,13 +8,16 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import type { PanelProps, PluginClient, RendererProps, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
 import manifest from '../../../manifest.ts';
 import app from '../../../app/index.ts';
 import { NO_BOARD_FILTERS, boardFiltersToSearch, parseBoardFilters } from '../../../app/lib/board-model.ts';
 import { parseWorkName } from '../../../app/lib/task-name.ts';
-import { boardTaskPath, boardPath, taskPagePath } from '../../../app/lib/paths.ts';
+import { taskSaid } from '../../../app/lib/task-table.ts';
+import { boardPath, taskPagePath } from '../../../app/lib/paths.ts';
 import { BoardFilterSheet } from '../../../app/views/board-filters.tsx';
 import { TaskName } from '../../../app/views/task-name.tsx';
 import { boardTask, COUNTS, PROJECT } from '../app/board-support.ts';
@@ -158,6 +161,8 @@ describe('the app half the shell builds', () => {
       'card-progress',
       'cards-of-ferret',
       'decision-action',
+      'ferret-work-mode',
+      'item-work',
       'topic-health',
       'topic-tasks',
     ]);
@@ -204,9 +209,13 @@ describe('the app half the shell builds', () => {
         'the Board settings switch',
       );
       root.querySelector<HTMLElement>('[role="switch"]')?.click();
-      await new Promise(resolve => setTimeout(resolve, 50));
-      expect(root.textContent).toContain(
-        'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+      await settleUntil(
+        () =>
+          root.textContent?.includes(
+            'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+          ) === true,
+        () => `the change is said to be held; drew: ${root.textContent ?? ''}`,
+        interact,
       );
     } finally {
       putOutcome = 'applied';
@@ -231,6 +240,59 @@ describe('the app half the shell builds', () => {
     expect(globalThis.location.pathname).toBe(taskPagePath('F1'));
     globalThis.history.replaceState(null, '', before);
     await view?.unmount();
+  });
+
+  it('S-0298 feature board: a place that names a task gets the link by its title; the code stays where only the code is written', async () => {
+    const named = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F1', as: 'title' } },
+      node => node.querySelector('a') !== null,
+      'the link by the title',
+    );
+    expect(named.textContent).toBe('Fix the scroller');
+    expect(named.querySelector('a')?.getAttribute('href')).toBe(taskPagePath('F1'));
+    await view?.unmount();
+
+    const coded = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F1' } },
+      node => node.querySelector('a') !== null,
+      'the link by the code',
+    );
+    expect(coded.textContent).toBe('&F1');
+    await view?.unmount();
+
+    // A task this machine does not have: nothing is made up, the code is all there is.
+    const unknown = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F404', as: 'title' } },
+      node => (node.textContent ?? '').includes('F404'),
+      'the unknown task as plain text',
+    );
+    expect(unknown.querySelector('a')).toBeNull();
+    expect(unknown.textContent).toBe('&F404');
+  });
+
+  it('S-0298 feature board: a list of tasks gets the Table’s own line, and one that is not there says so on its line', async () => {
+    const line = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F1', as: 'row' } },
+      node => node.querySelector('a.fy-table__line') !== null,
+      'the line of the task',
+    );
+    expect(line.querySelector('.fy-table__name')?.textContent).toBe('Fix the scroller');
+    expect(line.querySelector('.fy-table__status')?.textContent).toBe(taskSaid(must(TASKS[0], 'F1')).words);
+    expect(line.querySelector('a')?.getAttribute('href')).toBe(taskPagePath('F1'));
+    await view?.unmount();
+
+    const gone = await draw<RendererProps>(
+      half?.renderers['reference:&'],
+      { value: { id: 'F404', as: 'row' } },
+      node => node.querySelector('[role="note"]') !== null && !(node.textContent ?? '').startsWith('Reading'),
+      'the line of a task that is not there',
+    );
+    expect(gone.querySelector('a')).toBeNull();
+    expect(gone.textContent).toContain('&F404');
   });
 
   it('S-0298 feature board: a card or board block of a chat draws the real card and its lane, named by the ferret', async () => {
@@ -320,8 +382,13 @@ describe('the app half the shell builds', () => {
 describe('the old card address', () => {
   it('O18 /card/<id> shows the task and moves the address to /task/<id>: links in old transcripts keep working', async () => {
     await at('/d/studio/card/F1');
+    const Card = half?.screens.card as FunctionComponent<ScreenProps>;
     const root = await draw<ScreenProps>(
-      half?.screens.card,
+      (props: ScreenProps) => (
+        <RouterProvider>
+          <Card {...props} />
+        </RouterProvider>
+      ),
       { params: { id: 'F1' } },
       node => (node.textContent ?? '').includes('Fix the scroller'),
       'the task page of F1, reached by its old address',
@@ -343,31 +410,32 @@ describe('the board page and its views', () => {
   it('S-0038 BoardPage: the board screen draws the page with its view tabs', async () => {
     const root = await drawBoard();
     expect(root.querySelector('h1')).not.toBeNull();
-    expect(root.querySelectorAll('[data-view-tab]').length).toBeGreaterThan(0);
+    expect(root.querySelectorAll('[data-view-tab]')).toHaveLength(3);
   });
 
-  it('W-89 BoardPage: the one project is named with its count, and a line says what the view is', async () => {
+  it('W-89 BoardPage: the one project is named with its count, and the tab says what the view is', async () => {
     const root = await drawBoard();
     expect(root.querySelector('.fy-board-project__name')).not.toBeNull();
     expect(root.querySelector('.fy-board-project__count')?.textContent).toMatch(/^\d+ tasks?$/);
-    expect(root.querySelector('[data-board-hint="kanban"]')?.textContent).toContain('Each project is a row');
-    expect(root.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one table');
+    expect(root.querySelector('[data-board-hint]')).toBeNull();
+    expect(root.querySelector('[data-view-tab="kanban"]')?.getAttribute('title')).toContain('Each project is a row');
+    expect(root.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one list');
   });
 
   it('S-0124 KanbanView: the default view is lanes of cards', async () => {
     const root = await drawBoard();
-    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('New');
+    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('Triage');
   });
 
-  it('S-0266 TableView S-0263 SummaryRowView: ?view=list draws the summary rows', async () => {
+  it('S-0266 BoardList: ?view=list draws the List, one line a task, grouped by stage', async () => {
     await at('/d/studio/board?view=list');
     const root = await draw<ScreenProps>(
       half?.screens.board,
       { params: {} },
-      node => node.querySelector('.fy-board-summary__row') !== null,
-      'the summary rows',
+      node => node.querySelector('.fy-board-list__row') !== null,
+      'the list rows',
     );
-    expect(root.querySelector('.fy-board-summary__head')).not.toBeNull();
+    expect(root.querySelector('.fy-board-list__head')).not.toBeNull();
   });
 
   it('S-0273 TreeView: ?view=tree indents a child under its lead', async () => {
@@ -462,6 +530,37 @@ describe('the board page and its views', () => {
   });
 });
 
+describe('a board file another version wrote', () => {
+  const refusedWith = (message: string): PluginClient =>
+    ({
+      call: async () => {
+        throw Object.assign(new Error(message), { status: 503, code: 'unavailable' });
+      },
+      subscribe: () => () => undefined,
+    }) as unknown as PluginClient;
+  const sideTab = async (message: string) => {
+    const own = app.build?.({ manifest, client: refusedWith(message) });
+    return await draw<PanelProps>(
+      own?.panels['cards-of-ferret'],
+      { subject: LEAD },
+      node => (node.textContent ?? '') !== '',
+      'the side tab said something',
+    );
+  };
+
+  it('BoardSideTab: "changed by another version" words from the daemon are shown as they are, not "could not be read"', async () => {
+    const root = await sideTab(NEWER_FILE_WORDS);
+    const alert = root.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(alert).toContain(NEWER_FILE_WORDS);
+    expect(alert).not.toContain('could not be read');
+  });
+
+  it('BoardSideTab: any other 503 keeps the old words', async () => {
+    const root = await sideTab('the board cannot be reached right now');
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('The board could not be read');
+  });
+});
+
 describe('the lane editor and the board switch', () => {
   it('S-0041 BoardSwitchView: whether a project uses the board is Board’s route, read and put by the Projects app', () => {
     const routes = (manifest.actions?.routes ?? []).map(route => route.key);
@@ -486,14 +585,12 @@ describe('words and routes', () => {
     expect(boardPath()).toBe('/d/studio/board');
   });
 
-  it('S-0367 daemonBoardCardPath: a card id after /board opens that card; /card/<id> is its own page', () => {
-    expect(boardTaskPath(undefined, 'F12')).toBe('/board/F12');
+  it('S-0367 daemonBoardCardPath: a card has a page of its own', () => {
     expect(taskPagePath('F12')).toBe('/task/F12');
   });
 
-  it('S-0367 daemonBoardCardPath: both are per daemon, so under /d/<daemon>/ on a daemon address', async () => {
+  it('S-0367 daemonBoardCardPath: it is per daemon, so under /d/<daemon>/ on a daemon address', async () => {
     await at('/d/studio/board/F1');
-    expect(boardTaskPath(undefined, 'F12')).toBe('/d/studio/board/F12');
     expect(taskPagePath('F12')).toBe('/d/studio/task/F12');
   });
 

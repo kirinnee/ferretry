@@ -227,3 +227,54 @@ test('a fleet.use grant that comes back asks the refused stream again, once', as
   expect(sync?.mode()).toBe('sync');
   expect(syncSockets(transport)).toHaveLength(2);
 });
+
+test('a page with no Device Sync on it learns the lock from its refused feed: reachable with Unlock, not "Offline"', async () => {
+  const handler = {
+    need: (refusal: { status: number }) => (refusal.status === 401 ? ({ kind: 'unlock' } as const) : undefined),
+    confirm: async () => true,
+    ask: async () => false,
+    focus: () => undefined,
+    locked: () => [],
+    subscribe: () => () => undefined,
+  };
+  const { runtime, transport } = rig(live, false, () => ({ handler, Prompts: () => null }) as never);
+  runtime.connection('d1');
+  await settle();
+  expect(runtime.online('d1')).toBe(false); // the feed has not opened: what a phone's Settings page saw for ever
+  transport.refuseFeed({ status: 401, body: { code: 'unlock_required' } });
+  expect(runtime.unaskedNeed('d1')).toEqual({ kind: 'unlock' });
+  expect(runtime.online('d1')).toBe(true);
+  expect(await runtime.confirmUnasked('d1')).toBe(true);
+  expect(runtime.unaskedNeed('d1')).toBeUndefined();
+});
+
+test('a locked machine that sent an empty list offers no Unlock, which would lead nowhere; with its list back it does', async () => {
+  let entries: SurfaceEntry[] = [];
+  const handler = {
+    need: (refusal: { status: number }) => (refusal.status === 401 ? ({ kind: 'unlock' } as const) : undefined),
+    confirm: async () => true,
+    ask: async () => false,
+    focus: () => undefined,
+    locked: () => [],
+    subscribe: () => () => undefined,
+  };
+  const { runtime, transport } = rig(
+    request =>
+      request.path === '/v1/plugins'
+        ? json(inventoryOf(entries))
+        : request.path === '/v1/grants'
+          ? json({ code: 'unlock_required' }, 401) // a locked machine refuses this read too
+          : live(request),
+    false,
+    () => ({ handler, Prompts: () => null }) as never,
+  );
+  runtime.connection('d1');
+  await settle();
+  transport.refuseFeed({ status: 401, body: { code: 'unlock_required' } });
+  expect(runtime.unaskedNeed('d1')).toBeUndefined();
+  expect(runtime.online('d1')).toBe(true); // it answered: never "Offline"
+  entries = surfaces;
+  transport.reconnect();
+  await settle();
+  expect(runtime.unaskedNeed('d1')).toEqual({ kind: 'unlock' });
+});

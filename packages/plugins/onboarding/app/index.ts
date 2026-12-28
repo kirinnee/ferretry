@@ -29,6 +29,8 @@ const shellPanel =
       | 'createSignInPanel'
       | 'createPermissionsPanel'
       | 'createHostToolsPanel'
+      | 'createToolsLinePanel'
+      | 'createTunnelProgramPanel'
       | 'createMcpPanel',
   ) =>
   (client: PluginClient): AppComponent<PanelProps> =>
@@ -39,6 +41,11 @@ const shellPanel =
 const stepperPanel = (client: PluginClient): AppComponent<PanelProps> =>
   lazyComponent<PanelProps>(async () =>
     ((await loadViews()).createStepperPanel as (client: PluginClient) => AppComponent<PanelProps>)(client),
+  );
+
+const toolsTab = (client: PluginClient): AppComponent<SettingsProps> =>
+  lazyComponent<SettingsProps>(async () =>
+    ((await loadViews()).createToolsTab as (client: PluginClient) => AppComponent<SettingsProps>)(client),
   );
 
 const setupTab = (client: PluginClient): AppComponent<SettingsProps> =>
@@ -69,10 +76,14 @@ export default provideToShell(
           'name-step': forSubject('onboarding.name', shellPanel('createNamePanel')(client)),
           'permissions-step': forSubject('onboarding.permissions', shellPanel('createPermissionsPanel')(client)),
           'host-tools-step': forSubject('onboarding.host-tools', shellPanel('createHostToolsPanel')(client)),
+          // A computer's first page: no ferret can start while tmux is missing (one line, gone when tmux is there).
+          'tools-line': shellPanel('createToolsLinePanel')(client),
+          // On Connections' card, where the tunnel lacks its program.
+          'tunnel-program': shellPanel('createTunnelProgramPanel')(client),
           'appearance-step': forSubject('onboarding.appearance', shellPanel('createAppearancePanel')(client)),
           'mcp-step': forSubject('onboarding.mcp', shellPanel('createMcpPanel')(client)),
         },
-        settings: { setup: setupTab(client) },
+        settings: { setup: setupTab(client), tools: toolsTab(client) },
         renderers: {},
       };
     },

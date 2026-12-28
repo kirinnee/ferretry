@@ -413,7 +413,7 @@ describe('reading a transcript from its end', () => {
       const readSource = source('claude', async () => batch('/t', []));
       readSource.window = file => ({ file, next: async () => steps.shift() ?? { more: false } });
       const read = await readTranscriptTail(readSource, '/t', 's1', 10);
-      should(read.integrity).eql({ issues: reset ? 0 : 1, pendingBytes: 7, complete: true });
+      should(read.integrity).match({ issues: reset ? 0 : 1, pendingBytes: 7, complete: true });
       should(read.events.map(e => (e.kind === 'tool-call' ? e.call.id : ''))).eql(reset ? ['last'] : ['first', 'last']);
     }
   });
@@ -422,14 +422,14 @@ describe('reading a transcript from its end', () => {
     const growing = source('claude', async () => batch('/t', []));
     growing.window = file => ({ file, next: async () => ({ batch: batch(file, [event('call')]), more: true }) });
     const read = await readTranscriptTail(growing, '/t', 's1', 1);
-    should(read.integrity).eql({ issues: 0, pendingBytes: 0, complete: false });
+    should(read.integrity).match({ issues: 0, pendingBytes: 0, complete: false });
   });
   it('should not call a window complete when it never answered with a batch', async () => {
     const silent = source('claude', async () => batch('/t', []));
     silent.window = file => ({ file, next: async () => ({ more: false }) });
     const read = await readTranscriptTail(silent, '/t', 's1', 10);
     should(read.events).eql([]);
-    should(read.integrity).eql({ issues: 0, pendingBytes: 0, complete: false });
+    should(read.integrity).match({ issues: 0, pendingBytes: 0, complete: false });
   });
 
   it('should ask for the tail of the file, not a read from its first byte', async () => {

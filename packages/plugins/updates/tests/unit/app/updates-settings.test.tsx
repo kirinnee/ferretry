@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { BuildStanding } from '@ferretry/app';
+import type { BuildStanding, UpdateDoorHold } from '@ferretry/app';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DaemonUpdateViewSchema, planUpdate } from '../../../contract/index.ts';
-import { UpdatesView } from '../../../app/views/updates-settings.tsx';
+import { UpdatesView, UpdatesWaiting } from '../../../app/views/updates-settings.tsx';
 
 const LATEST = { version: '4.29.0', url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.29.0' };
 const standalone = { kind: 'standalone', directory: '/opt/ferretry' } as const;
@@ -50,8 +50,48 @@ describe('Settings › Updates', () => {
   test('a daemon that has never checked says so, and a refusal note is shown', () => {
     const markup = html({ available: false, check: { state: 'never' } }, 'Waiting for your confirmation: x.');
     expect(markup).toContain('Not checked');
-    expect(markup).toContain('Not checked yet');
+    // Said once (the badge and the sentence), not again as "Last checked: Not checked yet" and a newest release of "Unknown".
+    expect(markup).toContain('This computer has not looked for a newer version yet.');
+    expect(markup).not.toContain('Not checked yet');
+    expect(markup).not.toContain('Newest release');
     expect(markup).toContain('Waiting for your confirmation: x.');
+  });
+});
+
+describe('Settings › Updates › no release yet', () => {
+  const none = (extra: Record<string, unknown> = {}) =>
+    html({
+      current: '5.0.0',
+      available: false,
+      check: {
+        state: 'failed',
+        checkedAt: '2026-10-18T09:00:00.000Z',
+        reason: 'No 5.x release found yet. This looks like a test build.',
+        ...extra,
+      },
+    });
+  test('the status hint is the sentence, the badge says No release yet, the newest is None yet, no "check failed"', () => {
+    const markup = none();
+    expect(markup).toContain('No 5.x release found yet. This looks like a test build.');
+    expect(markup).toContain('No release yet');
+    expect(markup).toContain('None yet');
+    expect(markup).not.toContain('Check failed');
+    expect(markup).not.toContain('the check failed');
+    expect(markup).not.toContain('Newest release</span>Unknown');
+  });
+  test('a real failure keeps its words', () => {
+    const markup = html({
+      available: false,
+      check: { state: 'failed', checkedAt: '2026-10-18T09:00:00.000Z', reason: 'GitHub answered 403' },
+    });
+    expect(markup).toContain('Check failed');
+    expect(markup).toContain('the check failed');
+    expect(markup).toContain('Unknown');
+  });
+  test('with an earlier good answer everything stays as it was', () => {
+    const markup = none({ lastKnown: { checkedAt: '2026-10-17T09:00:00.000Z', latest: LATEST } });
+    expect(markup).toContain('Check failed');
+    expect(markup).not.toContain('No release yet');
   });
 });
 
@@ -97,5 +137,61 @@ describe('Settings › Updates › This app', () => {
     expect(withApp(undefined, stamped('same-build'))).toContain('Unknown');
     expect(withApp('not-a-version', stamped('reload-app'))).toContain('Cannot compare');
     expect(withApp('4.28.0', undefined)).toContain('Cannot compare');
+  });
+});
+
+describe('Settings › Updates › while the page cannot be read yet (a locked browser, or one that never made a passkey)', () => {
+  const door = (can: 'press' | 'line', behind: boolean | null, phase: UpdateDoorHold['view']['phase'] = 'open') =>
+    ({
+      press: () => {},
+      view: {
+        door: { door: 1, can, way: 'installer', behind, running: false, last: null },
+        phase,
+        down: false,
+        slow: false,
+        note: undefined,
+      },
+    }) as UpdateDoorHold;
+  const waiting = (hold: UpdateDoorHold | undefined, readError: string | null = null) =>
+    renderToStaticMarkup(<UpdatesWaiting door={hold} readError={readError} />);
+
+  test('behind: the one press stands in place of "Reading…" for ever, and nothing else of the page is drawn', () => {
+    const markup = waiting(door('press', true));
+    expect(markup).toContain('Update now');
+    expect(markup).toContain('data-updates-waiting-press');
+    expect(markup).not.toContain('Reading the update state');
+    expect(markup).not.toContain('Installed via');
+  });
+  test('behind, and the read was refused in words: the words stay and the press is there too', () => {
+    const markup = waiting(door('press', true), 'This machine is locked.');
+    expect(markup).toContain('This machine is locked.');
+    expect(markup).toContain('Update now');
+  });
+  test('a press under way stays drawn, though the computer is no longer behind', () => {
+    expect(waiting(door('press', false, 'updating'))).toContain('Updating…');
+  });
+  test('up to date (also right after an update): one line says so, not "Reading…" for ever, and there is no button', () => {
+    const markup = waiting(door('press', false));
+    expect(markup).toContain('This computer has the newest version.');
+    expect(markup).not.toContain('Reading the update state');
+    expect(markup).not.toContain('Update now');
+  });
+  test('a door that cannot say whether a newer version is there: one line says so, and there is no button', () => {
+    const markup = waiting(door('press', null));
+    expect(markup).toContain('Could not see yet whether a newer version is there.');
+    expect(markup).not.toContain('Reading the update state');
+    expect(markup).not.toContain('Update now');
+  });
+  test('a door that cannot press, no door, an unknown answer and a door still being asked add nothing: the page waits as before', () => {
+    for (const hold of [
+      door('line', true),
+      undefined,
+      { ...door('press', true), view: { ...door('press', true).view, phase: 'looking' as const, door: undefined } },
+    ]) {
+      const markup = waiting(hold);
+      expect(markup).toContain('Reading the update state');
+      expect(markup).not.toContain('Update now');
+      expect(markup).not.toContain('data-updates-waiting-press');
+    }
   });
 });

@@ -14,13 +14,13 @@ import {
   type RunSpec,
   type TailFileHarness,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpDirectSwitch, acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
 import { antigravityProtocolFact, antigravityRunnerFor, HOST_LOGIN_LINKED } from './lib/channel.ts';
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
-import { antigravityModels, modelChoice, modelSlug } from './lib/models.ts';
+import { antigravityModels, antigravityOptionNames, modelChoice, modelSlug } from './lib/models.ts';
 import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
 import { antigravityLoginEnded, antigravityScreen } from './lib/screen.ts';
 
@@ -44,6 +44,12 @@ const RUNNER_FOR_DEADLINE = milliseconds(1_500);
 export const ANTIGRAVITY_NOT_SIGNED_IN =
   'Antigravity is not signed in on this machine; press Sign in with Google in Settings › Logins, then start the ferret again.';
 
+/**
+ * What a ferret whose pane shows agy's own "not signed in" screen says: the person's sign-in on this computer is no longer good (a renewal
+ * by another ferret may, or may not, have ended it: that is NOT KNOWN, README), and the ordinary sign-in button is the way back.
+ */
+export const ANTIGRAVITY_SIGNED_OUT = 'Antigravity is signed out on this computer. Sign in again.';
+
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
 
@@ -55,6 +61,11 @@ export function antigravityHarness(
   channel?: AntigravityChannelSource,
   /** Whether an ACP ferret can sign in through the host login link (`HOST_LOGIN_LINKED`); tests name it. */
   hostLoginLinked: boolean = HOST_LOGIN_LINKED,
+  /**
+   * The one true sign that this machine is signed in: agy's own `usage` command answered with a limit (it spends nothing and no file of
+   * the person's home is opened). `yes` only then; every other answer is `unknown`, never `no` and never a guess of `yes`.
+   */
+  signedLook?: () => Promise<'yes' | 'unknown'>,
 ): Harness & TailFileHarness {
   const protocol = antigravityProtocolFact(hostLoginLinked);
   const homes = antigravityHomes(kernel);
@@ -131,6 +142,8 @@ export function antigravityHarness(
       mcpServers: [],
       resume: 'session/resume',
       permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+      // The only agent held so far. Another harness says it only after its own try with the real agent.
+      runsOn: true,
       ...(choice === undefined ? {} : { config: choice }),
     };
     const run: RunSpec = {
@@ -216,7 +229,7 @@ export function antigravityHarness(
     },
     screenReader: antigravityScreen,
     startFailure: screen =>
-      antigravityLoginEnded(stripVTControlCharacters(screen)) === undefined ? undefined : ANTIGRAVITY_NOT_SIGNED_IN,
+      antigravityLoginEnded(stripVTControlCharacters(screen)) === undefined ? undefined : ANTIGRAVITY_SIGNED_OUT,
     facts: { ...ANTIGRAVITY_FACTS, protocol },
     stagesRelaunch: true,
     // No login kind: the sign-in is the machine's own (`runtime.signIn`), so nothing is accepted from Logins.
@@ -226,19 +239,27 @@ export function antigravityHarness(
         return config().binary ?? 'agy';
       },
       signIn: 'machine',
+      // No file of the person's own home is opened here (only Runtimes and Logins may: harnessFileGrant). The sign is agy's own `usage` command:
+      // a limit it answers with means the machine is signed in. Without that answer the page cannot tell and says so.
+      signedIn: async () => (signedLook === undefined ? 'unknown' : await signedLook()),
       homeEnv: ANTIGRAVITY_HOME_ENV,
       detect: discover,
       // No package manager here, on purpose: setup downloads the pinned tarball and runs nothing from it. It never signs in:
       // agy's own sign-in is the person's press (`signIn: 'machine'`).
       installer: {
         command: `download Antigravity ${ANTIGRAVITY_VERSION} from ${ANTIGRAVITY_RELEASE_HOST} (size and SHA-256 are checked first; the vendor's install script never runs)`,
-        run: async () => {
+        run: async onBytes => {
           // A program that does not report exactly the pinned version (a musl host, a wrong CPU) is checked as a CANDIDATE
           // and never promoted to the path discovery reads, so an earlier install survives and nothing wrong is found later.
-          const done = await install(kernel, ANTIGRAVITY_PROGRAM, {
-            accept: async candidate => (await versionOf(candidate))?.version === ANTIGRAVITY_VERSION,
-            refusal: `The pinned Antigravity ${ANTIGRAVITY_VERSION} does not run on this machine.`,
-          });
+          const done = await install(
+            kernel,
+            ANTIGRAVITY_PROGRAM,
+            {
+              accept: async candidate => (await versionOf(candidate))?.version === ANTIGRAVITY_VERSION,
+              refusal: `The pinned Antigravity ${ANTIGRAVITY_VERSION} does not run on this machine.`,
+            },
+            onBytes,
+          );
           return done.installed ? { installed: true } : done;
         },
       },
@@ -276,6 +297,8 @@ export function antigravityHarness(
     // Over ACP the transcript is Ferretry's own `acp-v1` record of the session; a pane's conversation is not readable (empty answers, not guesses).
     // A pane ferret has no record file (and nothing else the Tail could read), so it has none here.
     tailFile: ferret => acpTailFile(acp(), ferret),
+    // The model and its effort of a running ACP ferret are agy's own options (a pane ferret is restarted instead: no live agent here).
+    directSwitch: acpDirectSwitch(acp, antigravityOptionNames),
     ...acpHarnessReaders(kernel, acp),
     // agy's own conversations live in each ferret's private home; none is the owner's own history to import.
     conversations: { list: async () => [] },

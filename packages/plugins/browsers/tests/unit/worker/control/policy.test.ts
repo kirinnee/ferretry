@@ -121,7 +121,9 @@ describe('browser control policy', () => {
     should(chromeInstallCommand('linux', has('dnf'))).equal('sudo dnf install -y chromium');
     should(chromeInstallCommand('linux', has('pacman'))).equal('sudo pacman -S --noconfirm chromium');
     should(chromeInstallCommand('linux', has('zypper'))).equal('sudo zypper install -y chromium');
-    should(chromeInstallCommand('linux', has('nix'))).equal('nix profile install nixpkgs#chromium');
+    should(chromeInstallCommand('linux', has('nix'))).equal(
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#chromium"',
+    );
     should(chromeInstallCommand('linux', has())).be.undefined();
   });
 
@@ -143,13 +145,13 @@ describe('browser control policy', () => {
         selectChromeExecutable('linux', undefined, () => false, { available: command => command === 'apt-get' }),
       ),
     ).equal(
-      'Chrome is not installed on this machine: install it with `sudo apt-get install -y chromium`, or set FY_CHROME_BIN to the path of a Chrome or Chromium program named one of "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "Google Chrome", "Chromium".',
+      'Chrome is not installed on this machine: open Settings, Computer tools (it installs Chrome for you, or shows the line to run), or run `sudo apt-get install -y chromium`, or set FY_CHROME_BIN to the path of a Chrome or Chromium program named one of "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "Google Chrome", "Chromium".',
     );
     should(refusal(() => selectChromeExecutable('darwin', undefined, () => false))).containEql(
       '`brew install --cask google-chrome`',
     );
     should(refusal(() => selectChromeExecutable('linux', undefined, () => false))).equal(
-      'Chrome is not installed on this machine: install Google Chrome or Chromium, or set FY_CHROME_BIN to the path of a Chrome or Chromium program named one of "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "Google Chrome", "Chromium".',
+      'Chrome is not installed on this machine: open Settings, Computer tools (it installs Chrome for you, or shows the line to run), or install Google Chrome or Chromium, or set FY_CHROME_BIN to the path of a Chrome or Chromium program named one of "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "Google Chrome", "Chromium".',
     );
     should(refusal(() => selectChromeExecutable('linux', '/nope/chrome', () => false))).equal(
       'FY_CHROME_BIN points at /nope/chrome, which does not exist.',
@@ -398,7 +400,9 @@ describe('browser control policy', () => {
     should(xvfbInstallCommand(has('dnf'))).equal('sudo dnf install -y xorg-x11-server-Xvfb');
     should(xvfbInstallCommand(has('pacman'))).equal('sudo pacman -S --noconfirm xorg-server-xvfb');
     should(xvfbInstallCommand(has('zypper'))).equal('sudo zypper install -y xvfb-run');
-    should(xvfbInstallCommand(has('nix'))).equal('nix profile install nixpkgs#xvfb');
+    should(xvfbInstallCommand(has('nix'))).equal(
+      'nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#xvfb"',
+    );
     should(xvfbInstallCommand(has())).be.undefined();
     should(xvfbMissingMessage(has('apt-get'))).equal(
       'Browser mode is Real window, which needs Xvfb on Linux and this host has none: install it with `sudo apt-get install -y xvfb`, or set Browser mode back to Headless.',

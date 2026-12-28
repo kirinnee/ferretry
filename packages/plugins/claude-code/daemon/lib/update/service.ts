@@ -40,7 +40,7 @@ import {
 
 /**
  * How long one answer from npm is reused. Long enough that the panel's own re-reads while an update
- * runs, and a `fy harness status` straight after opening Settings, ask once; short enough that opening
+ * runs, and a `fy harness <claude-code|codex> status` straight after opening Settings, ask once; short enough that opening
  * Settings again later asks again. There is NO timer: an answer is only ever asked for by a look.
  */
 export const HARNESS_CHECK_REUSE_MS = 5 * 60_000;
@@ -313,6 +313,7 @@ export class HarnessUpdateService implements HarnessUpdateSubsystem {
       const result = await this.#options.run({
         program: await this.#program(method, command),
         args: command.args,
+        ...(command.env === undefined ? {} : { env: command.env }),
         timeoutMs: timeoutMinutes * 60_000,
       });
       if (result.kind === 'not-started') return `\`${line}\` could not be started: ${result.reason}`;

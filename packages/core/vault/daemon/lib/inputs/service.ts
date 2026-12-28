@@ -64,13 +64,18 @@ import {
   worstRisk,
 } from './wire.ts';
 import { LoginEntryError, type LoginFieldValues } from './borrowed.ts';
-import type { ClearJob, ClearOutcome } from '../../../contract/index.ts';
+import type { ClearJob, ClearOutcome, SignInSaveBody, SignInSaveResult } from '../../../contract/index.ts';
 import { clearJobOf } from './borrowed-grants.ts';
 import type { GrantReservation } from './borrowed-grants.ts';
 import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant } from './borrowed-grants.ts';
+import { GrantMissed, GrantUnchecked, type GrantMiss, type GrantWrite } from './grant-write.ts';
+import { SignInRuns } from '../sign-in-run/runs.ts';
+import { NEVER_SAVED_SENTENCE, neverSaved } from './save-refusals.ts';
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
+import { groupBySession } from './group-by-session.ts';
+import * as rows from './secret-set.ts';
 import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
@@ -98,6 +103,7 @@ import type {
   ProfileProgram,
   TypeResult,
 } from './ports.ts';
+import { PASTE_TITLE } from './ports.ts';
 import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown, sameSignIn } from './rebind.ts';
 import {
   codeCardKeys,
@@ -171,7 +177,7 @@ const MAX_STEP = 16;
 /** Who moved a page a card waits on: `site` (its own redraw or redirect) or `ferret` (it acted, or this could not be told). */
 export type PageMovedBy = 'site' | 'ferret';
 
-interface Held {
+export interface Held {
   request: InputRequest;
   /**
    * What the FERRET reads while a grant fills its card on its own (secrev-1282b F1): the request as it stood when the
@@ -199,7 +205,7 @@ interface Held {
   saved?: string;
   /** The card’s title as raised, so a fresh card for a code the site did not accept reads the same. */
   readonly title?: string;
-  /** The target's key for saved logins (`sudo@kirin-box`), from what the DAEMON saw; never from the agent. */
+  /** The target's key for saved logins (`sudo@studio-box`), from what the DAEMON saw; never from the agent. */
   matchKey?: string;
   /** The browser said this page has no shared profile (secure mode): no saved sign-in is offered, typed by name or filled on it. */
   noSavedSignIns?: true;
@@ -250,6 +256,8 @@ function holdNames(request: InputRequest, seenNames: readonly string[] | undefin
 const CLEAR_LEAD_MS = 2_000;
 
 export interface InputRequestServiceDependencies {
+  /** Told when the list of open requests really holds a new state (one raised and held, one ended): an empty wake-up. */
+  readonly changed?: () => void;
   readonly target: InputTargetPort;
   readonly agenda: InputAgendaPort;
   readonly notifier: InputAgentNotifier;
@@ -318,31 +326,23 @@ const NO_ACCOUNTS: SavedListing = { accounts: [], signIns: [] };
 
 const isFinal = (request: InputRequest): boolean => FINAL.has(request.state);
 
-function groupBySession<T extends { readonly sessionId: string }>(events: readonly T[]): Map<string, T[]> {
-  const grouped = new Map<string, T[]>();
-  for (const event of events) {
-    const list = grouped.get(event.sessionId);
-    if (list === undefined) grouped.set(event.sessionId, [event]);
-    else list.push(event);
-  }
-  return grouped;
-}
-
 export class InputRequestService {
-  private readonly held = new Map<string, Held>();
+  readonly held = new Map<string, Held>();
   /** Codes the sites refused, by the PLACE the daemon saw (saved or typed alike): times only, never a code. */
   private readonly rejections = new CodeRejections();
   /**
    * What a card being raised is about, by request id, while `agenda.raise` runs: the card's push is made INSIDE that
    * raise (the deadline push, buzz.ts), before the request is held, so `pushSubjectOf` must already know it.
    */
-  private readonly raising = new Map<string, { readonly sessionId: string; readonly subject: PushSubject }>();
+  readonly raising = new Map<string, { readonly sessionId: string; readonly subject: PushSubject }>();
   private readonly raises = new Map<string, number[]>();
   /** Requests being filled under a grant or a rule right now: their cards do not buzz (`quietCard`). */
   private readonly quiet = new Set<string>();
   private readonly lock = new SessionLock();
+  /** One sign-in as one request (`sign-in-run/`): Browsers opens it, the owner answers it, this routes it. */
+  readonly signIns = new SignInRuns(this);
 
-  constructor(private readonly deps: InputRequestServiceDependencies) {}
+  constructor(readonly deps: InputRequestServiceDependencies) {}
 
   /** Vault's port uses the request id; the agent tool's view uses its card id. */
   async raiseForFerret(sessionId: string, raise: InputRaise): Promise<string> {
@@ -365,6 +365,8 @@ export class InputRequestService {
 
   /** The agent raises. Nothing in `raise` was observed; everything in the answer and the card was. */
   async raise(sessionId: string, raise: InputRaise): Promise<InputAgentView> {
+    if (raise.target.kind === 'secrets')
+      return await this.lock.run(sessionId, async () => await rows.raiseSet(this, sessionId, raise));
     guardFields(raise.target, inputRaiseFields(raise));
     if (raise.target.kind === 'secret' && raise.source === undefined)
       throw new InputRequestError(
@@ -579,12 +581,18 @@ export class InputRequestService {
       };
       this.held.set(requestId, held);
       this.noteRaise(sessionId, now);
-      await this.record(request, 'input.requested', { kind: 'agent' }, this.auditOf(request));
-      if (ruleId !== undefined) {
-        const reserved = ruleId;
-        ruleId = undefined;
-        await this.underRule(held, reserved, seen.facts, raise.submit, seen.profileProgram);
-      } else if (copy === undefined) await this.underGrant(held, seen.facts, raise.submit);
+      try {
+        await this.record(request, 'input.requested', { kind: 'agent' }, this.auditOf(request));
+        if (ruleId !== undefined) {
+          const reserved = ruleId;
+          ruleId = undefined;
+          await this.underRule(held, reserved, seen.facts, raise.submit, seen.profileProgram);
+        } else if (copy === undefined) await this.underGrant(held, seen.facts, raise.submit);
+      } finally {
+        // After any fill a standing rule made, so a request Ferretry filled by itself never shows for a moment; also when
+        // that fill throws and the card stays.
+        this.moved();
+      }
       return this.view(held);
     } finally {
       // A rule reserved for a card that was never raised or held is given back: nothing was typed under it.
@@ -1062,11 +1070,11 @@ export class InputRequestService {
   }
 
   /** What the agent reads about its request: where it stands, never the value. Waits up to `waitMs` for a final state. */
-  async agentView(sessionId: string, id: AgendaId, waitMs: number): Promise<InputAgentView> {
+  async agentView(sessionId: string, id: string, waitMs: number): Promise<InputAgentView> {
     await this.sweep();
     const held = this.byCard(sessionId, id);
     if (held === undefined) throw new InputRequestError('not_found', `no input request ${id} in this session`);
-    if (waitMs > 0 && !isFinal(held.request)) {
+    if (waitMs > 0 && !isFinal(held.agentSees ?? held.request)) {
       await Promise.race([
         new Promise<void>(resolve => held.waiters.add(resolve)),
         this.deps.timers.after(Math.min(waitMs, WAIT_CEILING_MS)),
@@ -1143,6 +1151,7 @@ export class InputRequestService {
       // A Send in flight (or one that ended while this waited for the lock) is not redrawn under itself.
       if (held.request.state !== 'pending') return;
       const { request } = held;
+      if (request.target.kind === 'secrets') return void (await rows.reobserveSet(this, held));
       const gone = (): ObserveResult => ({ ok: false, reason: 'target_gone' });
       const looked = await this.deps.target
         .observe(sessionId, request.target, request.fields.map(pointerOf))
@@ -1179,6 +1188,7 @@ export class InputRequestService {
       ...request,
       prompt,
       fields,
+      target: await rows.redactedTarget(this.deps.redact, request.target),
       ...(saved === undefined ? {} : { saved }),
     };
     if (facts === undefined) return withSaved;
@@ -1197,7 +1207,8 @@ export class InputRequestService {
    */
   private async savedView(held: Held): Promise<InputRequest['saved']> {
     const { logins } = this.deps;
-    if (logins === undefined || held.request.state !== 'pending') return undefined;
+    if (logins === undefined || held.request.state !== 'pending' || held.request.target.kind === 'sign-in')
+      return undefined;
     const listing = (await this.listingOf(held)) ?? NO_ACCOUNTS;
     return savedForFields(loginFields(held), held.matchKey, listing, {
       ...(await this.choiceOf(held.request.sessionId)),
@@ -1241,7 +1252,7 @@ export class InputRequestService {
    * The raw facts are the binding material; they are digested and handed to the write, never kept.
    */
   /** The audit detail: ids, kinds and flags, never a program the pane named. */
-  private auditOf(request: InputRequest): InputAuditDetail {
+  auditOf(request: InputRequest): InputAuditDetail {
     return auditDetail(request);
   }
 
@@ -1347,6 +1358,18 @@ export class InputRequestService {
     return undefined;
   }
 
+  /** The owner's answer to a sign-in's Save question (`POST …/save`): what is kept, or "Nothing was saved". */
+  async saveSignIn(
+    sessionId: string,
+    requestId: string,
+    body: SignInSaveBody,
+    caller: InputCaller,
+  ): Promise<SignInSaveResult> {
+    const owner = requireOwner(caller);
+    await this.sweep();
+    return await this.signIns.save(sessionId, requestId, body, owner);
+  }
+
   /**
    * The owner types the value. Owner only, twice: the route refuses an agent before it reads the body, and
    * this refuses any caller that is not the host or a paired device. A retry of a `deliveryId` returns the
@@ -1372,6 +1395,8 @@ export class InputRequestService {
         held.deliveries.delete(body.deliveryId);
         throw error;
       }
+      if (held.request.target.kind === 'secrets') return await rows.deliverSet(this, held, body, owner);
+      if (held.request.target.kind === 'sign-in') return await this.signIns.deliver(held, body, owner);
       // The owner is told in the owner's words when Browsers' page target refused the Send (ruling #42 SF1).
       return await this.attempt(held, body, owner).catch((error: unknown) => {
         throw inOwnerWords(error, held.request.target.kind);
@@ -1571,6 +1596,7 @@ export class InputRequestService {
       };
       this.held.set(id, fresh);
       await this.journalQuietly(fresh.request, 'requested');
+      this.moved();
       await this.record(fresh.request, 'input.requested', { kind: 'daemon' }, this.auditOf(fresh.request));
       await tell(
         `${before}: the code was not accepted on ${where} and is not sent again, so the owner is asked for a new one on ${card.id}. Wait on ${card.id}.`,
@@ -1595,7 +1621,8 @@ export class InputRequestService {
     if (isFinal(held.request)) throw new InputRequestError('gone', `the request is already ${held.request.state}`);
     if (held.request.state === 'delivering')
       throw new InputRequestError('conflict', 'the value is being typed now', INPUT_ERROR_CODES.alreadyDelivered);
-    await this.finish(held, 'cancelled', 'owner_declined', owner, { closeCard: true, tellAgent: true });
+    if (!(await this.signIns.abort(requestId, 'owner', owner)))
+      await this.finish(held, 'cancelled', 'owner_declined', owner, { closeCard: true, tellAgent: true });
     return await this.exposed(held);
   }
 
@@ -1604,6 +1631,7 @@ export class InputRequestService {
     const held = this.byCard(sessionId, id);
     // Only the card the request is on now: a card it was on before is closed already, and says nothing of this one.
     if (held === undefined || held.request.state !== 'pending' || held.request.agendaItemId !== id) return;
+    if (await this.signIns.abort(held.request.id, 'owner')) return;
     await this.finish(held, 'cancelled', 'owner_declined', undefined, { closeCard: false, tellAgent: true });
   }
 
@@ -1638,6 +1666,7 @@ export class InputRequestService {
    * owner ends as interrupted, because the agent that asked is gone.
    */
   async sessionEnded(sessionId: string): Promise<void> {
+    await this.signIns.sessionEnded(sessionId);
     this.deps.values.drop(sessionId);
     for (const held of [...this.held.values()]) {
       if (held.request.sessionId === sessionId && held.request.state === 'pending')
@@ -1653,7 +1682,11 @@ export class InputRequestService {
     }
     const now = this.deps.clock.now();
     for (const held of [...this.held.values()]) {
-      if (held.request.state === 'pending' && Date.parse(held.request.expiresAt) <= now)
+      if (
+        held.request.state === 'pending' &&
+        Date.parse(held.request.expiresAt) <= now &&
+        !(await this.signIns.abort(held.request.id, 'time'))
+      )
         await this.finish(held, 'expired', 'expired', undefined, { closeCard: true, tellAgent: true });
     }
   }
@@ -1689,13 +1722,17 @@ export class InputRequestService {
   }
 
   private async revive(event: InputEvent, now: number): Promise<void> {
+    if (event.target.kind === 'secrets') return await rows.reviveSetCard(this, event, now, FINAL, FINISHED_KEPT_MS);
     if (event.type === INPUT_JOURNAL_EVENT_TYPES.delivering) return await this.interrupt(event);
     if (FINAL.has(event.state)) return await this.revived(event, now);
     if (event.type !== INPUT_JOURNAL_EVENT_TYPES.requested || event.expiresAt === undefined) return;
     if (Date.parse(event.expiresAt) <= now) return;
     const prompt = await this.deps.agenda.promptOf(event.sessionId, event.agendaItemId);
     if (prompt === undefined || this.held.has(event.requestId)) return;
-    const target: InputTarget = { kind: event.target.kind, key: event.target.key };
+    const target: InputTarget =
+      event.target.kind === 'sign-in'
+        ? { kind: 'sign-in', key: 'run' }
+        : { kind: event.target.kind, key: event.target.key };
     const request: InputRequest = {
       id: event.requestId,
       sessionId: event.sessionId,
@@ -1726,7 +1763,7 @@ export class InputRequestService {
     }
     // A page's fields are named by elements the journal does not keep (they are the agent's words), and a page
     // rarely outlives the daemon: its card ends, and the agent raises it again if it still needs the values.
-    if (target.kind === 'page') {
+    if (target.kind === 'page' || target.kind === 'sign-in') {
       await this.finish(held, 'cancelled', 'interrupted', undefined, { closeCard: true, tellAgent: true });
       return;
     }
@@ -1765,7 +1802,7 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target: { kind: event.target.kind, key: event.target.key },
+      target: rows.restoredTarget(event.target),
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -1804,7 +1841,7 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target: { kind: event.target.kind, key: event.target.key },
+      target: rows.restoredTarget(event.target),
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -1834,7 +1871,7 @@ export class InputRequestService {
     return matchKey ?? `unproved-${kind}@${shortHost(this.deps.hostName ?? '') ?? 'this-machine'}`;
   }
 
-  private guardRate(sessionId: string, target: InputTarget, now: number): void {
+  guardRate(sessionId: string, target: InputTarget, now: number): void {
     const open = [...this.held.values()].filter(h => h.request.sessionId === sessionId && !isFinal(h.request));
     if (open.length >= INPUT_MAX_PENDING_PER_FERRET)
       throw new InputRequestError(
@@ -1849,11 +1886,15 @@ export class InputRequestService {
         `this session has raised ${INPUT_MAX_RAISES_PER_HOUR} input requests in the last hour; try again later`,
         INPUT_ERROR_CODES.rateLimited,
       );
-    if (open.some(h => h.request.target.kind === target.kind && h.request.target.key === target.key))
+    // A sign-in's one run per ferret is the run's own rule (an ended run with only its Save question open does not count).
+    if (
+      target.kind !== 'sign-in' &&
+      open.some(h => h.request.target.kind === target.kind && h.request.target.key === target.key)
+    )
       throw new InputRequestError('conflict', `an input request is already waiting on ${target.key}`);
   }
 
-  private noteRaise(sessionId: string, now: number): void {
+  noteRaise(sessionId: string, now: number): void {
     this.raises.set(sessionId, [...(this.raises.get(sessionId) ?? []).filter(at => at > now - HOUR_MS), now]);
   }
 
@@ -1866,7 +1907,7 @@ export class InputRequestService {
         INPUT_ERROR_CODES.alreadyDelivered,
       );
     if (state !== 'pending') throw new InputRequestError('gone', `the request is ${state}`, INPUT_ERROR_CODES.gone);
-    if (held.request.observed === undefined)
+    if (held.request.observed === undefined && held.request.target.kind !== 'sign-in')
       throw new InputRequestError('unavailable', 'Ferretry is looking at the target again; try Send in a moment');
   }
 
@@ -1881,6 +1922,7 @@ export class InputRequestService {
   ): Promise<InputDeliverResult> {
     const { request } = held;
     held.request = { ...request, state: 'delivering' };
+    this.moved();
     try {
       const pasted = request.source?.name;
       if (pasted !== undefined && body.sealed !== true)
@@ -2208,6 +2250,9 @@ export class InputRequestService {
       };
     } catch (error) {
       if (held.request.state === 'delivering') held.request = { ...held.request, state: 'pending' };
+      // A Send that did not go through leaves the request waiting again (it was told as delivering a moment ago, and a check
+      // that failed has set it pending before this): the list says so, or a bar on another screen stays gone.
+      if (!isFinal(held.request)) this.moved();
       throw error;
     }
   }
@@ -2248,6 +2293,7 @@ export class InputRequestService {
     const { request } = held;
     if (this.deps.logins === undefined)
       throw new InputRequestError('bad_request', 'this daemon keeps no accounts; send without saving');
+    if (neverSaved(held)) throw new InputRequestError('bad_request', NEVER_SAVED_SENTENCE);
     if (loginFields(held).some(field => field.barred))
       throw new InputRequestError(
         'bad_request',
@@ -2793,7 +2839,7 @@ export class InputRequestService {
       await this.record(held.request, 'input.refused', { kind: 'daemon' }, { ...this.auditOf(held.request), reason });
   }
 
-  private async finish(
+  async finish(
     held: Held,
     state: 'delivered' | 'refused' | 'expired' | 'cancelled',
     reason: InputReason | undefined,
@@ -2847,6 +2893,8 @@ export class InputRequestService {
     const unrecorded = !recorded && state === 'delivered';
     const request: InputRequest = unrecorded ? { ...rest, state: 'cancelled' } : ended;
     held.request = request;
+    // The request is final in the list now (the journal line above came before): the list says it moved.
+    this.moved();
     if (unrecorded || reason === 'outcome_unknown') held.reason = 'outcome_unknown';
     for (const wake of held.waiters) wake();
     held.waiters.clear();
@@ -2888,14 +2936,15 @@ export class InputRequestService {
       );
   }
 
-  private byCard(sessionId: string, id: AgendaId): Held | undefined {
-    for (const held of this.held.values()) {
-      if (held.request.sessionId === sessionId && held.request.agendaItemId === id) return held;
-    }
-    return undefined;
+  /** The held request of THIS session by its `^A` id or by its own number (another session's answers as none). */
+  private byCard(sessionId: string, id: string): Held | undefined {
+    const named = (held: Held): string[] => [held.request.agendaItemId, held.request.id];
+    return [...this.held.values()].find(held => held.request.sessionId === sessionId && named(held).includes(id));
   }
 
-  private view(held: Held): InputAgentView {
+  view(held: Held): InputAgentView {
+    const own = this.signIns.view(held);
+    if (own !== undefined) return own;
     const request = held.agentSees ?? held.request;
     const facts = request.observed;
     const terminal = facts?.kind === 'terminal' ? facts : undefined;
@@ -2904,6 +2953,7 @@ export class InputRequestService {
     return {
       id: request.agendaItemId,
       state: request.state,
+      ...(request.target.kind === 'page' ? { kind: 'page' as const } : {}),
       ...(terminal === undefined
         ? {}
         : {
@@ -2917,6 +2967,7 @@ export class InputRequestService {
       ...(request.outcome === undefined
         ? {}
         : { submitted: request.outcome.submitted, source: request.outcome.source }),
+      ...(request.results === undefined ? {} : { results: request.results }),
       ...(held.reason === 'outcome_unknown' ? { reason: held.reason, note: OUTCOME_UNKNOWN_AGENT_NOTE } : {}),
       ...(request.state === 'delivered' && held.saved !== undefined ? { note: held.saved } : {}),
       ...(pending && page?.challenge !== undefined
@@ -2946,8 +2997,17 @@ export class InputRequestService {
     await this.journal(request, kind, reason, submitted).catch(() => undefined);
   }
 
+  /** The list of open requests holds a new state: told to whoever listens, never with a word of it. */
+  private moved(): void {
+    try {
+      this.deps.changed?.();
+    } catch {
+      // A listener that fails never undoes the request.
+    }
+  }
+
   /** A move that has NOT happened yet (a request, a write): it must be recorded first, and a failure is the caller's. */
-  private async journal(
+  async journal(
     request: InputRequest,
     kind: keyof typeof INPUT_JOURNAL_EVENT_TYPES,
     reason?: InputReason,
@@ -2976,7 +3036,7 @@ export class InputRequestService {
     );
   }
 
-  private async record(
+  async record(
     request: InputRequest,
     event: InputAuditEvent,
     actor: Parameters<InputAudit['record']>[0]['actor'],
@@ -3097,7 +3157,7 @@ function targetUnsettled(kind: InputTarget['kind']): InputRequestError {
 }
 
 const surfaceWord = (kind: InputTarget['kind']): string =>
-  kind === 'terminal' ? 'terminal' : kind === 'secret' ? 'secret store' : 'page';
+  kind === 'terminal' ? 'terminal' : kind === 'secret' || kind === 'secrets' ? 'secret store' : 'page';
 
 /** The host of an origin the browser reported, or the origin itself when it does not parse. */
 function hostOf(origin: string): string {
@@ -3305,6 +3365,7 @@ function riskOf(
           level: 'green',
           reason: `Saved encrypted${scopeWords(facts)}; ferrets can use it by name and never read it.`,
         };
+  if (facts.kind === 'secrets') return rows.SET_RISK;
   if (facts.kind === 'page') return pageRiskOf(field, facts, seen.steered);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
   // A code may echo, so the echo checks are skipped, but WHO reads it is checked first: "the ferret never sees it" is
@@ -3475,8 +3536,6 @@ function auditDetail(request: InputRequest): InputAuditDetail {
   };
 }
 
-const PASTE_TITLE = 'Wants to paste a secure copy';
-
 /** Where a secret applies, as the card and the agenda say it: a machine save says so too. */
 function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
   return facts.scope === undefined
@@ -3488,6 +3547,7 @@ function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }
 
 /** A paste's ask: what is pasted and where it came from, in the daemon's words. There is nothing to type. */
 function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
+  if (facts.kind === 'secrets') return '';
   const from = copy.from.origin ?? copy.from.path ?? copy.from.program ?? copy.from.kind;
   const into =
     facts.kind === 'terminal'
@@ -3495,7 +3555,7 @@ function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
       : facts.kind === 'secret'
         ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
         : `a field on ${hostOf(facts.origin)}`;
-  return `Allow pasting ${copy.handle} (${String(copy.length)} characters from ${from}) into ${into}. You type nothing.`;
+  return `Paste the secure copy ${copy.name} into ${into}. It is ${copy.handle}, ${String(copy.length)} characters, from ${from}. You type nothing.`;
 }
 
 /** What the target's own turn answers when the copy ended after it was opened; it never reaches the ferret or the card. */
@@ -3548,7 +3608,7 @@ function ruleMayPaste(copy: CopyMeta, facts: InputTargetFacts, fields: readonly 
 
 /** A target that does not show what is typed: a terminal with echo off, or a page whose fields are all password fields. */
 function hidesTyping(facts: InputTargetFacts): boolean {
-  if (facts.kind === 'secret') return true;
+  if (facts.kind === 'secret' || facts.kind === 'secrets') return true;
   return facts.kind === 'terminal'
     ? facts.echo === 'off'
     : facts.fields.every(field => field.field.type === 'password');
@@ -3604,6 +3664,7 @@ function tellOf(
   const surface = surfaceWord(kind);
   const tool = `${named}_request_input`;
   if (kind === 'secret') return storeTellOf(request, state, reason, uncertain, unsettled);
+  if (kind === 'secrets') return rows.setTellOf(request, state, reason);
   if (uncertain)
     return `${request.agendaItemId} was interrupted while the owner's value was going into %${named}:${key}; it may be partly or fully typed there. Read the ${surface} before you act at once; if you still need a value, raise a fresh ${tool}, or ask the owner to take over the ${surface}.`;
   if (state === 'delivered' && request.outcome?.by.kind === 'sign-in-rule')
@@ -3658,43 +3719,6 @@ function actorOf(grant: SignInGrant): InputActor | undefined {
   return grant.rule === undefined
     ? undefined
     : { kind: 'sign-in-rule', rule: grant.rule.id, revision: grant.rule.revision };
-}
-
-/** One grant that was tried on a card and did not fill it, and why. */
-interface GrantMiss {
-  readonly grant: SignInGrant;
-  readonly reason: GrantMissReason;
-}
-
-/** A grant's second match, at the write, failed: nothing is typed, and the card stays for the owner. */
-class GrantMissed extends Error {
-  constructor(readonly reason: GrantMissReason) {
-    super('a pre-approval did not cover this input; nothing was typed');
-    this.name = 'GrantMissed';
-  }
-}
-
-/** A grant could not be checked again before the write (its registry or the accounts unreadable): nothing is typed. */
-class GrantUnchecked extends Error {
-  constructor() {
-    super('a pre-approval could not be checked again; nothing was typed');
-    this.name = 'GrantUnchecked';
-  }
-}
-
-/** What a write under a grant does beyond a tap's: matches again on what was looked at, and clears a password later. */
-interface GrantWrite {
-  /** Throws (nothing typed) when the grant, read again, no longer covers the facts just seen. */
-  recheck(seen: Extract<ObserveResult, { readonly ok: true }>): Promise<void>;
-  /** Whether the grant is still held, asked synchronously as the last thing before the write. */
-  held(): boolean;
-  /** A page password was typed, or may have been: what to check and empty before the hold (`holdMs`, on `names`) ends. */
-  typed(job: ClearJob, holdMs: number, names: readonly string[]): void;
-  /**
-   * The write may have typed something and could not say (`did-not-move-on`), or a standing rule's terminal reader
-   * changed before Enter (`program-changed`): the grant stops.
-   */
-  uncertain(because: 'did-not-move-on' | 'program-changed'): Promise<void>;
 }
 
 /** The word a ferret's tools and references use for a target kind: a page is the browser's (`%browser:`, §4.7). */

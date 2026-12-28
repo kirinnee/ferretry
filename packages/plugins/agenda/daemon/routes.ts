@@ -37,11 +37,14 @@ import {
   DaemonAgendaAnswerSchema,
   DAEMON_AGENDA_ID,
   DaemonAgendaSchema,
+  NoticesActedSchema,
+  NoticesActSchema,
   PushSeenRequestSchema,
   PushSeenResponseSchema,
 } from '../contract/index.ts';
 import type { AccessBuzzApi } from '../contract/others.ts';
 import { parseBody } from './lib/body.ts';
+import type { Notices } from './lib/notices.ts';
 import { MISSING_REQUEST_ID, REQUEST_ID_HEADER, REQUEST_ID_REUSED, requestPrincipal } from './lib/caller.ts';
 import type { BuzzLedger } from './lib/buzz-service.ts';
 import { waitingOnOwner } from './lib/buzz-policy.ts';
@@ -67,6 +70,7 @@ const askBuzzes = (ask: Pick<AskFull, 'about' | 'raisedBy' | 'type' | 'urgency'>
 export interface AgendaRouteParts {
   readonly rollup: AgendaRollup;
   readonly reads: AskReads;
+  readonly notices: Pick<Notices, 'act'>;
   readonly clearer: AgendaAgentClearer;
   readonly modes: AgendaModeService;
   readonly machine: MachineAgendaView;
@@ -168,7 +172,7 @@ const findQueryOf = (call: CallContext): AskFindQuery => {
     const value = text(name);
     if (value !== undefined) query[name] = value.split(',');
   }
-  for (const name of ['in', 'key', 'search', 'sort', 'cursor'] as const) {
+  for (const name of ['in', 'key', 'requests', 'search', 'sort', 'cursor'] as const) {
     const value = text(name);
     if (value !== undefined) query[name] = value;
   }
@@ -250,12 +254,16 @@ export function agendaRoutes(parts: AgendaRouteParts) {
     }) satisfies RouteHandler,
 
     'POST /v1/agenda/clear-agents': (async call => {
-      ownerOnly(call, 'only the owner can clear the agent ferrets’ agenda items');
+      ownerOnly(call, 'only the owner can clear ferrets’ agenda items');
       const request = await parseBody(call.request, AgendaClearAgentsRequestSchema);
+      const by = requestPrincipal(call.credential);
+      const dryRun = request.dryRun === true;
       const result =
-        request.dryRun === true
-          ? await parts.clearer.preview()
-          : await parts.clearer.clear(requestPrincipal(call.credential));
+        request.ferret !== undefined
+          ? await parts.clearer.ofFerret(request.ferret as FerretId, { dryRun, by }).catch(machineFailure)
+          : dryRun
+            ? await parts.clearer.preview()
+            : await parts.clearer.clear(by);
       return jsonResponse(AgendaClearAgentsResultSchema.parse(result));
     }) satisfies RouteHandler,
 
@@ -272,6 +280,13 @@ export function agendaRoutes(parts: AgendaRouteParts) {
       const outcome = await parts.modes.set(ferret, request.enabled).catch(modeFailure);
       parts.modeChanged(ferret, request.enabled);
       return jsonResponse({ ferret, enabled: request.enabled, ...outcome });
+    }) satisfies RouteHandler,
+
+    'POST /v1/agenda/notices': (async call => {
+      ownerOnly(call, 'only the owner sees a notice or presses Got it');
+      const request = await parseBody(call.request, NoticesActSchema);
+      const done = await parts.notices.act(request, requestPrincipal(call.credential)).catch(machineFailure);
+      return jsonResponse(NoticesActedSchema.parse({ done }));
     }) satisfies RouteHandler,
 
     'POST /v1/push/seen': (async call => {

@@ -329,6 +329,16 @@ export interface PluginFeed {
 export interface PluginSocketListeners {
   /** Only a person's explicit press may ask the shell to confirm a refused stream with its passkey. */
   readonly confirm?: true;
+  /**
+   * The page can do without this stream for a while: it is dialled last, and ends as a drop when the relay has no place for
+   * it. Until its turn `wait` stays closed; `ask`, for a stream that is written to, ends at once.
+   */
+  readonly extra?: 'wait' | 'ask';
+  /**
+   * The stream can be taken up again on another session: when the page moves to a better way, `onOpen` is called AGAIN and
+   * every frame from there is the new session's. Without it the stream stays on the way it was opened on until it ends.
+   */
+  readonly moves?: true;
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;
@@ -421,6 +431,11 @@ export interface PluginClient {
        * UNLOCK (the owner's `unlockOnOpen`) still asks. Only a `GET`/`HEAD` can be quiet; any other call ignores it.
        */
       readonly quiet?: boolean;
+      /**
+       * This call helps OPEN the way to the machine (a WebRTC offer, where the tunnel is): the plugin list may be waiting for that very
+       * way, so the call does not wait for the list. Only for a plugin's own route; the daemon still judges it like any call.
+       */
+      readonly introduces?: true;
     },
   ): Promise<Answer>;
   /**
@@ -493,7 +508,7 @@ export interface ScreenProps {
 export interface PanelIntent {
   readonly id: number;
   readonly action: string;
-  /** What the act is about, when it is about one thing (`show-page`: the page id). */
+  /** What the act is about, when it is about one thing (`show-page`: the page id; `show-topic`: the topic's; `show-task`: the task's). */
   readonly target?: string;
 }
 /** Whether a thing a panel opened is still going (`running`) or has finished and only waits to be cleared (`ended`). */
@@ -677,6 +692,8 @@ export interface CliContext<M extends Manifest> {
     StatePort,
     'write' | 'pathOf' | 'stat' | 'remove' | 'list' | 'removeEmptyDirectory' | 'createPrivateDirectory'
   >;
+  /** Whether another plugin is off on the machine this command talks to, so an answer says no word about it. Not known: false. */
+  pluginOff?(plugin: string): Promise<boolean>;
   /** The time, for a verb that reports or waits. Optional until the fy shell fills it in. */
   readonly clock?: { now(): Instant; nowMs(): number };
   /** Waits, cancellable (a poll loop). */

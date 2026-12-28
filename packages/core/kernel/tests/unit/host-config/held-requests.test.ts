@@ -10,6 +10,7 @@ import {
   heldChanges,
   heldFerretWords,
   heldKeyOf,
+  heldPremise,
   heldRequestOf,
   heldRequests,
 } from '../../../host/config/held-requests.ts';
@@ -181,8 +182,8 @@ describe('the Request for one held edit', () => {
     expect('expiresAt' in input.request).toBe(false);
     expect(input.round.action.recommended).toBe('refuse');
     expect(input.round.action.options.map(option => option.id)).toEqual(['allow', 'refuse']);
-    expect(input.round.action.why).toContain('raises the limit from 5 to 50');
-    expect(input.round.action.why).toContain('Allow it only if you meant it');
+    expect(input.premise).toBe('Raises the limit from 5 to 50.\nNothing changes until you allow it.');
+    expect(input.round.action.why).toBe('Allow it only if you meant it.');
     expect(input.title).toBe('Allow a change to voice.yaml?');
     expect(input.request.problemKey).toBe(input.raiseKey);
     expect(input.request.problemKey).toMatch(/^config-held:[0-9a-f]{24}$/u);
@@ -250,6 +251,98 @@ describe('the Request for one held edit', () => {
     expect(lines).toHaveLength(13);
     expect(lines.at(-1)).toBe('- and 10 more');
     expect(heldChanges([''])).toEqual(['- a change this machine did not describe']);
+  });
+});
+
+describe('what the card says above the button', () => {
+  const trigger = 'Login walk: no new ferrets start once $50.00 a day is spent (was $5.00)';
+  const hard = 'Login walk: everything on it stops once $100.00 a day is spent (was $10.00)';
+  const CLOSING = 'Nothing changes until you allow it.';
+
+  test('says the first changes themselves, one line each, then that nothing changes until the owner allows it', () => {
+    const input = heldRequestOf(edit('usage.yaml', 'e', [trigger, hard]));
+    expect(input.premise).toBe(`${trigger}.\n${hard}.\n${CLOSING}`);
+    expect(input.round.action.why).toBe('Allow it only if you meant it.');
+    expect(input.context).toContain(`- ${trigger}\n- ${hard}`);
+  });
+
+  test('says at most three changes, then how many more are listed below', () => {
+    const many = Array.from(
+      { length: 5 },
+      (_, index) => `Login l${String(index)}: no new ferrets start once $9.00 a day is spent (was $1.00)`,
+    );
+    expect(heldPremise(many).split('\n')).toEqual([
+      'Login l0: no new ferrets start once $9.00 a day is spent (was $1.00).',
+      'Login l1: no new ferrets start once $9.00 a day is spent (was $1.00).',
+      'Login l2: no new ferrets start once $9.00 a day is spent (was $1.00).',
+      'and 2 more, listed below.',
+      CLOSING,
+    ]);
+  });
+
+  test('has one closing line whatever changes, a capital only for a plain lowercase word, and never a doubled full stop', () => {
+    expect(heldPremise(['turns voice on'])).toBe(`Turns voice on.\n${CLOSING}`);
+    expect(heldPremise(['Turns voice on.'])).toBe(`Turns voice on.\n${CLOSING}`);
+    expect(heldPremise(['usdPerDay goes up from 50 to 80'])).toBe(`usdPerDay goes up from 50 to 80.\n${CLOSING}`);
+    expect(heldPremise([])).toBe(CLOSING);
+  });
+
+  test('shortens nothing: a line that does not fit is counted in "listed below", whole in the details', () => {
+    const id = 'a'.repeat(400);
+    const long = `Login ${id}: everything on it stops once $5.004 a day is spent (was $5.00)`;
+    const short = 'Login b: everything on it stops once $2.00 a day is spent (was $1.00)';
+    // alone: nothing fits, so it is only counted
+    expect(heldPremise([long])).toBe(`1 change, listed below.\n${CLOSING}`);
+    expect(heldPremise([long, long])).toBe(`2 changes, listed below.\n${CLOSING}`);
+    // beside a short one: the short one is whole, the long one is counted, and no id or amount was cut
+    const beside = heldPremise([long, short]).split('\n');
+    expect(beside).toEqual([`${short}.`, 'and 1 more, listed below.', CLOSING]);
+    // the long one is whole in the details (up to the details' own cut), and the sentence itself is never changed
+    expect(heldRequestOf(edit('usage.yaml', 'e', [short, long])).context).toContain(`- ${short}`);
+    // two long logins never look the same: neither is shown
+    expect(heldPremise([long, long.replace('aaaa', 'bbbb')]).split('\n')[0]).toBe('2 changes, listed below.');
+  });
+
+  test('a line of exactly the limit is shown whole, one character more is counted', () => {
+    const base = 'Login x: ';
+    const exact = base + 'y'.repeat(159 - base.length);
+    expect(exact.length + 1).toBe(160);
+    expect(heldPremise([exact]).split('\n')[0]).toBe(`${exact}.`);
+    expect(heldPremise([`${exact}y`])).toBe(`1 change, listed below.\n${CLOSING}`);
+  });
+
+  test('a credential-looking change is hidden in the premise too', () => {
+    expect(heldPremise([`sets apiKey to ${FAKE_SECRET}`])).not.toContain(FAKE_SECRET);
+  });
+
+  test('reads right for the sentences other plugins write today (a table to look at; the ugly ones are listed in the report)', () => {
+    const table: ReadonlyArray<readonly [string, string]> = [
+      [
+        'the usage feed is served to callers with no credential',
+        'The usage feed is served to callers with no credential.',
+      ],
+      ['budgets now reset in Asia/Singapore instead of UTC', 'Budgets now reset in Asia/Singapore instead of UTC.'],
+      ['the daily search limit goes up from 200 to 500', 'The daily search limit goes up from 200 to 500.'],
+      [
+        'the age at which a usage reading counts as unknown goes up from 30000 to 300000 ms',
+        'The age at which a usage reading counts as unknown goes up from 30000 to 300000 ms.',
+      ],
+      [
+        'the lesson miners one run may start goes up from 2 to 50',
+        'The lesson miners one run may start goes up from 2 to 50.',
+      ],
+      [
+        'login "a" is allowed for automatic moves (the Warden may move ferrets to and from it by itself)',
+        'Login "a" is allowed for automatic moves (the Warden may move ferrets to and from it by itself).',
+      ],
+      [
+        'names the secret VOICE_KEY, which only the owner may add to a configuration',
+        'Names the secret VOICE_KEY, which only the owner may add to a configuration.',
+      ],
+      ['concurrentRuns goes up from 4 to 9', 'concurrentRuns goes up from 4 to 9.'],
+      ['perLoop.usdPerDay goes up from 5 to 50', 'perLoop.usdPerDay goes up from 5 to 50.'],
+    ];
+    for (const [said, expected] of table) expect(heldPremise([said]).split('\n')[0]).toBe(expected);
   });
 });
 
@@ -670,7 +763,8 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     expect(h.asks.asks[0]?.ended).toBeUndefined();
     expect(h.raiser.about(edit('voice.yaml', 'e2'))).toEqual({
       ask: 'A1',
-      madeByLine: 'Made by the ferret :wren (named by its session credential), and your own save.',
+      madeByLine:
+        'Made by the ferret :wren (named by its session credential), and your own save. Waiting before your save: “raises the limit from 5 to 50”.',
     });
     expect(h.raiser.about(edit('voice.yaml', 'e1')).ask).toBeUndefined();
     // Settled once when it is decided.
@@ -678,6 +772,38 @@ describe('a waiting edit that is changed (the same file, another etag): a new et
     h.move('voice.yaml', 'valid');
     await settle();
     expect(h.asks.asks.map(ask => ask.ended)).toEqual(['resolved']);
+  });
+
+  test('the owner’s own save over a change nobody claimed is never called only theirs, and says what waited before it', async () => {
+    const h = harness({ held: [edit('voice.yaml', 'e1', ['turns “loops” on', 'turns voice on'])] });
+    h.raiser.start();
+    await settle();
+    await heldBy(h, { owner: true }, 'e2', ['turns work on', 'turns “loops” on']);
+    const line = h.raiser.about(edit('voice.yaml', 'e2')).madeByLine;
+    // What the save itself loosens is not listed as the earlier change's, nor what no longer waits; a quote in it is plain.
+    expect(line).toBe(
+      'Made by your own save, together with an earlier change whose maker is not known (a hand edit, or a write outside Ferretry\'s agent door). Waiting before your save: “turns "loops" on”.',
+    );
+    // A second own save over that version still says it, and lists the foreign part alone.
+    await heldBy(h, { owner: true }, 'e3', ['turns work on', 'turns “loops” on', 'turns warden on']);
+    expect(h.raiser.about(edit('voice.yaml', 'e3')).madeByLine).toBe(line);
+  });
+
+  test('the owner’s own save over their own waiting save is still only theirs', async () => {
+    const h = harness();
+    h.raiser.start();
+    await settle();
+    await heldBy(h, { owner: true }, 'e1', ['turns voice on']);
+    await heldBy(h, { owner: true }, 'e2', ['turns voice on', 'turns work on']);
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).madeByLine).toBe('Made by your own save.');
+  });
+
+  test('with the agenda off the line is as true: nothing was raised, and the earlier change is still said', async () => {
+    const h = harness({ asks: () => undefined, held: [edit('voice.yaml', 'e1', ['turns voice on'])] });
+    h.raiser.start();
+    await settle();
+    await heldBy(h, { owner: true }, 'e2', ['turns voice on', 'turns work on']);
+    expect(h.raiser.about(edit('voice.yaml', 'e2')).madeByLine).toContain('whose maker is not known');
   });
 
   test('a change nobody claimed keeps the earlier ferret and says "a later change nobody claimed", never "your own save"', async () => {
@@ -988,8 +1114,8 @@ describe('a held sentence applies the settings masking rule', () => {
 // masking-walk: a plain kebab flag in a sentence is not a credential, so the owner reads what is being allowed.
 describe('a held sentence keeps a plain flag readable', () => {
   test.each([
-    'a launch flag sets the permission mode (--dangerously-bypass-approvals-and-sandbox)',
-    'a launch flag sets the permission mode (--allow-dangerously-skip-permissions)',
+    'the launch flag --dangerously-bypass-approvals-and-sandbox is not used: Ferretry drops it at every start',
+    'the launch flag --allow-dangerously-skip-permissions is not used: Ferretry drops it at every start',
   ])('%s', sentence => {
     expect(heldChanges([sentence])).toEqual([`- ${sentence}`]);
   });

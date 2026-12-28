@@ -71,6 +71,8 @@ type ArchivedWrite = 'refuse' | 'maintain';
 export interface WriteOptions {
   /** How a task of an archived board is treated; absent, `refuse`. The store does not read it: the service judges it inside the write. */
   readonly archived?: ArchivedWrite;
+  /** This write itself says whether the task of a first message is in sight (`held-ready.ts`); every other one shows it. */
+  readonly keepsSight?: true;
   /** The kinds of the tasks this write creates, in order: their ids are handed to `decide` and the counters move with the write. */
   readonly creates?: readonly TaskKind[];
 }
@@ -303,7 +305,7 @@ export interface FerretFocus {
    */
   anchorOf(ferret: string): Promise<TaskRef | null>;
   /**
-   * Records why the session's work has no task (`fy card skip`, `config.boardSkip`), replacing any earlier one.
+   * Records why the session's work has no task (`fy task skip`, `config.boardSkip`), replacing any earlier one.
    * `false` when there is no such session.
    */
   skip(ferret: string, skip: BoardSkip): Promise<boolean>;
@@ -320,6 +322,13 @@ export interface TaskActivityFacts {
   readonly lastTouchedAt: string | null;
   readonly touchedBy: string | null;
   readonly activity: TaskActivity;
+  /** The line of the card that says where its loop is, in words with no ids. Absent: nothing was told. */
+  readonly loopNow?: string;
+}
+
+/** What the Board holds of where each task's loop is (`LoopNowBoard`): the words of the card's line, as the activity deriver reads them. */
+export interface LoopNowReader {
+  line(task: string): string | undefined;
 }
 
 /**
@@ -329,6 +338,8 @@ export interface ActivityInputs {
   readonly cards: readonly Task[];
   readonly index: BoardIndex;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
+  /** Which tasks have a round run now: a run holds its task, so it is never orphaned or stale while it runs. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 /** Liveness, from session state (`LivenessActivityDeriver`). */
@@ -338,8 +349,10 @@ export interface ActivityDeriver {
 
 /** The open asks that carry a task. */
 export interface TaskAsks {
-  /** Every open ask that mentions the task. */
+  /** Every open ask of a ferret that mentions the task and is not a helper's to its lead: what its page lists. */
   readonly open: readonly AskRef[];
+  /** Whether a question waits for the owner now (a hint for the badge and the group; a put-off one and a helper's do not count). */
+  readonly ownerWaits?: boolean;
 }
 
 /** Asks' link to tasks: which open asks name each task. A task only DERIVES from it; the task holds no copy. */
@@ -393,14 +406,16 @@ export interface AnsweredAsk {
 }
 
 /**
- * What the opt-in rule reads to decide whether a ferret may make a task (`opt-in.ts`, docs/board.md § The board is
- * opt-in): each board's switch, its name, and the caller's own answered asks.
+ * What the opt-in rule reads to decide whether a ferret may make a task (`opt-in.ts`, docs/board.md § A project's board is on
+ * unless you turn it off): each board's switch, its name, and the caller's own answered asks.
  */
 export interface BoardOptIn {
   /** Whether the project's board is switched on. A switch that cannot be read throws; the rule reads that as off. */
   isOn(projectId: BoardProjectId): Promise<boolean>;
   /** The board's name, as a refusal says it. */
   nameOf(projectId: BoardProjectId): Promise<string>;
+  /** Whether the Agenda runs: a refusal names no agenda and no way to ask through it while it does not. Absent: it runs. */
+  agendaOn?(): boolean;
   /** The answered ask `id` on `ferret`'s own ledger; `undefined` when there is none. */
   answered(ferret: string, id: string): Promise<AnsweredAsk | undefined>;
 }

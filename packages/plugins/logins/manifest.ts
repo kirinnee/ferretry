@@ -6,6 +6,7 @@ import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FeedPort } from '@ferretry/plugin-feed/contract';
+import { OWN_SECRET_NAMES } from './contract/half-setup.ts';
 import { PRESET_ENV_NAMES } from './contract/preset-env-names.ts';
 import {
   ENDPOINTS_CONFIG,
@@ -16,6 +17,7 @@ import {
   LOGINS_HEALTH,
   LOGINS_NOTICES,
   LOGINS_PASSIVE_ASSIGNMENTS,
+  LOGINS_QUOTA_HISTORY,
   LOGINS_READ_MODELS,
   LOGINS_WORDS,
   LoginChangesPort,
@@ -62,6 +64,9 @@ export default definePlugin({
 
   ui: { ...ui },
 
+  /** One line: a login that ended is signed in again from a card in the ferret's own chat (`fy show sign-in`). */
+  instructions: [{ id: 'sign-in', text: 'instructions/sign-in.md', when: { role: 'any' } }],
+
   /** Never reached by a ferret, through any root: the sign-in material of every login (`PrivacyDecl`). */
   privacy: {
     private: ['credentials'],
@@ -74,6 +79,7 @@ export default definePlugin({
       LOGINS_HEALTH,
       LOGINS_NOTICES,
       LOGINS_PASSIVE_ASSIGNMENTS,
+      LOGINS_QUOTA_HISTORY,
     ],
     config: [LOGINS_CONFIG, ENDPOINTS_CONFIG, MODELS_CONFIG],
     readModels: LOGINS_READ_MODELS,
@@ -91,11 +97,14 @@ export default definePlugin({
   permissions: {
     // Logins' own sign-in stores (§7.7): the kernel gives this internal root to Logins alone.
     roots: ['credentials'],
-    // The ONE host file Logins may open (`RootsPort.harnessFile`, read-only, no folder, no listing): the person's own Claude
-    // sign-in file, read for its expiry and ended shape only, so a `store: host` login that is dead is not shown as Ready.
-    // The kernel pins the grant to `<owner home>/.claude/.credentials.json` itself; Logins declares NO `harness-home` root
-    // (Runtimes alone may), so this name opens nothing beside any other harness home.
-    harnessFiles: ['.credentials.json'],
+    // The THREE host files Logins may open (`RootsPort.harnessFile`, read-only, no folder, no listing): the person's own Claude
+    // and Codex sign-in files, and the account file Claude Code keeps beside its home (`~/.claude.json`: only the two ids of the
+    // account a `store: host` login is are taken from it, so a conversation of another account can be continued on it). Claude's is read for its expiry and ended shape, so a `store: host` login that is dead is not
+    // shown as Ready; and either is read for the ONE free usage read the owner allowed (when the login is added or signed in,
+    // and on Check now), whose token is used inside that read and kept nowhere (`host-sign-in-usage.ts`). The kernel pins the
+    // grant to `<owner home>/.claude/.credentials.json`, `<owner home>/.codex/auth.json` and `<owner home>/.claude.json` itself; Logins declares NO
+    // `harness-home` root (Runtimes alone may), so these names open nothing beside any other harness home.
+    harnessFiles: ['.credentials.json', 'auth.json', '.claude.json'],
     // The sign-in files Logins hands their harnesses, linked into a ferret's home by the kernel
     // (`RootsPort.shareCredential`). Only the `credentials` root's owner can mint, and only to a receiver it names.
     shareCredentials: ['auth.json', 'antigravity-oauth-token-unified', 'onboarding.json'],
@@ -115,6 +124,11 @@ export default definePlugin({
       'api.moonshot.ai',
       'api.z.ai',
       'api.mistral.ai',
+      'api.baseten.co',
+      'api.fireworks.ai',
+      'api.novita.ai',
+      'api.synthetic.new',
+      'api.together.ai',
       'api.github.com',
       'localhost',
       '127.0.0.1',
@@ -122,7 +136,13 @@ export default definePlugin({
     // `script` owns the private pty `claude setup-token` needs (it prints nothing without a terminal; measured).
     spawn: ['claude', 'codex', 'ollama', 'lsof', 'ss', 'ps', 'script'],
     // The one secret name this plugin files: a Claude 1-year token, `CLAUDE_TOKEN_<ID>`.
-    mintedSecrets: ['CLAUDE_TOKEN_[A-Z0-9_]+'],
+    mintedSecrets: [OWN_SECRET_NAMES],
+    // A new key a person pastes while setting up one tool of a login: added under a name nobody holds, never replaced or read, and taken
+    // back when the login is not written (`daemon/lib/changes/service.ts`).
+    createSecrets: true,
+    // A key the person saved before is chosen for a tool by its NAME, also one no login uses yet: Logins asks whether that name is saved
+    // (`needsSavedKey`, the same file). Names only, never a value.
+    secretNamePicker: true,
     // `fy login add --from-env` reads these shell variables and no others: the names the presets declare.
     cliEnvReads: PRESET_ENV_NAMES,
     secrets: [],

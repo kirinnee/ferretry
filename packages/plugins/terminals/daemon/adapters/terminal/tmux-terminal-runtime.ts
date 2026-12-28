@@ -1,6 +1,7 @@
 import type { TerminalSize } from '../../../contract/index.ts';
 import type { TerminalRecord, TerminalRuntimePort } from '../../lib/terminal/contracts.ts';
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
+import { NO_OWN_KILL, type OwnKillPath } from '../../lib/terminal/own-kill-path.ts';
 import { decodeTerminalOpener, encodeTerminalOpener } from '../../lib/terminal/ownership.ts';
 import { parseTerminalCapture, type TerminalCapture } from '../../lib/terminal/redraw.ts';
 import {
@@ -12,6 +13,7 @@ import {
 import type { TmuxCommandPort } from '../../lib/tmux/contracts.ts';
 import { tmuxStartDirectory } from '../../lib/tmux/format-escape.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
+import { executeThroughServerExit } from '../../lib/tmux/server-race.ts';
 import { processMayExist, realpath } from '../host/fs.ts';
 
 const ID_OPTION = '@fy_terminal_id';
@@ -59,6 +61,8 @@ function isRecordId(value: string): boolean {
  */
 export interface TerminalLimiter {
   command(sessionId: string, command: readonly string[], kind: { readonly terminal: true }): Promise<readonly string[]>;
+  /** A person's own shell: no limit, only its place in the end order (after the ferrets, before the daemon). */
+  personCommand?(command: readonly string[]): Promise<readonly string[]>;
 }
 
 /**
@@ -98,6 +102,11 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     private readonly environment: OpenEnvironment = () => ({}),
     /** Added over {@link environment} for a terminal an AGENT opened, and for no other (see {@link AgentEnvironment}). */
     private readonly agentEnvironment: AgentEnvironment = async () => ({}),
+    /** Waits between the asks of a listing that met the server exiting ({@link executeThroughServerExit}); a test passes its own. */
+    private readonly pause: (ms: number) => Promise<void> = async ms =>
+      await new Promise(resolve => setTimeout(resolve, ms)),
+    /** Ferretry's own `pkill` and `killall` first on the `PATH` of what an AGENT opened (never of the person's own); never refuses an open. */
+    private readonly ownKill: OwnKillPath = NO_OWN_KILL,
   ) {}
 
   /** Destructive evidence: never turn an unreachable (possibly moved) socket into an empty server. */
@@ -165,7 +174,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '#{pane_current_command}',
       '#{pane_dead}',
     ].join(SEPARATOR);
-    const result = await this.tmux.execute(['list-sessions', '-F', format]);
+    const result = await executeThroughServerExit(this.tmux, ['list-sessions', '-F', format], this.pause);
     if (result.code !== 0) {
       // No server and a server with nothing in it are the same answer: there are no terminals.
       if (isTmuxServerAbsent(result.stderr) || /no sessions/iu.test(result.stderr)) return [];
@@ -254,11 +263,14 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     const argv =
       input.openedBy?.by === 'agent' && this.limits !== undefined
         ? await this.limits.command(input.openedBy.sessionId, [shell, '-l'], { terminal: true })
-        : [shell, '-l'];
+        : ((await this.limits?.personCommand?.([shell, '-l'])) ?? [shell, '-l']);
     // The proxy's environment first, so the snapshot with the marked secrets is the LAST thing waited on before tmux is
     // asked: a secret limit saved while the forwarder starts still counts (docs/secrets.md › In every terminal).
     const agent = input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
-    const environment = { ...(await this.environment()), ...agent };
+    const folder = input.openedBy?.by === 'agent' ? await this.ownKill.ask() : undefined;
+    const base = { ...(await this.environment()), ...agent };
+    // The two bash functions ride in the pane's environment: the login shell below is started by tmux itself, with no /bin/sh in between.
+    const environment = { ...this.ownKill.into(folder, base), ...this.ownKill.functions(folder) };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

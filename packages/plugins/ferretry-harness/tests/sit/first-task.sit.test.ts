@@ -6,7 +6,7 @@ import { type FreshDaemon, startFreshDaemon } from '../../../runtimes/tests/supp
 setDefaultTimeout(240_000);
 
 /**
- * THE FIRST TASK REACHES THE MODEL (SIT). A real `fyd` on an empty home starts a real Ferretry-harness ferret with a real task, and the
+ * THE FIRST TASK REACHES THE MODEL (SIT). A real `fyd` on an otherwise empty home starts a real Ferretry-harness ferret with a real task, and the
  * fake provider records what the MODEL was sent. Before this, every other test either prompted the agent directly or used a provider
  * that says "Hello" whatever it is sent, so a ferret that could not read its own task still went green.
  *
@@ -196,7 +196,17 @@ beforeAll(async () => {
       return new Response('{}', { status: 404 });
     },
   });
-  daemon = await startFreshDaemon({ withoutClaude: true, clientBesideDaemon: FY });
+  // A home that is there already, with nothing in it but its own mark, so Agenda is off (a NEW home has it on). With Agenda on, an
+  // answer that stands only in the chat gets one more message from Agenda, and the rows here count the model calls of ONE message.
+  daemon = await startFreshDaemon({
+    withoutClaude: true,
+    clientBesideDaemon: FY,
+    seed: async ({ home }) =>
+      await writeFile(
+        path.join(home, 'home.json'),
+        JSON.stringify({ format: 1, createdBy: 'first-task-sit', createdAt: '2026-01-01T00:00:00.000Z' }),
+      ),
+  });
   // This person's login profile puts ANOTHER client first and names another home, as an older install beside this one does.
   const other = path.join(daemon.root, 'other-install');
   await mkdir(other);

@@ -35,7 +35,7 @@ describe.skipIf(machine === undefined)('the pinned Claude Code install on a clea
       ),
       spawn,
     } as unknown as Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>;
-    const pinned = pinnedClaude(kernel);
+    const pinned = pinnedClaude(kernel, undefined, { now: () => Date.now() });
     const locate = () =>
       locationSource(
         spawn,

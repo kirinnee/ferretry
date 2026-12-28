@@ -13,7 +13,9 @@ export default fragment({
       capability: cap('fleet', 'use'),
       noStore: true,
       audit: { skip: 'a read' },
-      guard: { none: 'status words, usage windows and secret NAMES only; no token or digest has a field' },
+      guard: {
+        none: 'status words, usage windows and secret NAMES only, and the account email for the owner at the computer or a device holding fleet.configure (email-door.ts); no token or digest has a field',
+      },
     }),
     route('POST /v1/logins/:loginId/check', {
       minimum: 'operator',
@@ -21,7 +23,7 @@ export default fragment({
       capability: cap('fleet', 'configure'),
       noStore: true,
       audit: { skip: 'not recorded today (docs/audit.md has no Check now row); it spends nothing' },
-      guard: { none: 'status words and usage windows only' },
+      guard: { none: 'status words and usage windows only; the account email as the list says it (email-door.ts)' },
       naturallyIdempotent: 'reads whether the login is signed in; repeating reads again and changes no setting',
     }),
     route('POST /v1/logins/:loginId/test', {

@@ -3,8 +3,8 @@
  * panel reads what the ferret is stopped on through the prompt route, draws its card for a recorded request, answers
  * through the existing POST, and draws nothing for a ferret that is stopped on nothing. Fixed fake data only.
  */
-import { harnessPromptCardsOf } from '@ferretry/app';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { harnessPromptCardsOf, reportHarnessPromptCard } from '@ferretry/app';
+import { ARRIVING, arrived, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -104,10 +104,11 @@ const draw = async (client: PluginClient, id: 'permission-request' | 'harness-di
   view = await mount(
     createElement(
       Suspense,
-      { fallback: null },
+      { fallback: ARRIVING },
       createElement(panel(client, id) as never, { subject: FERRET } satisfies PanelProps),
     ),
   );
+  await arrived(view, `the ${id} panel`);
   await settle();
   return view.container;
 };
@@ -203,6 +204,43 @@ describe('the harness-dialog panel', () => {
     expect(must(card.querySelector('[data-dialog-option="1"]'), 'row 1').querySelector('small')).not.toBeNull();
   });
 
+  it('draws Claude\u2019s auto-mode notice (one answer) as Continue and Cancel, with no "default" on the lone button, and answers each by its own call', async () => {
+    // Arrange: the dialog both readers make of the full page (recorded 2.1.353 screen, a made-up gateway name)
+    const NOTICE = {
+      id: '0123456789abcdef',
+      harness: 'claude-code',
+      kind: 'other',
+      title: "We're changing auto mode to no longer charge for classifier requests in Claude Code.",
+      body: "However, this session isn't eligible because your requests go through api.example.test, which isn't compatible with this update.",
+      options: [{ number: 1, label: 'Continue', grantsTrust: false }],
+      selected: 1,
+      escape: 'cancel',
+    };
+    const client = daemon([{ turnState: 'needs-input', dialog: NOTICE }], {
+      'POST /v1/ferrets/:ferretId/dialog': { dialogId: NOTICE.id, cleared: true },
+    });
+    const root = await draw(client, 'harness-dialog');
+
+    // Assert: its words, a Continue button and a Cancel button, nothing else to press
+    const card = must(root.querySelector(`[data-harness-dialog="${NOTICE.id}"]`), 'the notice card');
+    expect(card.textContent).toContain("We're changing auto mode to no longer charge for classifier requests");
+    expect(must(card.querySelector('[data-dialog-option="1"]'), 'continue').textContent?.trim()).toBe('Continue');
+    expect(must(card.querySelector('[data-dialog-escape]'), 'cancel').textContent?.trim()).toBe('Cancel');
+    expect(card.querySelectorAll('button').length).toBe(2);
+
+    // Act: the button
+    await click(must(card.querySelector('[data-dialog-option="1"]'), 'continue'));
+
+    // Assert: one call, the choice 1
+    expect(client.calls.filter(call => call.route === 'POST /v1/ferrets/:ferretId/dialog')).toEqual([
+      {
+        route: 'POST /v1/ferrets/:ferretId/dialog',
+        params: { ferretId: FERRET },
+        body: { kind: 'choice', dialogId: NOTICE.id, number: 1 },
+      },
+    ]);
+  });
+
   it('answers through the existing dialog POST with the dialog id and the number picked', async () => {
     const client = daemon([{ turnState: 'needs-input', dialog: DIALOG }], {
       'POST /v1/ferrets/:ferretId/dialog': { dialogId: DIALOG.id, cleared: true },
@@ -255,6 +293,30 @@ describe('the harness-dialog panel', () => {
     expect(card.textContent).not.toContain('is gone');
   });
 
+  it('stands back for the sign-in card on “your sign-in ended”, still covering its ask, and for no other dialog', async () => {
+    const line = { kind: 'login-ended', title: 'Login expired', options: [], selected: undefined, escape: 'dismiss' };
+    const ended = { ...DIALOG, ...line };
+    const client = daemon([{ turnState: 'needs-input', dialog: ended }]);
+    const root = await draw(client, 'harness-dialog');
+    expect(root.querySelector('[data-dialog-kind="login-ended"]')).not.toBeNull();
+
+    let gone = (): void => undefined;
+    await interact(() => {
+      gone = reportHarnessPromptCard(FERRET, 'login', 'sign-in');
+    });
+    expect(root.textContent).toBe('');
+    expect(harnessPromptCardsOf(FERRET).map(card => card.kind)).toEqual(['dialog', 'login']);
+
+    await interact(() => gone());
+    expect(root.querySelector('[data-dialog-kind="login-ended"]')).not.toBeNull();
+    await view?.unmount();
+
+    const leave = reportHarnessPromptCard(FERRET, 'login', 'sign-in');
+    const other = await draw(daemon([{ turnState: 'needs-input', dialog: DIALOG }]), 'harness-dialog');
+    expect(other.querySelector('[data-dialog-kind="directory-trust"]')).not.toBeNull();
+    leave();
+  });
+
   it('draws nothing for a ferret stopped on nothing, and nothing for a permission request', async () => {
     const empty = await draw(daemon([{}]), 'harness-dialog');
     expect(empty.textContent).toBe('');
@@ -272,8 +334,9 @@ describe('both panels', () => {
   it('draw nothing without a ferret to read, and read nothing', async () => {
     const client = daemon([{ turnState: 'needs-input', permissionRequest: PERMISSION }]);
     view = await mount(
-      createElement(Suspense, { fallback: null }, createElement(panel(client, 'permission-request') as never, {})),
+      createElement(Suspense, { fallback: ARRIVING }, createElement(panel(client, 'permission-request') as never, {})),
     );
+    await arrived(view, 'the permission-request panel');
     await settle();
 
     expect(view.container.textContent).toBe('');

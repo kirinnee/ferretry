@@ -66,6 +66,54 @@ function FoldDialog({ onClose = () => {} }: { onClose?: () => void }) {
   );
 }
 
+/** A dialog that is NOT modal and leaves an Escape typed in its "side" alone, as the sheet over a chat's column does. */
+function BesideDialog({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const { onKeyDown } = useDialogFocus(true, ref, onClose, { autoFocus: false, trap: false, escapeNotFrom: '.beside' });
+  return (
+    <div>
+      <div ref={ref} role="dialog" aria-label="Beside" tabIndex={-1} onKeyDown={onKeyDown}>
+        <button type="button">first</button>
+        <button type="button">last</button>
+      </div>
+      <aside className="beside">
+        <input aria-label="in the side panel" />
+      </aside>
+    </div>
+  );
+}
+
+describe('a dialog beside a side panel (trap off, escapeNotFrom)', () => {
+  it('Tab is not trapped: from the last control the browser decides, no wrap', async () => {
+    const view = await mount(<BesideDialog onClose={() => {}} />);
+    const last = view.container.querySelector<HTMLButtonElement>('button:last-of-type');
+    last?.focus();
+    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    await interact(() => {
+      last?.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented, 'the trap would have wrapped to the first control').toBe(false);
+    await view.unmount();
+  });
+
+  it('an Escape typed inside the side panel is its own; one anywhere else closes', async () => {
+    let closed = 0;
+    const view = await mount(
+      <BesideDialog
+        onClose={() => {
+          closed += 1;
+        }}
+      />,
+    );
+    const inside = view.container.querySelector<HTMLInputElement>('.beside input');
+    await interact(() => pressKey(inside ?? document.body, 'Escape'));
+    expect(closed, 'left alone').toBe(0);
+    await interact(() => pressKey(view.container.querySelector('button') ?? document.body, 'Escape'));
+    expect(closed, 'the dialog closes').toBe(1);
+    await view.unmount();
+  });
+});
+
 describe('escape layers', () => {
   // The stack is module state, and a dialog another test file left mounted is still on it — the whole
   // suite in one process only happens to start this file at zero. So every count is relative to

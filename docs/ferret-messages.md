@@ -1,6 +1,7 @@
 # Messages between ferrets
 
-A ferret messages another by running `fy send <ferret> "…"` (or `fy reply`) in its shell. This page is
+A ferret messages another by running `fy send <ferret> "…"` (or `fy reply`) in its shell. `fy send lead "…"` from a helper means the
+ferret that started it, whatever that one is called; a ferret with no lead is told so, and nothing is sent. This page is
 the contract for what each end sees: the words the RECEIVING agent reads, and how both Chats draw the
 message for the owner.
 
@@ -203,14 +204,14 @@ The board types only what a ferret has to **act on**, each as a plain sentence w
 footer behind. Who sent it is the queue item's metadata, `by: {kind: 'ferretry', feature: 'Board'}`, which
 the app shows as a "Ferretry · Board" sender chip — never as text in the message:
 
-| Producer                                     | To                                                         | Message                                                                                                            |
-| -------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Stale nudge (`lib/board/sweep.ts`)           | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 has had no activity for 3h in Implement. Move it, note why, block it, or drop it.`                          |
-| Go-ahead (`lib/board/sweep.ts`)              | the dependent task's assignee, once its last blocker ships | `&F20 can go ahead: &F18 merged.`                                                                                  |
-| PR closed unmerged (`lib/board/pr-cache.ts`) | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 PR #930 was closed without merging. Reopen it, link its replacement, or drop the task.`                     |
-| CI red (`lib/board/pr-cache.ts`)             | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 PR #930 CI is red. Fix it, or note on the task why it can stay red.`                                        |
-| Turn-end check (`lib/board/turn-check.ts`)   | the ferret that changed code with no task                  | `You changed code this turn without a task. Create one (fy task create …) or record why not: fy task skip "<why>"` |
-| Reopen (`lib/board/reopen-delivery.ts`)      | the task's assignee, else its owner ferret                 | `&F412 was reopened by the owner: <reason>`                                                                        |
+| Producer                                     | To                                                         | Message                                                                                                         |
+| -------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Stale nudge (`lib/board/sweep.ts`)           | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 has had no activity for 3h in Implement. Move it, note why, block it, or drop it.`                       |
+| Go-ahead (`lib/board/sweep.ts`)              | the dependent task's assignee, once its last blocker ships | `&F20 can go ahead: &F18 merged.`                                                                               |
+| PR closed unmerged (`lib/board/pr-cache.ts`) | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 PR #930 was closed without merging. Reopen it, link its replacement, or drop the task.`                  |
+| CI red (`lib/board/pr-cache.ts`)             | [alert route](board.md#who-a-board-alert-is-for)           | `&F412 PR #930 CI is red. Fix it, or note on the task why it can stay red.`                                     |
+| Turn-end check (`lib/board/turn-check.ts`)   | the ferret that changed code with no task                  | `You changed code this turn without a task. Create one (fy task new …) or record why not: fy task skip "<why>"` |
+| Reopen (`lib/board/reopen-delivery.ts`)      | the task's assignee, else its owner ferret                 | `&F412 was reopened by the owner: <reason>`                                                                     |
 
 **The alert route.** A stale nudge, a red CI and a closed-unmerged PR go to the task's assignee while it is alive, else
 the nearest live lead above it, else the task's owner (its creator) and the owner's leads. They are never sent to the

@@ -13,16 +13,17 @@ import { CLAUDE_PARTS } from '../../../daemon/harness/parts/list.ts';
  * through the real `git` is the integration file of this name (a unit test starts no program).
  */
 const SERVED = {
+  backgroundPart: ['backgroundWork'],
   deliverPart: ['deliver'],
   dialogsPart: ['dialogs'],
   draftPart: ['replyDraft'],
   followedPart: ['followConversation', 'followedConversation'],
   forkPart: ['fork'],
-  historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation'],
+  historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation', 'takeBackImport'],
   homePart: ['homeFor', 'prepareHome'],
   identityPart: ['accepts', 'facts', 'key', 'sendNow', 'turnStop'],
   launchSettingsPart: ['launchSettings'],
-  lifecyclePart: ['autoLaunchRefusal', 'discover', 'resume', 'start', 'stop', 'update'],
+  lifecyclePart: ['autoLaunchRefusal', 'discover', 'resume', 'resumeRefusal', 'start', 'stop', 'update'],
   relocationPart: ['packConversation', 'unpackConversation'],
   runtimeSwitchPart: ['runtimeSwitch'],
   transcriptPart: ['scratchFolder', 'transcript', 'transcriptBytes', 'transcriptStamp', 'transcriptTail'],
@@ -46,9 +47,11 @@ const NOT_SERVED = [
   'stagesRelaunch',
   'subscriptionRefusal',
   'loginOwnedEnv',
+  // Claude Code is changed through its pane, never through the direct control of an agent with none.
+  'directSwitch',
 ] as const satisfies readonly (keyof Harness)[];
 
-const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;
+const core = { deps: {} as never, delivered: new Set<string>(), imported: new Map() } satisfies ClaudeCore;
 
 describe('the Claude harness parts', () => {
   it('serves each member from exactly one part', () => {
@@ -74,6 +77,7 @@ describe('the Claude harness parts', () => {
   it('keeps every member of Harness either served or deliberately left out', () => {
     const served = new Set<string>(Object.values(SERVED).flat());
     const ABSENT: Record<keyof Harness, true> = {
+      backgroundWork: true,
       scratchFolder: true,
       screenReader: true,
       accepts: true,
@@ -83,6 +87,7 @@ describe('the Claude harness parts', () => {
       deliver: true,
       deliveryChannel: true,
       dialogs: true,
+      directSwitch: true,
       discover: true,
       exportConversation: true,
       packConversation: true,
@@ -102,6 +107,7 @@ describe('the Claude harness parts', () => {
       prepareHome: true,
       provedConversation: true,
       resume: true,
+      resumeRefusal: true,
       runner: true,
       runnerFor: true,
       runtime: true,
@@ -111,6 +117,7 @@ describe('the Claude harness parts', () => {
       stagesRelaunch: true,
       stop: true,
       subscriptionRefusal: true,
+      takeBackImport: true,
       loginOwnedEnv: true,
       transcript: true,
       transcriptBytes: true,

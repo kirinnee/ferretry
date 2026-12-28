@@ -29,7 +29,8 @@ test.each([
     warnings = 0,
     launchReads = 0;
   let announced = false,
-    turnReads = 0;
+    turnReads = 0,
+    clockReads = 0;
   const launches = new LadderLaunches();
   const conversation = fakeConversation();
   conversation.setEvents('f' as never, failures());
@@ -53,7 +54,7 @@ test.each([
         return 'pending';
       },
     },
-    liveness: { inGrace: () => kind === 'grace' },
+    liveness: { inGrace: () => kind === 'grace', ledger: () => undefined },
     monitorOn: () => kind !== 'monitor-off',
     loop: {
       exclusive: async (fn: () => Promise<void>) => {
@@ -82,7 +83,7 @@ test.each([
     },
     conversation,
     launches,
-    ferrets: { get: async () => ({ harness: kind === 'codex' ? 'codex' : 'claude' }) },
+    ferrets: { get: async () => ({ harness: kind === 'codex' ? 'codex' : 'claude-code' }) },
     launchKey: async () => {
       launchReads++;
       return kind === 'launch-unreadable' ? undefined : kind === 'moved' && launchReads > 1 ? '%2' : '%1';
@@ -103,7 +104,8 @@ test.each([
     ladderHeld: async () => (kind === 'held' ? 'owner' : undefined),
     boundedHold: async (p: Promise<string | undefined>) => await p,
     late,
-    nowMs: () => LOOP_NOW,
+    // The first reading of the clock is the guard's first look (5 s before the circle: only circles after it count); the rest is now.
+    nowMs: () => (clockReads++ === 0 ? LOOP_NOW - 5000 : LOOP_NOW),
   } as never);
   const armed = registered.arm!(() => stopped);
   tick?.();

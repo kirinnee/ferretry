@@ -98,6 +98,11 @@ export class HomeLogins {
     });
   }
 
+  /** Something on this page changed a login: read again now, and settle when that answer is in. */
+  async again(): Promise<void> {
+    await this.#refresh.invalidate().catch(() => undefined);
+  }
+
   #start(): void {
     const again = (): void => void this.#refresh.invalidate().catch(() => undefined);
     void this.#refresh.request().catch(() => undefined);
@@ -148,7 +153,7 @@ export class HomeLogins {
 const SHARED = new WeakMap<object, HomeLogins>();
 
 /** One machine's logins read, made once per client: both panels share it. */
-const homeLoginsOf = (client: HomeLoginsClient): HomeLogins => {
+export const homeLoginsOf = (client: HomeLoginsClient): HomeLogins => {
   const known = SHARED.get(client);
   if (known !== undefined) return known;
   const made = new HomeLogins(client);

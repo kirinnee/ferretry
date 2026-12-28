@@ -28,7 +28,7 @@ const files = (overrides: Partial<RuntimesFiles> = {}): RuntimesFiles => ({
   profiles: new Map(),
   modelSets: new Map(),
   settings: undefined,
-  logins: [sampleLogin('atomi', { store: 'ferretry' })],
+  logins: [sampleLogin('acorn', { store: 'ferretry' })],
   templates: new Map(),
   components: NO_COMPONENTS,
   starters: TEST_STARTERS,

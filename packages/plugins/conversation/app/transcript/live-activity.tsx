@@ -131,18 +131,20 @@ export function LiveActivityLine({
   const input = useCountUp(readout.inputTokens, { ...options, resetKey });
   const verb = plainVerb(readout.verb ?? thinkingActivityLabel(fallback));
   const timed = readout.startedAt !== null;
-  const detail = timed
+  // The time first, the token counts after it: the work line at the box drops the counts and keeps "Mulling 11 s" (chat.css, THE DOCK).
+  const when = timed
+    ? formatElapsedWords(seconds ?? 0)
+    : activity?.elapsed === undefined
+      ? ''
+      : plainPrintedElapsed(activity.elapsed);
+  const counts = timed
     ? readingsOf([
-        formatElapsedWords(seconds ?? 0),
         input === null ? null : `${formatTokenCount(input)} tokens in`,
         output === null ? null : `${formatTokenCount(output)} tokens out`,
       ])
-    : activity === null
+    : activity?.tokens === undefined
       ? ''
-      : readingsOf([
-          activity.elapsed === undefined ? null : plainPrintedElapsed(activity.elapsed),
-          activity.tokens === undefined ? null : plainPrintedTokens(activity.tokens),
-        ]);
+      : plainPrintedTokens(activity.tokens);
   return (
     <div
       className="fy-live-activity"
@@ -153,7 +155,7 @@ export function LiveActivityLine({
       <Spinner className="fy-live-activity-mark" />
       <span className="fy-live-activity-text">
         <b>{verb}</b>
-        {detail === '' ? null : (
+        {when === '' && counts === '' ? null : (
           <span
             aria-hidden="true"
             className="fy-live-activity-detail"
@@ -162,7 +164,13 @@ export function LiveActivityLine({
             data-live-output={timed && output !== null ? String(output) : undefined}
           >
             {' · '}
-            {detail}
+            {when}
+            {counts === '' ? null : (
+              <span className="fy-live-activity-counts">
+                {when === '' ? '' : ' · '}
+                {counts}
+              </span>
+            )}
           </span>
         )}
       </span>

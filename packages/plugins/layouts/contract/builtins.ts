@@ -14,7 +14,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
     side: 'left',
     style: 'dock',
     labels: 'icons',
-    items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
+    items: ['ferrets', 'agenda', 'projects', 'status', 'insights', 'settings'],
   },
   side: { show: 'wide-only', holds: 'ferrets', at: 'left' },
   top: ['daemon-picker', 'search'],
@@ -23,9 +23,11 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
   // omitted panel is never drawn (`default-side-panels.test.ts` reads the real manifests and fails on a missing one).
   panels: {
     'ferret.side': [
+      'topic',
       'ferret-agenda',
       'queue',
       'cards-of-ferret',
+      'project-side',
       'terminals',
       'console',
       'processes',
@@ -54,7 +56,7 @@ export const COMPACT_LAYOUT = LayoutSchema.parse({
   nav: {
     side: 'left',
     style: 'rail',
-    items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
+    items: ['ferrets', 'agenda', 'projects', 'status', 'insights', 'settings'],
   },
   side: { show: 'never', holds: 'panels' },
   top: ['daemon-picker', 'search'],

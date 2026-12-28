@@ -1,7 +1,7 @@
 /**
  * `ferrets.needs-you`, PROVIDED (docs/standards: app hooks, §5.2). Ferrets' list gathers the ferrets that wait on the
  * owner into "Needs you"; which ferrets wait is this half's fact (its asks on the owner's turn), so this half answers it, over
- * its own client on one daemon. The value is the machine's `in: 'me'` list (`ME_QUERY`, one Find page) grouped by ferret
+ * its own client on one daemon. The value is the machine's `in: 'me'` lists (the items and the Requests, one Find page each) grouped by ferret
  * (`needsYouFerrets`: a ferret's resting asks and notices wait on nobody), kept live while a list watches it and re-read when
  * Asks says an ask changed.
  *
@@ -9,18 +9,20 @@
  */
 
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import type { FerretNeedsYou, FerretsNeedsYou } from '@ferretry/core-ferrets/contract';
+import type { FerretNeedsYou, FerretNeedsYouTarget, FerretsNeedsYou } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { browserListRefreshEnvironment, daemonOfClient, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
-import { ME_QUERY } from './ask-find.ts';
 import { AskStore } from './ask-store.ts';
+import { boardOf } from './ask-answer.ts';
 import { chatLineMode, type ChatLineMode } from './chat-line-mode.ts';
 import { daemonConnection } from './machine.ts';
+import { inboxRows } from './places.ts';
 import { needsYouFerrets } from './needs-you-rows.ts';
+import { readWaiting, waitingIn, walkWaiting } from './waiting-lists.ts';
 
 /**
  * One ferret that waits on the owner, with the two facts the app shell's side toggle needs to count it WITHOUT repeating the
- * agenda line: how many asks are on the owner's turn (the number the line's pill says) and whether this ferret's chat draws
+ * agenda line: how many ITEMS are on the owner's turn (the number the line's pill says; a Request is not in it) and whether this ferret's chat draws
  * the line (agenda mode on). It adds to Ferrets' entry; it changes none of it.
  */
 interface AgendaNeedsYouEntry extends FerretNeedsYou {
@@ -47,8 +49,8 @@ export function createNeedsYou(
   const connection = daemonConnection({ daemonId: daemonOfClient(client) ?? 'this-daemon' });
   const refresh = new ListRefresh(
     async () => {
-      await store.read(connection.daemonId, client, ME_QUERY);
-      await store.walk(connection.daemonId, client, ME_QUERY, 3);
+      await readWaiting(store, connection.daemonId, client);
+      await walkWaiting(store, connection.daemonId, client, 3);
     },
     environment,
     NEEDS_YOU_REFRESH_MIN_MS,
@@ -59,19 +61,43 @@ export function createNeedsYou(
   let stop: (() => void) | undefined;
   let stopLines: (() => void) | undefined;
 
+  // One function per ferret for as long as the hook lives (an entry that did not change is the same entry, so a list does not draw again for it).
+  const openers = new Map<string, () => FerretNeedsYouTarget | undefined>();
+  /**
+   * Asked at the moment of a plain press on a ferret's number: the FIRST open item of this ferret (in the order the next item follows by itself) that waits on the owner, read from the store NOW (the
+   * number may be seconds old: an item answered or put off on another device is not in the store's list any more, and then the chat opens).
+   * A Request has no item page, so only items count here.
+   */
+  const firstOf = (ferret: string): (() => FerretNeedsYouTarget | undefined) => {
+    const known = openers.get(ferret);
+    if (known !== undefined) return known;
+    const made = (): FerretNeedsYouTarget | undefined => {
+      // The first in the order the next item follows by itself after an answer (`nextItem`): the Inbox's order, this ferret's items only.
+      const first = inboxRows(waitingIn(store, connection.daemonId).items, 'needs').find(
+        row => boardOf(row) === ferret,
+      );
+      return first === undefined
+        ? undefined
+        : { plugin: 'agenda', screen: 'agenda-ask', params: { ferret: boardOf(first), ask: first.id } };
+    };
+    openers.set(ferret, made);
+    return made;
+  };
   const rebuild = (): void => {
-    const list = store.list(connection.daemonId, ME_QUERY);
+    // A held page is what this device remembers: it is never counted as waiting (`waitingIn` leaves its rows out).
+    const waiting = waitingIn(store, connection.daemonId);
+    const items = new Map(needsYouFerrets(waiting.items).map(ferret => [ferret.ferret, ferret.count]));
     const next = new Map<string, AgendaNeedsYouEntry>();
-    // A held page is what this device remembers: it is never counted as waiting.
-    if (!list.held)
-      for (const ferret of needsYouFerrets(list.rows))
-        next.set(ferret.ferret, {
-          count: ferret.count,
-          latestAt: ferret.latestAt,
-          ask: ferret.ask,
-          waitingOnOwner: ferret.count,
-          lineShown: lines.shown(connection.daemonId, ferret.ferret),
-        });
+    for (const ferret of needsYouFerrets(waiting.rows))
+      next.set(ferret.ferret, {
+        count: ferret.count,
+        latestAt: ferret.latestAt,
+        ask: ferret.ask,
+        // A ferret with only Requests (a permission, a password) has no item to open: no function, the number stays text.
+        ...((items.get(ferret.ferret) ?? 0) > 0 ? { first: firstOf(ferret.ferret) } : {}),
+        waitingOnOwner: items.get(ferret.ferret) ?? 0,
+        lineShown: lines.shown(connection.daemonId, ferret.ferret),
+      });
     // The store is shared: it moves for every list of the machine, and this answer only when ITS entries changed.
     const same =
       next.size === held.size &&
@@ -80,6 +106,7 @@ export function createNeedsYou(
         return (
           before !== undefined &&
           before.count === entry.count &&
+          before.waitingOnOwner === entry.waitingOnOwner &&
           before.latestAt === entry.latestAt &&
           before.ask === entry.ask &&
           before.lineShown === entry.lineShown

@@ -42,7 +42,7 @@ import {
   stepUpRefusalCode,
   UnlockGrantedSchema,
 } from '../wire.ts';
-import { PasskeyFailureReportSchema, type PasskeyFailureReport, HOSTED_APP_ORIGIN } from '../../../contract/index.ts';
+import { PasskeyFailureReportSchema, type PasskeyFailureReport, servedAddressWords } from '../../../contract/index.ts';
 import type { StepUpCaller, StepUpOutcome, StepUpService } from '../step-up/index.ts';
 
 /** The staged subjects every-caller acts bind to (Gate's stage id schemas). */
@@ -83,7 +83,7 @@ const REFUSALS: Readonly<Record<StepUpRefusal, { readonly status: number; readon
   'not-a-device': { status: 400, message: 'a passkey belongs to a paired device, and this caller is not one' },
   'origin-not-allowed': {
     status: 403,
-    message: `this copy of the app is not one this machine serves; it answers only for the hosted app at ${HOSTED_APP_ORIGIN}, so open Ferretry there`,
+    message: `this copy of the app is not one this machine serves; it answers only for the hosted app at ${servedAddressWords()}, so open Ferretry there`,
   },
   'registration-closed': {
     status: 403,

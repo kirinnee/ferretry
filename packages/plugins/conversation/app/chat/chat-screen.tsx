@@ -39,6 +39,7 @@ import {
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
+import { takenBackIds } from '../queue/taken-back.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { conversationSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
@@ -58,6 +59,7 @@ import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { startChatCompanions, type ChatCompanionControl } from './chat-companions.ts';
 import { useConversationLog } from './use-conversation-log.ts';
+import { useFreshFerret } from './use-fresh-ferret.ts';
 import { ConversationBodyContext } from './conversation-rest.tsx';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 
@@ -123,15 +125,13 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // Per ferret, not per history entry: coming back to a conversation by any route finds the reading position.
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
-  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId);
+  const ferretStatus = view?.state.status;
+  const log = useConversationLog(useDeviceSync(daemonId), client, ferretId, ferretStatus);
   useEffect(() => {
-    if (
-      (view?.state.status === 'stopped' || view?.state.status === 'completed') &&
-      log.status === 'gone' &&
-      log.history === 'unavailable'
-    )
-      void log.control.loadOlder();
-  }, [view?.state.status, log.status, log.history, log.control]);
+    if (ferretStatus !== 'stopped' && ferretStatus !== 'completed') return;
+    if (log.missing) void log.control.replaceKept();
+    else if (log.status === 'gone' && log.history === 'unavailable') void log.control.loadOlder();
+  }, [ferretStatus, log.missing, log.status, log.history, log.control]);
   const entries = log.entries;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);
@@ -282,7 +282,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => outboxAll.filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId),
     [outboxAll, daemonId, ferretId],
   );
-  const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
+  const machineSends = useMemo(() => joinQueue(sends, queue, takenBackIds()), [sends, queue]);
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
   const joinedSends = useMemo(
@@ -345,11 +345,14 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     [client, ferretId, refreshSends, outbox],
   );
 
-  // The pane a pinned composer talks to is this ferret while its chat is on screen.
+  // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
+  // words quoted there must never land in the chat the item covers.
+  const itemId = ask?.id;
   useEffect(() => {
-    setForegroundPinScope(scope);
-    return () => clearForegroundPinScope(scope);
-  }, [scope]);
+    const front = itemId === undefined ? scope : { ...scope, item: itemId };
+    setForegroundPinScope(front);
+    return () => clearForegroundPinScope(front);
+  }, [scope, itemId]);
 
   const refresh = useCallback(() => {
     if (questionFailed.current) setQuestionTick(tick => tick + 1);
@@ -357,12 +360,21 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     void refreshControl.current?.refresh(true);
   }, []);
 
+  const fresh = useFreshFerret(view?.createdAt);
+  // Nothing written yet by a ferret that has only just started: the log is not there, and nothing is wrong.
+  const starting =
+    fresh &&
+    log.available &&
+    log.error === null &&
+    log.status === 'gone' &&
+    log.rows.length === 0 &&
+    (ferretStatus === 'starting' || ferretStatus === 'running');
   const chatState: ChatState = view !== null ? 'connected' : error !== null ? 'failed' : 'opening';
   const logError =
     log.error ??
     (!log.available
       ? 'Transcript: conversation sync is unavailable.'
-      : log.status === 'gone'
+      : log.status === 'gone' && !starting
         ? 'Transcript: no replies can be read for this ferret right now. This chat keeps checking by itself; the Console tab shows its screen.'
         : null);
   const issue =
@@ -394,7 +406,13 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
           {issue ?? ''}
         </p>
         {log.heldAt === undefined ? null : (
-          <StaleMark className="px-3 py-1" now={Date.now()} refreshed={log.status === 'live'} savedAt={log.heldAt} />
+          <StaleMark
+            className="px-3 py-1"
+            missing="Newer messages are not here yet; connecting."
+            now={Date.now()}
+            refreshed={log.status === 'live'}
+            savedAt={log.heldAt}
+          />
         )}
         {drawn !== null ? (
           <QueueActionsContext.Provider value={queueActionsValue}>
@@ -422,6 +440,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
                 // The log arrives on its own line, often before the first read of the ferret: until that read answers or fails, nothing failed.
                 opening={view === null && error === null}
                 refreshError={issue}
+                starting={starting}
                 // The machine's sends as the chat draws them: the ledger JOINED with the queue, so a message only the queue holds (a dialog is open,
                 // the ferret is busy) is handed to the slot by id too, and a panel that waits for a send to land (Voice's grey line) sees it.
                 sends={machineSends}

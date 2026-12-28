@@ -282,4 +282,17 @@ describe('fy board status', () => {
     });
     should(result.out).match(/board on — set by the owner/u);
   });
+
+  it('should say of a board nobody touched that it is on unless the owner turns it off, and of Unfiled the reverse', async () => {
+    for (const [on, words] of [
+      [true, /board on — on unless the owner turns it off/u],
+      [false, /board off — off unless the owner turns it on/u],
+    ] as const) {
+      const answer = { projectId: FERRETRY_ID, on, setBy: 'default', setAt: null };
+      const result = await run('board status', {
+        answers: { ...lanes, 'GET /v1/board/projects/:projectId/switch': answer },
+      });
+      should(result.out).match(words);
+    }
+  });
 });

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { sharedChromium } from '../../support/browser/index.ts';
+import { stampGetStarted } from '@ferretry/std';
 
 /**
  * A PAIRING LINK'S FRAGMENT MUST BE OFF THE ADDRESS BEFORE ANYTHING ELSE CAN OBSERVE IT (shell contract S3, early half).
@@ -24,7 +25,7 @@ const arrival = here('public/arrival.js');
 const prePaint = here('public/pre-paint.js');
 const callbackScript = here('public/oauth/mcp-callback.js');
 const callbackPage = here('public/oauth/mcp-callback/index.html');
-const getStarted = here('../plugins/onboarding/app/get-started/index.html').replaceAll('%FY_RELEASE_VERSION%', '0.0.0');
+const getStarted = stampGetStarted(here('../plugins/onboarding/app/get-started/index.html'), '0.0.0', undefined);
 const appPage = here('app/index.html').replace('/src/main.tsx', '/main.js');
 const csp = /^\s*Content-Security-Policy: (.*)$/mu.exec(here('public/_headers'))?.[1] ?? '';
 

@@ -22,7 +22,7 @@ import type {
 } from '../contract/ports.ts';
 import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
-import { decideHome } from '../contract/home.ts';
+import { decideHome, HOME_PLUGINS_FILE, HOME_PLUGINS_TEXT } from '../contract/home.ts';
 import type {
   AgentControlReader,
   InputHolds,
@@ -52,7 +52,10 @@ import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
+import type { heldMakersStore } from './config/held-makers.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
+import { SET_MAX_WAIT_MS, SET_QUIET_MS } from './config/held-sets.ts';
+import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
 import { CORE_IDS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
@@ -91,7 +94,7 @@ import type { HostFs } from './adapters/node-fs.ts';
 import { bindDirectory } from './bound-directory.ts';
 import { bindProgram, checkDirectory, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from './paths.ts';
 import { type ExecutableProbe, handleReaders, locateCommand, whichCommand, whichForCommand } from './which.ts';
-import { currentActor, currentStanding, runInCall } from './call-scope.ts';
+import { runInCall } from './call-scope.ts';
 import { mayWritePin } from './pin-authority.ts';
 import { loadDataPlugins } from './data-plugins.ts';
 import { configOwnedKinds, type InstalledItems, installedItemReach, itemReach } from './items.ts';
@@ -226,6 +229,12 @@ export interface HostConfig {
   /** What every declared file stands at (`GET /v1/config/status`, `config_read`). Absent: none can be listed. */
   status?(): ConfigStatus;
   reload(): Promise<void>;
+  /**
+   * The daemon's own text of a file, said before the first load: exactly that text is accepted (see the config service). REQUIRED, not
+   * optional: a wiring that lost it would let a new home's own file be held for a yes, silently (it did, once); a double that does
+   * not care says so with an empty function of its own.
+   */
+  acknowledge(path: string, text: string): void;
   /** Writes the editors' JSON Schema for every declared file under `config/.schema/`. Absent: none is written. */
   publishSchemas?(): Promise<void>;
   startWatching?(): () => void;
@@ -238,6 +247,8 @@ export interface HostConfig {
   secretReferences?(plugin: string): ReadonlySet<string>;
   /** The same names, from the plugin's credential-record defs alone (what a provider counts as its own). Absent: none. */
   credentialRecordReferences?(plugin: string): ReadonlySet<string>;
+  /** Who made each held file, kept across a restart (`state/kernel/held-makers.json`). Absent: kept nowhere, each file is asked about alone after a restart. */
+  heldMakers?(): ReturnType<typeof heldMakersStore>;
 }
 
 /**
@@ -254,6 +265,10 @@ export type ConfigJudge = (input: {
   readonly sentences: readonly string[];
   /** Only a `ConfigPort.writeAsCaller` sets it: `sentences` are the secret references the edit adds. */
   readonly secretAdd?: true;
+  /** Only a `ConfigPort.writeAsOwner` sets it: a passkey is asked for before the write instead of holding it. */
+  readonly ownSave?: true;
+  /** Only a def's `heldForAgents` sets it: no passkey, only whether the ambient call is a person (`sentences` is empty). */
+  readonly agentCall?: true;
 }) => boolean;
 
 export interface HostAdapters {
@@ -269,6 +284,8 @@ export interface HostAdapters {
     judge?: ConfigJudge,
     /** The key of every config etag, derived from the daemon's identity (`config/etag.ts`); absent, a per-service one. */
     etagKey?: Uint8Array,
+    /** The plugins that are off without a line of their own (`Manifest.startsOff`). */
+    startsOff?: ReadonlySet<string>,
   ) => HostConfig;
   /** Starts the hosted processes (the Tail host) at boot; absent, none starts. */
   readonly hosted?: HostedAdapters;
@@ -370,6 +387,8 @@ export interface HostOptions {
   readonly claudeScratch?: string;
   /** `FYD_TEST_TIMINGS` as `fyd` parsed it (R247); absent is the shipped numbers exactly. */
   readonly timings?: DaemonTimings;
+  /** How long a ferret's held files wait to be asked about as ONE item: quiet time and the longest wait. Absent: 20 s and 2 min. `'off'`: every held edit is its own item, as before lists existed. */
+  readonly heldSets?: { readonly quietMs: number; readonly maxWaitMs: number } | 'off';
   readonly relayDirectory?: KernelPorts['relayDirectory']; // absent: FY_RELAY_DIRECTORY_ORIGIN, read once at boot
   /** `FYD_BACKGROUND_DELAY_SECONDS` as `fyd` parsed it: when the `worker` job lane opens after start. */
   readonly backgroundDelayMs?: number;
@@ -562,6 +581,10 @@ async function bootLocked(
         ? 'logs/ did not exist and was made (0700)'
         : 'logs/ was open to other users and is now 0700',
     );
+  if (opened.pluginsFileFailed !== undefined)
+    log.warn(
+      `config/plugins.yaml could not be written for the new home (${opened.pluginsFileFailed}), so Agenda, Board and Topics start off; turn them on in Settings, General, Plugins`,
+    );
   const deadline = deadlineFrom(clock);
   phases.mark('identity');
   const identityOutcome = await loadIdentity(adapters.fs, home);
@@ -650,23 +673,18 @@ async function bootLocked(
   phases.mark('config');
   // Gate's judge is read live: Admission is bound after build, and an absent or throwing one holds the edit.
   const judgeAdmission: { current?: Admission } = {};
+  const startsOff = new Set(manifests.filter(manifest => manifest.startsOff === true).map(manifest => manifest.id));
   const config = adapters.config(
     manifests.flatMap(manifest => (manifest.data?.config ?? []).map(def => ({ plugin: manifest.id, def }))),
-    input => {
-      try {
-        return (
-          judgeAdmission.current?.judgeConfigWrite?.({
-            ...input,
-            actor: currentActor(),
-            standing: currentStanding(),
-          }) === 'apply'
-        );
-      } catch {
-        return false;
-      }
-    },
+    configWriteJudge(() => judgeAdmission.current),
     await configEtagKey(identity),
+    startsOff,
   );
+  // A start that just made this home wrote its `config/plugins.yaml` itself (Agenda, Board and Topics on): that exact text is the
+  // daemon's own, so it is in effect and nothing waits for a yes on the first screen. Any other text, or the same text edited
+  // by anybody before this load, has another digest and is held as every unconfirmed edit is.
+  if (opened.pluginsFileWritten === true)
+    config.acknowledge(HOME_PLUGINS_FILE.replace(/^config\//u, ''), HOME_PLUGINS_TEXT);
   await config.reload();
   // The modeline of every file points an editor at its schema, so the schemas are there once a daemon serves.
   await config.publishSchemas?.().catch((cause: unknown) =>
@@ -686,7 +704,7 @@ async function bootLocked(
   const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
   const simpleKeeps = (id: string): boolean => pluginsYaml?.simple !== 'on' || chatSet.has(id);
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id), startsOff.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -769,9 +787,11 @@ async function bootLocked(
     else if (accepted !== undefined) {
       // The last accepted set may predate the `work` switch, so it can never turn a work plugin on by itself: with
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
+      // Nor does it turn on a plugin that starts off: only the owner's line does.
       const workOn = pluginsYaml?.work === 'on';
-      const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
+      const mayRecover = (id: string): boolean =>
+        (workOn || !WORK_PLUGINS.includes(id)) && (!startsOff.has(id) || yamlEnabled(id));
+      const fallback = (id: string): boolean => isCore(id) || (accepted.has(id) && mayRecover(id) && simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(
@@ -887,6 +907,17 @@ async function bootLocked(
     asks: () => boundValue(HeldRequestAsksPort),
     callsignOf: ferret => boundValue(AgentControlPort)?.callsignOf?.(ferret as FerretId),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    // What one ferret made is ONE item and ONE touch; who made which file survives a restart.
+    ...(options.heldSets === 'off'
+      ? {}
+      : {
+          sets: {
+            quietMs: options.heldSets?.quietMs ?? SET_QUIET_MS,
+            maxWaitMs: options.heldSets?.maxWaitMs ?? SET_MAX_WAIT_MS,
+            now: () => clock.nowMs(),
+          },
+        }),
+    ...(config.heldMakers === undefined ? {} : { makers: config.heldMakers() }),
     log,
   });
   // A renamed machine: every open app re-reads the inventory, which carries the name.
@@ -1022,6 +1053,11 @@ async function bootLocked(
       (
         records.get(id)?.half?.resolvers as Readonly<Record<string, (() => readonly string[]) | undefined>> | undefined
       )?.[name];
+  // Claude Code's per-user scratch base. Linux only: the open-file proof the cleanup needs reads /proc.
+  const scratchBase =
+    options.claudeScratch ??
+    (process.platform === 'linux' && process.getuid ? `/tmp/claude-${process.getuid()}` : undefined);
+  const scratchLayout = scratchBase === undefined ? {} : { scratch: scratchBase };
   // Only a plugin of the accepted graph can own the Tail host, and only while it is serving: one that is off, refused or left out by
   // Simple mode owns nothing, and ambiguity (two owners) still starts nothing.
   const hosted = hostedAtBoot(
@@ -1032,12 +1068,13 @@ async function bootLocked(
     log,
     redaction,
     plugin => records.get(plugin)?.status === 'serving',
+    {
+      ownerHome: ownerPaths.home(),
+      worktrees: options.worktrees ?? `${home}-worktrees`,
+      ...scratchLayout,
+      privateFiles: [...privateFiles],
+    },
   );
-  // Claude Code's per-user scratch base. Linux only: the open-file proof the cleanup needs reads /proc.
-  const scratchBase =
-    options.claudeScratch ??
-    (process.platform === 'linux' && process.getuid ? `/tmp/claude-${process.getuid()}` : undefined);
-  const scratchLayout = scratchBase === undefined ? {} : { scratch: scratchBase };
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,
@@ -1082,7 +1119,7 @@ async function bootLocked(
       log: scopedLog(adapters.logSink, manifest.id),
       hosted: hosted.registry.portFor(manifest.id as PluginId, manifest.tail?.joins),
       state: records.get(manifest.id)?.state?.port as StatePort,
-      config: config.port(manifest.id),
+      config: claimedOwnSaves(config.port(manifest.id), held),
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),

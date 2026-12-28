@@ -14,20 +14,26 @@ export {
   WorkFoldersPort,
 } from '@ferretry/kernel/contract';
 export * from './app-hooks.ts';
+export * from './bash-dialog.ts';
+export * from './tool-dialog.ts';
 export * from './callsign.ts';
+export * from './ferret-title.ts';
 export * from './compaction-text.ts';
 export * from './context-window.ts';
 export * from './agent-address.ts';
 export * from './file-reference.ts';
+export * from './fleet-references.ts';
 export * from './fleet-row.ts';
 export * from './instructions-report.ts';
 export * from './headline.ts';
+export * from './say-nothing.ts';
 export * from './history.ts';
 export * from './job-keeping.ts';
 export * from './hooks.ts';
 export * from './ids.ts';
 export * from './ended-why.ts';
 export * from './last-words.ts';
+export * from './over-without-done.ts';
 export * from './new-ferret-handoff.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';
@@ -37,6 +43,7 @@ export * from './kinds.ts';
 export * from './launch-origin.ts';
 export * from './live-read.ts';
 export * from './file-save.ts';
+export * from './file-door.ts';
 export * from './media-bytes.ts';
 export * from './transcript-bytes.ts';
 export * from './port.ts';
@@ -57,6 +64,7 @@ export * from './fork.ts';
 export * from './move.ts';
 export * from './move-effort.ts';
 export * from './sessions-root.ts';
+export * from './assigned-task.ts';
 
 /**
  * The ferret view (today's session view, moved here whole): what `GET /v1/ferrets/:ferretId` describes for a reader,

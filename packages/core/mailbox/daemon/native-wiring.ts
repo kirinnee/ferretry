@@ -15,6 +15,7 @@ export function buildNativeSendHalf(deps: Omit<SendHalfDeps, 'tail'>, attempts: 
     ferrets: deps.ferrets,
     ...(deps.claude === undefined ? {} : { claude: deps.claude }),
     notify: async (sender, ferret, row, dedupeId) => await send.failureNotifier.notify(sender, ferret, row, dedupeId),
+    arrived: async (sender, ferret, row, dedupeId) => await send.failureNotifier.arrived(sender, ferret, row, dedupeId),
   });
   const coordinator = new NativeCoordinator({
     ledger: deps.ledger,

@@ -4,7 +4,14 @@
  * reference surface (`./surface-fixture.tsx`); nothing reads a network or a real home.
  */
 import { describe, expect, it } from 'bun:test';
-import { Markdown, projectReferenceProps, type ReferenceProofView, ReferenceSurfaceProvider } from '@ferretry/app';
+import {
+  AddressesStay,
+  Markdown,
+  projectReferenceProps,
+  type ReferenceProofView,
+  type ReferenceSurface,
+  ReferenceSurfaceProvider,
+} from '@ferretry/app';
 import { interact, mount, must } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { DemotingProse } from '../../../../app/hypermedia/demoting-prose.tsx';
@@ -41,6 +48,87 @@ describe('a part in an assistant message', () => {
     );
     expect(container.querySelectorAll('.dh-doc .term').length).toBe(1);
     expect(container.querySelector('.dh-doc .term .term-body[role="log"]')).not.toBeNull();
+    await unmount();
+  });
+});
+
+describe('a reference in a text that is approved', () => {
+  const named: ReferenceSurface = {
+    ...fixture().surface,
+    surfaceReferenceResolver: ({ key }) => ({
+      state: 'open',
+      daemonId: 'd1',
+      sessionId: 's-zelda',
+      surface: 'terminal',
+      key,
+      label: 'all the beds',
+    }),
+  };
+  const TEXT = 'Run it in %terminal:live today';
+
+  it('keeps its token where a chat shows the name its proof gave, in both readers', async () => {
+    for (const reader of [<HypermediaProse key="d" text={TEXT} />, <Markdown key="m" {...named} text={TEXT} />]) {
+      const seen = async (child: ReactNode) => {
+        const mounted = await mount(
+          inShell(<ReferenceSurfaceProvider surface={named}>{child}</ReferenceSurfaceProvider>) as never,
+        );
+        await interact(() => Promise.resolve());
+        const link = must(mounted.container.querySelector('a[data-fy-reference]'), 'the reference');
+        const said = [link.textContent, mounted.container.innerHTML.includes('all the beds')];
+        await mounted.unmount();
+        return said;
+      };
+      expect(await seen(reader)).toEqual(['all the beds', true]);
+      expect(await seen(<AddressesStay>{reader}</AddressesStay>)).toEqual(['%terminal:live', false]);
+    }
+  });
+});
+
+describe('a text of strangers (a pull request, an issue)', () => {
+  const read = async (text: string) => {
+    const mounted = await mount(
+      inShell(
+        <ReferenceSurfaceProvider surface={{}}>
+          <DemotingProse demoteHeadings strangers={{ standIn: <em data-stand-in="">by itself</em> }} text={text} />
+        </ReferenceSurfaceProvider>,
+      ) as never,
+    );
+    await interact(() => Promise.resolve());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    return mounted;
+  };
+
+  it('is drawn with its tables and code, no picture, no spoken line, no reference, and no block that runs', async () => {
+    const { container, unmount } = await read(
+      [
+        '# Watering',
+        '',
+        '| bed | litres |',
+        '| - | - |',
+        '| roses | 12 |',
+        '',
+        '![a plan](https://example.com/plan.png) and <img src="https://example.com/x.png"> for :zelda, &F12 and /deploy',
+        '',
+        '<voice>Say this aloud.</voice>',
+        '',
+        fence('fy-render html', '<script>alert(1)</script><p>pressed</p>'),
+      ].join('\n'),
+    );
+    expect(container.querySelector('[data-stand-in]')).toBeNull();
+    expect(container.querySelectorAll('table td')).toHaveLength(2);
+    expect(container.querySelector('h1, h2')).toBeNull();
+    expect(container.querySelector('img, iframe, script, object')).toBeNull();
+    expect(container.querySelector('a[data-fy-reference]')).toBeNull();
+    // Nothing a stranger wrote vanishes.
+    for (const words of ['a plan', ':zelda', '&F12', '<voice>Say this aloud.</voice>', '<script>alert(1)</script>'])
+      expect(container.textContent).toContain(words);
+    await unmount();
+  });
+
+  it('is the surface’s own drawing when it cannot be read, never its raw marks', async () => {
+    const { container, unmount } = await read(Array.from({ length: 80 }, () => '[a](https://example.com/a)').join(' '));
+    expect(container.querySelector('[data-stand-in]')).not.toBeNull();
+    expect(container.textContent).not.toContain('](');
     await unmount();
   });
 });
@@ -557,6 +645,56 @@ describe('a Work view warms the worker that reads its text', () => {
     expect(warmed).toBe(1);
     await interact(() => Promise.resolve());
     expect(mounted.container.querySelector('.fy-term__word')?.textContent).toBe('cache');
+    await mounted.unmount();
+  });
+});
+
+describe('a file in the chat says its name, never its long token', () => {
+  const surface = (f = fixture()) => ({
+    ...f.surface,
+    surfaceReferenceResolver: (lookup: { surface: string; key: string }) =>
+      lookup.surface !== 'attachment'
+        ? null
+        : lookup.key.startsWith('ababababab/')
+          ? ({
+              state: 'open',
+              daemonId: 'd1',
+              sessionId: 's-zelda',
+              surface: 'attachment',
+              key: lookup.key,
+              label: 'Long rain.wav',
+            } as const)
+          : lookup.key.startsWith('cdcdcdcdcd/')
+            ? ({ state: 'closed' } as const)
+            : null,
+  });
+  const WORDS =
+    'listen to %attachment:ababababab/Long-rain.wav then %attachment:cdcdcdcdcd/Gone-clip.mov and %attachment:eeeeeeeeee/Other.bin';
+
+  const drawWith = async (node: (text: string) => ReactNode) => {
+    const mounted = await mount(
+      inShell(<ReferenceSurfaceProvider surface={surface()}>{node(WORDS)}</ReferenceSurfaceProvider>) as never,
+    );
+    await interact(() => Promise.resolve());
+    return mounted;
+  };
+
+  const check = (container: ParentNode) => {
+    // Proved: the file's own name, as a link.
+    expect(anchorTexts(container)).toEqual(['Long rain.wav']);
+    // Struck through: the name part of the token, the sentence as its title.
+    const tomb = must(container.querySelector('del[data-fy-reference-closed]'), 'the tombstone');
+    expect(tomb.textContent).toBe('Gone-clip.mov');
+    expect(tomb.getAttribute('title')).toBe('This file is not on this computer');
+    // Not proved: left as written, no path, no guess.
+    expect(container.textContent).toContain('%attachment:eeeeeeeeee/Other.bin');
+    expect(container.textContent).not.toContain('%attachment:ababababab');
+    expect(container.textContent).not.toContain('%attachment:cdcdcdcdcd');
+  };
+
+  it('in a ferret’s message (HypermediaProse)', async () => {
+    const mounted = await drawWith(text => <HypermediaProse arriving={false} plugins="ferret-message" text={text} />);
+    check(mounted.container);
     await mounted.unmount();
   });
 });

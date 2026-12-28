@@ -1,7 +1,9 @@
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { StateMachineMembers } from '../adapters/index.ts';
 import { type DoneFactsDeps, doneFacts, doneFresh, doneLast } from '../done-check.ts';
 import { DONE_CHECK_REF } from '../lib/done-check.ts';
+import { askUnlessClaimed } from '../lib/over-guard.ts';
 import { WardenDoneCheck } from '../lib/done-check-service.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DONE_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -32,7 +34,9 @@ function register({
   | 'boundedHold'
   | 'currentConfig'
   | 'host'
-> & { readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop' | 'outage'> }) {
+> & {
+  readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop' | 'outage' | 'stopLadder'>;
+}) {
   // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
   // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
   const doneReads: DoneFactsDeps = {
@@ -54,11 +58,28 @@ function register({
     ask: async (ferret, message) => {
       // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.
       if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
-      return await remedies.nudgeReceipt(ferret, message);
+      const claim = ferrets.claimTurnQuestion;
+      // Never both with the over-without-done judge for the same idle: whoever claimed first asks, the other stays quiet.
+      return await askUnlessClaimed(
+        claim === undefined ? undefined : async () => await claim.call(ferrets, ferret as FerretId, 'warden'),
+        async () => {
+          const receipt = await remedies.nudgeReceipt?.(ferret, message);
+          if (receipt === undefined) throw new Error('delivery of the question cannot be confirmed');
+          return receipt;
+        },
+      );
     },
-    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
+    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm, 'finished'),
     offlineNow: async () => await late.outage.offlineNow(),
-    lead: async request => await late.leadTeller.tell(request),
+    lead: async request => {
+      // Where the stop of this finished ferret has its open point, only the ladder speaks (its question says no answer is needed).
+      if (
+        request.cause.kind === 'finished' &&
+        (await late.stopLadder?.hasLivePoint(`warden:finished:${request.sessionId}:`).catch(() => false)) === true
+      )
+        return 'already';
+      return await late.leadTeller.tell(request);
+    },
     memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
     // The audit line is a read-modify-write of the sweep's own state file: it runs in the sweep's chain, never beside it.
     record: async action => await late.loop.exclusive(async () => await late.service.noteAct(action)),

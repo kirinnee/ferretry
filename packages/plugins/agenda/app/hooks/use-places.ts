@@ -2,34 +2,39 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AskRow } from '../../contract/index.ts';
-import { type AgendaCall, agendaCall } from '../lib/agenda-call.ts';
-import { AUDIT_LIST } from '../lib/agenda-wire.ts';
-import { AuditPageSchema, auditEntry, type LogEntry } from '../lib/places-log.ts';
+import type { AgendaCall } from '../lib/agenda-call.ts';
+import type { LogEntry } from '../lib/places-log.ts';
 import { PlacesSearch } from '../lib/places-search.ts';
 import { readTaskHistory, taskEntry } from '../lib/task-history.ts';
 import { TopicIndex } from '../lib/topic-index.ts';
 import { TopicSeen } from '../lib/topic-seen.ts';
 
-/** How many security-log records the Log asks for (the daemon's default page). */
-const AUDIT_PAGE = '50';
-
 /**
  * Each followed topic's open-agenda count, the topic of each agenda and the round each answer button stands for, re-read when the
  * topics or the open list changed. `drop` takes one row's button away (its round changed under it).
  */
-export function useTopicFacts(client: AgendaCall, topics: readonly AskRow[], open: readonly AskRow[]) {
+export function useTopicFacts(
+  client: AgendaCall,
+  topics: readonly AskRow[],
+  open: readonly AskRow[],
+  /** The topic list has answered or failed: until then nothing is read, so the first load reads each round once, not twice. */
+  settled: boolean,
+  topicsOff = false,
+) {
   const index = useMemo(() => new TopicIndex(), []);
   const snapshot = useSyncExternalStore(index.subscribe, index.getSnapshot, index.getSnapshot);
-  const signature = `${topics.map(topic => `${topic.id}@${topic.at}`).join()}|${open.map(row => row.id).join()}`;
+  const signature = `${topicsOff ? 'off|' : ''}${topics.map(topic => `${topic.id}@${topic.at}`).join()}|${open.map(row => `${row.id}:${row.waiting}`).join()}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read only when the signature (what changed) does
   useEffect(() => {
-    if (topics.length === 0) return;
+    if (!settled || (topics.length === 0 && open.length === 0)) return;
     void index.refresh(
       client,
       topics.map(topic => topic.id),
       signature,
+      open,
+      topicsOff,
     );
-  }, [index, client, signature]);
+  }, [index, client, signature, settled]);
   return { snapshot, drop: index.drop };
 }
 
@@ -54,24 +59,6 @@ export function usePlacesSearch(client: AgendaCall) {
   const view = useSyncExternalStore(search.subscribe, search.getSnapshot, search.getSnapshot);
   useEffect(() => () => search.stop(), [search]);
   return { search, view };
-}
-
-/** The security log's latest records as Log entries; a machine that will not show them (locked, refused) shows none. */
-export function useAuditEntries(client: AgendaCall): readonly LogEntry[] {
-  const [entries, setEntries] = useState<readonly LogEntry[]>([]);
-  useEffect(() => {
-    let live = true;
-    void agendaCall(client, AUDIT_LIST, { query: { limit: AUDIT_PAGE } })
-      .then(body => AuditPageSchema.safeParse(body))
-      .then(view => {
-        if (live && view.success) setEntries(view.data.records.map(auditEntry));
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [client]);
-  return entries;
 }
 
 /**

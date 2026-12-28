@@ -17,7 +17,8 @@
         "forceStopBackground": false,
         "waitMinutes": 10,
         "maxMovesPerHour": 1,
-        "minHeadroomPercent": 20
+        "minHeadroomPercent": 20,
+        "nearLimitPercent": 95
       },
       "layers": {
         "jev": false,
@@ -190,7 +191,8 @@
         "forceStopBackground": false,
         "waitMinutes": 10,
         "maxMovesPerHour": 1,
-        "minHeadroomPercent": 20
+        "minHeadroomPercent": 20,
+        "nearLimitPercent": 95
       },
       "layers": {
         "jev": false,

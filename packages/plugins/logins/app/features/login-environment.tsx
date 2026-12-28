@@ -7,9 +7,11 @@
 import { useState } from 'react';
 import type { LoginEnvironment, LoginEnvironmentVariable } from '../../contract/index.ts';
 import type { LoginsClient } from '../lib/client.ts';
+import { halfName } from '../lib/environment-edit.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
 import { Button } from '../ui.ts';
 import { EnvironmentEditor } from './environment-editor.tsx';
+import { HalfSetups } from './half-setup.tsx';
 import { LoginTest } from './login-test.tsx';
 import { SecretPill } from './secret-pill.tsx';
 
@@ -30,6 +32,30 @@ function VariableValue({ variable }: { readonly variable: LoginEnvironmentVariab
       ))}
     </span>
   );
+}
+
+/**
+ * One row per variable AS IT READS: a variable two halves both carry with the same value (a preset puts its key in the
+ * Codex half and in opencode's) is one row naming both halves, not the same line twice.
+ */
+export function variableRows(variables: readonly LoginEnvironmentVariable[]): readonly {
+  readonly key: string;
+  readonly variable: LoginEnvironmentVariable;
+  readonly halves: readonly string[];
+}[] {
+  const rows = new Map<string, { variable: LoginEnvironmentVariable; halves: string[] }>();
+  for (const variable of variables) {
+    const reading = JSON.stringify([
+      variable.name,
+      variable.kind,
+      variable.kind === 'plain' ? variable.value : variable.kind === 'secret' ? variable.secrets : null,
+    ]);
+    const half = halfName(variable);
+    const row = rows.get(reading) ?? { variable, halves: [] };
+    if (half !== undefined) row.halves.push(half);
+    rows.set(reading, row);
+  }
+  return [...rows].map(([key, row]) => ({ key, ...row }));
 }
 
 export interface LoginEnvironmentSectionProps {
@@ -83,13 +109,14 @@ export function LoginEnvironmentSection({
         />
       ) : (
         <ul className="fy-lg-pairs">
-          {environment.variables.map(variable => (
+          {variableRows(environment.variables).map(({ key, variable, halves }) => (
             <li
-              key={variable.name}
+              key={key}
               className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-cell"
               data-login-variable={variable.name}
             >
               <span className="break-all font-mono font-semibold text-fg">{variable.name}</span>
+              {halves.length === 0 ? null : <span className="text-faint">· {halves.join(', ')}</span>}
               <VariableValue variable={variable} />
             </li>
           ))}
@@ -109,6 +136,15 @@ export function LoginEnvironmentSection({
           )}
         </p>
       )}
+      <HalfSetups
+        key={loginId}
+        loginId={loginId}
+        environment={environment}
+        client={client}
+        online={online}
+        machineName={machineName}
+        reload={reload}
+      />
       {environment.missingSecrets.length === 0 ? null : (
         <p className="m-0 text-cell font-semibold text-warn" data-login-needs="">
           needs: {environment.missingSecrets.join(', ')} — add {environment.missingSecrets.length === 1 ? 'it' : 'them'}{' '}

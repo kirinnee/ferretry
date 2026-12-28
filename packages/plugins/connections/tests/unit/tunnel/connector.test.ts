@@ -57,7 +57,7 @@ describe('the cloudflared connector', () => {
     should(CONNECTOR_INHERITED_VARIABLES.some(name => name.startsWith('TUNNEL_'))).be.false();
   });
 
-  it('should state the consequence and every remedy in one line, and that nothing is downloaded', () => {
+  it('should state the consequence and every remedy in one line, the press in the app first', () => {
     // Act
     const line = cloudflaredRemedy(CLOUDFLARED_NOT_ON_PATH.kind === 'absent' ? CLOUDFLARED_NOT_ON_PATH.reason : '');
 
@@ -66,12 +66,13 @@ describe('the cloudflared connector', () => {
     should(line).match(/^cloudflared is not on this daemon’s PATH, so this daemon has no tunnel carrier/u);
     should(line).match(/brew install cloudflared/u);
     should(line).match(/FY_CLOUDFLARED/u);
-    should(line).match(/never downloads it/u);
+    should(line).match(/install it in the app \(Settings › Connection, or Computer tools\)/u);
   });
 
   it('should name an override that names nothing runnable, rather than search instead', () => {
     should(cloudflaredOverrideRefusal('/opt/nothing')).deepEqual({
       kind: 'absent',
+      named: '/opt/nothing',
       reason: 'FY_CLOUDFLARED names /opt/nothing, which is not an executable file',
     });
   });

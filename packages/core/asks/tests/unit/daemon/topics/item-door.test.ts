@@ -66,6 +66,7 @@ const todo = (topic: string, over: Record<string, unknown> = {}) => ({
   title: 'Three jobs on the frame',
   type: 'todo',
   about: 'The frame needs three jobs.',
+  context: 'The shed in the garden is being built. Its base stands, the frame comes next.',
   where: 'The base is level.',
   need: 'Tick them as you finish.',
   tabs: 'not-needed',
@@ -192,7 +193,7 @@ describe('an item is written whole and read in both versions', () => {
       { id: 'a-new-request', strict: true },
     );
     expect(repeat.status).toBe(400);
-    expect(repeat.body).toContain(`topic: ${second.id}`);
+    expect(repeat.body).toContain(`topic: T${second.id.slice(1)}`);
     expect(repeat.body).toContain('no item on it');
   });
 });
@@ -608,13 +609,84 @@ describe('the checks a ferret meets (checks on)', () => {
     expect(allowed.status).toBe(200);
   });
 
+  test('after the owner answered, an item that still says word for word what they read is sent back with one sentence', async () => {
+    const topic = await makeTopic('Heard shed');
+    const asked = todo(topic.id, {
+      type: 'form',
+      context: undefined,
+      steps: undefined,
+      fields: [{ id: 'colour', type: 'text', label: 'Which colour?' }],
+    });
+    const made = await makeItem(topic.id, asked);
+    const before = await read(made.id);
+    const said = { type: 'words', text: 'Neither, tell me more about the paint.' };
+    expect(
+      (await send('POST', `/v1/agendas/${made.id}/answer`, human, { etag: before.etag, reply: said })).status,
+    ).toBe(200);
+    const { etag } = await read(made.id);
+    const put = async (over: Record<string, unknown>, stillTrue?: readonly string[]) =>
+      await send(
+        'PUT',
+        `/v1/agendas/${made.id}`,
+        agentIn(LEAD),
+        { etag, item: { ...asked, type: 'got-it', fields: undefined, ...over }, ...(stillTrue && { stillTrue }) },
+        { strict: true },
+      );
+    for (const over of [{}, { about: 'The paint of the frame.' }, { title: 'About the paint' }]) {
+      const refused = await put(over);
+      expect(refused.status).toBe(400);
+      const { error } = jsonBody(refused) as { error: string };
+      expect(error).toContain('the owner answered this, and where and need say word for word what they read before');
+    }
+    // the sentence names what to write: exactly that lets it stand
+    const { error } = jsonBody(await put({})) as { error: string };
+    const named = /--still-true ([\w,:-]+)/u.exec(error)?.[1]?.split(',') ?? [];
+    expect(named).toEqual(['about', 'need', 'where']);
+    expect((await put({}, named)).status).toBe(200);
+  });
+
+  test('basis and around are compared by their own names, and stay until the ferret takes them out', async () => {
+    const topic = await makeTopic('Based shed');
+    const parts = {
+      basis: 'The old frame was measured.',
+      context:
+        'The shed in the garden is being built, one part after the other. Its base and frame stand. The roof comes later, once the paint on the frame is dry.',
+      idea: true,
+    };
+    const made = await makeItem(topic.id, todo(topic.id, parts));
+    const current = await read(made.id);
+    expect(current.page).toMatchObject({ basis: parts.basis, around: parts.context, idea: true });
+    const next = {
+      ...todo(topic.id, parts),
+      about: 'The frame stands.',
+      where: 'The braces are next.',
+      need: 'Tick it.',
+    };
+    const put = async (stillTrue?: readonly string[]) =>
+      await send(
+        'PUT',
+        `/v1/agendas/${made.id}`,
+        agentIn(LEAD),
+        { etag: current.etag, item: next, ...(stillTrue && { stillTrue }) },
+        { strict: true },
+      );
+    const refused = await put();
+    expect(refused.status).toBe(400);
+    expect(jsonBody(refused).error).toContain('--still-true basis,context,steps');
+    expect((await put(['basis', 'context', 'fields'])).status).toBe(200);
+    // finished: one result line, still marked as the ferret's own idea
+    await topics.finishAgenda(made.id as never, 'The frame is done.', { requestId: 'based-done', by: LEAD });
+    const done = (await read(made.id)).page;
+    expect([done.basis, done.around, done.idea]).toEqual([undefined, undefined, true]);
+  });
+
   test('an item near an open one of the same ferret is refused with the item verbs; --new with its reason passes and the reason stands on the item', async () => {
     const topic = await makeTopic('Near shed');
     await makeItem(topic.id);
     const near = await send('POST', '/v1/agendas', agentIn(LEAD), { item: todo(topic.id) }, { strict: true });
     expect(near.status).toBe(400);
     expect(jsonBody(near).error).toContain('fy agenda show');
-    expect(jsonBody(near).error).not.toContain('fy topic agenda');
+    expect(jsonBody(near).error).not.toContain('fy agenda doc');
     const passed = await send(
       'POST',
       '/v1/agendas',
@@ -720,7 +792,7 @@ describe('the sentences follow the door that was used (read 3)', () => {
     expect(near.status).toBe(400);
     expect(jsonBody(near).error).toContain('add the item file again');
     expect(jsonBody(near).error).not.toContain('topic new');
-    expect(jsonBody(near).error).not.toContain('topic agenda new');
+    expect(jsonBody(near).error).not.toContain('agenda doc new');
   });
 });
 
@@ -784,9 +856,9 @@ describe('read 3, the two parts meeting', () => {
     const refused = await send('POST', '/v1/agendas', agentIn(LEAD), again(), { strict: true });
     expect(refused.status).toBe(400);
     expect(jsonBody(refused).error).toContain('This looks like');
-    // an item with a page is shown and put with the item verbs, never `fy topic agenda`
+    // an item with a page is shown and put with the item verbs, never `fy agenda doc`
     expect(jsonBody(refused).error).toContain('fy agenda show');
-    expect(jsonBody(refused).error).not.toContain('fy topic agenda');
+    expect(jsonBody(refused).error).not.toContain('fy agenda doc');
     const topics = jsonBody(await send('GET', '/v1/topics', human)) as { rows: { title: string }[] };
     expect(topics.rows.filter(row => row.title === 'Quarry gates')).toHaveLength(0);
     const passed = await send(

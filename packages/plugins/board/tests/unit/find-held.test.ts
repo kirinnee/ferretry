@@ -39,15 +39,16 @@ const stub = (served: unknown) =>
   });
 
 describe('what the board holds on the device', () => {
-  test('B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept', () => {
+  test('B3 the page, the counts and the task read are kept and no longer noStore, the project list as names only, and no other Board read is kept', () => {
     for (const key of KEPT) {
       const route = routes.find(candidate => candidate.key === key);
       expect(route?.keep).toBe(true);
       expect(route?.noStore).not.toBe(true);
     }
     const kept: string[] = routes.filter(route => route.keep === true).map(route => route.key);
-    expect(kept.sort()).toEqual([...KEPT, 'GET /v1/board/cards/:cardId'].sort());
-    // Every other read says noStore: the history child page, the lane sets, the projects, the ids.
+    // The project list is kept as ids and names, cut out by the app: no folder reaches the device (`board-client.test.ts`).
+    expect(kept.sort()).toEqual([...KEPT, 'GET /v1/board/cards/:cardId', 'GET /v1/board/projects'].sort());
+    // Every other read says noStore: the history child page, the lane sets, the ids.
     const others = routes.filter(route => route.key.startsWith('GET ') && route.keep !== true);
     expect(others.length).toBeGreaterThan(0);
     for (const route of others) expect(route.noStore).toBe(true);

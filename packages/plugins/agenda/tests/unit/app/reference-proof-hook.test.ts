@@ -225,6 +225,17 @@ describe('conversation.reference-proof.attention', () => {
     expect(proof.prove('A3', { ferret: 'f1' })).toBeUndefined();
   });
 
+  it('proves no topic: ^A12 where A12 is a topic stays text, and an item beside it is a link', async () => {
+    const world = scripted({ A3: full(3), A12: full(12, { type: 'topic', from: 'lead' }) });
+    const proof = proofOver(world.client);
+    proof.watch({ ferret: 'zoe' });
+    proof.want?.(['A3', 'A12'], { ferret: 'zoe' });
+    await settle();
+    expect(proof.prove('A3', { ferret: 'zoe' })).toMatchObject({ key: 'A3', state: 'open' });
+    expect(proof.prove('A12', { ferret: 'zoe' })).toBeUndefined();
+    expect(proof.href?.('A12', { ferret: 'zoe' })).toBeUndefined();
+  });
+
   it('reads every ask held again when the feed comes back live, as the agenda runtime does (B1)', async () => {
     const world = scripted({ A3: full(3), A8: full(8) });
     const proof = proofOver(world.client);

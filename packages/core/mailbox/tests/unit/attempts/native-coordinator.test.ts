@@ -113,6 +113,7 @@ function world(harnessName = 'codex') {
     notify: async (_sender, _ferret, row) => {
       notices.push(row.sendId);
     },
+    arrived: async () => undefined,
   });
   const create = (options: Partial<ConstructorParameters<typeof NativeCoordinator>[0]> = {}) => {
     const coordinator = new NativeCoordinator({

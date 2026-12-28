@@ -54,7 +54,7 @@ describe('the raise verbs, with the Agenda plugin off', () => {
   test('Asks declares every item verb and notify, and the half implements exactly those', () => {
     const declared = (manifest.actions?.cli ?? []).map(entry => entry.verb).sort();
     // The v4 verbs edit, rest, log, merge, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
-    expect(declared).toHaveLength(26);
+    expect(declared).toHaveLength(28);
     expect(declared).toContain('notify');
     for (const gone of [
       'edit',
@@ -74,30 +74,28 @@ describe('the raise verbs, with the Agenda plugin off', () => {
     expect(Object.keys(run().half.verbs).sort()).toEqual(declared);
   });
 
-  test('fy agenda add raises the ask on the ferret’s own board, with the words and the brief it was given', async () => {
+  test('fy agenda guide prints how to write for the owner, and asks the daemon nothing', async () => {
     const t = run();
-    const code = await t.verb('agenda add [ask...]', ['Which', 'region?'], {
-      title: 'Region',
-      premise: ['The relay ships Friday'],
-      context: ['Two regions are near'],
-    });
-    expect(code).toBe(0);
-    expect(t.calls.find(call => call.route === ACT)?.init?.params).toEqual({ ferretId: 'f1' });
-    expect(t.posted()[0]).toMatchObject({ action: 'add', subject: 'Which region?', title: 'Region' });
-    expect(t.out.join('')).toMatch(/agenda .* recorded/u);
-  });
-
-  test('fy agenda add refuses a bad flag with its sentence and exit 1, and calls nothing', async () => {
-    const t = run();
-    expect(await t.verb('agenda add [ask...]', ['x'], { nonsense: true })).toBe(1);
-    expect(t.err.join('')).toContain('unknown option --nonsense');
+    expect(await t.verb('agenda guide')).toBe(0);
+    expect(t.out.join('')).toStartWith('# Writing for the owner');
     expect(t.calls).toEqual([]);
   });
 
-  test('fy agenda add says why it failed when the brief is missing', async () => {
-    const t = run();
-    expect(await t.verb('agenda add [ask...]', ['Which region?'], { title: 'Region' })).toBe(1);
-    expect(t.err.join('')).toMatch(/--premise/u);
+  test('fy agenda add answers its old flags, and none at all, with the whole new command, exit 2, and writes nothing', async () => {
+    for (const [args, flags] of [
+      [
+        ['Which', 'region?'],
+        { title: 'Region', premise: ['The relay ships Friday'], context: ['Two regions are near'] },
+      ],
+      [['x'], { nonsense: true }],
+      [[], {}],
+    ] as const) {
+      const t = run();
+      expect(await t.verb('agenda add', [...args], flags as never)).toBe(2);
+      expect(t.err.join('')).toContain("\nfy agenda add --file - <<'E'\ntype: ");
+      expect(t.err.join('')).toContain('nothing was written');
+      expect(t.calls.map(call => call.route)).toEqual(['GET /v1/agendas']);
+    }
   });
 
   test('fy agenda ls, show, done and dismiss follow the ask on the same board', async () => {

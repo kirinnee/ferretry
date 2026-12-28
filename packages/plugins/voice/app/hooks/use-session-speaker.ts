@@ -43,10 +43,12 @@ export function useSessionSpeaker(input: SessionSpeakerInput) {
       sessionVoice.reading({ phone: phoneVoice.current, decoderFailed: player?.failed?.() === true }),
     [sessionVoice, phoneVoice, player],
   );
-  const machineReply = useCallback(
-    (): ReplyState | undefined => (wholeVoice() === 'device' ? 'absent' : replyState.current),
-    [wholeVoice, replyState],
-  );
+  // The machine's voice is the one for this call unless the call decided for the phone's (`session-voice.ts`): a machine voice that is
+  // BROKEN is still asked for every line (it fails, the words stay in the chat, the next message tries it again), never given up on.
+  const machineReply = useCallback((): ReplyState | undefined => {
+    if (wholeVoice() === 'device') return 'absent';
+    return replyState.current === 'absent' ? 'ready' : replyState.current;
+  }, [wholeVoice, replyState]);
   const [speaker] = useState(() =>
     player === undefined
       ? undefined
@@ -54,6 +56,8 @@ export function useSessionSpeaker(input: SessionSpeakerInput) {
           stream,
           replyState: machineReply,
           player,
+          // Only a call decided for the phone's voice lets the reading fall to it; a broken machine voice speaks nothing.
+          deviceMayRead: () => wholeVoice() === 'device',
           onWaiting: waiting.reading,
           onActive: active => {
             if (active) barge.current?.replyStarted();

@@ -67,4 +67,10 @@ describe('readFerretWhy for a ferret that ended on its own', () => {
     );
     expect(await readFerretWhy(client({ cause: { kind: 'completed' } }, { causes: [] }), base.id)).toBeNull();
   });
+
+  it('should leave a start that failed to the chat under the header, which says why, and never repeat it or an older stop', async () => {
+    const cause = { kind: 'start_failed', explained: 'the shed is locked' };
+    expect(await readFerretWhy(client({ cause }, { causes: [] }), base.id)).toBeNull();
+    expect(await readFerretWhy(client({ cause }, byYou), base.id)).toBeNull();
+  });
 });

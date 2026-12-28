@@ -18,6 +18,13 @@
   font-size: max(14px, var(--text-md));
   font-weight: var(--weight-medium);
 }
+/* The whole name, on a second line where it must: Insights has room for it under the number. */
+.fy-login-usage__name--whole {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
 .fy-login-usage__money {
   font-size: max(14px, var(--text-md));
   font-weight: var(--weight-strong);

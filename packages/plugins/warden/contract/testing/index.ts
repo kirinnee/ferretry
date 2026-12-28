@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { WardenApi } from '../port.ts';
+import { StopSchema, type NeedsOwnerWhy, type Stop, type StopRead, type WardenOpenStopsApi } from '../stops.ts';
 import { DEFAULT_WARDEN_CONFIG, effectiveWardenConfig, type WardenBlessingView, type WardenFile } from '../wire.ts';
 
 const AT = '2026-11-07T09:00:00.000Z' as Instant;
@@ -57,4 +58,63 @@ export function wardenConformance(name: string, make: () => WardenApi): void {
       expect((await api.blessed(ferret))?.by).toBe('owner');
     });
   });
+}
+
+/**
+ * In-memory `WardenOpenStopsApi` for a plugin's own tests (Usage, Loops, Board): `report` is idempotent by key and numbers the
+ * open points from 1; `settle` ends one; `ack` and `needOwner` stand in for the ladder's side of it.
+ */
+export function fakeOpenStops(): WardenOpenStopsApi & {
+  ack(key: string, by: string, words: string, at?: string): void;
+  needOwner(key: string, why: NeedsOwnerWhy, at?: string): void;
+  readonly reported: readonly Stop[];
+} {
+  const stops = new Map<string, { stop: Stop; read: StopRead }>();
+  return {
+    get reported() {
+      return [...stops.values()].map(entry => entry.stop);
+    },
+    report: async input => {
+      const stop = StopSchema.parse(input);
+      const kept = stops.get(stop.key);
+      if (kept !== undefined) return { id: kept.read.id };
+      const id = stops.size + 1;
+      stops.set(stop.key, {
+        stop,
+        read: {
+          key: stop.key,
+          id,
+          state: 'open',
+          openedAt: stop.at,
+          asked: [],
+          ...(stop.ownerOnly === true ? { ownerOnly: true as const } : {}),
+        },
+      });
+      return { id };
+    },
+    settle: async (key, why) => {
+      const kept = stops.get(key);
+      if (kept === undefined || kept.read.state === 'settled') return;
+      kept.read = { ...kept.read, state: 'settled', settled: why };
+    },
+    read: async keys => keys.flatMap(key => (stops.has(key) ? [(stops.get(key) as { read: StopRead }).read] : [])),
+    ack: (key, by, words, at = AT) => {
+      const kept = stops.get(key);
+      if (kept === undefined) return;
+      kept.read = {
+        ...kept.read,
+        state: 'acked',
+        by: by === 'owner' ? 'owner' : (by as FerretId),
+        byName: by,
+        words,
+        at: at as Instant,
+        outcome: 'handled',
+      };
+    },
+    needOwner: (key, why, at = AT) => {
+      const kept = stops.get(key);
+      if (kept === undefined) return;
+      kept.read = { ...kept.read, state: 'needs-owner', outcome: 'needs-owner', needsOwner: why, at: at as Instant };
+    },
+  };
 }

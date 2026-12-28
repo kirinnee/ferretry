@@ -57,6 +57,9 @@ test('replaying an already published proof still durably claims newly learned ex
     notify: async () => {
       throw new Error('a delivered send owes no failure notice');
     },
+    arrived: async () => {
+      throw new Error('a send delivered at once owes no correction');
+    },
     returnRefused: async () => false,
   };
   expect(await projectAttemptFate(entry, deps)).toBe(true);

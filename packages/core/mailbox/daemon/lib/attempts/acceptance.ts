@@ -35,7 +35,11 @@ export function sendAcceptance(
     attempt: 1,
     attemptAt: at,
     senderKind:
-      request.warden === true || request.notice === true || request.agenda === true || request.loops === true
+      request.warden === true ||
+      request.notice === true ||
+      request.agenda === true ||
+      request.loops === true ||
+      request.board === true
         ? 'daemon'
         : request.senderSessionId === undefined
           ? 'human'

@@ -31,12 +31,14 @@ import {
   isNoopTextOp,
   normalizeTextOp,
   DRAFT_EDIT_BUDGET,
+  DRAFT_MAX_CHARS,
   type DraftClientFrame,
   type DraftItem,
   type DraftServerFrame,
   draftFrameBytes,
   type TextOp,
   textOpBaseLength,
+  textOpTargetLength,
   transformTextOps,
 } from '../../contract/index.ts';
 
@@ -88,6 +90,12 @@ export interface SharedDraftSyncState {
    */
   readonly typed?: true;
   /**
+   * The text of this box when it was drawn, if it was put together by words that a dictation finished after its box had gone (`keep-words.ts`): at
+   * first contact the machine's older text is taken and those words are added behind it, so THEY are not offered back as a conflict; what stood
+   * there before them (typed here, perhaps never sent to the machine) is, when the machine does not have it.
+   */
+  readonly explained?: KeptWordsExplain;
+  /**
    * Edits of this device's the daemon never answered, dropped by a refusal or a re-read (`sent`: one of them was a send's).
    * The words in `text` are then newer than the snapshot that ends the re-read, and stay. `epoch` is the message the
    * oldest of them was made in.
@@ -108,11 +116,22 @@ export interface SharedDraftStep {
   readonly resync?: true;
 }
 
-export const initialSharedDraftState = (text: string, items: readonly DraftItem[] = []): SharedDraftSyncState => ({
+/** A box's text put together by kept words: all of it, and what stood there before they were added. */
+export interface KeptWordsExplain {
+  readonly all: string;
+  readonly before: string;
+}
+
+export const initialSharedDraftState = (
+  text: string,
+  items: readonly DraftItem[] = [],
+  explained?: KeptWordsExplain,
+): SharedDraftSyncState => ({
   text,
   items,
   serverItems: [],
   resyncing: false,
+  ...(explained === undefined ? {} : { explained }),
 });
 
 /** Mints the id an edit travels under; injected so a test can predict it. */
@@ -220,6 +239,10 @@ const insertedChars = (op: TextOp): number =>
  * Puts `pending` in flight when nothing is, and answers the frame that carries it. An edit too big for
  * one frame on the wire (`DRAFT_EDIT_BUDGET`) is sent in parts: the first goes now, the rest waits
  * as the buffered edit behind it — a big paste arrives in a few edits instead of wedging the stream.
+ *
+ * A text longer than the machine's draft can be is not sent at all: it would be refused, the draft read again and the same
+ * edit refused again, for as long as the text stands there. It waits as the buffered edit until it is short enough. The files
+ * and places added with it do not wait: only the machine keeps those over a reload.
  */
 const launch = (
   state: SharedDraftSyncState,
@@ -228,6 +251,12 @@ const launch = (
 ): { state: SharedDraftSyncState; send: DraftClientFrame[] } => {
   const position = state.position;
   if (position === undefined || state.resyncing) return { state: { ...state, buffer: pending }, send: [] };
+  if (textOpTargetLength(pending.op) > DRAFT_MAX_CHARS) {
+    const { add, remove } = pending;
+    if (add.length === 0 && remove.length === 0) return { state: { ...state, buffer: pending }, send: [] };
+    const items = launch(state, { op: normalizeTextOp([textOpBaseLength(pending.op)]), add, remove, sent: false }, ids);
+    return { ...items, state: { ...items.state, buffer: { ...pending, add: [], remove: [] } } };
+  }
   const { buffer: _buffer, ...rest } = state;
   let first = pending;
   let remainder: PendingEdit | undefined;
@@ -298,12 +327,12 @@ const local = (
     const lost = applyItems(state.lost ?? [], change.add, change.remove);
     return { state: { ...changed, lost, ...keepUnanswered(state.unanswered, change) }, send: [] };
   }
-  if (state.inflight !== undefined) {
-    const buffer = state.buffer === undefined ? change : composePending(state.buffer, change);
-    return { state: { ...changed, buffer }, send: [] };
-  }
-  if (isEmpty(change)) return { state: changed, send: [] };
-  return launch(changed, change, ids);
+  const waiting = state.buffer === undefined ? change : composePending(state.buffer, change);
+  if (state.inflight !== undefined) return { state: { ...changed, buffer: waiting }, send: [] };
+  // Nothing in flight and an edit waiting: a text that was too long for the machine, looked at again with this change.
+  const { buffer: _buffer, ...rest } = changed;
+  if (isEmpty(waiting)) return { state: rest, send: [] };
+  return launch(rest, waiting, ids);
 };
 
 /** No snapshot has been heard yet: the first one is still to come. */
@@ -386,7 +415,15 @@ const fromSnapshot = (
   // words here replace them, they are offered back.
   const madeIn = state.unanswered?.epoch ?? state.inflight?.epoch ?? state.position?.epoch;
   const over = madeIn !== undefined && state.position?.generation === snapshot.generation && snapshot.epoch > madeIn;
-  if (!firstPush && mine !== snapshot.text && (newer || state.typed === true) && !(over && sending && mine === '')) {
+  // Longer than the machine's draft can be: these words were never sent from another device nor held by the machine, so
+  // this device's copy, kept over a reload, is the only one there is.
+  const alone = state.position === undefined && mine.length > DRAFT_MAX_CHARS;
+  if (
+    !firstPush &&
+    mine !== snapshot.text &&
+    (newer || state.typed === true || alone) &&
+    !(over && sending && mine === '')
+  ) {
     // Words this device's own SEND took out are never offered back: a second tap would send them twice.
     const theirs =
       (!sending || over) && snapshot.text.trim() !== '' && !mine.includes(snapshot.text) ? snapshot.text : undefined;
@@ -397,9 +434,15 @@ const fromSnapshot = (
       ...(theirs === undefined ? {} : { conflict: theirs }),
     };
   }
+  // Words kept by a dictation after the box went are added behind the machine's text: only what stood there BEFORE them is this device's own.
+  const ownWords = state.explained !== undefined && mine === state.explained.all ? state.explained.before : mine;
   const offered =
-    mine !== snapshot.text && !firstPush && mine.trim() !== '' && (state.position === undefined || unanswered);
-  const conflict = offered ? mine : undefined;
+    mine !== snapshot.text &&
+    ownWords !== snapshot.text &&
+    !firstPush &&
+    ownWords.trim() !== '' &&
+    (state.position === undefined || unanswered);
+  const conflict = offered ? ownWords : undefined;
   const op = firstPush ? diffToTextOp('', mine) : identity(snapshot.text);
   if (!firstPush && readd.length === 0)
     return { state: fresh, send: [], ...(conflict === undefined ? {} : { conflict }) };
@@ -447,6 +490,12 @@ const fromRemote = (
   };
 };
 
+/** A text that waited for being too long may be short enough once somebody else cut from it: then it goes. */
+const released = (step: SharedDraftStep, ids: SharedDraftIdSource): SharedDraftStep => {
+  const { inflight, buffer } = step.state;
+  return inflight !== undefined || buffer === undefined ? step : { ...step, ...launch(step.state, buffer, ids) };
+};
+
 /** This device's own edit, answered: the next one goes. */
 const answered = (
   state: SharedDraftSyncState,
@@ -488,7 +537,7 @@ export const applyServerFrame = (
     case 'edit':
       // Our own edit, landed while the stream was down: it is answered, not somebody else's.
       if (frame.id !== undefined && frame.id === state.inflight?.id) return answered(state, frame, ids);
-      return fromRemote(state, frame);
+      return released(fromRemote(state, frame), ids);
     case 'ready': {
       // Caught up, and an edit from the last stream never landed (its own id was not in the replay): send
       // it again. Every edit replayed meanwhile has already been transformed into it, so it now belongs at

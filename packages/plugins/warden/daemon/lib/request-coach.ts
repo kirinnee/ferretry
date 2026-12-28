@@ -41,6 +41,8 @@ export interface RequestCoachPorts {
   offlineNow?(): Promise<boolean>;
   /** Whether the Warden may speak right now: it is on, the owner lets it nudge alone and the machine is not overloaded. */
   allowed(): Promise<boolean>;
+  /** Whether the Agenda plugin is on, asked at each word: off, the word names no item. Absent: on. */
+  agendaOn?(): boolean;
   fleet(): Promise<readonly WardenSessionView[]>;
   /** Whether the ferret has a Request (an ask of its own that wants an answer) open. Throws when it cannot be read. */
   hasOpenRequest(sessionId: string): Promise<boolean>;
@@ -83,6 +85,15 @@ export class WardenRequestCoach {
   >();
 
   constructor(private readonly ports: RequestCoachPorts) {}
+
+  /** A look-up that fails must not swallow the word: the agenda then counts as on. */
+  private agendaOn(): boolean {
+    try {
+      return this.ports.agendaOn?.() ?? true;
+    } catch {
+      return true;
+    }
+  }
 
   /** Completes every pending give-back of a known-unsent claim. Silent; one that cannot be written stays pending for the next look. */
   private async release(): Promise<void> {
@@ -208,7 +219,7 @@ export class WardenRequestCoach {
         continue;
       }
       try {
-        const sent = await ports.nudge(id, coachMessage());
+        const sent = await ports.nudge(id, coachMessage(this.agendaOn()));
         if (sent === 'offline') {
           await giveBack();
           return { coached, checked, failed };

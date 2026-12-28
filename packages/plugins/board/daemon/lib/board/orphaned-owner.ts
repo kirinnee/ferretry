@@ -34,7 +34,7 @@ export const orphanedOwnerOf = async (
   if (caller.kind !== 'ferret')
     throw new BoardError(
       'forbidden',
-      `adopt is a ferret's: the owner assigns ${ref} with \`fy task assign ${ref} <ferret>\``,
+      `adopt is a ferret's: the owner assigns ${ref} with \`fy task assign ${task.id} <ferret>\``,
     );
   if (task.dropped !== null) throw new BoardError('invalid', `${ref} is dropped: nothing to adopt`);
   if (taskCategory(task) === 'closed') throw new BoardError('invalid', `${ref} is closed: nothing to adopt`);

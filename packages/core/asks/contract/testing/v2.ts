@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
 import { sha256Hex } from '../snapshot/sha256.ts';
-import { checkNoticeWords } from './notice-words.ts';
+import { agendaTexts, checkItemWords, checkNoticeWords } from './notice-words.ts';
 import {
   actorOf,
   type AskVerb,
@@ -39,13 +39,15 @@ import {
   findRows,
   fitRow,
   harnessPromptFlag,
+  requestFlag,
+  toldFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
   NOTICE_LINE_LENGTH,
   type NoticeInput,
-  type AgendaCreate,
-  AgendaCreateSchema,
+  type AgendaRaise,
+  AgendaRaiseSchema,
   type OneOffInput,
   OneOffSchema,
   type OneOffRef,
@@ -61,6 +63,8 @@ import {
   type RequestMeta,
   RequestMetaSchema,
   requireOwner,
+  requireDeviceForRight,
+  requireVersionForRight,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
   slicePage,
@@ -74,7 +78,7 @@ import {
   type AskTarget,
 } from '../v2/index.ts';
 
-export { checkNoticeWords, noticeWordFaults } from './notice-words.ts';
+export { agendaTexts, checkItemWords, checkNoticeWords, itemWordFaults, noticeWordFaults } from './notice-words.ts';
 
 const NOW = '2026-12-08T12:00:00.000Z';
 
@@ -123,7 +127,7 @@ export class StubAsksV2Store {
   readonly answers: AskAnswerV2[] = [];
   readonly answered: StubAnswered[] = [];
   readonly sources = new Map<string, AskSourceV2>();
-  readonly tellers = new Set<string>(['vault', 'accounts']);
+  readonly tellers = new Set<string>(['vault', 'accounts', 'board', 'git-accounts']);
   readonly told = new Set<string>();
   /** Who started whom: sub-ferret → its lead. */
   readonly leads = new Map<string, string>();
@@ -307,6 +311,9 @@ export class StubAsksV2 implements AsksApiV2 {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
           throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+        const question = { raiser: ask.raiser, raiseKey: ask.full.raiseKey };
+        requireDeviceForRight(by, question, answer);
+        requireVersionForRight(question, answer);
         if (answer.effect === 'dismiss') {
           // The real store lists a dismissal among the owner's acts (its effect says so); `apply` is not run for it.
           store.sequence += 1;
@@ -519,6 +526,10 @@ export class StubAsksV2 implements AsksApiV2 {
             at,
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
+            ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(type === 'notice' && state === 'open' ? { version: full.version } : {}),
+            ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(state === 'open' || full.answeredBy === undefined ? {} : { answeredBy: full.answeredBy }),
           });
         }),
       query,
@@ -527,7 +538,10 @@ export class StubAsksV2 implements AsksApiV2 {
   }
 
   async show(ref: AskRef): Promise<AskFull | undefined> {
-    return this.#store.asks.get(ref)?.full;
+    const full = this.#store.asks.get(ref)?.full;
+    if (full === undefined) return undefined;
+    const { type, from, raisedBy, raiser, raiseKey } = full;
+    return { ...full, ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: raiseKey ?? null }) };
   }
 
   child(ref: AskRef, which: 'tabs', query?: AskChildQuery): Promise<Page<AskTab>>;
@@ -807,6 +821,9 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       await fixture.view(lead).answer(answered, { effect: 'approve' }, { requestId: 'a1' });
       expect((await api.show(answered))?.state).toBe('answered');
       expect((await api.show(answered))?.answeredBy).toBe(lead);
+      // The row of a list says it too, so a list of what is over names who answered; an open one has nobody to name.
+      const listed = (await api.find({ state: ['answered'] })).rows.find(row => row.id === answered);
+      expect(listed?.answeredBy).toBe(lead);
       expect((await api.answers({})).rows.map(row => row.by)).toEqual([lead]);
       const snoozed = await onSub(2);
       await fixture.view(lead).snooze(snoozed, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' });
@@ -1379,8 +1396,15 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       // The same answer retried after the restart is the same answer, not a second one.
       await fixture.view(lead).answer(keyed, { effect: 'approve' }, { requestId: 'a1' });
       expect((await api().answers({})).rows).toHaveLength(2);
-      // A dismissal is never an answer: nobody is recorded as having answered it.
+      // A dismissal is never an answer: nobody is recorded as having answered it, on the item or in a list.
       expect((await api().show(plain))?.answeredBy).toBeUndefined();
+      const over = (await api().find({ state: ['answered', 'dismissed'] })).rows;
+      expect(over.map(row => [row.id, row.answeredBy]).sort()).toEqual(
+        [
+          [keyed, lead],
+          [plain, undefined],
+        ].sort(),
+      );
     });
   });
 }
@@ -1420,19 +1444,22 @@ export { actorOf, isOwner };
 /**
  * A view with the agenda port a build with topics has. The stub keeps no topics, so an agenda is ONE `choice` ask under its raise key,
  * made once per key, whose options are the agenda's option IDS (so an owner's reply names an option by id, as a real agenda's does).
- * Opt-in: a view without it behaves as a build with no topics.
+ * Opt-in: a view without it behaves as a build with no topics. Every agenda raised through it must be in the owner's words
+ * ({@link checkItemWords}): nothing the program raises about a task names an id, a command or a path.
  */
 export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
   new Proxy(view, {
     get: (target, name) => {
       if (name === 'raiseAgenda')
-        return async (input: AgendaCreate, meta: RaiseMeta): Promise<AskId> => {
-          const { agenda } = AgendaCreateSchema.parse(input);
+        return async (input: AgendaRaise, meta: RaiseMeta): Promise<AskId> => {
+          const { agenda } = AgendaRaiseSchema.parse(input);
           const action = agenda.rounds[0]?.action;
           const task = agenda.links.tasks[0];
+          checkItemWords(agendaTexts(agenda));
           return (await target.raise(
             {
-              kind: 'choice',
+              // A plain Got it has no options, so it is a notice here: a choice without any is refused.
+              kind: action?.type === 'got-it' ? 'notice' : 'choice',
               title: agenda.title,
               why: agenda.premise,
               context: agenda.context,

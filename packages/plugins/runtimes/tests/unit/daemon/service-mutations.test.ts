@@ -13,6 +13,8 @@ import {
   isLoginAccountChange,
 } from '../../../daemon/lib/service/mutations.ts';
 import { type AccountModel, type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { builtinComponents, builtinProfileLayers } from '../../../daemon/lib/account/builtin-autonomous.ts';
+import { builtInModelCatalogs, builtInPresets } from '../lib/fixtures/built-ins.ts';
 
 const FACTS: AccountChangeFacts = { machineName: 'box', runningSessions: 0, kits: REAL_KITS };
 
@@ -594,7 +596,177 @@ describe('profile.remove', () => {
     const edit = derive({ ...used, switchRuntimesTo: 'claude-only' });
     should(edit.summary).equal('Switch 1 runtime and delete profile plain');
     should(edit.model.runtimes['claude-default']?.profile).equal('claude-only');
-    should(edit.consequences).eql(['Switches 1 runtime to claude-only.', 'Its components stay saved.']);
+    should(edit.consequences).eql([
+      'Switches 1 runtime to claude-only.',
+      'New ferrets on claude-default start on the model Claude Code picks, as before.',
+      'Its components stay saved.',
+    ]);
+  });
+
+  describe('says the model and the profile the runtimes end on', () => {
+    const sets = { 'claude-set': 'claude-sonnet-5-5', heavy: 'claude-opus-5-5', copy: 'claude-opus-5-5' };
+    const base = documentOf();
+    const model = modelOf({
+      components: {
+        ...base.components,
+        modelSets: Object.fromEntries(Object.entries(sets).map(([name, id]) => [name, { models: [id], default: id }])),
+      } as never,
+      profiles: {
+        cheap: { layers: ['modelSets/claude-set'] },
+        big: { layers: ['modelSets/heavy'] },
+        'ferretry-claude': { layers: ['instructions/notes'] },
+        'ferretry-claude-pinned-claude-opus-5-5': { layers: ['modelSets/copy'] },
+      },
+      runtimes: { 'claude-default': { credential: 'claude-a', profile: 'cheap' } },
+    });
+    const known = {
+      modelCatalogs: { catalogs: builtInModelCatalogs(), presets: builtInPresets() },
+      derivedProfiles: new Set(['ferretry-claude']),
+      pinnedModelOf: () => 'claude-opus-5-5',
+    };
+    const to = (target: string, facts: Partial<AccountChangeFacts> = known, from = 'cheap', on = model) =>
+      derive(remove({ name: from, switchRuntimesTo: target }), facts, on).consequences;
+
+    it('names both models when the move changes it, by the name its login gives them', () => {
+      should(to('big')).eql([
+        'Switches 1 runtime to big.',
+        'New ferrets on claude-default will start on Opus 5.5. Now they start on Sonnet 5.5.',
+        'Its components stay saved.',
+      ]);
+    });
+
+    it('names the copy that is there already, and the model that file holds, whatever the login is pinned to', () => {
+      should(to('ferretry-claude')).eql([
+        'Switches 1 runtime to ferretry-claude.',
+        'New ferrets on claude-default will start on Opus 5.5. Now they start on Sonnet 5.5.',
+        'claude-default goes to ferretry-claude-pinned-claude-opus-5-5, the copy of ferretry-claude that is already there.',
+        'Its components stay saved.',
+      ]);
+      // Its owner wrote another model into it: that file is kept, so that model is what starts.
+      const edited = modelOf({
+        ...(model as unknown as AccountModelDocument),
+        profiles: {
+          ...model.profiles,
+          'ferretry-claude-pinned-claude-opus-5-5': { layers: ['modelSets/claude-set'] },
+        } as never,
+      });
+      should(to('ferretry-claude', known, 'cheap', edited)[1]).equal(
+        'New ferrets on claude-default start on Sonnet 5.5, as before.',
+      );
+    });
+
+    it('says the pinned model of the login, not the newest, and the name the person gave the runtime', () => {
+      const named = modelOf({
+        ...(model as unknown as AccountModelDocument),
+        runtimes: { 'claude-default': { credential: 'claude-a', profile: 'cheap', label: 'Everyday' } },
+      });
+      const said = to('ferretry-claude', { ...known, pinnedModelOf: () => 'claude-haiku-5-5' }, 'cheap', named);
+      should(said[1]).equal('New ferrets on Everyday will start on Haiku 5.5. Now they start on Sonnet 5.5.');
+      should(said[2]).equal(
+        'Everyday keeps its own copy of ferretry-claude, fixed to Haiku 5.5. It is called ferretry-claude-pinned-claude-haiku-5-5.',
+      );
+    });
+
+    it('says it stays when it stays, and when the tool picks where a list named one before', () => {
+      const same = modelOf({
+        ...(model as unknown as AccountModelDocument),
+        runtimes: { 'claude-default': { credential: 'claude-a', profile: 'big' } },
+      });
+      should(to('ferretry-claude', known, 'big', same)[1]).equal(
+        'New ferrets on claude-default start on Opus 5.5, as before.',
+      );
+      should(to('ferretry-claude', {})[1]).equal(
+        'New ferrets on claude-default will start on the model Claude Code picks. Now they start on Sonnet 5.5.',
+      );
+    });
+
+    it('says the other tool when a login that drives both follows its profile to it', () => {
+      const both = documentOf();
+      const said = derive(
+        remove({ name: 'claude-only', switchRuntimesTo: 'codex-only' }),
+        {},
+        modelOf({ runtimes: { ...both.runtimes, 'dual-run': { credential: 'both', profile: 'claude-only' } } }),
+      ).consequences;
+      should(said[1]).equal(
+        'New ferrets on dual-run will start on GPT-6. Now they start on the model Claude Code picks.',
+      );
+    });
+
+    it('names the model of a runtime whose profile only loses its base, and says nothing of one that stays', () => {
+      const on = (own: readonly string[]) =>
+        modelOf({
+          ...(model as unknown as AccountModelDocument),
+          profiles: { ...model.profiles, outer: { layers: ['profile/cheap', ...own] } } as never,
+          runtimes: { 'claude-default': { credential: 'claude-a', profile: 'outer' } },
+        });
+      const said = (own: readonly string[]) =>
+        derive(remove({ name: 'cheap', removeFromProfiles: true }), known, on(own)).consequences;
+      should(said(['mcp/srv'])[1]).match(
+        /^New ferrets on claude-default will start on .+\. Now they start on Sonnet 5\.5\.$/u,
+      );
+      should(said(['modelSets/claude-set'])).eql([
+        'Removes it from outer, which changes 1 runtime. Running sessions keep the old version until restarted.',
+        'Its components stay saved.',
+      ]);
+    });
+
+    it('refuses deleting the very copy the runtime would get again', () => {
+      const own = 'ferretry-claude-pinned-claude-opus-5-5';
+      const on = modelOf({
+        ...(model as unknown as AccountModelDocument),
+        runtimes: { 'claude-default': { credential: 'claude-a', profile: own } },
+      });
+      should(refusalOf(remove({ name: own, switchRuntimesTo: 'ferretry-claude' }), known, on)).equal(
+        `${own} is the fixed copy of ferretry-claude that claude-default would get again, so nothing would change. Pick another profile.`,
+      );
+      should(to('big', known, own, on)[1]).equal('New ferrets on claude-default start on Opus 5.5, as before.');
+    });
+
+    describe('with a copy that another computer brought under the same name', () => {
+      const X = 'ferretry-claude-pinned-claude-opus-5-5';
+      const brought = (layers: readonly string[], on: string) => {
+        const parts = builtinComponents(REAL_KITS);
+        return modelOf({
+          components: {
+            ...model.components,
+            instructions: { ...model.components.instructions, ...parts.instructions },
+            settings: { ...model.components.settings, ...parts.settings },
+            modelSets: {
+              ...model.components.modelSets,
+              [X]: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' },
+            },
+          } as never,
+          profiles: {
+            ...model.profiles,
+            old: { layers: ['modelSets/claude-set'] },
+            [X]: {
+              layers: [...builtinProfileLayers('claude', { claude: 'claude-opus-5-5' }, X), ...layers],
+              clonedFromKey: 'other-computer',
+            },
+          } as never,
+          runtimes: { 'claude-default': { credential: 'claude-a', profile: on } },
+        });
+      };
+
+      it('refuses deleting it too: once it is gone the runtime would get its very name', () => {
+        should(
+          refusalOf(remove({ name: X, switchRuntimesTo: 'ferretry-claude' }), known, brought(['mcp/srv'], X)),
+        ).equal(
+          `${X} is the fixed copy of ferretry-claude that claude-default would get again, so nothing would change. Pick another profile.`,
+        );
+      });
+
+      it('says where the runtime ends once the deleted profile is taken out of it', () => {
+        const edit = derive(
+          remove({ name: 'old', removeFromProfiles: true, switchRuntimesTo: 'ferretry-claude' }),
+          known,
+          brought(['profile/old'], 'old'),
+        );
+        should(edit.consequences).containEql(
+          `claude-default goes to ${X}, the copy of ferretry-claude that is already there.`,
+        );
+      });
+    });
   });
 });
 
@@ -970,8 +1142,9 @@ describe('credential.remove (the Runtimes half)', () => {
     should(edit.model.runtimes.second).be.undefined();
     should(edit.summary).equal('Remove login claude-b, removing 1 runtime');
     should(edit.consequences).eql([
-      'Removes 1 runtime: second. Their past sessions stay in history.',
-      '1 ferret is running on that runtime. It keeps running, but restarting one on a removed runtime later needs another runtime.',
+      'Removes 1 runtime: second. Its past sessions stay in history.',
+      '1 ferret is running on second: s1. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+      'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: move it to another runtime soon.',
     ]);
   });
 
@@ -988,13 +1161,120 @@ describe('credential.remove (the Runtimes half)', () => {
       model,
     );
     should(edit.summary).equal('Remove login claude-b, switching 1 runtime to claude-a and removing 1 runtime');
-    should(edit.consequences[edit.consequences.length - 1]).equal(
-      '2 ferrets are running on those runtimes. They keep running, but restarting one on a removed runtime later needs another runtime.',
-    );
+    should(edit.consequences.slice(2)).eql([
+      '1 ferret is running on third: s2. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+      '1 ferret is running on second: s1. It keeps running on the old login until you restart it; then it uses login claude-a.',
+      'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart the ones on second, move the ones on third soon.',
+    ]);
     const switchedOnly = derive(remove({ switchRuntimes: { second: 'claude-a' } }), {
       runningByRuntime: { second: [{ id: 's1' } as never] },
     });
-    should(switchedOnly.consequences[1]).equal('1 ferret is running on that runtime. It keeps running.');
+    should(switchedOnly.consequences[1]).equal(
+      '1 ferret is running on second: s1. It keeps running on the old login until you restart it; then it uses login claude-a.',
+    );
+  });
+
+  describe('what it says about the ferrets running on a login’s runtimes (measured with the real tools)', () => {
+    const model = () =>
+      modelOf({
+        credentials: {
+          ...documentOf().credentials,
+          'claude-key': {
+            harness: 'claude',
+            store: 'environment',
+            claude: { env: { ANTHROPIC_BASE_URL: 'https://example.invalid/anthropic' } },
+          },
+        },
+        runtimes: {
+          ...documentOf().runtimes,
+          'on-key': { credential: 'claude-key', profile: 'plain' },
+        },
+      });
+    const named = (...names: (string | undefined)[]) =>
+      names.map((name, index) => ({ id: `id${String(index)}`, ...(name === undefined ? {} : { name }) }) as never);
+    const said = (names: (string | undefined)[]) =>
+      derive(remove({ id: 'claude-b', removeRuntimes: ['second'] }), { runningByRuntime: { second: named(...names) } })
+        .consequences;
+
+    it('1 ferret: named, with the plain time in the warning', () => {
+      should(said(['Ada']).slice(-2)).eql([
+        '1 ferret is running on second: Ada. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+        'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: move it to another runtime soon.',
+      ]);
+    });
+
+    it('3 ferrets: all three named; 4 ferrets: three and "and 1 more"', () => {
+      should(said(['Ada', 'Bo', 'Cy'])[1]).equal(
+        '3 ferrets are running on second: Ada, Bo and Cy. They keep running, but they cannot be restarted or resumed: move them to another runtime first.',
+      );
+      should(said(['Ada', 'Bo', 'Cy', 'Di'])[1]).equal(
+        '4 ferrets are running on second: Ada, Bo, Cy and 1 more. They keep running, but they cannot be restarted or resumed: move them to another runtime first.',
+      );
+    });
+
+    it('a ferret without a name is told by its id', () => {
+      should(said([undefined])[1]).match(/running on second: id0\./u);
+    });
+
+    it('moved and removed together are said apart, each with its own names and warning', () => {
+      const edit = derive(
+        remove({ id: 'claude-b', switchRuntimes: { second: 'claude-a' }, removeRuntimes: ['third'] }),
+        { runningByRuntime: { second: named('Ada', 'Bo'), third: named('Cy') } },
+        modelOf({ runtimes: { ...documentOf().runtimes, third: { credential: 'claude-b', profile: 'plain' } } }),
+      );
+      should(edit.consequences.slice(-3)).eql([
+        '1 ferret is running on third: Cy. It keeps running, but it cannot be restarted or resumed: move it to another runtime first.',
+        '2 ferrets are running on second: Ada and Bo. They keep running on the old login until you restart them; then they use login claude-a.',
+        'A ferret on a sign-in may stop answering within some days, when its old sign-in needs renewing: restart the ones on second, move the ones on third soon.',
+      ]);
+    });
+
+    it('worst news first: a removed runtime’s ferrets come before a moved one’s, whatever the order in the request', () => {
+      const edit = derive(
+        remove({
+          id: 'claude-b',
+          switchRuntimes: { second: 'claude-a', fourth: 'claude-a' },
+          removeRuntimes: ['third'],
+        }),
+        { runningByRuntime: { second: named('Ada'), fourth: named('Bo'), third: named('Cy') } },
+        modelOf({
+          runtimes: {
+            ...documentOf().runtimes,
+            third: { credential: 'claude-b', profile: 'plain' },
+            fourth: { credential: 'claude-b', profile: 'plain' },
+          },
+        }),
+      );
+      const running = edit.consequences.filter(line => line.includes('running on'));
+      should(running[0]).match(/running on third: Cy\. It keeps running, but it cannot be restarted/u);
+      should(running).have.length(3);
+    });
+
+    it('no runtime is named twice and the sign-in warning is said once', () => {
+      const edit = derive(
+        remove({ id: 'claude-b', switchRuntimes: { second: 'claude-a', fourth: 'claude-a' } }),
+        { runningByRuntime: { second: named('Ada', 'Bo'), fourth: named('Cy') } },
+        modelOf({ runtimes: { ...documentOf().runtimes, fourth: { credential: 'claude-b', profile: 'plain' } } }),
+      );
+      const text = edit.consequences.join('\n');
+      should(text.match(/running on second/gu)).have.length(1);
+      should(text.match(/running on fourth/gu)).have.length(1);
+      should(text.match(/may stop answering/gu)).have.length(1);
+      should(text).not.match(/this runtime|these runtimes/u);
+    });
+
+    it('a key gets no sign-in warning; nothing running says nothing', () => {
+      const onKey = derive(
+        remove({ id: 'claude-key', removeRuntimes: ['on-key'] }),
+        { runningByRuntime: { 'on-key': named('Ada') } },
+        model(),
+      );
+      should(onKey.consequences.join(' ')).match(/1 ferret is running on on-key: Ada/u);
+      should(onKey.consequences.join(' ')).not.match(/sign-in/u);
+      should(derive(remove({ id: 'claude-b', removeRuntimes: ['second'] })).consequences.join(' ')).not.match(
+        /running on/u,
+      );
+    });
   });
 
   it('should refuse a login a runtime still uses, saying what to do', () => {

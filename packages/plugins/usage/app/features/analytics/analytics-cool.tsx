@@ -7,7 +7,14 @@
  */
 
 import { DonutChart, type DonutSlice } from '@ferretry/app/ui';
-import { CostSplit, foldRows, MetricSplit, type MetricSplitProps, splitReading } from './analytics-cost-rows.tsx';
+import {
+  CostSplit,
+  foldRows,
+  MetricSplit,
+  type MetricSplitProps,
+  signOfRows,
+  splitReading,
+} from './analytics-cost-rows.tsx';
 import { formatUsd, type AnalyticsModelShare } from './analytics-overview.ts';
 
 /** The colour of "other N" and of a part with no figure: neutral, so no chart colour stands for them. */
@@ -45,7 +52,7 @@ export function SplitDonut({ label, rows, format, unknownWord, limit, total }: S
   return (
     <DonutChart
       centre={{ value: known.reduce((sum, row) => sum + row.value, 0), label: total }}
-      format={value => `${left > 0 ? '≥ ' : ''}${format(value)}`}
+      format={value => `${signOfRows(shown)}${format(value)}`}
       hideTitle
       note={
         left === 0
@@ -99,7 +106,7 @@ export function CostDonut({
       ? [
           {
             key: 'unpriced',
-            label: 'unpriced',
+            label: 'no list price',
             value: 0,
             text: `${String(unpriced)} ${unpriced === 1 ? 'session' : 'sess.'}`,
             share: '—',
@@ -114,7 +121,7 @@ export function CostDonut({
       format={micros => `${unpriced > 0 || childrenPartial ? '≥ ' : ''}${formatUsd(micros)}`}
       note={
         unpriced > 0
-          ? 'Unpriced sessions are left out of the ring, so the total is at least this much.'
+          ? 'Sessions with no list price are left out of the ring, so the total is at least this much.'
           : childrenPartial
             ? 'Not every child was listed, so the total is at least this much.'
             : undefined

@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import type { SessionId } from '../../session-id.ts';
 import type { ObservedHumanInput, TranscriptBatch, TranscriptIssueCode } from '../../transcript.ts';
 
@@ -43,6 +44,12 @@ export function foldSendEvidenceBatch(watch: SendEvidenceWatch, batch: Transcrip
 /** One read of a session's transcript evidence. `readable: false` means absence cannot be proven. */
 export interface SendEvidenceReading {
   readonly readable: boolean;
+  /**
+   * Set when the read worked but was cut to the newest part: every send looked for since THIS instant was read in full, so
+   * its absence is as provable as in a whole read. Only a send older than it stays unprovable. Without it, one old send
+   * made the read "unreadable" for every newer one.
+   */
+  readonly readableFrom?: Instant;
   /** The session has no transcript the daemon can prove is its own, which no amount of waiting fixes. */
   readonly unbound?: true;
   /**
@@ -54,6 +61,11 @@ export interface SendEvidenceReading {
   readonly inputs: readonly ObservedHumanInput[];
 }
 
+/** Whether this reading can prove a send ABSENT when it is looked for since `since`: a cut read can, from where it starts on. */
+export function readableSince(reading: SendEvidenceReading, since: number): boolean {
+  return reading.readable || (reading.readableFrom !== undefined && Date.parse(reading.readableFrom) <= since);
+}
+
 /** The transcript side: what the harness has recorded the agent receiving or holding. */
 export interface SendEvidenceSource {
   /**
@@ -61,4 +73,11 @@ export interface SendEvidenceSource {
    * before which nothing can prove one. A source may read less than the whole file because of it.
    */
   read(id: SessionId, since: string): Promise<SendEvidenceReading>;
+  /**
+   * Asked ONLY when the tracker is about to say "proven absent" (never at an ordinary look): may the harness have gone on in
+   * ANOTHER conversation of this ferret since `since` (a `/clear`)? Then the conversation the evidence reads never shows the
+   * message, and absence there proves nothing. `true` also when that cannot be told: every doubt is the same answer. A source
+   * whose harness never moves by itself leaves it out (and absence is judged as before).
+   */
+  movedOn?(id: SessionId, since: string): Promise<boolean>;
 }

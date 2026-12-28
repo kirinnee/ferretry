@@ -4,6 +4,7 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { closeOldNotices, type OldNoticePorts, type OldNoticeRule } from '../../daemon/lib/old-notices.ts';
+import { hooksTrustAsk, hooksTrustRef } from '../../daemon/lib/hooks-trust.ts';
 import { type OldNoticeFacts, oldNoticeRules } from '../../daemon/lib/old-notice-rules.ts';
 import { proposalWords } from '../../daemon/lib/move-proposal.ts';
 import type { ListedNoticesStore } from '../../daemon/lib/machine-notices.ts';
@@ -251,6 +252,37 @@ describe('old piles by day close themselves', () => {
   });
 });
 
+describe('an older build’s question about Ferretry’s own Codex hooks', () => {
+  it('should close: it would ask for a yes to somebody else’s hooks in Ferretry’s name; this build’s own notice stays', async () => {
+    // Arrange
+    const { asks, store } = wardenAsks();
+    // Words an older build raised, which the stub refuses from this one.
+    store.anyWords = true;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const episodes = agenda.machineNotices(new Listed());
+    for (const [login, title] of [
+      ['a', "Trust Ferretry's hooks in Codex? (login a)"],
+      ['b', 'Codex asks you one question before it starts'],
+      ['c', undefined],
+    ] as const) {
+      const ask = hooksTrustAsk(login);
+      await episodes.raiseOnce(
+        hooksTrustRef(login),
+        title === undefined ? ask : { ...ask, title, subject: title },
+        '2026-12-23',
+      );
+    }
+    should(await openTitles(asks)).have.length(3);
+
+    // Act
+    const closed = await closeOldNotices(portsOf(agenda, { rules: oldNoticeRules(factsOf()) }));
+
+    // Assert
+    should(closed).equal(2);
+    should(await openTitles(asks)).eql([hooksTrustAsk('c').title]);
+  });
+});
+
 describe('auto-revive notices end by a fact that was read', () => {
   const NOW = Date.parse('2026-12-23T18:00:00.000Z');
   const raiseBoth = async () => {
@@ -370,6 +402,50 @@ describe('an old move notice ends only on a fact that was read', () => {
       should(closed).equal(1);
       for (const title of MOVE_NOTICES) should(titles).containEql(title);
     }
+  });
+});
+
+describe('the notice of a ferret that died ends when it runs again', () => {
+  const ferret = 'mxko2u9z-c3d4b16d';
+  const seed = async () => {
+    const { asks, store } = wardenAsks();
+    store.clock = 5 * 24 * 60 * 60;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agenda.notice(ferret, { sourceRef: 'warden-lead-report.died.abc123', subject: 'Sub 2-2', ...words });
+    return { asks, agenda };
+  };
+  const pass = async (agenda: AsksWardenAgenda, facts: Partial<OldNoticeFacts>) =>
+    await closeOldNotices({
+      ...portsOf(agenda, { live: new Set([ferret]) }),
+      rules: oldNoticeRules(factsOf(facts)),
+    });
+
+  it('should keep the notice while the ferret is stopped or cannot be read, and close it once the ferret runs', async () => {
+    const { asks, agenda } = await seed();
+    should(await pass(agenda, { ferretRuns: async () => false })).equal(0);
+    should(await pass(agenda, { ferretRuns: async () => undefined })).equal(0);
+    should(await openTitles(asks)).containEql('Sub 2-2');
+    should(await pass(agenda, { ferretRuns: async () => true })).equal(1);
+    should(await openTitles(asks)).not.containEql('Sub 2-2');
+  });
+
+  it('should close all of them in one pass, not a few at a time', async () => {
+    const { asks, store } = wardenAsks();
+    store.clock = 5 * 24 * 60 * 60;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const ids = Array.from({ length: 17 }, (_, at) => `mxko${String(at).padStart(4, '0')}-c3d4b16d`);
+    for (const id of ids)
+      await agenda.notice(id, {
+        sourceRef: 'warden-lead-report.died.abc123',
+        subject: `Sub ${ids.indexOf(id)}`,
+        ...words,
+      });
+    const closed = await closeOldNotices({
+      ...portsOf(agenda, { live: new Set(ids) }),
+      rules: oldNoticeRules(factsOf({ ferretRuns: async () => true })),
+    });
+    should(closed).equal(17);
+    should(await openTitles(asks)).eql([]);
   });
 });
 

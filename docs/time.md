@@ -212,9 +212,9 @@ caller's reach is checked before the call meter is asked**: the meter's port doe
 - **Gaps**: runs still open are not listed; a fold cut by a limit says `partial`; a call that began before the meter followed the
   ferret has no row; the meter's rows are written every 10 s, so a call that just ended has no number yet.
 
-## Ask to merged (a task's page)
+## From ask to merge (a task's page)
 
-A closed section on a task's page (`packages/plugins/loops/app/features/ask-to-merged/`) answers where the time of ONE task went,
+A closed section on a task's page (`packages/plugins/rounds/app/features/ask-to-merged/`) answers where the time of ONE task went,
 from the day the task was made to the merge of its pull request. **It measures nothing and adds no route**: it reads the task, its
 history (at most 10 pages of 50), the assigned ferrets, the newest pull request's CI runs, the review rounds and the questions
 about the task, once when it is opened. Each read keeps its own access check; a lane it may not read says "not available to you",

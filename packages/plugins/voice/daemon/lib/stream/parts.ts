@@ -18,7 +18,7 @@ export interface StreamParts extends ContextPart {
   readonly engine: Pick<VoiceEngineApi, 'openTurn' | 'detectSpeech'>;
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
   readonly downstream: SocketDownstream;
-  /** Names this stream inside every send id (`<streamId>:<turn>`). */
+  /** Names this stream inside every send id (`<streamId>-<turn>`, `send-id.ts`). */
   readonly streamId: string;
   /** 16 lowercase hex characters, unguessable. */
   readonly nonce: () => string;

@@ -17,6 +17,8 @@ export const useSpecState = (
   store: DaemonBoardStore,
   machine: DaemonConnection,
   task: Pick<TaskView, 'id' | 'history' | 'lastTouchedAt' | 'work'>,
+  /** Anything that must read the answer again though the task did not move (an item's stamp, a refused yes). */
+  again = '',
 ): WorkSpecState | null => {
   const [state, setState] = useState<WorkSpecState | null>(null);
   const hasSpec = task.work?.spec !== undefined;
@@ -39,6 +41,6 @@ export const useSpecState = (
     return () => {
       live = false;
     };
-  }, [store, machine, hasSpec, task.id, stamp]);
+  }, [store, machine, hasSpec, task.id, stamp, again]);
   return state;
 };

@@ -1,5 +1,5 @@
-import { type AnalyticsPricingRate, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
-import { analyticsCatalogAliasGroups } from '../analytics/pricing.ts';
+import type { AnalyticsPricingRate } from '../../../contract/index.ts';
+import { type AnalyticsPricingUnknownReason, catalogIdentityOf, catalogRatesOf } from '../analytics/pricing.ts';
 
 /** One model request's figures as priced: `input` is UNCACHED input, cache reads and writes are counted apart. */
 export interface PricedCall {
@@ -24,6 +24,30 @@ interface PricedParts {
 }
 
 export type CallPrice = { readonly micros: number; readonly parts: PricedParts } | { readonly why: string };
+
+/**
+ * Whether a call is unpriced because the PRICE LIST lacks its model (or a rate of it), as against a transcript that could not be
+ * priced for its own reasons (a cache write with no split by lifetime, no timestamp). Only the first is mended by a price edit.
+ */
+export const isMissingPriceReason = (why: string | undefined): boolean =>
+  why !== undefined &&
+  (why.startsWith('no price for ') ||
+    why.startsWith('the catalog has no ') ||
+    why.startsWith('the lists state different prices for '));
+
+/** The model such a sentence names; `undefined` when the reason is not a price missing from the list. */
+export const unpricedModelOf = (why: string | undefined): string | undefined =>
+  /^(?:no price for (.+) in the rate catalog at that time|the catalog has no \S+ price for (.+)|the lists state different prices for (.+) and its maker states none)$/
+    .exec(why ?? '')
+    ?.slice(1)
+    .find(model => model !== undefined);
+
+/**
+ * The reason to name when calls are unpriced for several: the first that a price edit can mend (a model or a rate missing from the
+ * list), else the first one. The ORDER of a transcript's calls must not decide whether a kept price is kept.
+ */
+export const mostMendableWhy = (reasons: readonly (string | undefined)[]): string | undefined =>
+  reasons.find(isMissingPriceReason) ?? reasons.find(reason => reason !== undefined);
 
 const MILLION = 1_000_000n;
 
@@ -53,8 +77,7 @@ function rateFor(
   at: number,
   catalog: readonly AnalyticsPricingRate[],
 ): AnalyticsPricingRate | undefined {
-  return catalog
-    .filter(entry => normalizeAnalyticsModelIdentity(entry.modelId)?.modelId === modelId)
+  return catalogRatesOf(catalog, modelId)
     .filter(
       entry =>
         Date.parse(entry.validFrom) <= at && (entry.validThrough === null || at <= Date.parse(entry.validThrough)),
@@ -76,16 +99,34 @@ function ratesForSize(
 }
 
 /**
+ * The reason code (the index's own vocabulary, see `costGapSentence`) of a sentence `priceCall` returned, so a running ferret's row
+ * states the TRUE reason its calls have no price instead of one fixed word. The sentences are this file's own; a sentence it does not
+ * know is `unknown_pricing_model`, the reason that was always stated here before.
+ */
+export function callGapCode(why: string | undefined): AnalyticsPricingUnknownReason {
+  if (why === undefined) return 'unknown_pricing_model';
+  if (why.startsWith('the request has no readable timestamp')) return 'invalid_created_at';
+  if (why.startsWith('the transcript names no model')) return 'missing_pricing_model';
+  if (why.startsWith('the catalog has no reasoning price')) return 'missing_reasoning_rate';
+  if (why.startsWith('the transcript does not split')) return 'missing_anthropic_cache_write_split';
+  if (why.startsWith('the catalog has no cache-write price')) return 'missing_cache_write_rate';
+  if (why.startsWith('the lists state different prices')) return 'conflicting_list_prices';
+  return 'unknown_pricing_model';
+}
+
+/**
  * What one request cost at the catalog's list prices, in whole USD micros, or the sentence saying why it has no price.
  * Written for the meaning every harness now reports (`input` is uncached): each part is multiplied by its own rate, so
  * the cache never counts twice. The rates are per million tokens.
  */
 export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRate[]): CallPrice {
   if (!Number.isFinite(call.at)) return { why: 'the request has no readable timestamp for price selection' };
-  const identity = normalizeAnalyticsModelIdentity(call.model, analyticsCatalogAliasGroups(catalog));
+  const identity = catalogIdentityOf(catalog, call.model);
   if (identity === null) return { why: 'the transcript names no model for this call' };
   const rate = rateFor(identity.modelId, call.at, catalog);
   if (rate === undefined) return { why: `no price for ${identity.modelId} in the rate catalog at that time` };
+  if (rate.source.kind === 'model_catalog' && rate.source.conflict === true)
+    return { why: `the lists state different prices for ${identity.modelId} and its maker states none` };
   const { rates } = ratesForSize(rate, call.input + call.cacheRead + call.cacheWrite);
   const fresh = BigInt(call.input) * BigInt(rates.input);
   const cached = BigInt(call.cacheRead) * BigInt(rates.cachedInput);

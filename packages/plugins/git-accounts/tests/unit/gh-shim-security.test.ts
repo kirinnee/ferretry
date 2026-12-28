@@ -14,7 +14,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { testClient, tmpRunFolder } from './run-folder.ts';
+import { closeGhConfig } from '../../daemon/features/gh-shim/shim.ts';
 import { rootGhShimFolder } from '../../daemon/adapters/run-folder.ts';
 import { nodeFs } from '@ferretry/kernel/host';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
@@ -83,10 +85,23 @@ test('S1: failed shim publication still empties and closes the unlinked pane con
 test('S1: an unlinked launch refuses when the closed config itself cannot be prepared', async () => {
   const folder = tmpRunFolder();
   folder.emptyDirectory = async () => {
-    throw new Error('synthetic config failure');
+    throw new Error('synthetic config failure at /secret/path');
   };
   const run = await source([], folder, false);
-  await expect(run.parts()).rejects.toThrow('synthetic config failure');
+  // Fails closed on purpose, in plain words a person can act on: no path, no error text.
+  const refusal = await run.parts().catch((error: unknown) => error);
+  expect(refusal).toBeInstanceOf(LaunchRefusal);
+  expect((refusal as Error).message).toBe(
+    'This ferret was not started: its GitHub settings could not be made ready. Start it again.',
+  );
+  expect((refusal as Error).message).not.toContain('/secret/path');
+});
+
+test('S1: a folder that is not private refuses an unlinked launch with the same plain sentence', async () => {
+  const folder = tmpRunFolder();
+  folder.isPrivate = async () => false;
+  const run = await source([], folder, false);
+  await expect(run.parts()).rejects.toThrow('GitHub settings could not be made ready. Start it again.');
 });
 
 function managed() {
@@ -169,4 +184,30 @@ test('MUST 2: symlinked managed bases are refused even when the target is a sibl
   await expect(folder.publish('shims/gh', 'must-not-land', 0o755)).rejects.toThrow();
   await expect(folder.emptyDirectory('pane-gh-config', 0o500)).rejects.toThrow();
   expect(readdirSync(sibling)).toEqual(['keep']);
+});
+
+test('a closing that fails says so in ONE fixed log line: the error class only, never its text or a path', async () => {
+  const lines: { message: string; context: unknown }[] = [];
+  const log = { warn: (message: string, context?: unknown) => void lines.push({ message, context }) };
+  const broken = tmpRunFolder();
+  broken.emptyDirectory = async () => {
+    throw new TypeError('synthetic failure at /secret/path');
+  };
+  await expect(closeGhConfig(broken, log)).rejects.toThrow('synthetic failure');
+  const notPrivate = tmpRunFolder();
+  notPrivate.isPrivate = async () => false;
+  await expect(closeGhConfig(notPrivate, log)).rejects.toBeInstanceOf(LaunchRefusal);
+  const odd = tmpRunFolder();
+  odd.emptyDirectory = async () => {
+    throw 'not an error object';
+  };
+  await expect(closeGhConfig(odd, log)).rejects.toBe('not an error object');
+  const note = 'git-accounts: the closed gh config could not be made ready';
+  expect(lines).toEqual([
+    { message: note, context: { reason: 'TypeError' } },
+    { message: note, context: { reason: 'LaunchRefusal' } },
+    { message: note, context: { reason: 'unknown' } },
+  ]);
+  expect(JSON.stringify(lines)).not.toContain('/secret/path');
+  for (const folder of [broken, notPrivate, odd]) folder.destroy();
 });

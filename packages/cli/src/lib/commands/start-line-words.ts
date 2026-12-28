@@ -19,6 +19,6 @@ export function startLineWords(rows: z.infer<typeof StartLineRowsSchema>): reado
   const first = waiting[0]?.waiting?.condition;
   if (first === undefined) return [];
   return [
-    `start line ${String(waiting.length)} waiting for the machine to have room (the first: ${first.split(':')[0] ?? first})`,
+    `start line ${String(waiting.length)} waiting for the machine to have room (the first: ${first.split(/[:,]/u)[0] ?? first})`,
   ];
 }

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { WardenCallsignTakenError } from '../../daemon/lib/index.ts';
+import { daemonBusy } from '../../daemon/lib/jev-memory.ts';
 import { at, enabled, harness, triageable, unattended } from './sweep-harness.ts';
 
 test('pressure leaves investigations queued even on a forced sweep; recovery starts the same request', async () => {
@@ -110,4 +111,65 @@ test('pressure arising during a name collision holds the retry and the remaining
   expect(subject.spawns).toHaveLength(3);
   expect(Object.keys(subject.state().assignments ?? {})).toEqual(['s1', 's2']);
   expect(subject.state().assignedQueue?.map(entry => entry.sessionId)).toEqual(['s3', 's4']);
+});
+
+test('a busy machine (load) still gets the one small question to Jev; no investigator is started', async () => {
+  const subject = harness({
+    config: enabled({ layers: { jev: true, llm: true } }),
+    fleet: [unattended('s1')],
+    investigationsHeld: () => true,
+    jevHeld: () => false,
+  });
+  await subject.service.run({ force: false });
+  expect(subject.guarded.length).toBeGreaterThan(0);
+  expect(subject.spawns).toHaveLength(0);
+});
+
+test('a forced investigation under load still starts nothing, and asks Jev nothing it was not asked to', async () => {
+  const subject = harness({
+    config: enabled({ layers: { jev: true, llm: true } }),
+    fleet: [unattended('s1')],
+    investigationsHeld: () => true,
+    jevHeld: () => false,
+  });
+  await subject.service.requestInvestigation('s1');
+  await subject.service.run({ force: true });
+  expect(subject.spawns).toHaveLength(0);
+  expect(subject.guarded).toHaveLength(0);
+});
+
+test('a late or out-of-memory daemon asks Jev nothing: one record and one log line per flag, nothing saved up, asked anew when it clears', async () => {
+  let held = true;
+  const subject = harness({
+    config: enabled({ layers: { jev: true, llm: true } }),
+    fleet: [unattended('s1')],
+    investigationsHeld: () => held,
+    jevHeld: () => held,
+  });
+  await subject.service.run({ force: false });
+  await subject.service.run({ force: false });
+  expect(subject.guarded).toHaveLength(0);
+  expect(subject.spawns).toHaveLength(0);
+  const records = Object.values(subject.state().jevBefore ?? {});
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({ verdict: 'not_asked', why: 'busy' });
+  expect(subject.journal.filter(entry => entry.type === 'fleet.warden_jev_held')).toHaveLength(1);
+  expect(subject.state().passedOn ?? []).toEqual([]);
+  held = false;
+  await subject.service.run({ force: false });
+  expect(subject.guarded.length).toBeGreaterThan(0);
+});
+
+test('only the daemon being late or out of memory holds the question: load, a stall or the disk do not, even when they win the reason', () => {
+  const held = (reason: string) => ({ shedOptional: true, reason });
+  expect(daemonBusy(undefined, undefined)).toBe(false);
+  expect(daemonBusy({ shedOptional: false, reason: 'healthy' }, { delayed: true })).toBe(false);
+  expect(daemonBusy(held('load'), { load: 3 } as never)).toBe(false);
+  expect(daemonBusy(held('disk'), undefined)).toBe(false);
+  expect(daemonBusy(held('memory'), undefined)).toBe(false);
+  expect(daemonBusy(held('daemon-memory'), undefined)).toBe(true);
+  expect(daemonBusy(held('delay'), undefined)).toBe(true);
+  // A busy machine whose loop is ALSO late: the reason says load, the strain says late.
+  expect(daemonBusy(held('load'), { delayed: true })).toBe(true);
+  expect(daemonBusy(held('load'), { daemonMemoryBytes: 1 })).toBe(true);
 });

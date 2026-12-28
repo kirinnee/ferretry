@@ -11,7 +11,7 @@
  * by those plugins' own `ferret.side` panels.
  */
 
-import { type FerretSummary, harnessProductName, harnessShortName } from '../../../contract/index.ts';
+import { type FerretSummary, harnessProductName, harnessShortName, signalWords } from '../../../contract/index.ts';
 import type { ManagedWorktree } from './info-wire.ts';
 
 /** The one-line explainers behind each `?`. Kept together so the words are reviewed as one glossary. */
@@ -123,7 +123,7 @@ export const endCauseWord = (cause: NonNullable<FerretSummary['cause']>): string
     case 'terminal_gone':
       return cause.explained ?? 'Its terminal vanished';
     case 'signal':
-      return `Killed by signal ${cause.signal}`;
+      return `Killed by ${signalWords(cause.signal)}`;
     case 'agent_crashed':
       return `The agent exited with code ${cause.exitCode}`;
     case 'stopped':
@@ -131,7 +131,7 @@ export const endCauseWord = (cause: NonNullable<FerretSummary['cause']>): string
     case 'completed':
       return 'Said it was done';
     case 'start_failed':
-      return 'Never started';
+      return cause.explained === undefined ? 'Never started' : `Never started: ${cause.explained}`;
     case 'clean_exit':
       return 'Exited cleanly';
     case 'login_ended':

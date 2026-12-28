@@ -197,7 +197,14 @@ export function parseEntries(bytes: Uint8Array, startByte = 0): readonly Transcr
   return entries;
 }
 
-/** What each assistant turn spent, from the usage record Claude writes on it. */
+/** The model Claude Code writes on a record of its own (an API error, a limit notice): no model spoke it. */
+const NO_MODEL = '<synthetic>';
+
+/**
+ * What each assistant turn spent, from the usage record Claude writes on it. A record Claude Code wrote itself with 0 tokens
+ * names no model: read as a second model, it would leave the whole ferret without a price. One that states tokens keeps
+ * the name as written, so those tokens are never charged at another model's rate.
+ */
 export function parseUsage(text: string): readonly TurnUsage[] {
   const turns: TurnUsage[] = [];
   for (const line of text.split('\n')) {
@@ -219,10 +226,12 @@ export function parseUsage(text: string): readonly TurnUsage[] {
     if (input === undefined || output === undefined) continue;
     const cacheRead = num(usage.cache_read_input_tokens);
     const cacheWrite = num(usage.cache_creation_input_tokens);
+    const spent = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0) > 0;
+    const model = message?.model === NO_MODEL && !spent ? undefined : message?.model;
     turns.push({
       turn: turns.length + 1,
       at,
-      ...(typeof message?.model === 'string' ? { model: message.model } : {}),
+      ...(typeof model === 'string' ? { model } : {}),
       inputTokens: input,
       outputTokens: output,
       ...(cacheRead === undefined ? {} : { cacheReadTokens: cacheRead }),
@@ -282,6 +291,57 @@ function errorCode(value: unknown): string | undefined {
   const raw = error?.code ?? error?.type;
   const code = typeof raw === 'number' ? String(raw) : raw;
   return typeof code === 'string' && ERROR_CODE.test(code) ? code : undefined;
+}
+
+/**
+ * The windows Claude Code 2.1.353 names in `rateLimitType` (read in the program: `five_hour`, `seven_day`,
+ * `seven_day_opus`, `seven_day_sonnet`, `overage`, and it says new values may appear): used for our sentence only. WHICH
+ * KIND of limit it is, is the harness's own `limit_kind`: `model` limits ONE model while the login still works with another,
+ * `session` and `weekly` are the whole login's (seen on real lines); any other value, a new one included, is the login's too.
+ */
+const WINDOW_WORDS: Readonly<Record<string, string>> = {
+  five_hour: 'its 5-hour usage limit',
+  seven_day: 'its weekly usage limit',
+  seven_day_opus: 'its weekly Opus limit',
+  seven_day_sonnet: 'its weekly Sonnet limit',
+};
+
+/** The second line of a limit's notice that carries the instant the limit ends (epoch milliseconds). */
+const RESET_LINE = 'until-ms: ';
+
+/**
+ * What Claude Code 2.1.353 writes when the subscription is at a limit: a SYNTHETIC assistant record (model `<synthetic>`)
+ * with the top-level field `apiError: "usage_limit_reached"`. Only that field counts, never the words of the message (a
+ * model can write any words) and never `error: "rate_limit"`, which a plain 429 of an API key carries too. The code says the
+ * limit is the whole login's (`usage_limit_reached`) or one model's (`usage_limit_model`); the sentence is ours, from the
+ * window's name, so the tail still carries no text the harness wrote.
+ *
+ * The kind is the harness's own `limit_kind` WHEN IT IS THERE. Claude Code 2.1.337 (the copy Ferretry downloads itself) has
+ * no `limit_kind` at all (read in the program, no real record seen): the kind then stands in the window,
+ * `rateLimitType` `seven_day_opus` or `seven_day_sonnet` being one model's, every other window and none given the login's.
+ * Declared GAP: a limit answered as `error: "rate_limit"` WITHOUT `apiError` is not read at all.
+ */
+function loginLimitOf(
+  record: Json,
+  message: Json | undefined,
+): { readonly code: string; readonly notice: string } | undefined {
+  if (message?.model !== NO_MODEL || record.apiError !== 'usage_limit_reached') return undefined;
+  const params = asObject(record.apiErrorParams);
+  const info = asObject(params?.rate_limit_info);
+  const window = typeof info?.rateLimitType === 'string' ? info.rateLimitType : '';
+  const kind = params?.limit_kind;
+  const oneModel =
+    typeof kind === 'string' ? kind === 'model' : window === 'seven_day_opus' || window === 'seven_day_sonnet';
+  // The record's own `resetsAt` (seconds) is the only time the tail may carry: as a number on a second line of OUR notice,
+  // never as the harness's words. A reader of the first line (the sentence) sees no change.
+  const resetsAt =
+    typeof info?.resetsAt === 'number' && Number.isFinite(info.resetsAt) && info.resetsAt > 0
+      ? info.resetsAt
+      : undefined;
+  return {
+    code: oneModel ? 'usage_limit_model' : 'usage_limit_reached',
+    notice: `The login hit ${WINDOW_WORDS[window] ?? 'its usage limit'}${resetsAt === undefined ? '' : `\n${RESET_LINE}${Math.round(resetsAt * 1000)}`}`,
+  };
 }
 
 /**
@@ -375,7 +435,7 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
         kind: 'message',
         role: 'assistant',
         ...when,
-        ...(message?.model === '<synthetic>' ? { inputSource: 'harness' as const } : {}),
+        ...(message?.model === NO_MODEL ? { inputSource: 'harness' as const } : {}),
       });
     else records.push({ kind: 'work', ...when });
     const usage = asObject(message?.usage);
@@ -398,6 +458,10 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
       });
     }
     if (message?.stop_reason === 'end_turn') records.push({ kind: 'turn', state: 'completed', ...when });
+    // The limit ends the turn with no end_turn of its own: the boundary first, its error right after (as Codex writes it).
+    const limit = loginLimitOf(record, message);
+    if (limit !== undefined)
+      records.push({ kind: 'turn', state: 'completed', ...when }, { kind: 'error', ...when, ...limit });
   }
   return records;
 }

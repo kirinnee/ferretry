@@ -47,7 +47,12 @@ export interface DaemonAnswer {
 }
 
 /** Runs `fy new <argv>` against a fake daemon through the CLI half's own build. */
-export async function printedNew(answer: DaemonAnswer, argv: readonly string[], json = false): Promise<Printed> {
+export async function printedNew(
+  answer: DaemonAnswer,
+  argv: readonly string[],
+  json = false,
+  extra: Readonly<Record<string, string | boolean>> = {},
+): Promise<Printed> {
   const out: string[] = [];
   const err: string[] = [];
   const client: PluginClient = {
@@ -76,7 +81,11 @@ export async function printedNew(answer: DaemonAnswer, argv: readonly string[], 
     'new [words...]'
   ];
   if (handler === undefined) throw new Error('the ferrets cli half has no `new` verb');
-  const exit = await handler({ args: argv, options: json ? { json: true, auto: true } : { auto: true } });
+  // A NAMED runtime: `fy new --auto` refuses today (nothing chooses a model yet), so a start that works names one.
+  const exit = await handler({
+    args: argv,
+    options: { ...(json ? { json: true } : {}), runtime: 'claude-auto-work', ...extra },
+  });
   return { stdout: out.join('\n'), stderr: err.join('\n'), exit };
 }
 

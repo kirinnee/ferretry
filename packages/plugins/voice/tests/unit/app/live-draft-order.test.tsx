@@ -15,7 +15,7 @@ afterEach(async () => {
   mounted = null;
 });
 
-const SENT: LiveDraft = { turn: 3, text: 'check the logs', final: true, sendId: 'stream-1:3' };
+const SENT: LiveDraft = { turn: 3, text: 'check the logs', final: true, sendId: 'stream-1-3' };
 const HEARING: LiveDraft = { turn: 4, text: 'and the', final: false };
 const row = (id: string, kind: 'user' | 'assistant' | 'tool') => ({ id, kind });
 const bubbles = (): string[] =>
@@ -35,7 +35,7 @@ describe('the grey draft bubble and the ferret’s reply', () => {
     mounted = await mount(tree({ drafts: [SENT], rows: history, sends: [] }));
     expect(bubbles()).toEqual(['check the logs']);
     // Conversation's contract omits ledger rows and supplies their ids through sends.
-    const sends = [{ sendId: 'stream-1:3' }];
+    const sends = [{ sendId: 'stream-1-3' }];
     await mounted.render(tree({ drafts: [SENT], rows: history, sends }));
     expect(bubbles()).toEqual([]);
     await mounted.render(tree({ drafts: [SENT], rows: [...history, row('draft:B', 'assistant')], sends }));
@@ -47,7 +47,7 @@ describe('the grey draft bubble and the ferret’s reply', () => {
         drafts: [SENT],
         rows: [
           ...history,
-          { ...row('send:stream-1:3', 'user'), send: { sendId: 'stream-1:3' } },
+          { ...row('send:stream-1-3', 'user'), send: { sendId: 'stream-1-3' } },
           row('replyB', 'assistant'),
         ],
         sends: [],
@@ -63,7 +63,7 @@ describe('the grey draft bubble and the ferret’s reply', () => {
 
   test('a sent turn the ledger holds is gone: the chat draws it in place, before the reply', async () => {
     mounted = await mount(tree({ drafts: [SENT], rows: [row('old', 'user')], sends: [] }));
-    await mounted.render(tree({ drafts: [SENT], rows: [row('old', 'user')], sends: [{ sendId: 'stream-1:3' }] }));
+    await mounted.render(tree({ drafts: [SENT], rows: [row('old', 'user')], sends: [{ sendId: 'stream-1-3' }] }));
     expect(bubbles()).toEqual([]);
   });
 

@@ -11,6 +11,7 @@ import { ApiError } from '../../../contract/http.ts';
 import { defineConfig, policyRef } from '../../../contract/index.ts';
 import { agentConfig, agentDoorRefusal, configStatusView, ferretOfStanding } from '../../../host/config/agent.ts';
 import { agentMayName } from '../../../host/config/agent-reach.ts';
+import { HIDDEN_SENTENCE } from '../../../host/config/held-requests.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import kernelManifest from '../../../plugin.ts';
@@ -358,10 +359,14 @@ describe('config_read / config_validate / config_write', () => {
     expect(answer.summary).toContain(
       'in Settings › Files with a passkey, or with fy config confirm voice.yaml at the machine',
     );
-    // The whole command, so a flag the agenda requires (--title, --premise, --context) cannot go missing again.
+    // The whole command, in the one form an item has: a file (the rows of `fy agenda add` read it with the real parser).
     expect(answer.summary).toContain(
-      'fy agenda add "Please review the held change to voice.yaml" --kind todo --title "Held config change" --premise "<what you changed, and that it is held>" --context "<what it loosens and why you need it>" (a sub-ferret tells its lead instead).',
+      '(a sub-ferret tells its lead instead):\nfy agenda add --file - <<\'E\'\ntype: todo\nnewTopic: "Small questions"\ntitle: "Held config change"\n',
     );
+    expect(answer.summary).toContain('\nneed: "Look at the held change to voice.yaml."\n');
+    expect(answer.summary.endsWith('\nE')).toBe(true);
+    expect(answer.summary).not.toMatch(/--(?:kind|title|premise|context)\b/u);
+    expect(answer.summary).toContain('steps: [{id: look, text: "Confirm or discard voice.yaml in Settings › Files"}]');
     expect(answer.summary).not.toContain('--confirms');
     expect(files.held()).toHaveLength(1);
     // The version in effect is still 5.
@@ -470,7 +475,7 @@ describe('config_read / config_validate / config_write', () => {
       ferretStanding,
     );
     expect(answer.summary).toContain('Only the owner confirms it');
-    expect(answer.summary).toContain('agenda add "Please review the held change to voice.yaml"');
+    expect(answer.summary).toContain('need: "Look at the held change to voice.yaml."');
     expect(answer.summary).not.toContain('--confirms');
     const throwing = agentConfig({
       ...sources,
@@ -877,10 +882,11 @@ describe('GET /v1/config/status', () => {
     });
   });
 
-  test('a held sentence of 286 characters (the longest a plugin writes) arrives WHOLE through the real status view; a longer one is cut at 320 with …', () => {
+  test('the status view the Allow card draws never cuts a held sentence: a 400-character login id keeps the end and both amounts', () => {
     const whole = `turning on a paid voice. ${'x'.repeat(286 - 'turning on a paid voice. '.length)}`;
     expect(whole).toHaveLength(286);
-    const longer = 'y'.repeat(400);
+    const long = `Login ${'a'.repeat(400)}: everything on it stops once $100.004 a day is spent (was $10.00)`;
+    const hidden = `${'z '.repeat(200)}sets apiKey to ${'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG'}`;
     const view = configStatusView({
       writer: () => undefined,
       control: () => undefined,
@@ -888,14 +894,18 @@ describe('GET /v1/config/status', () => {
         ({
           files: [],
           issues: [],
-          held: [{ path: 'voice.yaml', etag: 'e1', removal: false, sentences: [whole, longer] }],
+          held: [{ path: 'usage.yaml', etag: 'e1', removal: false, sentences: [whole, long, hidden] }],
         }) as never,
       home: HOME,
       binary: 'fy',
       now: () => 'now',
     });
     expect(view.pending[0]?.changes[0]).toBe(whole);
-    expect(view.pending[0]?.changes[1]).toBe(`${'y'.repeat(319)}…`);
+    expect(view.pending[0]?.changes[1]).toBe(long);
+    expect(view.pending[0]?.changes[1]).toEndWith('$100.004 a day is spent (was $10.00)');
+    // a credential-looking text beyond character 320 is still hidden
+    expect(view.pending[0]?.changes[2]).toBe(HIDDEN_SENTENCE);
+    expect(JSON.stringify(view)).not.toContain('sk-ant');
   });
 
   test('R-0073 with no status source the answer is a 503, never an empty list', () => {

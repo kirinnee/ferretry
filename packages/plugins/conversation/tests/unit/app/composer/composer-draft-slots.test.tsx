@@ -28,7 +28,7 @@ import {
   withClient,
 } from '../../../support/app/composer-host.tsx';
 import { fakeClient } from '../../../support/app/fake-client.ts';
-import { writeMdComposePref } from '@ferretry/app';
+import { composerQuoteTarget, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
 import { runAsync } from '@ferretry/app/testing';
 
@@ -80,6 +80,8 @@ class Daemon {
   readonly slots = new Map<string, Held>();
   /** Which slot each stream asked for, in the order they opened. */
   readonly asked: (string | null)[] = [];
+  /** A slow connection: nothing of the machine arrives before this. */
+  gate: Promise<void> = Promise.resolve();
   private readonly live = new Map<string, Set<(frame: SharedDraftServerFrame) => void>>();
 
   held(slot: string): Held {
@@ -95,7 +97,7 @@ class Daemon {
     const slot = item ?? 'chat';
     let alive = true;
     const deliver = (frame: SharedDraftServerFrame): void =>
-      queueMicrotask(() => {
+      void this.gate.then(() => {
         if (alive) request.onData({ kind: 'text', text: JSON.stringify(frame) });
       });
     const streams = this.live.get(slot) ?? new Set();
@@ -189,6 +191,7 @@ interface Box {
   readonly it: ReturnType<typeof person>;
   readonly sent: { message: string; sharedDraft?: SharedDraftSent }[];
   readonly unmount: () => Promise<void>;
+  readonly container: HTMLElement;
 }
 
 /** One composer: the chat's (no `slot`) or an item's task. */
@@ -220,7 +223,7 @@ const box = async (
   await settle();
   const element = must(view.container.querySelector<HTMLElement>('[data-live-editor]'), 'the live editor');
   await interact(() => element.focus());
-  return { it: person(element), sent, unmount: view.unmount };
+  return { it: person(element), sent, unmount: view.unmount, container: view.container };
 };
 
 const store = () => new DaemonDraftStore(new MemoryStorage());
@@ -296,6 +299,41 @@ describe('a draft slot (B142)', () => {
     expect(machine.held('chat').text).toBe('still typing in the chat');
     expect(chat.it.shown()).toBe('still typing in the chat');
     await chat.unmount();
+    await task.unmount();
+  });
+
+  test('words put into the box before a slow machine brings its older draft are in the box, or one press away under Restore', async () => {
+    // Arrange: the machine still holds older words for ^A5, and its line is slow.
+    const machine = new Daemon();
+    machine.slots.set('A5', { text: 'older words', epoch: 0, rev: 3 });
+    let arrive = (): void => undefined;
+    machine.gate = new Promise(resolve => {
+      arrive = resolve;
+    });
+    const task = await box(machine, store(), { slot: A5 });
+
+    // Act: the item puts what he had typed for an earlier question into the box, then the older draft arrives.
+    await interact(() =>
+      must(composerQuoteTarget(cardScope(A5)), 'the box as others reach it').replaceDraft('Which seeds?\nBasil', {
+        focus: false,
+        note: 'From an earlier question, not sent yet.',
+        takeOut: 'Take it out',
+      }),
+    );
+    await saved();
+    arrive();
+    await settle();
+    await saved();
+
+    // Assert
+    if (!task.it.shown().includes('Basil')) {
+      const back = [...task.container.querySelectorAll('button')].find(each =>
+        each.textContent?.includes('Restore them'),
+      );
+      await interact(() => must(back, 'the words are offered back').click());
+      await settle();
+    }
+    expect(task.it.shown().split('Basil')).toHaveLength(2);
     await task.unmount();
   });
 

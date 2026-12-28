@@ -21,6 +21,15 @@ export const HOME_SCAFFOLDING_FOLDERS = ['config', 'state', 'state/kernel', 'run
 /** The one file inside that scaffolding: the home lock (`run/daemon.lock`, §9.2), taken before `openHome` and carrying no state. */
 export const HOME_SCAFFOLDING_FILES = ['run/daemon.lock'] as const;
 
+/**
+ * The one file a NEW home is given, and what it says: Board, Agenda and Topics on (the `work` switch, docs/board.md), Loops left
+ * off. Written by `openHome` as the very next write AFTER `home.json`, and only when no such file is there: a home that EXISTS is
+ * never given it (the default in the code stays "off"), and no reader of a half-made home has to know this file.
+ */
+export const HOME_PLUGINS_FILE = 'config/plugins.yaml';
+export const HOME_PLUGINS_TEXT =
+  '# work: on runs Agenda, Board and Topics; work: off turns all three off. Also in Settings, General, Plugins.\nwork: on\n';
+
 /** The largest the lock file may be and still be ours: it holds no state, so a bigger one is somebody's file. */
 export const HOME_LOCK_MAX_BYTES = 65_536;
 
@@ -65,7 +74,25 @@ export type HomeDecision =
 
 /** What a refused home from an older Ferretry is told: 5.0 reads no older home and converts nothing (owner rule, 2026-12-20). */
 export const OLDER_HOME_REMEDY =
-  "Ferretry 5 does not read an older Ferretry's home: move this folder aside or delete it, or point FY_HOME at another folder, and Ferretry starts empty.";
+  "Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), " +
+  'then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. ' +
+  'Or point FY_HOME at another folder.';
+
+/**
+ * The same sentence, said by something that is NOT Ferretry 5 yet: the install line and Homebrew refuse BEFORE they put 5 in place, so `fy`
+ * is still version 4 and "then `fy daemon install`" would start an empty version 4. Only the last step differs from
+ * {@link OLDER_HOME_REMEDY}, and Homebrew's names the way back: its two casks conflict, so a person removes 4 first and then has no `fy`; scripts/release/install.sh and the cask's block in .goreleaser.yaml carry these words, and tests keep each equal.
+ */
+export const OLDER_HOME_REMEDY_BY_INSTALLER = {
+  installLine:
+    "Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), " +
+    'then restart the computer (that ends its ferrets), then move this folder aside or delete it, then run this install line again, and Ferretry starts empty. ' +
+    'Or point FY_HOME at another folder.',
+  homebrew:
+    "Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), " +
+    'then restart the computer (that ends its ferrets), then move this folder aside or delete it, then run this Homebrew command again, then `fy daemon install`, and Ferretry starts empty.' +
+    ' Is `fy` gone, because Ferretry 4 was already uninstalled? `brew install --cask kirinnee/ferretry/ferretry@4` brings it back, with everything in this folder.',
+} as const;
 
 const NOT_A_HOME_SENTENCE = (home: string): string =>
   `${home} is not empty and has no home.json, so Ferretry will not use or change it.\n` +
@@ -177,8 +204,24 @@ function unreadable(home: string): HomeDecision {
 export const BEFORE_SUFFIX = /-before-\d{4}-\d{2}-\d{2}-\d{4}$/;
 
 /**
- * Whether an absolute, symlink-resolved path is inside the fence (§7.7, §9.3): the live home, every
- * `<home>-before-*` folder, and every `state/<id>-before-*` folder. Every root handle, file tool, import, catalog
+ * What stands behind the home's name in the name of ANOTHER whole home beside it, each with the vault, its key and the logins:
+ * the one moved aside by hand ({@link BEFORE_SUFFIX}), and what `scripts/release/update.sh` and `nix-update.sh` make: the copy an
+ * update takes (`-before-<YYYYMMDD-HHMMSS>`, `.part` while it is written, `.deleting` while the press in Settings deletes it), and on the way back the newer data
+ * (`-newer-`) and the copy that is put in its place (`-back-`). A script cannot import this:
+ * `scripts/release/tests/home-names.test.ts` turns red when one makes a name that is not fenced.
+ */
+const OTHER_HOME = /^-(?:before-\d{4}-\d{2}-\d{2}-\d{4}|(?:before|newer|back)-\d{8}-\d{6}(?:\.part|\.deleting)?)$/;
+/** The same by the start of the name, for the fence: a name that is only half there, or has more behind it, is refused too. */
+const OTHER_HOME_START = /^-(?:before-|(?:newer|back)-\d)/;
+
+/** Whether `entry`, a name beside the home called `homeName`, is exactly the name of another whole home. */
+export function isOtherHome(homeName: string, entry: string): boolean {
+  return entry.startsWith(homeName) && OTHER_HOME.test(entry.slice(homeName.length));
+}
+
+/**
+ * Whether an absolute, symlink-resolved path is inside the fence (§7.7, §9.3): the live home, every other home
+ * beside it (`<home>-before-*`, `<home>-newer-<date>`, `<home>-back-<date>`), and every `state/<id>-before-*` folder. Every root handle, file tool, import, catalog
  * install, attachment and upload staging asks this after resolving symlinks. Pure; paths use `/`.
  */
 export function insideFence(home: string, resolvedPath: string): boolean {
@@ -189,7 +232,7 @@ export function insideFence(home: string, resolvedPath: string): boolean {
   const homeName = homePath.slice(parent.length);
   if (!path.startsWith(parent)) return false;
   const first = path.slice(parent.length).split('/')[0] ?? '';
-  return first.startsWith(`${homeName}-before-`);
+  return first.startsWith(homeName) && OTHER_HOME_START.test(first.slice(homeName.length));
 }
 
 /**

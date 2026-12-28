@@ -7,7 +7,7 @@
  * - On unless the owner wrote `autoMove.enabled: false`, and only for the triggers listed ({@link moveTriggers}).
  * - A non-empty `targets` is a HARD list: the ferret goes to a login on it or nowhere, however much room another login has
  *   ({@link rankMoveTargets}, {@link chooseFailoverTarget}).
- * - Only to a login of the SAME harness. A move is the move `fy move` makes, and crossing harnesses
+ * - Only to a login of the SAME harness. A move is the move `fy ferret move` makes, and crossing harnesses
  *   would be a conversion nobody asked for ({@link chooseMoveTarget}).
  * - Only to a login that is ready: an agent runtime, its CLI installed, signed in, not switched off, not
  *   holding spend, not out of quota. That is `fy recommend`'s own readiness check (`runtimeRefusal`), so a
@@ -46,6 +46,7 @@ import {
   type WardenConfig,
 } from './protocol.ts';
 import { z } from 'zod';
+import type { NearLimit } from './auto-move-near.ts';
 import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
@@ -74,16 +75,20 @@ export interface AutoMoveSubject {
   readonly model?: string;
   readonly effort?: string;
   readonly mode: 'auto' | 'interactive';
+  /** The ferret's callsign, when it has one (what a person reads instead of its id). */
+  readonly name?: string;
   readonly trigger: WardenAutoMoveTrigger;
   /** When the limit it sits on resets (epoch ms), as the ferret's state records it. Absent: no reset time was shown. */
   readonly resetAt?: number;
   /** `login_ended` only: the login that ended, and the sign-in counter it ended at (the key of every effect). */
   readonly loginId?: string;
   readonly signIn?: number;
+  /** `rate_limited` only, before the cut: its login is NEAR its limit (`auto-move-near.ts`). Absent: it sits on a limit. */
+  readonly near?: NearLimit;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
-function isWardenWork(view: WardenSessionView): boolean {
+export function isWardenWork(view: WardenSessionView): boolean {
   return view.config.label?.trim() === WARDEN_LABEL || view.config.wardenLineage === true;
 }
 
@@ -111,6 +116,7 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
     harness,
     ...(view.config.model === undefined ? {} : { model: view.config.model }),
     mode: view.config.mode,
+    ...(view.config.teammate === undefined ? {} : { name: view.config.teammate }),
     trigger,
     ...(resetAt === undefined ? {} : { resetAt }),
   };
@@ -546,7 +552,33 @@ export interface AutoMoveMemory {
   readonly sessions: Readonly<Record<string, AutoMoveSessionMemory>>;
   /** Login-ended episodes by {@link endKey}. Absent: none. */
   readonly ends?: Readonly<Record<string, LoginEndRecord>>;
+  /**
+   * The owner's Yes to moving the ferrets off a login that ENDED, by `from|episode` ({@link loginYesKey}): the one question for the login
+   * was answered Yes (for the ferret it was asked about, onto `to`), so the others of the same end are moved by the Warden itself, each
+   * once, onto `to`. A No is held by the ferret's own rejected proposal. Forgotten after two days. Absent: none.
+   */
+  readonly loginYes?: Readonly<Record<string, { readonly to: string; readonly at: string }>>;
+  /**
+   * The owner's No to moving the ferrets off a login that ENDED, by the same key: it holds for every ferret of that end, also when the ferret it was
+   * asked about has since stopped or ended (its own memory is dropped then), and also between two logins marked allowed. A new sign-in is a new end,
+   * so a new key. Forgotten after two days. Absent: none.
+   */
+  readonly loginNo?: Readonly<Record<string, { readonly at: string }>>;
 }
+
+/** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
+export const loginYesKey = (from: string, episode: string): string =>
+  `${from}|${episode.replace(/(-s\d+)?(-w\d+)?$/, '')}`;
+
+export const withLoginNo = (memory: AutoMoveMemory, key: string, nowMs: number): AutoMoveMemory =>
+  memory.loginNo?.[key] !== undefined
+    ? memory
+    : { ...memory, loginNo: { ...memory.loginNo, [key]: { at: new Date(nowMs).toISOString() } } };
+
+export const withLoginYes = (memory: AutoMoveMemory, key: string, to: string, nowMs: number): AutoMoveMemory => ({
+  ...memory,
+  loginYes: { ...memory.loginYes, [key]: { to, at: new Date(nowMs).toISOString() } },
+});
 
 export const withEnd = (memory: AutoMoveMemory, key: string, record: LoginEndRecord): AutoMoveMemory => ({
   ...memory,
@@ -620,7 +652,18 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       ([, end]) => live.has(end.ferret) && (end.phase !== 'done' || nowMs - (instantMs(end.at) ?? 0) < 24 * HOUR_MS),
     ),
   );
-  return { sessions, ...(Object.keys(ends).length === 0 ? {} : { ends }) };
+  const loginYes = Object.fromEntries(
+    Object.entries(memory.loginYes ?? {}).filter(([, yes]) => nowMs - (instantMs(yes.at) ?? 0) < 48 * HOUR_MS),
+  );
+  const loginNo = Object.fromEntries(
+    Object.entries(memory.loginNo ?? {}).filter(([, no]) => nowMs - (instantMs(no.at) ?? 0) < 48 * HOUR_MS),
+  );
+  return {
+    sessions,
+    ...(Object.keys(ends).length === 0 ? {} : { ends }),
+    ...(Object.keys(loginYes).length === 0 ? {} : { loginYes }),
+    ...(Object.keys(loginNo).length === 0 ? {} : { loginNo }),
+  };
 }
 
 /** Why a ferret was held, as a key: the same trigger, login and reason is one episode, told once. */
@@ -642,6 +685,8 @@ const LoginEndRecordSchema = z.object({
 
 const AutoMoveMemorySchema = z.object({
   ends: z.record(z.string(), LoginEndRecordSchema).optional(),
+  loginYes: z.record(z.string(), z.object({ to: z.string().min(1), at: Instant })).optional(),
+  loginNo: z.record(z.string(), z.object({ at: Instant })).optional(),
   sessions: z.record(
     z.string(),
     z.object({

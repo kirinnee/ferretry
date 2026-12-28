@@ -6,7 +6,7 @@
   pre-commit-lib,
 }:
 let
-  # Deliberate simplification vs diene: hooks call the workspace's own node_modules tooling
+  # Deliberate simplification vs meadow: hooks call the workspace's own node_modules tooling
   # (installed by `task setup`) instead of a nix-built fixed-output tooling derivation. This
   # keeps the flake hash-free; the trade-off is that `nix flake check` cannot run these hooks
   # hermetically — run `pre-commit run --all-files` inside the devshell instead.
@@ -199,6 +199,19 @@ pre-commit-lib.run {
       name = "Bun install digest pin";
       entry = bun-script "scripts/validate/bun-deps-hash.sh";
       files = "^(bun\\.lock|flake\\.(nix|lock)|nix/.*|scripts/validate/bun-deps-hash\\.sh|(.*/)?package\\.json|(.*/)?vendor/.*)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # The devshell is built from a small folder of the files it depends on (scripts/local/devshell-source.sh, the
+    # list's one owner), so a new worktree does not copy the whole repository into /nix/store. This evaluates the
+    # shell from that folder and from the repository and fails when they differ: a nix file that starts reading
+    # anything outside the list is red here, never a silently stale shell. Needs `nix` (bun-script keeps the PATH).
+    a-devshell-inputs = {
+      enable = true;
+      name = "Devshell input list";
+      entry = bun-script "scripts/validate/devshell-inputs.sh";
+      files = "^(flake\\.(nix|lock)|nix/.*|\\.envrc|scripts/local/devshell-source\\.sh|scripts/validate/devshell-inputs\\.sh)$";
       pass_filenames = false;
       language = "system";
     };
@@ -503,6 +516,7 @@ pre-commit-lib.run {
       enable = true;
       name = "No line of a person's own files in the repo";
       entry = validator "scripts/validate/no-home-content.sh --staged";
+      verbose = true; # a warning (a login or runtime name) is shown even when the hook passes
       always_run = true;
       pass_filenames = false;
       language = "system";
@@ -513,6 +527,7 @@ pre-commit-lib.run {
       enable = true;
       name = "No line of a person's own files in a commit message";
       entry = validator "scripts/validate/no-home-content.sh --message-file";
+      verbose = true;
       stages = [ "commit-msg" ];
       pass_filenames = true;
       language = "system";
@@ -522,6 +537,7 @@ pre-commit-lib.run {
       enable = true;
       name = "No line of a person's own files in a pushed commit";
       entry = validator "scripts/validate/no-home-content.sh --pre-push-env";
+      verbose = true;
       stages = [ "pre-push" ];
       always_run = true;
       pass_filenames = false;

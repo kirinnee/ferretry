@@ -1,8 +1,8 @@
 /**
  * The one sentence an import ends with, in words a person reads: which runtimes it made, named the way every screen names a
- * runtime (`runtimeDisplayName`), never by the stored name (`claude-default`).
+ * runtime (`runtimeWords`), never by the stored name (`claude-default`).
  */
-import { type RuntimeNameSource, runtimeDisplayName } from '../../../contract/index.ts';
+import { type NamedRuntime, runtimeWords } from '../../../contract/index.ts';
 import type { ImportPlan } from '../account/import.ts';
 import type { AccountModel } from '../account/schema.ts';
 import { harnessKey } from './foreign.ts';
@@ -53,7 +53,7 @@ export function importedPartLines(plan: ImportPlan, existing: AccountModel | und
   return [...skills, ...profiles];
 }
 
-/** `1 runtime created on QA Box: Claude · signed in on this machine.`, or what was imported when it made none; then what was left out. */
+/** `1 runtime created on QA Box: Claude.`, or what was imported when it made none; then what was left out. */
 export function importSummary(
   machine: string,
   plan: ImportPlan,
@@ -64,7 +64,7 @@ export function importSummary(
 }
 
 function importedWords(machine: string, plan: ImportPlan, existing: AccountModel): string {
-  const sources = Object.entries(plan.runtimes).flatMap(([name, runtime]): RuntimeNameSource[] => {
+  const named = (name: string, runtime: { credential: string; namedByOwner?: unknown }): NamedRuntime[] => {
     const credential = plan.credentials[runtime.credential] ?? existing.credentials[runtime.credential];
     return credential === undefined
       ? []
@@ -73,12 +73,17 @@ function importedWords(machine: string, plan: ImportPlan, existing: AccountModel
             name,
             harness: harnessKey(credential.harness),
             credential: { id: runtime.credential, store: credential.store, label: credential.label },
-            profile: runtime.profile,
             ...(runtime.namedByOwner === undefined ? {} : { namedByOwner: true as const }),
           },
         ];
-  });
+  };
+  const sources = Object.entries(plan.runtimes).flatMap(([name, runtime]) => named(name, runtime));
+  // The numbers come from the machine's every runtime, so the sentence says what the next page says.
+  const others = Object.entries(existing.runtimes)
+    .filter(([name]) => plan.runtimes[name] === undefined)
+    .flatMap(([name, runtime]) => named(name, runtime));
   if (sources.length === 0) return `Imported into ${machine}.`;
-  const words = sources.map(source => runtimeDisplayName(source, sources)).toSorted();
+  const called = runtimeWords(sources, undefined, [...sources, ...others]);
+  const words = sources.map(source => called.get(source.name)?.name ?? source.name).toSorted();
   return `${String(sources.length)} ${sources.length === 1 ? 'runtime' : 'runtimes'} created on ${machine}: ${words.join(', ')}.`;
 }

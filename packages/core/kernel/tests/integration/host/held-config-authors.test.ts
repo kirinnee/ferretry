@@ -17,6 +17,7 @@ import { type ApiRequest, headerValue, headersFrom, queryFrom } from '../../../c
 import { definePort } from '../../../contract/define.ts';
 import type { CallStanding } from '../../../contract/route.ts';
 import { type RunningHost, bootHost } from '../../../host/host.ts';
+import { existingHomeAt } from '../../unit/host/fixtures.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
@@ -24,6 +25,7 @@ import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 const homes: string[] = [];
 const running: RunningHost[] = [];
 afterEach(async () => {
+  opened.splice(0);
   for (const host of running.splice(0)) await host.stop();
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
@@ -74,7 +76,12 @@ interface Ask {
 /** Asks by the name the real one provides it under, with the rules that matter here. */
 function standInAsks() {
   const asks: Ask[] = [];
+  const told: { readonly ferret: string; readonly text: string; readonly sendId: string }[] = [];
   const api = {
+    tell: async (ferret: string, text: string, sendId: string) => {
+      told.push({ ferret, text, sendId });
+      return 'queued' as const;
+    },
     raiseRequest: async (input: Ask['input'] & { readonly raiseKey: string }) => {
       // A raise key names ONE Request for life (the real Asks): a second raise under it joins the first.
       const known = asks.find(ask => ask.raiseKey === input.raiseKey);
@@ -105,7 +112,7 @@ function standInAsks() {
         : { raiseKey: found.raiseKey, ...(found.closeReason === undefined ? {} : { closeReason: found.closeReason }) };
     },
   };
-  return { asks, api };
+  return { asks, told, api };
 }
 const AsksByName = definePort<ReturnType<typeof standInAsks>['api']>('asks.v2');
 const asksPlugin = definePlugin({
@@ -119,6 +126,7 @@ const asksPlugin = definePlugin({
 });
 
 /** Callers by `x-test-caller`: a ferret by id (`wren`, `mallory`) or the owner. */
+const opened: string[] = [];
 function admission(): Admission {
   const decide = (request: ApiRequest, anyone: boolean): AdmissionDecision => {
     if (anyone) return { outcome: 'admitted', standing: {} as unknown as CallStanding, actor: 'owner-tools' };
@@ -149,24 +157,38 @@ function admission(): Admission {
     readmit: () => true,
     inventory: (_request: ApiRequest, entries: unknown) => entries,
     judgeConfigAccess: () => ({ allowed: true, mayLoosen: false }),
+    openConfigSetAct: (input: { readonly subject: string }) => {
+      opened.push(input.subject);
+      return { allowed: true, end: () => undefined };
+    },
   } as unknown as Admission;
 }
 
 /** Callsigns are NOT ids: the Request must carry the callsign, which is what `:callsign` proves. */
 const CALLSIGNS: Readonly<Record<string, string>> = { wren: 'wren-7', mallory: 'mallory-9' };
 
-async function boot() {
+/** An optional plugin the switch can name; it is off until `work: on`. */
+const board = implementDaemon(
+  definePlugin({ id: 'board', title: 'Board', version: '5.0.0', api: 5, core: false, kinds: [] }),
+  { build: () => ({}) },
+);
+
+async function boot(heldSets: 'off' | { readonly quietMs: number; readonly maxWaitMs: number } = 'off') {
   const parent = await mkdtemp(`${tmpdir()}/fy-held-authors-`);
   homes.push(parent);
   const home = `${parent}/home`;
+  await existingHomeAt(home);
   const asks = standInAsks();
   const outcome = await bootHost({
     home,
     version: '5.0.0',
     adapters: realAdapters(home, () => {}, { binary: 'fy' }),
+    // These rows are about WHO made an edit and what an Allow covers, one edit at a time; a ferret's files as ONE item is the set tests' subject.
+    heldSets,
     implementations: [
       implementDaemon(gate, { build: () => ({ provides: { admission: admission() } }) }),
       implementDaemon(asksPlugin, { build: () => ({ provides: { asksV2: asks.api } }) }),
+      board,
       implementDaemon(ferrets, {
         build: () => ({
           provides: {
@@ -294,6 +316,38 @@ describe('who made it (blocker 2): the real order, the write fires the state cha
   });
 });
 
+describe('a press in Settings › Plugins', () => {
+  const press = async (host: RunningHost, id: string) =>
+    json(await host.dispatch(call('POST', '/v1/plugins/switch', { id, to: 'on' }, 'owner')));
+
+  test('is the person’s own when it has to wait', async () => {
+    const { host, asks } = await boot();
+    expect((await press(host, 'board')).outcome).toBe('pending');
+    await settle();
+    expect((await pending(host))[0]?.madeByLine).toBe('Made by your own save.');
+    expect(asks.asks[0]?.input.context).toContain('Made by your own save.');
+  });
+
+  test('over a hand edit that already waits it says so, lists that edit, and puts neither into effect', async () => {
+    const { host, home } = await boot();
+    expect((await ownerSaves(host, 'plugins.yaml', 'plugins:\n  voice: off\n')).outcome).toBe('applied');
+    await writeFile(`${home}/config/plugins.yaml`, 'plugins:\n  voice: on\n');
+    for (let turn = 0; turn < 100 && (await pending(host)).length === 0; turn += 1) await Bun.sleep(50);
+    expect((await pending(host))[0]?.madeByLine).toContain('Who made it is not known');
+    const pressed = await press(host, 'board');
+    expect(pressed).toMatchObject({
+      outcome: 'pending',
+      changes: ['turns work on (Board starts)', 'turns voice on'],
+    });
+    await settle();
+    const [held] = await pending(host);
+    expect(held?.etag).toBe(String(pressed.etag));
+    expect(held?.madeByLine).toBe(
+      "Made by your own save, together with an earlier change whose maker is not known (a hand edit, or a write outside Ferretry's agent door). Waiting before your save: “turns voice on”.",
+    );
+  });
+});
+
 describe('asking again (blocker 3)', () => {
   test('the same edit made again after a Refuse raises a NEW Request, and the ferret hears the owner was asked', async () => {
     const { host, asks } = await boot();
@@ -353,5 +407,57 @@ describe('asking again (blocker 3)', () => {
     await settle();
     expect(asks.asks).toHaveLength(2);
     expect(asks.asks[1]?.state).toBe('open');
+  });
+});
+
+describe('one item and one touch for what one ferret made (one approval)', () => {
+  const together = { quietMs: 0, maxWaitMs: 0 } as const;
+  const confirmSet = async (host: RunningHost, items: readonly { readonly path: string; readonly etag: string }[]) =>
+    json(await host.dispatch(call('POST', '/v1/config/confirm-set', { items }, 'owner')));
+
+  test('two files of one ferret are ONE item, both say which set they are in, and the owner confirms both with ONE act', async () => {
+    const { host, asks } = await boot(together);
+    await ferretWrites(host, 'wren', 'voice.yaml', 'limit: 50\n');
+    await settle();
+    await ferretWrites(host, 'wren', 'warden.yaml', 'command: ok\n');
+    await settle();
+    expect(asks.asks).toHaveLength(1);
+    expect(asks.asks[0]?.raiseKey.startsWith('config-held-set:')).toBe(true);
+    const held = await pending(host);
+    expect(held.map(item => item.path).sort()).toEqual(['voice.yaml', 'warden.yaml']);
+    expect(new Set(held.map(item => (item as { readonly set?: string }).set)).size).toBe(1);
+    const answer = await confirmSet(
+      host,
+      held.map(item => ({ path: item.path, etag: item.etag })),
+    );
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.startsWith('confirm-set:v1:')).toBe(true);
+    expect([...((answer.confirmed ?? []) as string[])].sort()).toEqual(['voice.yaml', 'warden.yaml']);
+    expect(await pending(host)).toEqual([]);
+    // The maker file is kept on disk before the item is ended: wait for the end itself, up to two seconds, never a fixed pause.
+    for (let turn = 0; turn < 400 && asks.asks[0]?.state !== 'dismissed'; turn += 1) await Bun.sleep(5);
+    expect(asks.asks.map(ask => ask.state)).toEqual(['dismissed']);
+    // The ferret hears ONE message for the whole list, naming the files and what became of them.
+    expect(asks.told).toHaveLength(1);
+    expect(asks.told[0]?.ferret).toBe('wren');
+    expect(asks.told[0]?.text).toContain('approved 2 (voice.yaml, warden.yaml)');
+  });
+
+  test('one file that changed after the owner looked is "changed", still held, and the other is confirmed', async () => {
+    const { host } = await boot(together);
+    await ferretWrites(host, 'wren', 'voice.yaml', 'limit: 50\n');
+    await ferretWrites(host, 'wren', 'warden.yaml', 'command: ok\n');
+    await settle();
+    const seen = await pending(host);
+    await ferretWrites(host, 'wren', 'warden.yaml', 'command: rm-everything\n');
+    await settle();
+    const answer = await confirmSet(
+      host,
+      seen.map(item => ({ path: item.path, etag: item.etag })),
+    );
+    const results = (answer.results ?? []) as { readonly path: string; readonly outcome: string }[];
+    expect(results.find(row => row.path === 'warden.yaml')?.outcome).toBe('changed');
+    expect(results.find(row => row.path === 'voice.yaml')?.outcome).toBe('confirmed');
+    expect((await pending(host)).map(item => item.path)).toEqual(['warden.yaml']);
   });
 });

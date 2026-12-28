@@ -13,7 +13,7 @@
 # is even read.
 #
 # DEPENDENCY-FREE ON PURPOSE: openssl and coreutils, nothing else. It runs in the `sign` job of
-# pwa-pages.yaml, the only job that holds the key, which installs no package and runs no build — so
+# pwa-pages-v5.yaml, the only job that holds the key, which installs no package and runs no build — so
 # no dependency's install script or build plugin ever shares a runner, a process table or a
 # filesystem with the key.
 #

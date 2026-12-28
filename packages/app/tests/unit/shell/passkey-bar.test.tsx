@@ -7,7 +7,7 @@ import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import type { PasskeyHandler, PasskeyNeed, PasskeyProvision, PromptOrigin } from '../../../src/passkey/passkey.ts';
 import { App } from '../../../src/shell/app.tsx';
-import { BannerQueue, BannerQueueProvider } from '../../../src/shell/banner-queue.ts';
+import { BannerQueue, BannerQueueProvider, useSetupHold } from '../../../src/shell/banner-queue.ts';
 import type { ShellWindow } from '../../../src/shell/context.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
@@ -33,22 +33,48 @@ const boardManifest = {
   core: false,
   kinds: ['view'],
   actions: { routes: [{ key: 'GET /v1/board', minimum: 'authenticated', caller: 'any', audit: 'skip' }] },
-  ui: { screens: [{ id: 'board', path: 'board', nav: { label: 'Board', order: 1 } }] },
+  ui: {
+    screens: [
+      { id: 'board', path: 'board', nav: { label: 'Board', order: 1 } },
+      { id: 'item', path: 'item', layer: 'overlay' },
+    ],
+  },
 } as unknown as Manifest;
 
-/** A page that reads once on mount and draws what it got: a page with no "Confirm it's you" of its own. */
+/** A page that reads once on mount and draws what it got: a page with no "Confirm it's you" of its own. `item` is it over a page. */
 const boardApp = implementApp(boardManifest, {
-  build: ({ client }) => ({
-    screens: {
-      board: function Board() {
-        const [said, setSaid] = useState('reading');
-        useEffect(() => {
-          void client.call('GET /v1/board').then(
-            () => setSaid('the cards'),
-            (refused: unknown) => setSaid((refused as { code?: string }).code ?? 'failed'),
-          );
-        }, []);
-        return <p data-testid="board">{said}</p>;
+  build: ({ client }) => {
+    function Board() {
+      const [said, setSaid] = useState('reading');
+      useEffect(() => {
+        void client.call('GET /v1/board').then(
+          () => setSaid('the cards'),
+          (refused: unknown) => setSaid((refused as { code?: string }).code ?? 'failed'),
+        );
+      }, []);
+      return <p data-testid="board">{said}</p>;
+    }
+    return { screens: { board: Board, item: Board } };
+  },
+});
+
+/** Setup steps on the machine's Home that are never finished here: they hold the page's banners for as long as they are mounted. */
+const railManifest = {
+  id: 'rail',
+  title: 'Rail',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['view'],
+  ui: { panels: [{ id: 'setup-rail', slot: 'daemon.status', order: 1 }] },
+} as unknown as Manifest;
+const railApp = implementApp(railManifest, {
+  build: () => ({
+    screens: {},
+    panels: {
+      'setup-rail': function SetupRail() {
+        useSetupHold('d1', 'rail.setup-rail', true);
+        return <section data-testid="rail">Get this machine ready</section>;
       },
     },
   }),
@@ -117,7 +143,12 @@ function setup(
   clock: { personActing?: () => boolean; now?: () => number } = {},
 ) {
   const accessApp = provideToShell(implementApp(accessManifest, { build: () => ({}) }), { passkey: () => made });
-  const surfaces: SurfaceEntry[] = [...CORE, entry(boardManifest, boardApp), entry(accessManifest, accessApp)];
+  const surfaces: SurfaceEntry[] = [
+    ...CORE,
+    entry(boardManifest, boardApp),
+    entry(railManifest, railApp),
+    entry(accessManifest, accessApp),
+  ];
   let confirmed = false;
   const transport = new FakeTransport((request: TransportRequest) => {
     if (request.path === '/v1/plugins') return json(inventoryOf(surfaces));
@@ -204,6 +235,40 @@ describe('A555 r7 one press for a passkey nobody asked for', () => {
       await settle();
       expect(bar()?.dataset.passkeyBar).toBe(kind);
       expect(queue.current('d1')).toBe(place);
+      await view.unmount();
+    });
+
+  for (const [kind, refusal] of [
+    ['unlock', UNLOCK],
+    ['step-up', STEP_UP],
+  ] as const)
+    test(`${kind}: an item opened from a link, over a Home whose setup is unfinished, has the line and one press asks; on that Home the setup steps still hold it back`, async () => {
+      go('/d/d1/item');
+      const { made, asked } = provision();
+      const { app, runtime, confirm } = setup(made, refusal);
+      const view = await mount(app);
+      await settle();
+      const rail = () => document.body.querySelector('[data-testid="rail"]');
+      expect(rail(), 'the setup steps stand on the Home under the item').not.toBeNull();
+      expect(document.body.querySelector('[data-overlay-screen]')).not.toBeNull();
+      expect(bar()?.dataset.passkeyBar).toBe(kind);
+      await interact(() => document.body.querySelector<HTMLElement>('[data-overlay-close]')?.click());
+      await settle();
+      expect(window.location.pathname).toBe('/d/d1');
+      expect(rail()).not.toBeNull();
+      expect(runtime.unaskedNeed('d1')?.kind, 'still wanted').toBe(kind);
+      expect(bar()).toBeNull();
+      await interact(() => {
+        window.history.pushState({}, '', '/d/d1/item');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await settle();
+      confirm();
+      await interact(() => bar()?.querySelector<HTMLButtonElement>('[data-passkey-bar-press]')?.click());
+      await settle();
+      expect(asked.filter(entry => entry.origin === 'explicit')).toEqual([{ need: { kind }, origin: 'explicit' }]);
+      expect(page()).toBe('the cards');
+      expect(bar()).toBeNull();
       await view.unmount();
     });
 

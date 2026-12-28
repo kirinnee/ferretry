@@ -9,6 +9,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { createStartGate } from './lib/ferrets/start-gate.ts';
+import { TypedTexts } from './lib/ferrets/typed-texts.ts';
 import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
@@ -27,7 +28,9 @@ import { forkPortFor } from './features/forks.feature.ts';
 import { scratchPortFor } from './features/scratch.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { harnessVersionReader } from './lib/ferrets/harness-version.ts';
+import { overPortFor } from './features/over-without-done.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
+import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   hasLocalFolder,
@@ -61,6 +64,8 @@ import {
   ConversationStage,
   Runners,
   RUNTIME_START_KEY,
+  START_CHOOSE_KEY,
+  StartChoose,
   RuntimeStart,
   SitrepLines,
   StartDecide,
@@ -79,6 +84,7 @@ import { logFirstTaskRecovery, logOwedFirstTask } from './lib/ferrets/first-task
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
 import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
+import { AUTO_NO_CHOOSER, AUTO_NO_PREVIEW } from './lib/ferrets/auto-words.ts';
 import { FerretsService, type FerretsPorts } from './lib/ferrets/service.ts';
 import { helperDecision, noHelperAdmission } from './lib/ferrets/helper-admission.ts';
 import { stopUnconfirmedIn } from './lib/ferrets/restart-guards.ts';
@@ -111,6 +117,7 @@ import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
   KernelDiffScratch,
   KernelSessionRootPinner,
+  projectFileMember,
   RunnerSessionGit,
   realHomeOf,
 } from './adapters/session/filesystem/index.ts';
@@ -132,9 +139,11 @@ import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-sna
 import { LastSnapshotCapture } from './lib/session/snapshot/capture.ts';
 import { LastSnapshotReading } from './lib/session/snapshot/read.ts';
 import { HarnessTranscript } from './adapters/session/live/harness-transcript.ts';
+import { loginKeyChanged } from './lib/ferrets/changed-key.ts';
 import { outdatedReasons } from './lib/ferrets/launch-basis.ts';
 import { LAUNCH_INSTRUCTION_FILES } from './lib/ferrets/launch-record.ts';
 import { lifecycleStatus, withLifecycleStatus } from './lib/ferrets/session-document.ts';
+import { standingRulesSource } from './lib/ferrets/standing-rules.ts';
 import features from './generated/features.ts';
 import { callerFerret, NOT_OWN_FERRET_CODE } from './features/caller.ts';
 import { registerFeatures } from './features/compose.ts';
@@ -208,8 +217,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const tails = wireTails({
     kernel,
     registry,
+    loaded: async () => await ready(),
     harnessOf,
     processIdentityOf: async ferret => await late.processIdentity?.(ferret),
+    startReport: message => log.info(message),
   });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
@@ -537,6 +548,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return record === undefined ? undefined : { record, details: registry.detailsOf(record.id) };
     },
     log,
+    diskFreeBytes: async folder => await kernel.hostFacts.diskFreeBytes(folder),
   } satisfies SessionFilesDeps;
   const sessionFiles = new SessionFiles(sessionFilesDeps);
   // Every held ferret gets its session document once the records and the store's archive are loaded, before any start
@@ -636,6 +648,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // What a feature builds that this composition's ports reach lazily: the turn watch's wake-up, the managed worktrees and
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
+  const typedTexts = new TypedTexts(() => kernel.clock.nowMs());
   late.tailLook = tails.look;
   late.processIdentity = async ferret => await (await service.harness(ferret))?.processIdentity?.();
   const lateOf = <T>(held: T | undefined, feature: string): T => {
@@ -739,6 +752,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     harness: harnessOf,
     harnessKeys: () => [...harnessKeysFrom(hooks)],
     runner: runnerOf,
+    // A NEW ferret has no record yet: its runner is asked for by the key it will be stamped with.
+    runnerFor: key => {
+      const found = hooks.provider(Runners, key);
+      return found === 'unavailable' ? undefined : found;
+    },
     decide: async input => {
       relocations.assert(input.ferret, input.realFolder ?? input.folder);
       // RULING #43: today's pack.admit was mandatory for a child start, and Packs owns that answer on start.decide. A
@@ -778,6 +796,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
       return found === 'unavailable' ? undefined : await found.defaultRuntime?.();
     },
+    // Which runtime, model and effort a `--auto` start runs on: Packs alone answers; with no provider the start is refused,
+    // never put on the machine's default runtime.
+    chooseStart: async input => {
+      const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
+      return found === 'unavailable' ? { ok: false, sentence: AUTO_NO_CHOOSER } : await found.choose(input);
+    },
+    previewStart: async input => {
+      const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
+      return found === 'unavailable'
+        ? { ready: true, sentence: AUTO_NO_PREVIEW, unknown: true }
+        : await found.preview(input);
+    },
     // Whether a login named with no runtime may be spent: Runtimes alone answers, the same check a runtime's login passes.
     loginStart: async (login, harness) => {
       const found = hooks.provider(RuntimeStart, RUNTIME_START_KEY);
@@ -788,7 +818,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           }
         : await found.login(login, harness);
     },
-    launchParts: () => hooks.contributions(LaunchParts).map(contribution => contribution.item),
+    launchParts: () => [
+      ...hooks.contributions(LaunchParts).map(contribution => contribution.item),
+      ...(late.ownKill === undefined ? [] : [late.ownKill]),
+      standingRulesSource(needs.asks.rulesOf),
+    ],
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
     launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),
     // The kind that HOLDS the login answers (`LoginKind.holds`): no kind trial, no caught throw. Each failure is a
@@ -894,7 +928,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // The folder the ferret will really work in, judged by the kernel's identity fence (a work folder or a link swapped
     // in after the route's check lands here).
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
-    delivered: ferret => {
+    delivered: (ferret, text) => {
+      if (text !== undefined) typedTexts.remember(ferret, text);
       late.wakeTurnWatch?.(ferret);
       tails.refresh(ferret);
     },
@@ -904,6 +939,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
+        typedTexts.forget(payload.ferret);
         removeEnvironment(payload.ferret);
       }
       hooks.observe(FerretChanged, payload);
@@ -1197,8 +1233,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     ttlMs: 60_000,
   });
   // Whether a RUNNING ferret needs a restart, and why (docs/launch-settings.md, "Restart only when it is needed"): only for
-  // what a restart alone applies. The harness it runs was upgraded, or a launch setting the person changed (runtime, login,
-  // model, or the harness's own settings, hooks and permission mode). The words of Ferretry's own instructions never mark
+  // what a restart alone applies. The harness it runs was upgraded, its login's key changed, or a launch setting the person
+  // changed (runtime, login, model, or the harness's own settings, hooks and permission mode). The words of Ferretry's own instructions never mark
   // a ferret. Nothing recorded, a stopped ferret or a read that fails answers nothing: a restart is only ever taken on proof.
   const outdatedFor = async (ferret: FerretId): Promise<readonly OutdatedReason[]> => {
     const record = registry.get(ferret);
@@ -1209,6 +1245,22 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const drift = await harness?.launchSettings?.(ferret).catch(() => undefined);
     const model = registry.detailsOf(ferret)?.options?.model;
     const version = await harnessVersionOf(record.harness);
+    const { login } = record;
+    const keyChanged =
+      login !== undefined &&
+      (await loginKeyChanged({
+        launched: async () => {
+          const names = await kernel.state.read(FerretLaunchSecretFiles, ferret);
+          const launch = await kernel.state.read(FerretLaunchRecordFiles, ferret);
+          if (!names.ok || !launch.ok || names.value === undefined || launch.value === undefined) return undefined;
+          return { names: names.value.names, at: launch.value.at };
+        },
+        loginNames: async () => {
+          const env = await servicePorts.loginEnv(login, record.harness);
+          return env.ok ? secretReferencesIn(JSON.stringify(env.value)) : [];
+        },
+        written: async () => await needs.vault.names(),
+      }).catch(() => false));
     return outdatedReasons(
       launched.value,
       {
@@ -1219,6 +1271,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       },
       drift?.kind === 'drifted' ? drift.sections : [],
       { harness: harness?.facts.displayName ?? record.harness },
+      keyChanged,
     );
   };
   // The same answer as a MARK on the list and the view (today's `withOutdated`, 5 s): advice, never a restart decision.
@@ -1269,6 +1322,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     transcripts,
     followStatus,
     removeEnvironment,
+    typedTexts,
     parkedFile,
     sessionFilesystemOf,
     sessionGit,
@@ -1299,6 +1353,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   launch.seal();
 
   return {
+    // Ferretry's own pkill and killall come first for every ferret (the `own-kill` feature fills it in).
+    doctor: { 'own-kill': async () => await late.ownKillDoctor?.() },
     provides: {
       ferrets: perNeeder(needer => ({
         ...ferretsPort(service, needer.id, startGate),
@@ -1306,7 +1362,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(
           needer.id,
-          scratchPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
+          scratchPortFor(
+            needer.id,
+            worktreePortFor(needer.id, relocationPortFor(needer.id, overPortFor(needer.id, served.port))),
+          ),
         ),
         displayModel: displayModelOf,
         launchRecord: async ferret => {
@@ -1320,6 +1379,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           mayTouch: (caller, target) => registry.mayTouch(caller, target),
         }),
         ingestEvidence: ingestEvidenceOf,
+        // Projects' file reader ALONE gets the person's masked read below a registered folder (the same service, pinner and answer as fs/file).
+        ...projectFileMember(needer.id, {
+          roots: kernel.roots,
+          git: sessionGit,
+          redaction: kernel.redaction,
+          nowMs: () => kernel.clock.nowMs(),
+          home: () => home.current(),
+        }),
         // The archive as the lineage index holds it, in memory; unknown (not empty) until the index was read.
         archivedFerrets: sinceMs =>
           hydrated && lineageRead ? registry.lineage.archivedIdsNewestFirst(sinceMs) : undefined,

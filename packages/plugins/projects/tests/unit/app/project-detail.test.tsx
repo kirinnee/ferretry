@@ -11,7 +11,7 @@ import {
   WithAppHooks,
 } from '@ferretry/app/testing';
 import { projectGroup } from '@ferretry/core-ferrets/contract';
-import { ExtraRepoSchema, PROJECTS_INSIGHTS_HOOK } from '../../../contract/index.ts';
+import { ExtraRepoSchema, PROJECTS_INSIGHTS_HOOK, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import type { FerretRow } from '../../../app/lib/ferrets.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
@@ -34,8 +34,13 @@ function At({ url, children }: { readonly url: string; readonly children: ReactN
   return children;
 }
 
-/** The page at one tab: the address names it (`?tab=`), as it does in the app. Most suites here are about More's sections. */
-const detail = (client: ProjectsClient, projectId: string = PROJECT.id, daemon = 'workstation', tab = 'more') => (
+/** The page at one tab: the address names it (`?tab=`), as it does in the app. Most suites here are about Settings' cards. */
+const detail = (
+  client: ProjectsClient,
+  projectId: string = PROJECT.id,
+  daemon = 'workstation',
+  tab = 'settings&card=account',
+) => (
   <At url={`/d/${daemon}/projects/${projectId}?tab=${tab}`}>
     <RouterProvider>
       <ProjectDetailPage client={client} daemon={daemon} projectId={projectId} />
@@ -98,7 +103,7 @@ describe('ProjectDetailPage', () => {
     await shown(mounted);
     expect(mounted.container.querySelector('[data-project-tab="prs"]')).toBeNull();
     // An address naming a tab this daemon does not draw falls to the first one it does.
-    expect(mounted.container.querySelector('[data-project-tabpanel="ferrets"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-tabpanel="overview"]')).not.toBeNull();
     await mounted.unmount();
   });
 
@@ -136,6 +141,23 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
+  it('J1: the head is one line; handle, facts, Settings and Edit lanes wait behind the three dots, all still there and pressable', async () => {
+    const mounted = await mount(
+      detail(client([], { [LIST]: [{ ...PROJECT, handle: 'ferretry' }] }), PROJECT.id, 'workstation', 'ferrets'),
+    );
+    await shown(mounted);
+    const panel = must(mounted.container.querySelector<HTMLElement>('[data-project-more-panel]'), 'the panel');
+    const dots = must(mounted.container.querySelector<HTMLButtonElement>('[data-project-more]'), 'the three dots');
+    expect(panel.hidden, 'closed at first').toBe(true);
+    expect(dots.getAttribute('aria-expanded')).toBe('false');
+    for (const selector of ['[data-project-handle]', '[data-project-facts]', '[data-project-settings-link]'])
+      expect(panel.querySelector(selector), `${selector} is in the panel`).not.toBeNull();
+    await press(dots);
+    expect(panel.hidden, 'the dots open it').toBe(false);
+    expect(dots.getAttribute('aria-expanded')).toBe('true');
+    await mounted.unmount();
+  });
+
   it('offers "Copy +handle" in the header for a project with a handle, and nothing for one without', async () => {
     const withHandle = await mount(
       detail(client([], { [LIST]: [{ ...PROJECT, handle: 'ferretry' }] }), PROJECT.id, 'workstation', 'ferrets'),
@@ -150,9 +172,9 @@ describe('ProjectDetailPage', () => {
     await without.unmount();
   });
 
-  it('draws the header facts, then the tabs; the sections of the old column live in the tab that owns each', async () => {
+  it('draws the header facts, then the tabs; Settings is six cards and the other tabs hold their own sections', async () => {
     const mounted = await mount(
-      detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })]), PROJECT.id, 'workstation', 'more'),
+      detail(client([ferret('f-1', '/work/ferretry', { name: 'hayden' })]), PROJECT.id, 'workstation', 'settings'),
     );
     await shown(mounted);
     await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the board switch');
@@ -162,41 +184,38 @@ describe('ProjectDetailPage', () => {
     expect(must(mounted.container.querySelector('h1'), 'the title').textContent).toBe('ferretry');
     // Without the other plugins' hooks the tabs this daemon can serve are Projects' own.
     expect([...mounted.container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual([
-      'Ferrets',
+      'Overview',
       'Files',
-      'More',
+      'Ferrets',
     ]);
-    expect(sections()).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Elsewhere', 'Board']);
-    expect(mounted.container.querySelector('[data-project-provenance="/work/ferretry"]')).not.toBeNull();
+    expect(sections().slice(0, 4)).toEqual(['Folder', 'Repositories', 'GitHub account', 'Merging']);
+    expect(sections()).not.toContain('Provenance');
 
     await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));
     expect(window.location.search).toBe('?tab=ferrets');
     expect(sections()).toEqual(['Active ferrets', 'Branches & worktrees']);
     expect(must(mounted.container.querySelector('[data-project-agents="ready"]'), 'the ferrets').textContent).toContain(
-      'hayden',
+      'Hayden',
     );
 
     await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     expect(window.location.search).toBe('?tab=files');
     expect(sections()).toEqual(['Files']);
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
-    expect(
-      must(mounted.container.querySelector('[data-project-files-ferret="f-1"] a'), 'the ferret link').getAttribute(
-        'href',
-      ),
-    ).toBe('/d/workstation/ferrets/f-1/chat');
+    // A file opens in this same tab, so the tab names no ferret.
+    expect(mounted.container.querySelector('[data-project-files-ferret]')).toBeNull();
     await mounted.unmount();
   });
 
   it('states the account, the repositories and the age under the name', async () => {
     const withFacts = {
       ...PROJECT,
-      accounts: ['github-adelphi'],
+      accounts: ['github-harbor'],
       lastActivity: new Date(Date.now() - 3 * 3_600_000).toISOString(),
     };
     const mounted = await mount(detail(client([], { [LIST]: [withFacts] }), PROJECT.id, 'workstation', 'ferrets'));
     await shown(mounted);
-    expect(mounted.container.querySelector('[data-project-header-account="@adelphi"]')?.textContent).toBe('@adelphi');
+    expect(mounted.container.querySelector('[data-project-header-account="@harbor"]')?.textContent).toBe('@harbor');
     expect(mounted.container.querySelector('[data-project-header-repos]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-project-age]')?.textContent).toBe('active 3h ago');
     await mounted.unmount();
@@ -222,21 +241,10 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
-  it('the Files link opens a file in a ferret whose folder contains it, relative to that folder; attached and managed ferrets never open the project’s files', async () => {
-    const attached = { ...PROJECT, extraRepos: [ATTACHED] };
-    const group = projectGroup(PROJECT);
+  it('the Files link opens a file in the project’s own Files tab, whatever ferrets work here', async () => {
     const mounted = await mount(
       detail(
-        client(
-          [
-            ferret('attached-newest', '/elsewhere/attached', { stateAt: '2026-08-09T10:00:00.000Z' }),
-            ferret('worktree-newer', `/home/k/ferretry-worktrees/${group}/feature`, {
-              stateAt: '2026-08-08T10:00:00.000Z',
-            }),
-            ferret('nested', '/work/ferretry/packages/plugins/projects', { stateAt: '2026-08-07T10:00:00.000Z' }),
-          ],
-          { [LIST]: [attached] },
-        ),
+        client([ferret('nested', '/work/ferretry/packages/plugins/projects', { stateAt: '2026-08-07T10:00:00.000Z' })]),
         PROJECT.id,
         'workstation',
         'files',
@@ -245,25 +253,18 @@ describe('ProjectDetailPage', () => {
     await settled(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the finder rows');
     const hrefOf = (path: string) =>
       mounted.container.querySelector(`[data-finder-row="${path}"]`)?.getAttribute('href') ?? null;
-    // Inside the nested ferret's folder: opened through it, with the path relative to ITS folder.
     expect(hrefOf('packages/plugins/projects/daemon/features/repos/scan.ts')).toBe(
-      '/d/workstation/ferrets/nested/chat?file=daemon%2Ffeatures%2Frepos%2Fscan.ts',
+      `/d/workstation/projects/${PROJECT.id}?tab=files&file=packages%2Fplugins%2Fprojects%2Fdaemon%2Ffeatures%2Frepos%2Fscan.ts`,
     );
-    // Outside every ferret's folder (the other two hold other checkouts): no link, the row copies the path instead.
-    expect(hrefOf('README.md')).toBeNull();
-    expect(mounted.container.querySelector('[data-finder-row="README.md"]')?.tagName).toBe('BUTTON');
+    expect(hrefOf('README.md')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=files&file=README.md`);
     await mounted.unmount();
   });
 
-  it('does not count a stopped ferret as one still working here, and still links its files', async () => {
+  it('does not count a stopped ferret as one still working here', async () => {
     const mounted = await mount(
       detail(client([ferret('done', '/work/ferretry', { state: 'stopped' })]), PROJECT.id, 'workstation', 'ferrets'),
     );
     await settled(mounted, c => c.querySelector('[data-project-agents="empty"]') !== null, 'the empty ferret list');
-
-    // The newest ferret's browser is still where a file is opened, stopped or not.
-    await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
-    await settled(mounted, c => c.querySelector('[data-project-files-ferret="done"]') !== null, 'the ferret link');
     await mounted.unmount();
   });
 
@@ -326,10 +327,12 @@ describe('ProjectDetailPage', () => {
     const starts = [...mounted.container.querySelectorAll('button')].filter(button =>
       (button.textContent ?? '').includes('Start a ferret'),
     );
-    expect(starts.map(button => button.textContent?.trim())).toEqual(['Start a ferret here']);
+    expect(starts.map(button => button.getAttribute('aria-label'))).toEqual(['Start a ferret here']);
     expect(mounted.container.querySelector('#project-launch-runtime-name')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Top-level interactive');
-    expect(mounted.container.textContent).toContain('Starts in this project’s folder');
+    // J1: the everyday sentence under the button is gone; a note is drawn only when there is something to warn about.
+    expect(mounted.container.textContent).not.toContain('Starts in this project’s folder');
+    expect(mounted.container.querySelector('[data-project-start-note]')).toBeNull();
 
     await press(buttonSaying(mounted, 'Start a ferret here'));
     expect(`${window.location.pathname}${window.location.search}`).toBe(
@@ -384,7 +387,9 @@ describe('ProjectDetailPage header (follow-ups)', () => {
     const pending = await mount(detail(client([], { [FOLDER]: () => new Promise(() => undefined) })));
     await shown(pending);
     expect(startOf(pending).disabled).toBe(true);
-    expect(noteOf(pending)).toContain('Checking that the folder is there');
+    // No line while it checks (it came and went at every opening); the words are the button's title.
+    expect(noteOf(pending)).toBe('');
+    expect(startOf(pending).title).toContain('Checking that the folder is there');
     expect(pending.container.querySelector('[data-folder-missing]')).toBeNull();
     await pending.unmount();
 
@@ -403,7 +408,7 @@ describe('ProjectDetailPage header (follow-ups)', () => {
 
     const there = await mount(detail(client([], { [FOLDER]: { present: true } })));
     await settled(there, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
-    expect(noteOf(there)).toContain('Starts in this project');
+    expect(noteOf(there), 'J1: nothing to warn about, so no sentence').toBe('');
     await there.unmount();
   });
 
@@ -428,10 +433,11 @@ describe('ProjectDetailPage header (follow-ups)', () => {
     );
     await settled(mounted, c => c.querySelector('[data-project-agents="ready"]') !== null, 'the ferret list');
     const text = mounted.container.querySelector('[data-project-agents="ready"]')?.textContent ?? '';
-    expect(text).toContain('nested-one');
-    expect(text).toContain('attached-one');
-    expect(text).toContain('worktree-one');
-    expect(text).not.toContain('stranger-one');
+    // A ferret is named by its task, else its folder, with the call name small beside it (Home's rule): the call names are shown too.
+    expect(text).toContain('Nested-One');
+    expect(text).toContain('Attached-One');
+    expect(text).toContain('Worktree-One');
+    expect(text).not.toContain('Stranger-One');
     await mounted.unmount();
   });
 });
@@ -456,18 +462,32 @@ describe('the project’s board switch', () => {
   it('reads the project’s switch, says who decided, and puts the owner’s change', async () => {
     const calls: Call[] = [];
     const mounted = await mount(
-      detail(client([], { [PUT_SWITCH]: { ...SWITCH_OFF, on: true, setBy: 'owner' } }, calls)),
+      detail(
+        client(
+          [],
+          { [SWITCH]: { ...SWITCH_OFF, on: true }, [PUT_SWITCH]: { ...SWITCH_OFF, on: false, setBy: 'owner' } },
+          calls,
+        ),
+      ),
     );
-    await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the switch');
-    expect(mounted.container.textContent).toContain('Off by default.');
+    await settled(mounted, c => c.querySelector('[data-project-board-switch="on"]') !== null, 'the switch');
+    expect(mounted.container.textContent).toContain('On unless you turn it off.');
 
     await press(must(mounted.container.querySelector('[role="switch"]'), 'the switch'));
-    await settled(mounted, c => c.querySelector('[data-project-board-switch="on"]') !== null, 'the switch on');
+    await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the switch off');
 
     expect(calls.filter(call => call.route === PUT_SWITCH).map(call => [call.params, call.body])).toEqual([
-      [{ projectId: PROJECT.id }, { on: true }],
+      [{ projectId: PROJECT.id }, { on: false }],
     ]);
     expect(mounted.container.textContent).toContain('You set this.');
+    expect(mounted.container.textContent).not.toContain('unless you turn it off');
+    await mounted.unmount();
+  });
+
+  it('says what a machine from before the default answers: off by default', async () => {
+    const mounted = await mount(detail(client()));
+    await settled(mounted, c => c.querySelector('[data-project-board-switch="off"]') !== null, 'the switch');
+    expect(mounted.container.textContent).toContain('Off by default.');
     await mounted.unmount();
   });
 
@@ -711,13 +731,18 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
     });
   };
 
-  it('offers to finish setting up a project whose file does not say it was, with the steps and the settings', async () => {
+  it('offers to finish setting up a project whose file does not say it was, in one line with one outline button; Settings is in the three dots', async () => {
     const mounted = await mount(detail(client([], { [FILE]: settingsFile(null) })));
     await shown(mounted);
     await settled(mounted, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
     expect(mounted.container.querySelector('[data-setup-banner]')?.textContent).toContain('Finish setting up ferretry');
 
-    await press(must(mounted.container.querySelector('[data-setup-settings]'), 'Open settings'));
+    const banner = must(mounted.container.querySelector('[data-setup-banner]'), 'the banner');
+    expect(banner.querySelectorAll('button')).toHaveLength(1);
+    expect(banner.querySelector('[data-setup-settings]')).toBeNull();
+    expect(banner.querySelector('button')?.textContent).toBe('Open the steps');
+    expect(banner.querySelector('[data-variant="primary"]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-settings-link]'), 'Settings in the dots'));
     expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT.id}/settings`);
     await mounted.unmount();
   });
@@ -750,6 +775,36 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
     await afterRead(brokenCalls);
     expect(broken.container.querySelector('[data-setup-banner]')).toBeNull();
     await broken.unmount();
+  });
+
+  it('says the unfinished setup once: while the page asks which repositories belong here the banner is not drawn, and it is when a repository is there', async () => {
+    const bare = ProjectInfoSchema.parse({ ...PROJECT, repos: [], extraRepos: [], git: undefined });
+    const asked = await mount(
+      detail(client([], { [FILE]: settingsFile(null), [LIST]: [bare] }), PROJECT.id, 'workstation', 'overview'),
+    );
+    await settled(
+      asked,
+      c => c.querySelector('[data-project-looking], [data-project-question]') !== null,
+      'the question',
+    );
+    expect(asked.container.querySelector('[data-setup-banner]')).toBeNull();
+    await asked.unmount();
+
+    const withRepository = ProjectInfoSchema.parse({
+      ...PROJECT,
+      repos: [{ path: '.', remote: 'https://github.com/fake-org/site.git', provider: 'github' }],
+    });
+    const settledProject = await mount(
+      detail(
+        client([], { [FILE]: settingsFile(null), [LIST]: [withRepository] }),
+        PROJECT.id,
+        'workstation',
+        'overview',
+      ),
+    );
+    await settled(settledProject, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
+    expect(settledProject.container.querySelector('[data-project-looking]')).toBeNull();
+    await settledProject.unmount();
   });
 
   it('starts a ferret on the runtime the project names, and on none when it names none', async () => {

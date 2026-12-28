@@ -237,6 +237,8 @@ homebrew-cask)
     (.homebrew_casks[0].repository.owner == .release.github.owner) and
     (.homebrew_casks[0].directory == "Casks") and
     ((.homebrew_casks[0].dependencies // []) | any(.formula == "cloudflared")) and
+    all(.homebrew_casks[]; (.dependencies // []) | any(.formula == "tmux")) and
+    ((.nfpms[0].recommends // []) | contains(["tmux", "git"])) and
     ([.homebrew_casks[].hooks.post.install] | join("\n") | contains("com.apple.quarantine")) and
     ([.homebrew_casks[].hooks.post.install] | join("\n") as $hook |
       [$name] + $daemon | all(. as $bin | $hook | contains("/" + $bin + "\"")))' >/dev/null
@@ -244,23 +246,53 @@ homebrew-cask)
   # installs — in the generator above and the committed cask alike — never a download.
   # GoReleaser writes the dependency as a one-line string or, beside other formulae, a multi-line array.
   rg -Uq 'depends_on formula: (\[\s*("[^"]*",\s*)*)?"cloudflared"' "Casks/${product}.rb"
-  # Every v4 release generates the way back from v5 with real archive hashes.
-  # The major gate prevents a v5 (or any other major) release from replacing that cask.
+  # Three casks, all in conflict with each other (each links the same executables):
+  #   ferretry    the plain cask: only what EVERYBODY gets. A held release (scripts/release/is-held.sh) commits nothing to it.
+  #   ferretry@4  every v4 release refreshes it from its real archives and checksums; no other major touches it.
+  #   ferretry@5  every stable 5.x release refreshes it, held or not; no other major, no pre-release.
   yq -o=json '.' .goreleaser.yaml | jq -e --arg product "${product}" '
     [.homebrew_casks[] | select(.name == ($product + "@4"))] as $v4 |
-    ($v4 | length) == 1 and
-    $v4[0].skip_upload == "{{ ne .Major 4 }}" and
-    .homebrew_casks[0].conflicts == [{cask: ($product + "@4")}] and
-    $v4[0].conflicts == [{cask: $product}] and
-    ($v4[0] | del(.name, .skip_upload, .conflicts)) == (.homebrew_casks[0] | del(.name, .conflicts, .skip_upload))' >/dev/null
+    [.homebrew_casks[] | select(.name == ($product + "@5"))] as $v5 |
+    ($v4 | length) == 1 and ($v5 | length) == 1 and
+    ([.homebrew_casks[].name] | sort) == ([$product, ($product + "@4"), ($product + "@5")] | sort) and
+    $v4[0].skip_upload == "{{ if and (eq .Major 4) (eq .Prerelease \"\") (eq .Env.FY_RELEASE_SUPERSEDED \"false\") }}false{{ else }}true{{ end }}" and
+    $v5[0].skip_upload == "{{ if and (eq .Major 5) (eq .Prerelease \"\") (eq .Env.FY_RELEASE_SUPERSEDED \"false\") }}false{{ else }}true{{ end }}" and
+    .homebrew_casks[0].skip_upload == "{{ if eq .Env.FY_RELEASE_HELD \"false\" }}auto{{ else }}true{{ end }}" and
+    (.homebrew_casks[0].conflicts | sort) == ([{cask: ($product + "@4")}, {cask: ($product + "@5")}] | sort) and
+    ($v4[0].conflicts | sort) == ([{cask: $product}, {cask: ($product + "@5")}] | sort) and
+    ($v5[0].conflicts | sort) == ([{cask: $product}, {cask: ($product + "@4")}] | sort) and
+    ($v4[0] | del(.name, .skip_upload, .conflicts)) == (.homebrew_casks[0] | del(.name, .conflicts, .skip_upload)) and
+    ($v5[0] | del(.name, .skip_upload, .conflicts)) == (.homebrew_casks[0] | del(.name, .conflicts, .skip_upload))' >/dev/null
+  # A held release is never GitHub's "latest": the 4.x release stays latest until the one-line switch.
+  yq -o=json '.' .goreleaser.yaml | jq -e '
+    .release.make_latest == "{{ if and (eq .Env.FY_RELEASE_HELD \"false\") (eq .Prerelease \"\") }}true{{ else }}false{{ end }}"' >/dev/null
+  # The Gemfury (apt/yum) push is not for a held release: it needs the goreleaser job's `held` output to say exactly 'false',
+  # so a missing output pushes nothing, and that output must be publish.sh's own answer.
+  yq -o=json '.' .github/workflows/cd.yaml | jq -e '
+    (.jobs.fury.if | contains("needs.goreleaser.outputs.held == '"'"'false'"'"'")) and
+    (.jobs.goreleaser.outputs.held == "${{ steps.publish.outputs.held }}") and
+    ([.jobs.goreleaser.steps[] | select(.id == "publish") | .run] | any(contains("publish.sh")))' >/dev/null
+  rg -qF 'echo "held=' scripts/release/publish.sh
+  # The one fact and the one script that reads it. The script must hold the rule; nothing else may spell it.
+  rg -q '^[1-9][0-9]*$' scripts/release/everyone-major
+  test -x scripts/release/is-held.sh
+  # The plain cask is committed at a version everybody can have: its major is never above the fact.
+  everyone="$(cat scripts/release/everyone-major)"
+  plain_major="$(sed -n 's/^  version "\([0-9][0-9]*\)\.[0-9][0-9]*\.[0-9][0-9]*"$/\1/p' "Casks/${product}.rb")"
+  [[ ${plain_major} =~ ^[0-9]+$ ]] && ((10#${plain_major} <= 10#${everyone}))
   # GoReleaser writes conflicts_with as a one-line string or a multi-line array; accept both.
-  rg -Uq "^  conflicts_with cask: (\\[\\s*)?\"${product}@4\",?(\\s*\\])?$" "Casks/${product}.rb"
-  # Before the release this file does not exist yet. Once GoReleaser commits it, every normal
-  # validation run proves its version is still a v4 release, even on the v5 branch.
-  if [ -f "Casks/${product}@4.rb" ]; then
-    rg -q '^  version "4\.[0-9]+\.[0-9]+"$' "Casks/${product}@4.rb"
-    rg -q "^cask \"${product}@4\" do$" "Casks/${product}@4.rb"
-    rg -Uq "^  conflicts_with cask: (\\[\\s*)?\"${product}\",?(\\s*\\])?$" "Casks/${product}@4.rb"
+  rg -Uq "^  conflicts_with cask: (\\[\\s*)?\"${product}@4\",?(\\s*\\])?" "Casks/${product}.rb"
+  # The way back to v4 must always exist: ferretry@4 is committed (generated by every stable 4.x release) and may never be missing.
+  # Every validation run proves its version belongs to its major, even on the v5 branch.
+  test -f "Casks/${product}@4.rb"
+  rg -q '^  version "4\.[0-9]+\.[0-9]+"$' "Casks/${product}@4.rb"
+  rg -q "^cask \"${product}@4\" do$" "Casks/${product}@4.rb"
+  rg -Uq "^  conflicts_with cask: (\\[\\s*)?\"${product}\",?(\\s*\\])?" "Casks/${product}@4.rb"
+  # ferretry@5 does not exist before the first stable 5.x release; once it does, it must be a 5.x one.
+  if [ -f "Casks/${product}@5.rb" ]; then
+    rg -q '^  version "5\.[0-9]+\.[0-9]+"$' "Casks/${product}@5.rb"
+    rg -q "^cask \"${product}@5\" do$" "Casks/${product}@5.rb"
+    rg -Uq "^  conflicts_with cask: (\\[\\s*)?\"${product}\"" "Casks/${product}@5.rb"
   fi
   ;;
 installer-checksum)

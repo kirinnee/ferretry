@@ -73,6 +73,9 @@ const click = async (element: Element) =>
   });
 const waitFor = async (ready: () => boolean, what: string) => await settleUntil(ready, what, interact);
 
+/** The words beside Save; the same component reports them to the guard that asks before the page is left. */
+const unsaved = (root: ParentNode): boolean => root.querySelector('[data-unsaved-hint]') !== null;
+
 async function open(client: PluginClient) {
   const view = await mount(<WritingSettings connection={{ key: 'd', client }} />);
   const editor = must(view.container.querySelector<HTMLTextAreaElement>('textarea'), 'editor');
@@ -113,6 +116,23 @@ describe('Settings › Writing', () => {
     await waitFor(() => textOf(view.container).includes('Saved.'), 'Saved');
     expect(state.calls.find(call => call.route === 'PUT /v1/writing')?.body).toEqual({ text: 'Be brief.', etag: 'e1' });
     expect(textOf(view.container)).toContain('your own prompt');
+    await view.unmount();
+  });
+
+  test('typed words say "Unsaved changes", which is what makes leaving ask, until they are saved or taken back', async () => {
+    const { client } = daemon();
+    const { view, editor } = await open(client);
+    await waitFor(() => !editor.disabled, 'the prompt to load');
+    const before = editor.value;
+    expect(unsaved(view.container)).toBeFalse();
+    await type(editor, 'My own way of writing.');
+    expect(unsaved(view.container)).toBeTrue();
+    await type(editor, before);
+    expect(unsaved(view.container)).toBeFalse();
+    await type(editor, 'My own way of writing.');
+    await click(button(view.container, 'Save'));
+    await waitFor(() => textOf(view.container).includes('Saved. Running ferrets'), 'the save to land');
+    expect(unsaved(view.container)).toBeFalse();
     await view.unmount();
   });
 
@@ -230,6 +250,11 @@ describe('Settings › Writing', () => {
     state.putAnswer = { text: 'Old words.', held: ['adds a secret reference'], inEffect: false };
     await click(button(view.container, 'Save'));
     await waitFor(() => textOf(view.container).includes('is held until you confirm it'), 'the held notice');
+    // The words are in the file, waiting: leaving loses nothing. What is typed after them is not.
+    expect(unsaved(view.container)).toBeFalse();
+    await type(editor, 'And more.');
+    expect(unsaved(view.container)).toBeTrue();
+    await type(editor, `New with ${SECRET_REF}.`);
     expect(textOf(view.container)).toContain('old prompt is still in effect');
     expect(textOf(view.container)).toContain('adds a secret reference');
     expect(textOf(view.container)).not.toContain('Saved.');

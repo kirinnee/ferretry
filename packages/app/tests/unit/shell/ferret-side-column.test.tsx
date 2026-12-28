@@ -11,7 +11,7 @@ import { forgetSideTabs } from '../../../src/shell/side-tab-row.tsx';
 import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
-import { interact, type Mounted } from '../../support/dom.ts';
+import { interact, type Mounted, must } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 /**
@@ -167,11 +167,15 @@ describe('the ferret page opens on the chat, with the side column one click away
     expect(toggle(page).getAttribute('aria-expanded')).toBe('false');
   });
 
-  test('the toggle opens it, and again closes it without unmounting the panels', async () => {
+  test('the toggle opens it, and again closes it without unmounting a panel that was shown', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
     expect(shown(page)).toBe(true);
+    // A panel is mounted when it is first on show: opening the column on the chat mounts none (so none asks the daemon anything).
+    expect(page.querySelector('[data-testid="side-note"]')).toBeNull();
+    expect(mounts).toEqual([]);
+    await openPanel(page, 'Note');
     expect(page.querySelector('[data-testid="side-note"]')?.textContent).toBe('note for zoe');
     expect(toggle(page).getAttribute('aria-expanded')).toBe('true');
     await interact(() => toggle(page).click());
@@ -252,7 +256,7 @@ const press = async (node: HTMLElement, key: string): Promise<void> => {
 };
 
 describe('the open side column is a row of tabs over ONE panel, with a draggable edge', () => {
-  test('it opens with only Chat until a panel is opened; available panels stay mounted behind it', async () => {
+  test('it opens with only Chat until a panel is opened; available panels are mounted at their first showing, not before', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
@@ -261,6 +265,8 @@ describe('the open side column is a row of tabs over ONE panel, with a draggable
     );
     expect(tabs).toEqual(['chat']);
     expect(onShow(page)).toEqual([]);
+    expect(page.querySelector('[data-testid="side-note"]')).toBeNull();
+    await openPanel(page, 'Note');
     expect(page.querySelector('[data-testid="side-note"]')).not.toBeNull();
   });
 
@@ -348,21 +354,33 @@ describe('the open side column is a row of tabs over ONE panel, with a draggable
     expect(page.querySelectorAll('[data-side-toggle]').length).toBe(1);
   });
 
-  test('the divider is a keyboard-resizable separator with the allowed range, and Home puts it back', async () => {
+  test('the divider is a keyboard-resizable separator: the column takes all but the chat’s 420, End the widest, Home puts it back', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
+    // A window of 1920 with the drawer open: a row of 1640.
+    const row = must(page.querySelector('.fy-ferret-row'), 'the row');
+    let room = 1640;
+    Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => room });
+    await interact(() => window.dispatchEvent(new Event('resize')));
     const strip = handle(page);
     expect(strip.getAttribute('role')).toBe('separator');
     expect(strip.getAttribute('aria-valuemin')).toBe('300');
-    expect(strip.getAttribute('aria-valuemax')).toBe('720');
+    expect(strip.getAttribute('aria-valuemax')).toBe('1220');
     await press(strip, 'ArrowLeft');
     expect(panelWidths.width('ferret-side')).toBe(316);
     await press(strip, 'ArrowRight');
     await press(strip, 'ArrowRight');
     expect(panelWidths.width('ferret-side')).toBe(300); // never below its minimum
-    for (let step = 0; step < 40; step += 1) await press(strip, 'ArrowLeft');
-    expect(panelWidths.width('ferret-side')).toBe(720); // never above its maximum
+    await press(strip, 'End');
+    expect(panelWidths.width('ferret-side')).toBe(1220); // three quarters of the row, and the chat keeps its 420
+    // A smaller window offers less; what was chosen on the big one is not written over by it.
+    room = 1000;
+    await interact(() => window.dispatchEvent(new Event('resize')));
+    expect(strip.getAttribute('aria-valuemax')).toBe('580');
+    expect(panelWidths.width('ferret-side')).toBe(1220);
+    await press(strip, 'End');
+    expect(panelWidths.width('ferret-side')).toBe(580);
     await press(strip, 'Home');
     expect(panelWidths.width('ferret-side')).toBeUndefined();
   });

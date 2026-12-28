@@ -43,6 +43,7 @@ export function renderUpdateStatus(status: DaemonUpdateStatus, clientName: strin
   if (status.install !== undefined) lines.push(`  installed via ${describeInstallMethod(status.install)}`);
   const update = status.update;
   const latest = update === undefined ? undefined : knownLatestRelease(update.check);
+  if (update?.previewBehind === true) lines.push(`  a newer preview is there; to update: ${clientName} update`);
   if (update?.available === true && latest !== undefined) {
     lines.push(`  update available ${update.current} → ${latest.version} (${latest.url})`);
     lines.push(`  to update: ${nextStep(update.plan, clientName)}`);

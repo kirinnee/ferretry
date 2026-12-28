@@ -340,6 +340,25 @@ describe('chooseMoveTarget', () => {
     });
   });
 
+  it("should never take a second runtime on the computer's own sign-in as a way out of the first: the sign-in is one login for both", () => {
+    // Arrange: two runtimes of one machine sign-in (no login record, the credential id is the harness's own key)
+    const own = { id: 'claude-host', store: 'host' } as const;
+    const known = facts({
+      runtimes: [runtime('claude-a', { credential: own }), runtime('claude-a2', { credential: own })],
+      credentials: [],
+      tools: [claudeTool],
+    });
+
+    // Act
+    const choice = chooseMoveTarget({ source, facts: known, targets: [], minHeadroomPercent: 20 });
+
+    // Assert
+    should(choice).deepEqual({
+      kind: 'none',
+      tried: [{ runtime: 'claude-a2', why: 'it shares the login claude-host, the one that ran out' }],
+    });
+  });
+
   it("should follow the owner's list in order, crossing provider only for a login it names", () => {
     // Arrange
     const known = facts({
@@ -377,11 +396,11 @@ describe('chooseMoveTarget', () => {
     const tight = { usage: { fiveHour: { usedPercent: 90 }, weekly: {} } };
     const empty = { usage: { fiveHour: { usedPercent: 1 }, weekly: {} } };
     const claude = facts({
-      runtimes: [runtime('claude-a'), runtime('personal-a'), runtime('claude-liftoff')],
+      runtimes: [runtime('claude-a'), runtime('personal-a'), runtime('claude-office')],
       credentials: [
         credential('claude-a-login'),
         credential('personal-a-login', tight),
-        credential('claude-liftoff-login', empty),
+        credential('claude-office-login', empty),
       ],
       tools: [claudeTool],
     });
@@ -414,11 +433,11 @@ describe('chooseMoveTarget', () => {
       facts: claude,
       targets: ['personal-a'],
       minHeadroomPercent: 5,
-      named: 'claude-liftoff',
+      named: 'claude-office',
     });
 
     // Assert: unlisted, the work login wins; listed, it is never even a candidate
-    should(anyClaude.kind === 'chosen' ? anyClaude.runtime.name : undefined).equal('claude-liftoff');
+    should(anyClaude.kind === 'chosen' ? anyClaude.runtime.name : undefined).equal('claude-office');
     should(listedClaude.ready.map(entry => entry.name)).deepEqual(['personal-a']);
     should(listedClaude.tried).deepEqual([]);
     should(tightClaude.ready).deepEqual([]);
@@ -427,7 +446,7 @@ describe('chooseMoveTarget', () => {
     should(listedCodex.tried.map(entry => entry.runtime)).deepEqual(['codex-personal']);
     should(verdict.kind === 'chosen' ? verdict.runtime.name : undefined).equal('personal-a');
     should(verdict.tried[0]).match({
-      runtime: 'claude-liftoff',
+      runtime: 'claude-office',
       why: 'it is not in the autoMove.targets the owner set',
     });
   });
@@ -1043,6 +1062,22 @@ describe('approval ledger identity', () => {
       },
     };
     should(parseAutoMoveMemory(ledger)).deepEqual(ledger);
+    // A file written before the owner's Yes and No by login existed has neither field and reads as it did: nothing is lost, nothing invented.
+    const older = parseAutoMoveMemory({ sessions: { s1: { stay: { from: 'claude-a-wrapper', since: iso(NOW) } } } });
+    should(older).not.be.undefined();
+    should(older?.loginYes).be.undefined();
+    should(older?.loginNo).be.undefined();
+    should(
+      parseAutoMoveMemory({
+        sessions: {},
+        loginYes: { 'claude-a-wrapper|e3': { to: 'claude-b-wrapper', at: iso(NOW) } },
+        loginNo: { 'claude-a-wrapper|e4': { at: iso(NOW) } },
+      }),
+    ).deepEqual({
+      sessions: {},
+      loginYes: { 'claude-a-wrapper|e3': { to: 'claude-b-wrapper', at: iso(NOW) } },
+      loginNo: { 'claude-a-wrapper|e4': { at: iso(NOW) } },
+    });
     should(
       parseAutoMoveMemory({ sessions: { s1: { proposed: { ...ledger.sessions.s1.proposed, rejected: false } } } }),
     ).be.undefined();

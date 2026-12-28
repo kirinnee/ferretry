@@ -123,10 +123,10 @@ describe('pins in the synced objects', () => {
   test('the kernel is told to wait: ready holds until the pins are in, however long that takes', async () => {
     const { sources, loads } = rig();
     let ready = false;
-    void sources.fleet.ready?.().then(() => {
+    void sources.fleet.ready?.('fleet:rows').then(() => {
       ready = true;
     });
-    void sources.ferret.ready?.();
+    void sources.ferret.ready?.('ferret:alpha');
     for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
     // 5 s later, and 5 s after that: still nothing was said.
     expect(ready).toBe(false);
@@ -139,7 +139,7 @@ describe('pins in the synced objects', () => {
   test('a first read that fails is tried again by itself with a growing wait, said once, and ready follows the first success', async () => {
     const { sources, loads, warnings, delays, tick } = rig();
     let ready = false;
-    void sources.fleet.ready?.().then(() => {
+    void sources.fleet.ready?.('fleet:rows').then(() => {
       ready = true;
     });
     loads[0]?.reject(new Error('disk'));

@@ -4,17 +4,19 @@
  * worker, behind a thin database that refuses what a rule names, exactly as the worker's own size cap would.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import { systemClock } from '@ferretry/kernel/host';
 import { StoreDamagedError } from '@ferretry/kernel/worker-db';
 import type { Clock, WorkersPort } from '@ferretry/kernel/contract';
 import type { DbFailure } from '@ferretry/kernel/worker-db';
-import { type Task, type TaskId } from '../../../contract/index.ts';
+import { BoardDbFile } from '../../../contract/board-db.ts';
+import type { Task, TaskId } from '../../../contract/index.ts';
 import { clipBytes } from '../../../daemon/adapters/store/card-rows.ts';
 import { type BoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore, refusalOf } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { BoardError, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask, ferretActor, MACHINE } from '../../support/board.ts';
-import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { type BoardDbRig, boardDbRig, boardTestDb } from '../../support/board-db-rig.ts';
 
 const rigs: BoardDbRig[] = [];
 afterEach(async () => {
@@ -245,7 +247,7 @@ describe('the lazy database', () => {
   const clock = (nowMs: () => number): Pick<Clock, 'nowMs' | 'after' | 'sleep'> =>
     ({ nowMs, after: () => Promise.resolve(), sleep: () => Promise.resolve() }) as never;
 
-  test('a failed open answers a typed failure to every call, for a few seconds, and is tried again after', async () => {
+  test('an open that stays failed: three tries for the first call, its typed failure for every call of the next second, then anew', async () => {
     let now = 1_000;
     let starts = 0;
     const workers = {
@@ -264,22 +266,102 @@ describe('the lazy database', () => {
       await lazy.changesSince(0, 1),
       await lazy.mutate({ request: { caller: 'c', requestId: 'r', digest: 'd', result: 'null' }, statements: [] }),
     ];
-    for (const answer of answers) expect(answer.ok).toBe(false);
-    expect(starts).toBe(1);
-    now += 10_000;
+    for (const _ of [8, 9, 10]) answers.push(await lazy.read('SELECT 1', []));
+    for (const answer of answers) expect(!answer.ok && answer.error).toEqual({ kind: 'failed', message: 'no worker' });
+    // Ten calls one after the other: three workers, not thirty.
+    expect(starts).toBe(3);
+    now += 999;
     await lazy.read('SELECT 1', []);
-    expect(starts).toBe(2);
+    expect(starts).toBe(3);
+    now += 1;
+    await lazy.read('SELECT 1', []);
+    expect(starts).toBe(6);
+    // The computer's clock is set back an hour: the failure is not kept for that hour.
+    now -= 3_600_000;
+    await lazy.read('SELECT 1', []);
+    expect(starts).toBe(9);
     await lazy.close();
   });
 
-  test('a damaged file is a damaged failure, and a worker never started has nothing to close', async () => {
+  test('an open that failed says why in the log: once for all who asked, again after a minute, and at once when the cause is another', async () => {
+    let now = 1_000;
+    let cause = 'no worker';
+    const said: string[][] = [];
+    const workers = {
+      start: () => {
+        throw new Error(cause);
+      },
+      warn: (...line: string[]) => void said.push(line),
+    } as never as WorkersPort;
+    const lazy = lazyBoardDb({ workers, clock: clock(() => now) });
+    const ask = async () => await Promise.all([1, 2, 3].map(async () => await lazy.read('SELECT 1', [])));
+    const line = (words: string): string[] => [BoardDbFile.name, `the file could not be opened: ${words}`];
+    await ask();
+    now += 59_000;
+    await ask();
+    expect(said).toEqual([line('no worker')]);
+    now += 1_000;
+    await ask();
+    expect(said).toEqual([line('no worker'), line('no worker')]);
+    now += 1_000;
+    cause = 'the disk is full';
+    await ask();
+    expect(said.slice(2)).toEqual([line('the disk is full')]);
+    await lazy.close();
+  });
+
+  test('one slow moment at the first open is not felt: calls at once share the tries and all are answered', async () => {
+    const real = boardTestDb().workers;
+    let starts = 0;
+    const workers: WorkersPort = {
+      start: (url, options) => {
+        starts += 1;
+        if (starts < 3) throw new Error('the computer is busy');
+        return real.start(url, options);
+      },
+    };
+    const lazy = lazyBoardDb({ workers, clock: systemClock() });
+    const answers = await Promise.all([1, 2, 3].map(async n => await lazy.read('SELECT ? AS n', [n])));
+    expect(answers.map(answer => answer.ok)).toEqual([true, true, true]);
+    expect(starts).toBe(3);
+    await lazy.close();
+  });
+
+  test('an open that took too long is not tried again in the same call', async () => {
+    let now = 0;
+    let starts = 0;
+    const workers = {
+      start: () => {
+        starts += 1;
+        now += 3_000;
+        throw new Error('no worker');
+      },
+    } as never as WorkersPort;
+    const lazy = lazyBoardDb({ workers, clock: clock(() => now) });
+    expect((await lazy.read('SELECT 1', [])).ok).toBe(false);
+    expect(starts).toBe(1);
+    await lazy.close();
+  });
+
+  test('a damaged file is a damaged failure at once, kept for five seconds, and a worker never started has nothing to close', async () => {
     const damage = { sentence: 'damaged on disk' } as never;
-    const lazy = lazyBoardDb({
-      workers: failingWorkers(new StoreDamagedError(damage)),
-      clock: clock(() => 1),
-    });
-    const answer = await lazy.read('SELECT 1', []);
-    expect(!answer.ok && answer.error.kind).toBe('damaged');
+    let now = 1;
+    let starts = 0;
+    const workers = {
+      start: () => {
+        starts += 1;
+        throw new StoreDamagedError(damage);
+      },
+    } as never as WorkersPort;
+    const lazy = lazyBoardDb({ workers, clock: clock(() => now) });
+    for (const _ of [1, 2, 3]) {
+      const answer = await lazy.read('SELECT 1', []);
+      expect(!answer.ok && answer.error.kind).toBe('damaged');
+    }
+    expect(starts).toBe(1);
+    now += 5_000;
+    await lazy.read('SELECT 1', []);
+    expect(starts).toBe(2);
     await lazy.close();
     const idle = lazyBoardDb({ workers: failingWorkers('x'), clock: clock(() => 1) });
     await idle.close();

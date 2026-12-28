@@ -22,6 +22,9 @@ function world(facts: CompactAtFacts | undefined) {
   return { service, writes };
 }
 
+const NO_OWN =
+  'This ferret has no size of its own: its runtime’s size applies, or Auto when the runtime sets none or its model cannot take it.';
+
 const facts = (over: Partial<CompactAtFacts> = {}): CompactAtFacts => ({
   own: undefined,
   accountDefault: undefined,
@@ -31,7 +34,7 @@ const facts = (over: Partial<CompactAtFacts> = {}): CompactAtFacts => ({
 });
 
 describe('SessionCompactAtService.get', () => {
-  it('should read auto when nothing is set, with the window and no restart', async () => {
+  it('should not call it Auto when nothing is set: its runtime may set a size', async () => {
     // Act
     const reading = await world(facts()).service.get('s1');
 
@@ -40,8 +43,15 @@ describe('SessionCompactAtService.get', () => {
       effective: 'auto',
       window: 1_000_000,
       restartRequired: false,
-      note: 'Memory is compacted at the harness’s own trigger (Auto).',
+      note: NO_OWN,
     });
+  });
+
+  it('should say Auto when the ferret’s own choice is Auto', async () => {
+    const reading = await world(facts({ own: 'auto' })).service.get('s1');
+
+    should(reading.own).equal('auto');
+    should(reading.note).equal('Memory is compacted at the harness’s own trigger (Auto).');
   });
 
   it('should name the login as the source when its default applies', async () => {
@@ -182,6 +192,36 @@ describe('SessionCompactAtService.set', () => {
 
     // Assert
     should(outcome.effective).equal('auto');
+  });
+});
+
+describe('a ferret without a size of its own', () => {
+  it('should take Auto as a change, since its runtime may have started it on another size', async () => {
+    should(await world(facts()).service.set('s1', 'auto')).deepEqual({
+      effective: 'auto',
+      restartRequired: true,
+      note: 'Now memory is compacted at the harness’s own trigger (Auto). This ferret is running, so it takes effect when the ferret restarts.',
+    });
+  });
+
+  it('should say whose size applies after an inherit, and change nothing on a second one', async () => {
+    const clause = 'This ferret is running, so it takes effect when the ferret restarts.';
+    for (const own of [250_000, 'auto'] as const)
+      should(await world(facts({ own })).service.set('s1', 'inherit')).deepEqual({
+        effective: 'auto',
+        restartRequired: true,
+        note: `${NO_OWN} ${clause}`,
+      });
+    should(await world(facts({ own: 250_000, running: false })).service.set('s1', 'inherit')).deepEqual({
+      effective: 'auto',
+      restartRequired: false,
+      note: `${NO_OWN} It takes effect at its next launch.`,
+    });
+    should(await world(facts()).service.set('s1', 'inherit')).deepEqual({
+      effective: 'auto',
+      restartRequired: false,
+      note: NO_OWN,
+    });
   });
 });
 

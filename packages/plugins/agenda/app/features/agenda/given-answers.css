@@ -1,0 +1,23 @@
+/* WHICH ANSWER COUNTS (`given-answers.tsx`). Tokens only; one column; light and dark are the theme's. */
+.fy-given {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-given__line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+.fy-given__ask {
+  margin: 0;
+  color: var(--fg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fy-given__text {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

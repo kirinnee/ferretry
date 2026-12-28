@@ -83,9 +83,16 @@ export function oneLine(text: string, max: number = SUBTREE_LAST_LINE_MAX): stri
         .trimEnd()}…`;
 }
 
+/** The start line's words for a ferret that waits in it (it is `starting`, and its summary shows them), else nothing. */
+const lineWordsOf = (ferret: FerretSummary): { readonly since: string; readonly words: string } | undefined =>
+  ferret.state === 'starting' && ferret.waiting?.condition !== undefined
+    ? { since: ferret.waiting.since, words: ferret.waiting.condition }
+    : undefined;
+
 function subtreeStateOf(ferret: FerretSummary): SubtreeState {
   if (isEnded(ferret)) return 'ended';
-  return ferret.state === 'idle' ? 'waiting' : 'running';
+  // A helper that waits in the start line has not started: it waits, it does not run.
+  return ferret.state === 'idle' || lineWordsOf(ferret) !== undefined ? 'waiting' : 'running';
 }
 
 /**
@@ -161,6 +168,10 @@ function rowOf(
 ): SubtreeRow {
   const { ferret, depth } = member;
   const state = subtreeStateOf(ferret);
+  // What it waits for and where it stands is the one thing worth reading about it, so it is its last line.
+  const inLine = lineWordsOf(ferret);
+  const shown: SubtreeRow['last'] =
+    inLine === undefined ? last : { at: inLine.since, kind: 'note', text: oneLine(inLine.words) };
   return {
     id: ferret.id,
     name: ferret.name,
@@ -173,7 +184,7 @@ function rowOf(
       ? {}
       : { task: { ref: task.ref, ...(task.lane === undefined ? {} : { lane: task.lane }) } }),
     ...(task?.pr === undefined ? {} : { pr: task.pr }),
-    ...(last === undefined ? {} : { last }),
+    ...(shown === undefined ? {} : { last: shown }),
     ...(state === 'ended' ? { endedAt: ferret.stateAt } : {}),
   };
 }

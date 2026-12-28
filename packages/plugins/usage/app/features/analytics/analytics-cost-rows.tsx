@@ -8,7 +8,7 @@
  */
 
 import { Badge } from '@ferretry/app/ui';
-import { type AnalyticsModelShare, formatUsd } from './analytics-overview.ts';
+import { type AnalyticsModelShare, type FigureSign, formatUsd } from './analytics-overview.ts';
 
 /** "14 unpriced" — the part of a period a dollar figure does not include. Nothing when there is none. */
 export function UnpricedChip({ count, className }: { readonly count: number; readonly className?: string }) {
@@ -20,7 +20,7 @@ export function UnpricedChip({ count, className }: { readonly count: number; rea
       title={`${count} session${count === 1 ? '' : 's'} could not be priced, so the amount leaves ${count === 1 ? 'it' : 'them'} out`}
       data-unpriced={count}
     >
-      {count} unpriced
+      {count} without a list price
     </Badge>
   );
 }
@@ -77,7 +77,7 @@ export function CostSplit({ shares, unpriced = 0, limit, label }: CostSplitProps
           className="grid grid-cols-[minmax(0,9rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell"
           data-cost-row="unpriced"
         >
-          <span className="truncate text-warn">unpriced</span>
+          <span className="truncate text-warn">no list price</span>
           <span aria-hidden="true" className="h-2 rounded-full border border-dashed border-warn-border" />
           <span className="mono text-right tabular-nums text-muted">
             {`${unpriced} ${unpriced === 1 ? 'session' : 'sess.'}`}
@@ -95,7 +95,13 @@ export interface MetricSplitRow {
   /** Sessions whose figure is unknown. When it is every session, the row has no value at all. */
   readonly unknown: number;
   readonly sessions: number;
+  /** The sign the group's own figures ask for (`figureSign`): an older count in it, or a cost that is only a floor. */
+  readonly sign?: FigureSign;
 }
+
+/** The sign of several rows together: an older count in any of them wins, then a floor or a session left out. */
+export const signOfRows = (rows: readonly MetricSplitRow[]): FigureSign =>
+  rows.some(row => row.sign === '~') ? '~' : rows.some(row => row.sign === '≥ ' || row.unknown > 0) ? '≥ ' : '';
 
 export interface MetricSplitProps {
   readonly label: string;
@@ -120,6 +126,7 @@ export const foldRows = (rows: readonly MetricSplitRow[], limit: number | undefi
       value: folded.reduce((sum, row) => sum + row.value, 0),
       unknown: folded.reduce((sum, row) => sum + row.unknown, 0),
       sessions: folded.reduce((sum, row) => sum + row.sessions, 0),
+      sign: signOfRows(folded),
     },
   ];
 };
@@ -133,7 +140,7 @@ export const splitReading = (
   const none = row.unknown === row.sessions;
   return {
     none,
-    amount: none ? unknownWord : `${row.unknown > 0 ? '≥ ' : ''}${format(row.value)}`,
+    amount: none ? unknownWord : `${signOfRows([row])}${format(row.value)}`,
     note:
       row.unknown === 0
         ? undefined

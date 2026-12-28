@@ -59,7 +59,7 @@ describe('the file body net leaves code and config that holds no value readable'
     'jwks_key_url = "https://example.com/.well-known/jwks.json"',
     'if password == expected_password_value {',
     'region = us-east-1',
-    'import "github.com/AtomiCloud/nitroso-tin/lib/auth"',
+    'import "github.com/AcmeHarbor/lantern-tin/lib/auth"',
     'handler = useGetApiV1OrganizationsOrganizationIdMembersQuery()',
     'npm_config_registry=https://registry.npmjs.org/',
     'from huggingface_hub import hf_hub_download',
@@ -72,16 +72,16 @@ describe('the file body net leaves code and config that holds no value readable'
 describe('the file body net masks a .netrc, which has no `=` or `:`', () => {
   const NETRC_PASSWORD = 's3cretPassw0rd99';
   for (const [shape, text] of [
-    ['one line', `machine github.com login kirin password ${NETRC_PASSWORD}`],
-    ['several lines', `machine github.com\n  login kirin\n  password ${NETRC_PASSWORD}\n`],
-    ['a default entry', `default login kirin password ${NETRC_PASSWORD}`],
-    ['an account', `machine ftp.example.com login kirin account ${NETRC_PASSWORD}`],
+    ['one line', `machine github.com login sam password ${NETRC_PASSWORD}`],
+    ['several lines', `machine github.com\n  login sam\n  password ${NETRC_PASSWORD}\n`],
+    ['a default entry', `default login sam password ${NETRC_PASSWORD}`],
+    ['an account', `machine ftp.example.com login sam account ${NETRC_PASSWORD}`],
   ] as const)
     it(`masks ${shape}`, () => {
       const out = shown(text);
       expect(out.includes(NETRC_PASSWORD)).toBe(false);
       expect(out.length).toBe(text.length);
-      expect(out.includes('login kirin')).toBe(true);
+      expect(out.includes('login sam')).toBe(true);
     });
 
   it('masks the password line of a multi-line .netrc read ALONE (the diff nets one line at a time)', () => {

@@ -167,3 +167,58 @@ describe('K3 no environment read outside the kernel adapter', () => {
     expect(named).toEqual(['host/adapters/launch-guard.ts']);
   });
 });
+
+describe('the client program a daemon belongs to', () => {
+  const base = {
+    home: '/h',
+    environment: { PATH: '/usr/local/bin:/usr/bin' },
+    canonical: noLinks,
+    temporaryRoots: roots,
+    main: '/$bunfs/root/fyd',
+  };
+
+  test('a daemon run from SOURCE has the runtime’s folder as its own: a client installed beside bun is never taken as ours', () => {
+    const program = { argv0: '/home/u/.bun/bin/bun', execPath: '/home/u/.bun/bin/bun' };
+    expect(
+      launchGuardFor({ ...base, binary: 'fy', program, main: '/home/u/src/ferretry/main.ts' })().clientProgram,
+    ).toBeUndefined();
+    expect(launchGuardFor({ ...base, binary: 'fy', program })().clientProgram).toBe('/home/u/.bun/bin/fy');
+  });
+
+  test('beside the running daemon: the install’s link (argv0) stands in the answer, not the store path behind it', () => {
+    const guard = launchGuardFor({
+      ...base,
+      binary: 'fy',
+      program: { argv0: '/home/u/.nix-profile/bin/fyd', execPath: '/nix/store/abc-fy/bin/fyd' },
+    });
+    expect(guard().clientProgram).toBe('/home/u/.nix-profile/bin/fy');
+  });
+
+  test('a relative argv0 means the folder of execPath', () => {
+    const guard = launchGuardFor({ ...base, binary: 'fy', program: { argv0: 'fyd', execPath: '/opt/fy/bin/fyd' } });
+    expect(guard().clientProgram).toBe('/opt/fy/bin/fy');
+  });
+
+  test('an fy on the daemon’s PATH is NOT the answer: another version’s client, or the ferret’s own folder, could stand there', () => {
+    const guard = launchGuardFor({
+      ...base,
+      binary: 'fy',
+      program: { argv0: '/opt/five/bin/fyd', execPath: '/opt/five/bin/fyd' },
+    });
+    expect(guard().clientProgram).toBe('/opt/five/bin/fy');
+  });
+
+  test('no name, a name with a slash, or no absolute program: absent, never a guess', () => {
+    const program = { argv0: '/x/fyd', execPath: '/x/fyd' };
+    expect(launchGuardFor({ ...base, program })().clientProgram).toBeUndefined();
+    expect(launchGuardFor({ ...base, binary: '../fy', program })().clientProgram).toBeUndefined();
+    expect(
+      launchGuardFor({ ...base, binary: 'fy', program: { argv0: 'fyd', execPath: 'fyd' } })().clientProgram,
+    ).toBeUndefined();
+  });
+
+  test('a made-up client name is the one beside the daemon (the name is the identity’s, never written by hand)', () => {
+    const guard = launchGuardFor({ ...base, binary: 'fz', program: { argv0: '/x/fzd', execPath: '/x/fzd' } });
+    expect(guard().clientProgram).toBe('/x/fz');
+  });
+});

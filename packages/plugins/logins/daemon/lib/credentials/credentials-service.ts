@@ -37,6 +37,7 @@ import { refreshStep } from './refresh-step.ts';
 
 import { dirname, join } from 'node:path';
 import { activeDisable, type Disabled } from '../shared/disabled.ts';
+import type { ClaudeAccountIds } from './claude-account.ts';
 import {
   CLAUDE_SECURE_STORAGE_VARIABLE,
   type ClaudeStoreResolution,
@@ -77,6 +78,7 @@ import {
   type LoginFile,
   type LoginId,
   type LoginUsage,
+  labelBesidesEmail,
   type LoginList,
   LoginListSchema,
   type LoginSignOut,
@@ -84,6 +86,7 @@ import {
   type LoginUsageWindow,
   type LoginView,
   LoginViewSchema,
+  offeredFor,
   type LoginBudget,
   type LoginDisabled,
   type LoginLaunchStore,
@@ -91,8 +94,11 @@ import {
   type ProviderQuotaReading,
 } from '../../../contract/index.ts';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
+import { opencodeKeyAnswer } from '../../../contract/opencode-provider.ts';
 import { credentialEnvironmentView } from '../provider-probe/environment-view.ts';
 import type { ProviderProbeSubject } from '../provider-probe/service.ts';
+import { halfAlone } from '../provider-probe/half-alone.ts';
+import type { AddressedHalf } from '../../../contract/resting-halves.ts';
 import { disabledUntilMs } from '../shared/disabled.ts';
 import { credentialOf } from '../shared/credential.ts';
 
@@ -122,6 +128,8 @@ interface CredentialStatusReader {
   view(subject: CredentialSubject, options?: CredentialViewOptions): Promise<CredentialStatusView>;
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
+  readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView>;
+  readForMove(subject: CredentialSubject): Promise<CredentialStatusView>;
   renewCodex(subject: CredentialSubject, signal?: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome>;
 }
 
@@ -409,7 +417,7 @@ const REASON_SENTENCES: Readonly<Record<CredentialStatusReason, string>> = {
   api_key: 'This login uses an API key, so there is nothing to renew.',
   from_environment: 'This login comes from environment variables, so there is no sign-in to check.',
   host_terminal:
-    'This login is the sign-in in your terminal. Ferrets start with it. Ferretry only checks that it has not expired.',
+    'This login is the sign-in in your terminal. Ferrets start with it. Ferretry only reads whether it has expired and what is left on it.',
   credential_unreadable:
     'This login could not be read just now. If it keeps happening, sign in again to replace its sign-in file.',
   access_expired_refreshable: 'The access token has expired. It renews itself the next time it is used.',
@@ -480,11 +488,12 @@ function usageOf(usage: CredentialUsage): LoginView['usage'] {
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-/** Who a sentence names: the email and label, or whichever one there is, or the id. */
+/**
+ * Who a sentence names: the person's own label, else the login's id. NEVER the email: a sentence made here is stored in a proposal and read
+ * later by a ferret, so the address stays in its own field, which the door takes off (`email-door.ts`).
+ */
 function whoOf(entry: CredentialEntry, email: string | undefined): string {
-  const label = entry.credential.label;
-  if (email !== undefined) return label === undefined ? email : `${email} (${label})`;
-  return label ?? entry.id;
+  return labelBesidesEmail(entry.credential.label, email) ?? entry.id;
 }
 
 /** The sign-out confirm card's question, its consequences included (C7, E25). */
@@ -510,10 +519,15 @@ function signOutRefusal(entry: CredentialEntry): string | undefined {
 }
 
 /** Whether a person may press Check now on this credential, and why not when they may not. */
-function checkAct(entry: CredentialEntry): LoginAct {
+/**
+ * Whether a login can be checked. A sign-in shared with the terminal can, by a PERSON: it reads what is left on it. A ferret
+ * or a start finds nothing to check there, as before.
+ */
+function checkAct(entry: CredentialEntry, by: 'person' | 'machine'): LoginAct {
   if (entry.credential.store === 'environment') {
     return { available: false, reason: 'This login comes from environment variables, so there is nothing to check.' };
   }
+  if (entry.credential.store === 'host' && by === 'person') return { available: true };
   const resolution = entry.resolution;
   if ('unavailable' in resolution) return { available: false, reason: resolution.unavailable };
   return { available: true };
@@ -535,9 +549,9 @@ export interface FleetCredentialsServiceDeps {
   /** The display email of one login, when the harness recorded one. */
   email(source: CredentialEmailSource): Promise<string | undefined>;
   /** The two ids a Claude login's account file records for its account (non-secret), when it records both. Absent where nothing reads them. */
-  accountIds?(
-    source: CredentialEmailSource,
-  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
+  accountIds?(source: CredentialEmailSource): Promise<ClaudeAccountIds | undefined>;
+  /** The same two ids of the person's OWN Claude sign-in (`store: host`), which no owned store holds. Absent where nothing reads them. */
+  hostAccountIds?(): Promise<ClaudeAccountIds | undefined>;
   /** The organisation type a Claude login's account file records (non-secret), when it does. Absent where nothing reads it. */
   organizationType?(source: CredentialEmailSource): Promise<string | undefined>;
   /** This machine's name, as the sign-out sentence says it. */
@@ -751,30 +765,66 @@ export class FleetCredentialsService {
   }
 
   /**
+   * The free usage read of these logins, asked for by the Warden just before it moves a ferret off a login near its limit (the
+   * numbers of its targets). Never rejects: a login that is not here, or whose read fails, keeps its last known word. The
+   * limit (once a minute for each login) is the status service's, and the terminal's own sign-in is never read by it.
+   */
+  async observeForMove(ids: readonly string[]): Promise<void> {
+    let entries: readonly CredentialEntry[];
+    try {
+      entries = (await this.deps.catalog.entries()).entries;
+    } catch {
+      return;
+    }
+    await Promise.allSettled(
+      entries
+        .filter(entry => ids.includes(entry.id) && entry.credential.store !== 'host')
+        .map(entry => this.deps.status.readForMove(subjectOf(entry))),
+    );
+    this.#forgetLists();
+  }
+
+  /**
    * A person's **Check now**: for Claude the free usage read, forced; for Codex one refresh under the
    * per-credential lock, then the free read. The only door to a Codex refresh in this daemon.
    *
    * A governed caller reaches here only with a live passkey step-up, exactly as a sign-in does, because
    * a Codex refresh the provider refuses leaves the login needing a person.
+   *
+   * `person` is the kernel's word for who called, never the caller's: what is left on the terminal's own sign-in is read for
+   * a person only, so a ferret (which may call this route) gets the refusal it always got.
    */
-  async check(id: string, governance: CallerGovernance | undefined): Promise<LoginView> {
+  async check(id: string, governance: CallerGovernance | undefined, person: boolean): Promise<LoginView> {
     if (governance === undefined) {
       throw new FleetCredentialRefusal(
         'fleet_credential_unauthorized',
         'this daemon cannot say whether this caller may check this machine’s logins',
       );
     }
-    return await this.checkForLaunch(id);
+    return await this.#check(id, person ? 'person' : 'machine');
   }
 
   /**
-   * The two account ids this login signs a Claude ferret in as, from the login's own account file (`LoginKind.account`):
-   * `undefined` for a login with no such file (a key, a token, a proxy, Codex) or one that cannot be read.
+   * What is left on a login that has just been signed in (a person did that) or whose file has appeared (anybody may have
+   * written it, so a sign-in shared with the terminal is then asked about once in a while only). Besides a person's Check now
+   * the only place where such a sign-in is asked about.
    */
-  async accountIds(
-    id: string,
-  ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined> {
-    const source = this.deps.catalog.emailSource(await this.deps.catalog.entry(id));
+  async readNewUsage(id: string, by: 'person' | 'file'): Promise<void> {
+    const { entries } = await this.deps.catalog.entries();
+    const entry = entries.find(candidate => candidate.id === id);
+    if (entry?.credential.store !== 'host') return await this.observeAll([id]);
+    await this.deps.status.readHostUsage(subjectOf(entry), by).finally(() => this.#forgetLists());
+  }
+
+  /**
+   * The two account ids this login signs a Claude ferret in as, from the login's own account file (`LoginKind.account`), for a
+   * login shared with the person's terminal from the terminal's own: `undefined` for a login with no such file (a key, a token, a proxy, Codex) or one that cannot be read.
+   */
+  async accountIds(id: string): Promise<ClaudeAccountIds | undefined> {
+    const entry = await this.deps.catalog.entry(id);
+    if (entry.resolution.store === 'host' && isKind(entry.resolution.harness, 'claude'))
+      return await this.deps.hostAccountIds?.().catch(() => undefined);
+    const source = this.deps.catalog.emailSource(entry);
     return source === undefined || this.deps.accountIds === undefined
       ? undefined
       : await this.deps.accountIds(source).catch(() => undefined);
@@ -839,16 +889,28 @@ export class FleetCredentialsService {
     return out;
   }
 
-  /** Inside Logins only: the trusted Ferrets launch hook shares Check now's work, never its caller standing. */
+  /**
+   * Inside Logins only: the trusted Ferrets launch hook shares Check now's work, never its caller standing. A start never
+   * reads what is left with the terminal's own sign-in: that is a person's press (or a login just added) and nothing else.
+   */
   async checkForLaunch(id: string): Promise<LoginView> {
+    return await this.#check(id, 'machine');
+  }
+
+  async #check(id: string, by: 'person' | 'machine'): Promise<LoginView> {
     const { entries } = await this.deps.catalog.entries();
     const entry = entries.find(candidate => candidate.id === id);
     if (entry === undefined) {
       throw new FleetCredentialRefusal('fleet_credential_unknown', `no login "${id}" exists on this machine`);
     }
-    const act = checkAct(entry);
+    const act = checkAct(entry, by);
     if (!act.available) throw new FleetCredentialRefusal('fleet_credential_unavailable', act.reason);
-    const view = await this.deps.status.checkNow(subjectOf(entry)).finally(() => this.#forgetLists());
+    const subject = subjectOf(entry);
+    const checked =
+      by === 'person' && entry.credential.store === 'host'
+        ? this.deps.status.readHostUsage(subject, 'person')
+        : this.deps.status.checkNow(subject);
+    const view = await checked.finally(() => this.#forgetLists());
     return this.#row(entry, view, await this.#emails(entries), entries);
   }
 
@@ -928,7 +990,7 @@ export class FleetCredentialsService {
    */
   async test(
     id: string,
-    consent: { readonly allowInference: boolean },
+    consent: { readonly allowInference: boolean; readonly half?: AddressedHalf | undefined },
     governance: CallerGovernance | undefined,
   ): Promise<LoginTestResult> {
     if (governance === undefined) {
@@ -948,7 +1010,14 @@ export class FleetCredentialsService {
     const presets = await environment.presets();
     const preset =
       entry.credential.preset === undefined ? undefined : presets.find(p => p.id === entry.credential.preset);
-    return await environment.test({ id, credential: entry.credential, preset }, consent);
+    if (consent.half === undefined)
+      return await environment.test({ id, credential: entry.credential, preset }, consent);
+    const alone = halfAlone(entry.credential, consent.half, preset);
+    if (alone === undefined)
+      throw new FleetCredentialRefusal('fleet_credential_unavailable', 'This login has no part for that tool.');
+    if (typeof alone === 'string')
+      return await environment.test({ id, credential: entry.credential, preset, part: true, noKey: alone }, consent);
+    return await environment.test({ id, credential: alone, preset, part: true }, consent);
   }
 
   /** The provider presets this machine offers (docs/provider-presets.md); none on a daemon without them. */
@@ -1014,10 +1083,26 @@ export class FleetCredentialsService {
   ): LoginView {
     const email = emails.get(entry.id);
     const status = view.status;
+    const harnesses = [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)];
+    const preset = environment?.presets.find(found => found.id === entry.credential.preset);
+    const offered = offeredFor({
+      harnesses,
+      catalog: preset?.catalog,
+      provider: entry.credential.provider,
+      ...(preset === undefined
+        ? {}
+        : {
+            // A login that stands at another address than its preset's gets no half by itself, so OpenCode is not offered for it.
+            opencodeHalf:
+              opencodeKeyAnswer(entry.credential).kind !== 'other-address' &&
+              (entry.credential.opencode !== undefined || preset.opencode !== undefined),
+          }),
+    });
     return LoginViewSchema.parse({
       id: entry.id,
       harness: harnessKey(entry.credential.harness),
-      harnesses: [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)],
+      harnesses,
+      ...(offered === undefined ? {} : { offeredFor: offered }),
       store: entry.credential.store,
       ...(email === undefined ? {} : { email }),
       ...(entry.credential.label === undefined ? {} : { label: entry.credential.label }),
@@ -1053,7 +1138,7 @@ export class FleetCredentialsService {
       // The login file's own words, as written: absent stays absent (no default), so Warden and onboarding read what the person said.
       ...(entry.credential.provider === undefined ? {} : { provider: entry.credential.provider }),
       signIn: signInAct(this.deps.catalog.signInTarget(entry)),
-      checkNow: checkAct(entry),
+      checkNow: checkAct(entry, 'person'),
       signOut: signOutSentence(entry, email, this.deps.machineName()),
       ...(environment === undefined || entry.credential.store !== 'environment'
         ? {}

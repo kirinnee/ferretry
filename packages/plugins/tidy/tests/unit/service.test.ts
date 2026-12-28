@@ -273,3 +273,39 @@ describe('TidyService.plan', () => {
     expect(read).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('TidyService.plan: a finished item waits for the owner’s Got it', () => {
+  const notice = (id: string, title: string) =>
+    ({ id, title, type: 'notice', raisedBy: 'agent', from: ME, state: 'open' }) as never;
+  const serviceWith = async (finishedAmong: ((refs: readonly string[]) => Promise<readonly string[]>) | undefined) => {
+    const { ferrets } = await setup();
+    const rows = [notice('A7', 'Result is in'), notice('A8', 'Another note')];
+    const asks = {
+      find: async () => ({ rows }),
+      show: async () => undefined,
+      close: async () => undefined,
+      ...(finishedAmong === undefined ? {} : { finishedAmong }),
+    } as never;
+    return new TidyService({ ferrets, asks, board: () => board() });
+  };
+  const keeps = (result: Awaited<ReturnType<TidyService['plan']>>): string[] =>
+    result.ok ? result.plan.keep.map(k => `${(k as { id: string }).id}:${k.code}`) : [];
+
+  test('an own open notice the Asks port names as finished is KEPT with the finished code; the other is judged as before', async () => {
+    const asked: string[][] = [];
+    const service = await serviceWith(async refs => {
+      asked.push([...refs]);
+      return refs.filter(ref => ref === 'A7');
+    });
+    const result = await service.plan(ME);
+    expect(asked).toEqual([['A7', 'A8']]);
+    expect(keeps(result)).toContain('A7:finished');
+    expect(keeps(result)).not.toContain('A8:finished');
+  });
+
+  test('an Asks port with no finishedAmong breaks nothing: no item is finished', async () => {
+    const result = await (await serviceWith(undefined)).plan(ME);
+    expect(result.ok).toBe(true);
+    expect(keeps(result).some(entry => entry.endsWith(':finished'))).toBe(false);
+  });
+});

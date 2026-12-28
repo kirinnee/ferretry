@@ -111,6 +111,142 @@ describe('the pinned-archive install any plugin can use', () => {
     ]);
     expect(text(w.files.get(DESTINATION))).toBe('new program');
   });
+  test('a line that breaks, before or in the middle, is said in our own words, never the runtime’s, and nothing is written', async () => {
+    const raw = 'ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true`';
+    const broken = await world(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: controller => controller.enqueue(body.slice(0, 7)),
+            pull: controller => controller.error(new Error(raw)),
+          }),
+        ),
+    );
+    expect(await installPinnedArchive(broken.kernel, options(broken))).toEqual({
+      installed: false,
+      sentence: 'Tool could not be installed: the connection broke off during the download. Try again.',
+    });
+    const away = await world(() => {
+      throw new Error(raw);
+    });
+    expect(await installPinnedArchive(away.kernel, options(away))).toEqual({
+      installed: false,
+      sentence: 'Tool could not be downloaded: its server was not reached. Check the connection and try again.',
+    });
+    for (const w of [broken, away]) expect(text(w.files.get(DESTINATION))).toBe('existing');
+  });
+  test('tells how far the download is after every chunk (received, then the total the pin names), and a throwing listener never stops the install', async () => {
+    const parts = [body.slice(0, 7), body.slice(7, 15), body.slice(15)];
+    const stream = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const part of parts) controller.enqueue(part);
+            controller.close();
+          },
+        }),
+      );
+    const told: [number, number][] = [];
+    const w = await world(stream);
+    expect(
+      await installPinnedArchive(w.kernel, {
+        ...options(w),
+        onBytes: (received, total) => void told.push([received, total]),
+      }),
+    ).toEqual({ installed: true });
+    expect(told).toEqual([
+      [7, body.byteLength],
+      [15, body.byteLength],
+      [body.byteLength, body.byteLength],
+    ]);
+    const w2 = await world(stream);
+    expect(
+      await installPinnedArchive(w2.kernel, {
+        ...options(w2),
+        onBytes: () => {
+          throw new Error('a surface that cannot show the number');
+        },
+      }),
+    ).toEqual({ installed: true });
+  });
+  describe('one redirect to a host the pin names', () => {
+    const LANDS_ON = ['files.example.test'];
+    const SIGNED = 'https://files.example.test/tool?signature=a-signed-address';
+    const hop = (location: string) => new Response(null, { status: 302, headers: { location } });
+    const run = async (answers: readonly (() => Response)[], landsOn: readonly string[] | undefined = LANDS_ON) => {
+      let at = 0;
+      const w = await world(() => (answers[at++] ?? (() => new Response(null, { status: 500 })))());
+      const done = await installPinnedArchive(w.kernel, {
+        ...options(w),
+        pin: { ...w.pin, ...(landsOn === undefined ? {} : { landsOn }) },
+      });
+      return { w, done, asked: w.requested.map(String) };
+    };
+    const good = () => new Response(body as unknown as BodyInit);
+
+    test('is followed once, and the size and the sum still decide', async () => {
+      const { w, done, asked } = await run([() => hop(SIGNED), good]);
+      expect(done).toEqual({ installed: true });
+      expect(asked).toEqual([w.pin.url, SIGNED]);
+      const wrong = await run([
+        () => hop(SIGNED),
+        () => new Response(new TextEncoder().encode('synthetic archive bytez') as unknown as BodyInit),
+      ]);
+      expect(wrong.done).toEqual({ installed: false, sentence: expect.stringContaining('thrown away') });
+      expect(text(wrong.w.files.get(DESTINATION))).toBe('existing');
+    });
+
+    test('a second hop is refused, and its address is asked by nobody', async () => {
+      const { w, done, asked } = await run([() => hop(SIGNED), () => hop(SIGNED), good]);
+      expect(done).toEqual({ installed: false, sentence: expect.stringContaining('redirected away') });
+      expect(asked).toEqual([w.pin.url, SIGNED]);
+      expect(w.tar).toEqual([]);
+    });
+
+    test.each([
+      ['plain http', 'http://files.example.test/tool'],
+      ['another host', 'https://elsewhere.example.test/tool'],
+      ['a host that only ends alike', 'https://evil-files.example.test/tool'],
+      ['a host that only begins alike', 'https://files.example.test.evil.test/tool'],
+      ['another port', 'https://files.example.test:8443/tool'],
+      ['a name and a password in it', 'https://someone:word@files.example.test/tool'],
+      ['a relative address', '/tool'],
+      ['no address', ''],
+    ])('%s is refused before it is asked', async (_name, location) => {
+      const { w, done, asked } = await run([() => hop(location), good]);
+      expect(done).toEqual({ installed: false, sentence: expect.stringContaining('redirected away') });
+      expect(asked).toEqual([w.pin.url]);
+      expect(text(w.files.get(DESTINATION))).toBe('existing');
+    });
+
+    test('without the option every redirect is refused, as for every other program', async () => {
+      const { w, done, asked } = await run([() => hop(SIGNED), good], []);
+      expect(done.installed).toBe(false);
+      expect(asked).toEqual([w.pin.url]);
+    });
+
+    test('the second address can be a signed one: no sentence carries it, a failed connection included', async () => {
+      const { done } = await run([
+        () => hop(SIGNED),
+        () => {
+          throw new Error(`could not connect to ${SIGNED}`);
+        },
+      ]);
+      expect(done).toEqual({
+        installed: false,
+        sentence: 'Tool could not be downloaded: the server that holds the file was not reached.',
+      });
+    });
+  });
+
+  test('a bare program (the download is the program itself) never meets tar', async () => {
+    const w = await world(() => new Response(body as unknown as BodyInit));
+    const pin = { ...w.pin, bare: true as const };
+    expect(await installPinnedArchive(w.kernel, { ...options(w), pin })).toEqual({ installed: true });
+    expect(w.tar).toEqual([]);
+    expect(text(w.files.get(DESTINATION))).toBe('synthetic archive bytes');
+  });
+
   test('a wrong hash, an overrun, a redirect or a 503 each leave the existing file and never reach tar', async () => {
     const served: (() => Response)[] = [
       () => new Response(new TextEncoder().encode('synthetic archive bytez') as unknown as BodyInit),

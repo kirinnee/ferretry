@@ -1,0 +1,31 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "plugins": {
+        "additionalProperties": {
+          "enum": ["on", "off"],
+          "type": "string"
+        },
+        "default": {},
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "simple": {
+        "enum": ["on", "off"],
+        "type": "string"
+      },
+      "work": {
+        "enum": ["on", "off"],
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "plugins.yaml",
+  "x-kind": "file"
+}

@@ -79,7 +79,7 @@ async function world(shape: Shape = {}) {
         },
         resubmit: async () => (await ledger.list(F1)).find(row => row.sendId === 'send-1')!,
       },
-      notifier: { notify: async () => {} },
+      notifier: { notify: async () => {}, arrived: async () => {} },
       alarm: { stuck: async () => {} },
       scheduler: { schedule: () => {}, cancelAll: () => {} },
       roster: { sessions: () => [] },

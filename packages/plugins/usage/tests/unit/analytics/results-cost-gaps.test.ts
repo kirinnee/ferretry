@@ -140,6 +140,39 @@ describe('a group with some sessions unpriced', () => {
     should(row!.costGaps).deepEqual({ transcript_unresolved: 2 });
   });
 
+  it('should count the floors by reason and keep the cost whole: a floor is a number, not a gap', () => {
+    // Arrange
+    const records = [
+      session('a'),
+      session('b', { costFloor: 'long_prompt' }),
+      session('c', { costFloor: 'long_prompt' }),
+      session('d', { costFloor: 'price_changed' }),
+      unpriced('e', 'transcript_damaged'),
+    ];
+
+    // Act
+    const [row] = aggregate(records, 'sum by (model)');
+
+    // Assert: four stated costs (two are not floors), one gap, three floors.
+    should(row!.costFloors).deepEqual({ long_prompt: 2, price_changed: 1 });
+    should(row!.costGaps).deepEqual({ transcript_damaged: 1 });
+    should(row!.equivalentApiCostUsdMicros).deepEqual({ value: null, known: 4, total: 5, knownSum: 4_000 });
+  });
+
+  it('should count a session whose whole count is a floor beside the price floors, once each', () => {
+    const [row] = aggregate(
+      [session('a', { atLeast: true }), session('b', { atLeast: true, costFloor: 'long_prompt' }), session('c')],
+      'sum by (model)',
+    );
+    should(row!.costFloors).deepEqual({ counted_at_least: 1, long_prompt: 1 });
+    should(row!.equivalentApiCostUsdMicros).deepEqual({ value: 3_000, known: 3, total: 3 });
+  });
+
+  it('should state no floors when every cost is exact', () => {
+    const [row] = aggregate([session('a'), session('b')], 'sum by (model)');
+    should(row!.costFloors).be.undefined();
+  });
+
   it('should leave an average partial with no bound, because a partial mean is not a bound', () => {
     // Arrange
     const records = [session('a'), unpriced('b', 'transcript_damaged')];

@@ -99,6 +99,27 @@ export interface ConversationRowEntry {
    * is a send a ferret made.
    */
   readonly tools?: readonly ConversationRowToolCall[];
+  /**
+   * The commands of this `tool` row that ask for a card (`fy show …`, `fy setting set …`), in the order they stand, for the
+   * plugin that draws it. Unlike `tools` they are found inside a mixed script too, so ONLY their own words are offered:
+   * never the script, another command or what was printed. A ferret wrote the words: check each one against your own list,
+   * read the present state yourself, and act only on the person's press. Absent when the row has none.
+   */
+  readonly fyCommands?: readonly ConversationRowFyCommand[];
+}
+
+/** One `fy` command that asks for a card, as its checked words. */
+export interface ConversationRowFyCommand {
+  /** Stable across re-reads, and one per command: the call's key and the command's place in its script. */
+  readonly key: string;
+  /** ISO instant the call started, when known. */
+  readonly ts?: string;
+  /** Everything after `fy`, exactly as it was typed; a command with a word the shell would expand is not offered. */
+  readonly words: readonly string[];
+  /** The script was this command and no other. */
+  readonly alone: boolean;
+  /** How the whole SCRIPT stands: `failed` proves that this command failed only when it was `alone`. */
+  readonly state: 'running' | 'ended' | 'failed';
 }
 
 /** One shell command a `tool` row ran, as far as a contributor may rely on it. */
@@ -138,6 +159,16 @@ export interface ConversationRowProps {
 export interface ConversationRowBodyProps extends ConversationRowProps {
   /** True while the message is the person's own send that has not landed yet. */
   readonly onItsWay?: boolean;
+  /**
+   * Who WROTE the text, when it is not the person: `'board'` is the Board's own message to the ferret (from the send's own record, never from
+   * the words). A panel reads such a text only with the one reader that is for it, and returns `fallback` for anything else.
+   */
+  readonly by?: 'board';
+  /**
+   * With `by`: a function that returns the whole row, drawn the way the person's own message is drawn, around the body a panel drew
+   * (a React node, opaque here). A panel calls it ONLY for a text it recognises in full; otherwise it returns `fallback`, the row as the chat draws it.
+   */
+  readonly frame?: (body: unknown) => unknown;
   /**
    * The plain words, already drawn by the chat (a React node, opaque here: a contract imports no React): a panel returns
    * it as it is for a message it does not recognise.
@@ -192,6 +223,8 @@ export interface ConversationSendAcceptance {
  * attachment, no pack or sent-message record.
  */
 export interface ConversationAboveComposerProps {
+  /** The agenda item this box answers, where it stands on an item's page; absent in the ferret's own chat. */
+  readonly item?: string;
   /** The transcript rows on screen, in the same redacted shape the row slots get. */
   readonly rows: readonly ConversationRowEntry[];
   /**

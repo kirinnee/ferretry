@@ -39,6 +39,12 @@ describe('NotificationFilterSettingsView', () => {
     expect(switches.filter(toggle => toggle.props['aria-checked'] === true)).toHaveLength(5);
   });
 
+  it('says on the face of "Needs you" that a request still rings, not only in its hover', () => {
+    const { renderer } = view();
+    const lines = renderer.root.findAllByType('span').flatMap(span => span.children);
+    expect(lines).toContain('A plan or a question waits. Requests still ring.');
+  });
+
   it('flips exactly the category switch that was pressed', () => {
     const { calls, renderer } = view();
     const failedToggle = renderer.root

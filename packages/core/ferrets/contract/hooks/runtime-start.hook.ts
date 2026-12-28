@@ -14,6 +14,8 @@ export type RuntimeStartResolution =
       readonly model?: string;
       /** The runtime is derived from its login (no runtime file holds the name), so the name follows whichever login now derives it. */
       readonly derived?: true;
+      /** A file under this derived runtime's name waits for the owner's yes: it may give the name another login. */
+      readonly waiting?: true;
       /** Its stored name, when the start called it by the name its owner gave it: the record keeps the one that never changes. */
       readonly runtime?: string;
     }

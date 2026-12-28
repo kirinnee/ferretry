@@ -24,6 +24,7 @@ import {
   fakeLoginChanges,
   fakeLoginEnvImport,
   fakeLogins,
+  sampleLogin,
 } from '../../../../../plugins/logins/contract/testing/index.ts';
 import { deviceStanding, StandInAdmission } from '../../../contract/testing/index.ts';
 import { judgeLooseningWrite } from '../../../daemon/lib/policy/config-judge.ts';
@@ -87,7 +88,11 @@ function phone() {
   return { proof, standing };
 }
 
-async function machine(): Promise<{ host: TestHost; proof: { fresh: number; taken: number }; asked: string[] }> {
+/** `login`: one that is here already. */
+async function machine(login?: {
+  readonly id: string;
+  readonly signedIn: boolean;
+}): Promise<{ host: TestHost; proof: { fresh: number; taken: number }; asked: string[] }> {
   const world = await fleetWorld();
   const person = world.person;
   await writeFile(join(person, '.claude', 'CLAUDE.md'), 'Be kind to Claude.\n');
@@ -111,18 +116,28 @@ async function machine(): Promise<{ host: TestHost; proof: { fresh: number; take
       return verdict;
     },
   });
+  const { status } = sampleLogin('any');
+  const here =
+    login === undefined
+      ? []
+      : [
+          sampleLogin(login.id, {
+            store: 'ferretry',
+            ...(login.signedIn ? {} : { status: { ...status, word: 'needs_sign_in' as never } }),
+          }),
+        ];
   const host = await testHost({
     // Codex's half too: a host scan reads both harnesses' kits and refuses when either plugin is absent.
     plugins: [overRealRoots, half('claude-code'), half('codex')],
     fakes: {
       ferrets: new FakeFerrets(),
-      logins: fakeLogins([]),
+      logins: fakeLogins(here),
       loginChanges: fakeLoginChanges(),
       loginEnvImport: fakeLoginEnvImport(),
       vault: new FakeVault(),
     },
     gate,
-    config: {},
+    config: login === undefined ? {} : { logins: { [login.id]: { harness: 'claude-code', store: 'ferretry' } } },
     ownerHome: person,
     executables: ['/fixture/bin/claude'],
     searchPath: '/fixture/bin',
@@ -190,5 +205,29 @@ describe('C59 O5-10b a remote device imports Claude Code as ONE act on one passk
     expect(asked.filter(line => !line.endsWith(' apply'))).toEqual([]);
     // The first press's refusal is the only line: the applied import says nothing more.
     expect(notApplied(host)).toHaveLength(1);
+  });
+
+  test('a login here with the name the import would take: its runtime keeps the name, and the import asks and lands as always', async () => {
+    // Signed in, the login has its own runtime of that name, so the import takes the next free one. Signed out, it has none: the
+    // name is free but still the login's, which the one passkey of the import covers.
+    for (const [signedIn, file] of [
+      [true, 'runtimes/claude-default-2.yaml'],
+      [false, 'runtimes/claude-default.yaml'],
+    ] as const) {
+      const { host, proof, asked } = await machine({ id: 'claude-default', signedIn });
+      const id = await stage(host);
+      const first = await host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { body: {} });
+      expect(first.status).toBe(403);
+      expect(first.json<{ error: string }>().error).toStartWith(
+        'to import this setup from this device, confirm with a passkey',
+      );
+
+      proof.fresh = 1;
+      const applied = await host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { body: {} });
+      expect([applied.status, applied.status === 200 ? '' : applied.body]).toEqual([200, '']);
+      expect(written(host).filter(path => path.startsWith('runtimes/'))).toEqual([file]);
+      expect(asked.filter(line => line.startsWith('runtimes/'))).toEqual(signedIn ? [] : [`${file} apply`]);
+      expect(proof.taken).toBe(1);
+    }
   });
 });

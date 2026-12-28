@@ -5,11 +5,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
-import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
+import { NeedsBoard, publishRequestCards, useNeeds, useNeedsTotal } from '@ferretry/app';
 import { ensureDom, interact as act, type Mounted } from '@ferretry/app/testing';
 import { createAgendaHomeNeedsPanel } from '../../../app/views/agenda-home-needs-panel.tsx';
 import { HOME_NEEDS_CAP, homeNeedLines, homeNeedsAnswer } from '../../../app/lib/home-needs.ts';
-import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { askWorld, machineRow, page, row, sortedPages } from '../../support/app/ask-world.ts';
 import {
   AGENDA_SCREENS,
   click,
@@ -20,6 +20,7 @@ import {
   tableOf,
 } from '../../support/app/agenda-mount.tsx';
 import { ME_QUERY } from '../../../app/lib/ask-find.ts';
+import { readWaiting } from '../../../app/lib/waiting-lists.ts';
 
 ensureDom();
 
@@ -36,6 +37,12 @@ const Total = () => {
   return <output data-total={`${String(count)}|${reading ? 'reading' : 'read'}|${failed.join(',')}`} />;
 };
 
+/** Asks' own place on the page, saying what a test wants it to say. */
+const Cards = ({ said }: { readonly said: number | undefined }) => {
+  useNeeds('asks.home-needs', said);
+  return null;
+};
+
 const draw = async (
   rows: ReturnType<typeof row>[],
   configure?: (world: ReturnType<typeof askWorld>) => void,
@@ -47,6 +54,8 @@ const draw = async (
     /** The later pages the machine serves, by cursor. */
     readonly pages?: Record<string, ReturnType<typeof page>>;
     readonly firstNext?: string;
+    /** What Asks' own place on the page says, when it is there. */
+    readonly cards?: number | undefined;
   } = {},
 ) => {
   const world = askWorld({ '': page(rows, options.firstNext ?? null), ...options.pages });
@@ -69,6 +78,7 @@ const draw = async (
   mounted = await mountShell(
     <NeedsBoard>
       <Total />
+      {'cards' in options ? <Cards said={options.cards} /> : null}
       <Panel />
     </NeedsBoard>,
     AGENDA_SCREENS,
@@ -91,6 +101,31 @@ const settle = async (): Promise<void> => {
 const name = (ferret: string): string => ({ 'ferret-1': 'Ms-98', 'ferret-2': 'Zoe' })[ferret] ?? ferret;
 
 describe('the lines Agenda draws', () => {
+  it('puts the machine’s questions before its notices, though a notice is newer', () => {
+    const own = (n: number, over = {}) => row(n, { from: undefined, ...over });
+    const lines = homeNeedLines(
+      [
+        own(1, { type: 'notice', title: 'Nothing to do here', at: '2026-12-09T12:00:00.000Z' }),
+        own(2, { type: 'choice', title: 'Pick a disk', at: '2026-12-09T09:00:00.000Z' }),
+        own(3, { type: 'choice', title: 'Pick a disk too', at: '2026-12-09T09:00:00.000Z' }),
+      ],
+      name,
+    );
+    expect(lines.map(line => line.title)).toEqual(['Pick a disk', 'Pick a disk too', 'Nothing to do here']);
+  });
+
+  it('draws a notice of the machine only while it waits for a Got it: told, older and seen ones are under Updates and Done', () => {
+    const own = (n: number, noticeAs: 'counts' | 'told' | 'seen' | 'old') =>
+      row(n, { from: undefined, type: 'notice', noticeAs, title: noticeAs });
+    const lines = homeNeedLines([own(1, 'counts'), own(2, 'told'), own(3, 'seen'), own(4, 'old')], name);
+    expect(lines.map(line => [line.title, line.tone])).toEqual([['counts', 'accent']]);
+  });
+
+  it('has Look, not Answer, for a ferret that only told something', () => {
+    const lines = homeNeedLines([row(1, { type: 'notice', noticeAs: 'counts', title: 'It is live' })], name);
+    expect(lines.map(line => [line.why, line.act])).toEqual([['It is live', 'Look']]);
+  });
+
   it('is one line per ferret, naming its oldest ask and how many more', () => {
     const lines = homeNeedLines(
       [
@@ -103,7 +138,7 @@ describe('the lines Agenda draws', () => {
     );
     expect(lines.map(line => [line.title, line.why, line.act])).toEqual([
       ['Zoe', 'Approve it', 'Answer'],
-      ['Ms-98', '2 questions. Pick a size', 'Answer'],
+      ['Ms-98', '2 waiting. Pick a size', 'Answer'],
     ]);
   });
 
@@ -111,7 +146,29 @@ describe('the lines Agenda draws', () => {
     const rows = Array.from({ length: 6 }, (_, at) => row(at + 1, { from: `ferret-${String(at + 1)}` }));
     const lines = homeNeedLines(rows, ferret => ferret);
     expect(lines).toHaveLength(HOME_NEEDS_CAP + 1);
-    expect(lines.at(-1)).toMatchObject({ title: '2 more ferrets ask you', act: 'Open Agenda', to: { kind: 'agenda' } });
+    expect(lines.at(-1)).toMatchObject({ title: '2 more ferrets ask you', act: 'Open Inbox', to: { kind: 'agenda' } });
+  });
+
+  it('says "1 more ferret asks you" for a single one over the cap', () => {
+    const rows = Array.from({ length: 5 }, (_, at) => row(at + 1, { from: `ferret-${String(at + 1)}` }));
+    expect(homeNeedLines(rows, ferret => ferret).at(-1)?.title).toBe('1 more ferret asks you');
+  });
+
+  it('says "1 more notice waits for you" for a single one over the cap', () => {
+    const own = (n: number) => row(n, { from: undefined, type: 'notice' });
+    expect(homeNeedLines([1, 2, 3, 4, 5].map(own), name).at(-1)?.title).toBe('1 more notice waits for you');
+  });
+
+  it('gives no exact number, and never ends in silence, when more pages wait behind the rows', () => {
+    const last = (rows: Parameters<typeof homeNeedLines>[0]) =>
+      homeNeedLines(rows, name, { loginsDraws: false, wardenDraws: true, cut: true }).at(-1)?.title;
+    const ferret = (n: number) => row(n, { from: `ferret-${String(n)}` });
+    const notice = (n: number) => row(n, { from: undefined, type: 'notice' });
+    expect(last([1, 2, 3, 4, 5].map(ferret))).toBe('1+ more ferrets ask you');
+    expect(last([1, 2, 3, 4, 5].map(notice))).toBe('1+ more notices wait for you');
+    expect(last([ferret(1)])).toBe('More waits in the Inbox');
+    // Nothing drawn: the panel looks further by itself before anyone says anything.
+    expect(last([])).toBeUndefined();
   });
 
   it('draws the machine’s own notices, never Warden’s, cut on the same cap', () => {
@@ -193,6 +250,26 @@ describe('a ferret’s sign-in that waits for the person', () => {
     expect(homeNeedLines(typed, name).map(line => line.key)).toEqual(['machine:A3']);
   });
 
+  it('opens that very item on the machine’s own board for a Look on an item of the machine itself', () => {
+    const own = row(3, {
+      title: 'Type the code',
+      from: undefined,
+      type: 'input',
+      raiser: 'vault',
+      about: { kind: 'machine' },
+    });
+    expect(homeNeedLines([own], name)[0]).toMatchObject({
+      key: 'machine:A3',
+      act: 'Look',
+      to: { kind: 'ask', ferret: 'machine-agenda', ask: 'A3' },
+    });
+    // A sign-in that names no ferret opens its own item too, not the list.
+    expect(homeNeedLines([signIn(4, { from: undefined, about: { kind: 'machine' } })], name)[0]).toMatchObject({
+      key: 'sign-in:A4',
+      to: { kind: 'ask', ferret: 'machine-agenda', ask: 'A4' },
+    });
+  });
+
   it('is still said after the notice was put away while the code waits, by its small agenda', () => {
     expect(homeNeedLines([small(2)], name).map(line => [line.key, line.title])).toEqual([
       ['machine:A2', 'GitHub sign-in'],
@@ -262,7 +339,7 @@ describe('the panel', () => {
     const view = await draw(Array.from({ length: 6 }, (_, at) => row(at + 1, { from: `ferret-${String(at + 1)}` })));
     expect(view.titles()).toHaveLength(HOME_NEEDS_CAP + 1);
     expect(view.total()).toBe(`${String(HOME_NEEDS_CAP + 1)}|read|`);
-    await click(view.root, { text: 'Open Agenda' });
+    await click(view.root, { text: 'Open Inbox' });
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
@@ -348,17 +425,126 @@ describe('the panel', () => {
     expect(view.total()).toBe('0|read|questions');
   });
 
-  it('adds NO request when the list was already read, and asks once when nobody has', async () => {
+  it('adds NO call when the two lists were already read, and asks once for each when nobody has', async () => {
     const readOnce = await draw([row(1, { from: 'ferret-1' })], undefined, async table => {
-      await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
+      await readWaiting(table.runtime.store, table.runtime.connection.daemonId, table.runtime.client);
     });
-    expect(listRequests(readOnce.table)).toBe(1);
+    expect(listRequests(readOnce.table)).toBe(2);
     expect(readOnce.titles()).toEqual(['Ms-98']);
     await mounted?.unmount();
     const unread = await draw([row(1, { from: 'ferret-1' })]);
-    expect(listRequests(unread.table)).toBe(1);
+    expect(listRequests(unread.table)).toBe(2);
     // It never asks for the ferret names itself, and a first page that draws a line walks no further.
     expect(unread.table.routes.filter(route => route === 'GET /v1/ferrets')).toHaveLength(0);
+  });
+});
+
+describe('a Request nobody else on the page says (the machine keeps Requests in a list of their own)', () => {
+  const COMMAND = machineRow(1, 'conversation', 'conversation.prompt:p:permission:ferret-1:x', {
+    type: 'permission',
+    title: 'Run the watering script',
+    from: 'ferret-1',
+    about: { kind: 'ferret', ref: 'ferret-1' },
+  });
+  const PAID = machineRow(2, 'create', 'create-spend:x', {
+    type: 'permission',
+    title: 'Make one picture for 4 cents?',
+    from: 'ferret-2',
+    about: { kind: 'ferret', ref: 'ferret-2' },
+  });
+  const MOVE = machineRow(3, 'warden', 'f.ferret-2.warden-auto-move:x', {
+    type: 'permission',
+    title: 'Move Zoe to Claude 2?',
+    from: undefined,
+    about: { kind: 'ferret', ref: 'ferret-2' },
+  });
+  const SIGNED_OUT = machineRow(4, 'git-accounts', 'git-accounts.signed-out:x', {
+    type: 'notice',
+    title: 'GitHub @garden needs signing in',
+    from: undefined,
+  });
+  const PASSWORD = machineRow(5, 'vault', 'vault.input:x', {
+    type: 'input',
+    title: 'Type the garden password',
+    from: 'ferret-1',
+    about: { kind: 'ferret', ref: 'ferret-1' },
+  });
+  type Rows = ReturnType<typeof row>[];
+  const drawn = async (rows: Rows, options: Parameters<typeof draw>[3] = {}) =>
+    await draw(
+      [],
+      world => {
+        world.daemon.pagesFor = sortedPages(() => rows);
+      },
+      undefined,
+      options,
+    );
+  afterEach(() => publishRequestCards(DAEMON, []));
+
+  it.each([
+    ['a command to allow', COMMAND, 'Ms-98', '/agenda/ferret-1/A1'],
+    ['a paid call', PAID, 'Zoe', '/agenda/ferret-2/A2'],
+    ['a move the Warden proposes', MOVE, 'Move Zoe to Claude 2?', '/agenda/ferret-2/A3'],
+  ])('%s is a line with its Answer, so the page is no all-clear', async (_what, request, title, path) => {
+    expect(request.request).toBe('own');
+    const view = await drawn([request], { cards: 0 });
+    expect(view.titles()).toEqual([title]);
+    expect(view.total()).toBe('1|read|');
+    await click(view.root, { text: 'Answer' });
+    expect(here()).toBe(`/d/${DAEMON}${path}`);
+  });
+
+  it('a GitHub account that is signed out is a line too: its own place is silent while the Agenda is on', async () => {
+    const view = await drawn([SIGNED_OUT], { cards: 0 });
+    expect(view.titles()).toEqual(['GitHub @garden needs signing in']);
+  });
+
+  it('a password to type has a card, so it is said once, by Asks: with an item of the same ferret only the item is here', async () => {
+    publishRequestCards(DAEMON, ['A5']);
+    const alone = await drawn([PASSWORD], { cards: 1 });
+    expect(alone.titles()).toEqual([]);
+    expect(alone.total()).toBe('1|read|');
+    await mounted?.unmount();
+    const both = await drawn([PASSWORD, row(6, { title: 'Pick a colour', from: 'ferret-1' })], { cards: 1 });
+    expect(both.titles()).toEqual(['Ms-98']);
+    expect(both.whys()).toEqual(['Pick a colour']);
+  });
+
+  it('waits for Asks to say which have a card: no line that would go again, and no all-clear', async () => {
+    const view = await drawn([PASSWORD], { cards: undefined });
+    expect(view.titles()).toEqual([]);
+    expect(view.total()).toBe('0|reading|');
+  });
+
+  it('is no all-clear while one of the two lists is not read, and says so when one failed', async () => {
+    const open = async (requests: 'hang' | 'refuse', rows: Rows) =>
+      await draw([], world => {
+        const lists = sortedPages(() => rows);
+        const client = world.client.bind(world);
+        world.daemon.pagesFor = query => {
+          if (query.requests === 'only' && requests === 'refuse')
+            throw Object.assign(new Error('refused'), { status: 500, code: 'refused' });
+          return lists(query);
+        };
+        if (requests === 'hang')
+          (world as { client: typeof world.client }).client = () => {
+            const made = client();
+            const conditional = made.conditional as (...args: unknown[]) => Promise<unknown>;
+            return {
+              ...made,
+              conditional: (async (...args: unknown[]) =>
+                (args[2] as { query?: Record<string, string> } | undefined)?.query?.requests === 'only'
+                  ? await new Promise(() => undefined)
+                  : await conditional(...args)) as typeof made.conditional,
+            };
+          };
+      });
+    expect((await open('hang', [])).total()).toBe('0|reading|');
+    await mounted?.unmount();
+    const item = await open('hang', [row(6, { title: 'Pick a colour', from: 'ferret-1' })]);
+    expect([item.titles(), item.total()]).toEqual([['Ms-98'], '1|reading|']);
+    await mounted?.unmount();
+    expect((await open('refuse', [])).total()).toBe('0|read|questions');
   });
 });
 
@@ -389,6 +575,20 @@ describe('what Warden draws and what it does not (round 4)', () => {
     expect(lines.map(line => [line.title, line.to])).toEqual([['Close this card?', { kind: 'agenda' }]]);
   });
 
+  it('says "1 more approval waits for you" for a single one over the cap', () => {
+    const lines = homeNeedLines(
+      Array.from({ length: 5 }, (_, at) =>
+        warden(at + 1, {
+          title: `Move ${String(at)}?`,
+          type: 'permission',
+          about: { kind: 'ferret', ref: 'ferret-1' },
+        }),
+      ),
+      name,
+    );
+    expect(lines.at(-1)?.title).toBe('1 more approval waits for you');
+  });
+
   it('cuts the approvals at four and says how many more wait', () => {
     const lines = homeNeedLines(
       Array.from({ length: 6 }, (_, at) =>
@@ -401,7 +601,7 @@ describe('what Warden draws and what it does not (round 4)', () => {
       name,
     );
     expect(lines).toHaveLength(HOME_NEEDS_CAP + 1);
-    expect(lines.at(-1)).toMatchObject({ title: '2 more approvals wait for you', act: 'Open Agenda' });
+    expect(lines.at(-1)).toMatchObject({ title: '2 more approvals wait for you', act: 'Open Inbox' });
   });
 
   it('counts an approval of Warden’s on the page, and answers it from the line', async () => {
@@ -513,10 +713,10 @@ describe('an answer kept from an earlier visit is not "now" (round 4)', () => {
 
   it('a read within a few seconds counts as now: no second read, a plain number', async () => {
     const view = await draw([row(1, { title: 'Pick a colour', from: 'ferret-1' })], undefined, async table => {
-      await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
+      await readWaiting(table.runtime.store, table.runtime.connection.daemonId, table.runtime.client);
     });
     expect(view.total()).toBe('1|read|');
-    expect(listRequests(view.table)).toBe(1);
+    expect(listRequests(view.table)).toBe(2);
   });
 
   it('says so in the answer: a number from an old read is reading with its lines', () => {

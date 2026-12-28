@@ -45,6 +45,8 @@ export function codexLaunchSettingsRecord(
   runtime?: string,
   sqlite?: CodexLaunchSettingsRecord['sqlite'],
   channel?: CodexLaunchSettingsRecord['channel'],
+  /** The flags of the login's own provider this launch gets, when it has one: part of what the launch runs under. */
+  provider?: readonly string[],
 ): CodexLaunchSettingsRecord {
   const document = settingsDocument(items);
   const flags = settingsFlags(items);
@@ -57,7 +59,14 @@ export function codexLaunchSettingsRecord(
       'permission-mode': fingerprint(permissionMode),
       'fixed-layer': fingerprint(codexFixedArguments(permissionMode, FOLDER_STAND_IN)),
       // The flags are part of what the item runs the launch under; a document with none keeps the digest it always had.
-      settings: fingerprint(flags.length === 0 ? document : { document, flags }),
+      // A provider of the login is part of it too; with none, the fingerprint is the one it always was, to the byte (no ferret is told to restart).
+      settings: fingerprint(
+        provider === undefined
+          ? flags.length === 0
+            ? document
+            : { document, flags }
+          : { document, ...(flags.length === 0 ? {} : { flags }), provider },
+      ),
       // An ordered list, not a name-keyed object: the order is the merge order, and a reorder changes the hooks.json.
       hooks: fingerprint(hooks.map(([name, item]) => [name, item.hooks])),
     },

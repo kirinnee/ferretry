@@ -299,7 +299,7 @@ describe('several ferret messages handed over through one file', () => {
     attachments: [{ filename: 'log.txt', mime: 'text/plain' }],
   };
 
-  it("draws one peer row per message, in order, each with its sender and label, and never a bubble of the reader's own", async () => {
+  it("draws one peer row per message, in order, each with its sender and, for a blocker, its label, and never a bubble of the reader's own", async () => {
     const handoffs = source();
     const view = await mount(inSession(handoffs.value));
     await interact(() => handoffs.pending[0]?.resolve(combined));
@@ -309,8 +309,11 @@ describe('several ferret messages handed over through one file', () => {
       ['rhett', 'message'],
       ['sada', 'question'],
     ]);
-    expect(rows.map(row => row.querySelector('[data-peer-label]')?.getAttribute('data-peer-label'))).toEqual([
-      'action',
+    expect(
+      rows.map(row => row.querySelector('[data-peer-label]')?.getAttribute('data-peer-label') ?? undefined),
+    ).toEqual([
+      // Only a blocker says its label: action and fyi say nothing.
+      undefined,
       'blocker',
     ]);
     expect(rows[0]?.textContent).toContain('the first message');

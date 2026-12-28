@@ -60,6 +60,14 @@ const worktreeQueries: readonly (readonly Arg[])[] = [
   ['worktree', 'list', '--porcelain', '-z'],
   ['rev-parse', '--verify', 'HEAD'],
   ['symbolic-ref', '--quiet', 'HEAD'],
+  [
+    'rev-parse',
+    '--path-format=absolute',
+    '--is-inside-work-tree',
+    '--show-toplevel',
+    '--absolute-git-dir',
+    '--git-common-dir',
+  ],
   ['rev-parse', '--is-inside-work-tree'],
   ['rev-parse', '--path-format=absolute', '--show-toplevel'],
   ['rev-parse', '--absolute-git-dir'],
@@ -87,6 +95,30 @@ export const WORKTREE_GIT_READS = [
   ...shapes(worktreeQueries),
   ...shapes(worktreeQueries, ['--git-dir=.']),
   ...shapes(worktreeQueries, [{ prefix: '--git-dir=' }, '--work-tree=.']),
+];
+
+/**
+ * What the file reader asks Git before it serves ONE file on a read-only root: is this a repository, has it a commit, and does Git
+ * ignore this name. The names travel on stdin, so no shape has an operand a caller could fill. `check-ignore -v` is left out on purpose:
+ * it prints a line of the ignore file, which a repository's own settings may place anywhere; a refusal then says only that Git ignores it.
+ *
+ * Two of them are also asked in a repository BELOW the held folder (`-C ./<folder>`): the one open place in this list, and the kernel starts
+ * it only when that folder, links followed, is inside the held one (`gitReadPathsAllow`).
+ */
+export const FILE_GIT_READS = [
+  ...shapes([
+    ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix'],
+    ['rev-parse', '--verify', '--quiet', 'HEAD'],
+    ['check-ignore', '-z', '--stdin'],
+    ['check-ignore', '-z', '--stdin', '--no-index'],
+  ]),
+  ...shapes(
+    [
+      ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix'],
+      ['check-ignore', '-z', '--stdin'],
+    ],
+    ['-C', null],
+  ),
 ];
 
 /** Source relocation reads only. bundle's destination is literally stdout; diff operands follow a literal --. */

@@ -340,7 +340,7 @@ describe('dampen: performance citation is per finding, before any grouping (r2 b
   const ranked = { ...none, rankedParams: ['RAM'] };
   const perf = (id: string, text: string, proof: string, over: Partial<Parameters<typeof finding>[0]> = {}) =>
     finding({ id, issue: 'I-ram', lens: 'performance', line: 7, text, evidence: [ev('input', proof)], ...over });
-  const cited = perf('low', 'RAM usage rises', 'RSS rises from 90 to 150 MiB', { severity: 'low' });
+  const cited = perf('low', 'RAM usage rises', 'RSS rises from 90 to 150 MiB', { severity: 'medium' });
   const uncited = perf('high', 'larger change', 'expected under 10, got 15', { severity: 'high' });
 
   test('an uncited high duplicate cannot erase the cited low need that shares its place', () => {
@@ -360,7 +360,7 @@ describe('dampen: performance citation is per finding, before any grouping (r2 b
 
   test('a code-reading duplicate that mentions the parameter does not promote an uncited proved finding', () => {
     const reading = perf('read', 'looks heavy', 'unused', {
-      severity: 'low',
+      severity: 'medium',
       evidence: [ev('code-reading', 'RAM may be involved')],
     });
     const r = dampen({ ...ranked, findings: [uncited, reading] });
@@ -452,5 +452,47 @@ describe('dampen: one resolved severity per issue per round, whatever the order 
       [11, 'low'],
       [12, 'low'],
     ]);
+  });
+});
+
+describe('dampen: small notes', () => {
+  test('a round of low findings alone has no need and no verifier: all are notes', () => {
+    const low = finding({ id: 'a', severity: 'low', evidence: [ev('test', 't')] });
+    const reading = finding({ id: 'b', severity: 'low', line: 11, evidence: [ev('code-reading', 'r')] });
+    const r = dampen({ ...none, findings: [low, reading] });
+    should(r.needs).eql([]);
+    should(r.verify).eql([]);
+    should(r.notes.map(f => f.id).sort()).eql(['a', 'b']);
+  });
+
+  test('low plus a goal is a need; a lost-data bug called low under the data lens still makes a round', () => {
+    const goal = finding({ id: 'g', severity: 'low', evidence: [ev('goal', 'quoted goal')] });
+    const data = finding({ id: 'd', severity: 'low', lens: 'data', line: 12, evidence: [ev('test', 'row lost')] });
+    const r = dampen({ ...none, findings: [goal, data] });
+    should(r.needs.map(f => f.id).sort()).eql(['d', 'g']);
+  });
+
+  test('medium by reading goes to a verifier as today', () => {
+    const r = dampen({
+      ...none,
+      findings: [finding({ id: 'm', severity: 'medium', evidence: [ev('code-reading', 'r')] })],
+    });
+    should(r.verify.map(f => f.id)).eql(['m']);
+  });
+
+  test('a low raised to medium by new proof on the same issue and place is a need', () => {
+    const low = finding({ id: 'l', issue: 'I', severity: 'low', evidence: [ev('code-reading', 'r')] });
+    const raised = finding({ id: 'r', issue: 'I', severity: 'medium', evidence: [ev('test', 'new proof')] });
+    const r = dampen({ ...none, findings: [low, raised] });
+    should(r.needs.map(f => f.id)).eql(['r']);
+    should(r.needs[0]?.severity).equal('medium');
+  });
+
+  test('an issue that was a need in an earlier round is judged as before when it comes back called low', () => {
+    const before = finding({ id: 'p', issue: 'I-p', severity: 'medium', evidence: [ev('test', 'old')] });
+    const back = finding({ id: 'q', issue: 'I-p', severity: 'low', evidence: [ev('test', 'again')] });
+    const r = dampen({ rulings: [], priorNeeds: [[before]], findings: [back] });
+    should(r.needs.map(f => f.id)).eql(['q']);
+    should(r.notes).eql([]);
   });
 });

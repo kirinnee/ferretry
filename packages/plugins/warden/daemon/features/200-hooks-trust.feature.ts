@@ -15,9 +15,13 @@ function register({
   machineNotices,
   fleetNow,
   currentConfig,
+  configStore,
   nowMs,
   late,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'machineNotices' | 'fleetNow' | 'currentConfig' | 'nowMs'> & {
+}: Pick<
+  WardenContext,
+  'kernel' | 'ferrets' | 'machineNotices' | 'fleetNow' | 'currentConfig' | 'configStore' | 'nowMs'
+> & {
   readonly late: Pick<WardenBindings, 'newDialogClear'>;
 }) {
   // THE ONE PATH for Codex's own "Hooks need review" screen (`lib/hooks-trust.ts`); `080-prompts` skips it entirely. Warden never
@@ -33,7 +37,8 @@ function register({
   });
 
   const look = async (): Promise<void> => {
-    const enabled = (await currentConfig()).enabled;
+    // With nothing of warden.yaml in effect it presses no key here either, as when it is off.
+    const enabled = (await currentConfig()).enabled && configStore.unread() === undefined;
     // The ferrets whose screen could NOT be read are named apart from the ones that showed none: only a successful read may end a receipt.
     const inventory = enabled ? await ferretInventory(ferrets, fleetNow) : undefined;
     const watched = (inventory?.dialogs ?? []).filter(each => each.dialog.kind === HOOKS_REVIEW_KIND);

@@ -5,6 +5,7 @@ import type { DeclaredFragment, FragmentDecl } from '../router/address.ts';
 import type { ScreenRef } from '../layout/engine.ts';
 import type { PluginCommandSource } from '../shell/command-sources.ts';
 import type { AppHookContext, AppHookProviders } from '../surfaces/app-hooks.ts';
+import type { SettingBindingsProvider } from '../shell/setting-bindings.ts';
 import type { View } from '../surfaces/halves.ts';
 import type { DaemonList, PairedDaemon } from '../daemons/daemon-list.ts';
 import type { RelayPairingOutcome, SessionDeviceClaim } from '../session/session-client.ts';
@@ -31,9 +32,10 @@ import { PASSKEY_TAKERS, type PasskeyPorts, type PasskeyProvision } from '../pas
  *
  * Only those two may: like the kernel's `session.modes` and `carriers` hooks they mirror (§3.5 takers), a claim from
  * any plugin but Access and a carrier from any plugin but Connections is ignored ({@link CLAIM_TAKERS},
- * {@link CARRIER_TAKERS}). Neither ever receives a daemon client or a transport: a provider hands the shell a key
- * handle or a socket and the shell's session and guard do the rest, so the bootstrap read (§9.6) still comes first
- * and the hash guard still sits in front of every call. They are the session layer's parts, which is why they are
+ * {@link CARRIER_TAKERS}). Neither factory receives a daemon client or a transport: a provider hands the shell a key
+ * handle or a socket and the shell's session and guard do the rest, so the hash guard still sits in front of every call,
+ * and the bootstrap read (§9.6) comes before every call but one: the call that INTRODUCES a carrier, over the client
+ * Connections is handed for it ({@link ShellProvides.introducer}). They are the session layer's parts, which is why they are
  * built before any daemon is contacted — the one exception to "no plugin code starts before the bootstrap read".
  */
 
@@ -93,6 +95,17 @@ export interface CarrierDialer {
   readonly control?: CarrierControl;
 }
 
+/** One transport's say in which lane a request rides, bound to the pairing the transport was made for. */
+export interface ControlLane {
+  /**
+   * Whether this request rides the control lane right now: asked per request, for one that is control only while the
+   * chosen carrier cannot carry it (the unlock of a machine whose lock keeps that carrier from being introduced).
+   */
+  rides(method: string, path: string): boolean;
+  /** Told the status of every answer the daemon gave, on either lane: what {@link rides} says may change with it. */
+  answered(method: string, path: string, status: number): void;
+}
+
 /**
  * WHAT ONE CARRIER-CONTROL REQUEST RIDES (§15 "The choice", R634): `GET` and `PUT /v1/tunnel` travel the daemon's own
  * address or a rendezvous, never the tunnel or WebRTC, whatever the preference is — switching the tunnel on cannot
@@ -103,8 +116,15 @@ export interface CarrierDialer {
 export interface CarrierControl {
   /** The request paths that are carrier control, matched exactly. */
   readonly paths: readonly string[];
+  /** What decides, for one transport, which other requests ride this lane; asked for once, when the transport is made. */
+  readonly lane?: (daemon: PairedDaemon) => ControlLane;
   /** A dial over the introducing carriers only, or `undefined` when none reaches this daemon. */
   dial(daemon: PairedDaemon): CarrierDial | undefined;
+  /**
+   * Whether every session this page holds to the daemon already travels its own address or a rendezvous. Then the lane
+   * borrows the page's open request session and takes no place of the rendezvous for itself.
+   */
+  shares?(daemon: PairedDaemon): boolean;
 }
 
 /** One carrier a pairing may cross, in the order the walk tries it. */
@@ -366,6 +386,13 @@ export interface ShellProvides {
   readonly claims?: (ports: ConnectPorts) => DeviceClaims;
   /** Connections only. */
   readonly carriers?: (ports: ConnectPorts) => readonly CarrierDialer[];
+  /**
+   * Connections only: told of its own background client on a machine the moment the machine has one, BEFORE its plugin list is
+   * read. A carrier that has to be introduced (WebRTC) is asked for through it, and the list may be waiting for that very
+   * carrier: a background view would come too late, since it is drawn only once a list allows its plugin. The client holds
+   * every other call back until the list is read (`PluginClient.call`'s `introduces`). Called once per connection.
+   */
+  readonly introducer?: (context: Pick<AppHookContext, 'client' | 'daemon'>) => void;
   /** Connections only: the carriers a pairing walks. */
   readonly pairing?: (ports: ConnectPorts) => PairingCarriers;
   /** Connections only: the carriers a member session walks to a publisher this browser is not paired with. */
@@ -388,6 +415,12 @@ export interface ShellProvides {
    * built on a daemon, after its bootstrap read, and only while this plugin may run there.
    */
   readonly hooks?: AppHookProviders;
+  /**
+   * Any plugin: how each setting its manifest declares in `ui.settables` is read, written and put back on this device, for a
+   * person who asked a ferret for it (`shell/setting-bindings.ts`). Built like `hooks`; a name the manifest does not declare is
+   * never asked for, and a test fails a declared one with no binding.
+   */
+  readonly settings?: SettingBindingsProvider;
   /**
    * Any plugin: the views of the screens its manifest declares `daemonless: true`, built once before any daemon is
    * contacted, over the {@link DaemonlessPorts} and nothing else. A screen id the manifest does not declare as
@@ -649,6 +682,16 @@ export function registeredRefuseds(
   });
 }
 
+/** Connections' `introducer` hook; the same hook of any other plugin is ignored, and a skeleton half provides none. */
+export function registeredIntroducers(
+  surfaces: readonly SurfaceEntry[],
+): readonly { readonly plugin: string; readonly introducer: NonNullable<ShellProvides['introducer']> }[] {
+  return surfaces.flatMap(entry => {
+    const introducer = CARRIER_TAKERS.includes(entry.id) ? shellProvidesOf(entry)?.introducer : undefined;
+    return introducer === undefined ? [] : [{ plugin: entry.id, introducer }];
+  });
+}
+
 /** One plugin's device view, as the host mounts it. */
 export interface RegisteredDeviceView {
   readonly plugin: string;
@@ -741,6 +784,16 @@ export function registeredNavBadges(surfaces: readonly SurfaceEntry[]): readonly
       withNav.has(screen) ? [{ plugin: entry.id, screen, provide }] : [],
     );
   });
+}
+
+/** How one plugin's half binds the settings it declares, or `undefined` when it gives none. */
+export function registeredSettingBindings(
+  surfaces: readonly SurfaceEntry[],
+  plugin: string,
+): SettingBindingsProvider | undefined {
+  const entry = surfaces.find(each => each.id === plugin);
+  const provide = entry === undefined ? undefined : shellProvidesOf(entry)?.settings;
+  return typeof provide === 'function' ? provide : undefined;
 }
 
 /** Every compiled half's optional bottom-bar source; a skeleton half contributes nothing. */

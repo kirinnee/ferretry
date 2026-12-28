@@ -94,6 +94,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           ...(observedModel && evidenceAt ? { observedModelEvidenceAt: evidenceAt } : {}),
         });
       },
+      // Why a ferret in the start line has not started: the line's own sentence, or nothing (it is not waiting there, or it
+      // runs). For one whose start failed: whether its first message and its files are still kept, never the message. A read of the one ferret,
+      // so whoever may read it may read this.
+      'GET /v1/ferrets/:ferretId/start-wait': async call => {
+        const id = await pathFerret(call);
+        const note = f.late.startLine?.noteOf(id);
+        if (note !== undefined) return jsonResponse({ note });
+        return jsonResponse(await service.firstMessageKept(id));
+      },
       // The stored last screen, through the same gated and re-masked read the API gives other plugins: `lastSnapshot`
       // refuses a caller that may not touch the ferret before the file is opened and masks with the Vault's values now.
       'GET /v1/ferrets/:ferretId/last-screen': async call => {

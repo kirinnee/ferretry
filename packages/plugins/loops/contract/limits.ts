@@ -13,6 +13,9 @@ import { z } from 'zod';
 import { MAX_RUN_MINUTES } from './loop-file.ts';
 
 const MAX = 1_000_000;
+
+/** What a repeating loop's run may take when its project's file does not say (nothing starts a repeating loop yet). */
+export const DEFAULT_RUN_MINUTES = 30;
 const count = (fallback: number) => z.number().int().min(1).max(MAX).default(fallback);
 const dollars = (fallback: number) => z.number().positive().max(MAX).default(fallback);
 
@@ -45,8 +48,12 @@ export const ProjectLoopSettingsSchema = z.strictObject({
   /** What ONE run may spend. */
   run: z
     .strictObject({
-      /** The only wall clock a run has: the runner stops the ferret at `now + minutes`. */
-      minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).default(30),
+      /**
+       * The only wall clock a REPEATING loop's run has: the runner stops the ferret at `now + minutes`; absent means {@link DEFAULT_RUN_MINUTES}.
+       * It is optional on purpose: a file that does NOT name it bounds no round role (a builder has its 90 minutes, a reviewer 45),
+       * and a file that names it, 30 included, bounds them to that number. A default here could not tell the two apart.
+       */
+      minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
       /** Counted only where spend is known. */
       usd: dollars(3),
     })

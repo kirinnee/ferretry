@@ -110,7 +110,8 @@ describe('the routing prompt card', () => {
     await byHand(root);
     expect(textOf(root)).toContain('Routing prompt');
     expect(textOf(root)).toContain('Ferrets use this to pick which model runs each sub-task');
-    expect(textOf(root)).toContain('Jev reads it when Jev decides');
+    expect(textOf(root)).toContain('Jev reads it once Jev is connected');
+    expect(textOf(root)).not.toContain('Models are tried in the order');
     expect(field(root).value).toBe(PACK_VIEW.routing.text);
     expect(textOf(sourceOf(root))).toBe('Default — built from the model catalogs');
     await shown?.unmount();
@@ -190,7 +191,10 @@ describe('the routing prompt card', () => {
     await typeInto(field(root), 'x'.repeat(MAX_ROUTING_PROMPT_CHARS + 30));
     expect(action(root, 'save').disabled).toBe(true);
     expect(root.querySelector('[data-routing-counter]')?.getAttribute('data-routing-counter')).toBe('over');
-    expect(textOf(root)).toContain('Too long to save: 1,230 characters');
+    expect(textOf(root)).toContain(
+      `Too long to save: ${(MAX_ROUTING_PROMPT_CHARS + 30).toLocaleString('en-US')} characters`,
+    );
+    expect(textOf(root)).toContain('30 too many');
     expect(field(root).getAttribute('aria-invalid')).toBe('true');
     expect(field(root).getAttribute('aria-describedby')).toContain('-count');
     expect(action(root, 'clean-up').disabled).toBe(false);

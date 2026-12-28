@@ -19,6 +19,7 @@ import {
   withdrawQueued,
   withdrawReplyVia,
 } from '../../../../app/queue/send-queue.ts';
+import { markTakenBack, takenBackIds } from '../../../../app/queue/taken-back.ts';
 
 const message = (overrides: Partial<Record<keyof QueuedMessage, unknown>> = {}): QueuedMessage =>
   ({
@@ -172,6 +173,60 @@ describe('joinQueue', () => {
     expect(joined?.queue?.state).toBe('typing');
   });
 
+  describe('a ledger tombstone (the typing was refused while the ferret was busy) over a spoken message', () => {
+    const spokenMessage = (overrides: Partial<Record<keyof QueuedMessage, unknown>> = {}) =>
+      message({ text: '(voice) ship it', by: { kind: 'owner' }, waitReason: 'busy', ...overrides });
+    const tombstone = (overrides: Partial<LedgerSendRecord> = {}) =>
+      row({ withdrawn: true, path: 'direct', message: '(voice) ship it', ...overrides });
+
+    test('is a wait while the queue holds the same message as queued or typing: the row stays', () => {
+      for (const state of ['queued', 'typing'] as const) {
+        const joined = joinQueue([tombstone()], [spokenMessage({ state })]);
+        expect(joined).toHaveLength(1);
+        expect(joined[0]?.sendId).toBe('m1');
+        expect(joined[0]?.withdrawn).toBeUndefined();
+        expect(joined[0]?.fate).toBe('accepted');
+        expect(joined[0]?.queue?.state).toBe(state);
+        expect(joined[0]?.message).toBe('(voice) ship it');
+      }
+    });
+
+    test('stays a tombstone when the queue gave the message up, no longer has it, or this device took it back', () => {
+      for (const state of ['cancelled', 'failed'] as const) {
+        expect(joinQueue([tombstone()], [spokenMessage({ state })])[0]?.withdrawn).toBe(true);
+      }
+      expect(joinQueue([tombstone()], [spokenMessage({ id: 'other' })])[0]?.withdrawn).toBe(true);
+      // The cancel was pressed here, and a read that was already on its way still says "queued" for one poll.
+      expect(joinQueue([tombstone()], [spokenMessage()], new Set(['m1']))[0]?.withdrawn).toBe(true);
+    });
+
+    test('is delivered, one row with its own words, when the queue delivered it (two delivered together: neither is lost)', () => {
+      const at = '2026-10-30T10:00:05.000Z';
+      const lead = row({ sendId: 'm1', message: '(voice) first\n(voice) second', fate: 'delivered', fateAt: at });
+      const joined = joinQueue(
+        [lead, tombstone({ sendId: 'm2', message: '(voice) second' })],
+        [
+          spokenMessage({ id: 'm1', text: '(voice) first', state: 'delivered', stateAt: at, deliveredAs: 'm1' }),
+          spokenMessage({ id: 'm2', text: '(voice) second', state: 'delivered', stateAt: at, deliveredAs: 'm1' }),
+        ],
+      );
+      expect(joined.map(entry => [entry.sendId, entry.fate, entry.withdrawn])).toEqual([
+        ['m1', 'delivered', undefined],
+        ['m2', 'delivered', undefined],
+      ]);
+    });
+
+    test('is left as it is for a typed message, a message of Ferretry, and a message of another ferret', () => {
+      const typed = joinQueue([row({ withdrawn: true })], [message({ waitReason: 'busy' })]);
+      const notice = joinQueue(
+        [tombstone()],
+        [spokenMessage({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Warden' } })],
+      );
+      const peer = joinQueue([tombstone()], [spokenMessage({ sender: 'agent', from: 'abc', fromName: 'rhett' })]);
+      expect([typed[0]?.withdrawn, notice[0]?.withdrawn, peer[0]?.withdrawn]).toEqual([true, true, true]);
+    });
+  });
+
   test('a queue state of delivered or read wins over any ledger fate, and drops what contradicts it', () => {
     const unread = { since: 'x', reason: 'y' };
     for (const state of ['delivered', 'read'] as const)
@@ -230,6 +285,14 @@ describe('joinQueue', () => {
   });
 });
 
+describe('the messages this device took back', () => {
+  test('a cancel that went through is remembered for two minutes, then forgotten', async () => {
+    markTakenBack('t-1', 1_000);
+    expect(takenBackIds(1_000 + 119_000).has('t-1')).toBe(true);
+    expect(takenBackIds(1_000 + 121_000).has('t-1')).toBe(false);
+  });
+});
+
 describe('effectiveQueueState', () => {
   test('is the queue’s state, lifted to delivered when the ledger already says so', () => {
     const view = (state: QueuedMessage['state']) => ({ state, stateAt: 's', revision: 1 });
@@ -279,6 +342,55 @@ describe('readFerretQueuePage', () => {
       nextCursor: 'm9',
     });
     expect(client.calls[0]?.query).toEqual({ before: 'm 1', limit: '50' });
+  });
+});
+
+describe('the start line’s reason for a message to a ferret that has not started', () => {
+  const START_WAIT = 'GET /v1/ferrets/:ferretId/start-wait';
+  const launching = () => message({ id: 'm1', waitReason: 'launching' });
+
+  test('is asked once for a message that waits for a start, and rides on that message only', async () => {
+    const client = fakeClient({
+      [QUEUE]: () => ({ messages: [launching(), message({ id: 'm2', waitReason: 'busy' })] }),
+      [START_WAIT]: () => ({
+        note: 'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+      }),
+    });
+    const page = await readFerretQueuePage(client, 's');
+    expect(page.messages[0]).toEqual(
+      Object.assign(launching(), {
+        startWait:
+          'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+      }),
+    );
+    expect(page.messages[1]).toEqual(message({ id: 'm2', waitReason: 'busy' }));
+    expect(client.callsTo(START_WAIT)).toHaveLength(1);
+    expect(client.callsTo(START_WAIT)[0]?.params).toEqual({ ferretId: 's' });
+  });
+
+  test('is not asked when no message waits for a start, and the queue answer is read as it always was', async () => {
+    const client = fakeClient({ [QUEUE]: () => ({ messages: [message({ waitReason: 'busy' })] }) });
+    expect(await readFerretQueuePage(client, 's')).toEqual({
+      messages: [message({ waitReason: 'busy' })],
+      nextCursor: null,
+    });
+    expect(client.callsTo(START_WAIT)).toHaveLength(0);
+  });
+
+  test('an older daemon (404), a refusal, nothing to say or a shape nobody knows leave today’s words, never an error', async () => {
+    for (const answer of [
+      () => {
+        throw new DaemonCallError(404, 'not found', 'no route');
+      },
+      () => {
+        throw new DaemonCallError(403, 'refused', 'no');
+      },
+      () => ({}),
+      () => ({ note: 7 }),
+    ]) {
+      const client = fakeClient({ [QUEUE]: () => ({ messages: [launching()] }), [START_WAIT]: answer });
+      expect(await readFerretQueuePage(client, 's')).toEqual({ messages: [launching()], nextCursor: null });
+    }
   });
 });
 
@@ -543,6 +655,17 @@ describe('queueActions', () => {
       expect((edited as QueueActionError).kind).toBe(kind);
       expect(refreshes).toBe(2);
     }
+  });
+
+  test('a cancel that went through marks the message taken back on this device, a refused one does not', async () => {
+    const ok = recorder();
+    expect(await queueActions(ok.client, 's', () => undefined).cancel({ sendId: 'cancelled-here' })).toBe(true);
+    expect(takenBackIds().has('cancelled-here')).toBe(true);
+    const refused = recorder(500);
+    await queueActions(refused.client, 's', () => undefined)
+      .cancel({ sendId: 'not-cancelled' })
+      .catch(() => undefined);
+    expect(takenBackIds().has('not-cancelled')).toBe(false);
   });
 
   test('any other failure is passed on as it came, and no client answers false', async () => {

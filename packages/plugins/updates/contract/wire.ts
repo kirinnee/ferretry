@@ -37,6 +37,10 @@ export const DAEMON_UPDATE_CODES = {
   notAvailable: 'update_not_available',
   notSelfUpdatable: 'update_not_self_updatable',
   staleTarget: 'update_stale_target',
+  /** The press on the preview: started too often within an hour. */
+  tooOften: 'update_too_often',
+  /** The press on the preview: the start failed. Why is in the log of the computer and never in the answer. */
+  notStarted: 'update_not_started',
 } as const;
 
 /** What the app's "behind" notice and `fy doctor` read through the port: this daemon against the newest release. */
@@ -79,6 +83,10 @@ export const UPDATE_HOST_CODES = {
   settingRefused: 'update_setting_refused',
   /** A restart that could not be started, and was not: nothing would bring the daemon back (the answer says how by hand). */
   restartUnavailable: 'daemon_restart_unavailable',
+  /** The copies are not the ones the person was shown any more: nothing was deleted. */
+  copiesChanged: 'update_copies_changed',
+  /** An update or another deletion runs. */
+  copiesBusy: 'update_copies_busy',
 } as const;
 
 /** `POST /v1/daemon/restart` answered 202: the restart was started and the daemon is going down for a moment. */

@@ -17,8 +17,9 @@
  *     minted or the block's own `data:` URL — so nothing new reaches the page and no CSP widens.
  */
 
-import { ImageViewer, type ViewerImage } from '@ferretry/app/ui';
-import { type ImgHTMLAttributes, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ViewerImage } from '@ferretry/app/ui';
+import { type ImgHTMLAttributes, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { LazyImageViewer, prefetchImageViewer } from '../image-viewer-piece.ts';
 import './fy-render-image-zoom.css';
 
 const EXTENSIONS: Readonly<Record<string, string>> = {
@@ -71,6 +72,9 @@ export function FyRenderZoomImage({ alt, className, onError, src, ...rest }: FyR
     [alt, src],
   );
 
+  // The picture is on screen: the viewer it opens in is fetched now, so a tap shows no wait.
+  useEffect(prefetchImageViewer, []);
+
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
     if (wasOpen.current && !open) triggerRef.current?.focus();
@@ -90,7 +94,7 @@ export function FyRenderZoomImage({ alt, className, onError, src, ...rest }: FyR
       >
         <img alt={alt} className={className} onError={onError} src={src} {...rest} />
       </button>
-      {open ? <ImageViewer images={images} index={0} onClose={close} onIndexChange={noIndexChange} /> : null}
+      {open ? <LazyImageViewer images={images} index={0} onClose={close} onIndexChange={noIndexChange} /> : null}
     </>
   );
 }

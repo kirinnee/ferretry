@@ -331,7 +331,7 @@ export type SurfaceKind = z.infer<typeof SurfaceKindSchema>;
  * a 2FA key and of a staged seed live here for the same reason (a raise and a deliver name a key; a step-up names a
  * stage).
  *
- * - An ACCOUNT's id is the handle people and recipes read (`GITHUB_KIRINNEE`, `[[GITHUB_KIRINNEE]]`): today's saved
+ * - An ACCOUNT's id is the handle people and recipes read (`GITHUB_SAM_OSS`, `[[GITHUB_SAM_OSS]]`): today's saved
  *   login handle, the same shape, and renameable. Behind it sits an immutable KEY (`L…`) that never changes, so a
  *   rename moves nothing that is sealed and nothing that points at the account.
  * - A SIGN-IN's id (`si_` and 16 hex digits) is immutable and never renamed, because it is what a
@@ -419,7 +419,7 @@ const LoginDomainSchema = z
  * LOGIN RECIPES: how a saved login signs in, step by step, and what the daemon has SEEN about it
  * (docs/input-requests.md, "Login recipes"). Both ride with the saved login and neither is secret.
  *
- * - A **recipe** is the owner's Markdown: "Open app.vercel.com → Continue with Google → [[GOOGLE_KIRIN]] → wait
+ * - A **recipe** is the owner's Markdown: "Open app.vercel.com → Continue with Google → [[GOOGLE_SAM]] → wait
  *   for the phone approval → done when the dashboard shows". `[[ID]]` names another saved login, whose recipe the
  *   ferret is handed too. A recipe never holds a value: a change whose text contains a saved or vault value is
  *   refused, and the schema keeps out control and hidden characters, so nothing can ride in it unseen.
@@ -484,7 +484,7 @@ export function fillRoleFor(sensitivity: 'secret' | 'private' | 'code' | 'plain'
 }
 
 /**
- * The handle "Save as" suggests for a target key: `sudo@kirin-box` → `SUDO_KIRIN_BOX`, `github.com` →
+ * The handle "Save as" suggests for a target key: `sudo@studio-box` → `SUDO_STUDIO_BOX`, `github.com` →
  * `GITHUB_COM`. Always a valid {@link LoginEntryIdSchema}; the owner can edit it.
  */
 function suggestedLoginId(match: string): LoginEntryId {
@@ -496,7 +496,7 @@ function suggestedLoginId(match: string): LoginEntryId {
   return head.slice(0, 64).replace(/_+$/u, '');
 }
 
-/** The label "Save as" suggests: `sudo on kirin-box`, or the web host itself. */
+/** The label "Save as" suggests: `sudo on studio-box`, or the web host itself. */
 function suggestedLoginLabel(match: string): string {
   const at = match.indexOf('@');
   return (at === -1 ? match : `${match.slice(0, at)} on ${match.slice(at + 1)}`).slice(0, LOGIN_LABEL_MAX_LENGTH);
@@ -531,7 +531,7 @@ const handleWordOf = (username: string): string => {
 /**
  * What "New account" is called on a card ({@link InputSavedSchema} `newAccount`): the provider's name, or the place as
  * {@link suggestedLoginLabel} says it, then ` · <username>` when the username is known ("Google · a@gmail.com"); the
- * CLI name from the same words (`GOOGLE_A`, `GITHUB_COM_KIRINNEE`). A CLI name in `taken` gets `_2`, `_3`, … so two
+ * CLI name from the same words (`GOOGLE_A`, `GITHUB_COM_SAM_OSS`). A CLI name in `taken` gets `_2`, `_3`, … so two
  * accounts on one site never share one. Always a valid {@link LoginEntryIdSchema}; the owner can edit both.
  */
 export function suggestedNewAccount(
@@ -590,7 +590,7 @@ const LoginObservedSecondFactorSchema = z.strictObject({
 
 /**
  * WHAT THE DAEMON SAW, for one login at one place: a web host (`accounts.google.com`) or a terminal's key
- * (`sudo@kirin-box`). `identity` is a digest of the field as the daemon found it (origin, frame, tag, type, name,
+ * (`sudo@studio-box`). `identity` is a digest of the field as the daemon found it (origin, frame, tag, type, name,
  * id, autocomplete; or the program for a terminal): when a later delivery finds a different identity there, the
  * old facts are dropped and counting starts again, because they were about another field.
  *
@@ -774,7 +774,7 @@ const TerminalPlaceSchema = z
   .strictObject({
     kind: z.literal('terminal'),
     tool: z.string().regex(/^[a-z0-9][a-z0-9._+-]{0,63}$/u, 'a program name, lowercase'),
-    /** The machine's short host name (`kirin-box`): where the prompt runs. */
+    /** The machine's short host name (`studio-box`): where the prompt runs. */
     host: LoginDomainSchema,
     /** ssh, scp and sftp only: the destination, because the password is the remote one. */
     dest: LoginDomainSchema.optional(),

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { basename, isAbsolute } from 'node:path';
+import { isAbsolute } from 'node:path';
 import {
   ApiError,
   type HookDecision,
@@ -25,6 +25,8 @@ import {
   MODEL_SET_ITEMS,
   RUNTIMES_CONFIG,
   RuntimesChanged,
+  runtimeFileLoosens,
+  runtimesFileLoosens,
   type AccountChange,
   type AccountChangeView,
   CloneBundleSchema,
@@ -54,7 +56,7 @@ import { type createRuntimesApi, FALLBACK_DEFAULT_RUNTIME } from './service/runt
 import { InstallProgress } from './install-progress.ts';
 import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
-import { assertRequestLive } from './service/apply-bracket.ts';
+import { type ApplyAct, assertRequestLive } from './service/apply-bracket.ts';
 import { nativeModelPlan } from './native-model-profile.ts';
 import { nativeSettingsEdit } from './native-machine-settings.ts';
 import { WITHOUT_RUNTIME_WORDS } from './service/mutations.ts';
@@ -106,6 +108,8 @@ const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
+/** What a row says of a machine sign-in's account: the harness's own CLI keeps it, and none of them tells its account name without a sign-in. */
+const MACHINE_SIGN_IN_WORDS = "this computer's sign-in";
 /** A path on this machine inside a sentence: a downloads folder or a temp path is never shown to a browser. */
 const PLACE_ON_DISK = /(^|[\s"'(=])~?\/[\w.@+-]*(?:\/[\w.@+-]*)+/gu;
 
@@ -256,6 +260,26 @@ export class GenericRuntimes {
   private withoutRuntime(): readonly string[] {
     return this.deps.kernel.config.file(runtimesConfig)?.withoutRuntime ?? [];
   }
+  /**
+   * Whether the config layer would hold this set for a device that may not loosen: judged by the files' own two rules, so there is
+   * no second one beside them. A held set is written nowhere, so the page has to ask for the passkey before the write.
+   */
+  private async wouldHold(documents: readonly ConfigWriteAllDocument[]): Promise<boolean> {
+    const logins = (await this.deps.logins.list()).logins.map(login => login.id as string);
+    const next = <T>(current: T | undefined, edit: ConfigWriteAllDocument['edit']): T | undefined => {
+      if (typeof edit === 'string') return JSON.parse(edit) as T;
+      return 'remove' in edit ? undefined : ({ ...current, ...edit.patch } as T);
+    };
+    return documents.some(({ def, name, edit }) => {
+      if (def === runtimeItems && name !== undefined) {
+        const current = this.file(name);
+        return runtimeFileLoosens(current, next(current, edit), { name, names: () => logins }).length > 0;
+      }
+      if (def !== runtimesConfig) return false;
+      const current = this.deps.kernel.config.file(runtimesConfig);
+      return runtimesFileLoosens(current, next(current, edit)).length > 0;
+    });
+  }
   private nativeFile(name: string): boolean {
     const key = this.file(name)?.harness;
     return key !== undefined && supportedKindOfKey(key) === undefined;
@@ -354,28 +378,12 @@ export class GenericRuntimes {
   private machineFile(name: string): boolean {
     return this.nativeFile(name) && this.machineSignIn(this.file(name)?.harness);
   }
-  /**
-   * The runtime that holds the machine's one sign-in for a harness: the first of its runtime files by name, so a hand-written
-   * second file is the one refused, whichever order the files were read in. A machine sign-in harness allows exactly one.
-   */
-  private machineHolder(key: string): string | undefined {
-    return [...this.deps.kernel.config.collection(runtimeItems)]
-      .filter(([, file]) => file.harness === key)
-      .map(([name]) => name)
-      .sort()[0];
-  }
-  /** The refusal for a second runtime of a machine sign-in harness, naming the one that already holds the sign-in. */
-  private machineSecond(registered: Registered, holder: string): never {
-    return refused(
-      `${registered.label} signs in once for the whole machine, so a second ${registered.label} runtime would use the same account; use runtime ${holder} instead`,
-    );
-  }
-  /** What a machine sign-in runtime says about its login: the harness's own CLI holds it, and Ferretry cannot read whether it is current. */
+  /** What a machine sign-in runtime says about its login (several runtimes may share it, so the words name no runtime): the harness's own CLI holds it, and Ferretry cannot read whether it is current. */
   private machineCredential(item: Registered): RuntimeView['credential'] {
     return {
       id: item.key,
       store: 'host',
-      label: `Signed in on this machine through ${basename(item.runtime.binary)}`,
+      label: MACHINE_SIGN_IN_WORDS,
       status: 'checking',
     };
   }
@@ -389,10 +397,6 @@ export class GenericRuntimes {
       return refused(`Runtime ${name} could not be read`);
     if (file.shell !== undefined) return unsupported(registered.label);
     const machine = registered.runtime.signIn === 'machine';
-    if (machine) {
-      const holder = this.machineHolder(registered.key);
-      if (holder !== undefined && holder !== name) this.machineSecond(registered, holder);
-    }
     let login: Awaited<ReturnType<LoginsApi['get']>> | undefined;
     if (!machine) {
       const loginId = LoginIdSchema.safeParse(file.login);
@@ -878,12 +882,6 @@ export class GenericRuntimes {
       if (change.create && current !== undefined) return refused(`Runtime ${change.name} already exists`);
       const registered = this.require(change.harness ?? current?.harness ?? '');
       if (current !== undefined && !this.nativeFile(change.name)) return unsupported(registered.label);
-      if (registered.runtime.signIn === 'machine') {
-        const other = [...config.collection(runtimeItems)].find(
-          ([name, file]) => name !== change.name && file.harness === registered.key,
-        );
-        if (other !== undefined) return this.machineSecond(registered, other[0]);
-      }
       const value: RuntimeFile = {
         ...current,
         harness: registered.key,
@@ -1071,6 +1069,7 @@ export class GenericRuntimes {
           if (!this.#changes.knows(id)) return await base.catalog.apply(id, governance, stepUp, bracket);
           return await base.catalog.serialise(async () => {
             let record: FleetProposalRecord<Staged, NativeChange>;
+            let act: ApplyAct | undefined;
             try {
               record = this.#changes.consume(id);
             } catch {
@@ -1079,17 +1078,27 @@ export class GenericRuntimes {
             try {
               bracket?.known?.();
               assertRequestLive(bracket);
-              // Staged apart, two creates of a machine sign-in harness were each unique when proposed: check again here, serialised.
               const mutation = record.mutation;
-              const harness =
-                mutation.kind === 'runtime.put' ? (mutation.harness ?? this.file(mutation.name)?.harness) : undefined;
-              const registered = harness === undefined ? undefined : this.registered(harness);
-              if (mutation.kind === 'runtime.put' && registered?.runtime.signIn === 'machine') {
-                const other = [...this.deps.kernel.config.collection(runtimeItems)].find(
-                  ([name, file]) => name !== mutation.name && file.harness === registered.key,
-                );
-                if (other !== undefined) this.machineSecond(registered, other[0]);
+              // Each document is compared with the file as it is BEFORE the passkey is asked for, so a stale change costs no proof.
+              for (const document of [...record.payload.documents, ...record.payload.dependencies]) {
+                if (document.ifMatch === undefined) continue;
+                const now =
+                  document.name === undefined
+                    ? await this.deps.kernel.config.etag(document.def)
+                    : await this.deps.kernel.config.etag(document.def, document.name);
+                if (now !== document.ifMatch) {
+                  this.#changes.restore(record);
+                  return refused(
+                    'The runtime configuration changed on this machine after this change was previewed; review it again',
+                  );
+                }
               }
+              // Read what the set would hold FIRST (it asks Logins for its list), then check the request is still live with nothing
+              // awaited before the open: a request that ended in between never uses its proof.
+              const asks = await this.wouldHold(record.payload.documents);
+              assertRequestLive(bracket);
+              // Asked here, in the serialised section, for the change as it is now: with no proof nothing is written and it stays pending.
+              act = bracket?.open?.(mutation.kind, asks);
               const outcome = await this.deps.kernel.config.writeAll([
                 ...record.payload.documents,
                 ...record.payload.dependencies,
@@ -1105,6 +1114,8 @@ export class GenericRuntimes {
             } catch (error) {
               this.#changes.restore(record);
               throw error;
+            } finally {
+              act?.end();
             }
             this.deps.kernel.events.publish(RuntimesChanged, {
               runtimes: record.mutation.kind === 'machine.settings' ? [] : [record.mutation.name],
@@ -1231,7 +1242,10 @@ export class GenericRuntimes {
                 this.#progress.stage(item.key, 'installing');
                 let done: InstallRun = { ok: false };
                 try {
-                  done = await choice.run();
+                  // A pinned download tells how far it is; the progress keeps it (at most twice a second) for the page that asks.
+                  done = await choice.run((received, total) =>
+                    this.#progress.bytes(item.key, received, total, this.deps.kernel.clock.nowMs()),
+                  );
                 } catch {
                   /* The fixed refusal below never quotes package-manager output. */
                 }
@@ -1315,6 +1329,8 @@ export class GenericRuntimes {
             installHow({ command: step.command, ...(step.pinned ? { pinned: true as const } : {}) }),
           );
         } else if (step.stage === 'running') this.#progress.stage(step.harness, 'installing');
+        else if (step.stage === 'bytes')
+          this.#progress.bytes(step.harness, step.received, step.total, this.deps.kernel.clock.nowMs());
         else if (step.outcome.outcome === 'failed') this.#progress.stage(step.harness, 'failed', step.outcome.reason);
         else this.#progress.stage(step.harness, 'done');
       });
@@ -1323,10 +1339,13 @@ export class GenericRuntimes {
     }
   }
 
-  private async installChoice(
-    item: Registered,
-  ): Promise<
-    { readonly command: string; readonly pinned?: true; readonly run: () => Promise<InstallRun> } | undefined
+  private async installChoice(item: Registered): Promise<
+    | {
+        readonly command: string;
+        readonly pinned?: true;
+        readonly run: (onBytes?: (received: number, total: number) => void) => Promise<InstallRun>;
+      }
+    | undefined
   > {
     for (const [manager, args] of Object.entries(item.runtime.install ?? {})) {
       const program = manager;
@@ -1353,8 +1372,8 @@ export class GenericRuntimes {
       : {
           command: installer.command,
           pinned: true,
-          run: async () => {
-            const done = await installer.run();
+          run: async onBytes => {
+            const done = await installer.run(onBytes);
             const reason = sayingOf(done);
             return { ok: done.installed, ...(reason === undefined || done.installed ? {} : { reason }) };
           },

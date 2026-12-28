@@ -7,11 +7,43 @@ import { ConversationBodies } from './conversation-bodies.ts';
 import { readConversationRows } from './conversation-rows.ts';
 import { ConversationProjection } from './conversation-projection.ts';
 
-/** How often a log the machine cannot give now is asked for again: its reader rests some minutes and comes back by itself. */
-export const GONE_RETRY_MS = 15_000;
+/**
+ * How long after each answer "gone" the log is asked for again; the last one repeats. A machine that has just started says it
+ * too, for the fraction of a second until its reader is up, and a chat that is back that soon must not stand still for longer
+ * than that. A reader that is really down rests some minutes and comes back by itself.
+ */
+export const GONE_RETRIES_MS = [300, 1_000, 2_000, 4_000, 8_000, 15_000] as const;
+
+/** Asks again and again, each time later, until the returned function is called. */
+export function askWhileGone(ask: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  let stopped = false;
+  const next = (turn: number): void => {
+    timer = setTimeout(
+      () => {
+        if (stopped) return;
+        // Armed first: the question itself may bring the answer that stops this, and one that throws ends nothing.
+        next(turn + 1);
+        ask();
+      },
+      GONE_RETRIES_MS[Math.min(turn, GONE_RETRIES_MS.length - 1)],
+    );
+  };
+  next(0);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
 
 /** The shell owns the connection and resume/cache. This chat owns only its separately requested older pages. */
-export function useConversationLog(sync: DeviceSync | undefined, client: PluginClient, ferretId: string) {
+export function useConversationLog(
+  sync: DeviceSync | undefined,
+  client: PluginClient,
+  ferretId: string,
+  /** The ferret's own status, once it is read. */
+  ferretStatus: string | undefined,
+) {
   const id = `conversation:${ferretId}`;
   const history = useMemo(
     () =>
@@ -51,13 +83,13 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
       history.stop();
     };
   }, [sync, history, id]);
-  const gone = view.status === 'gone';
+  const { absent } = view;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a ferret that starts brings its log with it, so its new status starts the short waits again.
   useEffect(() => {
-    if (sync === undefined || !gone) return;
+    if (sync === undefined || !absent) return;
     // A second follow of an object that is gone subscribes again; the first one still holds it.
-    const timer = setInterval(() => sync.store.follow(id)(), GONE_RETRY_MS);
-    return () => clearInterval(timer);
-  }, [sync, id, gone]);
+    return askWhileGone(() => sync.store.follow(id)());
+  }, [sync, id, absent, ferretStatus]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different conversation owns a new projection cache.
   const projection = useMemo(() => new ConversationProjection(), [history]);
   const entries = useMemo(

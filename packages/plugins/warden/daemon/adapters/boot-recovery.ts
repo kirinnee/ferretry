@@ -1,4 +1,4 @@
-import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
+import { type AutoResumeDecideInput, RESUME_LEFT_TO_WARDEN } from '@ferretry/core-ferrets/contract';
 import type { Clock, HookDecision, StatePort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { WARDEN_BOOT_RECOVERY, type BootRecoveryRow } from '../../contract/boot-recovery.ts';
@@ -40,6 +40,11 @@ export class StateBootRecovery {
     } finally {
       cancel();
     }
+  }
+
+  /** The ferrets asked about at this daemon start: the core's auto-resume brings them back (or the Warden does, in its own time). */
+  broughtBack(): ReadonlySet<string> {
+    return new Set(this.answers.keys());
   }
 
   async close(row: BootRecoveryRow): Promise<void> {
@@ -111,7 +116,7 @@ export class StateBootRecovery {
       warden: false,
       decision: handed.then(confirmed => {
         answer.warden = confirmed;
-        return confirmed ? { allow: false, reason: 'Warden brings it back in its own time' } : { allow: true };
+        return confirmed ? { allow: false, reason: RESUME_LEFT_TO_WARDEN } : { allow: true };
       }),
     };
     this.answers.set(input.ferret, answer);

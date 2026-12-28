@@ -16,6 +16,9 @@ import {
   type AnalyticsRawSession,
   type CostFigure,
   figureKind,
+  costFloorReason,
+  costFloorSentence,
+  costOfLoginWords,
   partlyRead,
   sessionsMissing,
 } from '../../contract/index.ts';
@@ -265,7 +268,7 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
       {partial && own.note !== undefined ? <p className="m-0 text-meta text-muted">{own.note}</p> : null}
       {kinds.has('unpriced') ? (
         <p className="m-0 text-meta text-muted">
-          Unpriced: calls ran and none had a price in the catalog, so there is no figure, and it is not zero.
+          No list price: calls ran and none had a price in the catalog, so there is no figure, and it is not zero.
         </p>
       ) : null}
       {cost.coverage.why === undefined ? null : <p className="m-0 text-meta text-muted">{cost.coverage.why}</p>}
@@ -352,6 +355,8 @@ export function FerretUsageInfoPanel({
     ];
   });
 
+  const floor = row === null ? undefined : costFloorReason(row);
+
   return (
     <section aria-label="Usage" className="grid min-w-0 gap-sm px-panel py-3" data-info-usage={read.kind}>
       {read.kind === 'failed' ? <Muted>Couldn’t read: {read.reason}</Muted> : null}
@@ -384,12 +389,20 @@ export function FerretUsageInfoPanel({
           <Row label="Cost (equiv.)">
             {row.equivalentApiCostUsdMicros === null ? (
               <Muted>
-                usage unknown — {row.costGap == null ? 'no pricing for this model' : costGapReason(row.costGap)}
+                {costGapReason(row.costGap ?? 'unknown_pricing_model', {
+                  model: row.pricingModel ?? row.unpricedModel,
+                  harness: row.harness,
+                })}
               </Muted>
             ) : (
               <>
-                {formatUsd(row.equivalentApiCostUsdMicros)}
+                {costOfLoginWords(
+                  `${floor === undefined ? '' : 'at least '}${formatUsd(row.equivalentApiCostUsdMicros)}`,
+                  quota?.billing,
+                  row.harness,
+                )}
                 <Muted>this ferret</Muted>
+                {floor === undefined ? null : <Muted>{costFloorSentence(floor, { model: row.pricingModel })}</Muted>}
               </>
             )}
           </Row>

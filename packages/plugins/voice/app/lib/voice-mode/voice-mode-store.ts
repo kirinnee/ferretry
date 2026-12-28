@@ -16,6 +16,7 @@ import { useSyncExternalStore } from 'react';
 import type { LiveSink } from './live-lines.ts';
 import {
   BEHIND_END_NOTICE,
+  MAYBE_END_NOTICE,
   OFF,
   STARTING_STATUS,
   type SpeechOffer,
@@ -26,13 +27,23 @@ import {
 
 export type { SpeechOffer, VoiceModeState, VoiceModeStatus, VoiceModeStore };
 
+/** What an ending call says about the words the person said last, or nothing when none are in doubt. */
+function lastWordsNotice(call: VoiceModeState): string | undefined {
+  if (call.status.behind === true) return BEHIND_END_NOTICE;
+  const open = (call.drafts ?? []).filter(
+    draft => draft.text.trim() !== '' && draft.sendId === undefined && draft.notSent === undefined,
+  );
+  if (open.some(draft => !draft.final || draft.held === true)) return BEHIND_END_NOTICE;
+  return open.length > 0 ? MAYBE_END_NOTICE : undefined;
+}
+
 /** A fresh session name: URL-safe and inside the stream's limit for one. */
 const newVoiceSession = (): string => `vm-${globalThis.crypto.randomUUID()}`;
 
 export function createVoiceModeStore(mint: () => string = newVoiceSession): VoiceModeStore {
   let states: ReadonlyMap<string, VoiceModeState> = new Map();
   const sinks = new Map<string, LiveSink>();
-  const cutListeners = new Map<string, Set<() => void>>();
+  const cutListeners = new Map<string, Set<(kind?: 'retire') => boolean | undefined>>();
   const levels = new Map<string, number>();
   const listeners = new Set<() => void>();
   /** Bumped by each claim and each started call: an older claim is no longer the latest. */
@@ -114,9 +125,12 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       levels.delete(ferretId);
       if (current === undefined && notice === undefined) return;
       if (current !== undefined && !current.active && notice === undefined) return;
-      // Ending the call while the machine was late with the person's last words: they are not sent, and the notice says so.
-      const said =
-        notice ?? (current?.active === true && current.status.behind === true ? BEHIND_END_NOTICE : undefined);
+      // Ending the call with the person's last words not yet a message (the machine was late with them, holds them, or has not
+      // finished the sentence): they are not sent, and the notice says so. Final words with no send id are in the act of being
+      // sent: "may not have been". Words with a send id are a message already, and a greyed other voice is not the person's.
+      // A sentence the caller gives (the machine closed it, the ferret stopped, the microphone was refused) stands first; the words come after.
+      const words = current?.active === true ? lastWordsNotice(current) : undefined;
+      const said = notice === undefined ? words : words === undefined ? notice : `${notice} ${words}`;
       set(
         ferretId,
         said === undefined
@@ -145,11 +159,13 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       else sinks.set(ferretId, sink);
     },
     live: ferretId => sinks.get(ferretId),
-    cutLive: ferretId => {
-      for (const listener of [...(cutListeners.get(ferretId) ?? [])]) listener();
+    cutLive: (ferretId, kind) => {
+      let applied = true;
+      for (const listener of [...(cutListeners.get(ferretId) ?? [])]) if (listener(kind) === false) applied = false;
+      return applied;
     },
     onCut: (ferretId, listener) => {
-      const held = cutListeners.get(ferretId) ?? new Set<() => void>();
+      const held = cutListeners.get(ferretId) ?? new Set<(kind?: 'retire') => boolean | undefined>();
       held.add(listener);
       cutListeners.set(ferretId, held);
       return () => {

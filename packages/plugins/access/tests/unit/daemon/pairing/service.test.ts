@@ -1,6 +1,6 @@
 import type { Enrolled, HostEnroller } from '@ferretry/core-gate/contract';
 import { describe, it } from 'bun:test';
-import type { DeviceForm } from '../../../../contract/index.ts';
+import { HOSTED_APP_ORIGIN, type DeviceForm } from '../../../../contract/index.ts';
 import should from 'should';
 import type { GrantAuditEntry } from '../../../../daemon/lib/grants/types.ts';
 import {
@@ -330,8 +330,7 @@ describe('PairingService minting and status', () => {
       // The ONE fragment form, and it names no rendezvous even though this daemon publishes one. A
       // device that cannot reach the address beside it still has somewhere to dial — the rendezvous
       // its own build discovers from the hosted directory — so the link does not have to carry one.
-      pairUrl:
-        'https://ferretry.pages.dev/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      pairUrl: `${HOSTED_APP_ORIGIN}/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`,
       // Who can redeem it travels WITH it. A link and no audience is the shape that put a QR of a
       // loopback address in front of a phone, and the protocol has no value for it any more.
       reach: 'any-device',
@@ -399,8 +398,7 @@ describe('PairingService minting and status', () => {
   it('should mint the same fragment whether or not a rendezvous is discoverable', async () => {
     // BYTE-IDENTICAL, AND THAT IS THE POINT OF THE NARROWING. The disclosure is host-facing; the link
     // is the one every daemon has ever written, so no reader anywhere is asked to learn a new form.
-    const expected =
-      'https://ferretry.pages.dev/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const expected = `${HOSTED_APP_ORIGIN}/pair#v1;url=https%3A%2F%2Fworkstation.example.test%2F;code=7F3K-Q2ND;fp=fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
     const direct = fixture({ carriers: [{ kind: 'direct', url: 'https://workstation.example.test' }] });
     const relayed = fixture({ discoveredRelayUrl: 'wss://hosted.example.test/fy' });
 
@@ -528,7 +526,7 @@ describe('PairingService redemption', () => {
     const { credentials, devices, service, mint } = fixture();
     mint();
 
-    const result = await redeemDirect(service, { code: CODE, deviceName: '  Ernest phone  ' }, '198.51.100.2');
+    const result = await redeemDirect(service, { code: CODE, deviceName: '  Sam phone  ' }, '198.51.100.2');
 
     should(result.kind).equal('paired');
     if (result.kind !== 'paired') throw new Error('expected successful pairing');
@@ -549,7 +547,7 @@ describe('PairingService redemption', () => {
       {
         id: FIRST_DEVICE_ID,
         daemonId: DAEMON_ID,
-        name: 'Ernest phone',
+        name: 'Sam phone',
         platform: 'browser',
         createdAt: '2026-08-03T12:00:00.000Z',
         lastSeenAt: '2026-08-03T12:00:00.000Z',
@@ -571,7 +569,7 @@ describe('PairingService redemption', () => {
       status: 'redeemed',
       expiresAt: '2026-08-03T12:02:00.000Z',
       redeemedAt: '2026-08-03T12:00:00.000Z',
-      deviceName: 'Ernest phone',
+      deviceName: 'Sam phone',
     });
   });
 
@@ -799,6 +797,41 @@ describe('PairingService redemption', () => {
     should(await service.devices()).have.length(PAIRING_MAX_DEVICES);
   });
 
+  it('P131 should say, before a code is made, that the list is full (naming the device unused longest) or that the hour is spent, and not otherwise', async () => {
+    const { clock, service } = fixture();
+    should(await service.mintBlock()).equal(undefined);
+    // Ten on the relay spend the relay hour only: a device can still come in over the bound address.
+    for (let index = 0; index < PAIRING_GRANTS_PER_HOUR; index += 1) {
+      const code = service.mint().code;
+      await redeemRelayed(service, { code, deviceName: `relay ${String(index)}` });
+    }
+    should(await service.mintBlock()).equal(undefined);
+    for (let index = 0; index < PAIRING_GRANTS_PER_HOUR; index += 1) {
+      const code = service.mint().code;
+      await redeemDirect(service, { code, deviceName: `direct ${String(index)}` }, `peer-${String(index)}`);
+    }
+    const spent = await service.mintBlock();
+    should(spent?.kind).equal('hour');
+    should(spent && 'retryInMs' in spent ? spent.retryInMs : -1).equal(60 * 60 * 1_000);
+    clock.nowMs += 30 * 60 * 1_000;
+    should(await service.mintBlock()).containEql({ kind: 'hour', retryInMs: 30 * 60 * 1_000 });
+    clock.nowMs += 31 * 60 * 1_000;
+    should(await service.mintBlock()).equal(undefined);
+    // A full list says so, and names the device nobody used for longest.
+    for (let index = 20; index < PAIRING_MAX_DEVICES; index += 1) {
+      if (index % PAIRING_GRANTS_PER_HOUR === 0) clock.nowMs += 60 * 60 * 1_000;
+      const code = service.mint().code;
+      await redeemDirect(service, { code, deviceName: `more ${String(index)}` }, `q${String(index)}`);
+    }
+    const full = await service.mintBlock();
+    should(full?.kind).equal('devices');
+    should(full && full.kind === 'devices' ? full.most : 0).equal(PAIRING_MAX_DEVICES);
+    should(full && full.kind === 'devices' ? typeof full.unusedLongest : '').equal('string');
+    // Devices past their idle time no longer count: the list is ended first, so "full" is never said for them.
+    clock.nowMs += 400 * 24 * 60 * 60 * 1_000;
+    should(await service.mintBlock()).equal(undefined);
+  });
+
   it('P94 should keep endpoint rate limiting independent from the active code attempt budget', async () => {
     const clock = new FakeClock();
     const limiter = new PairingRateLimiter(clock, 1, 60_000);
@@ -1004,7 +1037,7 @@ describe('PairingService revocation', () => {
     // Arrange
     const { devices, service, mint } = fixture();
     mint();
-    await redeemDirect(service, { code: CODE, deviceName: 'Ernest phone' }, 'peer-one');
+    await redeemDirect(service, { code: CODE, deviceName: 'Sam phone' }, 'peer-one');
 
     // Act
     const listed = await service.devices();
@@ -1014,7 +1047,7 @@ describe('PairingService revocation', () => {
     should(listed).deepEqual([
       {
         id: FIRST_DEVICE_ID,
-        name: 'Ernest phone',
+        name: 'Sam phone',
         platform: 'browser',
         createdAt: '2026-08-03T12:00:00.000Z',
         lastSeenAt: '2026-08-03T12:00:00.000Z',
@@ -1032,7 +1065,7 @@ describe('PairingService revocation', () => {
     // Arrange
     const { credentials, service, mint } = fixture();
     await mint();
-    await redeemDirect(service, { code: CODE, deviceName: 'Ernest phone' }, 'peer-one');
+    await redeemDirect(service, { code: CODE, deviceName: 'Sam phone' }, 'peer-one');
     const stored = credentials.get(FIRST_DEVICE_ID);
     if (stored === undefined) throw new Error('expected a device');
     const { pairedOver: _carrier, ...older } = stored;

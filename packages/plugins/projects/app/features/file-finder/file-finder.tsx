@@ -16,14 +16,15 @@ import { useState } from 'react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import { relativeTime } from '../../lib/folders.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { type FerretRow, ferretOpening } from '../../lib/ferrets.ts';
-import { ferretFilePath } from '../../lib/paths.ts';
+import { projectPath } from '../../lib/paths.ts';
+import { fileHref } from '../file-reader/file-address.ts';
 import {
   absolutePath,
   coverageBanner,
   emptyResultSentence,
   foldersLine,
   matchCountLine,
+  searchText,
   splitPath,
 } from './finder-model.ts';
 import { type FileFinderTimings, useFileFinder } from './use-file-finder.ts';
@@ -38,6 +39,9 @@ const copyText = async (text: string): Promise<boolean> => {
   }
 };
 
+/** The daemon's sentence inside one of the finder's own: the full stop at its end is the finder's. */
+const inSentence = (words: string): string => words.replace(/\.$/u, '');
+
 export interface FileFinderProps {
   readonly client: ProjectsClient;
   readonly project: Pick<ProjectInfo, 'id' | 'path'>;
@@ -47,12 +51,15 @@ export interface FileFinderProps {
   /** The wall clock, for "updated 3m ago". */
   readonly now?: () => number;
   /**
-   * The ferrets working in this project, newest first, with the daemon they are on. A chosen file opens in the first one whose
-   * folder contains it (`ferretOpening`); a file none contains has no gated view to open in, and its row copies the path.
+   * The machine this project is on. A chosen file opens in the project's own Files tab (`?tab=files&file=`), whatever ferrets
+   * work here; without it (a finder drawn outside a project page) a row copies the path.
    */
-  readonly opensIn?: { readonly daemon: string; readonly ferrets: readonly FerretRow[] } | null;
+  readonly daemon?: string | null;
   readonly onNavigate?: (to: string) => void;
 }
+
+/** What the card says while the first list of files is being built (the first visit after a start can take several seconds). */
+const LOOKING_WORDS = 'Looking through this project’s files…';
 
 export function FileFinder({
   client,
@@ -60,7 +67,7 @@ export function FileFinder({
   initialQuery = '',
   timings,
   now = Date.now,
-  opensIn = null,
+  daemon = null,
   onNavigate,
 }: FileFinderProps) {
   const [query, setQuery] = useState(initialQuery);
@@ -81,15 +88,19 @@ export function FileFinder({
         </div>
       );
     return (
-      <div data-finder-state="loading" aria-busy="true">
-        <Loading kind="bar" label="Looking through this project’s files…" />
+      <div className="grid gap-xs" data-finder-state="loading" aria-busy="true">
+        <Loading kind="bar" label={LOOKING_WORDS} />
+        {/* The bar is only a thin line at the top of the window and its label is not drawn: the card says it in its own text. */}
+        <p className="m-0 text-meta text-muted" data-finder-looking="" role="status">
+          {LOOKING_WORDS}
+        </p>
       </div>
     );
   }
 
-  const banner = coverageBanner(answer.index);
+  const banner = coverageBanner(answer.index, answer.reduced);
   const folders = banner === null ? null : foldersLine(banner.folders);
-  const counted = matchCountLine(answer.files.length, answer.total);
+  const counted = matchCountLine(answer, finder.answeredFor !== null && finder.answeredFor !== '');
   const settled = finder.answeredFor !== null && !finder.loading;
   const built = relativeTime(answer.index.builtAt, now());
 
@@ -170,13 +181,13 @@ export function FileFinder({
 
       {finder.refused !== null ? (
         <p className="m-0 text-meta text-warn" role="alert" data-finder-refused="">
-          Could not check whether the update finished: {finder.refused}. It may still be running on the daemon. Showing
-          the last answer; press Rescan to update again.
+          Could not check whether the update finished: {inSentence(finder.refused)}. It may still be running on the
+          daemon. Showing the last answer; press Rescan to update again.
         </p>
       ) : (
         finder.error !== null && (
           <p className="m-0 text-meta text-warn" role="status" data-finder-error="">
-            Could not refresh: {finder.error}. Showing the last answer.
+            Could not refresh: {inSentence(finder.error)}. Showing the last answer.
           </p>
         )
       )}
@@ -212,10 +223,9 @@ export function FileFinder({
                 )}
               </>
             );
-            // With a ferret working here the row OPENS the file in that ferret's file view (its own gated read); a small
-            // button beside it still copies the path. Without one, copying the path is all a name can do.
-            const opening = opensIn === null ? undefined : ferretOpening(project.path, file.path, opensIn.ferrets);
-            return opensIn === null || opening === undefined ? (
+            // The row OPENS the file in the project's own Files tab (the daemon reads it behind the list's privacy rules); a
+            // small button beside it still copies the path. Outside a project page, copying the path is all a name can do.
+            return daemon === null ? (
               <li key={file.path} className="min-w-0">
                 <button
                   type="button"
@@ -230,12 +240,12 @@ export function FileFinder({
             ) : (
               <li key={file.path} className="flex min-w-0 items-center gap-xs">
                 <RouteLink
-                  to={ferretFilePath(opensIn.daemon, opening.ferret.id, opening.path)}
+                  to={fileHref(projectPath(daemon, project.id), file.path, undefined, searchText(query))}
                   {...(onNavigate === undefined ? {} : { onNavigate })}
                   className={`${rowClass} flex-1 text-fg no-underline`}
-                  aria-label={`Open ${file.path} in the files of ${opening.ferret.name}`}
+                  aria-label={`Open ${file.path}`}
                   data-finder-row={file.path}
-                  data-finder-opens="ferret"
+                  data-finder-opens="project"
                 >
                   {label}
                 </RouteLink>

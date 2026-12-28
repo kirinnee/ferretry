@@ -194,7 +194,7 @@ describe('the composer plus menu on a tap', () => {
       await interact(() => {
         photos.dispatchEvent(new Event('change', { bubbles: true }));
       });
-      expect(view.container.querySelector('[aria-label="Remove shot.png"]')).not.toBeNull();
+      expect(view.container.querySelector('[aria-label="Cancel upload of shot.png"]')).not.toBeNull();
       await view.unmount();
     } finally {
       URL.createObjectURL = created;
@@ -208,9 +208,9 @@ describe('the composer plus menu on a tap', () => {
     await interact(() => button.click());
     expect(
       [...document.querySelectorAll('[role="menuitem"]')].map(
-        item => item.textContent?.split(/(?=From|Documents)/u)[0],
+        item => item.textContent?.split(/(?=From|Documents|Pick one)/u)[0],
       ),
-    ).toEqual(['Photos & screenshots', 'Files']);
+    ).toEqual(['Photos & screenshots', 'Files', 'Files in this chat']);
     await view.unmount();
   });
 
@@ -250,7 +250,7 @@ describe('the composer plus menu on a tap', () => {
       await interact(() => {
         camera.dispatchEvent(new Event('change', { bubbles: true }));
       });
-      expect(view.container.querySelector('[aria-label="Remove snap.jpg"]')).not.toBeNull();
+      expect(view.container.querySelector('[aria-label="Cancel upload of snap.jpg"]')).not.toBeNull();
       await view.unmount();
     } finally {
       URL.createObjectURL = created;

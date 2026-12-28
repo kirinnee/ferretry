@@ -207,6 +207,22 @@ test('a reply becomes the store’s answer, carrying the version it was read at'
     values: { a: 'b' },
     version: 3,
   });
+  // one send takes everything: the words in the message box go beside a form and a Got it, as they always could beside a choice
+  const beside = { type: 'form', values: { note: 'x' }, text: 'and this', fromBefore: ['note'] } as const;
+  expect(AgendaReplyInputSchema.parse({ etag: ETAG, reply: beside }).reply as never).toEqual(beside as never);
+  expect(answerOfReply(beside as never, 3)).toEqual({
+    effect: 'done',
+    values: { note: 'x' },
+    text: 'and this',
+    fromBefore: ['note'],
+    version: 3,
+  });
+  expect(answerOfReply({ type: 'got-it', text: 'thanks' }, 3)).toEqual({ effect: 'done', text: 'thanks', version: 3 });
+  expect(AgendaReplyInputSchema.safeParse({ etag: ETAG, reply: { ...beside, text: ' ' } }).success).toBe(false);
+  // a field called "from before" holds something: one left empty was not taken from anywhere
+  expect(replyProblem(form, { type: 'form', values: { note: 'x' }, fromBefore: ['note'] })).toBeUndefined();
+  expect(replyProblem(form, { type: 'form', values: { note: ' ' }, fromBefore: ['note'] })).toContain('holds nothing');
+  expect(replyProblem(form, { type: 'form', values: {}, fromBefore: ['toString'] })).toContain('holds nothing');
   expect(AgendaReplyInputSchema.safeParse({ etag: ETAG, reply: { type: 'later', until: 'soon' } }).success).toBe(false);
   // a later may leave its time out (it then returns after LATER_DEFAULT_DAYS), or give one
   expect(AgendaReplyInputSchema.safeParse({ etag: ETAG, reply: { type: 'later' } }).success).toBe(true);

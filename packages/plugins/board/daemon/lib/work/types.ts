@@ -100,6 +100,10 @@ const CapacitySchema = z.object({
   usdPerDayMicros: z.number().int().nonnegative().optional(),
   /** What the caller says is already spent today, in micros (so the scheduler never reads a ledger). */
   spentMicrosToday: z.number().int().nonnegative().optional(),
+  /** How many ferrets of today have no known price: the limit cannot be checked while there is one, so nothing starts under it. */
+  noPriceToday: z.number().int().nonnegative().optional(),
+  /** How many costs in `spentMicrosToday` are known only as "at least" and stand in it at the most they can be: said beside a limit that is passed. */
+  uncertainToday: z.number().int().nonnegative().optional(),
 });
 export type Capacity = z.infer<typeof CapacitySchema>;
 

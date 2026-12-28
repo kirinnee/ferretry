@@ -38,6 +38,19 @@ const HOOKS_TRUST = supersededByNewerDay(new RegExp(`^(warden:hooks-trust:.+):${
 
 const RULES_BY_DAY: readonly OldNoticeRule[] = [DAILY_LINE, HOOKS_TRUST];
 
+const HOOKS_TRUST_KEY = /^warden:hooks-trust:/u;
+/** The titles under which older builds asked the owner to say yes to FERRETRY'S OWN hooks ("press 2, Trust all and continue"). */
+const OWN_HOOKS_TITLE = /^(?:Trust Ferretry's hooks in Codex\? |Codex asks you one question before it starts$)/u;
+
+/**
+ * An older build's question about Ferretry's own hooks is over: a launch approves those itself now, so the screen can only be about
+ * somebody else's hooks, and the old words would ask for a yes to them in Ferretry's name. The notice of this build says what is true.
+ */
+const OWN_HOOKS_ASKED: OldNoticeRule = {
+  matches: notice => HOOKS_TRUST_KEY.test(notice.key) && OWN_HOOKS_TITLE.test(notice.title),
+  isOver: async () => true,
+};
+
 /** What the rules that read a fact beyond the notices themselves need. */
 export interface OldNoticeFacts {
   /**
@@ -124,10 +137,23 @@ const stoppedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
   isOver: async notice => (notice.ferret === undefined ? undefined : await facts.ferretRuns(notice.ferret)),
 });
 
+const DIED_KEY = /^f\.[A-Za-z0-9_-]+\.warden-lead-report\.died\./u;
+
+/**
+ * The notice a ferret that died left on the owner's agenda (`It died. It is stopped. …`, the fallback when no lead took the report) is
+ * over once the ferret is READ as running again; a ferret that is gone ends it before this rule (complete roster). Stopped or unread stays.
+ */
+const diedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
+  matches: notice => notice.ferret !== undefined && DIED_KEY.test(notice.key),
+  isOver: async notice => (notice.ferret === undefined ? undefined : await facts.ferretRuns(notice.ferret)),
+});
+
 /** Every rule the clean-up knows. */
 export const oldNoticeRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
   movedRule(facts),
   stoppedRule(facts),
+  diedRule(facts),
+  OWN_HOOKS_ASKED,
   ...RULES_BY_DAY,
   ...reviveRules(facts),
 ];

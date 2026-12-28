@@ -68,11 +68,13 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
       );
     const initialAttachments = await readAttachments(filePaths, readBytes);
     const auto = role === 'new' && on(invocation, 'auto');
-    // Today's `fy new` refinement: a sub-ferret names its runtime, or lets Ferretry pick one.
-    if (role === 'new' && auto && agent !== undefined)
-      throw new SessionCommandError('--auto picks the runtime; do not name one');
+    // A sub-ferret names its runtime, or lets Ferretry choose one (`--auto`: the daemon asks Packs and starts on the answer).
+    if (role === 'new' && auto && (agent !== undefined || login !== undefined))
+      throw new SessionCommandError('--auto picks the runtime and the login; do not name one with it');
     if (role === 'new' && !auto && agent === undefined)
-      throw new SessionCommandError('name a --runtime, or pass --auto');
+      throw new SessionCommandError(
+        `name a --runtime, or pass --auto (\`${BINARY} recommend\` lists the ready models)`,
+      );
     // v4 checked only a folder that was NAMED: `--cwd`, or a person's own (a ferret's helper otherwise runs in its parent's).
     const insideFerret = (env?.FY_SESSION_ID ?? '').trim() !== '';
     const allowScratch =

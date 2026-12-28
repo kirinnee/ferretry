@@ -358,15 +358,15 @@ describe('a real Go file with a CamelCase organisation stays readable (Files vie
     'package main',
     '',
     'import (',
-    '\t"github.com/AtomiCloud/nitroso-tin/cmds"',
-    '\t"github.com/AtomiCloud/nitroso-tin/lib/auth"',
-    '\t"github.com/AtomiCloud/nitroso-tin/lib/buyer"',
-    '\t"github.com/AtomiCloud/nitroso-tin/lib/encryptor"',
-    '\t"github.com/AtomiCloud/nitroso-tin/lib/enricher"',
-    '\t"github.com/AtomiCloud/nitroso-tin/lib/otelredis"',
-    '\t"github.com/AtomiCloud/nitroso-tin/lib/zinc"',
-    '\t"github.com/AtomiCloud/nitroso-tin/system/config"',
-    '\t"github.com/AtomiCloud/nitroso-tin/system/telemetry"',
+    '\t"github.com/AcmeHarbor/lantern-tin/cmds"',
+    '\t"github.com/AcmeHarbor/lantern-tin/lib/auth"',
+    '\t"github.com/AcmeHarbor/lantern-tin/lib/buyer"',
+    '\t"github.com/AcmeHarbor/lantern-tin/lib/encryptor"',
+    '\t"github.com/AcmeHarbor/lantern-tin/lib/enricher"',
+    '\t"github.com/AcmeHarbor/lantern-tin/lib/otelredis"',
+    '\t"github.com/AcmeHarbor/lantern-tin/lib/zinc"',
+    '\t"github.com/AcmeHarbor/lantern-tin/system/config"',
+    '\t"github.com/AcmeHarbor/lantern-tin/system/telemetry"',
     '\t"github.com/google/uuid"',
     '\t"github.com/urfave/cli/v2"',
     '\t"go.opentelemetry.io/otel"',
@@ -395,12 +395,12 @@ describe('camelCase path words do not open a hole for mixed-case noise', () => {
   for (const [name, line, secret] of [
     [
       'letters-only noise glued to a path',
-      '"github.com/AtomiCloud/nitroso-tin/lib/kQzXrWpLmNbVcDfGhJtYuIoPaSeRtYuIk"',
+      '"github.com/AcmeHarbor/lantern-tin/lib/kQzXrWpLmNbVcDfGhJtYuIoPaSeRtYuIk"',
       'kQzXrWpLmNbVcDfGhJtYuIoPaSeRtYuIk',
     ],
     [
       'an AWS secret in a path',
-      '"github.com/AtomiCloud/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"',
+      '"github.com/AcmeHarbor/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"',
       'bPxRfiCYEXAMPLEKEY',
     ],
   ] as const)
@@ -571,7 +571,7 @@ describe('the file body net in an fs/file read (fix1 of the live Files masking)'
   });
 
   it('masks a .netrc password and a DB_PASS value', async () => {
-    const out = await read('machine github.com login kirin password s3cretPassw0rd99\nDB_PASS=s3cretPassw0rd98\n');
+    const out = await read('machine github.com login sam password s3cretPassw0rd99\nDB_PASS=s3cretPassw0rd98\n');
     should(out.includes('s3cretPassw0rd99')).be.false();
     should(out.includes('s3cretPassw0rd98')).be.false();
   });

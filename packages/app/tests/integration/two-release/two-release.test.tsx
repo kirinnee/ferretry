@@ -40,7 +40,7 @@ const FIXTURE_IDS = ['alpha', 'beta', 'gamma', 'delta'] as const;
 const OLDER = '4.9.0';
 const NEWER = '5.1.0';
 /** The remedy the app names for an older daemon: its own constant, the one fact (redesign §9.6: `fy update`). */
-const UPDATE = `\`${UPDATE_DAEMON_COMMAND}\``;
+const UPDATE = UPDATE_DAEMON_COMMAND;
 
 let A: Release;
 let Bb: Release;
@@ -177,9 +177,9 @@ async function refusal(promise: Promise<unknown>): Promise<DaemonCallError> {
 
 /** The sentences a blocked package shows (`sentences.ts`), per release direction. */
 const OLDER_LINES = {
-  alpha: `Update this daemon to use Alpha: ${UPDATE}.`,
-  beta: `Beta needs Alpha, which needs an update: ${UPDATE}.`,
-  gamma: `Gamma needs Alpha, which needs an update: ${UPDATE}.`,
+  alpha: `Update this daemon to use Alpha: run ${UPDATE} on that computer.`,
+  beta: `Beta needs Alpha, which needs an update: run ${UPDATE} on that computer.`,
+  gamma: `Gamma needs Alpha, which needs an update: run ${UPDATE} on that computer.`,
 };
 const NEWER_LINES = {
   alpha: 'Reload the app to use Alpha.',
@@ -446,7 +446,7 @@ function PluginViewWithShell(props: {
 
 describe('(d) a core contract changed: daemon B_d', () => {
   for (const [direction, version, sentence] of [
-    ['older', OLDER, `This daemon needs an update: run ${UPDATE} on that machine.`],
+    ['older', OLDER, `This daemon needs an update: run ${UPDATE} on that computer.`],
     ['newer', NEWER, 'Reload to get the new app.'],
   ] as const) {
     describe(`the daemon is ${direction} than the app`, () => {
@@ -496,7 +496,7 @@ describe('(d2) a core contract changed on one version (every preview is 5.0.0): 
     [
       'built earlier than the app',
       { app: 200, daemon: 100 },
-      `This daemon needs an update: run ${UPDATE} on that machine.`,
+      `This daemon needs an update: run ${UPDATE} on that computer.`,
     ],
     ['built later than the app', { app: 100, daemon: 200 }, 'Reload to get the new app.'],
     [

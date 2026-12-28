@@ -98,14 +98,15 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'phone-approval.settled': 'A sign-in to approve on your phone ended',
 };
 
-/** What a plugin's own kinds are called to a person (the Claude connector's: `packages/plugins/connector`). */
+/** What a plugin's own kinds are called to a person (the MCP server's: `packages/plugins/connector`). */
 const PLUGIN_EVENT_WORDS: Readonly<Record<string, string>> = {
-  'connector.client-registered': 'A Claude connector client registered',
-  'connector.grant-approved': 'A Claude connector sign-in was approved',
-  'connector.grant-denied': 'A Claude connector sign-in was turned down',
-  'connector.grant-revoked': 'A Claude connector grant was ended',
-  'connector.refresh-reused': 'A used Claude connector refresh token was presented again, so its grant was ended',
-  'connector.tool': 'A Claude connector tool was called',
+  'connector.client-registered': 'An app registered with the MCP server',
+  'connector.grant-approved': 'A sign-in to the MCP server was approved',
+  'connector.grant-denied': 'A sign-in to the MCP server was turned down',
+  'connector.grant-revoked': 'An app’s access to the MCP server was ended',
+  'connector.refresh-reused': 'A used refresh token of the MCP server was presented again, so its access was ended',
+  'connector.tool': 'A tool of the MCP server was called',
+  'update.started': 'An update was started',
 };
 
 const eventWords = (event: string): string =>
@@ -128,7 +129,7 @@ function describeLinkedHost(actor: AuditActor): string {
 /** Who did it, in words. A device's name is untrusted text: quoted, marked as a device, with a short id. */
 export function describeActor(actor: AuditActor): string {
   if (actor.kind === 'host') return 'this computer';
-  if (actor.kind === 'connector') return 'a remote MCP connector';
+  if (actor.kind === 'connector') return 'an app over the MCP server';
   if (actor.kind === 'warden') return 'a supervising agent';
   if (actor.kind === 'anonymous') return 'someone who is not paired';
   if (actor.kind === 'linked-host') return describeLinkedHost(actor);

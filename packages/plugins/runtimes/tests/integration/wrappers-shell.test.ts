@@ -13,7 +13,6 @@ import {
   ALWAYS_ON_SECTIONS,
   AGENT_TOOLS_INSTRUCTION,
   BROWSER_INSTRUCTION,
-  CLAUDE_NO_QUESTIONS_FLAG,
   fixedLayerFor,
   HYPERMEDIA_INSTRUCTION,
   PACK_INSTRUCTION,
@@ -21,9 +20,11 @@ import {
   SUB_FERRET_INSTRUCTION,
   TOOLS_SERVER_INSTRUCTIONS,
 } from '../../daemon/lib/account/fixed-layer.ts';
+
 import type { HarnessKind } from '../../daemon/lib/manifest.ts';
 import { type RuntimeWrapperInput, renderRuntimeWrapperScript, shellQuote } from '../../daemon/lib/wrappers.ts';
 import { REAL_KITS } from '../support/real-kits.ts';
+import { CLAUDE_NO_QUESTIONS_FLAG } from '../support/question-flag.ts';
 
 const ID_ONE = '00000000-0000-4000-8000-000000000001';
 
@@ -57,20 +58,33 @@ const render = (input: RuntimeWrapperInput, options: { readonly secretsFile?: st
   renderRuntimeWrapperScript({ ...input, secretsFile: options.secretsFile });
 
 /** What the wrapper's question line leaves in "$@" for a launch with the given mode, run for real in sh. */
-const argumentsAfterQuestionLine = (wrapper: string, mode: string | undefined, launchArgs: readonly string[]) => {
+const argumentsAfterQuestionLine = (
+  wrapper: string,
+  mode: string | undefined,
+  launchArgs: readonly string[],
+  pack?: string,
+) => {
   const line = wrapper
     .split('\n')
     .map(candidate => candidate.trim())
-    .find(candidate => candidate.startsWith('set -- ') && candidate.includes('"$@"'));
+    .find(
+      candidate =>
+        (candidate.startsWith('set -- ') || candidate.startsWith('if [ "${FY_PACK:-0}" = 1 ]; then set -- ')) &&
+        candidate.includes('"$@"'),
+    );
   if (line === undefined) return undefined;
   const { stdout } = Bun.spawnSync(['sh', '-c', `${line}\nprintf '%s\\n' "$@"`, 'wrapper', ...launchArgs], {
-    env: mode === undefined ? {} : { FY_SESSION_MODE: mode },
+    env: { ...(mode === undefined ? {} : { FY_SESSION_MODE: mode }), ...(pack === undefined ? {} : { FY_PACK: pack }) },
   });
   return stdout.toString().trimEnd().split('\n');
 };
 
-// GAP(packs): the routing prompt's limit is Packs' (`pack.ts`); its contract does not carry it yet.
-const MAX_ROUTING_PROMPT_CHARS = 1_200;
+/**
+ * What the Pack section's FIXED text may take together with the longest routing line the section ever had room for: 8,250 minus the 1,209
+ * the old routing limit took. The owner's own routing text has its OWN limit (Packs' `MAX_ROUTING_PROMPT_CHARS`, 4,000) on top of this and
+ * is not counted here: the fixed text keeps exactly this room and must not grow into it.
+ */
+const FIXED_TEXT_ROOM = 7_041;
 
 describe('the question tool, per ferret (O3)', () => {
   it("should withhold Claude's question tool, before the prompt, from every ferret, interactive included (^A527)", () => {
@@ -91,6 +105,22 @@ describe('the question tool, per ferret (O3)', () => {
       CLAUDE_NO_QUESTIONS_FLAG,
       'do the thing',
     ]);
+  });
+
+  it('should refuse the helper tools too only while FY_PACK=1, and leave Pack off exactly as before (owner point 92)', () => {
+    // Arrange
+    const wrapper = render(account({ flags: [CLAUDE_NO_QUESTIONS_FLAG, '--model', 'x'] }));
+
+    // Act + Assert: run for real in sh, the way the wrapper's own line runs
+    should(argumentsAfterQuestionLine(wrapper, 'auto', ['do the thing'], '1')).deepEqual([
+      '--disallowed-tools=AskUserQuestion,Task,Agent,Workflow',
+      'do the thing',
+    ]);
+    for (const pack of ['0', undefined])
+      should(argumentsAfterQuestionLine(wrapper, 'auto', ['do the thing'], pack)).deepEqual([
+        CLAUDE_NO_QUESTIONS_FLAG,
+        'do the thing',
+      ]);
   });
 
   it("should switch Codex's question feature explicitly OFF from the wrapper, whatever the ferret's mode, and never enable it (^A527)", () => {
@@ -278,6 +308,29 @@ describe("each ferret's sections of the appended system prompt", () => {
     // Arrange
     const line =
       'Routing: Planning and review: claude-opus-5-5 at max. Chores: claude-haiku-5-5 low; when it is low, glm-5-air.';
+    const claude = render(account({ flags: [`--append-system-prompt=${BASE}`] }));
+    const codex = render(account({ kind: 'codex', flags: ['-c', `developer_instructions="${BASE}"`] }));
+
+    // Act
+    const claudePrompt = launchArguments(claude, { FY_PACK: '1', FY_PACK_ROUTING: line }).find(arg =>
+      arg.startsWith('--append'),
+    );
+    const codexValue = launchArguments(codex, { FY_PACK: '1', FY_PACK_ROUTING: line }).find(arg =>
+      arg.startsWith('developer_instructions='),
+    );
+
+    // Assert
+    should(claudePrompt).endWith(`${PACK_INSTRUCTION('fy')}\n${line}`);
+    should(JSON.parse(codexValue?.slice('developer_instructions='.length) ?? '')).endWith(
+      `${PACK_INSTRUCTION('fy')}\n${line}`,
+    );
+  });
+
+  it('should carry an owner routing text of 4,000 characters WHOLE, for Claude and inside Codex’s TOML string, with nothing cut on the way', () => {
+    // Arrange: the owner's own text at its limit, as the one line the Pack section ends with (a sentence of plain words, no quote or backslash).
+    const sentence =
+      'Review with the strongest model at max, everyday coding on the balanced one, chores on the cheapest. ';
+    const line = `Routing: ${sentence.repeat(40).slice(0, 4_000)}`;
     const claude = render(account({ flags: [`--append-system-prompt=${BASE}`] }));
     const codex = render(account({ kind: 'codex', flags: ['-c', `developer_instructions="${BASE}"`] }));
 
@@ -485,12 +538,11 @@ describe('the appended system prompt of a real agent runtime, for every combinat
     // The owner's rebase-before-push rule (C58 O17, one sentence in Tools: 1,261 → 1,516) is the one rule that could not be paid for in
     // words (everything else is pinned by tests), so the whole-prompt cap went 8,000 → 8,250 and Tools 1,300 → 1,530: 8,232 measured.
     // The notify, board and lessons copies are gone (u2-13: the plugins' instruction files are the one emitter), so the prompt is smaller by those three sections.
-    const longestRouting = 1 + 'Routing: '.length + MAX_ROUTING_PROMPT_CHARS;
     // The owner's board, agenda and explainer rules (&C48: board 757 → 814, agenda 1,311 → 1,380, hypermedia 1,320 → 1,209)
     // were paid for in words. The cap now counts the blank line between sections, as the composed prompt has it: 7,993
     // measured, under the 8 KB itself.
     const separators = 2 * (Object.keys(sizes).length - 1);
-    should(Object.values(sizes).reduce((sum, size) => sum + size, 0) + separators + longestRouting).be.below(8_250);
+    should(Object.values(sizes).reduce((sum, size) => sum + size, 0) + separators).be.below(FIXED_TEXT_ROOM);
     // Pack 1,046 → 1,106: a lead is told that done ends its helper and how to go on with it (`fy resume`), or it writes to an ended one.
     should(sizes.pack).be.below(1_110);
     should(sizes.tools).be.below(1_530);

@@ -56,7 +56,7 @@ const limits = {
 
 // ─── updates ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-// The model feed (Settings › This machine › Updates & models): fresh, last read 25 minutes ago, nothing refused.
+// The model feed (Settings › This machine › Model list): fresh, last read 25 minutes ago, nothing refused.
 // Times are relative to the page's clock, because the panel says how long ago the last read was.
 const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
 const feed = {
@@ -275,6 +275,7 @@ const wardenConfig = {
     waitMinutes: 10,
     maxMovesPerHour: 1,
     minHeadroomPercent: 20,
+    nearLimitPercent: 95,
   },
   layers: { jev: true, llm: true },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },

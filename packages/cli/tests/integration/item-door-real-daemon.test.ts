@@ -34,6 +34,7 @@ const FILE = `newTopic: Garden shed
 title: Three jobs on the frame
 type: todo
 about: The frame needs three jobs.
+context: The shed in the garden is being built. Its base stands, the frame comes next.
 where: The base is level.
 need: Tick them as you finish.
 tabs: not-needed
@@ -64,6 +65,23 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
     const found = /item (A\d+) created/u.exec(added.out);
     expect(found, added.out).not.toBeNull();
     id = (found as RegExpExecArray)[1] as string;
+  });
+
+  it('the old fields sent past `fy`, to the item route itself, are refused by name and nothing is written', async () => {
+    const as = { authorization: `Bearer ${daemon.tokenOf('g1')}` };
+    const before = (await daemon.call('GET', '/v1/ferrets/g1/agenda', undefined, as)).text;
+    const sent = await daemon.call(
+      'POST',
+      '/v1/agendas',
+      { item: { kind: 'choice', title: 'Region', premise: 'A relay ships Friday', context: 'Two regions are near' } },
+      { ...as, 'x-fy-request-id': crypto.randomUUID() },
+    );
+    expect(sent.status, sent.text).toBe(400);
+    expect(sent.text).toContain('type');
+    expect(sent.text).toMatch(/kind|premise/u);
+    const after = (await daemon.call('GET', '/v1/ferrets/g1/agenda', undefined, as)).text;
+    const items = (text: string): unknown => (JSON.parse(text) as { items: unknown }).items;
+    expect(items(after)).toEqual(items(before));
   });
 
   it('show --yaml gives the ferret the ITEM file (type, steps, etag), not the old shape', async () => {

@@ -8,7 +8,7 @@ import {
   type TailFileHarness,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpDirectSwitch, acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
@@ -257,7 +257,7 @@ export function kiroHarness(
       get binary() {
         return config().binary ?? 'kiro-cli';
       },
-      // `signIn: host`: kiro-cli's own sign-in, once per machine, so a runtime of it names no login record and at most one exists.
+      // `signIn: host`: kiro-cli's own sign-in, once per machine, so a runtime of it names no login record; several runtimes may use it.
       get signIn() {
         return config().signIn === 'host' ? ('machine' as const) : undefined;
       },
@@ -267,7 +267,7 @@ export function kiroHarness(
       // vendor's pinned release instead.
       installer: {
         command: `download Kiro ${KIRO_VERSION} from its official release (size and SHA-256 are checked first)`,
-        run: async () => await install(kernel),
+        run: async onBytes => await install(kernel, undefined, onBytes),
       },
       models: async () => kiroModels(),
     },
@@ -318,6 +318,17 @@ export function kiroHarness(
     usage: {
       turns: async (ferret, since) => ((await onAcp(ferret)) ? await readers.usage.turns(ferret, since) : []),
     },
+    // The model and effort of a running ACP ferret are Kiro's own `model` and `effortLevel` options (a pane ferret is restarted instead).
+    directSwitch: acpDirectSwitch(acp, {
+      to: ({ model, effort }) => ({
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effortLevel: effort }),
+      }),
+      from: confirmed => ({
+        ...(confirmed.model === undefined ? {} : { model: confirmed.model }),
+        ...(confirmed.effortLevel === undefined ? {} : { effort: confirmed.effortLevel }),
+      }),
+    }),
     conversations: { list: async () => [] },
   };
 }

@@ -5,7 +5,9 @@
  */
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import type { HostLaunchGuard } from '../../contract/ports.ts';
+import { launchedFolder } from '../launched-folder.ts';
 
 /** The variable a test runner sets to say "everything this daemon launches must be a fake". */
 const TEST_MODE_VARIABLE = 'FERRETRY_TEST';
@@ -43,6 +45,29 @@ export interface LaunchGuardOptions {
   readonly canonical?: (path: string) => string;
   /** The machine's temporary folders. Default: `os.tmpdir()`, `/tmp` and `/var/folders`. */
   readonly temporaryRoots?: readonly string[];
+  /** The client's program name (`fy`); without it no `clientProgram` is answered. */
+  readonly binary?: string;
+  /** The running program's `argv0` and `execPath`. Default: the process's. */
+  readonly program?: { readonly argv0: string; readonly execPath: string };
+  /** The running program's main module (`Bun.main`): `/$bunfs/…` for a compiled daemon. Default: the process's. */
+  readonly main?: string;
+}
+
+/**
+ * The path of the client beside the running daemon, or nothing (no file is looked at here: whether one stands there is for the caller to
+ * ask, asynchronously). NEVER one found on a `PATH`: on a computer with another version beside this one
+ * that would be the wrong client, and a daemon started inside a ferret has the ferret's own folder on its `PATH`.
+ */
+function findClient(
+  binary: string | undefined,
+  program: { readonly argv0: string; readonly execPath: string },
+  main: string,
+): string | undefined {
+  // A daemon run from source has the runtime's own folder as its folder (`~/.bun/bin`): an installed client beside it would be taken as ours.
+  if (!main.startsWith('/$bunfs/')) return undefined;
+  if (binary === undefined || binary === '' || binary.includes('/')) return undefined;
+  const beside = join(launchedFolder(program), binary);
+  return isAbsolute(beside) ? beside : undefined;
 }
 
 function realCanonical(path: string): string {
@@ -62,9 +87,15 @@ export function launchGuardFor(options: LaunchGuardOptions): () => HostLaunchGua
     home: canonical(options.home),
     temporaryRoots: (options.temporaryRoots ?? [tmpdir(), '/tmp', '/var/folders']).map(canonical),
   });
+  const program = options.program ?? { argv0: process.argv0, execPath: process.execPath };
   return () => {
     const searchPath = environment['PATH'];
-    return Object.freeze(searchPath === undefined ? { active } : { active, searchPath });
+    const clientProgram = findClient(options.binary, program, options.main ?? Bun.main);
+    return Object.freeze({
+      active,
+      ...(searchPath === undefined ? {} : { searchPath }),
+      ...(clientProgram === undefined ? {} : { clientProgram }),
+    });
   };
 }
 

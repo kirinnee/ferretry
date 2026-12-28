@@ -244,7 +244,7 @@ export class RoundStore {
     /** How many bytes of an answer one page of a long list may take (a test makes it small). */
     private readonly pageBytes: number = ANSWER_PAGE_BYTES,
   ) {
-    this.designs = new DesignStore(store, db);
+    this.designs = new DesignStore(db);
   }
 
   /** The run's one design review (step back after round 3), beside the rounds it belongs to. */
@@ -489,6 +489,18 @@ export class RoundStore {
       ],
       { entity: 'round', id: task },
     );
+  }
+
+  /** Whether a run that is ACTIVE now names the ferret as one of its roles (a member, never a lead, never a role of a finished run). */
+  async isActiveMember(ferret: string): Promise<boolean> {
+    const rows = unwrap(
+      await this.db.read<{ n: number }>(
+        `SELECT 1 AS n FROM round_roles r JOIN round_runs p ON p.task = r.task AND p.generation = r.generation
+           WHERE r.ferret = ? AND p.state = 'active' LIMIT 1`,
+        [ferret],
+      ),
+    );
+    return rows.length > 0;
   }
 
   async roleOf(task: string, round: number, ferret: string): Promise<RoleRecord | undefined> {

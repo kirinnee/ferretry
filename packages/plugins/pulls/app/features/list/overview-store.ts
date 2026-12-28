@@ -11,6 +11,7 @@
  * (a PR screen: it keeps the watch at its faster pace). The strip is only ever passive, so opening a project never makes the
  * watcher look at quiet repositories more often.
  */
+import { ProjectChanged } from '@ferretry/plugin-projects/contract';
 import { PullsChanged, type WatchOverview } from '../../../contract/index.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { type ProjectFacts, readOverview, readProjects } from './read-overview.ts';
@@ -46,6 +47,8 @@ export class OverviewStore {
   #reading: Reading = { status: 'loading' };
   readonly #listeners = new Set<() => void>();
   readonly #holders: Record<ReadMode, number> = { active: 0, passive: 0 };
+  /** The projects the screens holding the store show, newest last: the last one is told to the daemon. */
+  readonly #shown: string[] = [];
   #stop: (() => void) | undefined;
   #read: (() => void) | undefined;
 
@@ -63,8 +66,9 @@ export class OverviewStore {
   readonly refresh = (): void => this.#read?.();
 
   /** Keep the reading fresh until the returned release is called (once). */
-  retain(mode: ReadMode): () => void {
+  retain(mode: ReadMode, project?: string): () => void {
     this.#holders[mode] += 1;
+    if (project !== undefined) this.#shown.push(project);
     if (this.#stop === undefined) this.#start();
     // An active screen arriving over a passive loop reads at once, so the watch is told without waiting a minute.
     else if (mode === 'active' && this.#holders.active === 1) this.#read?.();
@@ -73,6 +77,7 @@ export class OverviewStore {
       if (released) return;
       released = true;
       this.#holders[mode] -= 1;
+      if (project !== undefined) this.#shown.splice(this.#shown.lastIndexOf(project), 1);
       if (this.#holders.active + this.#holders.passive === 0) {
         this.#stop?.();
         this.#stop = undefined;
@@ -96,7 +101,7 @@ export class OverviewStore {
       current = mine;
       const passive = this.#holders.active === 0;
       void Promise.all([
-        readOverview(this.client, mine.signal, {}, passive),
+        readOverview(this.client, mine.signal, {}, passive, this.#shown.at(-1)),
         readProjects(this.client, mine.signal),
       ]).then(
         ([overview, projects]) => {
@@ -124,10 +129,14 @@ export class OverviewStore {
     read();
     // A change the daemon saw reads again at once, so the count moves without a reload.
     const cancel = this.client.subscribe?.(PullsChanged, () => read());
+    // A project's own record changing (its scan has just filled the repositories it holds) reads again too: a project just added shows
+    // its repositories at once, not after the next minute.
+    const cancelProject = this.client.subscribe?.(ProjectChanged, () => read());
     this.#stop = () => {
       current?.abort();
       if (timer !== undefined) clearTimeout(timer);
       cancel?.();
+      cancelProject?.();
     };
   }
 }

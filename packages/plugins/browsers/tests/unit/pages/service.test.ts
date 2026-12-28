@@ -14,12 +14,13 @@ import {
   pendingDialogOf,
 } from '../../../daemon/pages/service.ts';
 import { TypedIdentities } from '../../../daemon/target/sign-in/identities.ts';
+import type { BrowserSignInWatch } from '../../../daemon/target/sign-in/watch.ts';
 import type { ViewerTerminalSignal } from '../../../daemon/stream/viewer-contracts.ts';
 import { Tabs } from '../../support/tabs.ts';
 
 const known = new Set(['s1', 's2']);
 
-function harness(tabs = new Tabs(), idle?: BrowserIdlePolicy, signIns?: TypedIdentities) {
+function harness(tabs = new Tabs(), idle?: BrowserIdlePolicy, signIns?: BrowserSignInWatch) {
   let launches = 0;
   const service = new BrowserSessionService(
     {
@@ -1616,13 +1617,13 @@ describe('the machine agent browser — a page’s lifecycle', () => {
 
 describe('I154 I155 the machine agent browser — who a page signs in (secrev-1331-delta N1)', () => {
   const HOST = 'accounts.google.com';
-  /** The browser with the daemon's real record of who each page signs in, the ferret having typed kirinnee97 on `app`. */
-  async function signingIn(tabs = new Tabs()) {
+  /** The browser with the daemon's real record of who each page signs in, the ferret having typed sam-oss@mail.example on `app`. */
+  async function signingIn(tabs = new Tabs(), watch?: BrowserSignInWatch) {
     const identities = new TypedIdentities(() => Date.parse('2026-10-16T10:00:00.000Z'));
-    const { service } = harness(tabs, undefined, identities);
+    const { service } = harness(tabs, undefined, watch ?? identities);
     const page = await service.openPage('s1', 'app', { url: `https://${HOST}/` });
     await service.act('s1', { action: 'activate-page', pageId: page.id });
-    const plant = (): void => identities.typed('s1', page.id, HOST, 'kirinnee97@gmail.com');
+    const plant = (): void => identities.typed('s1', page.id, HOST, 'sam-oss@mail.example');
     const who = (): string | undefined => identities.at('s1', page.id, HOST);
     plant();
     const live = await attach(service, 's1');
@@ -1636,9 +1637,9 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
 
     const toolbar: BrowserAction[] = [
       { action: 'navigate', url: `https://${HOST}/v3/signin` },
-      { action: 'type', selector: '#identifierId', text: 'ernest@atomi.tech' },
-      { action: 'click', selector: '[data-email="ernest@atomi.tech"]' },
-      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'ernest@atomi.tech' }] },
+      { action: 'type', selector: '#identifierId', text: 'sam@acorn.example' },
+      { action: 'click', selector: '[data-email="sam@acorn.example"]' },
+      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'sam@acorn.example' }] },
       { action: 'press', keys: ['Enter'] },
       { action: 'back' },
       { action: 'forward' },
@@ -1680,7 +1681,7 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
     for (const type of ['mouseMoved', 'mouseWheel', 'mouseReleased'] as const)
       await service.dispatchHumanInput('s1', { kind: 'mouse', type, ...at }, viewer);
     const afterMoves = who();
-    // The owner clicks ernest's tile in the account chooser: the "pick the account" hand-off.
+    // The owner clicks sam's tile in the account chooser: the "pick the account" hand-off.
     await service.dispatchHumanInput(
       's1',
       { kind: 'mouse', type: 'mousePressed', button: 'left', clickCount: 1, ...at },
@@ -1688,11 +1689,32 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
     );
     const afterPress = who();
     plant();
-    await service.dispatchHumanInput('s1', { kind: 'insertText', text: 'ernest@atomi.tech' }, viewer);
+    await service.dispatchHumanInput('s1', { kind: 'insertText', text: 'sam@acorn.example' }, viewer);
 
-    should(afterMoves).equal('kirinnee97@gmail.com');
+    should(afterMoves).equal('sam-oss@mail.example');
     should(afterPress).be.undefined();
     should(who()).be.undefined();
+  });
+
+  it('should tell the sign-in watch once for each press, key or text the owner puts in the live view, never for a move, a wheel or a release', async () => {
+    const told: string[] = [];
+    const watch: BrowserSignInWatch = {
+      cleared: () => undefined,
+      forget: () => undefined,
+      ownerActed: (session, page) => void told.push(`${session}:${page}`),
+    };
+    const { service, page, viewer } = await signingIn(new Tabs(), watch);
+    const at = { x: 10, y: 10 } as const;
+    for (const type of ['mouseMoved', 'mouseWheel', 'mouseReleased'] as const)
+      await service.dispatchHumanInput('s1', { kind: 'mouse', type, ...at }, viewer);
+    should(told).eql([]);
+    await service.dispatchHumanInput(
+      's1',
+      { kind: 'mouse', type: 'mousePressed', button: 'left', clickCount: 1, ...at },
+      viewer,
+    );
+    await service.dispatchHumanInput('s1', { kind: 'insertText', text: 'abc' }, viewer);
+    should(told).eql([`s1:${page.id}`, `s1:${page.id}`]);
   });
 
   it('should forget who the page signs in before an agent act that may change it, and keep it through one that cannot', async () => {
@@ -1702,8 +1724,8 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
 
     const acts: BrowserPageAction[] = [
       { action: 'navigate', url: `https://${HOST}/v3/signin` },
-      { action: 'type', selector: '#identifierId', text: 'ernest@atomi.tech' },
-      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'ernest@atomi.tech' }] },
+      { action: 'type', selector: '#identifierId', text: 'sam@acorn.example' },
+      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'sam@acorn.example' }] },
       { action: 'press', keys: ['e'] },
       { action: 'click', x: 10, y: 10 },
       { action: 'mouse', mouseAction: 'down', x: 10, y: 10 },
@@ -1744,7 +1766,7 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
       service.actOnPage('s1', 'app', {
         action: 'fill-form',
         fields: [
-          { selector: '#identifierId', text: 'ernest@atomi.tech' },
+          { selector: '#identifierId', text: 'sam@acorn.example' },
           { selector: '#other', text: 'x' },
         ],
       }),

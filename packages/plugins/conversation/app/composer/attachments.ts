@@ -7,7 +7,16 @@
  * opaque daemon error text.
  */
 
-export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+import { isCarrierOutage } from '@ferretry/app';
+import { UploadSentence } from './upload-sentence.ts';
+
+/**
+ * Up to this size a file that cannot go now waits ON THE DEVICE with the message (the outbox keeps its bytes); above it the
+ * page says it waits for the connection and copies nothing into browser storage. It is NOT a limit: any size is sent.
+ */
+export const DEVICE_WAIT_BYTES = 20 * 1024 * 1024;
+/** Up to this a file goes in one request (the daemon counts it over a relay); above it, in pieces. */
+export const ONE_REQUEST_BYTES = 4 * 1024 * 1024;
 
 const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 const DOCUMENT_MIME_TYPES = [
@@ -136,10 +145,8 @@ const MIME_ALIASES: Readonly<Record<string, AttachmentMime>> = {
   'audio/wave': 'audio/wav',
 };
 
-const GENERIC_DECLARED_MIME_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream']);
-
 const ERROR_COPY: Readonly<Record<AttachmentErrorCode, string>> = {
-  attachment_too_large: 'Files must be 20 MiB or smaller',
+  attachment_too_large: 'This file is too big for one request. Send it again.',
   unsupported_mime: "That file type isn't supported",
   mime_mismatch: 'The file type does not match its contents',
   empty_attachment: 'That file is empty',
@@ -231,13 +238,8 @@ export const textExtractionFailureCopy = (code: TextExtractionFailureCode): stri
 /** File.type is a declaration, not proof. Empty permits daemon byte sniffing. */
 export const validateAttachmentFile = (file: Pick<File, 'size' | 'type'>): AttachmentErrorCode | null => {
   if (file.size === 0) return 'empty_attachment';
-  if (file.size > MAX_ATTACHMENT_BYTES) return 'attachment_too_large';
-  const normalized = normalizeAttachmentMime(file.type.trim().toLowerCase());
-  if (GENERIC_DECLARED_MIME_TYPES.has(normalized)) return null;
-  // Any text the browser can name — a source file is `text/x-typescript` on one OS and `text/plain`
-  // on another — because the agent reads it as text whatever its subtype.
-  if (normalized.startsWith('text/')) return null;
-  return (ATTACHMENT_MIME_TYPES as readonly string[]).includes(normalized) ? null : 'unsupported_mime';
+  // No size limit and no list of kinds: a kind nobody knows is sent as `application/octet-stream`.
+  return null;
 };
 
 export const normalizeAttachmentMime = (mime: string | undefined): string => {
@@ -248,8 +250,12 @@ export const normalizeAttachmentMime = (mime: string | undefined): string => {
 export const isImageMime = (mime: string | undefined): boolean =>
   (IMAGE_MIME_TYPES as readonly string[]).includes(normalizeAttachmentMime(mime));
 
+/** What a file is, in words: every video is Video and every audio is Audio recording; the raw kind only when nothing better is known. */
 export const attachmentTypeLabel = (mime: string | undefined): string => {
-  switch (normalizeAttachmentMime(mime)) {
+  const kind = normalizeAttachmentMime(mime);
+  if (kind.startsWith('video/')) return 'Video';
+  if (kind.startsWith('audio/')) return 'Audio recording';
+  switch (kind) {
     case 'application/pdf':
       return 'PDF document';
     case 'text/plain':
@@ -262,12 +268,6 @@ export const attachmentTypeLabel = (mime: string | undefined): string => {
       return 'JSON file';
     case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
       return 'Word document';
-    case 'audio/mpeg':
-    case 'audio/mp4':
-    case 'audio/wav':
-    case 'audio/webm':
-    case 'audio/ogg':
-      return 'Audio recording';
     default:
       return mime || 'File';
   }
@@ -280,6 +280,17 @@ export const isBrowserOpenableAttachment = (mime: string | undefined): boolean =
 
 /** Maps opaque daemon failures to curated copy and refuses to echo local paths. */
 export const attachmentErrorMessage = (error: unknown): string => {
+  // A sentence the daemon wrote for the person about an upload (no room, files wait for the day): shown as it is.
+  if (error instanceof UploadSentence) return error.message;
+  if (
+    error !== null &&
+    typeof error === 'object' &&
+    typeof (error as { code?: unknown }).code === 'string' &&
+    (error as { code: string }).code.startsWith('upload_') &&
+    typeof (error as { message?: unknown }).message === 'string' &&
+    (error as { message: string }).message !== ''
+  )
+    return (error as { message: string }).message;
   const object =
     error !== null && typeof error === 'object'
       ? (error as { readonly code?: unknown; readonly status?: unknown; readonly message?: unknown })
@@ -361,6 +372,13 @@ const transportFailureCopy = (error: unknown): string | undefined => {
 export const isTransientUploadFailure = (error: unknown): boolean => {
   const name = errorName(error);
   if (['NotReadableError', 'NotFoundError', 'RangeError', 'DeviceNotAcceptedError'].includes(name)) return false;
+  // The connection to the machine was lost (a restart of the daemon, a line cut while a request was on its way): it carries status 0,
+  // which is no answer of the daemon at all. Waiting for the connection is exactly what to do.
+  if (isCarrierOutage(error)) return true;
+  // A refusal the daemon wrote in words (`upload_*`, a full disk is a 507 `upload_no_room`) is final and shows its sentence; only the
+  // pause for the relay day is waited out.
+  const refused = error !== null && typeof error === 'object' ? (error as { readonly code?: unknown }).code : undefined;
+  if (typeof refused === 'string' && refused.startsWith('upload_')) return refused === 'upload_paused';
   const status = httpStatus(error);
   if (status !== undefined) return status === 408 || status === 429 || status >= 500;
   return error instanceof Error;
@@ -370,5 +388,6 @@ export const formatAttachmentSize = (bytes?: number): string => {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  if (bytes < 1024 ** 3) return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(bytes < 10 * 1024 ** 3 ? 1 : 0)} GB`;
 };

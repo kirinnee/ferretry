@@ -21,6 +21,7 @@ import type { TranscriptEvent } from '../../../daemon/lib/board/transcript-event
 import { boardTask, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT, world } from '../board/support.ts';
 import { triage } from '../work/fixtures.ts';
 import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
+import { MemoryReviewMarks } from '../../support/review-marks.ts';
 
 const RELEASE: ReleasedIn = { version: '4.110.0', tag: 'v4.110.0', at: '2026-10-30T09:30:00Z' };
 
@@ -728,6 +729,30 @@ describe('GitHubWatcher: nudges and refiling', () => {
     should(failing.warnings).deepEqual(['GitHub watcher: could not nudge anyone about &F1: session gone']);
   });
 
+  it('should nudge when a PR merges on a task that is still in Triage and never triaged (never silent), whoever asked for it', async () => {
+    const merged = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] });
+    const his = rig({
+      cards: [withLinks([link(940, { state: 'open', polledAt: NOW })], { laneId: 'new' })],
+      gh: new FakeGh(merged),
+    });
+    const theirs = rig({
+      cards: [
+        withLinks([link(940, { state: 'open', polledAt: NOW })], {
+          laneId: 'new',
+          ask: { text: 'build the board', source: 'session:lead' },
+        }),
+      ],
+      gh: new FakeGh(merged),
+    });
+
+    await his.watcher.tick();
+    await theirs.watcher.tick();
+
+    should(his.nudges.map(nudge => nudge.reason)).deepEqual(['merged-held']);
+    should(his.nudges[0]?.message).containEql('fy task triage F1 --kind');
+    should(theirs.nudges.map(nudge => nudge.reason)).deepEqual(['merged-held']);
+  });
+
   it('should refile an Unfiled card to the project that owns its PR at once, and only the first such project', async () => {
     const done = link(940, { state: 'closed', polledAt: NOW });
     const subject = rig({
@@ -1312,6 +1337,7 @@ describe('GitHubWatcher: no other write is admitted between its cache writes and
         serial: subject.ports.serial,
         valid: requireValidTask,
         actorOf: caller => actorOf(caller, subject.ports.names),
+        reviews: new MemoryReviewMarks(),
       },
       service,
     );
@@ -1326,6 +1352,7 @@ describe('GitHubWatcher: no other write is admitted between its cache writes and
         serial: subject.ports.serial,
         valid: requireValidTask,
         actorOf: caller => actorOf(caller, subject.ports.names),
+        reviews: new MemoryReviewMarks(),
       },
       service,
     );

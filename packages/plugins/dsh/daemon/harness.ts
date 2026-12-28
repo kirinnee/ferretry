@@ -8,7 +8,7 @@ import {
   type TailFileHarness,
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
-import { acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpDirectSwitch, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { milliseconds, ok, type JsonValue } from '@ferretry/std';
 import { DSH_NODE_VERSION, DSH_VERSION, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { acpArgv } from './lib/argv.ts';
@@ -201,6 +201,12 @@ export function dshHarness(
       },
     },
     // dsh's sessions live in each ferret's own home; none is the owner's own history to import.
+    // Only dsh's effort is an ACP option; a model it is asked for is not, so that is a restart. What counts is what dsh reports back.
+    directSwitch: acpDirectSwitch(acp, {
+      to: ({ model, effort }) =>
+        model !== undefined || effort === undefined ? undefined : { reasoning_effort: effort },
+      from: confirmed => (confirmed.reasoning_effort === undefined ? {} : { effort: confirmed.reasoning_effort }),
+    }),
     conversations: { list: async () => [] },
   };
 }

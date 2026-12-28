@@ -20,6 +20,12 @@ const of = (f?: AgendaFerretsContext, b?: AgendaBoardContext) =>
   agendaContext(key => (key === 'ferrets' ? (f ?? 'unavailable') : (b ?? 'unavailable')) as never);
 
 describe('M3 the agenda context Asks binds from agenda.context', () => {
+  test('tasksOf: the Board\'s word; unknown (never "none") while no plugin has tasks or an older one does not say', async () => {
+    expect(await of(ferrets(), board({ tasksOf: async id => [`${id}-F1`] })).tasksOf('lead')).toEqual(['lead-F1']);
+    expect(await of(ferrets(), board()).tasksOf('lead')).toBeUndefined();
+    expect(await of(ferrets()).tasksOf('lead')).toBeUndefined();
+  });
+
   test('sessions: only a ferret that exists has a board; no Ferrets means none does', async () => {
     expect(await of(ferrets()).sessions.has('lead')).toBe(true);
     expect(await of(ferrets()).sessions.has('ghost')).toBe(false);
@@ -36,6 +42,23 @@ describe('M3 the agenda context Asks binds from agenda.context', () => {
     expect(await of().subFerrets.readable?.('child')).toBe(false);
     const down = of(ferrets({ leadOf: async () => Promise.reject(new Error('down')) }));
     expect(await down.subFerrets.readable?.('child')).toBe(false);
+  });
+
+  test('look: background and running as Ferrets says; an older record runs; none for a stranger; a failed read is not a word', async () => {
+    const ctx = of(
+      ferrets({
+        get: async id =>
+          id === 'job'
+            ? { id, mode: 'auto', updatedAt: '1', background: true, live: false }
+            : id === 'lead'
+              ? { id, mode: 'auto', updatedAt: '1' }
+              : undefined,
+      }),
+    );
+    expect(await ctx.look('job')).toEqual({ background: true, live: false });
+    expect(await ctx.look('lead')).toEqual({ background: false, live: true });
+    expect(await ctx.look('ghost')).toBeUndefined();
+    await expect(of().look('lead')).rejects.toThrow('the ferrets cannot be read');
   });
 
   test('subFerrets.lineage reads Ferrets ONCE: readable and lead come from the same answer', async () => {

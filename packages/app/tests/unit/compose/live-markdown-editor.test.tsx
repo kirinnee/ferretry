@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useState } from 'react';
 import {
   type LiveFieldHandle,
@@ -248,6 +249,28 @@ describe('LiveMarkdownEditor', () => {
     expect(() => editor.field()).toThrow();
   });
 
+  test('focus that comes back without a press keeps the caret where it was; a press places its own', async () => {
+    const editor = await probe('Half a sentence');
+    const field = editor.field();
+    await focusAt(editor, 15);
+    // What Chrome does when a script gives an editable document its focus back: the caret stands at the start.
+    const back = async (pressed: boolean): Promise<void> => {
+      await interact(() => editor.element.blur());
+      await interact(() => {
+        if (pressed) editor.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        const start = livePosition(editor.element, 0);
+        document.getSelection()?.collapse(start.node, start.offset);
+        editor.element.focus();
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+    };
+    await back(false);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([15, 15]);
+    await back(true);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 0]);
+    await editor.view.unmount();
+  });
+
   test('typing, a line break and a paste are edits of the source, with the caret after them', async () => {
     const editor = await probe('ab');
     await focusAt(editor, 1);
@@ -461,7 +484,7 @@ describe('LiveMarkdownEditor', () => {
 
   test('keeps the caret in view when the document outgrows its box', async () => {
     const editor = await probe('a\nb\nc');
-    const original = Range.prototype.getBoundingClientRect;
+    const putRangeRectBack = rememberOwn(Range.prototype, 'getBoundingClientRect');
     const frame = editor.element.getBoundingClientRect;
     let caretTop = 150;
     Range.prototype.getBoundingClientRect = () => ({ top: caretTop, bottom: caretTop + 20, height: 20 }) as DOMRect;
@@ -474,7 +497,7 @@ describe('LiveMarkdownEditor', () => {
       await focusAt(editor, 0);
       expect(editor.element.scrollTop).toBeLessThan(scrolled);
     } finally {
-      Range.prototype.getBoundingClientRect = original;
+      putRangeRectBack();
       editor.element.getBoundingClientRect = frame;
     }
   });

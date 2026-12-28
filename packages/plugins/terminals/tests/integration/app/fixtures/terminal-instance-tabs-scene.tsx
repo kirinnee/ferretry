@@ -4,13 +4,14 @@
  * Fakes stand in for the daemon (no network).
  *
  *   ?theme=<family>-<mode>
+ *   ?emulator=1   the REAL emulator in the first terminal, 300 numbered lines printed (`window.__typed`, `window.__fullScreen`)
  *
  * `window.__tabs` is set once the deck and the jobs have both registered their tabs.
  */
 import { type PhoneTab, SideTabRow, WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing/shell';
 import { useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { SessionTerminalDeck } from '../../../../app/components/session-terminal-deck.tsx';
+import { browserTerminalDeckHost, SessionTerminalDeck } from '../../../../app/components/session-terminal-deck.tsx';
 import { JobsSection } from '../../../../app/features/workspace/jobs-section.tsx';
 import { daemonConnection, daemonSessionScope } from '../../../../app/shell.ts';
 import type { JobView } from '../../../../contract/index.ts';
@@ -18,6 +19,7 @@ import { fakeDeck, terminalListing, terminalView } from '../../../support/app/te
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+const emulator = params.get('emulator') === '1';
 
 const daemon = daemonConnection('scene-daemon');
 const scope = daemonSessionScope(daemon, 'scene-session');
@@ -56,19 +58,36 @@ const client = {
           },
         }) as Answer,
 };
-const deck = fakeDeck(async () =>
-  terminalListing(
-    [
-      terminalView('aaaa1111', {
-        title: 'dev shell',
-        openedBy: { by: 'agent', sessionId: 'scene-session' },
-        inUse: { by: 'ferret', name: 'Kit' },
-      }),
-      terminalView('bbbb2222', { title: 'bash', openedBy: { by: 'human', deviceId: 'phone' } }),
-    ],
-    'scene-session',
-  ),
+const deck = fakeDeck(
+  async () =>
+    terminalListing(
+      [
+        terminalView('aaaa1111', {
+          title: 'dev shell',
+          openedBy: { by: 'agent', sessionId: 'scene-session' },
+          inUse: { by: 'ferret', name: 'Kit' },
+        }),
+        terminalView('bbbb2222', { title: 'bash', openedBy: { by: 'human', deviceId: 'phone' } }),
+      ],
+      'scene-session',
+    ),
+  emulator ? { loadXterm: browserTerminalDeckHost().loadXterm } : {},
 );
+
+/** The daemon's side of the first terminal, once: it opens and prints. */
+const print = setInterval(() => {
+  const [stream] = deck.sockets;
+  if (!emulator || stream === undefined) return;
+  clearInterval(print);
+  stream.emit('open');
+  const say = (text: string): void => stream.emit('message', { data: new TextEncoder().encode(text).buffer });
+  say(Array.from({ length: 300 }, (_, index) => `line ${index + 1}`).join('\r\n'));
+  Object.assign(window, {
+    __typed: () => stream.sent.filter(part => typeof part !== 'string').length,
+    /** A program takes the whole screen, as an editor or a pager does. */
+    __fullScreen: () => say('\u001b[?1049h'),
+  });
+}, 100);
 
 const tabsOf = (): readonly PhoneTab[] =>
   store.list().map(({ key, label, opener, state, inUse }) => ({
@@ -115,7 +134,9 @@ if (root !== null)
     <WorkspaceInstancesProvider store={store}>
       <div className="mx-auto flex max-w-[1280px] flex-col" data-scene-box="">
         <Tabs />
-        <SessionTerminalDeck connection={daemon} cwd="/work" dependencies={deck.dependencies} scope={scope} />
+        <div style={emulator ? { display: 'flex', height: 420 } : undefined}>
+          <SessionTerminalDeck connection={daemon} cwd="/work" dependencies={deck.dependencies} scope={scope} />
+        </div>
         <JobsSection client={client} now={() => Date.parse('2026-11-16T00:05:00.000Z')} pollMs={60_000} scope={scope} />
       </div>
     </WorkspaceInstancesProvider>,

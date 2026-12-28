@@ -2,8 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted, RouterProvider } from '@ferretry/app/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-detail.tsx';
-import { ageLabel, runText, watchFacts } from '../../app/lib/detail-view.ts';
+import { createRoundsPanel, RoundDetailSections } from '../../../rounds/app/views/round-detail.tsx';
+import { ageLabel, runText, watchFacts } from '../../../rounds/app/lib/detail-view.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
 import { ROUND, RUN, WATCH, detailFacts, finding, STALLED_TRIP, TRIP, ledger } from '../support/detail-facts.ts';
 import type { RoundDetail } from '../../contract/index.ts';
@@ -44,7 +44,7 @@ describe('the loops-owned rounds panel', () => {
         ledger: held,
         queue: { toStart: held.rounds.at(-1)?.verify ?? [], pending: [] },
         round: { ...ROUND, missed: true },
-        decision: TRIP,
+        decision: STALLED_TRIP,
         watch: WATCH,
         askId: '^A12',
       }),
@@ -58,17 +58,18 @@ describe('the loops-owned rounds panel', () => {
     for (const text of [
       'Needs',
       'To verify',
-      'Notes',
+      'Small notes, not fixed',
       'Recorded judge outcome',
       'stop',
       'More rounds',
-      'Split it',
-      'Change the spec',
+      'New spec',
       'Drop it',
       '^A12',
       'waiting for the spec to be approved: no probe has run',
     ])
       expect(root.textContent).toContain(text);
+    expect(root.textContent).not.toContain('Split it');
+    expect(root.textContent).not.toContain('Change the spec');
     expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(4);
     // Under a machine the link carries its place (`/d/<daemon>`): another suite may have noted one for the process.
     expect(root.querySelector('a')?.getAttribute('href')).toMatch(/\/agenda\?ask=A12$/u);
@@ -93,12 +94,12 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.querySelectorAll('[data-step-back]')).toHaveLength(1);
   });
 
-  test('the breaker link opens the Inbox decision on THIS machine through the router, and is a real tap target', async () => {
+  test('the breaker link opens the agenda item on THIS machine through the router, and is a real tap target', async () => {
     const detail = projectRoundDetail(
       detailFacts({
         run: { ...RUN, state: 'tripped', reason: 'deadline' },
         round: { ...ROUND, missed: true },
-        decision: TRIP,
+        decision: STALLED_TRIP,
         askId: '^A12',
       }),
     );
@@ -120,15 +121,16 @@ describe('the loops-owned rounds panel', () => {
     }
   });
 
-  test('a stalled trip shows the sentence that frees the held task, with the real task id', async () => {
+  test('a stalled trip no longer draws the lift-the-hold sentence', async () => {
     const detail = projectRoundDetail(
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
     );
     mounted = await mount(<RoundDetailSections detail={detail} now={10} />);
-    expect(mounted.container.querySelector('[data-hold]')?.textContent).toContain('fy task stage F12 work');
+    expect(mounted.container.querySelector('[data-hold]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('fy task stage F12 work');
   });
 
-  test('watch-only and current judge gaps, waiting reads and missing Inbox decisions stay visible', async () => {
+  test('watch-only and current judge gaps, waiting reads and a missing agenda item stay visible', async () => {
     const watch = {
       ...WATCH,
       approval: 'approved' as const,
@@ -147,10 +149,22 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.querySelector('[data-section="rounds"]')).toBeNull();
     expect(mounted.container.textContent).toContain('unchanged');
     await mounted.unmount();
-    const tripped = projectRoundDetail(detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: TRIP }));
+    const tripped = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: STALLED_TRIP }),
+    );
     mounted = await mount(<RoundDetailSections detail={tripped} now={10} />);
-    expect(mounted.container.textContent).toContain('The Inbox decision is being prepared.');
+    expect(mounted.container.textContent).toContain('The item for your choice is being raised.');
+    expect(mounted.container.textContent).not.toContain('Inbox');
+    expect(mounted.container.textContent).toContain('The same needs stayed open.');
+    await mounted.unmount();
+    // a deadline trip failed the task and raises no item: the panel shows the reason and promises no choice
+    const deadline = projectRoundDetail(detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: TRIP }));
+    expect(deadline.breaker).toBeNull();
+    mounted = await mount(<RoundDetailSections detail={deadline} now={10} />);
     expect(mounted.container.textContent).toContain('The deadline has passed.');
+    expect(mounted.container.querySelector('[aria-label="Breaker choices"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('Choose on the item on your agenda');
+    expect(mounted.container.textContent).not.toContain('is being raised');
     await mounted.unmount();
     mounted = await mount(
       <RoundDetailSections
@@ -271,7 +285,16 @@ describe('the loops-owned rounds panel', () => {
     expect(reads).toBe(0);
     await mounted.render(<Panel subject="F12" />);
     await interact(flush);
-    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain('offline');
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe('The review rounds could not be read.');
+    // The error's own words stand behind a press, and "Try again" reads once more.
+    expect(mounted.container.querySelector('details:not([open])')?.textContent).toContain('offline');
+    const before = reads;
+    const again = [...mounted.container.querySelectorAll('button')].find(each => each.textContent === 'Try again');
+    answer = () => empty();
+    await interact(() => again?.click());
+    await interact(flush);
+    expect(reads).toBe(before + 1);
+    expect(mounted.container.querySelector('[role="alert"]')).toBeNull();
     answer = () => ({ wrong: true });
     await mounted.render(<Panel subject="F14" />);
     await interact(flush);

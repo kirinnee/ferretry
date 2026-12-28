@@ -126,6 +126,10 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     await this.#underLock(directory, () => this.transaction.commit(directory));
   }
 
+  async settle(directory: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }> {
+    return await this.#underLock(directory, () => this.transaction.settle(directory));
+  }
+
   async stage(
     version: string,
     directory: string,
@@ -142,7 +146,7 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     if (await this.transaction.recover(directory))
       return { refused: 'The previous binaries are restored; daemon recovery is pending. Run the update again.' };
     const { clientName } = this.options;
-    const instead = `update with the installer instead: ${installerCommand()}`;
+    const instead = `update with the installer instead: ${installerCommand(version)}`;
     if (this.options.keys.length === 0) {
       return {
         refused: `this ${clientName} carries no release-signing key, so it cannot verify a standalone update; ${instead}`,

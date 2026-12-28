@@ -2,7 +2,7 @@ import type { ProjectInfo } from '../../../contract/index.ts';
 import { relativeTime } from '../../lib/folders.ts';
 import { projectLine } from '../../lib/project-line.ts';
 
-/** `github-adelphi` -> `@adelphi`: the login a git account id carries. An id with no provider prefix is shown as it is. */
+/** `github-harbor` -> `@harbor`: the login a git account id carries. An id with no provider prefix is shown as it is. */
 export const accountHandle = (id: string): string => {
   const at = id.indexOf('-');
   return at === -1 || at === id.length - 1 ? `@${id}` : `@${id.slice(at + 1)}`;

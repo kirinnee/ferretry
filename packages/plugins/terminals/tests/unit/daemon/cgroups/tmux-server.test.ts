@@ -70,6 +70,37 @@ describe('moving the terminal server out of the daemon unit', () => {
     should(tmuxServerScopeName('abc123')).match(/^[a-z-]+-tmux-abc123\.scope$/u);
   });
 
+  it('asks that one program ended for lack of memory does not stop the scope that holds every ferret', async () => {
+    // Arrange
+    const { ran, placement } = world();
+    const older: (readonly string[])[] = [];
+    const before253 = world({
+      commands: {
+        execute: async argv => {
+          older.push(argv);
+          return argv.includes('OOMPolicy')
+            ? { code: 1, stdout: '', stderr: 'Call failed: Cannot set property OOMPolicy, or unknown property.\n' }
+            : { code: 0, stdout: '', stderr: '' };
+        },
+      },
+    });
+
+    // Act
+    await placement.ensure();
+    const outcome = await before253.placement.ensure();
+
+    // Assert: four properties are counted and four are there, the array of auxiliary units is empty.
+    should(ran).have.length(1);
+    should(ran[0]?.[10]).equal('4');
+    should(ran[0]?.slice(-4)).deepEqual(['OOMPolicy', 's', 'continue', '0']);
+    // An older systemd refuses it by name: asked once more without, and the server is moved all the same.
+    should(outcome.kind).equal('placed');
+    should(older.map(argv => [argv[10], argv.includes('OOMPolicy')])).deepEqual([
+      ['4', true],
+      ['3', false],
+    ]);
+  });
+
   it('leaves a server that is already elsewhere alone, and does nothing while no server runs', async () => {
     // Arrange
     const moved = world({ at: MOVED });

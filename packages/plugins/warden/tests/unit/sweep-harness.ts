@@ -260,6 +260,8 @@ function noticed<Port extends { add(notice: { readonly sessionId: string }): Pro
 export function harness(
   options: {
     readonly investigationsHeld?: () => boolean;
+    /** Jev's one small question: held for the daemon's own lateness or memory only. Unset: it follows `investigationsHeld`. */
+    readonly jevHeld?: () => boolean;
     readonly config?: unknown;
     readonly state?: unknown;
     readonly fleet?: readonly WardenFleetSession[];
@@ -268,6 +270,8 @@ export function harness(
     /** What the settings store answers a write with: the sentences of an edit held for the owner. */
     readonly held?: (patch: unknown) => readonly string[];
     readonly currentName?: (reference: string) => Promise<string | undefined>;
+    /** The sign-in a runtime runs on (Runtimes' credential); absent: unknown, so runtimes compare by name. */
+    readonly loginOf?: (runtime: string) => Promise<string | undefined>;
     /** The machine's default runtime; `claude-default`, which is installed, unless a test says otherwise. */
     readonly defaultRuntime?: () => Promise<string | undefined>;
     readonly usage?: () => Promise<readonly { readonly agent: string; readonly atLimit?: boolean }[]>;
@@ -304,6 +308,8 @@ export function harness(
     readonly exchanges?: WardenExchangeReader;
     /** A ferret stuck on an unsent message of ours, when a test is about one. The harness wraps its `add`: the notice reaches the owner (it pings) once the port took it. */
     readonly stuckInput?: WardenStuckInputPort;
+    /** What the sweep hands over about the ferrets the owner drives, when a test is about them. */
+    readonly driven?: WardenSweepPorts['driven'];
     /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. The harness wraps its `add` like `stuckInput`'s. */
     readonly stuckInbox?: WardenStuckInboxPort;
     /** The fix for the screen behind a stuck queue (`inbox-fix.ts`), built over fake ports by the test. */
@@ -316,6 +322,10 @@ export function harness(
     readonly raiseWrite?: WardenAgendaWrite;
     /** The Jev guard's answer to each question set, in order; the last one repeats. */
     readonly guard?: readonly (JevScript | Error)[];
+    /** The REAL guard factory of a feature's wiring in place of the scripted one (a test about what a real call is charged). */
+    readonly guardPort?: WardenSweepPorts['guard'];
+    /** The one dollar stop for every Jev ask, bound to the sweep as the feature binds it. */
+    readonly spend?: WardenSweepPorts['spend'];
     readonly evidence?: (
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
@@ -402,23 +412,27 @@ export function harness(
 
   const ports: WardenSweepPorts = {
     ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
-    guard: settings => {
-      guardSettings.push(settings);
-      return {
-        decide: async () => {
-          throw new Error('the sweep asks the decision tree, never one choice');
-        },
-        judge: async set => {
-          guarded.push(set.snapshot);
-          judged.push(set);
-          const script = options.guard ?? [JEV_SKIP];
-          const next = script[Math.min(guardCall, script.length - 1)] as JevScript | Error;
-          guardCall += 1;
-          if (next instanceof Error) throw next;
-          return scriptedJudgement(next, set);
-        },
-      };
-    },
+    ...(options.jevHeld === undefined ? {} : { jevHeld: options.jevHeld }),
+    ...(options.spend === undefined ? {} : { spend: options.spend }),
+    guard:
+      options.guardPort ??
+      (settings => {
+        guardSettings.push(settings);
+        return {
+          decide: async () => {
+            throw new Error('the sweep asks the decision tree, never one choice');
+          },
+          judge: async set => {
+            guarded.push(set.snapshot);
+            judged.push(set);
+            const script = options.guard ?? [JEV_SKIP];
+            const next = script[Math.min(guardCall, script.length - 1)] as JevScript | Error;
+            guardCall += 1;
+            if (next instanceof Error) throw next;
+            return scriptedJudgement(next, set);
+          },
+        };
+      }),
     evidence: {
       evidence: async sessionId =>
         await (options.evidence?.(sessionId) ?? Promise.resolve({ recentTurns: ['turn one'], paneTail: 'screen' })),
@@ -524,6 +538,7 @@ export function harness(
     agents: {
       installed: async () => await (options.installed?.() ?? Promise.resolve(['claude-default'])),
       currentName: async reference => await (options.currentName?.(reference) ?? Promise.resolve(undefined)),
+      ...(options.loginOf === undefined ? {} : { loginOf: options.loginOf }),
       defaultRuntime: async () => await (options.defaultRuntime ?? (async () => 'claude-default'))(),
     },
     usage: { accounts: async () => await (options.usage?.() ?? Promise.resolve([])) },
@@ -586,6 +601,7 @@ export function harness(
     ...(autoMove === undefined ? {} : { autoMove }),
     ...(options.board === undefined ? {} : { board: () => options.board }),
     ...(options.exchanges === undefined ? {} : { exchanges: options.exchanges }),
+    ...(options.driven === undefined ? {} : { driven: options.driven }),
     ...(options.stuckInput === undefined
       ? {}
       : { stuckInput: noticed(options.stuckInput, 'warden:input-stuck', sink) }),
@@ -661,5 +677,12 @@ export const enabled = (overrides: Partial<WardenConfig> = {}): WardenConfig => 
   minSpawnGapMinutes: 0,
   ...overrides,
 });
+
+/**
+ * Caps with room for several unpriced looks: a look that is spawned and has no price yet counts as a dollar (the dearest ever seen,
+ * at least $1.00), so with the default $2 a day (a $0.50 hour) the first one of an hour holds the next ones back. A test about
+ * something else than that holds one with this.
+ */
+export const roomyCaps = { ...defaultWardenConfig.caps, investigationUsdPerDay: 100 };
 
 export const journalTypes = (subject: Harness): string[] => subject.journal.map(entry => entry.type);

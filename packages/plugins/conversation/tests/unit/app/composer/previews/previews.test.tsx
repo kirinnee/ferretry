@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { ChatWidthPreview } from '../../../../../app/composer/previews/chat-width-preview.tsx';
-import { DockLayoutSample } from '../../../../../app/composer/previews/dock-layout-sample.tsx';
+import { ComposerSizeSample } from '../../../../../app/composer/previews/composer-size-sample.tsx';
 import { EditorStyleSample } from '../../../../../app/composer/previews/editor-style-preview.tsx';
 import { SendKeyPreview } from '../../../../../app/composer/previews/send-key-preview.tsx';
 import { SuggestionsPreview } from '../../../../../app/composer/previews/suggestions-preview.tsx';
@@ -73,26 +73,19 @@ describe('Conversation previews', () => {
     expect(mounted.container.querySelector('[data-setting-preview]')).toBeNull();
   });
 
-  it('button layout sample: the real phone composer, laid out by the attributes the composer stamps', async () => {
+  it('size sample: the real phone composer, laid out by the attributes the composer stamps', async () => {
     const attributes = (container: HTMLElement) =>
       [...container.querySelectorAll('.fy-composer')].map(composer => [
         composer.getAttribute('data-composer-layout'),
-        composer.getAttribute('data-composer-dock-layout'),
+        composer.getAttribute('data-composer-size'),
         composer.hasAttribute('data-composer-empty'),
       ]);
-    mounted = await mount(<DockLayoutSample layout="stacked" />);
-    expect(attributes(mounted.container)).toEqual([['phone', 'stacked', true]]);
+    mounted = await mount(<ComposerSizeSample size="compact" />);
+    expect(attributes(mounted.container)).toEqual([['phone', 'compact', true]]);
     expect(mounted.container.querySelectorAll('.fy-composer-dock').length).toBe(2);
     expect(mounted.container.querySelector('.fy-composer-send')).not.toBeNull();
-    await mounted.render(<DockLayoutSample layout="row" />);
-    expect(attributes(mounted.container)).toEqual([['phone', 'row', true]]);
-    // Auto draws both looks, one above the other: empty (side by side), then typed (stacked).
-    await mounted.render(<DockLayoutSample layout="auto" />);
-    expect(attributes(mounted.container)).toEqual([
-      ['phone', 'auto', true],
-      ['phone', 'auto', false],
-    ]);
-    expect(mounted.container.querySelector('.fy-dls__half--typed')).not.toBeNull();
+    await mounted.render(<ComposerSizeSample size="large" />);
+    expect(attributes(mounted.container)).toEqual([['phone', 'large', true]]);
     expect(
       (must(mounted.container.querySelector('[data-choice-sample]'), 'box') as HTMLElement).style.aspectRatio,
     ).toBe('300 / 120');

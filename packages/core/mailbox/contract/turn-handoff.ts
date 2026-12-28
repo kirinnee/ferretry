@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { QueueAuthorSchema } from '@ferretry/core-mailbox/contract';
+import { withoutCarriedNotes } from './carried-note.ts';
 
 /**
  * How the daemon hands an agent a message through a FILE, and how the app reads that hand-off back.
@@ -99,16 +100,91 @@ export function assignedTaskDocument(prompt: string): string {
 export interface DeliveredAttachment {
   readonly path: string;
   readonly mime: string;
+  /** A large file lies once under its first name; this is the name THIS message called it by, when that is another. Said on its line. */
+  readonly named?: string;
 }
 
 /** The line that introduces the delivered files, after a blank line below the person's message. */
 const ATTACHED_FILES = '\n\nAttached files — open them from these paths:\n';
-const ATTACHED_LINE = /^- (.+) \(([^()\s]+)\)$/u;
+const ATTACHED_LINE = /^- (.+) \(([^()\s]+)\)(?: — .+)?$/u;
+
+/** Said beside the path of a file the agent cannot look at directly (a hint, never a gate: every kind is delivered). */
+export const CANNOT_LOOK_DIRECTLY = 'You cannot look at this kind directly. Use a program on this computer to read it.';
+
+/**
+ * Kinds that are SURELY not readable by the agent's own file reading: sound, video, archives, office files and programs.
+ * Only these are told "you cannot look at this kind directly". A kind nobody knows (a browser says nothing for .rs, .log or
+ * .yaml: application/octet-stream), JSON, source code and the rest say nothing: the sentence would be untrue for most of them.
+ */
+const SURELY_UNREADABLE =
+  /^(?:audio|video)\/|^application\/(?:zip|gzip|x-gzip|x-tar|x-bzip2|x-xz|zstd|x-zstd|x-7z-compressed|vnd\.rar|x-rar-compressed|java-archive|vnd\.android\.package-archive|x-msdownload|x-msi|x-executable|x-mach-binary|x-sharedlib|x-apple-diskimage|x-debian-package|x-rpm|wasm|msword|vnd\.ms-(?:excel|powerpoint)|vnd\.openxmlformats-officedocument\.|vnd\.oasis\.opendocument\.)/u;
+
+/** Whether the kind is surely unreadable by the agent's own file reading (a hint, never a gate: every kind is delivered). */
+export function cannotLookDirectly(mime: string): boolean {
+  return SURELY_UNREADABLE.test(mime.toLowerCase());
+}
+
+/**
+ * THE SECTION A START APPENDS to its opening message when it carries files (`start -f`, the New ferret page's box): a heading of
+ * Ferretry's, one sentence, and a line per file. It is Ferretry's words, never the person's, so every reader of a first message
+ * (the title, the chat's first bubble, the hand-off the app is shown) takes it off by the shape written here. Written here, beside
+ * its parser, as the attachment list above is.
+ */
+export const OPENING_ATTACHMENTS_HEADING = '## Attachments';
+export const OPENING_ATTACHMENTS_LEAD_HEAD = 'This assignment came with ';
+export const OPENING_ATTACHMENTS_LEAD_TAIL = ', stored beside this document. Open them by path.';
+
+/** One file of that section: its stored name, kind, size and the absolute path of its copy. */
+export interface OpeningFile {
+  readonly filename: string;
+  readonly mime: string;
+  readonly bytes: number;
+  readonly file: string;
+}
+
+/** The line that names one file in the section (what {@link parseOpeningAttachments} reads back). */
+export const openingFileLine = (file: OpeningFile): string =>
+  `- \`${file.filename}\` — ${file.mime}, ${file.bytes} bytes — ${file.file}`;
+const OPENING_FILE_LINE = /^- `(.+?)` — ([^,\s]+), (\d+) bytes — (.+)$/u;
+/** What a file's extracted text or a refusal to extract it adds under its line: indented, never a file of its own. */
+const OPENING_SUB_LINE = /^ {2}- /u;
+
+/**
+ * A start's opening message split into the person's words and the files its attachment section names, or `undefined` when the text has
+ * no such section at its end. Only a section whose every line has the written shape is taken off.
+ */
+export function parseOpeningAttachments(
+  text: string,
+): { readonly message: string; readonly files: readonly DeliveredAttachment[] } | undefined {
+  const lead = `\n${OPENING_ATTACHMENTS_HEADING}\n\n${OPENING_ATTACHMENTS_LEAD_HEAD}`;
+  for (let at = text.lastIndexOf(lead); at >= 0; at = text.lastIndexOf(lead, at - 1)) {
+    const rest = text
+      .slice(at + lead.length)
+      .replace(/\n+$/u, '')
+      .split('\n');
+    const sentence = rest[0] ?? '';
+    if (/^(?:one file|\d+ files)/u.test(sentence) && sentence.endsWith(OPENING_ATTACHMENTS_LEAD_TAIL)) {
+      const files: DeliveredAttachment[] = [];
+      let readable = rest[1] === '';
+      for (const line of rest.slice(2)) {
+        const match = OPENING_FILE_LINE.exec(line);
+        if (match !== null) files.push({ path: match[4] as string, mime: match[2] as string });
+        else if (!OPENING_SUB_LINE.test(line)) readable = false;
+      }
+      if (readable && files.length > 0) return { message: text.slice(0, at).trimEnd(), files };
+    }
+    if (at === 0) break;
+  }
+  return undefined;
+}
 
 /** The person's message, followed by the files the agent should open. */
 export function messageWithAttachments(message: string, files: readonly DeliveredAttachment[]): string {
   if (files.length === 0) return message;
-  const lines = files.map(file => `- ${file.path} (${file.mime})`);
+  const lines = files.map(
+    file =>
+      `- ${file.path} (${file.mime})${file.named === undefined ? '' : ` — In this message it is ${file.named}`}${cannotLookDirectly(file.mime) ? ` — ${CANNOT_LOOK_DIRECTLY}` : ''}`,
+  );
   return `${message}${ATTACHED_FILES}${lines.join('\n')}`;
 }
 
@@ -118,12 +194,13 @@ export function messageWithAttachments(message: string, files: readonly Delivere
  * Only a list in the LAST position, every line of which has the written shape, is taken off; anything
  * else leaves the text whole and names no files.
  */
-export function parseMessageAttachments(text: string): {
+export function parseMessageAttachments(delivered: string): {
   readonly message: string;
   readonly files: readonly DeliveredAttachment[];
 } {
+  const text = withoutCarriedNotes(delivered);
   const at = text.lastIndexOf(ATTACHED_FILES);
-  if (at === -1) return { message: text, files: [] };
+  if (at === -1) return parseOpeningAttachments(text) ?? { message: text, files: [] };
   const lines = text
     .slice(at + ATTACHED_FILES.length)
     .replace(/\n+$/u, '')
@@ -197,4 +274,43 @@ export function deliveredFilename(filename: string): string {
   const dot = bare.lastIndexOf('.');
   const extension = dot > 0 && bare.length - dot <= 16 ? bare.slice(dot) : '';
   return `${bare.slice(0, MAX_DELIVERED_NAME - extension.length)}${extension}`;
+}
+
+/** What a stored file is known by for a short token: its id and the name the person called it. */
+export interface StoredFileName {
+  readonly id: string;
+  readonly filename: string;
+}
+
+/**
+ * THE ONE RULE FOR READING `%attachment:<digits>/<name>`, for the app (which proves a token) and the send (which hands a file named
+ * only by a token over): `att_` may stand or not, at least 8 hex digits, and the digits are the START of the id (after `att_`)
+ * of exactly ONE file of THIS ferret whose delivered name is `name`. None, or two, prove nothing: the token stays as written.
+ * The app writes the first 10 digits; a ferret that writes the whole folder name fits the same rule.
+ */
+export function fileOfToken<File extends StoredFileName>(
+  list: readonly File[],
+  digits: string,
+  name: string,
+): File | undefined {
+  const start = digits.replace(/^att_/iu, '').toLowerCase();
+  if (!/^[0-9a-f]{8,64}$/u.test(start)) return undefined;
+  // A whole id is the content: it proves the file whatever name the token carries (the name is what is SHOWN: a message may call the
+  // same content by another number than the store's first name). A short start of an id also needs the name, taken without a number's prefix.
+  const whole = start.length === 64;
+  const plain = withoutNumberPrefix(name);
+  const fits = list.filter(
+    file =>
+      file.id.replace(/^att_/u, '').toLowerCase().startsWith(start) &&
+      (whole || withoutNumberPrefix(deliveredFilename(file.filename)) === plain),
+  );
+  return fits.length === 1 ? fits[0] : undefined;
+}
+
+/** The number a message's file name carries is `picture-2-` / `file-3-` before the name the person's file came with. */
+const NUMBER_PREFIX = /^(?:picture|file)-[1-9]\d{0,2}-(?=.)/u;
+
+/** A stored name without its number's prefix: the name a person knows the file by (`picture-2-shot.png` is `shot.png`). */
+export function withoutNumberPrefix(name: string): string {
+  return name.replace(NUMBER_PREFIX, '');
 }

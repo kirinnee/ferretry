@@ -222,6 +222,12 @@ describe('a split moves top tasks', () => {
       text: 'moved from ^A1 to ^A2 (a split)',
       actor: { kind: 'ferret', ferret: 'lead' },
     });
+    // The Board's own line beside it says from when on the owner's words on that topic are about the task.
+    expect(world.store.cards.get('F1')!.history.at(-2)).toMatchObject({
+      type: 'note',
+      text: 'put on the topic #T2 by a move',
+      actor: { kind: 'daemon' },
+    });
     expect(world.changed).toEqual([{ projectId: PROJECT, taskIds: ['F1', 'F2'] }]);
     expect((await world.service.tree('A2')).tasks.map(task => task.id)).toEqual(['F1', 'F2', 'F3']);
   });

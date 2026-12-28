@@ -5,6 +5,7 @@ import { serveEndpoints } from '@ferretry/kernel/manifest';
 import { branchesHandler } from './features/branches/index.ts';
 import { type FerretPullDeps, ferretPullRoutes } from './features/ferret/index.ts';
 import { ciHandlers, type JobLogCache } from './features/ci/index.ts';
+import type { CiRouteDeps } from './features/ci/routes.ts';
 import { CiEndpoints, MergeEndpoints, PostEndpoints, PullEndpoints } from '../contract/index.ts';
 import { threadsHandler } from './features/threads/routes.ts';
 import { detailHandler } from './features/detail/index.ts';
@@ -22,14 +23,15 @@ import type { PullsCache } from './lib/cache/store.ts';
 /** What every later unit's routes and jobs are built from: the one GitHub client (one budget) and the one cache. */
 export interface PullsServices {
   /** P12: a ferret's folder, to find its own branch's PR. */
-  readonly ferret: Pick<FerretPullDeps, 'ferrets' | 'projects'>;
+  readonly ferret: Pick<FerretPullDeps, 'ferrets' | 'projects' | 'watched'>;
   readonly github: GithubClient;
   readonly cache: PullsCache;
   /** The project a route names, and the accounts that still exist. */
   readonly projects: Pick<ProjectsApi, 'find'>;
-  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'mergePull' | 'enqueuePull'>;
-  /** P4: finished jobs' logs, kept in memory. */
+  readonly accounts: Pick<GitAccountsApi, 'list' | 'jobLog' | 'picture' | 'mergePull' | 'enqueuePull'>;
+  /** P4: finished jobs' logs, kept in memory, and what masks one on its way out. */
   readonly logs: JobLogCache;
+  readonly redaction: CiRouteDeps['redaction'];
   readonly nowMs: () => number;
   /** E7: what a post needs besides the client (Gate's audit door), and P10's poke. */
   readonly post: Pick<PostServices, 'record' | 'log' | 'poke'>;

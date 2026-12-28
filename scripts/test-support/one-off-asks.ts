@@ -6,7 +6,6 @@ import { write } from '../../packages/core/asks/tests/support/daemon/find-rig.ts
 
 export async function oneOffAsksRig() {
   const rig = await asksRig();
-  let failAgenda = false;
   const connect = () => {
     const topics = new TopicsService({
       store: rig.store(),
@@ -16,11 +15,6 @@ export async function oneOffAsksRig() {
       activity: ((key: string) =>
         key === 'board' ? { runningOn: async () => 0 } : { active: async () => [] }) as never,
     });
-    const create = topics.createAgenda.bind(topics);
-    topics.createAgenda = async (...args) => {
-      if (failAgenda) throw new Error('agenda write interrupted');
-      return await create(...args);
-    };
     const view = rig.service().view('vault');
     const asks = {
       raise: view.raise.bind(view),
@@ -41,8 +35,5 @@ export async function oneOffAsksRig() {
           params: [Number(id.slice(1))],
         },
       ]),
-    failAgenda: (fail: boolean) => {
-      failAgenda = fail;
-    },
   };
 }

@@ -2,6 +2,7 @@ import { Suspense, useMemo } from 'react';
 import type { RegisteredBackgroundView } from '../connect/provides.ts';
 import { DescribeHosts } from '../loading/panels.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
+import { CrowdedBar } from './crowded-bar.tsx';
 import { PasskeyBar } from './passkey-bar.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
 import type { ShellRuntime } from './runtime.ts';
@@ -50,6 +51,7 @@ export function BackgroundViews() {
       <DescribeHosts bus={runtime.hooks} daemons={daemons.map(paired => paired.daemon)} hub={runtime.loading} />
       {/* A background read the machine on screen refused for a passkey nobody asked for: one press for it (A555 r7). */}
       <PasskeyBar />
+      <CrowdedBar />
     </>
   );
 }

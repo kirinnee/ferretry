@@ -434,3 +434,74 @@ describe('while voice.yaml holds a change for the owner', () => {
     expect(quiet.querySelector('[data-voice-cleanup-read-problem]')).toBeNull();
   });
 });
+
+describe('Cancel and Undo after a refused save clear the refusal from that bar', () => {
+  const bar = (container: HTMLElement, buttonText: string): HTMLElement =>
+    must(button(container, buttonText).closest<HTMLElement>('[data-setting-savebar]'), `the bar of ${buttonText}`);
+  const settleAll = async (): Promise<void> => {
+    await interact(async () => {
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    });
+  };
+
+  it('the style bar: Cancel after a refused Apply puts the bar back to nothing to save', async () => {
+    const { state } = fakeState(DEFAULT_VOICE_CLEANUP, { kind: 'refused', message: 'The machine refused this.' });
+    const c = await show(state);
+    await interact(() => radioFor(c, 'Polish').click());
+    await interact(() => button(c, 'Apply').click());
+    await settleAll();
+    expect(bar(c, 'Cancel').dataset.state, 'the refusal is on the bar while the choice waits').toBe('failed');
+    await interact(() => button(c, 'Cancel').click());
+    expect(bar(c, 'Apply').dataset.state).toBe('clean');
+    expect(c.textContent).not.toContain('The machine refused this.');
+  });
+
+  it('the prompt bar: Undo edits after a refused Save prompt puts the bar back to nothing to save', async () => {
+    const { state } = fakeState(DEFAULT_VOICE_CLEANUP, { kind: 'refused', message: 'The machine refused this.' });
+    const c = await show(state);
+    await typeInto(must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'prompt'), 'Fix it my way');
+    await interact(() => button(c, 'Save prompt').click());
+    await settleAll();
+    expect(bar(c, 'Save prompt').dataset.state).toBe('failed');
+    await interact(() => button(c, 'Undo edits').click());
+    expect(bar(c, 'Save prompt').dataset.state).toBe('clean');
+    expect(c.textContent).not.toContain('The machine refused this.');
+  });
+
+  it('clearing one bar leaves the refusal of the other place alone', async () => {
+    const { state } = fakeState(DEFAULT_VOICE_CLEANUP, { kind: 'refused', message: 'The machine refused this.' });
+    const c = await show(state);
+    await typeInto(must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'prompt'), 'Fix it my way');
+    await interact(() => button(c, 'Save prompt').click());
+    await settleAll();
+    await interact(() => button(c, 'Undo edits').click());
+    expect(bar(c, 'Apply').dataset.state, 'the style bar was never pressed').toBe('clean');
+  });
+
+  it('a refused Reset to default (nothing unsaved) is cleared by Dismiss', async () => {
+    const { state } = fakeState(
+      { ...DEFAULT_VOICE_CLEANUP, prompts: { fix: 'Saved wording' } },
+      { kind: 'refused', message: 'The machine refused this.' },
+    );
+    const c = await show(state);
+    await interact(() => button(c, 'Reset to default').click());
+    await settleAll();
+    expect(bar(c, 'Save prompt').dataset.state).toBe('failed');
+    await interact(() => button(c, 'Dismiss').click());
+    expect(bar(c, 'Save prompt').dataset.state).toBe('clean');
+    expect(c.textContent).not.toContain('The machine refused this.');
+  });
+
+  it('a refused text typed back by hand (nothing unsaved any more) is cleared by Dismiss', async () => {
+    const { state } = fakeState(DEFAULT_VOICE_CLEANUP, { kind: 'refused', message: 'The machine refused this.' });
+    const c = await show(state);
+    const area = must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'prompt');
+    await typeInto(area, 'Fix it my way');
+    await interact(() => button(c, 'Save prompt').click());
+    await settleAll();
+    await typeInto(area, DEFAULT_VOICE_CLEANUP_PROMPTS.fix);
+    expect(bar(c, 'Save prompt').dataset.state, 'typed back: still the refusal, nothing unsaved').toBe('failed');
+    await interact(() => button(c, 'Dismiss').click());
+    expect(bar(c, 'Save prompt').dataset.state).toBe('clean');
+  });
+});

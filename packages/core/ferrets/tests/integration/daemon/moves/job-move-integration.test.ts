@@ -13,6 +13,7 @@ import {
   type ProcessHostFacts,
 } from '../../../../daemon/adapters/moves/process-inventory.ts';
 import { restartInPlace } from '../../../../daemon/modules/restart-in-place.ts';
+import { ResumeRefused } from '../../../../daemon/lib/session/resume/index.ts';
 import { detachAttachments } from '../../../../daemon/lib/moves/detach-attachments.ts';
 import { jobsHandover, runJobBackstop } from '../../../../daemon/lib/moves/jobs-handover.ts';
 import { MovePreflight } from '../../../../daemon/lib/moves/preflight-service.ts';
@@ -281,6 +282,86 @@ describe('a move with a kept job, on a real tmux', () => {
     should([early, first, again]).deepEqual([0, 1, 0]);
     should(queue).deepEqual(['job-ended-abc123abc123']);
   }, 60_000);
+  it('should leave the attachment attached when the relaunch refuses before the pane is let go (the harness answers no a second time)', async () => {
+    // Arrange — the same real tmux, gate and keeper; the relaunch refuses BEFORE it commits, as the service does when the harness says no.
+    const w = await world();
+    const calls: string[] = [];
+    const attachmentPids = [w.attachmentPid];
+    const keeper = {
+      attachments: async () => attachmentPids.filter(alive).map(pid => ({ pid, jobId: JOB.id, jobName: JOB.name })),
+      detach: async () => {
+        calls.push('detach');
+        for (const pid of attachmentPids) process.kill(pid, 'SIGTERM');
+        return attachmentPids.length;
+      },
+      jobs: async () => [{ ...JOB }],
+      markReported: async () => {
+        calls.push('markReported');
+      },
+    };
+    const preflight = new MovePreflight(
+      new PaneProcessInventory(w.probe, {
+        binaryName: 'fy',
+        toolsServerArguments: ['mcp', 'serve'],
+        statuslineSubcommand: 'statusline',
+        servers: { read: async () => [] },
+        attachments: async () => await keeper.attachments(),
+      }),
+      factsOfRecorded,
+    );
+    const ctx = {
+      storage: { append: async () => undefined, updateConfig: async () => undefined, readState: async () => undefined },
+      clock: { now: () => '2026-11-16T00:00:00.000Z' },
+      reports: { write: async () => '/state/move-inflight.md', append: async () => undefined },
+      preflight,
+      restart: {
+        record: () => ({ runtime: 'rt', handle: 'pane-1' }),
+        relaunch: async () => {
+          calls.push('relaunch');
+          throw new ResumeRefused(
+            'this conversation ran a subagent whose separate transcript cannot be copied. Nothing was changed.',
+          );
+        },
+      },
+      jobs: { keeper: () => keeper, sleep, nowMs: () => Date.now(), log: { warn: () => undefined } },
+      paneIdentity: async () => 'pane-1',
+      inspect: async () =>
+        await preflight.inspect({
+          sessionId: 'ferret-a',
+          harness: 'claude',
+          pane: {
+            identify: async () => ({ handle: 'pane-1' as never, pid: w.panePid }),
+            screen: async () => undefined,
+          },
+          status: 'running',
+          turnState: 'working',
+          turn: 3,
+          openTools: undefined,
+        }),
+      refused: async () => undefined,
+      view: async () => ({}) as never,
+      observed: async () => undefined,
+    };
+
+    // Act
+    const refused = await restartInPlace(
+      ctx as never,
+      'ferret-a' as never,
+      { agent: 'rt', origin: 'owner', movedBy: 'owner' } as never,
+      { runtimeGeneration: 0, mode: 'auto' } as never,
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Assert — refused, and the follower of the job is still attached: nothing was detached, the pane lives
+    should(refused).be.an.Error();
+    should(calls).deepEqual(['relaunch']);
+    should(alive(w.attachmentPid)).be.true();
+    should(readFileSync(w.events, 'utf8')).not.containEql('attachment detached');
+    should(alive(w.jobPid)).be.true();
+  }, 60_000);
+
   it('should do all of it through the REAL Restart CLI path: detach before the kill, the job kept, "Your jobs" in the new session’s first message, then marked told', async () => {
     // Arrange — the gate, the restart and the keeper's side are the real ones; the relaunch kills the pane as the runner does.
     const w = await world();
@@ -322,13 +403,15 @@ describe('a move with a kept job, on a real tmux', () => {
     let attachmentGoneAtKill: boolean | undefined;
     let logAtKill = '';
     const ctx = {
-      storage: { append: async () => undefined, updateConfig: async () => undefined },
+      storage: { append: async () => undefined, updateConfig: async () => undefined, readState: async () => undefined },
       clock: { now: () => '2026-11-16T00:00:00.000Z' },
       reports: { write: async () => '/state/move-inflight.md', append: async () => undefined },
       preflight,
       restart: {
         record: () => ({ runtime: 'rt', handle: 'pane-1' }),
-        relaunch: async (request: { message: string | undefined }) => {
+        relaunch: async (request: { message: string | undefined; committed: () => Promise<void> }) => {
+          // The service's own order: every refusal that leaves the ferret as it was has passed, then `committed` (the attachments let go), then the kill.
+          await request.committed();
           // The kill: by now the attachment must already have exited 75 and the job must be untouched.
           attachmentGoneAtKill = !alive(w.attachmentPid);
           logAtKill = readFileSync(w.events, 'utf8');

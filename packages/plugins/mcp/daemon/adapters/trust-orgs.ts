@@ -1,5 +1,5 @@
 import type { ConfigPort } from '@ferretry/kernel/contract';
-import { MCP_TRUST_FILE, orgLoosening } from '../../contract/index.ts';
+import { MCP_TRUST_FILE, orgLoosening, orgLooseningBefore } from '../../contract/index.ts';
 import type { McpTrustOrgs } from '../lib/catalog/trust-orgs.ts';
 
 /**
@@ -15,8 +15,8 @@ export class ConfigTrustOrgs implements McpTrustOrgs {
 
   held(org: string): boolean {
     const status = this.config.fileState(MCP_TRUST_FILE);
-    const sentence = orgLoosening(org).toLowerCase();
-    return status.state === 'held' && status.sentences.some(held => held.toLowerCase() === sentence);
+    const sentences = [orgLoosening(org), orgLooseningBefore(org)].map(text => text.toLowerCase());
+    return status.state === 'held' && status.sentences.some(held => sentences.includes(held.toLowerCase()));
   }
 
   async add(org: string): Promise<'in-effect' | 'held'> {

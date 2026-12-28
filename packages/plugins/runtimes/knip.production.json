@@ -1,5 +1,8 @@
 {
-  "entry": ["app/views/*.tsx"],
+  "entry": ["app/views/*.tsx", "manifest/actions/*.actions.ts"],
+  "allowed": {
+    "entry:manifest/actions/*.actions.ts": "a Runtimes manifest fragment is listed by the generator into the git-ignored manifest/generated/actions.ts (scripts/gen/registries.ts), which knip does not read, so each fragment file is an entry by its name (docs/standards/architecture). Not a pending-port gap."
+  },
   "project": ["**/*.{ts,tsx}", "!tests/**"],
   "ignore": [
     "daemon/adapters/ports.ts",

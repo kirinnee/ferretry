@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import { FileFinder } from '../../../app/features/file-finder/file-finder.tsx';
-import { PROJECT, ferret, refusal, scripted, typeInto, clickEvent, type Call } from './support/client.ts';
+import { PROJECT, refusal, scripted, typeInto, clickEvent, type Call } from './support/client.ts';
 import { answerFor, CAPPED, FILES, PATHS, RESCAN, STATUS, statusOf, summaryOf } from './support/finder-fixtures.ts';
 
 const FAST = { debounceMs: 5, pollMs: 5 } as const;
@@ -101,7 +101,7 @@ describe('FileFinder', () => {
     const banner = must(mounted.container.querySelector('[data-finder-banner]'), 'the banner');
     expect(banner.getAttribute('data-finder-banner')).toBe('cap');
     const text = banner.textContent ?? '';
-    expect(text).toContain('Showing 50,000 of more than 50,000 files — the rest were not looked at.');
+    expect(text).toContain('Showing 100,000 of more than 100,000 files — the rest were not looked at.');
     expect(text).toContain('Most files: data/ (31,200), packages/ (12,400), docs/ (3,100).');
     expect(text).toContain('Skipped: 3 nested worktrees, 41 secret-looking names.');
     expect(text).toContain('Tip: add big generated folders to .gitignore.');
@@ -129,18 +129,32 @@ describe('FileFinder', () => {
     await mounted.unmount();
   });
 
+  it('says why a large project is cut short while the program that lists it is not running', async () => {
+    const mounted = await mount(
+      finder(scripted({ [FILES]: () => ({ ...answerFor(CAPPED, undefined, 50), reduced: true }) })),
+    );
+    await until(mounted, c => c.querySelector('[data-finder-banner]') !== null, 'the banner');
+
+    const text = mounted.container.querySelector('[data-finder-banner]')?.textContent ?? '';
+    expect(text).toContain('The part of Ferretry that lists large projects is not running, so this list is short.');
+    expect(text).toContain('Your chats are not affected.');
+    expect(text).not.toContain('.gitignore');
+    await mounted.unmount();
+  });
+
   it('says how many matches are not on screen', async () => {
     const mounted = await mount(
       finder(
         scripted({
-          [FILES]: () => ({ ...answerFor(summaryOf(), undefined, 50), total: 1_312 }),
+          [FILES]: () => ({ ...answerFor(summaryOf(), undefined, 50), total: 1_312, more: true }),
         }),
       ),
     );
     await until(mounted, c => c.querySelector('[data-finder-count]') !== null, 'the count');
 
-    expect(mounted.container.querySelector('[data-finder-count]')?.textContent).toContain(
-      'Showing 7 of 1,312 matches.',
+    // The whole line, so that it says each thing once.
+    expect(mounted.container.querySelector('[data-finder-count]')?.textContent).toBe(
+      'Showing 7 of about 1,312 files. Type more to narrow them.',
     );
     await mounted.unmount();
   });
@@ -226,6 +240,15 @@ describe('FileFinder', () => {
     await mounted.unmount();
   });
 
+  it('while the first list is being built the card itself says it is looking, not only a thin bar', async () => {
+    const mounted = await mount(finder(scripted({ [FILES]: () => new Promise(() => undefined) })));
+    await until(mounted, c => c.querySelector('[data-finder-state="loading"]') !== null, 'the loading card');
+    expect(mounted.container.querySelector('[data-finder-looking]')?.textContent).toBe(
+      'Looking through this project’s files…',
+    );
+    await mounted.unmount();
+  });
+
   it('names a failed first read as the daemon worded it', async () => {
     const mounted = await mount(
       finder(
@@ -282,7 +305,7 @@ describe('FileFinder', () => {
     await mounted.unmount();
   });
 
-  it('with a ferret working here a row OPENS that file in the ferret’s file view, and a button beside it copies the path', async () => {
+  it('on a project page a row OPENS the file in the project’s own Files tab, and a button beside it copies the path', async () => {
     const navigated: string[] = [];
     const mounted = await mount(
       <FileFinder
@@ -290,58 +313,20 @@ describe('FileFinder', () => {
         project={PROJECT}
         timings={FAST}
         now={() => NOW}
-        opensIn={{ daemon: 'workstation', ferrets: [ferret('f-1', PROJECT.path, { name: 'hayden' })] }}
+        daemon="workstation"
         onNavigate={to => void navigated.push(to)}
       />,
     );
     await until(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the rows');
 
     const row = must(mounted.container.querySelector('[data-finder-row="README.md"]'), 'the README row');
+    const expected = `/d/workstation/projects/${PROJECT.id}?tab=files&file=README.md`;
     expect(row.tagName).toBe('A');
-    expect(row.getAttribute('href')).toBe('/d/workstation/ferrets/f-1/chat?file=README.md');
-    expect(row.getAttribute('aria-label')).toBe('Open README.md in the files of hayden');
+    expect(row.getAttribute('href')).toBe(expected);
+    expect(row.getAttribute('aria-label')).toBe('Open README.md');
     await interact(() => row.dispatchEvent(clickEvent()));
-    expect(navigated).toEqual(['/d/workstation/ferrets/f-1/chat?file=README.md']);
+    expect(navigated).toEqual([expected]);
     expect(mounted.container.querySelector('[data-finder-copy="README.md"]')).not.toBeNull();
-    await mounted.unmount();
-  });
-
-  it('a file no ferret’s folder contains copies its path, and a file under a nested ferret opens relative to that ferret’s folder', async () => {
-    const navigated: string[] = [];
-    const copied: string[] = [];
-    Object.defineProperty(globalThis.navigator, 'clipboard', {
-      value: { writeText: async (text: string) => void copied.push(text) },
-      configurable: true,
-    });
-    const nested = ferret('f-web', `${PROJECT.path}/packages`, { name: 'webby' });
-    const mounted = await mount(
-      <FileFinder
-        client={scripted({
-          ...reading(),
-          [FILES]: () => ({
-            ...answerFor(summaryOf(), '', 50),
-            files: [
-              { name: 'a.ts', path: 'packages/a.ts' },
-              { name: 'README.md', path: 'README.md' },
-            ],
-          }),
-        })}
-        project={PROJECT}
-        timings={FAST}
-        now={() => NOW}
-        opensIn={{ daemon: 'workstation', ferrets: [nested] }}
-        onNavigate={to => void navigated.push(to)}
-      />,
-    );
-    await until(mounted, c => c.querySelector('[data-finder-row]') !== null, 'the rows');
-
-    const inside = must(mounted.container.querySelector('[data-finder-row="packages/a.ts"]'), 'the nested row');
-    expect(inside.getAttribute('href')).toBe('/d/workstation/ferrets/f-web/chat?file=a.ts');
-    const outside = must(mounted.container.querySelector('[data-finder-row="README.md"]'), 'the root row');
-    expect(outside.tagName).toBe('BUTTON');
-    await interact(() => outside.dispatchEvent(clickEvent()));
-    await until(mounted, c => (c.textContent ?? '').includes('Copied'), 'the confirmation');
-    expect(copied).toEqual(['/work/ferretry/README.md']);
     await mounted.unmount();
   });
 

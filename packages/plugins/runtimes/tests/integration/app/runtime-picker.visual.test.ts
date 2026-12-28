@@ -93,7 +93,7 @@ it('a tap opens the sheet inside the window, and a pick is sent', async () => {
         menus: document.querySelectorAll('[data-runtime-popover] [role="menu"]').length,
       };
     });
-    expect(seen.menus, 'the model, thinking and speed lists').toBe(3);
+    expect(seen.menus, "only the pressed chip's own list (model), not all three").toBe(1);
     expect(seen.sheets, 'a bottom sheet on a phone').toBe(1);
     expect(Math.abs(seen.sheetBottom - seen.windowHeight), 'docked to the bottom edge').toBeLessThanOrEqual(2);
     expect(seen.sheetLeft, 'inside the window').toBeGreaterThanOrEqual(0);

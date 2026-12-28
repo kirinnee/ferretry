@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { type AskRow, ferretInTitle, fitRow } from '../../contract/v2/index.ts';
-import { checkNoticeWords, noticeWordFaults, StubAsksV2, StubAsksV2Store } from '../../contract/testing/v2.ts';
+import {
+  agendaTexts,
+  checkItemWords,
+  checkNoticeWords,
+  itemWordFaults,
+  noticeWordFaults,
+  StubAsksV2,
+  StubAsksV2Store,
+  failure,
+  withAgendas,
+} from '../../contract/testing/v2.ts';
 import { plainLine, summaryOf } from '../../daemon/lib/store/rows.ts';
 
 const GOOD = {
@@ -8,6 +18,79 @@ const GOOD = {
   why: 'Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST.',
   context: 'Its login `claude-default` hit its limit.\nTo move it now: `fy move mxko2u9z-c3d4b16d -a claude-2`',
 };
+
+describe('itemWordFaults: an item about a task', () => {
+  const ITEM = {
+    title: 'Approve the plan: Badge colour',
+    premise: '“Badge colour” has a spec that needs your yes before it moves on.',
+    context: 'Intent: a green badge and/or a blue one, by 10:30.\n3 lines in 1 file. The names are on the task.',
+    whereWeAre: '“Badge colour” waits.',
+    rounds: [
+      {
+        action: {
+          type: 'choice' as const,
+          options: [
+            { id: 'approve', label: 'Approve', detail: 'The task moves on.' },
+            { id: 'change', label: 'Change' },
+          ],
+          recommended: 'approve',
+          why: 'It is small.',
+        },
+        after: 'It goes on.',
+      },
+    ],
+  };
+
+  test('plain words have no fault, a slash or a time in them neither', () => {
+    expect(itemWordFaults(agendaTexts(ITEM))).toEqual([]);
+    expect(itemWordFaults({ title: 'It works 24/7', why: undefined })).toEqual([]);
+  });
+
+  test.each([
+    ['a task’s id', 'Task: &F12', 'the id of a task or an ask ("&F12")'],
+    ['a bare id', 'F12: a watch waits', 'the id of a task or an ask ("F12")'],
+    ['an ask’s id', 'See ^A7.', 'the id of a task or an ask ("^A7")'],
+    ['a command, in backticks too', 'type `fy task drop`', 'a command ("fy t")'],
+    ['a path', 'It changed src/badge.ts.', 'a path ("src/badge.ts")'],
+    ['a folder', 'It lies in `src/badges`.', 'a path ('],
+    ['a whole path', 'It lies in /home/nova/shop', 'a path ("/h")'],
+    ['a path from home', 'It lies in ~/shop', 'a path ("~/s")'],
+    ['a file name', 'It changed badge.ts.', 'a file name ("badge.ts")'],
+    ['a commit', 'Commit `0cea98bb65`', 'an id ("0cea98bb65")'],
+  ])('%s is a fault wherever it stands', (_name, text, said) => {
+    const [round] = ITEM.rounds;
+    if (round === undefined) throw new Error('no round');
+    const places = [
+      { ...ITEM, title: text },
+      { ...ITEM, premise: text },
+      { ...ITEM, context: text },
+      { ...ITEM, whereWeAre: text },
+      { ...ITEM, rounds: [{ ...round, after: text }] },
+      { ...ITEM, rounds: [{ ...round, action: { ...round.action, why: text } }] },
+      {
+        ...ITEM,
+        rounds: [
+          { ...round, action: { ...round.action, options: [{ id: 'approve', label: 'Approve', detail: text }] } },
+        ],
+      },
+    ];
+    for (const place of places) {
+      expect(itemWordFaults(agendaTexts(place)).join('\n')).toContain(said);
+      expect(() => checkItemWords(agendaTexts(place))).toThrow('is not in the owner');
+    }
+  });
+
+  test('the agenda every plugin tests with refuses an item that names an id', async () => {
+    const asks = withAgendas(new StubAsksV2(new StubAsksV2Store(), 'board'));
+    const item = { ...ITEM, topic: 'A7', links: { tasks: ['F12'], artifacts: [] } };
+    const raise = (agenda: unknown, requestId: string) =>
+      asks.raiseAgenda?.({ agenda, urgency: 1 } as never, { requestId, raiseKey: requestId });
+    expect(await raise(item, 'one')).toBeDefined();
+    expect(await failure(raise({ ...item, whereWeAre: '&F12 waits.' }, 'two'))).toMatchObject({
+      message: expect.stringContaining('where we are holds the id of a task'),
+    });
+  });
+});
 
 describe('noticeWordFaults', () => {
   test('a clear notice has no fault', () => {

@@ -11,7 +11,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type DialogRule, DialogProposalSchema, WARDEN_DIALOG_RULES } from '../../contract/dialog-rules.ts';
 import { agendaDialogNotices } from '../../daemon/dialogs.ts';
-import { dialogRuleSource, ferretClearPane } from '../../daemon/dialog-clear.ts';
+import { dialogRuleSource, ferretClearPane, hintSendId } from '../../daemon/dialog-clear.ts';
 import { knownWords, UNREADABLE } from '../../daemon/lib/dialog-clear.ts';
 import { dialogLearnService, dialogRulesView } from '../../daemon/dialog-learn.ts';
 import { wardenRoutes } from '../../daemon/routes.ts';
@@ -97,40 +97,67 @@ describe('a ferret’s own pane', () => {
     should(await open.frame('f1')).eql({ visible: 'prompt', blocking: false });
   });
 
-  it('should type the nudge, else queue it, and never reject', async () => {
+  it('should say a hint ONCE through the verified send, never type or queue it itself, and never reject', async () => {
     // Arrange
-    const typed: string[] = [];
-    const queued: string[] = [];
-    const seam = (deliverOk: boolean) =>
-      ({
-        harness: async () => ({
-          deliver: async ({ text }: { text: string }) => {
-            typed.push(text);
-            return { ok: deliverOk };
-          },
-          queue: async (text: string) => {
-            queued.push(text);
-            return { ok: true };
-          },
-        }),
-      }) as unknown as Pick<FerretsApi, 'harness'>;
+    const said: { sessionId: string; text: string; sendId: string }[] = [];
+    const harness = async (): Promise<never> => Promise.reject(new Error('the pane is not the hint\u2019s to touch'));
+    const ferrets = { harness } as unknown as Pick<FerretsApi, 'harness'>;
     const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+    const say = async (sessionId: string, text: string, sendId: string) => {
+      said.push({ sessionId, text, sendId });
+    };
 
     // Act
-    ferretClearPane(seam(true)).nudge('f1', 'one');
-    await settle();
-    ferretClearPane(seam(false)).nudge('f1', 'two');
-    await settle();
-    const rejects = { harness: async () => Promise.reject(new Error('gone')) } as unknown as Pick<
-      FerretsApi,
-      'harness'
-    >;
-    ferretClearPane(rejects).nudge('f1', 'three');
+    const pane = ferretClearPane(ferrets, undefined, say);
+    pane.nudge('f1', 'one', 'q1');
+    pane.nudge('f1', 'one', 'q1');
+    pane.nudge('f1', 'two', 'q2');
     await settle();
 
-    // Assert
-    should(typed).eql(['one', 'two']);
-    should(queued).eql(['two']);
+    // Assert: the same question is the same send id (the ledger drops the repeat), another question another id
+    should(said.map(each => each.sendId)).eql([hintSendId('f1', 'q1'), hintSendId('f1', 'q1'), hintSendId('f1', 'q2')]);
+    should(said.map(each => each.text)).eql(['one', 'one', 'two']);
+  });
+
+  it('should never say a second copy after the first was not confirmed, and never reject for a dead ferret', async () => {
+    // Arrange
+    const calls: string[] = [];
+    const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+    const ferrets = {} as unknown as Pick<FerretsApi, 'harness'>;
+    const unconfirmed = async (_id: string, text: string) => {
+      calls.push(text);
+      return { ok: false, error: { unconfirmed: true, stranded: true } };
+    };
+    const dead = async (_id: string, text: string) => {
+      calls.push(`${text}-dead`);
+      return Promise.reject(new Error('no such ferret'));
+    };
+    const absent = ferretClearPane(ferrets, undefined);
+
+    // Act
+    ferretClearPane(ferrets, undefined, unconfirmed).nudge('f1', 'a', 'k');
+    ferretClearPane(ferrets, undefined, dead).nudge('f1', 'b', 'k');
+    absent.nudge('f1', 'c', 'k');
+    await settle();
+
+    // Assert: ONE call each; with no verified send wired nothing is typed at all
+    should(calls).eql(['a', 'b-dead']);
+  });
+
+  it('should give a hint with no key one send id of its own, so two hints are two messages and neither is a repeat', async () => {
+    const ids: string[] = [];
+    const pane = ferretClearPane(
+      {} as unknown as Pick<FerretsApi, 'harness'>,
+      undefined,
+      async (_id, _text, sendId) => {
+        ids.push(sendId);
+      },
+    );
+    pane.nudge('f1', 'x');
+    pane.nudge('f1', 'x');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(ids).have.length(2);
+    should(new Set(ids).size).equal(2);
   });
 
   it('should answer nothing for a refused or failed read, and for a ferret with no harness seam', async () => {
@@ -164,6 +191,49 @@ describe('a ferret’s own pane', () => {
     should(await ferretClearPane(ok.ferrets).key('f1', 'Escape', () => true)).equal(true);
     should(ok.pressed).eql(['Escape']);
     should(await ferretClearPane(refused.ferrets).key('f1', 'Escape', () => true)).equal(false);
+  });
+
+  it('should answer true for a key that MAY have been typed (a rejected write, an unconfirmed one), false only for a proved refusal', async () => {
+    const seamOf = (key: () => Promise<unknown>) => ({
+      harness: async () => ({
+        form: { capture: async () => ({ ok: true, value: { visible: 'the screen', blocking: 'dialog' } }), key },
+      }),
+    });
+    const keyOf = async (key: () => Promise<unknown>): Promise<boolean> =>
+      await ferretClearPane(seamOf(key) as unknown as Pick<FerretsApi, 'harness'>).key('f1', 'Enter', () => true);
+    should(await keyOf(async () => Promise.reject(new Error('send-keys timed out')))).equal(true);
+    should(await keyOf(async () => ({ ok: false, error: { unconfirmed: true, stranded: false } }))).equal(true);
+    should(await keyOf(async () => ({ ok: false, error: { refused: 'held' } }))).equal(false);
+    should(await keyOf(async () => ({ ok: true, value: undefined }))).equal(true);
+  });
+
+  it('should answer the same for the launch-bound key: a rejection or an unconfirmed result is true, a proved refusal false', async () => {
+    const paneOf = (keyOnly: () => Promise<unknown>) =>
+      ferretClearPane({
+        harness: async () => ({
+          form: { capture: async () => ({ ok: true, value: { visible: 'the screen', blocking: 'dialog' } }), keyOnly },
+        }),
+      } as unknown as Pick<FerretsApi, 'harness'>);
+    const only = { launch: 'l1', confirm: async () => true };
+    should(await paneOf(async () => Promise.reject(new Error('timed out'))).key('f1', 'Enter', () => true, only)).equal(
+      true,
+    );
+    should(
+      await paneOf(async () => ({ ok: false, error: { unconfirmed: true, stranded: false } })).key(
+        'f1',
+        'Enter',
+        () => true,
+        only,
+      ),
+    ).equal(true);
+    should(
+      await paneOf(async () => ({ ok: false, error: { refused: 'launch_changed', reason: 'x' } })).key(
+        'f1',
+        'Enter',
+        () => true,
+        only,
+      ),
+    ).equal(false);
   });
 
   it('should re-read the pane at the write, and press nothing unless the frame it reads passes the guard', async () => {
@@ -232,7 +302,9 @@ describe('a ferret’s dialog words: a read that failed is unreadable, never emp
         capture: async () => ({ ok: true, value: { visible: 'the screen', blocking: 'dialog' } }),
         keyOnly: async (_key: FormKey, only: { last?: () => boolean; confirm: () => Promise<boolean> }) => {
           calls.push(only);
-          return { ok: (await only.confirm()) && only.last?.() !== false };
+          return (await only.confirm()) && only.last?.() !== false
+            ? { ok: true }
+            : { ok: false, error: { refused: 'confirmation_declined', reason: 'declined' } };
         },
       },
     } as unknown as FerretHarness;

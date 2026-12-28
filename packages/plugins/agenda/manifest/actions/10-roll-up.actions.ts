@@ -1,4 +1,5 @@
 /** The agenda roll-up: the owner's list screen and its ask page, the side panel, the settings tab, and `fy agenda` / `fy agenda open`. */
+import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
 import { manifestFragment, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import type { VerbOptionDecl } from '@ferretry/kernel/manifest';
 import { AGENDA_CLEARED_AUDIT } from '../../contract/index.ts';
@@ -69,6 +70,7 @@ export default manifestFragment({
     // `fy agenda clear` and its page button live in 50-clear-agents; the route stays here because a route's place in the
     // list is part of the package's contract hash, and it sits between the roll-up read and the mode routes.
     route('POST /v1/agenda/clear-agents', {
+      capability: ANSWER_RIGHT,
       minimum: 'operator',
       caller: 'person',
       noStore: true,
@@ -98,10 +100,13 @@ export default manifestFragment({
   ],
   ui: {
     screens: [
-      screen('agenda', { path: 'agenda', nav: { label: 'Agenda', icon: 'clipboard-list', order: 10 } }),
-      screen('agenda-ask', { path: 'agenda/:ferret/:ask' }),
-      // One topic's page (Work E16): its document, tasks, decisions, watches and log.
-      screen('agenda-topic', { path: 'topic/:topic' }),
+      screen('agenda', {
+        path: 'agenda',
+        layer: 'overlay',
+        // THE ONE INBOX: the page for what needs the owner. With the Agenda off Asks' page stands in this very entry (`nav.insteadOf`).
+        nav: { label: 'Inbox', icon: 'inbox', order: 11 },
+      }),
+      screen('agenda-ask', { path: 'agenda/:ferret/:ask', layer: 'overlay' }),
     ],
     panels: [panel('ferret.side', { id: 'ferret-agenda', order: 10 })],
     settings: [

@@ -58,6 +58,8 @@ const machine = (
   change: (patch: SecuritySettingsPatch) => { view: SecuritySettingsView; devicesExpiring: number } | Error,
   ledger: Ledger = { patches: [] },
 ): (() => Promise<SecuritySettingsClient>) => {
+  // A machine remembers what it was told: the read that follows a save hears the new value.
+  let held: SecuritySettingsView | Error = first;
   const client = {
     request: async (_path: string, _schema: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {
@@ -65,10 +67,11 @@ const machine = (
         ledger.patches.push(patch);
         const answer = change(patch);
         if (answer instanceof Error) throw answer;
+        held = answer.view;
         return answer;
       }
-      if (first instanceof Error) throw first;
-      return first;
+      if (held instanceof Error) throw held;
+      return held;
     },
   } as unknown as SecuritySettingsClient;
   return async () => client;
@@ -160,7 +163,7 @@ describe('SecuritySettingsBlock reading', () => {
     expect(text(block)).toContain('An unlock lasts');
     expect(text(block)).toContain('Ask again for each change');
     expect(text(block)).toContain(
-      'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked.',
+      'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked. Answers and approvals on the agenda do not ask again yet. Sign-in approvals do.',
     );
     should(marked(block, 'data-security-value', 'stepUpOnActions')[0]?.children).eql(['Off']);
     should(marked(block, 'data-security-setting', 'stepUpWindowMinutes')).be.empty();

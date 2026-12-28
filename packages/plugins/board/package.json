@@ -32,7 +32,6 @@
     "lucide-react": "^0.468.0",
     "@ferretry/app": "workspace:*",
     "@ferretry/plugin-conversation": "workspace:*",
-    "@ferretry/plugin-loops": "workspace:*",
     "@ferretry/plugin-usage": "workspace:*"
   },
   "sideEffects": false,

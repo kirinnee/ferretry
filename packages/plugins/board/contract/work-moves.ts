@@ -8,16 +8,33 @@
  */
 import { z } from 'zod';
 import { CardResponseSchema } from './wire.ts';
+import { CardTitleSchema } from './card-vocabulary.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
-import { MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
+import { MAX_ANSWER_LENGTH, MAX_NEXT_CHANGE, MAX_NEXT_TASKS, MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
 import { APPROVERS } from './work/approval.ts';
-import { WorkReasonSchema } from './work-events.ts';
+import { WORK_REASON_MAX, WorkReasonSchema } from './work-events.ts';
 import { AssumptionSchema, DiscoveryOutcomeSchema, MAX_ASSUMPTIONS } from './work/discovery.ts';
 import { CardStageSchema } from './work/phases.ts';
-import { TRIAGE_ROUTES, TriageRecordSchema } from './work/triage.ts';
+import { GivenTriageSchema, TRIAGE_ROUTES } from './work/triage.ts';
+import { TypedKindSchema, WorkSizeSchema } from './work/kinds.ts';
+
+/** What a triage with a loop answer is refused with. */
+const LOOP_GONE =
+  'a task knows no loop any more, so nothing was triaged: send the triage again without "loop". For a loop, start one: fy round start';
 
 /** `fy task triage`: the record, whole. The six clarity answers are fixed questions, so a record is never half-given. */
-export const WorkTriageRequestSchema = z.strictObject({ triage: TriageRecordSchema });
+export const WorkTriageRequestSchema = z.strictObject({
+  /** The answers as they were typed: what they mean together is judged by the daemon, on the task (`daemon/lib/work/triage-given.ts`), never by the schema that reads every stored task. */
+  triage: GivenTriageSchema,
+  /** Why the risk is less than the triage of the wish said, for a task that came out of a Discovery. */
+  lessRisk: WorkReasonSchema.optional(),
+  /** The open topic of the ferret's own that the task is put on; only while it stands on none. */
+  topic: AskIdSchema.optional(),
+  /** A name for the task, with its record. The daemon takes it only while the title is still the one it cut from the wish itself. */
+  title: CardTitleSchema.optional(),
+  /** The old loop answer: whoever still sends it (a tool, an app page from before an update) is told, and nothing of the triage is taken. */
+  loop: z.never({ error: LOOP_GONE }).optional(),
+});
 export type WorkTriageRequest = z.infer<typeof WorkTriageRequestSchema>;
 export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;
 
@@ -48,10 +65,73 @@ export const WorkStageRequestSchema = z.strictObject({
 export type WorkStageRequest = z.infer<typeof WorkStageRequestSchema>;
 export type WorkStageRequestInput = z.input<typeof WorkStageRequestSchema>;
 
+/** One next task of a Discovery, as it is asked for: what it is, its name, and the one line that says what it changes. */
+export const NextTaskSchema = z.strictObject({
+  kind: TypedKindSchema,
+  title: CardTitleSchema,
+  change: z.string().trim().min(1).max(MAX_NEXT_CHANGE),
+});
+export type NextTask = z.infer<typeof NextTaskSchema>;
+
+/** `POST /v1/board/tasks/:taskId/answer` (`fy task answer`): what the Discovery found and the tasks that come out of it, in one write. */
+export const WorkAnswerRequestSchema = z
+  .strictObject({
+    answer: z.string().trim().min(1).max(MAX_ANSWER_LENGTH).optional(),
+    next: z.array(NextTaskSchema).max(MAX_NEXT_TASKS).default([]),
+  })
+  .refine(request => request.answer !== undefined || request.next.length > 0, {
+    message: 'say what was found (answer), name a next task (next), or both',
+  });
+export type WorkAnswerRequest = z.infer<typeof WorkAnswerRequestSchema>;
+export type WorkAnswerRequestInput = z.input<typeof WorkAnswerRequestSchema>;
+
+/** `POST /v1/board/tasks/:taskId/unknown` (`fy task unknown`): something unknown came up on the way: a Discovery under the task, and the task waits for it. */
+export const WorkUnknownRequestSchema = z.strictObject({
+  question: z.string().trim().min(1).max(1_000),
+  size: WorkSizeSchema.default('small'),
+});
+export type WorkUnknownRequest = z.infer<typeof WorkUnknownRequestSchema>;
+export type WorkUnknownRequestInput = z.input<typeof WorkUnknownRequestSchema>;
+
+/** What the owner can choose on a stop the rounds made (the Loops item's three buttons). Split is not offered. */
+export const WORK_HOLD_CHOICES = ['more-rounds', 'new-spec', 'drop'] as const;
+export const WorkHoldChoiceSchema = z.enum(WORK_HOLD_CHOICES);
+export type WorkHoldChoice = z.infer<typeof WorkHoldChoiceSchema>;
+
+/** The longest words an owner may add: the history reason also carries the choice's own label in front of them. */
+export const WORK_HOLD_WORDS_MAX = WORK_REASON_MAX - 32;
+
+/**
+ * `POST /v1/board/tasks/:taskId/hold`: the owner's disposition of a stop the rounds made. `ask` is the key of the stop he
+ * SAW (`work.ownerHold.ask`): the write acts only while that is still the task's current stop, so a press on an old item
+ * (or a second device's press after the first) is refused as already answered and writes nothing.
+ */
+export const WorkHoldRequestSchema = z.strictObject({
+  ask: z.string().min(1).max(200),
+  choice: WorkHoldChoiceSchema,
+  words: z.string().trim().min(1).max(WORK_HOLD_WORDS_MAX).optional(),
+});
+export type WorkHoldRequest = z.infer<typeof WorkHoldRequestSchema>;
+export type WorkHoldRequestInput = z.input<typeof WorkHoldRequestSchema>;
+
+/** The open-work list on the wire: the lines as a ferret reads them, how many open tasks there are, and how many the list was cut by. */
+export const OpenWorkWireSchema = z.strictObject({
+  lines: z.array(z.string()),
+  total: z.number().int().nonnegative(),
+  cut: z.number().int().nonnegative(),
+});
+export type OpenWorkWire = z.infer<typeof OpenWorkWireSchema>;
+
 /** The task after the write, with what triage did beside it: the route it gave and the tasks it made for that route. */
 export const WorkMoveResponseSchema = CardResponseSchema.extend({
   route: z.enum(TRIAGE_ROUTES).optional(),
   made: z.array(CardRefSchema).default([]),
+  /** A make task's open-work list, asked for by its triage: the tasks its plan must say how it fits (`## Fits with the open work`). */
+  openWork: OpenWorkWireSchema.optional(),
+  /** What the ferret that wrote does now, as one sentence with its command: said only when the answer alone would leave it to guess. */
+  next: z.string().min(1).optional(),
+  /** It was at work as a tiny task and this triage says more: it stands at triage again, and what was changed stays. */
+  grew: z.literal(true).optional(),
 });
 export type WorkMoveResponse = z.infer<typeof WorkMoveResponseSchema>;
 

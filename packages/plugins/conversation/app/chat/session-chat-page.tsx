@@ -23,6 +23,7 @@ import {
   PanelSlot,
 } from '@ferretry/app';
 import {
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   SidePaneToggle,
   TERMINAL_STATUSES,
@@ -30,9 +31,10 @@ import {
   useAppHook,
   useReferenceProofs,
   useLiveActivity,
+  usePageCovered,
 } from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
-import { cn } from '@ferretry/app/ui';
+import { cn, useEnterPause } from '@ferretry/app/ui';
 import {
   FERRETS_FILE_OPEN_HOOK,
   FERRETS_PLUGIN,
@@ -51,6 +53,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AttachmentGalleryProvider } from '../composer/attachment-gallery.tsx';
 import { composerApi } from '../composer/composer-api.ts';
+import type { FormFields } from '../composer/app-draft-note.tsx';
 import { Composer, type ComposerSent } from '../composer/composer.tsx';
 import { useComposerPreferences } from '../composer/use-composer-preferences.ts';
 import { daemonConnection, withReferencePrefix } from '../composer/seam.ts';
@@ -66,7 +69,7 @@ import { pendingCardId } from '../questions/question-pick-model.ts';
 import { QuestionPickContext, type QuestionPickRequest, type QuestionPickValue } from '../questions/question-pick.tsx';
 import { ChatSearch, type ChatSearchPort } from '../search/chat-search.tsx';
 import { displayCallsign, isRecordedHarness } from '@ferretry/core-ferrets/contract';
-import { usePaneActivity } from '../transcript/live-activity.tsx';
+import { LiveActivityLine, usePaneActivity } from '../transcript/live-activity.tsx';
 import { paneFrameReader } from '../transcript/pane-frame-reader.ts';
 import { sessionTurn } from '../transcript/session-activity.ts';
 import { ChatTurnContext, useChatTurnReading } from './chat-turn-context.ts';
@@ -91,6 +94,9 @@ import { hideWaiting } from './waiting-fold.ts';
 import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
 import { AboutAskChip } from './about-ask-chip.tsx';
+import { EndedUnderAsk } from './ended-under-ask.tsx';
+import { NotStartedNotice } from './not-started-notice.tsx';
+import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
 
@@ -116,12 +122,21 @@ export interface AskReply {
   readonly answerForm?: (() => void) | undefined;
   /** Bumped when a pick on the open form changes, so the "nothing to send" line goes away with it. */
   readonly formChanges?: number | undefined;
+  /** What the item's own fields hold ({@link FormFields}): the arrow sends them with the words, also with an empty box. */
+  readonly fields?: FormFields | undefined;
   /** Told whether the box can take words now, at first and on every change. */
   readonly onUsable?: ((usable: boolean) => void) | undefined;
   /** Told the words in the box, at first and on every change. */
   readonly onDraft?: ((words: string) => void) | undefined;
   /** Bumped when a part of the ask is asked about: the chip is back, so the question names the ask. */
   readonly asked?: number | undefined;
+  /**
+   * Who gets an answer pressed on the item, for the line above a shut box: this ferret (which starts it again when it has ended) or the
+   * plugin that raised the item. Absent: it has no button to press.
+   */
+  readonly answersGoTo?: 'ferret' | 'plugin' | undefined;
+  /** The item is closed: the box says "Reply to <ferret>", not "Answer this item". */
+  readonly closed?: true | undefined;
 }
 
 export interface SessionChatPageProps {
@@ -147,6 +162,8 @@ export interface SessionChatPageProps {
   readonly refreshError?: string | null;
   /** The ferret's FIRST read is still on its way: an unread ferret is being opened, and nothing says it could not be read. */
   readonly opening?: boolean;
+  /** The ferret started moments ago and has written nothing yet. */
+  readonly starting?: boolean;
   /**
    * The daemon can prove no transcript is this ferret's own. Shown as its own notice with its remedies in place of the
    * one-line issue, because waiting never fixes it and re-sending makes it worse.
@@ -237,6 +254,7 @@ export function SessionChatPage({
   canControl = true,
   refreshError = null,
   opening = false,
+  starting = false,
   transcriptUnbound = false,
   readingPosition,
   history,
@@ -309,6 +327,10 @@ export function SessionChatPage({
   // follows again even if they had scrolled up to re-read while composing.
   const [pinSignal, setPinSignal] = useState(0);
   const askId = ask?.id;
+  // Under an overlay (an agenda item over this chat) the chat's own box goes on living, but out of reach: no focus, no Tab, no shortcut.
+  // Never taken out of the tree, which would end its call and drop its uploads. What runs in it is shown over the item (usePageStripPlace).
+  const covered = usePageCovered();
+  const pauseEnter = useEnterPause(covered ? 'under' : 'front', false);
   const askReplied = ask?.onReplied;
   const answerForm = ask?.answerForm;
   // The chip on the box says a message is about the item; taken off, the next message is plain chat, and the chip is back after it.
@@ -419,6 +441,8 @@ export function SessionChatPage({
   // waiting on never takes it away (the item is a card of that very question as often as not).
   const showComposer = session.movedTo === undefined && (askId !== undefined || !awaitingAnswer);
   const composerShut = TERMINAL_STATUSES.has(session.state.status) || !canControl || isUnread(session);
+  // Under an item nothing else says that its ferret has ended: a line says it in place of the "Reply to" chip, and so does the box.
+  const shutUnderAsk = askId !== undefined && ended && canControl;
   const onUsable = ask?.onUsable;
   const usable = showComposer && !composerShut;
   // While the first read is on its way nobody knows yet: "no" would make the item page draw a second box for a moment.
@@ -489,10 +513,10 @@ export function SessionChatPage({
         <div className="flex min-w-0 items-center" data-ferret-header="">
           <div className="min-w-0 flex-1">
             <ChatTurnContext.Provider value={toolbarTurn}>
-              <PanelSlot daemon={daemonId} slot="ferret.toolbar" subject={ferretId} />
+              <PanelSlot daemon={daemonId} quietWhenOff slot="ferret.toolbar" subject={ferretId} />
             </ChatTurnContext.Provider>
           </div>
-          {session.movedTo === undefined ? <ModesMenu daemon={daemonId} ferret={ferretId} /> : null}
+          <ModesMenu daemon={daemonId} ferret={ferretId} moved={session.movedTo !== undefined} />
           {/* The side column's open/close button lives here, in the top bar, so a closed column takes no room of its own. */}
           {session.movedTo === undefined ? (
             <div className="flex shrink-0 items-center pr-2">
@@ -512,14 +536,27 @@ export function SessionChatPage({
           the notice carries the read's own sentence behind its ⓘ. A read failure alone is its own one line. */}
       {transcriptUnbound ? (
         <TranscriptUnboundNotice issue={refreshError} onCheckAgain={() => onRefresh?.()} />
-      ) : refreshError === null ? null : (
+      ) : refreshError !== null ? (
         <CompactIssue sentence={refreshError} />
+      ) : starting ? (
+        <p className="m-0 px-3 py-1 text-meta text-muted" data-session-starting="" role="status">
+          Starting. The first answer will stand here.
+        </p>
+      ) : null}
+      {session.notStarted === undefined || session.movedTo !== undefined ? null : (
+        <NotStartedNotice {...session.notStarted} canResume={canControl} client={client} ferret={ferretId} />
       )}
     </>
   );
 
   const chat = (
-    <div className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col" data-chat-width={chatWidth} ref={chatSurface}>
+    <div
+      className="kt-chat-surface flex min-h-0 min-w-0 flex-1 flex-col"
+      data-chat-width={chatWidth}
+      // The shell's overlay reads this rectangle when an item of THIS ferret opens over it (it then covers only the messages and box).
+      {...(ask === undefined && !embedded ? { 'data-chat-of': `${daemonId}/${ferretId}` } : {})}
+      ref={chatSurface}
+    >
       {conversationSearch !== undefined && searchOpen ? (
         <ChatSearch
           agentName={agentName}
@@ -536,10 +573,7 @@ export function SessionChatPage({
             <McpAppMountScope.Provider value={mcpApps}>
               <QuestionPickContext.Provider value={lentPick}>
                 <Transcript
-                  activity={pane.activity}
-                  activityFallback={session.state.activity ?? null}
                   live={liveSample}
-                  turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
                   agentName={agentName}
                   busy={busy}
                   daemonId={daemonId}
@@ -559,15 +593,22 @@ export function SessionChatPage({
           </div>
         </div>
       )}
-      <div className="fy-chat-input" data-safe-bottom="" data-session-input="">
+      <div
+        className="fy-chat-input"
+        data-safe-bottom=""
+        data-session-input=""
+        inert={covered}
+        onKeyDownCapture={pauseEnter}
+      >
         <div className="fy-chat-input__column">
           {/* Where a dialog that could not load says so (the fork form): a row in the flow, so it covers no control. */}
           <LazyNoticeHost ferret={ferretId} />
           {/* What the ferret is stopped on (Claude Code's permission and dialog cards): drawn by their plugin, above the composer. */}
           <PanelSlot
             daemon={daemonId}
-            props={{ ...aboveComposer }}
+            props={askId === undefined ? { ...aboveComposer } : { ...aboveComposer, item: askId }}
             slot={CONVERSATION_ABOVE_COMPOSER_SLOT}
+            quietWhenOff
             subject={ferretId}
           />
           {question !== null && canControl ? (
@@ -632,9 +673,31 @@ export function SessionChatPage({
                   This ferret could not be read, so nothing can be sent to it until it can.
                 </p>
               ) : null}
-              {askId === undefined ? null : (
+              {shutUnderAsk ? (
+                <EndedUnderAsk
+                  answersGoTo={ask?.answersGoTo ?? 'none'}
+                  daemon={daemonId}
+                  ferret={ferretId}
+                  finished={session.state.status === 'completed'}
+                  name={agentName}
+                  {...(onNavigate === undefined ? {} : { onNavigate })}
+                />
+              ) : askId === undefined ? null : (
                 <AboutAskChip about={aboutAsk} onChange={setAboutAsk} topic={ask?.topic ?? `^${askId}`} />
               )}
+              {/* THE DOCK'S WORK PLACE: over the box, under every notice; an item's box draws none (the item's page owns what stands over it). */}
+              {askId === undefined ? (
+                <DockWorkPlace>
+                  {busy && !compacting ? (
+                    <LiveActivityLine
+                      activity={pane.activity}
+                      fallback={session.state.activity ?? null}
+                      live={liveSample}
+                      turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
+                    />
+                  ) : null}
+                </DockWorkPlace>
+              ) : null}
               {composerSlot(
                 <Composer
                   busy={busy}
@@ -655,9 +718,9 @@ export function SessionChatPage({
                   {...(askId === undefined ? {} : { draftSlot: askId })}
                   {...(forForm
                     ? {
-                        allowEmptySend: true,
                         // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
                         onFormSend: answerForm,
+                        ...(ask?.fields === undefined ? {} : { formFields: ask.fields }),
                         ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                       }
                     : {})}
@@ -665,6 +728,21 @@ export function SessionChatPage({
                   {...(ask?.onRestored === undefined ? {} : { onRestored: ask.onRestored })}
                   // Said in the shut box itself, so nothing moves when the first read answers.
                   {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
+                  {...(shutUnderAsk ? { placeholder: `Closed until ${agentName} runs again` } : {})}
+                  // Under an item the box says what its words are: the answer of this item, or (the item taken off) a message to the ferret.
+                  {...(askId !== undefined && !undecided && !shutUnderAsk
+                    ? aboutAsk
+                      ? {
+                          placeholder:
+                            ask?.closed === true
+                              ? `Reply to ${agentName}…`
+                              : ask?.fields === undefined || !forForm
+                                ? 'Answer this item'
+                                : 'Add words, or just send',
+                          answering: ask?.topic ?? 'this item',
+                        }
+                      : { placeholder: `Reply to ${agentName}…` }
+                    : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
                   {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}
                   onSent={onSent}
@@ -680,42 +758,45 @@ export function SessionChatPage({
   return (
     // Every Markdown reader inside the conversation reads references through this one surface.
     <ReferenceSurfaceProvider surface={references}>
-      <HandoffSourceProvider source={handoffs}>
-        {/* One blob cache for every picture on the page, so the full-screen viewer reuses what the thumbnails hold. */}
-        <AttachmentGalleryProvider>
-          <RowSlotProvider daemon={daemonId} ferret={ferretId}>
-            {/* `overflow-clip`, not `-hidden`: a hidden box is still a scroll container. Under an ask the box is the composer alone, and its
+      {/* A link to GitHub in this chat's words opens our own page, for a repository of this ferret's project. */}
+      <LinkPlaceProvider ferret={ferretId}>
+        <HandoffSourceProvider source={handoffs}>
+          {/* One blob cache for every picture on the page, so the full-screen viewer reuses what the thumbnails hold. */}
+          <AttachmentGalleryProvider>
+            <RowSlotProvider daemon={daemonId} ferret={ferretId}>
+              {/* `overflow-clip`, not `-hidden`: a hidden box is still a scroll container. Under an ask the box is the composer alone, and its
                 menus open above it, so nothing is clipped. */}
-            <main
-              className={cn('flex min-h-0 min-w-0 flex-col', askId === undefined && 'h-full overflow-clip')}
-              data-daemon={daemonId}
-              {...(embedded ? { 'data-embedded': '' } : {})}
-              data-session={ferretId}
-            >
-              {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
-              {askId === undefined ? header : null}
-              {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
-              {embedded || session.movedTo !== undefined ? (
-                chat
-              ) : (
-                <FerretWorkspace
-                  {...(paneless ? { paneless: true } : {})}
-                  {...(agentProcess === undefined ? {} : { agentProcess })}
-                  canControl={canControl}
-                  chat={
-                    <>
-                      <FilesPanelBridge ferretId={ferretId} target={showFiles} />
-                      {chat}
-                    </>
-                  }
-                  daemon={daemonId}
-                  subject={ferretId}
-                />
-              )}
-            </main>
-          </RowSlotProvider>
-        </AttachmentGalleryProvider>
-      </HandoffSourceProvider>
+              <main
+                className={cn('flex min-h-0 min-w-0 flex-col', askId === undefined && 'h-full overflow-clip')}
+                data-daemon={daemonId}
+                {...(embedded ? { 'data-embedded': '' } : {})}
+                data-session={ferretId}
+              >
+                {/* What the header and its notices say is about the transcript, which an open ask does not draw. */}
+                {askId === undefined ? header : null}
+                {/* The chat and the `ferret.side` panels: side by side wide; on a phone one at a time behind chips and "+". */}
+                {embedded || session.movedTo !== undefined ? (
+                  chat
+                ) : (
+                  <FerretWorkspace
+                    {...(paneless ? { paneless: true } : {})}
+                    {...(agentProcess === undefined ? {} : { agentProcess })}
+                    canControl={canControl}
+                    chat={
+                      <>
+                        <FilesPanelBridge ferretId={ferretId} target={showFiles} />
+                        {chat}
+                      </>
+                    }
+                    daemon={daemonId}
+                    subject={ferretId}
+                  />
+                )}
+              </main>
+            </RowSlotProvider>
+          </AttachmentGalleryProvider>
+        </HandoffSourceProvider>
+      </LinkPlaceProvider>
     </ReferenceSurfaceProvider>
   );
 }

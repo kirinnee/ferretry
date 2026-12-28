@@ -76,6 +76,8 @@ export interface SessionMoveNeeds {
   readonly transcripts: MoveTranscriptTail;
   /** Terminals: the registered pane's identity. */
   readonly paneIdentity: SessionMoveParts['paneIdentity'];
+  /** The agent's own runner, asked for an agent with no log (an ACP agent): busy or not answering is refused, as a model change is. */
+  readonly agentState?: SessionMoveParts['agentState'];
 }
 
 /** What other code uses of the session-move module. */
@@ -111,6 +113,11 @@ interface SessionMoveParts {
   readonly transcripts: MoveTranscriptTail;
   /** The registered pane's identity (pane id, pid, process start), or nothing when none can be read. */
   readonly paneIdentity: (id: SessionId) => Promise<string | undefined>;
+  /**
+   * What the agent's own runner says of an agent that keeps no log the gate can read (an ACP agent): at its prompt, in a turn or
+   * under a tool (`busy`), gone (nothing runs it), or not answering. Unbound, such an agent is judged as before.
+   */
+  readonly agentState?: (id: SessionId) => Promise<'idle' | 'busy' | 'gone' | 'unanswered'>;
   /** Serializes whole moves of one session, so two cannot restamp the same document. */
   readonly serial: KeyedSerialExecutor;
   /** The relaunch-settings read (W2-c): asked whether a relaunch would run the ferret on other harness settings. */
@@ -156,7 +163,11 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
   const inspect = async (id: SessionId, { config, state }: MoveSubject, requesterPid?: number) => {
     // A harness with no family is refused by name BEFORE anything is read or touched, as a preflight refusal: the route
     // answers it as a stated 409 and the replay slot stays free, never a 500 that a destroyed pane would have earned.
-    const harness = transcriptHarnessOf(id, config.harness);
+    const harness = transcriptHarnessOf(id, config.harness, preflightKnows(parts.preflight, config.harness));
+    // An agent with no log has no open tool to find in one: the runner that runs it is asked instead, and an answer that cannot be
+    // got is not "free". An agent nothing runs (gone) is not in anybody's way.
+    const asked = harness === undefined ? await parts.agentState?.(id).catch(() => 'unanswered' as const) : undefined;
+    const agent = asked === 'busy' || asked === 'unanswered' ? asked : undefined;
     return await parts.preflight.inspect(
       {
         sessionId: id,
@@ -174,11 +185,8 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
       // with none reads as an empty tail, which classifies every open tool `unknown` and refuses
       // the move — the same fail-closed answer this call gave before, now reached only when
       // the evidence is genuinely absent rather than always.
-      await parts.transcripts.tail({
-        sessionId: id,
-        harness,
-      }),
-      requesterPid === undefined ? {} : { requesterPid },
+      harness === undefined ? [] : await parts.transcripts.tail({ sessionId: id, harness }),
+      { ...(requesterPid === undefined ? {} : { requesterPid }), ...(agent === undefined ? {} : { agent }) },
     );
   };
 
@@ -264,7 +272,9 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
     if (own === undefined) throw new SessionMoveError('not_found', `no ferret ${id}`);
     if (request.expectedAgent !== undefined && own.runtime !== request.expectedAgent)
       throw new SessionMoveError('refused', 'it is no longer on the validated source login, so it was not moved');
-    if (own.runtime !== undefined && request.agent === own.runtime)
+    // A change of model or effort in a chat (`retune`, set only by Ferrets' own runtime control, never by the route) on the runtime the ferret is already on is a relaunch with it, a move onto its own runtime; a Restart keeps the model.
+    const retuned = request.retune === true;
+    if (own.runtime !== undefined && request.agent === own.runtime && !retuned)
       return await restartInPlace(relaunching(id, documents, request, own.runtime), id, request, documents.config);
     return await moveToLogin(relaunching(id, documents, request, request.agent), parts.login, id, request, documents);
   };
@@ -358,6 +368,7 @@ export const sessionMoveModule: SessionMoveModule = {
       clock,
       transcripts: needs.transcripts,
       paneIdentity: needs.paneIdentity,
+      ...(needs.agentState === undefined ? {} : { agentState: needs.agentState }),
       // Its own queue: a move holds its lock across a pane kill and a relaunch, and must not
       // make every unrelated document write in the process wait behind it.
       serial: new KeyedSerialExecutor(),
@@ -406,10 +417,17 @@ function blockersOf(described: {
  */
 type TranscriptHarness = Parameters<MoveTranscriptTail['tail']>[0]['harness'];
 
-function transcriptHarnessOf(id: SessionId, harness: string): TranscriptHarness {
+/** Whether a harness plugin answers for the key. A stand-in preflight with no `knows` (a test's) answers no. */
+const preflightKnows = (preflight: MovePreflight, harness: string): boolean =>
+  typeof preflight.knows === 'function' && preflight.knows(harness);
+
+function transcriptHarnessOf(id: SessionId, harness: string, known: boolean): TranscriptHarness | undefined {
   try {
     return byRecordedHarness(harness, { claude: () => 'claude' as const, codex: () => 'codex' as const });
   } catch (error) {
+    // An agent a plugin answers for but that has no transcript family (an ACP agent) is judged by its state, its runner and its process
+    // tree: it has no transcript to join open tools against, which reads as none (never as Claude's). A key nobody answers for is still refused.
+    if (error instanceof UnsupportedHarnessFamilyError && known) return undefined;
     if (error instanceof UnsupportedHarnessFamilyError)
       throw new SessionMoveError(
         'harness_mismatch',

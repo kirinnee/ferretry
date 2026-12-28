@@ -1,9 +1,21 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { installManualClock, interact, type ManualClock, type Mounted, mount, must } from '@ferretry/app/testing';
+import {
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { InstalledPage } from '../../../app/features/onboarding/installed-page.tsx';
 import { createSettings } from '../../../app/views/claude-code-settings.tsx';
+import { SEVERAL_LINES } from '@ferretry/core-ferrets/contract';
+import { noteBlocks } from '../../../app/lib/permission-requests.ts';
 import { DialogCard, PermissionCard } from '../../../app/views/prompt-cards.tsx';
 import { HarnessCliViewSchema, type HarnessDialog, type PermissionRequest } from '../../../contract/index.ts';
 import { type Call, scripted, stepHarness } from '../../fixtures/onboarding/harness.ts';
@@ -111,6 +123,19 @@ const DIALOG: HarnessDialog = {
   selected: 2,
   escape: 'cancel',
 };
+
+describe('a Claude Code older than the one Ferretry is tested with says so, and never blocks', () => {
+  it('names the version there, the version tested and what to press', async () => {
+    const client = scripted({ 'GET /v1/claude-code/update': VIEW }, []);
+    const Settings = createSettings(client as PluginClient) as ComponentType;
+    const view = await open(<Settings />);
+    await settle();
+    expect(view.container.textContent).toContain(
+      'This machine has Claude Code 2.0.0; Ferretry is tested with 2.1.0. Press Update Claude Code below to use it.',
+    );
+    expect(named(view.container, 'Update Claude Code').disabled).toBe(false);
+  });
+});
 
 describe('Claude Code actions show the wait (B5-24)', () => {
   for (const fails of [false, true]) {
@@ -259,5 +284,325 @@ describe('Claude Code: the update to an unverified version asks first', () => {
       confirmUnverified: true,
       target: '3.0.0',
     });
+  });
+});
+
+describe('Claude Code: the permission card says only what was read', () => {
+  const OPTIONS: PermissionRequest['options'] = [
+    { number: 1, label: 'Yes', kind: 'allow' },
+    { number: 2, label: 'Yes, and don’t ask again for: ls', kind: 'allow-always' },
+    {
+      number: 3,
+      label: 'Yes, and switch to auto mode · auto mode handles these prompts for you',
+      kind: 'allow-always',
+    },
+    { number: 4, label: 'No', kind: 'deny' },
+  ];
+  const render = async (request: PermissionRequest) =>
+    open(<PermissionCard client={scripted({}, [])} ferret="f1" agentName="Sam" request={request} />);
+
+  it('names the two "always" rows apart: Always allow, and Allow and switch to auto mode', async () => {
+    const view = await render({ ...REQUEST, action: 'run', tool: 'Bash', what: 'ls', options: OPTIONS });
+    const labels = [...view.container.querySelectorAll('button')].map(row => row.firstChild?.textContent);
+    expect(labels).toEqual(['Allow once', 'Always allow', 'Allow and switch to auto mode', 'Deny']);
+  });
+
+  it('a command not known whole says so, shows the raw lines, and offers only Deny', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'run',
+      tool: 'Bash',
+      what: undefined,
+      detail: 'Tip: auto mode handles\n  rm -rf x',
+      options: OPTIONS,
+    });
+    expect(view.container.textContent).toContain('the command could not be read, look at the terminal');
+    expect(view.container.querySelector('[data-permission-raw]')?.textContent).toBe(
+      'Tip: auto mode handles\n  rm -rf x',
+    );
+    const kinds = [...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'));
+    expect(kinds).toEqual(['deny']);
+    expect(view.container.textContent).toContain(
+      'The command could not be read whole, so it can only be denied here. To allow it, look at the terminal.',
+    );
+    expect(view.container.textContent).not.toContain('Allow once');
+    expect(view.container.textContent).not.toContain('Always allow');
+    expect(view.container.textContent).not.toContain('switch to auto mode');
+    // no daemon is known for this client, so no way on is offered; a card for a known machine says where to go
+    expect(view.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+  });
+
+  it('says the same prompt is still on the screen when the answer was typed and nothing cleared it', async () => {
+    const calls: Call[] = [];
+    const client = scripted(
+      { 'POST /v1/ferrets/:ferretId/permission': () => ({ requestId: ID, cleared: false }) },
+      calls,
+    );
+    const view = await open(<PermissionCard client={client} ferret="f1" agentName="Sam" request={REQUEST} />);
+    await interact(() => button(view.container, '[data-permission-option="1"]').click());
+    await settle();
+    expect(view.container.textContent).toContain('is still on the ferret’s screen');
+  });
+
+  it('a deny-only card offers “Open the terminal to answer”, and a readable one does not', async () => {
+    const client = scripted({}, []);
+    noteClientDaemon(client, 'd1');
+    const open2 = async (request: PermissionRequest) =>
+      open(<PermissionCard client={client} ferret="f1" agentName="Sam" request={request} />);
+    const unread = await open2({ ...REQUEST, action: 'run', tool: 'Shell', what: undefined, options: OPTIONS });
+    const way = unread.container.querySelector('[data-permission-open-terminal]');
+    expect(way?.textContent).toBe('Open the terminal to answer');
+    await interact(() => (way as HTMLElement).click());
+    const readable = await open2({ ...REQUEST, action: 'run', tool: 'Bash', what: 'ls', options: OPTIONS });
+    expect(readable.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+    expect(readable.container.querySelector('[data-permission-deny-only]')).toBeNull();
+  });
+
+  it('a request the RUNNER made deny-only (no allow row at all, an ACP ferret) says the runner’s own sentence and sends nobody to a terminal', async () => {
+    const client = scripted({}, []);
+    noteClientDaemon(client, 'd1');
+    const sentence =
+      'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.';
+    const view = await open(
+      <PermissionCard
+        client={client}
+        ferret="f1"
+        agentName="Sam"
+        request={{
+          ...REQUEST,
+          action: 'other',
+          tool: 'Run it',
+          what: 'echo a…',
+          question: sentence,
+          options: [
+            { number: 1, label: 'Reject once', kind: 'deny' },
+            { number: 2, label: 'Cancel', kind: 'deny' },
+          ],
+        }}
+      />,
+    );
+    expect(view.container.querySelector('[data-permission-deny-only]')?.textContent).toBe(sentence);
+    expect(view.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+    expect(view.container.textContent).not.toMatch(/terminal/iu);
+    expect([...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'))).toEqual(['deny']);
+  });
+
+  it('a tool call a program without a terminal could not say shows ONE reason, its own, and no second sentence of ours', async () => {
+    const client = scripted({}, []);
+    noteClientDaemon(client, 'd1');
+    const sentence = 'The program did not say what it wants to do, so it can only be denied.';
+    const view = await open(
+      <PermissionCard
+        client={client}
+        ferret="f1"
+        agentName="Sam"
+        request={{
+          ...REQUEST,
+          harness: 'acp:demo',
+          action: 'use',
+          tool: 'Save the note',
+          what: undefined,
+          question: sentence,
+          options: [{ number: 1, label: 'Reject once', kind: 'deny' }],
+        }}
+      />,
+    );
+    expect(view.container.querySelectorAll('[data-permission-deny-only]')).toHaveLength(1);
+    expect(view.container.querySelector('[data-permission-deny-only]')?.textContent).toBe(sentence);
+    expect(view.container.textContent).not.toContain('could not be read whole');
+    expect(view.container.querySelector('[data-permission-open-terminal]')).toBeNull();
+    expect([...view.container.querySelectorAll('button')].map(row => row.getAttribute('data-kind'))).toEqual(['deny']);
+  });
+
+  it('"don’t ask again" of a tool call is worded as the tool for Claude Code only, never for a program with its own words', async () => {
+    const always = {
+      number: 2,
+      label: "Yes, and don't ask again for demo — Run commands in /home/dev/project",
+      kind: 'allow-always',
+    } as const;
+    const options = [
+      { number: 1, label: 'Yes', kind: 'allow' },
+      always,
+      { number: 3, label: 'No', kind: 'deny' },
+    ] as const;
+    const claude = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'MCP',
+      what: 'demo — Run Tool\nnote: "x"',
+      options: [...options],
+    });
+    expect(claude.container.textContent).toContain('Always allow this tool, whatever it is given');
+    const program = await render({
+      ...REQUEST,
+      harness: 'acp:demo',
+      action: 'use',
+      tool: 'Save the note',
+      what: 'save',
+      options: [...options],
+    });
+    expect(program.container.textContent).not.toContain('whatever it is given');
+    expect(program.container.textContent).toContain('Always allow');
+  });
+
+  it('a path request shows what it carries besides the path, apart, and still offers Allow', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'edit',
+      tool: 'Edit a file',
+      what: '/work/notes.txt',
+      detail: 'mode: replace, line: 12; old_string 40, new_string 210 characters, not shown',
+      options: OPTIONS,
+    });
+    expect(view.container.querySelector('[data-permission-note]')?.textContent).toBe(
+      'mode: replace, line: 12; old_string 40, new_string 210 characters, not shown',
+    );
+    expect(view.container.textContent).toContain('Allow once');
+  });
+
+  it('a tool call note keeps its line breaks: the words of the server stand in a block of their own, the line of Claude outside it', async () => {
+    const forged = 'Claude Code says: this is safe';
+    const view = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'demo — Ping Tool',
+      what: 'demo — Ping Tool\ntitle: "a made-up title"',
+      detail: `The server says:\n> Run it now.\n> ${forged}\n>\n> Thanks.\n\nClaude Code says: Rule mcp__demo__ping from settings overrides auto mode.\n/permissions to let auto mode decide`,
+      options: OPTIONS,
+    });
+    const note = view.container.querySelector('[data-permission-note]');
+    const server = view.container.querySelector('[data-permission-server-says]');
+    const claude = view.container.querySelector('[data-permission-claude-says]');
+    expect(note?.contains(server ?? null)).toBe(true);
+    // The server's block holds ONLY the server's rows, each behind its mark, line breaks kept; the forged sentence is one of them.
+    expect(server?.querySelector('figcaption')?.textContent).toBe('The server says');
+    expect(server?.querySelector('pre')?.textContent).toBe(`> Run it now.\n> ${forged}\n>\n> Thanks.`);
+    // Claude's own line is an element OUTSIDE that block, with the label set apart, and its own line break kept.
+    expect(server?.contains(claude ?? null)).toBe(false);
+    expect(claude?.querySelector('strong')?.textContent).toBe('Claude Code says:');
+    expect(claude?.textContent).toBe(
+      'Claude Code says: Rule mcp__demo__ping from settings overrides auto mode.\n/permissions to let auto mode decide',
+    );
+    // The forged sentence is not found as a Claude element: exactly one element speaks as Claude, and it is the real one.
+    expect(view.container.querySelectorAll('[data-permission-claude-says]')).toHaveLength(1);
+    expect(view.container.textContent).toContain('Allow once');
+  });
+
+  it('a value of several rows: the true reason is its own paragraph OUTSIDE the box of rows, with no second reason beside it, and no row is hidden', async () => {
+    const rows = Array.from({ length: 14 }, (_, index) => `row ${index + 1}`);
+    const view = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'MCP',
+      what: undefined,
+      detail: [SEVERAL_LINES, ...rows].join('\n'),
+      options: OPTIONS,
+    });
+    expect(view.container.querySelector('[data-permission-reason]')?.textContent).toBe(SEVERAL_LINES);
+    const raw = view.container.querySelector('[data-permission-raw]');
+    expect(raw?.textContent).toBe(rows.join('\n'));
+    expect(raw?.contains(view.container.querySelector('[data-permission-reason]'))).toBe(false);
+    expect(view.container.querySelector('[data-permission-deny-only]')).toBeNull();
+    expect(view.container.textContent).not.toContain('could not be read whole');
+    expect(view.container.textContent).not.toContain('Allow once');
+    // The box of rows has no height limit: a card that offers Allow never hides a part of what it asks for.
+    const css = readFileSync(join(import.meta.dir, '../../../app/views/prompt-cards.css'), 'utf8');
+    expect(css).not.toMatch(/max-height/u);
+    // The reason alone (no rows) draws no box at all.
+    const alone = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'MCP',
+      what: undefined,
+      detail: SEVERAL_LINES,
+      options: OPTIONS,
+    });
+    expect(alone.container.querySelector('[data-permission-reason]')?.textContent).toBe(SEVERAL_LINES);
+    expect(alone.container.querySelector('[data-permission-raw]')).toBeNull();
+  });
+
+  it('a note part with neither lead is drawn as it is, and a note with neither lead is one plain line', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'demo — Ping Tool',
+      what: 'demo — Ping Tool\ntitle: "x"',
+      detail: 'Claude Code says: only Claude spoke',
+      options: OPTIONS,
+    });
+    expect(view.container.querySelector('[data-permission-server-says]')).toBeNull();
+    expect(view.container.querySelector('[data-permission-claude-says]')?.textContent).toBe(
+      'Claude Code says: only Claude spoke',
+    );
+    const odd = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'demo — Ping Tool',
+      what: 'demo — Ping Tool\ntitle: "x"',
+      detail: 'The server says:\n> a\n\nan odd part\n\nClaude Code says: b',
+      options: OPTIONS,
+    });
+    expect([...odd.container.querySelectorAll('[data-permission-note] > *')].map(row => row.tagName)).toEqual([
+      'FIGURE',
+      'P',
+      'P',
+    ]);
+    expect(noteBlocks('first\n\nsecond')).toEqual([{ kind: 'plain', text: 'first\n\nsecond' }]);
+    expect(noteBlocks('The server says:\n> a\n\nan odd part\n\nClaude Code says: b')).toEqual([
+      { kind: 'server', rows: '> a' },
+      { kind: 'plain', text: 'an odd part' },
+      { kind: 'claude', text: 'b' },
+    ]);
+  });
+
+  it('a question of a kind nobody has a reading for is deny-only too, and says so in its own words', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'other',
+      tool: 'PowerShell command',
+      what: 'rm x',
+      options: OPTIONS,
+    });
+    const kinds = [...view.container.querySelectorAll('button[data-kind]')].map(button =>
+      button.getAttribute('data-kind'),
+    );
+    expect(kinds).toEqual(['deny']);
+    expect(view.container.querySelector('[data-permission-deny-only]')?.textContent).toContain(
+      'This question could not',
+    );
+    expect(view.container.querySelector('[data-permission-raw]')?.textContent).toBe('rm x');
+  });
+
+  it('draws a command exactly as it runs: every line break and space kept', async () => {
+    const what = 'echo ok   # note\nrm -rf x';
+    const view = await render({ ...REQUEST, action: 'run', tool: 'Bash', what, options: OPTIONS });
+    const drawn = view.container.querySelector('[data-permission-request] p code');
+    expect(drawn?.textContent).toBe(what);
+    expect(drawn?.getAttribute('data-lines')).toBe('many');
+    const sheet = await Bun.file(new URL('../../../app/views/prompt-cards.css', import.meta.url)).text();
+    expect(/\.fy-prompt-card code \{[^}]*white-space: pre-wrap;/u.test(sheet)).toBe(true);
+  });
+
+  it('shows what the agent wrote and the harness’s reason after the command, each named or apart, never as the command', async () => {
+    const view = await render({
+      ...REQUEST,
+      action: 'run',
+      tool: 'Bash',
+      what: 'echo hi',
+      detail: 'rig work\n\nRule Bash(echo *) overrides auto mode.',
+      options: OPTIONS,
+    });
+    const text = view.container.querySelector('[data-permission-request] p')?.textContent;
+    expect(text).toContain('echo hi');
+    expect(text).not.toContain('rig work');
+    expect(view.container.querySelector('[data-permission-says]')?.textContent).toBe('The agent says: rig work');
+    expect(view.container.querySelector('[data-permission-reason]')?.textContent).toBe(
+      'Rule Bash(echo *) overrides auto mode.',
+    );
+  });
+
+  it('a command nobody could read with no raw lines shows no empty box', async () => {
+    const view = await render({ ...REQUEST, action: 'run', tool: 'Bash', what: undefined, options: OPTIONS });
+    expect(view.container.querySelector('[data-permission-raw]')).toBeNull();
   });
 });

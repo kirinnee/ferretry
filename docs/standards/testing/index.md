@@ -617,8 +617,9 @@ never in `tests/unit/`.
   measured 0.22-0.34 s), so ~18 s a share of ~60 files, against ~600 s of tests. The blocking re-run of failing files on
   `main` is unchanged.
   Each file prints a start and an end line to the job log as it runs, has a hard wall cap (`FY_PERF_FILE_SECONDS`, 360 s in the nightly) and is killed
-  naming itself when it passes it, so a hang names its file; the nightly runs the tier as six parts and the re-run phase has a time budget
-  (see [CI/CD](../ci-cd/index.md), "Why the nightly performance tier is six parts").
+  naming itself when it passes it, so a hang names its file; on `rebuild/5.0-after` the tier runs once a day as six parts (`perf-daily.yaml`) and the re-run phase has a time budget
+  (see [CI/CD](../ci-cd/index.md), "Why the performance tier is six parts"). **A red day is seen:** a failing file, a cancel, a timeout or a missing part
+  turns that run red and opens the one "Daily speed check red" issue ([The daily speed check](../ci-cd/index.md#the-daily-speed-check)); `perf-tier.sh` writes the numbers to `summary.md`.
 - **The clock is shared, and what it cannot see is declared** (`packages/std/testing/slice-clock.ts`). A gap, a call and a slice are all read from
   the one slice clock: wall time minus run-queue wait (always), minus cgroup v2 `cpu.stat` `throttled_usec` (this cgroup and
   its ancestors that have a quota (`cpu.max` not `max`), read at most every 2 ms; never below the CPU the thread really used, because the counter is the cgroup's, summed over its CPUs).
@@ -906,6 +907,10 @@ await expect((await settled(startFerret(draft))).promise).rejects.toThrow('fetch
 Pass a promise, not a function. `scripts/validate/settle-before-match.sh` refuses a raw `.rejects` / `.resolves` in such a
 file, naming `path:line`; `settle-before-match.allow` lists a file another change is making serial. Bun 1.5.0 fixes the
 loop, and the helper and the gate go with that bump.
+
+**Beside a real worker thread the same holds in a serial file, and no gate sees it.** While Bun waits inside the matcher it may
+hear no answer of the thread until a timer wakes it: a database call then ends as "did not answer in time" after 2 s, and a
+matcher that takes any error is green for the wrong reason. Await the refusal plainly and look at its cause.
 
 ## Quick Checklist
 

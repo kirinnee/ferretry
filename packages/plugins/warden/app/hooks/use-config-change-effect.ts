@@ -17,11 +17,16 @@
  * Each kind the card names is heard by the file it reads (`KIND_FILES`): the Warden's own `warden.yaml`, Speed-ups'
  * `voice.yaml`, the machine's defaults, its runtimes and its logins. A frame for any other file is ignored. Coming back
  * to a hidden tab reads again too: a frame sent while the feed was down is not replayed, and that is when the owner
- * would otherwise be reading a stale card. The card also reads on mount and after its own save.
+ * would otherwise be reading a stale card, and so does this computer's feed coming back after a gap. The card also reads on mount and
+ * after its own save.
+ *
+ * A login's OWN runtime has no file, so the files above never say it appeared: a card that offers runtimes (the model picker, the
+ * login choice) also hears `RuntimesChanged`, which the daemon sends once a runtime is really there.
  */
 
-import { useDocumentVisible } from '@ferretry/app';
+import { useComputerBack, useDocumentVisible } from '@ferretry/app';
 import { ConfigChanged } from '@ferretry/kernel/contract';
+import { RuntimesChanged } from '@ferretry/plugin-runtimes/contract';
 import { WardenConfigChanged } from '../../contract/index.ts';
 import { useEffect, useRef } from 'react';
 import { daemonConnection } from '../lib/machine.ts';
@@ -85,6 +90,12 @@ export function configChangeEffect(
               }),
             );
             if (wanted.includes('warden')) stops.push(client.subscribe(WardenConfigChanged, wake));
+            if (wanted.includes('runtimes') || wanted.includes('credentials'))
+              stops.push(
+                client.subscribe(RuntimesChanged, changed => {
+                  if (changed.runtimes.length > 0) wake();
+                }),
+              );
           }
         },
         // No client for this daemon: the card still reads on return to the tab.
@@ -95,5 +106,6 @@ export function configChangeEffect(
         for (const stop of stops) stop();
       };
     }, [daemonId, heard]);
+    useComputerBack(() => latest.current());
   };
 }

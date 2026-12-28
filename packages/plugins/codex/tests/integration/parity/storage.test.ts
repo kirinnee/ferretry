@@ -59,7 +59,7 @@ describe('codex storage parity', () => {
       instructions: [],
       parts: [{ kind: 'mcp', name: 'ferretry', config: { command: 'fy' } }],
     } as never);
-    expect(written).toEqual(['config.toml']);
+    expect(written).toEqual(['config.toml', 'fy-compact-prompt.md']);
     // The ferret's own scoped home, and the agent-homes folder that makes it private: no other root.
     expect([...new Set(asked)]).toEqual(['agent-homes']);
   });

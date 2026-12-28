@@ -11,7 +11,7 @@ import { parse } from 'durian-hypermedia';
 import type { ReactNode } from 'react';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
-import { PLUGIN_TEXT_INLINE_DEF, withPluginText } from '../../../../app/hypermedia/plugin-text.tsx';
+import { PLUGIN_TEXT_INLINE_DEF, swapRunLoader, withPluginText } from '../../../../app/hypermedia/plugin-text.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 configureDurian();
@@ -109,6 +109,8 @@ const setObserver = (value: unknown): void => {
 let originalObserver: PropertyDescriptor | undefined;
 beforeAll(async () => {
   await (await mount(<div />)).unmount();
+  // The plugin's run of prose comes from a chunk the first message asks for (plugin-text.tsx, LazyRun): bring it in now, so no first test races a slow disk against draw()'s short hand-wound waits.
+  await import('../../../../app/hypermedia/plugin-run.tsx');
   originalObserver = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
 });
 // Other suites in this process draw parts that use the DOM's own observer: it is put back when this file is done.
@@ -273,6 +275,22 @@ describe('a message offered to plugins', () => {
       expect(current.container.textContent).toContain('Some prose with');
       await current.unmount();
       current = null;
+    }
+  });
+
+  it('a drawing that cannot be fetched leaves the original words, with no mark, and the chat stays', async () => {
+    const restore = swapRunLoader(() => Promise.reject(new Error('offline')));
+    const error = console.error;
+    console.error = () => undefined;
+    try {
+      current = await draw(busOf(shout), { plugins: 'ferret-message' });
+      expect(current.container.querySelector('[data-plugin-processed]')).toBeNull();
+      expect(current.container.textContent).toContain('Some prose with');
+      expect(current.container.textContent).not.toContain('SOME PROSE WITH');
+      expect(current.container.textContent).toContain('A heading');
+    } finally {
+      console.error = error;
+      restore();
     }
   });
 

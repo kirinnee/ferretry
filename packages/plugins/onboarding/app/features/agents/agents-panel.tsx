@@ -6,7 +6,7 @@ import { useScanAhead, readSetupScanAhead } from '../setup-flow/machine-scan.ts'
 import { OnboardingEndpoints } from '../../../contract/index.ts';
 import { type Harness, type Provider, PresetCatalogSchema, hostToolsOf, providersOf } from './agents-model.ts';
 import { AgentsPage, type InstallTarget } from './agents-page.tsx';
-import { InstallFailure, installFailureSentence } from './install-failure.ts';
+import { InstallFailure, installFailureSentence } from '@ferretry/plugin-runtimes/import-kit';
 
 /** The providers this machine's catalog offers (`GET /v1/logins/presets`), read quietly: a page, not a person, asked. */
 const readProviders =
@@ -91,6 +91,10 @@ export function createAgentsPanel(
           readHarnesses={readInstalled}
           readProviders={read}
           hosts={hosts}
+          onRecheck={() => {
+            readSetupScanAhead(client);
+            setRescan(count => count + 1);
+          }}
           install={install}
           readProgress={progress}
           {...timing}

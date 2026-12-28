@@ -12,6 +12,10 @@
 .fy-sf-root > .fy-spf {
   flex: 1 1 auto;
 }
+/* A wait with no frame around it ("Opening your ferret…") fills the screen too, so it stands in the middle and not at the top. */
+.fy-sf-root > .fy-sf-cover {
+  flex: 1 1 auto;
+}
 /* Next keeps its width while it works (the busy mark would otherwise move Back). */
 .fy-sf-root .fy-spf__button {
   min-width: 6.5rem;
@@ -50,6 +54,10 @@
   gap: 8px;
   justify-content: center;
   min-height: 240px;
+}
+/* "Open the ferret" under the wait before the first ferret opens: a 44px target. */
+.fy-sf-cover[data-flow-opening] .kt-btn {
+  min-height: 44px;
 }
 /* C59 O8-4: THE WAIT SITS IN THE MIDDLE of the space between the title and the footer (owner: "very top heavy"). While the
    cover is up, every box from the frame's main column down to the cover grows to fill that space, and the cover centres its
@@ -115,16 +123,10 @@
 .fy-sf-unsaved__list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   list-style: none;
   margin: 0;
   padding: 0;
-}
-.fy-sf-unsaved__list li {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .fy-sf-unsaved button {
   min-height: 44px;
@@ -170,4 +172,16 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   text-decoration: none;
+}
+
+/* A short window (1280x720, a phone on its side): the open sign-in row keeps its lines a little closer, so the card ends above the foot. */
+@media (max-height: 780px) {
+  [data-sign-in-detail] {
+    gap: 6px;
+  }
+  /* The page of this step stands a little closer to its heading and its foot, so the whole card and the line under it are in view. */
+  .fy-spf__page:has([data-sign-in-detail]),
+  .fy-spf__page:has([data-sign-in-later]) {
+    gap: 10px;
+  }
 }

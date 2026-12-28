@@ -18,6 +18,12 @@ ensureDom();
 beforeEach(() => writeMdComposePref('off'));
 afterEach(() => writeMdComposePref('on'));
 
+/** A message that still waits when its row ends would arm a real retry timer for ever, in any later file of this process. */
+const outboxes: DaemonOutbox[] = [];
+afterEach(() => {
+  for (const made of outboxes.splice(0)) made.stop();
+});
+
 const daemon = daemonConnection('ob');
 
 class Memory implements DraftStorage {
@@ -47,6 +53,7 @@ const storeWith = async (
   backend: OutboxBackend = new MemoryOutboxBackend(),
 ) => {
   const daemonOutbox: DaemonOutbox = createDaemonOutbox({ daemonId: daemon.daemonId, backend, environment: quiet });
+  outboxes.push(daemonOutbox);
   // Loaded first, as today's awaited store was: a send racing the first load would be drained by the outbox itself.
   await daemonOutbox.outbox.drainAll();
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -86,7 +93,7 @@ const mount = async (
       draftStore={new DaemonDraftStore(new Memory())}
       ferretId="s1"
       {...(uploadAttachment === undefined ? {} : { uploadAttachment })}
-      {...(onFormSend === undefined ? {} : { allowEmptySend: true, onFormSend })}
+      {...(onFormSend === undefined ? {} : { onFormSend })}
     />
   );
   const tree = render(withStore ? store.provide(composer) : composer);
@@ -140,18 +147,25 @@ describe('a form card’s Send, with an earlier message stuck in the device outb
   });
 
   test('says the one sentence the form gives when it cannot answer yet, and sends nothing', async () => {
+    let asked = 0;
     const { store, type, submit, tree } = await mount(
       async () => ({ disposition: 'queued' }),
       true,
       [],
       undefined,
       () => {
-        throw new Error('Pick an answer or type something before you send the form.');
+        asked += 1;
+        throw new Error('Your answer is on its way.');
       },
     );
     type('');
+    // Empty: Send is dim, and the form is not even asked.
     await submit();
-    expect(JSON.stringify(tree.toJSON())).toContain('Pick an answer or type something before you send the form.');
+    expect(asked).toBe(0);
+    type('January');
+    await submit();
+    expect(asked).toBe(1);
+    expect(JSON.stringify(tree.toJSON())).toContain('Your answer is on its way.');
     expect(store.outbox.snapshot()).toEqual([]);
   });
 });
@@ -227,7 +241,7 @@ describe('the composer with a device outbox', () => {
       expect(uploads).toBe(0);
       const [entry] = store.outbox.snapshot();
       expect(entry?.message).toBe('here it is');
-      expect(entry?.files.map(file => file.name)).toEqual(['shot.png']);
+      expect(entry?.files.map(file => file.name)).toEqual(['picture-1-shot.png']);
     } finally {
       if (online === undefined) Reflect.deleteProperty(globalThis.navigator, 'onLine');
       else Object.defineProperty(globalThis.navigator, 'onLine', online);

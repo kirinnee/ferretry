@@ -16,7 +16,7 @@ import {
   type ApiRequest,
   defineConfig,
 } from '@ferretry/kernel/contract';
-import { bootHost, realAdapters } from '@ferretry/kernel/host';
+import { bootHost, configService, realAdapters, scopedLog, state } from '@ferretry/kernel/host';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { auditKind } from '../../../../contract/index.ts';
@@ -62,12 +62,17 @@ async function boot(w: ReturnType<typeof world>) {
   const root = await mkdtemp(`${tmpdir()}/agent-config-record-`);
   roots.push(root);
   const home = `${root}/home`;
+  const clock = fixedClock();
   const outcome = await bootHost({
     home,
     version: '5.0.0',
     adapters: {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
-      clock: fixedClock(),
+      clock,
+      // `realAdapters` gives the config service its own REAL clock and the real file-event hub: the write below then arms the config
+      // watcher's 300 ms debounce on a real timer, which really runs out inside the test when the server is slow (the guard's
+      // "setTimeout of 300 ms"). Here the service runs on this test's fixed clock, with no file events, so no timer is real.
+      config: configService(home, state.createNodeHostFs(), clock, scopedLog(() => {}, 'kernel').child('config'), 'fy'),
       homeLock: async () => ({ release: async () => {} }),
     },
     implementations: [

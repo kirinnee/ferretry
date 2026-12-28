@@ -106,9 +106,9 @@ test('a ferret that is neither the target nor an ancestor of it is refused 403 f
 test('a ferret reaches its helpers (its descendants) and never its lead', async () => {
   const host = await boot();
   const control = host.provided(FerretsPort, 'runtimes').runtimeControl!;
-  // The lead may reach its helper: past the authorization, this harness offers no switch, so it is unsupported.
+  // The lead may reach its helper: past the authorization, this stand-in runtime lists no model, so it says so.
   const reached = await control.models(ferretId('f1'), 'f3').catch((error: unknown) => error);
-  expect((reached as RuntimeControlError).failure).toBe('unsupported');
+  expect((reached as RuntimeControlError).failure).toBe('catalog_unavailable');
   // The helper may NOT reach its lead.
   await expect(control.models(ferretId('f3'), 'f1')).rejects.toMatchObject({ status: 403, code: 'forbidden' });
   await host.stop();

@@ -21,6 +21,7 @@ import {
   relayCrypto,
   ScriptedDaemon,
   ScriptedSocket,
+  settle,
   testDevice,
   testSessionId,
 } from '../../support/relay.ts';
@@ -41,9 +42,7 @@ const joinedResponse = (daemonId: string) => ({
   memberUnlockDays: 30,
 });
 
-const drain = async (): Promise<void> => {
-  for (let spin = 0; spin < 20; spin += 1) await new Promise(resolve => setTimeout(resolve, 0));
-};
+const drain = (): Promise<void> => settle(20);
 
 const opened = async (mode: RelayClientSessionDependencies['mode']) => {
   const identity = await newDaemonIdentity();

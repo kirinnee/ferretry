@@ -18,7 +18,7 @@ export interface Machine {
   logins?: unknown;
   /** Answers the draft preview; absent fails it. */
   preview?: unknown;
-  /** Answers the staging of a change; default is the staged change. */
+  /** Answers the staging of a change, or a function of the call that does; default is the staged change. */
   stage?: unknown;
   /** Runs after a change is applied, before the next read. */
   onApply?: (machine: Machine) => void;
@@ -47,7 +47,8 @@ export const machineClient = (machine: Machine): RuntimesClient => {
       ...(machine.logins === undefined ? {} : { 'GET /v1/logins': () => machine.logins }),
       [PREVIEW]: () => machine.preview ?? new Error('unreachable'),
       'GET /v1/runtimes/machine': () => machineView(),
-      [PROPOSE]: (call: Call) => machine.stage ?? stagedFrom(call),
+      [PROPOSE]: (call: Call) =>
+        typeof machine.stage === 'function' ? machine.stage(call) : (machine.stage ?? stagedFrom(call)),
       [`POST /v1/runtimes/proposals/${CHANGE_ID}/apply`]: () => {
         machine.onApply?.(machine);
         return machine.applied ?? APPLIED;

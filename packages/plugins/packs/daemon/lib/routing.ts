@@ -146,9 +146,10 @@ const at = (model: PackFleetModel, effort: string | undefined): string =>
   effort === undefined ? model.id : `${model.id} at ${effort}`;
 
 /**
- * The prompt a machine with none of its own is given, from the models in effect: planning, review and the
- * hardest code on the strongest tier at its highest effort (another family for a second opinion), everyday
- * work on the balanced tier, chores on the fast tier at its lowest effort, then how to fall back. It names
+ * The prompt a machine with none of its own is given, from the models in effect: everyday work first (the balanced tier, so `--auto`
+ * takes it first), then planning, review and the
+ * hardest code on the strongest tier at its highest effort (another family for a second opinion),
+ * chores on the fast tier at its lowest effort, then how to fall back. It names
  * models by id, so `--auto` and a ferret can use each word as it stands.
  */
 export function defaultPrompt(models: readonly PackFleetModel[], bin: string): string {
@@ -161,11 +162,6 @@ export function defaultPrompt(models: readonly PackFleetModel[], bin: string): s
   );
   const lines = [
     "Pick each sub-task's model by the kind of work:",
-    ...(strongest === undefined
-      ? []
-      : [
-          `- Planning, review and the hardest or most critical code: ${at(strongest, strongest.efforts.at(-1))}${other === undefined ? '' : `; for a second opinion from another family, ${at(other, other.efforts.at(-1))}`}.`,
-        ]),
     ...(balanced.length === 0
       ? []
       : [
@@ -173,6 +169,11 @@ export function defaultPrompt(models: readonly PackFleetModel[], bin: string): s
             .slice(0, 2)
             .map(model => model.id)
             .join(', then ')}.`,
+        ]),
+    ...(strongest === undefined
+      ? []
+      : [
+          `- Planning, review and the hardest or most critical code: ${at(strongest, strongest.efforts.at(-1))}${other === undefined ? '' : `; for a second opinion from another family, ${at(other, other.efforts.at(-1))}`}.`,
         ]),
     ...(fast[0] === undefined ? [] : [`- Mechanical chores and bulk edits: ${at(fast[0], fast[0].efforts[0])}.`]),
     ...(strongest === undefined && balanced.length === 0 && fast.length === 0

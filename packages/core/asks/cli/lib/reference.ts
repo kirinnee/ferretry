@@ -8,8 +8,7 @@ export function agendaReference(id: AgendaId): string {
 /**
  * Read what a human typed as an agenda id.
  *
- * `^A3`, the older `!A3`, `?A3` and `A3` all name the same item — several sigils are in circulation, and rejecting
- * one of them would only punish whoever copied the wrong style out of a chat log. Only `^A3` is ever written.
+ * `^A3` and `A3` name the item. `!A3` and `?A3` are no reference any more and fail as an id. Only `^A3` is ever written.
  */
 export function parseAgendaReference(value: string): AgendaId {
   const parsed = AgendaIdSchema.safeParse(stripAskReferenceSigil(value));

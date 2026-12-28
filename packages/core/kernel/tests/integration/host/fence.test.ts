@@ -7,8 +7,11 @@ import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
 import type { FerretId } from '../../../contract/ids.ts';
 import type { RootHandle, RootName } from '../../../contract/ports.ts';
 import { type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
+import { bindDirectory } from '../../../host/bound-directory.ts';
+import { fenceOf } from '../../../host/fence-guard.ts';
 import { bootHost, type RunningHost } from '../../../host/host.ts';
 import { listenLocal, runSocketPath } from '../../../host/listener.ts';
+import { stateHomeHolding } from '../../../host/paths.ts';
 import { RootError, rootsPortFor } from '../../../host/roots.ts';
 import { realAdapters } from '../../../host/wiring.ts';
 
@@ -44,6 +47,7 @@ async function layout() {
 }
 
 const fs = nodeFs(() => 'r');
+const NO_PRIVATE = { files: [], recheckMs: 0 } as const;
 
 const workFolders = (folder: string): WorkFolders => ({
   folderOf: () => folder as FencedPath,
@@ -111,6 +115,78 @@ describe('the fence (§7.7, §9.3)', () => {
     expect(await attempt(rootOf(home, 'imports', { subfolder: `${parent}/./home` }), 'state/gate/probe')).toBe(
       'refused:fenced',
     );
+  });
+
+  test('S40 what an update and a way back leave beside the home answers every door as the home itself does; a neighbour stays readable', async () => {
+    const { parent, home, work } = await layout();
+    const others = [
+      'home-newer-20260102-030405',
+      'home-back-20260102-030405',
+      'home-before-20260102-030405',
+      'home-before-20260102-030405.part',
+    ];
+    const half = 'home-newer-2026';
+    const neighbours = ['home-notes', 'home-newer-ideas', 'home-back-office'];
+    for (const name of [...others, half, ...neighbours]) {
+      await mkdir(`${parent}/${name}/state/gate`, { recursive: true });
+      await writeFile(`${parent}/${name}/state/gate/probe`, SECRET);
+      await symlink(`${parent}/${name}/state`, `${work}/to-${name}`);
+    }
+    await symlink(`${home}/state`, `${work}/to-home`);
+    const settled = async (call: () => Promise<unknown>): Promise<unknown> => {
+      try {
+        return await call();
+      } catch (error) {
+        return error instanceof RootError ? `refused:${error.refusal}` : `error:${String(error)}`;
+      }
+    };
+    /** Every door at one folder: a person's folder above it, a ferret's work folder above it, one ON it, and a link to it. */
+    const doors = async (name: string): Promise<readonly unknown[]> => {
+      const answers: unknown[] = [];
+      const roots = [
+        rootOf(home, 'imports', { subfolder: parent }),
+        rootOf(home, 'work', { ferret: 'F1' as FerretId }, { work: parent }),
+      ];
+      for (const root of roots)
+        for (const relative of [name, `${name}/state/gate`, `${name}/state/gate/probe`, `${name}/not-there`]) {
+          const path = root.resolve(relative);
+          if (!path.ok) {
+            answers.push(path.error);
+            continue;
+          }
+          answers.push(
+            await settled(() => root.readText(path.value)),
+            await settled(() => root.list(path.value)),
+            await settled(() => root.entries(path.value)),
+            await settled(() => root.stat(path.value)),
+            await settled(() => root.realPath(path.value)),
+          );
+        }
+      for (const folder of [`${parent}/${name}`, `${work}/to-${name}`]) {
+        answers.push(await attempt(rootOf(home, 'imports', { subfolder: folder }), 'gate/probe'));
+        answers.push(await attempt(rootOf(home, 'work', { ferret: 'F1' as FerretId }, { work: folder }), 'gate/probe'));
+        answers.push(await stateHomeHolding(fs, home, NO_PRIVATE, folder));
+        const bound = await bindDirectory(fs, home, NO_PRIVATE, folder);
+        answers.push(bound.ok ? bound.value.insideStateHome : bound.error.reason);
+      }
+      answers.push(await attempt(rootOf(home, 'imports', { subfolder: work }), `to-${name}/gate/probe`));
+      answers.push(await attempt(rootOf(home, 'imports', { subfolder: parent }), `work/to-${name}/gate/probe`));
+      return answers;
+    };
+    const ofHome = await doors('home');
+    expect(ofHome).not.toContain(SECRET);
+    for (const name of [...others, half]) expect(await doors(name), name).toEqual(ofHome);
+    // By identity too, so a mount of one under an innocent name is refused as a mount of the home is.
+    const fence = await fenceOf(fs, home);
+    for (const name of others) {
+      const identity = await fs.identity(`${parent}/${name}`);
+      expect(identity !== undefined && fence.holds?.(identity), name).toBe(true);
+    }
+    const imports = rootOf(home, 'imports', { subfolder: parent });
+    for (const name of neighbours) {
+      expect(await attempt(imports, `${name}/state/gate/probe`), name).toBe(SECRET);
+      expect(await stateHomeHolding(fs, home, NO_PRIVATE, `${parent}/${name}`), name).toBeUndefined();
+    }
   });
 
   test('S41 a root at the PARENT of the home: dot segments are normalized before every fence comparison', async () => {

@@ -53,6 +53,8 @@ export const AskFindQuerySchema = z.strictObject({
    * requests it made again without knowing their ids, such as the ones that outlived a restart.
    */
   keyPrefix: RaiseKeySchema.optional(),
+  /** `only`: the owner's Requests and their twins; `none`: everything but them (`request-rows.ts`). Absent: both. */
+  requests: z.enum(['only', 'none']).optional(),
   search: z.string().trim().min(1).max(200).optional(),
   sort: z.enum(ASK_SORTS).default('-at'),
   limit: z.number().int().min(1).max(FIND_MAX_LIMIT).default(FIND_DEFAULT_LIMIT),
@@ -90,6 +92,25 @@ export const AskRowSchema = z.strictObject({
   harnessPromptKind: z.enum(['permission', 'dialog']).optional(),
   /** With `harnessPrompt`: the prompt's own id, the one the card's panel reports (`harnessPromptIdOfKey`); absent when the key names none. */
   harnessPromptId: z.string().max(200).optional(),
+  /** Present only on a Request (`own`): `requestMark`. Absent: an item or a notice. */
+  request: z.literal('own').optional(),
+  /** Present (`true`) on a Request the owner may put away himself (an ended login, a signed-out GitHub account): `canPutAway`. */
+  putAway: z.literal(true).optional(),
+  /** With `request`: a short name of the Request's key; absent when it was raised with no key. */
+  requestKey: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/u)
+    .optional(),
+  /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
+  gotIt: z.enum(['first', 'again']).optional(),
+  /** Present (`true`) only on a notice that only tells: nothing to do and nothing to press (`toldFlag`). Absent: an open one waits for a Got it. */
+  told: z.literal(true).optional(),
+  /** Present only on an open notice: the version of its words, which a look or a press names, so new words are never taken for the old ones. */
+  version: z.number().int().positive().optional(),
+  /** Present only on an open notice a ferret raised, when its words are newer than `at`: since when they say what they say (it was finished, or reworded). */
+  saidAt: z.string().optional(),
+  /** Present only on an ask that is over and was answered: who answered it, as {@link AskFull} says it (`host`, `device:<holder>`, or a ferret's id). A dismissal is no answer. */
+  answeredBy: z.string().min(1).max(256).optional(),
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 
@@ -136,12 +157,20 @@ export const AskFullSchema = AskRowSchema.extend({
   closedAt: z.string().optional(),
   /** Why a closed ask closed without an answer: the raiser's reason, or `dismissed` for the owner's own clear. */
   closeReason: CloseReasonSchema.optional(),
+  /** The words its closer wrote with the reason (a closed ask only; what a page says beside "Closed"): one sentence. Absent when it wrote none. */
+  closeNote: z.string().min(1).max(2_048).optional(),
   answer: z.unknown().optional(),
   /**
    * Who answered it (an answered ask): `host`, `device:<holder>`, or the lead's ferret id. A reader that acts only on the
    * OWNER's answer (the board's opt-in) tests `isOwner(answeredBy)`; a lead's answer over its sub-ferret is not the owner's.
    */
   answeredBy: z.string().min(1).max(256).optional(),
+  /**
+   * What the item says about its answer's delivery (an answered ask only): its OWN newest line after the latest answer ("<name> is stopped, so your
+   * answer waits ...", "... has your answer now.", the gone line, the not-confirmed line). Derived from the item's messages when it is read, never
+   * stored; absent for an ordinary answer, so a page draws nothing more than "Answered".
+   */
+  delivery: z.string().min(1).max(2_048).optional(),
   version: z.number().int().positive(),
   raiseKey: z.string().optional(),
 });

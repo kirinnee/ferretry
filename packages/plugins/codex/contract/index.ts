@@ -10,6 +10,7 @@ import {
   definePort,
   defineState,
   type Loosens,
+  type LoosensWithRemoval,
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
@@ -25,7 +26,9 @@ import {
   type SettingsItem,
   SettingsItemSchema,
 } from './wire.ts';
+import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
+import { settingsItemAgentHeld } from './settings-hold.ts';
 
 export * from './wire.ts';
 export type * from './link.ts';
@@ -301,8 +304,10 @@ export const CODEX_CONFIG = configDef(
  * the owner and the owner's own edit does not. The launch drops those flags anyway (`./launch-flags.ts`); the hold is so
  * none is ever written unseen.
  */
-export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) =>
-  launchFlagsLoosen(before?.flags ?? [], after.flags ?? []);
+export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) => [
+  ...launchFlagsLoosen(before?.flags ?? [], after.flags ?? []),
+  ...settingsAddressSentences(before, after),
+];
 
 /** `config/codex/settings/<name>.yaml`: a config document and its launch flags. */
 export const CODEX_SETTINGS = configDef(
@@ -312,6 +317,7 @@ export const CODEX_SETTINGS = configDef(
     schema: SettingsItemSchema,
     axis: 'configure',
     loosens: settingsItemLoosens,
+    heldForAgents: settingsItemAgentHeld,
   }),
 );
 
@@ -322,12 +328,15 @@ export const CODEX_SETTINGS = configDef(
  * never names a command. The owner's write through fy, the app or PUT /v1/config/file is never held; a hand edit or a
  * file copied onto disk is held like any unacknowledged edit until `fy config confirm`.
  */
-export const hooksItemHeld: Loosens<HooksItem> = (before, after) =>
-  before === undefined
+export const hooksItemHeld: LoosensWithRemoval<HooksItem> = (before, after) => {
+  // A removal says it is one (it was "changed hooks": untrue, and a guard may be the one taken away).
+  if (after === undefined) return before === undefined ? [] : ['agents no longer run a removed Codex hooks component'];
+  return before === undefined
     ? ['agents now run a new Codex hooks component']
     : JSON.stringify(before) === JSON.stringify(after)
       ? []
       : ['agents now run changed Codex hooks'];
+};
 
 /** `config/codex/hooks/<name>.yaml`. Same shape as Claude Code's hooks items; Runtimes renders them as the runtime's `hooks.json`. An agent's add or change is HELD (`hooksItemHeld`). */
 export const CODEX_HOOKS = configDef(

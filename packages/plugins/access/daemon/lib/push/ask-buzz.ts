@@ -25,7 +25,8 @@ export interface AskBuzzerOptions {
 
 /**
  * THE PHONE'S BUZZ FOR AN ASK, sent by Access (which owns push) so it reaches the owner with the Agenda plugin off. An ask
- * buzzes on its own for exactly two reasons (docs/notifications.md): a card's ask, and a notice that asked for the phone
+ * buzzes on its own for exactly two reasons (docs/notifications.md): it is a task's question (a card's ask, or an item in which
+ * the owner decides about a task), or a notice that asked for the phone
  * (`fy notify --buzz`). Each ask is recorded under its own key BEFORE the send, so a repeat of the same event is no second
  * buzz, across restarts too: AT MOST ONCE (a crash between the two loses the buzz, never doubles it, which is the right way
  * to fail for a phone). One key is serialised, so two callers racing on it buzz once. The key is dropped when its ask

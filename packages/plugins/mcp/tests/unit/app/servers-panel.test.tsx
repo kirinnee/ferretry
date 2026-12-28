@@ -89,9 +89,9 @@ describe('DOM tests — approving a project server', () => {
     root: '/work/app',
     digest: DIGEST,
     trust: {
-      origin: 'github.com/liftoff/app',
+      origin: 'github.com/office/app',
       branch: 'feature/x',
-      org: 'liftoff',
+      org: 'office',
       scopes: ['branch', 'repo', 'org'],
       defaultScope: 'repo',
       defaultRides: true,
@@ -172,10 +172,10 @@ describe('DOM tests — approving a project server', () => {
     await click(root, '[data-mcp-approve="lint"]');
 
     expect(rows(root, 'data-mcp-trust-scope')).toEqual(['branch', 'repo', 'org']);
-    expect(text(root, '[data-mcp-trust]')).toContain('How far do you trust github.com/liftoff/app?');
+    expect(text(root, '[data-mcp-trust]')).toContain('How far do you trust github.com/office/app?');
     expect(text(root, '[data-mcp-trust]')).toContain('This branch only');
-    expect(text(root, '[data-mcp-trust]')).toContain('Just feature/x of github.com/liftoff/app');
-    expect(text(root, '[data-mcp-trust]')).toContain('Every repository of liftoff on GitHub');
+    expect(text(root, '[data-mcp-trust]')).toContain('Just feature/x of github.com/office/app');
+    expect(text(root, '[data-mcp-trust]')).toContain('Every repository of office on GitHub');
     expect(text(root, '[data-mcp-trust]')).toContain('Default, not yet confirmed by you');
     const repo = root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="repo"]');
     expect(repo?.checked).toBe(true);
@@ -206,7 +206,7 @@ describe('DOM tests — approving a project server', () => {
     await click(root, '[data-mcp-approve="lint"]');
 
     expect(text(root, '[data-mcp-trust-covered]')).toBe(
-      'You already trust github.com/liftoff/app for every branch and worktree of it. This server joins that trust.',
+      'You already trust github.com/office/app for every branch and worktree of it. This server joins that trust.',
     );
     expect(root.querySelector('[data-mcp-trust]')).toBeNull();
     await click(root, '[data-mcp-approve-go]');
@@ -230,7 +230,7 @@ describe('DOM tests — approving a project server', () => {
     expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="org"]')?.checked).toBe(true);
     expect(text(root, '[data-mcp-trust]')).toContain('already under your trusted organization');
     expect(text(root, '[data-mcp-trust]')).toContain('This repository only');
-    expect(text(root, '[data-mcp-trust]')).toContain('Other repositories of liftoff still ask.');
+    expect(text(root, '[data-mcp-trust]')).toContain('Other repositories of office still ask.');
 
     await click(root, '[data-mcp-trust-scope="repo"]');
     await click(root, '[data-mcp-approve-go]');
@@ -294,7 +294,7 @@ describe('DOM tests — approving a project server', () => {
     await click(root, '[data-mcp-trust-scope="org"]');
     await click(root, '[data-mcp-approve-go]');
 
-    expect(text(root, '[data-mcp-approve-org-held]')).toContain('Waiting for you: adding liftoff');
+    expect(text(root, '[data-mcp-approve-org-held]')).toContain('Waiting for you: adding office');
     expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
     await click(root, '[data-mcp-approve-dismiss]');
     expect(root.querySelector('[data-mcp-approve-org-held]')).toBeNull();

@@ -1,46 +1,17 @@
 /**
- * THE INSTALL OFFER, in its two places (`lib/install-prompt.ts` decides when; the shell holds the browser's facts, S13):
- *
- *   * a `background` toast on a phone — a small dismissible line, "Install Ferretry", with an Install button where the
- *     browser offered installation, or, on iOS, where to tap: Share › Add to Home Screen. It is a DOCK
- *     (`.fy-status-dock`, shell.css): it docks at the bottom of the body, above the phone's bottom bar, and covers nothing; it never changes the app's height.
- *     While the person types in a chat composer it steps aside (the soft keyboard leaves a short page, and the banner took a
- *     third of it); it is back when the composer loses focus;
- *   * a `device.settings` panel — Settings › This device › Install app, always there, so "not now" is never "never".
+ * SETTINGS › THIS DEVICE › INSTALL APP (a `device.settings` panel): always there, so "not now" is never "never". The offer itself
+ * (the last page of the setup, and one quiet line on the first page of a phone that is set up already) is the shell's
+ * `useInstallOffer`; this row is not touched by an answer to it. `lib/install-prompt.ts` decides what the row says; the shell holds
+ * the browser's facts (S13).
  *
  * Plain words: "Install", "home screen", "app". Never "PWA", "manifest" or "service worker".
  */
 
-import {
-  type BackgroundViewProps,
-  Button,
-  type InstallOutcome,
-  type InstallPrompt,
-  SettingGroup,
-  SettingRow,
-  useDevicePaired,
-  useInstallPrompt,
-} from '@ferretry/app';
-import { ActionButton, useLayoutMode } from '@ferretry/app/ui';
-import { Share, Smartphone, X } from 'lucide-react';
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
-import {
-  browserInstallStorage,
-  InstallDismissal,
-  type InstallSettingState,
-  type InstallToastKind,
-  type InstallWindow,
-  installSetting,
-  installToast,
-  speaksForDevice,
-} from '../lib/install-prompt.ts';
-
-/** The one dismissal this device has, made when first needed so a page whose storage throws still starts. */
-let dismissal: InstallDismissal | undefined;
-const sharedDismissal = (): InstallDismissal => {
-  dismissal ??= new InstallDismissal(browserInstallStorage(globalThis as unknown as InstallWindow));
-  return dismissal;
-};
+import { type InstallOutcome, type InstallPrompt, SettingGroup, SettingRow, useInstallPrompt } from '@ferretry/app';
+import { ActionButton } from '@ferretry/app/ui';
+import { Share } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { type InstallSettingState, installSetting } from '../lib/install-prompt.ts';
 
 /** The Share sheet steps, with the Share glyph inline because that glyph is what a reader looks for. */
 function ShareSteps(): ReactNode {
@@ -49,103 +20,6 @@ function ShareSteps(): ReactNode {
       tap Share <Share aria-hidden="true" className="inline size-4 align-[-3px]" /> then{' '}
       <span className="font-semibold">Add to Home Screen</span>
     </>
-  );
-}
-
-export interface InstallToastLineProps {
-  readonly kind: InstallToastKind;
-  readonly onInstall: () => void;
-  readonly onDismiss: () => void;
-}
-
-/** The toast's line: what to do, an Install button where the browser offered one, and a way to say "not now". */
-export function InstallToastLine({ kind, onInstall, onDismiss }: InstallToastLineProps): ReactNode {
-  // A polite live region announces text that CHANGES inside it, so it mounts empty and its words arrive a moment later.
-  const [spoken, setSpoken] = useState(false);
-  useEffect(() => setSpoken(true), []);
-  return (
-    <div
-      role="status"
-      data-install-toast={kind}
-      className="fy-status-dock flex items-center gap-2 rounded-md border border-accent-border bg-accent-soft px-3 py-1.5 text-ui text-fg shadow [.fy-body:has(.fy-composer:focus-within)_&]:hidden"
-    >
-      <Smartphone aria-hidden="true" className="size-4 shrink-0 text-accent" />
-      <p className="m-0 min-w-0 flex-1 leading-tight">
-        {spoken ? (
-          <>
-            <span className="font-semibold">Install Ferretry</span>
-            {kind === 'ios-hint' ? (
-              <>
-                {' — '}
-                <ShareSteps />
-              </>
-            ) : (
-              <span className="text-muted"> as an app</span>
-            )}
-          </>
-        ) : null}
-      </p>
-      {kind === 'prompt' ? (
-        <Button size="sm" variant="primary" className="shrink-0" onClick={onInstall} data-install-accept="">
-          Install
-        </Button>
-      ) : null}
-      <Button
-        aria-label="Dismiss — don’t offer to install again on this device"
-        className="shrink-0"
-        data-install-dismiss=""
-        onClick={onDismiss}
-        size="sm"
-        title="Don’t offer again on this device"
-        variant="ghost"
-      >
-        <X aria-hidden="true" className="size-4" />
-      </Button>
-    </div>
-  );
-}
-
-export interface InstallToastProps {
-  readonly prompt: InstallPrompt;
-  readonly dismissed: boolean;
-  readonly dismiss: () => void;
-  /** Whether this is a phone: the toast is a phone's, and a bigger screen has the Settings row. */
-  readonly phone: boolean;
-  /** Whether this is the one machine whose view speaks for the device (the offer is the device's, not a machine's). */
-  readonly speaksForDevice: boolean;
-}
-
-/** The toast where one is due; nothing anywhere else. */
-export function InstallToastWhenDue({
-  prompt,
-  dismissed,
-  dismiss,
-  phone,
-  speaksForDevice,
-}: InstallToastProps): ReactNode {
-  const kind = installToast(prompt, dismissed);
-  if (!phone || !speaksForDevice || kind === null) return null;
-  return <InstallToastLine kind={kind} onDismiss={dismiss} onInstall={() => void prompt.prompt()} />;
-}
-
-/**
- * The `background` view: the shell mounts it once per paired machine, but the offer belongs to this device, so only the
- * first paired machine's mount draws it.
- */
-export function InstallToast({ daemon }: BackgroundViewProps): ReactNode {
-  const prompt = useInstallPrompt();
-  const held = sharedDismissal();
-  const dismissed = useSyncExternalStore(held.subscribe, held.getSnapshot, held.getSnapshot);
-  const phone = useLayoutMode() === 'drawer';
-  const paired = useDevicePaired().daemons.map(machine => machine.daemon);
-  return (
-    <InstallToastWhenDue
-      dismiss={held.dismiss}
-      dismissed={dismissed}
-      phone={phone}
-      prompt={prompt}
-      speaksForDevice={speaksForDevice(paired, daemon)}
-    />
   );
 }
 

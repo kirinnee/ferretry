@@ -8,8 +8,9 @@ import { useOptionalDevice } from './device-context.tsx';
  * and holds the event here, in the device context (S9). iOS has no event and no API: a person adds the app from the Share
  * sheet, and `platform: 'ios'` is how a view knows to say where.
  *
- * Nothing here decides whether to OFFER the install (a dismissal, a banner): that is the plugin's — Updates draws the
- * offer as a `device.settings` panel and a `background` toast over `useInstallPrompt`. This holds the browser's fact.
+ * Nothing here decides whether to OFFER the install (a dismissal, a line): `install-offer.ts` does, for the setup's last page and
+ * the Home line of Updates; Updates' `device.settings` panel (Settings › This device › Install app) reads this fact directly. This holds
+ * the browser's fact.
  * The held event is single-use by the browser's rule, so whatever the person answers, it is released. The event is the
  * browser's own dialog: nothing in it is a credential and nothing here leaves the page.
  */

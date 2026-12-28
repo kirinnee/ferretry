@@ -6,8 +6,9 @@
 import {
   type RuntimeCatalog,
   type RuntimeView,
+  type WordsLogin,
   RuntimeCatalogSchema,
-  runtimeDisplayName,
+  runtimeWords,
 } from '@ferretry/plugin-runtimes/contract';
 import { projectGroup } from '@ferretry/core-ferrets/contract';
 import { readConfigText } from '@ferretry/std/yaml';
@@ -49,9 +50,17 @@ export const runtimeChoices = (
   catalog: RuntimeCatalog | undefined,
   machineDefault: string | undefined,
   saved: string,
+  logins?: readonly WordsLogin[],
 ): readonly RuntimeChoice[] => {
   const runtimes = catalog?.runtimes ?? [];
-  const nameOf = (runtime: RuntimeView): string => runtimeDisplayName(runtime, runtimes);
+  // The one name of every runtime, worked out over all of them (a runtime that cannot start still takes its number).
+  const words = runtimeWords(runtimes, logins);
+  const nameOf = (runtime: RuntimeView): string => words.get(runtime.name)?.name ?? runtime.name;
+  // The tool beside the name, and whose account when two read alike.
+  const tool = (runtime: RuntimeView): string | undefined => {
+    const each = words.get(runtime.name);
+    return each === undefined ? undefined : [each.harness, each.who].filter(part => part !== undefined).join(' · ');
+  };
   const standing = runtimes.find(runtime => runtime.name === machineDefault);
   const first: RuntimeChoice = {
     value: MACHINE_DEFAULT,
@@ -62,7 +71,7 @@ export const runtimeChoices = (
   };
   const ready = runtimes
     .filter(canStart)
-    .map((runtime): RuntimeChoice => ({ value: runtime.name, label: nameOf(runtime) }));
+    .map((runtime): RuntimeChoice => ({ value: runtime.name, label: nameOf(runtime), hint: tool(runtime) }));
   const stuck = runtimes
     .filter(runtime => !canStart(runtime))
     .map(

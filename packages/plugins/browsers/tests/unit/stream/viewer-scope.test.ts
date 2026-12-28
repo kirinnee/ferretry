@@ -266,3 +266,78 @@ describe('the permission is asked again on a timer, for what raises no event', (
     should(timers).have.length(1);
   });
 });
+
+describe('a run that locks the page against the ferret acts', () => {
+  /** An act runner that refuses every `stream` act: a sign-in lock reads as a ferret on that page. */
+  const held = { refused: 'input_pending' };
+  const refusing = { act: async () => ({ ok: false as const, error: { refused: held.refused } }) };
+
+  function viewerOf(delivery: Parameters<typeof heldViewerHost>[2]['delivery']) {
+    let deliver: ((frame: BrowserScreencastFrame) => void) | undefined;
+    const host = {
+      attachViewer: async (_session: string, onFrame: (frame: BrowserScreencastFrame) => void) => {
+        deliver = onFrame;
+        return { viewerId: 'v1', detach: () => undefined };
+      },
+    };
+    const viewer = heldViewerHost(refusing as never, host as never, { caller: 'admin', mayType: false, delivery });
+    const frames: unknown[] = [];
+    return {
+      frames,
+      attach: async () =>
+        await viewer.attachViewer(
+          'f1',
+          each => frames.push(each),
+          () => undefined,
+        ),
+      send: () => deliver?.(shot),
+    };
+  }
+
+  it('should show a person the frame when the lock only closes the tab to the ferret (input_pending), and not when a hold hides the picture (held)', async () => {
+    const person = viewerOf(undefined);
+    await person.attach();
+    person.send();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(person.frames).eql([shot]);
+    held.refused = 'held';
+    const hidden = viewerOf(undefined);
+    await hidden.attach();
+    hidden.send();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(hidden.frames).eql([]);
+    held.refused = 'input_pending';
+  });
+
+  it('should keep a ferret from the frame while the act runner refuses it', async () => {
+    const { scope } = scoped();
+    const agent = viewerOf(allOf([scopeDelivery(scope, 'f1')]));
+    await agent.attach();
+    agent.send();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(agent.frames).eql([]);
+  });
+});
+
+describe("the pace a screen wishes its page's cast to keep", () => {
+  it("should go to the host with the id the stream was given and the caller that holds it, and nobody else's", async () => {
+    // Arrange
+    const told: unknown[] = [];
+    const host = {
+      attachViewer: async () => ({ viewerId: 'v1', detach: () => undefined }),
+      setViewerPace: (...args: unknown[]) => told.push(args),
+    };
+    const viewer = heldViewerHost({} as never, host as never, { caller: 'admin', mayType: false });
+
+    // Act
+    viewer.pictureMode?.('f1', 'v1', 34);
+
+    // Assert
+    should(told).deepEqual([['f1', { id: 'v1', caller: 'admin' }, 34]]);
+  });
+
+  it('should be heard by a host that cannot pace a cast as nothing at all', () => {
+    const viewer = heldViewerHost({} as never, {} as never, { caller: 'admin', mayType: false });
+    should(() => viewer.pictureMode?.('f1', 'v1', 34)).not.throw();
+  });
+});

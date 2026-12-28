@@ -8,6 +8,7 @@
  * Nothing throws: each call answers `applied` or `refused`, and a refusal is ONE sentence a person can read, in the
  * daemon's own words where it gave some. The change is the daemon's to derive: a caller names an intent, never a file.
  */
+import { daemonOfClient } from '@ferretry/app';
 import { type ChangeAuthority, useChangeAuthority } from '@ferretry/app/ui';
 import { useCallback, useState } from 'react';
 import {
@@ -17,19 +18,36 @@ import {
   LoginChangeSchema,
   type LoginChangeView,
   LoginChangeViewSchema,
+  type LoginView,
 } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from './client.ts';
+import { readLogins } from './logins-api.ts';
 
 const STAGE_ROUTE = 'POST /v1/logins/changes' as const;
 const APPLY_ROUTE = 'POST /v1/logins/changes/:changeId/apply' as const;
+const DISCARD_ROUTE = 'DELETE /v1/logins/changes/:changeId' as const;
+
+/** What a person reads when the change they pressed is no longer held (expired, or given back). */
+export const CHANGE_GONE_SENTENCE = 'That change is no longer waiting. Press it again.';
+
+/** Give a staged change back (closed passkey window, closed card). Best effort: it expires by itself when this cannot be said. */
+const discardLoginChange = async (client: LoginsClient, changeId: string): Promise<void> => {
+  try {
+    await client.call(DISCARD_ROUTE, { params: { changeId } });
+  } catch {
+    // the change is held at most its own time to live
+  }
+};
 
 /** Stage one change. Nothing is written: the answer is the preview a person approves. */
 const stageLoginChange = async (client: LoginsClient, change: LoginChange): Promise<LoginChangeView> =>
   LoginChangeViewSchema.parse(await client.call(STAGE_ROUTE, { body: LoginChangeSchema.parse(change) }));
 
 /** Apply exactly the change that was previewed. */
-const applyLoginChange = async (client: LoginsClient, changeId: string): Promise<LoginChangeOutcome> =>
-  LoginChangeOutcomeSchema.parse(await client.call(APPLY_ROUTE, { params: { changeId }, body: {} }));
+const applyLoginChange = async (client: LoginsClient, changeId: string, key?: string): Promise<LoginChangeOutcome> =>
+  LoginChangeOutcomeSchema.parse(
+    await client.call(APPLY_ROUTE, { params: { changeId }, body: key === undefined ? {} : { key } }),
+  );
 
 type ChangeResult =
   | { readonly kind: 'applied'; readonly staged: LoginChangeView; readonly outcome: LoginChangeOutcome }
@@ -68,15 +86,21 @@ export interface LoginChanges {
   readonly busy: boolean;
   /** The last refusal, as one sentence, or `null`. */
   readonly refusal: string | null;
-  /** Stage and apply one change. */
-  readonly apply: (change: LoginChange) => Promise<ChangeResult>;
+  /** Stage and apply one change. `key`: the new key it names, sent with the apply alone and kept nowhere. */
+  readonly apply: (change: LoginChange, key?: string) => Promise<ChangeResult>;
   /** Stage only, for a confirm card that shows the daemon's consequences first. */
   readonly stage: (change: LoginChange) => Promise<StageResult>;
   /** Apply a change {@link stage} returned. */
   readonly applyStaged: (staged: LoginChangeView) => Promise<ChangeResult>;
+  /** Give back a change {@link stage} returned and nobody will apply (the person kept the login). */
+  readonly discard: (staged: LoginChangeView) => Promise<void>;
   readonly clear: () => void;
   /** Show a sentence the caller worded where a change's refusal shows. */
   readonly refuse: (sentence: string) => void;
+  /** The daemon this machine's client is bound to, which a contributed panel is addressed through. */
+  readonly daemon?: string | undefined;
+  /** One login as the daemon lists it now, or `undefined` when it cannot be read or is gone. Never throws. */
+  readonly readLogin?: (id: string) => Promise<LoginView | undefined>;
 }
 
 /** The change state for one machine. The client is per daemon, so another machine is another client. */
@@ -97,10 +121,13 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
         else if ('outcome' in result) setRefusal(outcomeSentence(result.outcome, result.staged));
         return result;
       } catch (error) {
+        const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
         const sentence =
-          typeof error === 'object' && error !== null && 'code' in error && error.code === 'grant_step_up_required'
+          code === 'grant_step_up_required'
             ? 'Waiting for your confirmation. Try again and confirm with your passkey. If this device cannot confirm, finish from a device with a passkey for this machine, or at the machine with fy login.'
-            : refusalSentence(error);
+            : code === 'login_change_unknown' || code === 'login_change_expired'
+              ? CHANGE_GONE_SENTENCE
+              : refusalSentence(error);
         setRefusal(sentence);
         return { kind: 'refused', sentence };
       } finally {
@@ -120,14 +147,30 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
     authority,
     busy,
     refusal,
-    apply: change =>
+    apply: (change, key) =>
       run(async () => {
         const staged = await stageLoginChange(client, change);
-        return changeResult(staged, await applyLoginChange(client, staged.id));
+        try {
+          return changeResult(staged, await applyLoginChange(client, staged.id, key));
+        } catch (error) {
+          // A refused apply or a closed passkey window leaves the staged change held until it expires: give it back at once.
+          // Not awaited: the person is told first, and a connection that broke at the apply must not keep the page busy.
+          void discardLoginChange(client, staged.id);
+          throw error;
+        }
       }),
     stage: change => run(async () => ({ kind: 'staged', staged: await stageLoginChange(client, change) }) as const),
     applyStaged,
+    discard: async staged => discardLoginChange(client, staged.id),
     clear: () => setRefusal(null),
     refuse: sentence => setRefusal(sentence),
+    daemon: daemonOfClient(client),
+    readLogin: async id => {
+      try {
+        return (await readLogins(client)).logins.find(login => login.id === id);
+      } catch {
+        return undefined;
+      }
+    },
   };
 }

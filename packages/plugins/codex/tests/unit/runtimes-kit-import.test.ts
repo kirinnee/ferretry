@@ -258,7 +258,7 @@ describe('Codex host login notes', () => {
   const notes: readonly [KitHostLogin, string][] = [
     [
       { state: 'signed-in', email: 'fixture@example.invalid' },
-      'Login · fixture@example.invalid. Ferretry and your own `codex` share this login: signing out in one signs out both.',
+      'Login · your login. Ferretry and your own `codex` share this login: signing out in one signs out both.',
     ],
     [{ state: 'refresh-due' }, 'Login · your login · Refresh due. Ferretry renews it the first time you launch.'],
     [

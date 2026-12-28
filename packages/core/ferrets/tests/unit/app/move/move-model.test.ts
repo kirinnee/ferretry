@@ -40,13 +40,13 @@ describe('move model selection', () => {
   });
 
   it('normalises a target and refuses to invent one from a blank account', () => {
-    expect(moveTarget('  codex-auto-atomi  ', '  gpt-5.6-terra  ')).toEqual({
-      agent: 'codex-auto-atomi',
+    expect(moveTarget('  codex-auto-acorn  ', '  gpt-5.6-terra  ')).toEqual({
+      agent: 'codex-auto-acorn',
       model: 'gpt-5.6-terra',
       allowContextDowngrade: false,
     });
-    expect(moveTarget('codex-auto-atomi', ' ', true)).toEqual({
-      agent: 'codex-auto-atomi',
+    expect(moveTarget('codex-auto-acorn', ' ', true)).toEqual({
+      agent: 'codex-auto-acorn',
       allowContextDowngrade: true,
     });
     expect(moveTarget(' ', 'gpt-5.6-terra')).toBeNull();
@@ -99,7 +99,7 @@ describe('move model selection', () => {
     expect(moveHasRuntimeChange('codex-auto-loge', '', moveTarget('codex-auto-loge', ''))).toBe(false);
     // No model asked for but one is pinned: asking for the account's default is a real change.
     expect(moveHasRuntimeChange('codex-auto-loge', 'gpt-5.6-sol', moveTarget('codex-auto-loge', ''))).toBe(true);
-    expect(moveHasRuntimeChange('codex-auto-loge', 'gpt-5.6-sol', moveTarget('codex-auto-atomi', ''))).toBe(true);
+    expect(moveHasRuntimeChange('codex-auto-loge', 'gpt-5.6-sol', moveTarget('codex-auto-acorn', ''))).toBe(true);
     expect(moveHasRuntimeChange('codex-auto-loge', 'gpt-5.6-sol', moveTarget('codex-auto-loge', 'gpt-5.6-terra'))).toBe(
       true,
     );
@@ -111,7 +111,7 @@ describe('move refusal classification', () => {
     expect(modelFromDowngradeError('refusing; use --model claude-opus-5[1m] instead')).toBe('claude-opus-5[1m]');
     expect(
       modelFromDowngradeError(
-        'codex-auto-atomi serves gpt-5.6-terra with a 200,000-token window and this session uses more',
+        'codex-auto-acorn serves gpt-5.6-terra with a 200,000-token window and this session uses more',
       ),
     ).toBe('gpt-5.6-terra[1m]');
     expect(modelFromDowngradeError('no model hint')).toBeNull();
@@ -142,7 +142,7 @@ describe('move refusal classification', () => {
   it('keeps an extracted downgrade suggestion and leaves generic failures untyped', () => {
     expect(
       moveFailure(
-        refused('codex-auto-atomi serves gpt-5.6-terra with a 200000-token window', 'context_downgrade_refused'),
+        refused('codex-auto-acorn serves gpt-5.6-terra with a 200000-token window', 'context_downgrade_refused'),
       ).suggestedModel,
     ).toBe('gpt-5.6-terra[1m]');
     const generic = moveFailure(moveCallFailure(new Error('network gone')));

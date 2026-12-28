@@ -269,7 +269,9 @@ describe('ToolInstallService.install outcomes', () => {
           ? `waiting ${step.command}`
           : step.stage === 'running'
             ? `running ${step.command}`
-            : `finished ${step.outcome.outcome}`,
+            : step.stage === 'bytes'
+              ? `bytes ${step.received}/${step.total}`
+              : `finished ${step.outcome.outcome}`,
       ),
     );
     should(outcomes).deepEqual([

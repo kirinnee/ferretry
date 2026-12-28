@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { BoardConfigSchema, type RoundRolesSource, type Task, type WorkBlock } from '../../../contract/index.ts';
+import { BoardConfigSchema, type TaskCourse, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { boardTell, workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { MemoryBoardStore, MACHINE } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
@@ -17,7 +17,7 @@ const world = (
     live?: string[];
     projects?: WorkPlannerNeeds['projects'];
     takers?: WorkDispatchNeeds['takers'];
-    roles?: readonly RoundRolesSource[];
+    roles?: readonly TaskCourse[];
     config?: unknown;
   } = {},
 ) => {
@@ -41,7 +41,7 @@ const world = (
     config: () => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(extra.config as object | undefined) } }),
     usage: () => undefined,
     projects: extra.projects ?? (() => ({ find: async () => ({ path: '/work/p' }) }) as never),
-    roundRoles: () => extra.roles ?? [],
+    course: () => extra.roles ?? [],
     zone: 'UTC',
   };
   /** The start reservations Ferrets keeps for the board: a request id is one ferret, and a live roster says whether it still runs. */
@@ -219,7 +219,12 @@ test('a lead is told through the board’s own words, and a helper’s stop goes
     ),
   ]);
   await r.job.tick();
-  expect(r.said.told[0]).toEqual(['lead', expect.stringContaining('gave you task &F1'), 'work-lead:F1:1']);
+  expect(r.said.told[0]).toEqual([
+    'lead',
+    expect.stringContaining('gave you task &F1'),
+    'work-lead:F1:1',
+    { task: 'F1', start: true },
+  ]);
   await r.dispatch.ferrets.stop('h-1' as never, 'polite', 'why');
   expect(r.said.stops).toEqual([['h-1', 'polite', 'why']]);
 });

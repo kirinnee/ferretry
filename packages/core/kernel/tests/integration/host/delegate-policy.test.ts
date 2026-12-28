@@ -20,6 +20,8 @@ const keys: readonly RouteKey[] = [
   'GET /v1/projects',
   'GET /v1/agenda/open',
   'POST /v1/ferrets/:ferretId/agenda',
+  'GET /v1/agendas/:id',
+  'POST /v1/agendas/:id/answer',
   'GET /v1/machine/agenda',
   'POST /v1/machine/agenda',
 ];
@@ -29,7 +31,7 @@ const routes = daemonImplementations.flatMap(implementation => implementation.ma
 const owner = { plugin: 'fixture', title: 'Fixture', serving: () => ({ kind: 'serving' as const }) };
 const grant = 'cg_abcdefghij';
 
-test('the delegate fence is exactly the twelve parity route keys, including approved person routes', () => {
+test('the delegate fence is exactly the fourteen route keys of the tools, including approved person routes', () => {
   expect([...DELEGATE_ROUTES].sort()).toEqual([...keys].sort());
   expect(
     delegateProblems(
@@ -44,7 +46,7 @@ test('the delegate fence is exactly the twelve parity route keys, including appr
 
 test('every delegated read, even a public or capability-free descriptor, needs a determined fleet.use grant', async () => {
   const w = await gateWorld();
-  for (const key of ['GET /v1/projects', 'GET /v1/agenda/open'] as const) {
+  for (const key of ['GET /v1/projects', 'GET /v1/agenda/open', 'GET /v1/agendas/:id'] as const) {
     const actual = routes.find(route => route.key === key);
     if (actual === undefined) throw new Error(`missing ${key}`);
     expect(actual.capability).toBeUndefined();
@@ -75,7 +77,7 @@ test('every delegated read, even a public or capability-free descriptor, needs a
         admission: () => w.gate,
         refused: () => {},
       });
-      const call = () => port.call({ grant }, { method: 'GET', path: actual.path });
+      const call = () => port.call({ grant }, { method: 'GET', path: actual.path.replace(':id', 'A1') });
       w.policy = DEFAULT_GATE_CONFIG;
       expect((await call()).status).toBe(200);
       expect(handled).toBe(1);
@@ -114,7 +116,10 @@ test('only the exact start/restart descriptors waive fleet.configure step-up; ev
         text: async () => '',
       },
     });
-    if (['POST /v1/restarts', 'POST /v1/ferrets'].includes(descriptor.key)) expect(decision.outcome).toBe('admitted');
+    // A route whose whole demand is the grant (a device that only reads and chats answers nothing) asks a connector nothing more.
+    if (descriptor.capability?.grantOnly === true) expect(decision.outcome).toBe('admitted');
+    else if (['POST /v1/restarts', 'POST /v1/ferrets'].includes(descriptor.key))
+      expect(decision.outcome).toBe('admitted');
     else
       expect(decision).toMatchObject({
         outcome: 'refused',

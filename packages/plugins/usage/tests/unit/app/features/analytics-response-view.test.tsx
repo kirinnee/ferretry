@@ -11,6 +11,27 @@ import { ownDomAtAppOrigin } from '../support/dom.ts';
 
 beforeEach(ownDomAtAppOrigin);
 
+describe('the line under a query', () => {
+  it('says how many matched sessions are not counted again yet, and nothing at 0 or when not told', () => {
+    const shown = (countedOldWay?: number): number =>
+      render(
+        <RouterProvider>
+          <AnalyticsResponseView
+            response={raw({
+              scope: {
+                allSessions: true,
+                indexed: 2,
+                matched: 1,
+                ...(countedOldWay === undefined ? {} : { countedOldWay }),
+              },
+            })}
+          />
+        </RouterProvider>,
+      ).root.findAllByProps({ 'data-analytics-recount': '' }).length;
+    expect([shown(1), shown(0), shown()]).toEqual([1, 0, 0]);
+  });
+});
+
 const index = {
   schemaVersion: 6,
   sessions: 2,
@@ -109,8 +130,34 @@ describe('AnalyticsResponseView', () => {
 
     expect(renderer.root.findAllByType('p')[0]?.children.join('')).toContain('1 of 2 sessions matched');
     expect(text).toContain('session-one');
-    expect(text).toContain('Unpriced');
+    expect(text).toContain('No list price');
     expect(text).not.toContain('$0.00');
+  });
+
+  it('says "≥" before the cost of one session that is only a floor, with and without a chosen measure', () => {
+    const base = raw();
+    if (base.kind !== 'raw') throw new Error('raw expected');
+    const [one] = base.results;
+    if (one === undefined) throw new Error('row expected');
+    const shown = (over: object, metric?: 'cost_usd'): string =>
+      JSON.stringify(
+        render(
+          <RouterProvider>
+            <AnalyticsResponseView
+              response={raw({
+                parsed: { groupBy: [], matchers: [], ...(metric === undefined ? {} : { metric }) },
+                results: [{ ...one, equivalentApiCostUsdMicros: 5_200_000, ...over }],
+              })}
+            />
+          </RouterProvider>,
+        ).toJSON(),
+      );
+    for (const metric of [undefined, 'cost_usd'] as const) {
+      expect(shown({ atLeast: true }, metric)).toContain('≥ $5.20');
+      expect(shown({ costFloor: 'long_prompt' }, metric)).toContain('≥ $5.20');
+      expect(shown({}, metric)).toContain('$5.20');
+      expect(shown({}, metric)).not.toContain('≥');
+    }
   });
 
   it('links each session row to where the host says it opens, in-app under a router', () => {

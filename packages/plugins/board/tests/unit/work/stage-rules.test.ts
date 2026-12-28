@@ -872,3 +872,30 @@ describe('stagedWork: the yes is the gate out of spec (E3p)', () => {
     should(!none.ok && none.error.message).containEql('no-proof-check');
   });
 });
+
+describe('a tiny task that turns out to need a plan', () => {
+  const tiny = (work: Partial<WorkBlock> = {}) =>
+    workTask({ stage: 'work', triage: triage({ size: 'tiny', quick: true }), doneSignalledAt: NOW, ...work });
+
+  it('should go back to spec with a reason, and is no quick task any more', () => {
+    const back = staged(tiny(), 'spec', { reason: 'it needs a choice of the owner' });
+
+    if (!back.ok) throw new Error(back.error.message);
+    should(back.value).containEql({ from: 'work', to: 'spec', reason: 'it needs a choice of the owner' });
+    should(back.value.work.stage).equal('spec');
+    should(back.value.work.triage).eql(triage({ size: 'tiny' }));
+    should(back.value.work.doneSignalledAt).be.undefined();
+  });
+
+  it('should ask for the reason, with the command to run', () => {
+    const silent = staged(tiny(), 'spec');
+
+    should(!silent.ok && silent.error.message).containEql('spec --reason');
+  });
+
+  it('should refuse a task with an approved plan as before', () => {
+    const planned = staged(workTask({ stage: 'work', triage: triage(), spec: APPROVED_SPEC }), 'spec', { reason: 'x' });
+
+    should(!planned.ok && planned.error.message).containEql('no-such-move');
+  });
+});

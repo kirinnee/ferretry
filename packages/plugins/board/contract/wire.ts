@@ -532,7 +532,7 @@ const TaskShape = {
    */
   visibilitySource: CardVisibilitySourceSchema.optional(),
   /**
-   * The owner's Yes this task was made on where its board is off (docs/board.md § The board is opt-in): an item on
+   * The owner's Yes this task was made on where its board is off (docs/board.md § A project's board is on unless you turn it off): an item on
    * the creating ferret's agenda. One Yes makes one task. Absent on every other task.
    */
   approval: AskRefSchema.optional(),
@@ -659,6 +659,10 @@ const TaskViewShape = {
   lastTouchedAt: InstantSchema.nullable(),
   touchedBy: FerretRefSchema.nullable(),
   activity: CardActivitySchema,
+  /** Where the task's loop is now, in words with no ids ("Round 2 of 6. Nova reviews"); absent when Loops told nothing about it. */
+  loopNow: z.string().min(1).max(300).optional(),
+  /** It was built or done and went back, and is not built again yet: who said so, and why ("Moved back by Nova: the wrong folder"). */
+  wentBack: z.string().min(1).max(300).optional(),
   rollup: RollupSchema,
   /** The open asks about this task: its gate entry's ask, or an ask that names it. */
   openAsks: z.array(AskRefSchema),
@@ -680,6 +684,8 @@ const TaskViewShape = {
   lane: WorkLaneIdSchema,
   /** What a task wears beside its lane: blocked, stalled, needs-you, deadline, failed, superseded, dropped. */
   badges: z.array(WorkBadgeSchema),
+  /** On a Discovery with next tasks (`work.next`): how many of them are still open. While one is, a list never says plain "Done" of it. */
+  goesOn: z.object({ open: NonNegativeIntegerSchema, total: NonNegativeIntegerSchema }).optional(),
   /** The agenda item the task belongs to: its top task's `work.topic`; `null` when it has none. */
   effectiveTopic: AskRefSchema.nullable().optional(),
 };
@@ -874,7 +880,7 @@ export const CardCreateRequestSchema = z.strictObject({
   docs: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD).default([]),
   /**
    * Where the board is off, a ferret's task needs the owner's Yes: the id of the answered "Track this on the
-   * board?" item on the ferret's own agenda (docs/board.md § The board is opt-in). Ignored for the owner.
+   * board?" item on the ferret's own agenda (docs/board.md § A project's board is on unless you turn it off). Ignored for the owner.
    */
   approval: AskIdTextSchema.optional(),
   /** The caller's own open agenda thread this task carries out: only linked to it (the thread's `task`), nothing else. */
@@ -1073,9 +1079,9 @@ export const BoardProjectsResponseSchema = z.strictObject({
 export type BoardProjectsResponse = z.infer<typeof BoardProjectsResponseSchema>;
 
 /**
- * WHETHER A PROJECT USES THE BOARD (docs/board.md § The board is opt-in). Off, a ferret makes no task unless the owner
- * asked for one or its lead handed it one. `setBy`: `default` is a board nobody decided (off), `owner` a switch the
- * owner threw. A ferret never throws it: it asks the owner first.
+ * WHETHER A PROJECT USES THE BOARD (docs/board.md § A project's board is on unless you turn it off). Off, a ferret makes no task unless the owner
+ * asked for one or its lead handed it one. `setBy`: `default` is a board nobody decided (on for a project, off for Unfiled),
+ * `owner` a switch the owner threw. A ferret never throws it: it asks the owner first.
  */
 export const BoardSwitchSchema = z.strictObject({
   projectId: BoardProjectIdSchema,

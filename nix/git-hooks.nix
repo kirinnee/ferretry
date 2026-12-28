@@ -31,6 +31,40 @@ let
     `writeText` rather than `writeShellScript` for exactly that reason: the latter writes a store
     path as the shebang.
   */
+  /*
+    A pre-push hook is handed one line per pushed ref on stdin, and pre-commit's `hook-impl` reads only the FIRST of them. So for a
+    push of two branches, or `--follow-tags`, every ref after the first reached the remote unjudged by the home-content guard.
+    The pre-push launcher therefore reads the lines itself (shell builtins only: no process starts for the usual push of one ref),
+    and only when there is more than one runs `no-home-content.sh --push <remote>` over all of them, under a time limit, before
+    handing the same lines on to pre-commit. A guard that fails, or does not finish, refuses the push: nothing is let through unjudged.
+    A revision without that script is skipped: the launcher is shared by worktrees on older revisions too.
+  */
+  prePushRefs = ''
+    ferretry_refs=""
+    ferretry_count=0
+    while IFS= read -r ferretry_line || [ -n "''${ferretry_line}" ]; do
+      ferretry_refs="''${ferretry_refs}''${ferretry_line}"$'\n'
+      ferretry_count=$((ferretry_count + 1))
+    done
+    if [ "''${ferretry_count}" -gt 1 ]; then
+      ferretry_guard="$(git rev-parse --show-toplevel)/scripts/validate/no-home-content.sh"
+      if [ -x "''${ferretry_guard}" ]; then
+        ferretry_limit=""
+        ! command -v timeout >/dev/null 2>&1 || ferretry_limit="timeout 120"
+        printf '%s' "''${ferretry_refs}" | ''${ferretry_limit} "''${ferretry_guard}" --push "''${1:-}" ||
+          {
+            ferretry_status=$?
+            echo "❌ the home-content guard refused this push, or did not finish (exit ''${ferretry_status}); push one ref at a time to see which" >&2
+            exit "''${ferretry_status}"
+          }
+      fi
+    fi
+    if [ "''${ferretry_count}" -eq 0 ]; then
+      exec "''${ferretry_pre_commit}" hook-impl --config=${configPath} --hook-type=pre-push --hook-dir "''${ferretry_hooks_dir}" -- "$@" </dev/null
+    fi
+    exec "''${ferretry_pre_commit}" hook-impl --config=${configPath} --hook-type=pre-push --hook-dir "''${ferretry_hooks_dir}" -- "$@" <<<"''${ferretry_refs%$'\n'}"
+  '';
+
   launcher =
     hookType:
     pkgs.writeText "ferretry-${hookType}-launcher" ''
@@ -64,6 +98,7 @@ let
         ;;
       esac
 
+      ${pkgs.lib.optionalString (hookType == "pre-push") prePushRefs}
       exec "''${ferretry_pre_commit}" hook-impl \
         --config=${configPath} \
         --hook-type=${hookType} \

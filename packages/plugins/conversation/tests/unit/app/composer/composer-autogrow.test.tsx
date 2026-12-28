@@ -193,8 +193,9 @@ describe('composer auto-grow', () => {
       const desktopForm = must(desktop.container.querySelector('form'), 'the desktop composer');
       const desktopRow = must(desktop.container.querySelector('.fy-composer-row'), 'the desktop row');
       should(desktopForm.hasAttribute('data-composer-layout')).be.false();
-      should(desktopRow.firstElementChild?.hasAttribute('data-composer-attach')).be.true();
-      should(desktop.container.querySelector('[data-composer-dock] [data-composer-attach]')).be.null();
+      // The tools stand in the start dock on a computer too (it draws no box there: display: contents).
+      should(desktopRow.firstElementChild?.getAttribute('data-composer-dock')).equal('start');
+      should(desktopRow.firstElementChild?.querySelector('[data-composer-attach]') !== null).be.true();
       // A desktop holds no slot: its row simply gains Interrupt & send when a turn runs.
       should(desktop.container.querySelector('[data-composer-interrupt-slot]')).be.null();
     } finally {

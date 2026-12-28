@@ -40,8 +40,8 @@ test('Codex starts match the runtime view; resumes use Normal until current perm
         expected === 'protocol' ? 'Live for new conversations; a resumed conversation runs Normal.' : undefined,
       );
       expect(channel.replies).toMatchObject({ defaultsTo: liveRepliesOn ? 'protocol' : 'typed' });
-      expect(subject.commands.at(-2)?.command.join(' ').includes('--remote')).toBe(expected === 'protocol');
-      expect(subject.commands.at(-1)?.command.join(' ').includes('--remote')).toBe(false);
+      expect(subject.texts.at(-2)?.includes('--remote')).toBe(expected === 'protocol');
+      expect(subject.texts.at(-1)?.includes('--remote')).toBe(false);
       expect(subject.commands.at(-1)?.command).toContain('--ask-for-approval=on-request');
       expect(subject.commands.at(-1)?.command).toContain('--sandbox=workspace-write');
       expect(subject.commands.at(-1)?.command.join(' ')).toContain('native-thread');
@@ -59,8 +59,8 @@ test('a Live thread saved under skip resumes with the current auto policy on the
   const spec = { ...subject.spec(), runtime: 'runtime' };
   try {
     await harness.start(spec, subject.runner, {} as never);
-    expect(subject.commands.at(-1)?.command.join(' ')).toContain('--remote');
-    expect(subject.commands.at(-1)?.command.join(' ')).toContain('approval_policy="never"');
+    expect(subject.texts.at(-1)).toContain('--remote');
+    expect(subject.texts.at(-1)).toContain('approval_policy="never"');
     subject.mode('auto');
     await harness.resume(spec, subject.runner, {} as never, 'saved-skip-thread');
     const command = subject.commands.at(-1)?.command ?? [];

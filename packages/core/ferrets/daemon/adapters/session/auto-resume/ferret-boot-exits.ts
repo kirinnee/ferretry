@@ -25,10 +25,11 @@ const PARKED_STATUSES: ReadonlySet<string> = new Set(['rate_limited', 'retrying'
 /**
  * Whether a state document's status claims an agent the host restart took down: a running one, or a parked one.
  *
- * A `rate_limited` ferret claims one ONLY when its document names the reset time (`quota.retryAt`) and that time has
- * already passed: relaunching it earlier would land it straight back on the login that is still limited. While the reset
- * is in the future, or the document is at its limit with no reset time at all, it is left for the Warden's
- * `rate_limited` auto-move or the owner, as v4 did.
+ * A `rate_limited` ferret claims one unless its document names a reset time (`quota.retryAt`) still AHEAD: relaunching it
+ * earlier would land it straight back on the login that is still limited. A document at its limit with NO reset time at
+ * all (Claude Code 2.1.353 writes none into its tail) is brought back like any ferret the restart took down: it was
+ * brought back before such a ferret was read as limited, whether its login still is at the limit cannot be told, and a
+ * ferret left dead with nobody told is worse than one that meets the limit again.
  */
 export const claimsBootAgent = (
   status: string | undefined,
@@ -36,7 +37,7 @@ export const claimsBootAgent = (
   nowMs: number,
 ): status is string => {
   if (status === undefined) return false;
-  if (status === 'rate_limited') return retryAt !== undefined && retryAt <= nowMs;
+  if (status === 'rate_limited') return retryAt === undefined || retryAt <= nowMs;
   return claimsRunningAgent(status) || PARKED_STATUSES.has(status);
 };
 

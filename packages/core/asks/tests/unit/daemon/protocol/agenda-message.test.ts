@@ -34,7 +34,7 @@ describe('the agenda chat forms — the words the daemon writes', () => {
     should(agendaNeedsInfoMessage(other)).equal('[needs more info ^A7 «Ship it?»] The owner needs more information.');
     should(agendaNeedsInfoMessage(other, 'which branch?')).equal('[needs more info ^A7 «Ship it?»] which branch?');
     should(agendaDiscussMessage(other, '', 'fy')).equal(
-      '[discuss ^A7 «Ship it?»] The owner wants to talk this through before answering: no note. Reply in chat to clear it up; then answer it (`fy agenda put A7 --file f` with an `answer:` line) or close it if the premise was wrong (`fy agenda done A7`).',
+      '[discuss ^A7 «Ship it?»] The owner wants to talk this through before answering: no note. Reply in chat to clear it up; then answer it (`fy agenda put A7 --file f` with your answer in `where` (a `-k info` item: in `why`; an item without `type:`: in `context`, plus an `answer:` line)) or close it if the premise was wrong (`fy agenda done A7`).',
     );
   });
 
@@ -133,15 +133,13 @@ describe('the agenda chat forms — the same words, read back', () => {
   });
 });
 
-describe('the attention sigil — written as ^, read as ^ or the legacy !', () => {
-  it('reads a heading written before the change (`!A45`) exactly as the new one, and never writes it', () => {
+describe('the attention sigil — written as ^, read only as ^', () => {
+  it('does not read a heading with the old sign (`!A45`) and writes only the new one', () => {
     const legacy = '[answer to !A45 «Ship it?»] Yes · note: today';
     const current = '[answer to ^A45 «Ship it?»] Yes · note: today';
 
-    should(parseAgendaMessage(legacy)?.parts.map(part => part.items)).eql(
-      parseAgendaMessage(current)?.parts.map(part => part.items),
-    );
-    should(parseAgendaMessage(`${legacy}\n\n[done !A7 «Ship it?»] The owner marked this done.`)?.parts).have.length(2);
+    should(parseAgendaMessage(legacy)).be.undefined();
+    should(parseAgendaMessage(current)?.parts).have.length(1);
     should(agendaAnswerMessage({ id: 'A45', quote: 'Ship it?' }, 'Yes', 'today')).equal(current);
   });
 });

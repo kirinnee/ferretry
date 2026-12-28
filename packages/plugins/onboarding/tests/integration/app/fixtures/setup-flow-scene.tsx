@@ -18,6 +18,7 @@
  *   ?case=commit-gated  the save stays pending until `window.__releaseSave()` (the page and a locked Next are on screen meanwhile)
  *   ?case=commit-throw  the FIRST save throws while it is being prepared, before it returns its promise (then it works)
  *   ?case=commit-tall   a failing save on a page far over one screen, drawn in the shell's scroll box (where is the message?)
+ *   ?case=opening       the wait before the first ferret opens · ?case=end-away  the last page while its machine is offline
  *   ?case=discovery     the flow's machine-discovery cover (`data-flow-loading`), a different cover from the step page's
  *   r11-1b G6: ?case=prefetch   a two-page wizard whose second page is a LAZY panel (the real `lazyComponent`, a 20 ms module load)
  *     drawn in its own Suspense with the shell's bar as the fallback, as the slot does; the real `NextPagePrefetch` draws it
@@ -34,6 +35,7 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EndPage } from '../../../../app/features/setup-flow/end-page.tsx';
 import { NextPagePrefetch } from '../../../../app/features/setup-flow/next-page-prefetch.tsx';
+import { Opening } from '../../../../app/features/setup-flow/opening.tsx';
 import { FlowPage, ONBOARDING_WAIT_MS } from '../../../../app/features/setup-flow/page-frame.tsx';
 import { lazyComponent } from '../../../../app/lazy.ts';
 import type { FlowStep } from '../../../../app/lib/index.ts';
@@ -111,6 +113,24 @@ function Cards({ host, height }: { readonly host: StepHost; readonly height: num
         >
           {id}
         </div>
+      ))}
+    </div>
+  );
+}
+/** A long form: cards, then three text fields, the last marked `data-last-field` (a phone's keyboard must never leave it behind the foot). */
+function Form({ host }: { readonly host: StepHost }): ReactNode {
+  useEffect(() => host.ready(), [host]);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Cards host={{ ...host, ready: () => undefined }} height={900} />
+      {['one', 'two', 'three'].map(name => (
+        <input
+          key={name}
+          aria-label={name}
+          className="kt-input"
+          style={{ minHeight: 44, border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}
+          {...(name === 'three' ? { 'data-last-field': '' } : {})}
+        />
       ))}
     </div>
   );
@@ -299,14 +319,17 @@ function Scene(): ReactNode {
         <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Looking at what this machine can set up…" />
       </div>
     );
+  if (scene === 'opening') return <Opening to="ferret" onOpen={noop} />;
   if (scene === 'prefetch') return <PrefetchWizard />;
   if (WIZARD_CASES.includes(scene)) return <Wizard />;
-  if (scene === 'end' || scene === 'end-unsaved')
+  if (scene === 'end' || scene === 'end-unsaved' || scene === 'end-away')
     return (
       <EndPage
         daemon="fy_daemon_a"
         onBack={noop}
         onRetry={noop}
+        away={scene === 'end-away'}
+        machine="studio-box"
         unsaved={
           scene === 'end'
             ? []
@@ -327,11 +350,13 @@ function Scene(): ReactNode {
       ? () => <Quiet />
       : scene === 'busy'
         ? (host: StepHost) => <Busy host={host} />
-        : scene === 'mid' || scene === 'tall'
-          ? (host: StepHost) => <Cards host={host} height={scene === 'mid' ? 560 : 1_600} />
-          : scene === 'legacy'
-            ? () => <p>A page that has not been moved to the step host yet.</p>
-            : (host: StepHost) => <Choice host={host} />;
+        : scene === 'field'
+          ? (host: StepHost) => <Form host={host} />
+          : scene === 'mid' || scene === 'tall'
+            ? (host: StepHost) => <Cards host={host} height={scene === 'mid' ? 560 : 1_600} />
+            : scene === 'legacy'
+              ? () => <p>A page that has not been moved to the step host yet.</p>
+              : (host: StepHost) => <Choice host={host} />;
   return (
     <FlowPage
       {...common}
@@ -351,7 +376,7 @@ if (scene === 'transition') {
 
 const root = document.getElementById('root');
 /** The real shell draws a chrome-less screen inside `.fy-frame > .fy-main` (a fixed box whose main area scrolls, no padding). */
-const inShell = scene === 'mid' || scene === 'tall' || scene === 'commit-tall';
+const inShell = scene === 'mid' || scene === 'tall' || scene === 'commit-tall' || scene === 'field';
 const flow = (
   <div className="fy-sf-root" data-scene-ready="">
     <LivingBackground />
@@ -361,8 +386,9 @@ const flow = (
 if (root !== null)
   createRoot(root).render(
     inShell ? (
-      <div style={{ bottom: 0, display: 'flex', left: 0, position: 'fixed', right: 0, top: 0 }} data-scene-frame="">
+      <div className="fy-frame" data-chrome="none" data-scene-frame="">
         <main
+          className="fy-main"
           style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', position: 'relative' }}
           data-scene-main=""
         >

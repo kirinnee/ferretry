@@ -109,7 +109,8 @@ describe('routeAfterTriage', () => {
   });
 
   test('partly goes to discovery', () => {
-    expect(routeAfterTriage(triage({ clarity: clarity({ approachKnown: false }) }))).toBe('discovery');
+    // a "no" that blocks nothing is answered in the spec
+    expect(routeAfterTriage(triage({ clarity: clarity({ approachKnown: false }) }))).toBe('spec');
     expect(routeAfterTriage(triage({ clarity: clarity({ approachKnown: false }), discovery: ['investigation'] }))).toBe(
       'discovery',
     );
@@ -186,11 +187,15 @@ describe('the bucket and the discovery list agree', () => {
   const base = { kind: 'make', size: 'small', assumptions: [], risk: { level: 'low' }, emergency: false };
   const goal = [{ text: 'the goal is not stated', blocking: true }];
 
-  test('a partly clear task with no inquiry kinds is refused: it would go to Discovery with nothing to run', () => {
-    const refused = TriageRecordSchema.safeParse({ ...base, clarity: clarity({ placeKnown: false }), discovery: null });
+  test('a partly clear Discovery with no inquiry kinds is refused; another kind goes to its spec', () => {
+    const partly = { ...base, clarity: clarity({ placeKnown: false }), discovery: null };
+    expect(TriageRecordSchema.safeParse(partly).success).toBe(true);
+    const refused = TriageRecordSchema.safeParse({ ...partly, kind: 'find-out' });
     expect(refused.success).toBe(false);
     expect(refused.error?.issues[0]?.path).toEqual(['discovery']);
-    expect(triageDisagreement(triage({ clarity: clarity({ placeKnown: false }), discovery: null }))).not.toBeNull();
+    expect(
+      triageDisagreement(triage({ kind: 'find-out', clarity: clarity({ placeKnown: false }), discovery: null })),
+    ).not.toBeNull();
   });
 
   test('a clear task that names inquiry kinds is refused: there is nothing left to find out', () => {

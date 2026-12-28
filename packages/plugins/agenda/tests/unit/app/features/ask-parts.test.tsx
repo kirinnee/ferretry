@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
 import { agendaWords, badgeText, UnreadBadge } from '../../../../app/components/unread-badge.tsx';
-import { AskRowView } from '../../../../app/features/agenda/ask-row.tsx';
+import { RowStateBadge } from '../../../../app/features/agenda/ask-row.tsx';
 import {
   type AskFrom,
   askFormFor,
@@ -29,67 +29,17 @@ const draw = async (element: ReactElement): Promise<HTMLElement> => {
   return mounted.container;
 };
 
-describe('one row', () => {
-  const kinds = {
-    task: 'To do',
-    yesno: 'Yes or no',
-    permission: 'Permission',
-    choice: 'Choice',
-    review: 'Review',
-    notice: 'Notice',
-    reply: 'Question',
-    form: 'Form',
-    input: 'Secure entry',
-  } as const;
+describe('the badge that says where a row stands', () => {
+  const words = async (over: Parameters<typeof row>[1]) =>
+    (await draw(<RowStateBadge from="Ms-1" row={row(6, over)} />)).querySelector('[data-row-state]')?.textContent;
 
-  it('says what kind of ask it is, in words, for every kind', async () => {
-    for (const [type, words] of Object.entries(kinds)) {
-      const root = await draw(<AskRowView from="Ms-1" onOpen={() => {}} row={row(1, { type: type as never })} />);
-      expect(root.querySelector('.fy-ask-row__kind')?.textContent).toBe(words);
-      await mounted?.unmount();
-    }
-  });
-
-  it('draws the title, summary, who it is from and how old; a tap opens it with the board it belongs to', async () => {
-    const opened: [string, string][] = [];
-    const ask = row(4, {
-      summary: 'Two options',
-      from: 'ferret-9',
-      at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
-    });
-    const root = await draw(<AskRowView from="Ms-9" onOpen={(r, f) => void opened.push([r.id, f])} row={ask} />);
-    expect(root.querySelector('.fy-ask-row__title')?.textContent).toBe('Ask 4');
-    expect(root.querySelector('.fy-ask-row__summary')?.textContent).toBe('Two options');
-    expect(root.querySelector('.fy-ask-row__from')?.textContent).toBe('Ms-9');
-    expect(root.querySelector('.fy-ask-row__age')?.textContent).toBe('3h');
-    expect(root.querySelector('li')?.getAttribute('data-urgency')).toBe('1');
-    expect(root.querySelector('li')?.hasAttribute('data-held')).toBe(false);
-    await interact(() => (root.querySelector('button') as HTMLButtonElement).click());
-    expect(opened).toEqual([['A4', 'ferret-9']]);
-  });
-
-  it('leaves out the summary and the sender when it has none, and opens a machine’s own ask on the machine board', async () => {
-    const opened: string[] = [];
-    const own = row(5, { from: undefined, about: { kind: 'machine' } });
-    const root = await draw(<AskRowView from={undefined} onOpen={(_r, f) => void opened.push(f)} row={own} />);
-    expect(root.querySelector('.fy-ask-row__summary')).toBeNull();
-    expect(root.querySelector('.fy-ask-row__from')).toBeNull();
-    await interact(() => (root.querySelector('button') as HTMLButtonElement).click());
-    expect(opened).toEqual(['machine-agenda']);
-  });
-
-  it('says when a snoozed ask comes back, in Pacific time, and marks a held row', async () => {
+  it('says when a snoozed ask comes back, in Pacific time', async () => {
     const until = '2026-12-09T23:42:00.000Z';
-    const root = await draw(
-      <AskRowView from="Ms-1" held onOpen={() => {}} row={row(6, { waiting: 'snoozed', snoozedUntil: until })} />,
-    );
-    expect(root.querySelector('.fy-ask-row__note')?.textContent).toBe(`Snoozed until ${pacificMoment(until)}`);
-    expect(root.querySelector('li')?.hasAttribute('data-held')).toBe(true);
+    expect(await words({ waiting: 'snoozed', snoozedUntil: until })).toBe(`Later, until ${pacificMoment(until)}`);
   });
 
-  it('says nothing of a snooze for an ask that is snoozed with no end, or not snoozed', async () => {
-    const root = await draw(<AskRowView from="Ms-1" onOpen={() => {}} row={row(7, { waiting: 'snoozed' })} />);
-    expect(root.querySelector('.fy-ask-row__note')).toBeNull();
+  it('says no time for an ask that is put off with no end', async () => {
+    expect(await words({ waiting: 'snoozed' })).toBe('Later');
   });
 });
 
@@ -123,6 +73,7 @@ describe('the Needs-you nav', () => {
       ask: 'Pick one',
       count: 2,
       first: 'A1',
+      onlyTells: false,
       latestAt: '2026-12-09T10:00:00.000Z',
       to: '/d/d1/agenda/f1/A1',
     },
@@ -133,6 +84,7 @@ describe('the Needs-you nav', () => {
       ask: 'Approve',
       count: 1,
       first: 'A9',
+      onlyTells: false,
       latestAt: '2026-12-09T09:00:00.000Z',
       to: '/d/d2/agenda/f2/A9',
       machine: 'Laptop',
@@ -168,6 +120,21 @@ describe('the Needs-you nav', () => {
     expect(links[0]?.querySelector('.fy-unread-badge--dot .sr-only')).toBeNull();
     await interact(() => (links[1] as HTMLElement).click());
     expect(went).toEqual(['/d/d2/agenda/f2/A9']);
+  });
+
+  it('the rail form has one more icon for a machine with more than was read', async () => {
+    const went: string[] = [];
+    const more = [
+      { daemonId: 'd1', to: '/d/d1/agenda' },
+      { daemonId: 'd2', to: '/d/d2/agenda', machine: 'Laptop' },
+    ];
+    const root = await draw(
+      <NeedsYouRail isActive={active} more={more} onNavigate={to => void went.push(to)} rows={[]} />,
+    );
+    const links = [...root.querySelectorAll('[data-sbar-needs-more]')];
+    expect(links.map(l => l.getAttribute('aria-label'))).toEqual(['More in the Agenda', 'More in the Agenda: Laptop']);
+    await interact(() => (links[1] as HTMLElement).click());
+    expect(went).toEqual(['/d/d2/agenda']);
   });
 
   it('draw nothing when nobody waits', async () => {
@@ -274,6 +241,23 @@ describe('who draws an ask’s own part', () => {
     // The raiser still decides: another plugin's ask with that key gets no MCP slot.
     expect(askRendererFor({ ...repo, raiser: 'vault' }, from)).toBeUndefined();
     expect(askRendererFor({ ...repo, raiser: undefined }, from)).toBeUndefined();
+  });
+
+  it('draws Loops’ card in the plan slot for its watch and stopped-loop items only; every other Loops key keeps the ordinary buttons', () => {
+    for (const raiseKey of ['loops.watch:F12:' + 'a'.repeat(64), 'loops.held:F12:g1:3']) {
+      const item = { ...full(20), raiser: 'loops', raiseKey };
+      const drawn = askRendererFor(item, from);
+      expect(drawn?.key).toBe('ask:loops');
+      expect(drawn?.slot).toBe('plan');
+      expect((askFormFor('d1', item, from).planForm as ReactElement<{ rendererKey: string }>).props.rendererKey).toBe(
+        'ask:loops',
+      );
+    }
+    // an old trip item, a closed-watch note or any other key of Loops: no card, so the buttons stay
+    for (const raiseKey of ['loops.trip:F12:g1:3', 'loops.watch-closed:F12:x:1', 'loops.other:1'])
+      expect(askRendererFor({ ...full(21), raiser: 'loops', raiseKey }, from)).toBeUndefined();
+    // the raiser still decides
+    expect(askRendererFor({ ...full(22), raiser: 'vault', raiseKey: 'loops.held:F12:g1:3' }, from)).toBeUndefined();
   });
 
   it('draws nothing for a Vault ask of another kind', () => {

@@ -1,5 +1,5 @@
 /**
- * THE SEARCH BOX of the Inbox, Topics and Log: it asks the daemon's index (`lib/places-search.ts`) and never scans on the device.
+ * THE SEARCH BOX of the Inbox: it asks the daemon's index (`lib/places-search.ts`) and never scans on the device.
  * While the box holds words it shows the answer in place of the place's own list; emptying it brings the list back. Filters: what
  * kind (agendas and topics, or tasks), open or closed, and one topic.
  */
@@ -12,20 +12,17 @@ import {
   PLACES_SEARCH_MAX_LENGTH,
   type SearchFilters,
   type SearchHit,
-  type SearchKind,
   type SearchState,
 } from '../../lib/places-search.ts';
 
-const KINDS: readonly { readonly id: SearchKind; readonly label: string }[] = [
-  { id: 'any', label: 'All' },
-  { id: 'ask', label: 'Agendas and topics' },
-  { id: 'card', label: 'Tasks' },
-];
 const STATES: readonly { readonly id: SearchState; readonly label: string }[] = [
   { id: 'all', label: 'Open and closed' },
   { id: 'open', label: 'Open' },
   { id: 'closed', label: 'Closed' },
 ];
+
+/** What the box says it searches: only what this machine has switched on. */
+const boxWords = (): string => 'Search the inbox';
 
 /** What a tap on a result opens. */
 export type SearchOpen =
@@ -38,40 +35,52 @@ const openOf = (hit: SearchHit): SearchOpen =>
 export function PlaceSearch({
   client,
   topics,
+  topicsOff = false,
+  shown,
   onOpen,
   children,
 }: {
+  /** The box is opened by the search icon at the page's head; shut, only the list shows (and what was typed is forgotten). */
+  readonly shown: boolean;
   readonly client: AgendaCall;
   /** The topics the owner can narrow to. */
   readonly topics: readonly { readonly id: string; readonly title: string }[];
+  /** Topics are switched off on this machine: the box does not speak of them. */
+  readonly topicsOff?: boolean;
   readonly onOpen: (target: SearchOpen) => void;
   /** The place's own list: shown while the box is empty. */
   readonly children: ReactNode;
 }) {
   const { search, view } = usePlacesSearch(client);
   const [text, setText] = useState('');
-  const [kind, setKind] = useState<SearchKind>('any');
+  // The box searches the agenda's items only: topics and tasks are found by the search of the whole app.
+  const kind = 'ask';
   const [state, setState] = useState<SearchState>('all');
   const [topic, setTopic] = useState<string | undefined>();
   const filters: SearchFilters = { kind, state, ...(topic === undefined ? {} : { topic }) };
   // biome-ignore lint/correctness/useExhaustiveDependencies: the filters are compared by their parts
   useEffect(() => search.set(text, filters), [search, text, kind, state, topic]);
-  const searching = view.phase !== 'idle';
+  const searching = shown && view.phase !== 'idle';
+  useEffect(() => {
+    if (!shown) setText('');
+  }, [shown]);
+  if (!shown) return <>{children}</>;
   return (
     <>
       <div className="fy-places__search" data-place-search="">
         <input
-          aria-label="Search"
+          aria-label="Search the inbox"
+          // biome-ignore lint/a11y/noAutofocus: the owner just pressed the search icon to type
+          autoFocus
           className="fy-places__input"
           maxLength={PLACES_SEARCH_MAX_LENGTH}
           onChange={event => setText(event.target.value)}
-          placeholder="Search agendas, topics and tasks"
+          placeholder={boxWords()}
           type="search"
           value={text}
         />
         {searching ? (
           <div className="fy-places__filters" data-search-filters="">
-            <FilterGroup label="Kind" onPick={setKind} options={KINDS} value={kind} />
             <FilterGroup label="State" onPick={setState} options={STATES} value={state} />
             {topics.length === 0 ? null : (
               <SelectBox
@@ -88,7 +97,11 @@ export function PlaceSearch({
           </div>
         ) : null}
       </div>
-      {searching ? <Results onMore={() => search.more()} onOpen={onOpen} view={view} /> : children}
+      {searching ? (
+        <Results onMore={() => search.more()} onOpen={onOpen} topicsOff={topicsOff} view={view} />
+      ) : (
+        children
+      )}
     </>
   );
 }
@@ -125,10 +138,12 @@ function FilterGroup<T extends string>({
 
 function Results({
   view,
+  topicsOff,
   onMore,
   onOpen,
 }: {
   readonly view: ReturnType<typeof usePlacesSearch>['view'];
+  readonly topicsOff: boolean;
   readonly onMore: () => void;
   readonly onOpen: (target: SearchOpen) => void;
 }) {
@@ -176,7 +191,9 @@ function Results({
                 <span className="fy-ask-row__summary">{hit.match.line}</span>
               )}
               <span className="fy-ask-row__meta">
-                <span className="fy-ask-row__kind">{hit.kind === 'ask' ? 'Agenda or topic' : 'Task'}</span>
+                <span className="fy-ask-row__kind">
+                  {hit.kind === 'card' ? 'Task' : topicsOff ? 'Agenda' : 'Agenda or topic'}
+                </span>
                 <span>{hit.standing}</span>
               </span>
             </button>

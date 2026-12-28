@@ -8,13 +8,23 @@
  * drawn is `BoardTask`, `BoardLane`, `BoardCountsBar` and `BoardFilterBar`, which the phone and the side pane reuse.
  */
 
-import { type BoardActivityFilter, type BoardProjectId, WORK_LANES } from '../../contract/index.ts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyFerret, Loading } from '@ferretry/app/ui';
+import { type BoardActivityFilter, type BoardProjectId, UNFILED_PROJECT_ID } from '../../contract/index.ts';
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
+import {
+  type BoardBase,
+  type BoardViewMemory,
+  askedBoardView,
+  boardBaseIn,
+  boardViewIn,
+  boardViewMemory,
+} from '../lib/board-view-memory.ts';
+import { BoardViewSwitch } from './board-view-switch.tsx';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
 import { useNow } from '@ferretry/app/ui';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
-import type { DaemonId, FerretScope } from '../lib/machine.ts';
+import type { FerretScope } from '../lib/machine.ts';
 import {
   type BoardFilters,
   boardFiltersToSearch,
@@ -24,28 +34,29 @@ import {
   showsAgents,
 } from '../lib/board-model.ts';
 import { ferretNamer } from '../lib/board-present.ts';
+import { withKnownProjects } from '../lib/board-known-projects.ts';
 import { mayClaimNoPublicTasks } from '../lib/private-offer.ts';
+import { readableLane } from '../lib/board-phone.ts';
 import {
+  activeFilterCount,
   archivePage,
   archiveRows,
-  BOARD_VIEW_HINT,
-  BOARD_VIEW_LABEL,
-  BOARD_VIEWS,
+  headCountsIn,
   type BoardGroupOf,
   type BoardViewId,
   taskPlaces,
+  unnamedProjects,
   laneNames,
-  parseBoardView,
 } from '../lib/board-view.ts';
-import { boardTaskPath, boardPath } from '../lib/paths.ts';
+import { taskBesidePath, taskPagePath } from '../lib/paths.ts';
+import { DONE, keepTableChoices, readTableChoices, type TableChoices } from '../lib/task-table.ts';
+import { TaskTable } from './task-table.tsx';
 import { BoardCountsBar } from './board-counts.tsx';
-import { DEFAULT_SUMMARY_WINDOW, parseSummaryWindow, type SummaryWindow } from '../lib/board-summary.ts';
-import { BoardFilterBar, BoardFilterSheet } from './board-filters.tsx';
+import { BoardFilterPanel, BoardFilterSheet, BoardFilterToggle } from './board-filters.tsx';
 import { BoardNotice } from './board-notice.tsx';
 import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
 import { PhoneKanban } from './board-phone.tsx';
-import { BoardDetail } from './detail/board-detail.tsx';
-import { TableView } from './board-table.tsx';
+import { BoardList } from './board-list.tsx';
 import { ArchiveView, type BoardTaskEnv, DependenciesView, KanbanView, TreeView } from './board-views.tsx';
 
 export interface BoardPageProps {
@@ -61,10 +72,10 @@ export interface BoardPageProps {
   readonly onNavigate: (to: string) => void;
   /** A fixed clock for the age labels; the live page re-reads the time every 30 seconds. */
   readonly now?: number;
-  /** The task the address names (`/d/<id>/board/<taskId>`); it opens as a drawer, or a page on a phone. */
-  readonly openCard?: { readonly daemonId: DaemonId; readonly taskId: string } | null;
   /** A phone: one lane at a time under a chip strip, the filters in a bottom sheet, rows sized for a thumb. */
   readonly phone?: boolean;
+  /** Where this device's Board | List choice is kept; absent: the one the app shares. */
+  readonly viewMemory?: BoardViewMemory;
   /**
    * The chat the reader came from. When there is one the page opens on THAT ferret's tasks, with a one-tap
    * "All tasks" to widen it; a ferret or "All cards" choice in the URL always wins.
@@ -123,8 +134,8 @@ export function BoardPage({
   onSearch,
   onNavigate,
   now: fixedNow,
-  openCard: openTask = null,
   phone = false,
+  viewMemory = boardViewMemory,
   origin = null,
   pinProject = null,
 }: BoardPageProps) {
@@ -139,8 +150,9 @@ export function BoardPage({
     if (pinProject !== null) next.set('project', pinProject);
     return next.toString();
   }, [defaultScoped, pinProject, scopeFerret, search]);
-  const view = parseBoardView(params.get('view'));
-  const window = parseSummaryWindow(params.get('window'));
+  // An address that names a view wins and changes nothing that is remembered; else this device's last choice; else the List on a phone.
+  const remembered = useSyncExternalStore(viewMemory.subscribe, viewMemory.snapshot, viewMemory.snapshot);
+  const view = boardViewIn({ asked: askedBoardView(params.get('view')), remembered, phone });
   const archive = view === 'archive';
 
   const writeParams = useCallback(
@@ -152,7 +164,7 @@ export function BoardPage({
   const writeFilters = useCallback(
     (filterSearch: string) => {
       const next = new URLSearchParams(filterSearch);
-      for (const key of ['view', 'window', 'at']) {
+      for (const key of ['view', 'at']) {
         const kept = params.get(key);
         if (kept !== null) next.set(key, kept);
       }
@@ -167,10 +179,19 @@ export function BoardPage({
   );
   const [filters, setFilters] = useBoardFilters(filterSearch, writeFilters);
   const scoped = scopeFerret !== null && filters.ferret === scopeFerret;
+  // The big screen's Filters button sits on the toolbar line; its fields open under that line.
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  /** A visit (Tree, Dependencies, Archive): the address only, nothing is remembered. */
   const setView = (next: BoardViewId): void => {
     const nextParams = new URLSearchParams(params);
-    if (next === 'kanban') nextParams.delete('view');
-    else nextParams.set('view', next);
+    nextParams.set('view', next);
+    writeParams(nextParams);
+  };
+  /** Board, List or Table chosen: remembered for this device, and the address's own view is dropped so the choice is what shows. */
+  const chooseBase = (next: BoardBase): void => {
+    viewMemory.set(next);
+    const nextParams = new URLSearchParams(params);
+    nextParams.delete('view');
     writeParams(nextParams);
   };
   const setLane = (laneId: string): void => {
@@ -178,32 +199,39 @@ export function BoardPage({
     nextParams.set('at', laneId);
     writeParams(nextParams);
   };
-  const setWindow = (next: SummaryWindow): void => {
-    const nextParams = new URLSearchParams(params);
-    if (next === DEFAULT_SUMMARY_WINDOW) nextParams.delete('window');
-    else nextParams.set('window', next);
-    writeParams(nextParams);
-  };
 
-  // The page's own read: what is open. The Archive keeps it for the header's numbers.
+  const table = view === 'table';
+  const [choices, setChoices] = useState(readTableChoices);
+  const chooseRows = (next: TableChoices): void => {
+    keepTableChoices(next);
+    setChoices(next);
+  };
+  // The page's own read: what is open. The Archive keeps it for the header's numbers. The Table reads private tasks as well: its own "Asked by me"
+  // decides what is drawn, and a question on a private one is never hidden.
   const openFilters = useMemo<BoardFilters>(
-    () => (archive ? { ...filters, state: 'open' } : filters),
-    [archive, filters],
+    () => (archive ? { ...filters, state: 'open' } : table ? { ...filters, agents: true } : filters),
+    [archive, filters, table],
   );
   // A page at a time: a phone reads the one lane under its strip (25 tasks), a desktop each lane that holds any (50).
-  const atLane = params.get('at');
+  const atLane = readableLane(params.get('at'), openFilters.state);
+  // The lane under the strip narrows the read ONLY where that strip stands (the Board on a phone): the List and every other view read every lane,
+  // so a lane left in the address never hides what waits for the owner. The address keeps it, and the Board comes back on its lane.
+  const laneStands = phone && view === 'kanban' && atLane !== null;
   const pageScope = useMemo(
     () => ({
-      limit: phone ? PHONE_PAGE : DESKTOP_PAGE,
-      ...(phone && atLane !== null ? { laneIds: [atLane] } : {}),
+      limit: phone && !table ? PHONE_PAGE : DESKTOP_PAGE,
+      ...(laneStands && atLane !== null ? { laneIds: [atLane] } : {}),
     }),
-    [phone, atLane],
+    [phone, table, laneStands, atLane],
   );
   const board = useBoard(store, machines, openFilters, { scope: pageScope });
   // The Archive's two extra reads; an empty machine list reads nothing.
-  const wantClosed = (archive && filters.state !== 'dropped') || view === 'list';
+  const wantClosed = (archive && filters.state !== 'dropped') || view === 'list' || (table && choices.status === DONE);
   const wantDropped = archive && filters.state !== 'closed';
-  const closedFilters = useMemo<BoardFilters>(() => ({ ...filters, state: 'closed' }), [filters]);
+  const closedFilters = useMemo<BoardFilters>(
+    () => ({ ...filters, state: 'closed', ...(table ? { agents: true } : {}) }),
+    [filters, table],
+  );
   const droppedFilters = useMemo<BoardFilters>(() => ({ ...filters, state: 'dropped' }), [filters]);
   const archiveScope = useMemo(() => ({ limit: phone ? PHONE_PAGE : DESKTOP_PAGE }), [phone]);
   const closed = useBoard(store, wantClosed ? machines : NO_MACHINES, closedFilters, { scope: archiveScope });
@@ -214,44 +242,46 @@ export function BoardPage({
   const now = useNow(fixedNow);
   const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
 
+  const model = board.model;
+  // Every project the machines are known to have keeps its place, also with no task in what was read.
+  const kanbanModel = useMemo(() => {
+    if (view !== 'kanban') return model;
+    const known = board.machines.map(read => ({
+      daemonId: read.daemonId,
+      name: read.machine,
+      // A machine that has not answered holds tasks the page cannot see: no row for it, never "0 tasks".
+      listed: read.status === 'ready' ? (projects.get(read.daemonId)?.projects ?? []).map(project => project.id) : null,
+      lanes: read.lanes,
+    }));
+    return withKnownProjects(model, known, openFilters, phone);
+  }, [phone, view, model, board.machines, openFilters, projects]);
+
+  const unnamed = useMemo(
+    () =>
+      unnamedProjects(
+        [...kanbanModel.groups, ...closed.model.groups, ...dropped.model.groups],
+        (daemonId, projectId) => {
+          const state = projects.get(daemonId);
+          return state?.projects != null || state?.keptNames.some(kept => kept.id === projectId) === true;
+        },
+      ),
+    [kanbanModel, closed.model, dropped.model, projects],
+  );
   const projectNames = useMemo(() => {
-    const byId = new Map<string, string>();
+    const byId = new Map<string, string>([[UNFILED_PROJECT_ID, 'Unfiled'], ...unnamed]);
     for (const state of projects.values())
-      for (const project of state.projects ?? []) byId.set(project.id, project.name);
+      for (const project of state.projects ?? state.keptNames) byId.set(project.id, project.name);
     return byId;
-  }, [projects]);
+  }, [projects, unnamed]);
   const projectName = useCallback(
     (group: BoardGroupOf): string => projectNames.get(group.projectId) ?? group.projectId.slice(0, 8),
     [projectNames],
   );
 
-  const model = board.model;
-  // Empty desktop projects keep their fixed headings; phone lane selection remains the board model's.
-  const kanbanModel = useMemo(() => {
-    if (phone || view !== 'kanban') return model;
-    const groups = [...model.groups];
-    for (const { connection, name } of machines) {
-      if (filters.machine !== null && filters.machine !== connection.daemonId) continue;
-      // A machine that has not answered holds tasks the page cannot see: no row for it, never "0 tasks".
-      if (board.machines.find(read => read.daemonId === connection.daemonId)?.status !== 'ready') continue;
-      for (const project of projects.get(connection.daemonId)?.projects ?? []) {
-        if (filters.project !== null && filters.project !== project.id) continue;
-        if (groups.some(group => group.daemonId === connection.daemonId && group.projectId === project.id)) continue;
-        groups.push({
-          key: JSON.stringify([connection.daemonId, project.id]),
-          daemonId: connection.daemonId,
-          machine: name,
-          projectId: project.id,
-          lanes: WORK_LANES.map(lane => ({ ...lane, cards: [], total: 0, more: false })),
-        });
-      }
-    }
-    return { ...model, groups };
-  }, [phone, view, model, machines, board.machines, filters.machine, filters.project, projects]);
   // Each view's own reads: the Archive reads closed and dropped, the List adds closed, the rest read the board.
   const claimNoPublic = mayClaimNoPublicTasks({
     privateShown: showsAgents(filters),
-    oneLane: phone && !archive && atLane !== null,
+    oneLane: laneStands,
     reads: archive
       ? [...(wantClosed ? [closed] : []), ...(wantDropped ? [dropped] : [])]
       : view === 'list'
@@ -292,12 +322,18 @@ export function BoardPage({
         closed.loadMoreAll();
       },
       moreAny: model.groups.some(group => group.lanes.some(lane => lane.more)),
-      hrefFor: task => boardTaskPath(task.daemonId, task.task.id),
+      // The Board has no side column: a wide press goes to the chat of the task's ferret with the task open beside it. A phone, and a task
+      // whose ferret this machine no longer lists, get the task's own page.
+      hrefFor: ({ task }) => {
+        const ferret = task.assignee ?? task.owner;
+        return phone || !callsigns.has(ferret) ? taskPagePath(task.id) : taskBesidePath(task.id, ferret);
+      },
       onNavigate,
       places,
     }),
     [
       names,
+      callsigns,
       now,
       model.multiMachine,
       model.groups,
@@ -321,7 +357,7 @@ export function BoardPage({
   );
   const archiveShown = archivePage(archiveAll, archivePages);
 
-  const choices = useMemo(() => {
+  const fieldChoices = useMemo(() => {
     const ferrets = new Map<string, string>();
     for (const task of model.cards) {
       for (const id of [task.task.owner, task.task.assignee]) {
@@ -338,33 +374,6 @@ export function BoardPage({
       lanes: laneNames(model),
     };
   }, [model, projects, machines, names]);
-
-  const detailMachine =
-    openTask === null ? undefined : machines.find(machine => machine.connection.daemonId === openTask.daemonId);
-  // The open task's sub-cards are in its detail whether or not the board shows them, open or closed: a read of its
-  // machine with every state and every sub-card in, which only an open task pays for.
-  const detailMachines = useMemo(() => (detailMachine === undefined ? NO_MACHINES : [detailMachine]), [detailMachine]);
-  const detailFilters = useMemo<BoardFilters>(() => ({ ...NO_BOARD_FILTERS, state: 'all', agents: true }), []);
-  const detailScope = useMemo(() => (openTask === null ? {} : { parent: openTask.taskId }), [openTask]);
-  const detailRead = useBoard(store, detailMachines, detailFilters, { beat: false, scope: detailScope });
-  const detailPlaces = useMemo(() => taskPlaces(detailRead.model), [detailRead.model]);
-  const siblings = useMemo(() => {
-    if (openTask === null) return [];
-    // The open task's children, and the task itself when a page the board has read holds it (its "running on" comes from there).
-    const own = [...model.cards, ...closed.model.cards, ...dropped.model.cards].find(
-      task => task.daemonId === openTask.daemonId && task.task.id === openTask.taskId,
-    );
-    return [...(own === undefined ? [] : [own]), ...detailRead.model.cards]
-      .filter(task => task.daemonId === openTask.daemonId)
-      .map(task => ({
-        task: task.task,
-        laneName: (places.get(task.key) ?? detailPlaces.get(task.key))?.laneName ?? task.task.laneId,
-        runningOn: task.runningOn,
-      }));
-  }, [model.cards, closed.model.cards, dropped.model.cards, detailRead.model.cards, detailPlaces, places, openTask]);
-  const closeDetail = useCallback(() => {
-    if (openTask !== null) onNavigate(boardPath(openTask.daemonId));
-  }, [openTask, onNavigate]);
 
   // A count pressed on a phone opens the matching tasks as a list (pressed again, it lifts the filter).
   const pressCount = (activity: BoardActivityFilter | null): void => {
@@ -393,7 +402,7 @@ export function BoardPage({
     const page = pageRef.current;
     if (page === null || highlight === null || highlight === '') return;
     const tasks = [...page.querySelectorAll<HTMLElement>('[data-task]')].filter(
-      task => task.dataset['task'] === highlight,
+      task => task.getAttribute('data-task') === highlight,
     );
     for (const task of tasks) task.setAttribute('data-highlighted', '');
     tasks[0]?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
@@ -413,78 +422,108 @@ export function BoardPage({
   const hideClosed = filters.state === 'open';
   // Every board is a Work board (the nine lanes): its last lane is Done, and the header says so.
   const finished = 'done';
+  const headCounts = headCountsIn(model.counts, view);
+  // The Table has its own "Asked by me", so "Show private" is not offered beside it.
+  const splitsAgents = model.splitsAgents && !table;
   const reading = board.status === 'loading' || board.status === 'idle';
   const failed = board.status === 'error';
+  // A phone's strip stands whatever the read of its one lane came to: it is the way to the other lanes.
+  const stripStands = phone && view === 'kanban' && kanbanModel.groups.length > 0;
+  // A file another version of Ferretry wrote is not damaged: the daemon says so, and so does the page, instead of "try again".
+  const newerFile = failed && board.machines.some(machine => machine.error === NEWER_FILE_WORDS);
 
   return (
-    <section aria-label="Board" className="fy-board" data-phone={phone ? '' : undefined} data-view={view} ref={pageRef}>
-      <header className="fy-board__head">
-        {phone ? null : <h1 className="fy-board__title">Board</h1>}
-        <nav aria-label="Board views" className="fy-board__views">
-          {BOARD_VIEWS.map(option => (
-            <button
-              aria-current={view === option ? 'page' : undefined}
-              className="fy-board__view"
-              data-view-tab={option}
-              key={option}
-              onClick={() => setView(option)}
-              title={BOARD_VIEW_HINT[option]}
-              type="button"
-            >
-              {BOARD_VIEW_LABEL[option]}
-            </button>
-          ))}
-        </nav>
-        {phone ? null : <div className="fy-board__tools">{scopeToggle}</div>}
-      </header>
-      <p className="fy-board__hint" data-board-hint={view}>
-        {BOARD_VIEW_HINT[view]}
-      </p>
+    <section
+      aria-label="Board"
+      className="fy-board"
+      data-phone={phone ? '' : undefined}
+      data-pinned={pinProject === null ? undefined : ''}
+      data-view={view}
+      ref={pageRef}
+    >
+      {/* ONE toolbar line. Each view's own words are its tab's tooltip (the sentence under the tabs is gone). */}
       {phone ? (
         <div className="fy-board__phone-bar">
+          <BoardViewSwitch base={boardBaseIn(remembered, phone)} onBase={chooseBase} onOther={setView} view={view} />
+          {scopeToggle}
+          {table ? null : (
+            <BoardCountsBar
+              activity={filters.activity}
+              counts={headCounts}
+              finished={finished}
+              onActivity={pressCount}
+              onOpenArchive={() => setView('archive')}
+            />
+          )}
           <BoardFilterSheet
             archive={archive}
-            choices={choices}
+            choices={fieldChoices}
             filters={filters}
             onChange={next => setFilters(next)}
             pinnedProject={pinProject}
             quietFerret={scopeFerret}
-            splitsAgents={model.splitsAgents}
-          />
-          {scopeToggle}
-          <BoardCountsBar
-            activity={filters.activity}
-            counts={model.counts}
-            finished={finished}
-            onActivity={pressCount}
-            onOpenArchive={() => setView('archive')}
+            splitsAgents={splitsAgents}
           />
         </div>
       ) : (
         <>
-          <BoardCountsBar
-            activity={filters.activity}
-            counts={model.counts}
-            finished={finished}
-            onActivity={pressCount}
-            onOpenArchive={() => setView('archive')}
-          />
-          <BoardFilterBar
-            archive={archive}
-            choices={choices}
-            defaultOpen={false}
-            filters={filters}
-            onChange={next => setFilters(next)}
-            pinnedProject={pinProject}
-            quietFerret={scopeFerret}
-            splitsAgents={model.splitsAgents}
-          />
+          <header className="fy-board__head">
+            {/* Inside a project the project page's own tab already says "Board" (J1): the title is for screen readers only there. */}
+            <h1 className={pinProject === null ? 'fy-board__title' : 'sr-only'}>Board</h1>
+            <BoardViewSwitch base={boardBaseIn(remembered, phone)} onBase={chooseBase} onOther={setView} view={view} />
+            <div className="fy-board__tools">
+              {table ? null : (
+                <BoardCountsBar
+                  activity={filters.activity}
+                  counts={headCounts}
+                  finished={finished}
+                  onActivity={pressCount}
+                  onOpenArchive={() => setView('archive')}
+                />
+              )}
+              {scopeToggle}
+              <BoardFilterToggle
+                filters={filters}
+                onChange={next => setFilters(next)}
+                onToggle={() => setFiltersOpen(open => !open)}
+                open={filtersOpen}
+                pinnedProject={pinProject}
+                quietFerret={scopeFerret}
+                splitsAgents={splitsAgents}
+              />
+            </div>
+          </header>
+          {filtersOpen ? (
+            <BoardFilterPanel
+              archive={archive}
+              choices={fieldChoices}
+              filters={filters}
+              onChange={next => setFilters(next)}
+              pinnedProject={pinProject}
+              splitsAgents={splitsAgents}
+            />
+          ) : null}
         </>
       )}
+      {board.machines.map(machine =>
+        machine.heldAt === null ? null : (
+          <StaleMark
+            className="py-1"
+            key={machine.daemonId}
+            missing={`What changed on ${machine.machine} since then is not here yet.${unnamed.size === 0 ? '' : ' Some project names were not kept on this device.'}`}
+            now={now}
+            refreshed={false}
+            savedAt={machine.heldAt}
+          />
+        ),
+      )}
       {board.machines
-        .filter(machine => machine.status === 'error')
+        .filter(machine => machine.status === 'error' && !(newerFile && machine.error === NEWER_FILE_WORDS))
         .map(machine => {
-          const said = `${machine.machine} did not answer: ${machine.error ?? 'unreachable'}`;
+          const said =
+            machine.error === NEWER_FILE_WORDS
+              ? `${machine.machine}: ${NEWER_FILE_WORDS}`
+              : `${machine.machine} did not answer: ${machine.error ?? 'unreachable'}`;
           const key = `${machine.daemonId}:${said}`;
           if (dismissedErrors.has(key)) return null;
           return (
@@ -498,16 +537,17 @@ export function BoardPage({
             </BoardNotice>
           );
         })}
-      {reading && model.cards.length === 0 ? (
-        <Loading kind="page" label="Reading the board…" />
-      ) : failed ? (
+      {failed ? (
         <p className="fy-board__empty" role="alert">
-          The board could not be read.{' '}
+          {newerFile ? NEWER_FILE_WORDS : 'The board could not be read.'}{' '}
           <button className="fy-board__retry" onClick={board.refresh} type="button">
             Try again
           </button>
         </p>
-      ) : view === 'kanban' ? (
+      ) : null}
+      {reading && model.cards.length === 0 && !stripStands ? (
+        <Loading kind="page" label="Reading the board…" />
+      ) : failed && (newerFile || !stripStands) ? null : view === 'kanban' ? (
         kanbanModel.groups.length === 0 ? (
           filters.project === null ? (
             <div className="fy-board__empty-state">
@@ -520,6 +560,7 @@ export function BoardPage({
               <BoardProject
                 count={0}
                 focus={projectFocus}
+                headed={pinProject === null}
                 machine={null}
                 name={projectNames.get(filters.project) ?? filters.project.slice(0, 8)}
                 projectId={filters.project}
@@ -530,21 +571,29 @@ export function BoardPage({
             </div>
           )
         ) : phone ? (
-          <PhoneKanban
-            at={params.get('at')}
-            env={env}
-            hideClosed={hideClosed}
-            model={model}
-            onLane={setLane}
-            projectName={projectName}
-            focus={projectFocus}
-          />
+          <>
+            {/* On one lane the lane says it is empty; only a read of every lane can say so of the board. */}
+            {model.cards.length === 0 && atLane === null && !reading && !failed ? (
+              <p className="fy-board__empty">{env.emptyState ?? 'No tasks match.'}</p>
+            ) : null}
+            <PhoneKanban
+              at={atLane}
+              env={env}
+              hideClosed={hideClosed}
+              model={kanbanModel}
+              onLane={setLane}
+              projectName={projectName}
+              focus={projectFocus}
+              headed={pinProject === null}
+            />
+          </>
         ) : (
           <>
             {model.cards.length === 0 ? <p className="fy-board__empty">{env.emptyState ?? 'No tasks match.'}</p> : null}
             <KanbanView
               env={env}
               focus={projectFocus}
+              headed={pinProject === null}
               hideClosed={hideClosed}
               model={kanbanModel}
               projectName={projectName}
@@ -552,13 +601,24 @@ export function BoardPage({
           </>
         )
       ) : view === 'list' ? (
-        <TableView
+        <BoardList
+          boardKey={pinProject ?? 'all'}
           closed={closed.model}
           env={env}
+          filtered={activeFilterCount(filters) > 0}
+          closedFailed={closed.status === 'error'}
           loading={closed.status === 'loading'}
           model={model}
-          onWindow={setWindow}
-          window={window}
+          onClearFilter={() => setFilters(NO_BOARD_FILTERS)}
+        />
+      ) : table ? (
+        <TaskTable
+          choices={choices}
+          env={env}
+          failed={closed.status === 'error'}
+          loading={closed.status === 'loading'}
+          models={choices.status === DONE ? [model, closed.model] : [model]}
+          onChoose={chooseRows}
         />
       ) : view === 'tree' ? (
         <TreeView env={env} model={model} />
@@ -578,20 +638,6 @@ export function BoardPage({
           remaining={archiveShown.remaining}
           shown={archiveShown.shown}
           total={archiveAll.length}
-        />
-      )}
-      {openTask === null || detailMachine === undefined ? null : (
-        <BoardDetail
-          machine={detailMachine}
-          names={names}
-          now={now}
-          onClose={closeDetail}
-          onNavigate={onNavigate}
-          phone={phone}
-          projectName={id => projectNames.get(id) ?? id.slice(0, 8)}
-          siblings={siblings}
-          store={store}
-          taskId={openTask.taskId}
         />
       )}
     </section>

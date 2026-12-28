@@ -157,15 +157,33 @@ async function attemptSignIn(
   return { kind: 'failed', flow, device: isHarnessKey(flow, 'codex') && !linked };
 }
 
+/**
+ * Reads what a person pastes, without showing it: a code or an address with one in it opens the login until it is used, and
+ * an echo would leave it in the scrollback. A read that is broken off (Ctrl-C) stops the sign-in too, then goes on failing.
+ */
+async function pasted(
+  deps: LoginsCommandDeps,
+  flow: HarnessLoginFlow,
+  read: NonNullable<LoginsCommandDeps['promptHidden']>,
+  question: string,
+): Promise<string> {
+  try {
+    return ((await read(question)) ?? '').trim();
+  } catch (error) {
+    await cancelQuietly(deps, flow.flowId);
+    throw error;
+  }
+}
+
 /** Ask for the code the provider's page shows, and hand it to the waiting harness. */
 async function submitCode(deps: LoginsCommandDeps, flow: HarnessLoginFlow): Promise<HarnessLoginFlow | undefined> {
-  if (deps.prompt === undefined) {
+  if (deps.prompt === undefined || deps.promptHidden === undefined) {
     await cancelQuietly(deps, flow.flowId);
     throw new LoginsCommandError(
       'Claude Code sign-in needs a person to paste a code, so it cannot run without a terminal. Run it in a terminal, or sign in from the browser.',
     );
   }
-  const code = (await deps.prompt.ask('Paste the code the page shows:')).trim();
+  const code = await pasted(deps, flow, deps.promptHidden, 'Paste the code the page shows (it is not shown here): ');
   if (code === '') {
     await cancelQuietly(deps, flow.flowId);
     deps.out.error('No code was given, so the sign-in was stopped.');
@@ -192,13 +210,18 @@ async function submitCode(deps: LoginsCommandDeps, flow: HarnessLoginFlow): Prom
  * machine itself — so that is read back before it is called a failure.
  */
 async function submitAddress(deps: LoginsCommandDeps, flow: HarnessLoginFlow): Promise<HarnessLoginFlow | undefined> {
-  if (deps.prompt === undefined) {
+  if (deps.prompt === undefined || deps.promptHidden === undefined) {
     await cancelQuietly(deps, flow.flowId);
     throw new LoginsCommandError(
       'This Codex sign-in needs a person to paste an address, so it cannot run without a terminal. Run it in a terminal, or sign in from the browser.',
     );
   }
-  const address = (await deps.prompt.ask('Paste the address of the page that did not load:')).trim();
+  const address = await pasted(
+    deps,
+    flow,
+    deps.promptHidden,
+    'Paste the address of the page that did not load (it is not shown here): ',
+  );
   if (address === '') {
     await cancelQuietly(deps, flow.flowId);
     deps.out.error('No address was given, so the sign-in was stopped.');

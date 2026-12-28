@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { askQuestion, daemonNotices, wardenAsks } from '../support/asks.ts';
 import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
+import { ferretStanding, governedDeviceStanding } from '@ferretry/core-gate/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { ApiRequest, CallContext, ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import { WardenFlagSchema } from '../../contract/index.ts';
@@ -167,6 +168,48 @@ describe('the warden over the ports it is handed', () => {
       },
     );
   });
+
+  for (const [method, path, body] of [
+    ['PATCH', '/v1/warden/config', { enabled: true, nameJevKey: true }],
+    ['POST', '/v1/warden/jev-key', undefined],
+  ] as const)
+    it(`should ask a paired device for its passkey before ${method} ${path} names the key, and write nothing`, async () => {
+      // Arrange
+      let writes = 0;
+      const { subsystem } = warden();
+      const counted = wardenRoutes(
+        {
+          ...subsystem,
+          updateConfig: async () => (writes++, await subsystem.config()),
+          nameJevKey: async () => (writes++, await subsystem.config()),
+        },
+        new FakeFerrets(),
+      );
+      const route = `${method} ${path}` as 'PATCH /v1/warden/config';
+      const phone = governedDeviceStanding('phone');
+      const proofs: unknown[] = [];
+
+      // Act
+      const asked = await counted[route]({ ...call(method, path, body), ...phone });
+      const afterAsked = writes;
+      const saved = await counted[route]({
+        ...call(method, path, body),
+        ...phone,
+        claimFreshStepUp: ((act: unknown) => (proofs.push(act), true)) as typeof phone.claimFreshStepUp,
+      });
+      const byFerret = await counted[route]({ ...call(method, path, body), ...ferretStanding(ferretId('f1')) });
+
+      // Assert
+      should(asked.status).equal(403);
+      should(json(asked).code).equal('grant_step_up_required');
+      should(json(asked).demand.act).equal('loosen-config');
+      should(afterAsked).equal(0);
+      should(saved.status).equal(200);
+      should(proofs).eql(['loosen-config']);
+      // A ferret is never asked for a passkey here: its save goes to the writer, which holds it.
+      should(byFerret.status).equal(200);
+      should(writes).equal(2);
+    });
 
   it('should refuse to investigate a ferret it does not know', async () => {
     // Arrange

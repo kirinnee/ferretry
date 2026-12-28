@@ -433,7 +433,7 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      // Off is written at once; on is held for the owner by the config judge (a loosening), so this route claims no passkey itself.
+      // Off is written at once; on is a loosening, so the handler asks a paired device for its passkey first (a grant alone admits it).
       route('PUT /v1/accounts/docker-sign-in', {
         minimum: 'operator',
         caller: 'person',
@@ -1178,7 +1178,7 @@ export default definePlugin({
         summary: 'save a new account; type the password with echo off',
         args: [{ name: 'id', help: 'the account’s id: a short name you choose' }],
         options: [
-          { flag: '--label <text>', help: 'the name you read it by, e.g. "sudo on kirin-box"' },
+          { flag: '--label <text>', help: 'the name you read it by, e.g. "sudo on studio-box"' },
           { flag: '--username <text>', help: 'the username (plain text, shown on items)' },
           { flag: '--no-password', help: 'save it without a password for now' },
           { flag: '--domain <host>', help: 'where the sign-in happens, e.g. accounts.google.com (repeatable)' },
@@ -1188,7 +1188,7 @@ export default definePlugin({
           { flag: '--dest <machine>', help: 'terminal: where ssh, scp or sftp go' },
           { flag: '--method <kind>', help: 'how it signs in: password, google, github, microsoft, apple, sso' },
           { flag: '--sso-name <text>', help: 'with --method sso: the provider as its button says it, e.g. Okta' },
-          { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_KIRIN" },
+          { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_SAM" },
         ],
       }),
       verb('account import', {
@@ -1321,7 +1321,7 @@ export default definePlugin({
           { flag: '--dest <machine>', help: 'terminal: where ssh, scp or sftp go' },
           { flag: '--method <kind>', help: 'how it signs in: password, google, github, microsoft, apple, sso' },
           { flag: '--sso-name <text>', help: 'with --method sso: the provider as its button says it, e.g. Okta' },
-          { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_KIRIN" },
+          { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_SAM" },
           {
             flag: '--auto-apply-recipe <on|off>',
             help: "let a ferret's recipe proposal for this sign-in apply without asking",
@@ -1339,7 +1339,7 @@ export default definePlugin({
           { flag: '--dest <machine>', help: 'terminal: REPLACE where ssh, scp or sftp go' },
           { flag: '--method <kind>', help: 'how it signs in: password, google, github, microsoft, apple, sso' },
           { flag: '--sso-name <text>', help: 'with --method sso: the provider as its button says it, e.g. Okta' },
-          { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_KIRIN" },
+          { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_SAM" },
           { flag: '--no-via', help: 'sign in via no account' },
           {
             flag: '--auto-apply-recipe <on|off>',
@@ -1467,7 +1467,7 @@ export default definePlugin({
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
   privacy: {
-    private: ['login-secrets.json', 'accounts.json', 'identity-links.json'],
+    private: ['login-secrets.json', 'accounts.json', 'identity-links.json', 'sign-in-ways.json'],
   },
   data: {
     state: [
@@ -1477,6 +1477,17 @@ export default definePlugin({
       LOGIN_SECRETS.state,
       /** The account → browser-identity graph (W-124): keys, ids and times, never a value. */
       defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
+      /** The way of each site the owner signs in to: addresses and kinds and two dates, never a value (docs/input-requests.md). */
+      // At most 200 ways of 12 steps; a step is an address of at most 300 characters and a kind, so the largest honest file is about
+      // 1 MiB: the cap is twice that and stops anything else from growing the file.
+      defineState({
+        name: 'sign-in-ways',
+        path: 'sign-in-ways.json',
+        store: 'json',
+        maxBytes: 2 * 1024 * 1024,
+        format: 1,
+        mode: 0o600,
+      }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
     ],

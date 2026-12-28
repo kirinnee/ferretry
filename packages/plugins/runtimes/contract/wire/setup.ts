@@ -102,8 +102,10 @@ export type ToolInstallResult = z.infer<typeof ToolInstallResultSchema>;
 
 /**
  * What a running install is doing, per tool: `GET /v1/runtimes/machine/tools/install/progress`. `how` is the one plain line of what the
- * installer really does (its own sentence, or the manager command); `stage` is the step it is on; `sentence` is why it failed. No path,
- * no manager output and no byte count: the installers report none.
+ * installer really does (its own sentence, or the manager command); `stage` is the step it is on; `sentence` is why it failed.
+ * `bytes` is the download in progress, counted by the daemon itself: ONLY while `stage` is "installing", and only for a program Ferretry
+ * downloads from a pinned address, where the size is pinned beforehand (a program an installer or a package manager fetches reports none).
+ * An absent `bytes` means "not known", never zero. No path and no manager output.
  */
 export const ToolInstallProgressSchema = z.strictObject({
   running: z.boolean(),
@@ -114,6 +116,9 @@ export const ToolInstallProgressSchema = z.strictObject({
         how: NonEmptyStringSchema,
         stage: z.enum(['waiting', 'installing', 'checking', 'done', 'failed']),
         sentence: z.string().max(400).optional(),
+        bytes: z
+          .strictObject({ received: z.number().int().nonnegative(), total: z.number().int().positive() })
+          .optional(),
       }),
     )
     .readonly(),

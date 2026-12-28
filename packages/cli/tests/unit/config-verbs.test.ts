@@ -112,6 +112,39 @@ describe('fy config check (V-0190)', () => {
     should(io.stdout().trim()).equal('3 files checked: 0 errors, 0 warnings, 0 waiting for confirmation.');
   });
 
+  it('keeps the lines of a sentence that holds YAML to copy: indentation intact, nothing collapsed, control characters still removed', async () => {
+    const { world: w, io } = world({
+      'GET /v1/config/status': STATUS({
+        issues: [
+          {
+            path: 'logins/walk-2.yaml',
+            severity: 'warning',
+            message:
+              'This limit is not in effect. Limits live in config/usage.yaml:\nbudgets:\n  walk-2:\n    daily: { hard: 10.50 }\u001b[31m',
+            fix: 'move it',
+          },
+        ],
+      }),
+    });
+    should(await runFy(['config', 'check'], w)).equal(0);
+    should(io.stdout()).containEql(
+      'logins/walk-2.yaml warning: This limit is not in effect. Limits live in config/usage.yaml:\n    | budgets:\n    |   walk-2:\n    |     daily: { hard: 10.50 } [31m\n  fix: move it',
+    );
+  });
+
+  it('a continued line that imitates one of ours stays behind the mark', async () => {
+    const { world: w, io } = world({
+      'GET /v1/config/status': STATUS({
+        issues: [
+          { path: 'logins/x.yaml', severity: 'warning', message: 'first\nwarden.yaml:3:5 error: pretend', fix: 'f' },
+        ],
+      }),
+    });
+    should(await runFy(['config', 'check'], w)).equal(0);
+    should(io.stdout()).containEql('logins/x.yaml warning: first\n    | warden.yaml:3:5 error: pretend\n  fix: f');
+    should(io.stdout()).not.containEql('\nwarden.yaml:3:5 error');
+  });
+
   it('should list each problem as path:line:col with its fix, and exit 1 on an error', async () => {
     const { world: w, io } = world({
       'GET /v1/config/status': STATUS({
@@ -409,7 +442,7 @@ describe('fy config confirm (V-0191)', () => {
     should(none.io.stdout()).equal('Nothing is waiting for your confirmation.\n');
   });
 
-  it('should end a held ElevenLabs change in ONE full stop, not two, before "It is in effect now."', async () => {
+  it('should end a held ElevenLabs change in ONE full stop, not two, before "It is saved"', async () => {
     // The voice plugin's own entry for turning ElevenLabs on (its cost sentence without the final stop), as the daemon holds it.
     const sentence =
       'turning on ElevenLabs to read a ferret’s spoken lines aloud. ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat';
@@ -420,7 +453,9 @@ describe('fy config confirm (V-0191)', () => {
     });
     // No terminal in this fake world: the etag that was read is given, as a script would (docs/config-files.md).
     should(await runFy(['config', 'confirm', 'voice.yaml', '--etag', 'e1'], w)).equal(0);
-    should(io.stdout()).endWith(`Confirmed voice.yaml: ${sentence}. It is in effect now.\n`);
+    should(io.stdout()).endWith(
+      `Confirmed voice.yaml: ${sentence}. It is saved; what it names takes hold when the daemon or a ferret next reads it: a daemon restart or the next launch may be needed.\n`,
+    );
     should(io.stdout()).not.containEql('..');
   });
 
@@ -436,7 +471,9 @@ describe('fy config confirm (V-0191)', () => {
     });
     // No terminal in this fake world: the etag that was read is given, as a script would (docs/config-files.md).
     should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', 'e1'], w)).equal(0);
-    should(io.stdout()).endWith('Confirmed warden.yaml: the Warden may act alone. It is in effect now.\n');
+    should(io.stdout()).endWith(
+      'Confirmed warden.yaml: the Warden may act alone. It is saved; what it names takes hold when the daemon or a ferret next reads it: a daemon restart or the next launch may be needed.\n',
+    );
     const post = transport.sent.find(request => request.method === 'POST');
     should(post?.body).eql({ path: 'warden.yaml', etag: 'e1' });
   });

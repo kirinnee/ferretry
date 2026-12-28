@@ -76,7 +76,8 @@ describe('IndexedDbAgendaOutboxBackend', () => {
     await backend.put(entry('a'));
     fake.rows.set('old', { ...entry('old'), format: 0 });
     fake.rows.set('junk', 'text');
-    expect((await backend.all()).map(item => item.id)).toEqual(['a']);
+    fake.rows.set('round', { ...entry('round'), format: 2 });
+    expect((await backend.all()).map(item => item.id)).toEqual(['a', 'round']);
   });
 
   test('has no backend where IndexedDB is missing, or reading it throws', () => {

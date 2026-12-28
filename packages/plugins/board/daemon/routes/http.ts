@@ -1,7 +1,8 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import { CAPABILITIES, callerIsAgent, parseActor } from '@ferretry/core-gate/contract';
+import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
+import { CAPABILITIES, callerIsAgent, describeGrantRefusal, parseActor } from '@ferretry/core-gate/contract';
 import type { ZodType } from 'zod';
-import { BOARD_UNAVAILABLE_MESSAGE, BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
+import { BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
 import { BoardSwitchUnavailableError } from '../lib/projects/index.ts';
 import type { BoardErrorCode } from '../../contract/index.ts';
 
@@ -20,10 +21,14 @@ const BOARD_ERROR_STATUS: Readonly<Record<BoardErrorCode, number>> = {
 };
 
 /** The first route-level fact: a body that is not the schema is a 400 naming what is wrong. */
-export async function parseBody<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
+export async function parseBody<T>(
+  call: Pick<CallContext, 'request'>,
+  schema: ZodType<T>,
+  maxBytes?: number,
+): Promise<T> {
   let raw: unknown;
   try {
-    const text = await call.request.text();
+    const text = await call.request.text(maxBytes);
     raw = text === '' ? {} : JSON.parse(text);
   } catch {
     throw new ApiError(400, 'the request body is not JSON', 'invalid');
@@ -72,6 +77,19 @@ export const boardCaller = (call: Pick<CallContext, 'actor' | 'credential' | 'go
   throw new ApiError(403, 'only a ferret in its own pane or the owner may write to the board', 'forbidden');
 };
 
+/**
+ * Who gives the yes to a plan or says "more rounds": the Board's two answers. They ask the right every answering door asks (`ANSWER_RIGHT`: the
+ * grant, never a passkey), here because the route's demand cannot name it. A device without it is refused in words it can read; one that has it
+ * answers as the owner, also where a move of a task would still ask for a passkey.
+ */
+export const boardAnswerer = (call: Pick<CallContext, 'actor' | 'credential' | 'governance'>): BoardCaller => {
+  const caller = boardCaller(call);
+  if (caller.kind !== 'owner' || caller.via === 'admin-token' || call.governance?.governed !== true) return caller;
+  const { refusal } = call.governance.decide(ANSWER_RIGHT);
+  if (refusal !== 'granted') throw new ApiError(403, describeGrantRefusal(ANSWER_RIGHT, refusal, 'fy'), 'forbidden');
+  return { kind: 'owner' };
+};
+
 /** Re-raises a board refusal in the API's own terms; anything else propagates as the defect it is. */
 export const reraiseBoardError = (error: unknown): never => {
   if (error instanceof BoardError) {
@@ -83,7 +101,7 @@ export const reraiseBoardError = (error: unknown): never => {
       error.allowed.length === 0 ? undefined : { allowed: error.allowed },
     );
   }
-  if (error instanceof BoardUnavailableError) throw new ApiError(503, BOARD_UNAVAILABLE_MESSAGE, 'unavailable');
+  if (error instanceof BoardUnavailableError) throw new ApiError(503, error.message, 'unavailable');
   if (error instanceof BoardSwitchUnavailableError) throw new ApiError(503, error.message, error.code);
   throw error;
 };

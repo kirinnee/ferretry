@@ -11,6 +11,7 @@ import {
   type AnalyticsRunning,
   analyticsGroupSortKey,
   compareAnalyticsRawSessions,
+  costFloorReason,
   type ParsedAnalyticsQuery,
 } from '../../../contract/index.ts';
 import { parseAnalyticsQuery } from './query.ts';
@@ -220,6 +221,7 @@ function aggregate(
       ]),
     ) as { readonly [K in AnalyticsMeasureKey]: AnalyticsMeasure };
     const costGaps = costGapCounts(group.rows);
+    const costFloors = costFloorCounts(group.rows);
     return {
       labels: group.labels,
       sessions,
@@ -230,8 +232,20 @@ function aggregate(
       },
       ...measures,
       ...(costGaps === undefined ? {} : { costGaps }),
+      ...(costFloors === undefined ? {} : { costFloors }),
     };
   });
+}
+
+/** Why each session whose cost is only a floor says so, counted per reason; undefined when every cost is exact. */
+function costFloorCounts(rows: readonly AnalyticsRawSession[]): Record<string, number> | undefined {
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    const reason = costFloorReason(row);
+    if (reason === undefined || row.equivalentApiCostUsdMicros === null) continue;
+    counts[reason] = (counts[reason] ?? 0) + 1;
+  }
+  return Object.keys(counts).length === 0 ? undefined : counts;
 }
 
 /** Why each session without a cost has none, counted per reason; undefined when every session priced. */
@@ -345,6 +359,9 @@ export function queryAnalyticsRecords(
       allSessions: true as const,
       indexed: options.running === undefined ? options.index.sessions : records.length,
       matched: matched.length,
+      countedOldWay: matched.filter(record => record.countedOldWay === true).length,
+      oldWayKept: matched.filter(record => record.countedOldWay === true && record.keepsOldPrice === true).length,
+      atLeast: matched.filter(record => record.atLeast === true).length,
       keepsOldPrice: matched.filter(record => record.keepsOldPrice === true).length,
       ...(window === undefined
         ? {}

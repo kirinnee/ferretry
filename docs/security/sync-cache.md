@@ -46,5 +46,5 @@ characters at most, masked as the machine masks any read). **A folder is a path 
 everything else**; the only thing in the clear is the row's hashed name. The copy **stays drawn while the machine is
 locked**, because the page already draws a held read on a locked machine and nothing in a copy can be acted on: every act
 (open a menu's act, pin, restart) is still a request the machine refuses until it is unlocked, and the list says "Locked.
-Unlock to update." beside it. A device the machine refuses the stream to (a limited device, an older machine) asks for
+Unlock to see your ferrets." beside it. A device the machine refuses the stream to (a limited device, an older machine) asks for
 the list the way it always did, and that is decided once per page and again only on a retry or when its standing changes.

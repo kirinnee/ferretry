@@ -122,7 +122,7 @@ describe('fy tool add', () => {
     await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal' });
     out.length = 0;
     expect(
-      await run('tool add', ['aws'], { project: 'liftoff-infra', as: 'work', 'skip-sign-in': true, json: true }),
+      await run('tool add', ['aws'], { project: 'office-infra', as: 'work', 'skip-sign-in': true, json: true }),
     ).toBe(0);
     expect(JSON.parse(out.join(''))).toMatchObject({
       install: { label: 'aws · work', signIn: 'skipped' },
@@ -500,7 +500,7 @@ describe('fy tool update and undo', () => {
     expect(await run('tool update', ['jq'], { to: rev, seen: '0'.repeat(16) })).toBe(2);
     expect(await run('tool update', ['jq'], { to: 'c'.repeat(40), seen: mark })).toBe(2);
     expect(err.join('')).toContain('This changed since you looked');
-    updatesAnswer.current = { rows: [row(), row({ project: { id: ID_B, name: 'liftoff-infra' } })] };
+    updatesAnswer.current = { rows: [row(), row({ project: { id: ID_B, name: 'office-infra' } })] };
     offers.current = { [ID_A]: new Error('jq is in two projects; name one with --project') };
     await expect(run('tool update', ['jq'], { to: rev, seen: mark })).rejects.toThrow('name one with --project');
     expect(calls.map(call => call.route)).not.toContain('POST /v1/tools/update');

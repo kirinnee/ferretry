@@ -62,14 +62,36 @@ describe('the repository-files ask', () => {
     expect(text(root, '[data-repo-files-ask]')).toBe('Approved. 1 ferret that was waiting is starting now.');
   });
 
-  it('does not promise a start when no ferret was waiting', async () => {
+  it('offers "Start the waiting ferret" where the files are already approved: it presses the same approve and starts it', async () => {
+    const approved = { state: 'approved', folder: '/w', entries: [hook], digest: DIGEST } as const;
+    const { root, calls } = await draw({
+      [READ]: approved,
+      [APPROVE]: { approval: 'approved', changed: false, resumed: 1 },
+    });
+    expect(text(root, '[data-repo-files-ask]')).toContain('These files are already approved. The ferret can start.');
+    expect(text(root, '[data-repo-files-start]')).toBe('Start the waiting ferret');
+    await click(root, '[data-repo-files-start]');
+    expect(calls.find(call => call.route === APPROVE)?.body).toEqual({ digest: DIGEST });
+    expect(text(root, '[data-repo-files-ask]')).toBe('Approved. 1 ferret that was waiting is starting now.');
+  });
+
+  it('offers no start button to a device that may not approve', async () => {
+    const { root } = await draw(
+      { [READ]: { state: 'approved', folder: '/w', entries: [hook], digest: DIGEST } },
+      { canControl: false },
+    );
+    expect(text(root, '[data-repo-files-ask]')).toContain('already approved');
+    expect(root.querySelector('[data-repo-files-start]')).toBeNull();
+  });
+
+  it('says the ferret starts by itself in a moment (and what to do if it does not) when none started at once', async () => {
     const { root } = await draw({
       [READ]: pending,
       [APPROVE]: { approval: 'approved', changed: true, resumed: 0 },
     });
     await click(root, '[data-repo-files-approve]');
     expect(text(root, '[data-repo-files-ask]')).toBe(
-      'Approved for this repository. No waiting ferret was started just now.',
+      'Approved. The ferret starts by itself in a moment. If it does not, open it and press Resume.',
     );
   });
 

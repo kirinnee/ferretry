@@ -236,6 +236,100 @@ describe('the held page', () => {
     expect(after.readAt).toBeGreaterThanOrEqual(before.readAt ?? Number.POSITIVE_INFINITY);
   });
 
+  it('a 304 after an answer was given here and confirmed gives the item back: the machine says nothing changed, so it still holds it', async () => {
+    const world = askWorld({ '': page([row(1), row(2)]) });
+    const store = new AskStore();
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2']);
+    // Put off here and confirmed (the optimistic hide), then brought back: no read in between, so the machine's list is the held one again.
+    store.settle(D, 'A1');
+    store.confirm(D, 'A1');
+    expect(ids(store)).toEqual(['A2']);
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(world.daemon.asked.filter(each => each.route.startsWith('GET ')).length).toBeGreaterThan(1);
+    expect(ids(store)).toEqual(['A1', 'A2']);
+  });
+
+  it('a 304 keeps an answer that is still on its way hidden (settled, not yet confirmed)', async () => {
+    const world = askWorld({ '': page([row(1), row(2)]) });
+    const store = new AskStore();
+    await store.read(D, world.client(), AGENDA_QUERY);
+    store.settle(D, 'A1');
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A2']);
+  });
+
+  it('a 304 keeps the pages already walked, and still gives the first-page item back', async () => {
+    const world = askWorld({
+      '': page([row(1), row(2)], 'c2'),
+      c2: page([row(3)], null),
+    });
+    const store = new AskStore();
+    await store.read(D, world.client(), AGENDA_QUERY);
+    await store.more(D, world.client(), AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2', 'A3']);
+    store.settle(D, 'A1');
+    store.confirm(D, 'A1');
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2', 'A3']);
+  });
+
+  it('a refresh, then an answer here and its confirm, then a 304: the item is given back', async () => {
+    const world = askWorld({ '': page([row(1), row(2)]) });
+    const store = new AskStore();
+    const client = world.client();
+    store.retain(D, AGENDA_QUERY);
+    await store.read(D, client, AGENDA_QUERY);
+    await store.refresh(D, client);
+    store.settle(D, 'A1');
+    store.confirm(D, 'A1');
+    expect(ids(store)).toEqual(['A2']);
+    await store.read(D, client, AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2']);
+  });
+
+  it('two lists of the same machine both give the item back after an answer here, its confirm and a 304 each', async () => {
+    const world = askWorld({ '': page([row(1), row(2)]) });
+    const store = new AskStore();
+    const client = world.client();
+    await store.read(D, client, AGENDA_QUERY);
+    await store.read(D, client, ME_QUERY);
+    store.settle(D, 'A1');
+    store.confirm(D, 'A1');
+    expect(ids(store, AGENDA_QUERY)).toEqual(['A2']);
+    expect(ids(store, ME_QUERY)).toEqual(['A2']);
+    await store.read(D, client, AGENDA_QUERY);
+    await store.read(D, client, ME_QUERY);
+    expect(ids(store, AGENDA_QUERY)).toEqual(['A1', 'A2']);
+    expect(ids(store, ME_QUERY)).toEqual(['A1', 'A2']);
+  });
+
+  it('after a reset read, a later answer here + confirm + 304 stands for the NEW page only', async () => {
+    const world = askWorld({ '': page([row(1), row(2)], null, { reset: true } as never) });
+    const store = new AskStore();
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2']);
+    store.settle(D, 'A1');
+    store.confirm(D, 'A1');
+    await store.read(D, world.client(), AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2']);
+  });
+
+  it('an item on page two put off here and brought back is there again after refresh() (it reads every page)', async () => {
+    const world = askWorld({ '': page([row(1), row(2)], 'c2'), c2: page([row(3)], null) });
+    const store = new AskStore();
+    const client = world.client();
+    store.retain(D, AGENDA_QUERY);
+    await store.read(D, client, AGENDA_QUERY);
+    await store.more(D, client, AGENDA_QUERY);
+    expect(ids(store)).toEqual(['A1', 'A2', 'A3']);
+    store.settle(D, 'A3');
+    store.confirm(D, 'A3');
+    expect(ids(store)).toEqual(['A1', 'A2']);
+    await store.refresh(D, client);
+    expect(ids(store)).toEqual(['A1', 'A2', 'A3']);
+  });
+
   it('reads again from page one when the machine says reset', async () => {
     const world = askWorld({ '': page([row(1)], null, { reset: true } as never) });
     const store = new AskStore();

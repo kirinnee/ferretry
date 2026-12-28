@@ -5,6 +5,8 @@ import {
   WORK_LANES,
   workBadges,
   workLaneCategory,
+  workLaneStaleAfterMs,
+  STALE_AFTER_MINUTES,
   workLaneOf,
   workLaneOfTask,
   IDLE,
@@ -60,6 +62,11 @@ describe('workLaneOf', () => {
   test('every lane reads as a known category', () => {
     for (const lane of WORK_LANES) expect(LANE_CATEGORIES).toContain(workLaneCategory(lane.id));
     expect(workLaneCategory('done')).toBe('closed');
+    expect(workLaneStaleAfterMs('doing')).toBe(2 * 60 * 60_000);
+    expect(STALE_AFTER_MINUTES.verify).toBeNull();
+    expect(workLaneStaleAfterMs('new')).toBe(3 * 24 * 60 * 60_000);
+    expect(workLaneStaleAfterMs('proving')).toBeNull();
+    expect(workLaneStaleAfterMs('done')).toBeNull();
     expect(workLaneCategory('ready')).toBe('backlog');
   });
 });

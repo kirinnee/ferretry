@@ -94,23 +94,19 @@ secret) bundles the Worker, and the `deploy` job downloads that bundle and publi
 before any step that has the token it checks that the hand-off is exactly the bundle, the configuration and the
 fingerprint, that the configuration holds only allow-listed keys (never a `build` command or a `data_blobs`,
 `wasm_modules` or `text_blobs` entry, which wrangler would run or read with the token in its environment), that it
-publishes `worker.js`, and that it names `ferretry-hosted-relay`. Two pushes build side by side and their deploys
-queue, so a deploy skips (with a `::warning::`, not a green line) when a NEWER run already published. Two edges follow
-from comparing run numbers: re-running an OLD run never rolls the Worker back (it is older than what is serving, so it
-skips; push a revert commit, which builds in a new run, or start a manual `deploy`, which always publishes), and if the
-workflow's run numbers ever restart (the workflow file is deleted and re-created, or the repository is recreated), every
-automatic deploy skips until the new numbers pass the one serving, so start a manual `deploy` once to recover. It
-publishes to the Worker's own
-`workers.dev` origin by default; set the `HOSTED_RELAY_ORIGIN` repository variable to advertise a
-custom origin instead. Manual `enable`, `disable` and `metrics` operations talk to the
-already-deployed control object; they do not deploy a release.
+publishes `worker.js`, and that it names `ferretry-hosted-relay`.
 
-**A deploy drops every live session**: it restarts the Worker and its Durable Objects, so every
-daemon and every browser on the relay reconnects. A push to `main` therefore deploys only when it
-touches the paths the Worker is built from, and only when the built bundle's fingerprint
-(`scripts/ci/relay-bundle-fingerprint.sh`, stamped on each version as its tag) differs from the
-version Cloudflare is serving. The operator secret ships with the deploy (`--secrets-file`) rather
-than as a second version. A manual `deploy` always publishes.
+**Nothing but a person starts a deploy.** A push or a merge to `main` deploys nothing (version 4 and 5.0 share this one Worker), so the
+workflow runs only by `workflow_dispatch`, on `main`. Two runs build side by side and their deploys queue. A by-hand run always publishes (the check that skips a run older than the serving one
+applies only to a run that is not by hand, and none is left), also a RE-RUN of an old run, which would put old Worker code over newer code: never re-run an old run. To go back, put
+the wanted code on `main` and start a new run. It publishes
+to the Worker's own `workers.dev` origin by default; set the `HOSTED_RELAY_ORIGIN` repository variable to advertise a custom origin
+instead. Manual `enable`, `disable` and `metrics` operations talk to the already-deployed control object; they do not deploy a release.
+
+**A deploy drops every live session**: it restarts the Worker and its Durable Objects, so every daemon and every browser on the relay
+reconnects. It publishes only when the built bundle's fingerprint (`scripts/ci/relay-bundle-fingerprint.sh`, stamped on each version as
+its tag) differs from the version Cloudflare is serving, except a manual `deploy`, which always publishes. The operator secret ships with
+the deploy (`--secrets-file`) rather than as a second version.
 
 The operator bearer is a domain-separated digest of the GitHub Cloudflare token, installed as a
 Worker secret, so neither credential is present in this repository or in a browser bundle. **After

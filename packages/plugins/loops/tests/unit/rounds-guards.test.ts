@@ -177,6 +177,30 @@ describe('the lead is told once PER checkpoint, not once per round (R1: 6 / O2)'
     expect(rows.find(row => row.kind.startsWith('wait:'))?.voided).toContain('within a day');
   });
 
+  test('what is owed to a lead that has ENDED is not struck out after a day; it stays owed while the lead is ended', async () => {
+    const r = await rig();
+    const reviewer = await toReviewing(r, HEAD_A);
+    await review(r, reviewer, 1, HEAD_A, 'ready');
+    r.fakes.checks = { kind: 'unknown', why: 'rate limited' };
+    r.fakes.wakeRefusals = 1000;
+    await r.ticks(3);
+    // Right after a start the lead is not known yet: nothing is struck out then, whatever the age.
+    r.fakes.leads.delete('fy-lead');
+    r.fakes.rosterComplete = false;
+    r.fakes.advance(25 * 60 * 60_000);
+    await r.ticks(1);
+    expect((await r.ledger.outboxOf('F12')).find(row => row.kind.startsWith('wait:'))?.voided ?? null).toBeNull();
+    r.fakes.leads.add('fy-lead');
+    r.fakes.rosterComplete = true;
+    r.fakes.standings.set('fy-lead', 'ended');
+    await r.ticks(1);
+    const rows = await r.ledger.outboxOf('F12');
+    expect(rows.find(row => row.kind.startsWith('wait:'))?.voided ?? null).toBeNull();
+    await r.ticks(3);
+    const later = await r.ledger.outboxOf('F12');
+    expect(later.find(row => row.kind.startsWith('wait:'))?.voided ?? null).toBeNull();
+  });
+
   test('every distinct outage is told once, each under its own send id', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);

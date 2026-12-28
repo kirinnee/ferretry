@@ -12,6 +12,7 @@ import {
 import { owner, RouteTable, testArrival } from '@ferretry/kernel/testing';
 import { topicRoutes } from '../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../daemon/lib/topics/service.ts';
+import { topicRouteDecls } from '../../topic-route-decls.ts';
 import manifest from '../../../manifest.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 
@@ -62,7 +63,9 @@ const call = async (
   standing: CallStanding | undefined,
   body?: unknown,
 ): Promise<ApiResponse> => {
-  const declared = (manifest.actions?.routes ?? []).filter(route => handlers[route.key] !== undefined);
+  const declared = [...(manifest.actions?.routes ?? []), ...topicRouteDecls].filter(
+    route => handlers[route.key] !== undefined,
+  );
   const table = new RouteTable(declared);
   const request: ApiRequest = {
     method,

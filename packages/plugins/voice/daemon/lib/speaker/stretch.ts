@@ -104,11 +104,12 @@ export function callerStretch(
   windows: readonly ScoredWindow[],
   audio: TurnAudio,
   totalMs: number,
+  t = SPEAKER_THRESHOLDS,
 ): { readonly seconds: number; readonly samples?: Float32Array } | undefined {
-  const ranges = lastRanges(meRanges(windows, totalMs), SPEAKER_THRESHOLDS.stageTwoMaxSeconds);
+  const ranges = lastRanges(meRanges(windows, totalMs, t), t.stageTwoMaxSeconds);
   if (ranges.length === 0) return undefined;
   const seconds = rangesSeconds(ranges);
-  return seconds < SPEAKER_THRESHOLDS.stageTwoMidSeconds ? { seconds } : { seconds, samples: audio.cut(ranges) };
+  return seconds < t.stageTwoMidSeconds ? { seconds } : { seconds, samples: audio.cut(ranges) };
 }
 
 /** The level of audio in dB relative to full scale (RMS of samples in [-1, 1]); silence is -120. */

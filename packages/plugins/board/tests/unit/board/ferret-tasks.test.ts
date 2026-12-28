@@ -1,7 +1,17 @@
 import { describe, it } from 'bun:test';
-import { type BoardProjectId, type Task, MAX_TASK_BRIEF_LENGTH, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
+import {
+  type BoardProjectId,
+  PrLinkSchema,
+  type Task,
+  type TaskId,
+  MAX_TASK_BRIEF_LENGTH,
+  UNFILED_PROJECT_ID,
+} from '../../../contract/index.ts';
 import should from 'should';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
+import { triage } from '../work/fixtures.ts';
+import { MemoryReviewMarks } from '../../support/review-marks.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
 import {
   actorOf,
   askOf,
@@ -9,6 +19,7 @@ import {
   requireValidTask,
   taskFooterLine,
   taskOrigin,
+  bornTitle,
   taskTitle,
   type DelegationRequest,
   ownerDelegation,
@@ -16,10 +27,12 @@ import {
   type FerretTasksPorts,
 } from '../../../daemon/lib/board/index.ts';
 import {
+  AGENT_ASK,
   boardTask,
   FakeFocus,
   FakeParents,
   FakeProjects,
+  LEAD_TASK,
   MemoryBoardStore,
   NOW,
   OTHER_PROJECT,
@@ -28,6 +41,7 @@ import {
   world,
 } from './support.ts';
 
+const AT_WORK: Task['work'] = { kind: 'make', stage: 'work', triage: triage() };
 const BARE_PROJECT = '33333333-3333-4333-8333-333333333333';
 const NAMES: Readonly<Record<string, string>> = {
   [PROJECT]: 'Ferretry',
@@ -46,17 +60,30 @@ interface Options {
   readonly off?: readonly BoardProjectId[];
   /** The board a child started in each folder works on; absent means PROJECT. */
   readonly folders?: Readonly<Record<string, BoardProjectId>>;
+  readonly unreviewed?: FerretTasksPorts['unreviewed'];
   /** Replaces the Work service that starts a task on the quick path. */
   readonly work?: FerretTasksPorts['work'];
+  /** What the board says to a ferret (recorded by the test). */
+  readonly told?: { ferret: string; message: string; key: string }[];
+  /** Replaces what is said to a ferret (a board that cannot reach it). */
+  readonly tell?: NonNullable<FerretTasksPorts['tell']>;
   /** Replaces the lookup of a board's name. */
   readonly nameOf?: FerretTasksPorts['projects']['nameOf'];
+  /** Which tasks a round passed (absent: the done is never judged against the rounds). */
+  readonly reviews?: FerretTasksPorts['reviews'];
+  readonly course?: FerretTasksPorts['course'];
+  /** Whether the ferret only answered a question. */
+  readonly plainAnswer?: FerretTasksPorts['plainAnswer'];
+  /** Whether Loops is on (absent: on). */
 }
 
 const build = (options: Options = {}) => {
   const projectsSource = new FakeProjects(new Map(Object.entries(options.projects ?? {})));
   const focus = new FakeFocus();
   const ports = world({
-    store: new MemoryBoardStore(options.cards ?? []),
+    store: MemoryBoardStore.ofParts(
+      (options.cards ?? []).map(card => (card.ask.text === 'build the board' ? { ...card, ask: AGENT_ASK } : card)),
+    ),
     projects: projectsSource,
     focus,
     ...options.world,
@@ -73,6 +100,7 @@ const build = (options: Options = {}) => {
       serial: ports.serial,
       valid: requireValidTask,
       actorOf: caller => actorOf(caller, ports.names),
+      reviews: new MemoryReviewMarks(),
     },
     service,
   );
@@ -81,14 +109,28 @@ const build = (options: Options = {}) => {
     work: options.work ?? work,
     projectBoards: projectsSource,
     starts: { projectForStart: async ({ cwd }) => options.folders?.[cwd] ?? PROJECT },
-    switches: { isOn: async projectId => !(options.off ?? []).includes(projectId) },
+    switches: {
+      isOn: async projectId => !(options.off ?? []).includes(projectId),
+      takesStarts: async projectId => !(options.off ?? []).includes(projectId),
+    },
     projects: { nameOf: options.nameOf ?? (async projectId => NAMES[projectId] ?? projectId) },
     focus,
     diagnostics: { warn: message => warnings.push(message) },
     bin: 'fy',
+    ...(options.tell === undefined ? {} : { tell: options.tell }),
+    ...(options.told === undefined || options.tell !== undefined
+      ? {}
+      : {
+          tell: async (ferret: string, message: string, key: string) =>
+            void options.told?.push({ ferret, message, key }),
+        }),
     ...(options.adoption === undefined ? {} : { adoption: options.adoption }),
+    ...(options.reviews === undefined ? {} : { reviews: options.reviews }),
+    ...(options.course === undefined ? {} : { course: options.course }),
+    ...(options.plainAnswer === undefined ? {} : { plainAnswer: options.plainAnswer }),
+    ...(options.unreviewed === undefined ? {} : { unreviewed: options.unreviewed }),
   };
-  return { subject: new FerretTasks(tasksPorts), ports, focus, warnings };
+  return { subject: new FerretTasks(tasksPorts), ports, focus, warnings, work };
 };
 
 const stored = (ports: ServiceWorld, id: string): Task => ports.store.cards.get(id) as Task;
@@ -99,6 +141,14 @@ describe('what a start card is called and asks', () => {
     should(taskTitle('board-u7 spawn and signal tasks now please', 'ignored')).equal('board-u7 Spawn and Signal Tasks');
     should(taskTitle(undefined, '# Fix the tunnel credit burst\nmore')).equal('Fix the Tunnel Credit Burst');
     should(taskTitle(undefined, 'You are a ferret.')).match(/^Task [0-9a-z]{4}$/u);
+  });
+
+  it('should never title a task born at a start with the ferret’s own name, the callsign the start event carries', () => {
+    // Act / Assert: the brief's words, else "New work"
+    should(bornTitle('Some of my garden notes have very long titles.')).equal('Some of My Garden Notes');
+    should(bornTitle('You are a ferret.')).equal('New work');
+    // The ferret's own title (`--name`) comes first, never its callsign.
+    should(bornTitle('Some of my garden notes have long titles.', 'Slug length limit')).equal('Slug Length Limit');
   });
 
   it('should keep the ask verbatim, cut only at the field', () => {
@@ -121,41 +171,167 @@ describe('what a start card is called and asks', () => {
   });
 });
 
+describe('a fy new under the owner’s untriaged ask', () => {
+  it('should be refused for a lead anchored on it, with the triage command, and for nobody else', async () => {
+    // Arrange
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus } = build({ cards: [boardTask({ id: 'F1', owner: 'lead', ask })] });
+    await focus.setFocus('lead', { id: 'F1' }, 'Footer', { anchor: true });
+
+    // Act / Assert
+    should(await subject.newUnderRefusal('lead')).containEql('fy task triage F1 --kind');
+    should(await subject.newUnderRefusal('lead')).containEql('fy new --task <other task>');
+    should(await subject.newUnderRefusal('lead')).containEql('fy task focus <other task>');
+    should(await subject.newUnderRefusal('other')).be.undefined();
+  });
+
+  it('should go on for a lead anchored on a task of its own that is already at work, whatever is above it', async () => {
+    // Arrange
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus } = build({
+      cards: [
+        boardTask({ id: 'F1', owner: 'lead', ask }),
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          ask: AGENT_ASK,
+          parent: { id: 'F1' },
+          work: { kind: 'make', stage: 'work' },
+        }),
+      ],
+    });
+    await focus.setFocus('lead', { id: 'F2' }, 'Footer', { anchor: true });
+
+    // Act / Assert
+    should(await subject.newUnderRefusal('lead')).be.undefined();
+  });
+
+  it('should go on for a lead anchored on a ferret’s own task', async () => {
+    // Arrange
+    const { subject, focus } = build({ cards: [boardTask({ id: 'F1', owner: 'lead' })] });
+    await focus.setFocus('lead', { id: 'F1' }, 'Footer', { anchor: true });
+
+    // Act / Assert
+    should(await subject.newUnderRefusal('lead')).be.undefined();
+  });
+});
+
 describe('a session started with a brief', () => {
-  it('should get its own card, asked by the owner, focused, and started on the quick path (Doing, no spec)', async () => {
+  it('should get its own card, asked by the owner, focused, and left in Triage with a note to triage it first (his own ask takes no quick start)', async () => {
     // Arrange
     const { subject, ports, focus } = build();
 
     // Act
-    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+    const opened = await subject.open({ ferret: 'worker', name: 'maelee', brief: 'Move the theme switch' });
 
     // Assert
-    should(opened.notes).be.empty();
+    should(opened.notes).have.length(1);
+    should(opened.notes[0]).containEql('fy task triage F1 --kind');
+    should(opened.triage).equal(opened.notes[0]);
     should(opened.project).equal('Ferretry');
     should(stored(ports, 'F1')).match({
-      title: 'Theme Switch',
+      // The title is the brief's own, never the ferret's name (the start's `name` is its callsign).
+      title: 'Move the Theme Switch',
       brief: 'Move the theme switch',
-      ask: { text: 'Move the theme switch', source: 'owner' },
+      ask: { text: 'Move the theme switch', source: 'owner (first message)' },
       owner: 'worker',
-      assignee: 'worker',
+      assignee: null,
       parent: null,
-      laneId: 'doing',
+      laneId: 'new',
       projectId: PROJECT,
-      work: { stage: 'work', triage: { quick: true } },
+      work: { stage: 'triage' },
     });
-    should(opened.card).match({ id: 'F1', laneId: 'doing' });
+    should(stored(ports, 'F1').work.triage).be.undefined();
+    should(opened.card).match({ id: 'F1', laneId: 'new' });
     should(focus.focused.get('worker')).deepEqual({ id: 'F1' });
   });
 
-  it('should say a ferret asked when a ferret started it', async () => {
+  it('should first say that a question reading answers needs no triage, that one to measure is a Discovery, and how work begins', async () => {
     // Arrange
-    const { subject, ports } = build();
+    const { subject } = build();
 
     // Act
-    await subject.open({ ferret: 'child', brief: 'Survey the agenda', parent: 'lead' });
+    const { triage: said } = await subject.open({ ferret: 'worker', brief: 'On which day do we get new fruit?' });
 
     // Assert
-    should(stored(ports, 'F1').ask).deepEqual({ text: 'Survey the agenda', source: 'session:lead' });
+    should(said).startWith(
+      'A thank you, or a question that reading answers? Just answer here, there is nothing to triage. A question you must measure or try out is a Discovery. Discovery or work? Triage it first: &F1 is not triaged yet',
+    );
+  });
+
+  describe('a helper a ferret started with no word of a task', () => {
+    const start = { ferret: 'child', brief: 'Survey the agenda', parent: 'lead' };
+    const under = async (task: Partial<Task>, off: readonly BoardProjectId[] = []) => {
+      const rig = build({ off, cards: [boardTask({ id: 'F1', owner: 'lead', ...task })] });
+      await rig.focus.setFocus('lead', { id: 'F1' }, 'Work', { anchor: true });
+      return { ...rig, opened: await rig.subject.open(start) };
+    };
+
+    it('should get a part of the triaged task its lead works on: private, the lead’s, and at work', async () => {
+      // Arrange / Act
+      const { opened, ports, focus } = await under({ work: AT_WORK });
+
+      // Assert
+      should(opened.notes).be.empty();
+      should(stored(ports, 'F2')).match({
+        ask: { text: 'Survey the agenda', source: 'session:lead' },
+        owner: 'lead',
+        assignee: 'child',
+        parent: { id: 'F1' },
+        visibility: 'private',
+        work: { kind: 'make', stage: 'work', origin: { kind: 'part', of: 'F1' } },
+      });
+      should(focus.focused.get('child')).deepEqual({ id: 'F2' });
+    });
+
+    it('should get a Discovery while that task waits for its yes: it may read, and change nothing', async () => {
+      // Arrange / Act
+      const { ports } = await under({ work: { ...AT_WORK, stage: 'spec' } });
+
+      // Assert
+      should(stored(ports, 'F2').work).match({ kind: 'find-out', stage: 'work' });
+    });
+
+    for (const [what, task, off] of [
+      ['nobody triaged', {}, []],
+      ['is done', { work: { ...AT_WORK, stage: 'done' } }, []],
+      ['failed', { work: { ...AT_WORK, stage: 'failed' } }, []],
+      ['was dropped', { work: AT_WORK, dropped: { reason: 'x', at: NOW } }, []],
+      ['stands on a board that is off', { work: AT_WORK }, [PROJECT]],
+    ] as const) {
+      it(`should start with no task, and nobody is told, when that task ${what}`, async () => {
+        // Arrange / Act
+        const { opened, ports, warnings } = await under(task as Partial<Task>, off);
+
+        // Assert
+        should(opened).deepEqual({ notes: [] });
+        should([...ports.store.cards.keys()]).deepEqual(['F1']);
+        should(warnings).be.empty();
+      });
+    }
+
+    it('should start with no task when its lead has none in focus', async () => {
+      // Arrange
+      const { subject, ports } = build();
+
+      // Act / Assert
+      should(await subject.open(start)).deepEqual({ notes: [] });
+      should(ports.store.cards.size).equal(0);
+    });
+  });
+
+  it('should swallow the done of a ferret that only answered a question, and keep every other one', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const plain = build({ told, cards: [boardTask({ id: 'F2', owner: 'lead' })], plainAnswer: async () => true });
+    plain.focus.focused.set('lead', { id: 'F2' });
+
+    // Act
+    await plain.subject.signalled('lead', 'answered');
+
+    // Assert
+    should(told).be.empty();
+    should(stored(plain.ports, 'F2').history).have.length(1);
   });
 
   it('should keep the card it made and say so when the quick start fails', async () => {
@@ -169,7 +345,7 @@ describe('a session started with a brief', () => {
     });
 
     // Act
-    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+    const opened = await subject.open({ ferret: 'worker', name: 'maelee', brief: 'Move the theme switch' });
 
     // Assert
     should(opened.card).match({ id: 'F1' });
@@ -217,7 +393,7 @@ describe('a session started with a brief', () => {
       await subject.open({ ferret: 'worker', brief: OWNER_MESSAGE });
 
       // Assert
-      should(stored(ports, 'F1').ask.source).equal('owner');
+      should(stored(ports, 'F1').ask.source).equal('owner (first message)');
       should(stored(ports, 'F1')).match({ askedBy: 'person', visibility: 'public' });
     });
   });
@@ -462,7 +638,7 @@ describe('a session started with a brief', () => {
       should(delegation?.parent).be.null();
       should(delegation).not.have.property('parentFrom');
       should(notes).deepEqual([
-        "The helper's task has no parent, so it is at the top level of the board: `fy task reparent &F2 --parent <id>` moves it, and `fy task focus <id>` (or `--task <id>`) says where your helpers' tasks go next time.",
+        "The helper's task has no parent, so it is at the top level of the board: `fy task reparent F2 --parent <id>` moves it, and `fy task focus <id>` (or `--task <id>`) says where your helpers' tasks go next time.",
       ]);
       should(opened.card?.parent).be.null();
       should(stored(ports, 'F2').parent).be.null();
@@ -492,7 +668,7 @@ describe('a session started with a brief', () => {
     it("should assign the lead's own open card with the same title instead of making a second", async () => {
       // Arrange
       const { subject, ports, focus } = build({
-        cards: [boardTask({ id: 'F5', owner: 'lead', title: 'Build the Board Store', parent: { id: 'F1' } })],
+        cards: [boardTask({ id: 'F5', owner: 'lead', title: 'Build the Board Store', parent: { id: LEAD_TASK } })],
       });
 
       // Act
@@ -505,7 +681,7 @@ describe('a session started with a brief', () => {
         brief: 'Build the board store',
         id: 'F5',
         existing: true,
-        parent: { id: 'F1' },
+        parent: { id: LEAD_TASK },
         held: { owner: 'lead', assignee: null },
         project: 'Ferretry',
       });
@@ -1034,7 +1210,8 @@ describe('a session started with a brief', () => {
     // Assert
     should(adopted).deepEqual(['worker']);
     should(opened.card?.projectId).equal(OTHER_PROJECT);
-    should(opened.notes).deepEqual(['Home was registered as a project, so the task is on its board.']);
+    should(opened.notes[0]).equal('Home was registered as a project, so the task is on its board.');
+    should(opened.notes[1]).containEql('fy task triage F1 --kind');
   });
 
   it('should keep a start on its board when registering does nothing or fails, and never ask for a filed one', async () => {
@@ -1090,6 +1267,95 @@ describe('a session started with a brief', () => {
 });
 
 describe("a ferret's done on the board", () => {
+  it('should ask about a tiny task that grew also when the done itself could not be written: it is asked only once', async () => {
+    const { subject, ports, focus, warnings } = build({
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child' })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+    const asked: string[] = [];
+    Object.assign((subject as unknown as { ports: object }).ports, {
+      outgrown: {
+        atDone: async () => ({ task: stored(ports, 'F2'), words: 'Is it still tiny?' }),
+        say: async (question: { words: string }) => void asked.push(question.words),
+      },
+      board: { signalDone: async () => await Promise.reject(new Error('the board is busy')) },
+    });
+
+    should(await subject.signalled('child', 'shipped it')).equal(null);
+
+    should(asked).eql(['Is it still tiny?']);
+    should(warnings).have.length(1);
+  });
+
+  it('should say that the board could not be reached, so that its caller tries again, and warn of nothing yet', async () => {
+    const { subject, focus, warnings } = build({ cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child' })] });
+    focus.focused.set('child', { id: 'F2' });
+    Object.assign((subject as unknown as { ports: object }).ports, {
+      board: { signalDone: async () => await Promise.reject(new Error('the board is busy')) },
+    });
+
+    should(await subject.signalled('child', 'shipped it')).eql({ unavailable: 'the board is busy' });
+    should(warnings).be.empty();
+  });
+
+  it('should start nobody for a done the board missed, whatever it has to say, and write it only while it is still missed', async () => {
+    // Arrange: every notice a done can bring, each on a task of its own
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'small' }) };
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const worlds = [
+      { cards: [boardTask({ id: 'F2', owner: 'child', ask, askedBy: 'person' })] },
+      { cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work })], unreviewed: async () => ({}) },
+      {
+        cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work })],
+        course: { hold: async () => ({ why: 'the lid is still painted' }) },
+      },
+    ];
+    for (const given of worlds) {
+      for (const [madeUp, start] of [
+        [undefined, true],
+        [{ still: () => true, wakes: false }, false],
+      ] as const) {
+        const starts: unknown[] = [];
+        const { subject, focus } = build({
+          reviews: new MemoryReviewMarks('on'),
+          tell: async (_ferret: string, _message: string, _key: string, about: unknown) => void starts.push(about),
+          ...given,
+        } as never);
+        focus.focused.set('child', { id: 'F2' });
+        // Act
+        await subject.signalled('child', 'shipped it', madeUp);
+        // Assert
+        should(starts).eql([{ task: 'F2', start }]);
+      }
+    }
+    const { subject, ports, focus } = build({
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+    should(await subject.signalled('child', 'shipped it', { still: () => false, wakes: false })).equal(null);
+    should(stored(ports, 'F2').history.map(event => event.type)).not.containEql('note');
+  });
+
+  it('should not ask a second time whether a missed done was a plain answer, and pass on that its question wakes nobody', async () => {
+    const { subject, ports, focus } = build({ cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child' })] });
+    focus.focused.set('child', { id: 'F2' });
+    const wakes: unknown[] = [];
+    Object.assign((subject as unknown as { ports: object }).ports, {
+      plainAnswer: async () => true,
+      outgrown: {
+        atDone: async () => ({ task: stored(ports, 'F2'), words: 'Is it still tiny?' }),
+        say: async (_question: object, wake: boolean) => void wakes.push(wake),
+      },
+    });
+
+    should(await subject.signalled('child', 'shipped it')).equal(null);
+    should(wakes).be.empty();
+    await subject.signalled('child', 'shipped it', { still: () => true, wakes: false });
+
+    should(wakes).eql([false]);
+    should(stored(ports, 'F2').history.map(event => event.type)).containEql('note');
+  });
+
   it('should note it on the card, and tell nobody: the done reaches the lead through fy wait', async () => {
     // Arrange
     const { subject, ports, focus, warnings } = build({
@@ -1101,9 +1367,487 @@ describe("a ferret's done on the board", () => {
     const outcome = await subject.signalled('child', 'shipped it');
 
     // Assert
-    should(outcome?.task.id).equal('F2');
+    should(outcome).have.propertyByPath('task', 'id').equal('F2');
     should(stored(ports, 'F2').history.map(event => event.type)).containEql('note');
     should(warnings).be.empty();
+  });
+
+  it('should tell the owner of a task of his that is still in Triage and never triaged: its done moves nothing, never silent', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus } = build({
+      told,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told).have.length(1);
+    should(told[0]?.ferret).equal('lead');
+    should(told[0]?.message).containEql('&F2 is still in Triage');
+    should(told[0]?.message).containEql('fy task triage F2 --kind');
+  });
+
+  it('should tell the owner of a make task at work that no round passed: its done moves nothing, with the one next step', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'small' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+    reviews.mode = 'off';
+    await subject.signalled('child', 'shipped it again');
+
+    // Assert
+    should(told).have.length(1);
+    should(told[0]?.key).equal('unreviewed-done-F2-v0-none');
+    should(told[0]?.ferret).equal('lead');
+    should(told[0]?.message).containEql("child's done leaves &F2 at work: nobody else has looked at &F2 yet");
+    should(told[0]?.message).containEql('fy round start F2 --folder <path> --builder <builder-runtime>');
+  });
+
+  it('should say what a plugin still holds after a done, once for each reason, and never leave an unreadable one unsaid', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const answers = [
+      async () => ({ why: 'the lid is still painted: wait for it', key: 'run-1' }),
+      async () => undefined,
+      // The same words of another run are said again: nobody has read them of this one.
+      async () => ({ why: 'the lid is still painted: wait for it', key: 'run-2' }),
+      async () => {
+        throw new Error('down');
+      },
+    ];
+    const { subject, focus } = build({
+      told,
+      reviews: new MemoryReviewMarks('off'),
+      course: { hold: async () => await answers.shift()?.() },
+      cards: [
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask: AGENT_ASK,
+          work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }) },
+        }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    for (const words of ['shipped it', 'again', 'and again', 'and once more']) await subject.signalled('child', words);
+
+    // Assert
+    should(told.map(each => each.ferret)).eql(['lead', 'lead', 'lead']);
+    should(told[0]?.message).equal("child's done leaves &F2 at work: the lid is still painted: wait for it");
+    should(told[1]?.message).equal(told[0]?.message);
+    should(told[2]?.message).containEql('whether anything still holds &F2 back cannot be read right now');
+    should(told[0]?.key).match(/^held-done-F2-[0-9a-f]{16}$/u);
+    should(told[1]?.key).not.equal(told[0]?.key);
+  });
+
+  it('should name the finishing command on a done of a planned job that no rounds build, and start its ferret for it', async () => {
+    const told: { ferret: string; message: string; start: boolean | undefined }[] = [];
+    const work = {
+      kind: 'make' as const,
+      stage: 'work' as const,
+      triage: triage({ size: 'small' }),
+      spec: APPROVED_SPEC,
+    };
+    const { subject, focus, ports } = build({
+      tell: async (ferret, message, _key, about) => void told.push({ ferret, message, start: about?.start }),
+      reviews: new MemoryReviewMarks('off'),
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'lead', work })],
+    });
+    focus.focused.set('lead', { id: 'F2' });
+
+    await subject.signalled('lead', 'shipped it');
+
+    should(told).eql([
+      {
+        ferret: 'lead',
+        message:
+          'lead\'s done leaves &F2 at work: when it is built and checked, finish it with `fy task stage F2 built --reason "<what you checked>"`',
+        start: true,
+      },
+    ]);
+    should(stored(ports, 'F2').work.stage).equal('work');
+  });
+
+  it('should say only the hold, not the finishing command, on a done of a planned job somebody still holds', async () => {
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const work = {
+      kind: 'make' as const,
+      stage: 'work' as const,
+      triage: triage({ size: 'small' }),
+      spec: APPROVED_SPEC,
+    };
+    const { subject, focus } = build({
+      told,
+      reviews: new MemoryReviewMarks('off'),
+      course: { hold: async () => ({ why: 'the lid is still painted: wait for it' }) },
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'lead', work })],
+    });
+    focus.focused.set('lead', { id: 'F2' });
+
+    await subject.signalled('lead', 'shipped it');
+
+    should(told.map(each => each.message)).eql([
+      "lead's done leaves &F2 at work: the lid is still painted: wait for it",
+    ]);
+  });
+
+  it('should start an ended lead for the next step, and never where the owner is asked about the task instead', async () => {
+    const starts: unknown[] = [];
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'small' }) };
+    for (const asked of [{}, { key: '1700000000000' }]) {
+      const { subject, focus } = build({
+        tell: async (_ferret, _message, _key, about) => void starts.push(about),
+        reviews: new MemoryReviewMarks('on'),
+        unreviewed: async () => asked,
+        cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+      });
+      focus.focused.set('child', { id: 'F2' });
+      await subject.signalled('child', 'shipped it');
+    }
+    should(starts).deepEqual([
+      { task: 'F2', start: true },
+      { task: 'F2', start: false },
+    ]);
+  });
+
+  it('should tell the ferret of a tiny, clear task where no review can run to finish it itself, and wake it for that', async () => {
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const starts: unknown[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    reviews.noRounds = 'no-git';
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'tiny' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      tell: async (ferret, message, key, about) => {
+        told.push({ ferret, message, key });
+        starts.push(about);
+      },
+      // Where nobody is asked (a tiny, clear task), the gate still answers a key of its own for each done.
+      unreviewed: async () => ({ key: '1700000000000' }),
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    await subject.signalled('child', 'shipped it');
+
+    should(told).have.length(1);
+    should(told[0]?.message).containEql("child's done leaves &F2 at work: no review can run here and it needs none");
+    should(told[0]?.message).containEql('fy task stage F2 built --reason');
+    should(starts).deepEqual([{ task: 'F2', start: true }]);
+  });
+
+  it('should say nothing of a done on a tiny, clear task that is built already', async () => {
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    reviews.noRounds = 'no-git';
+    const work = { kind: 'make' as const, stage: 'built' as const, triage: triage({ size: 'tiny' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    await subject.signalled('child', 'shipped it');
+
+    should(told.filter(each => each.message.includes('no review can run'))).have.length(0);
+  });
+
+  it('should log, and never throw, when nobody can be told that a task was not reviewed', async () => {
+    // Arrange
+    const { subject, focus, warnings } = build({
+      tell: async () => {
+        throw new Error('the ferret is gone');
+      },
+      reviews: new MemoryReviewMarks('on'),
+      cards: [
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask: AGENT_ASK,
+          work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }) },
+        }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(warnings).containEql('could not say that &F2 was not reviewed: the ferret is gone');
+  });
+
+  it('should tell the lead of a child held in Triage under his untriaged ask, and nobody when the child is already at work', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const held = build({
+      told,
+      cards: [
+        boardTask({ id: 'F1', owner: 'lead', ask }),
+        boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, parent: { id: 'F1' } }),
+      ],
+    });
+    held.focus.focused.set('child', { id: 'F2' });
+    const running: { ferret: string; message: string; key: string }[] = [];
+    const atWork = build({
+      told: running,
+      cards: [
+        boardTask({ id: 'F1', owner: 'lead', ask }),
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask: AGENT_ASK,
+          parent: { id: 'F1' },
+          work: { kind: 'make', stage: 'work' },
+        }),
+      ],
+    });
+    atWork.focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await held.subject.signalled('child', 'shipped it');
+    await atWork.subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told).have.length(1);
+    should(told[0]?.message).containEql('&F2 is still in Triage');
+    should(told[0]?.message).containEql('fy task triage F1 --kind');
+    should(running).be.empty();
+  });
+
+  it('should tell the lead how to finish it by stage after the triage: done, not stuck in Doing', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus, ports, work } = build({
+      told,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    const lead = { kind: 'ferret', ferret: 'lead' } as const;
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+    const afterFirst = stored(ports, 'F2').work.stage;
+    await work.triage('F2' as TaskId, { triage: triage({ size: 'tiny' }) }, lead);
+    const atWork = stored(ports, 'F2').work.stage;
+    // The lead does, word by word, what the notice told it: finish the task by stage (never `signal done`).
+    await work.move('F2' as TaskId, { stage: 'built' }, lead);
+    await work.move('F2' as TaskId, { stage: 'done' }, lead);
+
+    // Assert
+    should(told[0]?.ferret).equal('lead');
+    should(told[0]?.message).containEql('fy task triage F2 --kind');
+    should(told[0]?.message).containEql('fy task stage F2 built');
+    should(told[0]?.message).containEql('fy task stage F2 done');
+    should(told[0]?.message).containEql('Do not run `fy signal done`');
+    should(told[0]?.message).not.containEql('then say done again');
+    should(afterFirst).equal('triage');
+    should(atWork).equal('work');
+    should(stored(ports, 'F2').work.stage).equal('done');
+  });
+
+  it('should name no loop as the way on', async () => {
+    const said = async (): Promise<string> => {
+      const told: { ferret: string; message: string; key: string }[] = [];
+      const ask = { text: 'fix the footer link', source: 'owner' };
+      const { subject, focus } = build({
+        told,
+        cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask })],
+      });
+      focus.focused.set('child', { id: 'F2' });
+      await subject.signalled('child', 'shipped it');
+      return told[0]?.message ?? '';
+    };
+
+    const off = await said();
+    should(off).containEql('otherwise its plan, a yes, and then build it, run its checks and finish it the same way');
+    should(off).not.match(/loop|round/iu);
+  });
+
+  it('should tell the lead to wait for the merge, never to close a task whose PR is still open', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const open = PrLinkSchema.parse({
+      url: 'https://github.com/kirinnee/ferretry/pull/940',
+      number: 940,
+      repo: 'kirinnee/ferretry',
+      state: 'open',
+      draft: false,
+      checks: 'pending',
+      checksRevision: 'a'.repeat(40),
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: '2026-12-23T12:00:00.000Z',
+    });
+    const { subject, focus } = build({
+      told,
+      cards: [
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask,
+          links: { prs: [open], branch: null, commits: [], docs: [] },
+        }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told[0]?.message).containEql('its PR is still open: wait for the merge');
+    should(told[0]?.message).containEql('fy task stage F2 done');
+    should(told[0]?.message).not.containEql('fy task stage F2 built');
+  });
+
+  it('should say only "done" for a task that is not a make task and has no PR: there is no built to pass', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus } = build({
+      told,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask, work: { kind: 'act', stage: 'triage' } })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told[0]?.message).containEql('fy task stage F2 done');
+    should(told[0]?.message).not.containEql('fy task stage F2 built');
+  });
+
+  it('should log, and never throw, when the notice itself cannot be sent', async () => {
+    // Arrange
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus, warnings } = build({
+      tell: async () => {
+        throw new Error('the ferret is gone');
+      },
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(warnings).containEql('could not say that &F2 is still in Triage: the ferret is gone');
+  });
+
+  it('should word it as "say done again" for the ferret that said done itself, and the lead acting on a held child finishes it, not its own ask', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const { subject, focus, ports, work } = build({
+      told,
+      cards: [
+        boardTask({ id: 'F1', owner: 'lead', assignee: 'lead', ask }),
+        boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, parent: { id: 'F1' } }),
+        boardTask({ id: 'F4', owner: 'solo', assignee: 'solo', ask }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+    focus.focused.set('solo', { id: 'F4' });
+    const lead = { kind: 'ferret', ferret: 'lead' } as const;
+
+    // Act
+    await subject.signalled('solo', 'shipped it');
+    await subject.signalled('child', 'shipped it');
+    await work.triage('F1' as TaskId, { triage: triage({ size: 'tiny' }) }, lead);
+    await work.move('F2' as TaskId, { stage: 'built' }, lead);
+    await work.move('F2' as TaskId, { stage: 'done' }, lead);
+
+    // Assert
+    should(told.find(each => each.ferret === 'solo')?.message).containEql('Then say done again (`fy signal done`)');
+    should(stored(ports, 'F2').work.stage).equal('done');
+    should(stored(ports, 'F1').work.stage).equal('work');
+  });
+
+  it('should not tell a task that waits in discovery, spec or plans, and say "needs its spec" to one triaged and still in Triage', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const ask = { text: 'fix the footer link', source: 'owner' };
+    const stages = ['discovery', 'spec', 'plans'] as const;
+    const quiet = build({
+      told,
+      cards: stages.map(stage =>
+        boardTask({
+          id: `F${stages.indexOf(stage) + 2}`,
+          owner: 'lead',
+          assignee: stage,
+          ask,
+          work: { kind: 'make', stage, triage: triage({ size: 'small' }) },
+        }),
+      ),
+    });
+    for (const stage of stages) quiet.focus.focused.set(stage, { id: `F${stages.indexOf(stage) + 2}` });
+    const waiting = build({
+      told,
+      cards: [
+        boardTask({
+          id: 'F9',
+          owner: 'lead',
+          assignee: 'child',
+          ask,
+          work: { kind: 'make', stage: 'triage', triage: triage({ size: 'small' }) },
+        }),
+      ],
+    });
+    waiting.focus.focused.set('child', { id: 'F9' });
+
+    // Act
+    for (const stage of stages) await quiet.subject.signalled(stage, 'done');
+    await waiting.subject.signalled('child', 'done');
+
+    // Assert
+    should(told).have.length(1);
+    should(told[0]?.message).containEql('needs its spec');
+  });
+
+  it('should say nothing about a done on a task that was triaged', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const { subject, focus } = build({
+      told,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work: AT_WORK })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    await subject.signalled('child', 'shipped it');
+
+    // Assert
+    should(told).be.empty();
   });
 
   it('should never fail the signal: no card or a refused write is only said', async () => {

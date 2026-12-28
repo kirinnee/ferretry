@@ -208,9 +208,15 @@ export class ThemePreferenceStore {
   #snapshot: ThemePreference | null = null;
   /** Whether the person has picked a look (the stored record names a style or a palette, or they pressed one). */
   #lookChosen = false;
+  #persisted = true;
 
   constructor(storage: KeyValueStore | null) {
     this.#storage = storage;
+  }
+
+  /** `false` once the browser refused a write: the choice then holds for this page alone. */
+  get persisted(): boolean {
+    return this.#persisted;
   }
 
   /** Identity-stable snapshot; the first read hydrates from storage. */
@@ -280,7 +286,7 @@ export class ThemePreferenceStore {
     if (persist) {
       const { style, palette, keepPalette, mode, textScale } = next;
       // The look is written only once it was chosen: a record of mode and text size alone still reads as the default look.
-      writeRecord(
+      this.#persisted = writeRecord(
         this.#storage,
         THEME_PREFERENCES_KEY,
         this.#lookChosen ? { style, palette, keepPalette, mode, textScale } : { keepPalette, mode, textScale },

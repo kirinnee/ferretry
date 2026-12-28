@@ -9,7 +9,7 @@ export const ferretSummary = (id: string, overrides: Partial<FerretSummary> = {}
     harness: 'claude-code',
     runner: 'tmux',
     runtime: 'claude-main',
-    folder: '/home/kirin/Workspace/liftoff/home-manager',
+    folder: '/home/sam/Workspace/office/home-manager',
     state: 'idle',
     createdAt: '2026-01-01T00:00:00.000Z',
     stateAt: '2026-01-01T00:00:00.000Z',

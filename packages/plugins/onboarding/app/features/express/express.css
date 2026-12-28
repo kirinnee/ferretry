@@ -13,6 +13,26 @@
   max-width: none;
   width: 100%;
 }
+.fy-ex-picks {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fy-spf__body .fy-ex-pick {
+  align-items: flex-start;
+  flex-direction: column;
+  font: inherit;
+  gap: 4px;
+  justify-content: flex-start;
+  max-width: none;
+  min-height: 72px;
+  text-align: start;
+  width: 100%;
+}
+:is(.fy-ex-go, .fy-ex-tile, .fy-ex-pick):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .fy-ex-go {
   flex-direction: row;
   gap: 14px;
@@ -39,10 +59,6 @@
 .fy-ex-go__arrow {
   color: var(--muted);
   flex: 0 0 auto;
-}
-:is(.fy-ex-go, .fy-ex-tile):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 .fy-ex-keys {
   display: flex;
@@ -218,6 +234,14 @@
   border-color: var(--err);
   color: var(--err);
 }
+.fy-ex-tasks li[data-state='left-out'] .fy-ex-tasks__mark {
+  color: var(--muted);
+}
+.fy-ex-tasks__why {
+  color: var(--muted);
+  display: block;
+  font-weight: 400;
+}
 .fy-ex-tasks li[data-state='now'] .fy-ex-tasks__mark {
   border-color: transparent;
 }
@@ -287,10 +311,67 @@
   padding-block-start: 2px;
 }
 
-/* A page whose cards ARE the answer has no button to press, so no empty bar stands over its last card. */
-.fy-spf__page:has(.fy-ex-choices) .fy-spf__footer {
+/* A page whose cards ARE the answer has no button to press, so no empty bar stands over its last card; with a note ("Nix is installing") the foot stays. */
+.fy-spf__page:has(.fy-ex-choices):not(:has(.fy-spf__note)) .fy-spf__footer {
   display: none;
 }
 .fy-ex-choices {
   padding-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+/* The button rule: the field and its Check stand in one row (wrapping on a phone), and a press of the page's own stands in its line. */
+.fy-ex-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.fy-ex-key-row > .fy-ex-key {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.fy-ex-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.fy-ex-go__extra {
+  color: var(--fg-soft);
+}
+
+/* A short window (1280x720, a phone on its side): the first question, with its quiet line, keeps EVERY choice in view without scrolling. */
+@media (max-height: 780px) {
+  .fy-ex-choices {
+    gap: 8px;
+  }
+  .fy-ex-choices .fy-cc__card {
+    padding-block: 8px;
+  }
+  .fy-ex-choices .fy-ex-keys {
+    gap: 8px;
+    margin-block-start: 0;
+  }
+  .fy-ex-choices .fy-ex-tiles,
+  .fy-ex-choices .fy-ex-picks {
+    gap: 8px;
+  }
+  .fy-ex-choices .fy-ex-pick {
+    min-height: 60px;
+    padding-block: 6px;
+  }
+  .fy-ex-choices .fy-ex-tile {
+    min-height: 40px;
+    padding-block: 4px;
+  }
+}
+
+/* The quiet line under a page's first line stands a little off the first choice. */
+.fy-spf__body > [data-express-installing] {
+  margin-block-end: 12px;
+}
+@media (max-height: 780px) {
+  .fy-ex-choices {
+    padding-block-end: 8px;
+  }
 }

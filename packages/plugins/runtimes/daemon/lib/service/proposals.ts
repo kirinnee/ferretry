@@ -137,6 +137,12 @@ export class FleetProposalStore<Payload, Mutation> {
     return record;
   }
 
+  /** Lets go of the changes nobody spent that `replaced` names: a newer dry run of the same question stands for them. */
+  drop(replaced: (mutation: Mutation) => boolean): void {
+    for (const [id, record] of this.#proposals)
+      if (record.state === 'pending' && replaced(record.mutation)) this.#proposals.delete(id);
+  }
+
   /**
    * A handle nothing already holds.
    *

@@ -1,28 +1,26 @@
 /**
- * WHAT WAITS ON THE OWNER ACROSS MACHINES (G1), for the device's Needs you panel: each unlocked machine's `in: 'me'` list,
+ * WHAT WAITS ON THE OWNER ACROSS MACHINES (G1), for the device's Needs you panel: each unlocked machine's `in: 'me'` lists (items and Requests),
  * read once (the held page first), and the ferret names read after it. The snapshot is the same object while no machine's list
  * and no machine's names moved, so the panel re-renders only when one did.
  */
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import { ME_QUERY } from '../lib/ask-find.ts';
-import type { AskList } from '../lib/ask-store.ts';
 import type { FerretName } from '../lib/ferret-names.ts';
+import { readWaiting, retainWaiting, type WaitingLists, waitingIn } from '../lib/waiting-lists.ts';
 
 export interface MachineNeeds {
   readonly runtime: AgendaRuntime;
-  readonly list: AskList;
+  readonly list: WaitingLists;
   readonly names: ReadonlyMap<string, FerretName>;
 }
 
 export function useNeedsYou(runtimes: readonly AgendaRuntime[]): readonly MachineNeeds[] {
   useEffect(() => {
     let live = true;
-    const releases = runtimes.map(runtime => runtime.store.retain(runtime.connection.daemonId, ME_QUERY));
+    const releases = runtimes.map(runtime => retainWaiting(runtime.store, runtime.connection.daemonId));
     for (const runtime of runtimes)
-      void runtime.store
-        .read(runtime.connection.daemonId, runtime.client, ME_QUERY)
+      void readWaiting(runtime.store, runtime.connection.daemonId, runtime.client)
         .then(() => (live ? runtime.names.read(runtime.client) : undefined))
         .catch(() => undefined);
     return () => {
@@ -35,7 +33,7 @@ export function useNeedsYou(runtimes: readonly AgendaRuntime[]): readonly Machin
     const snapshot = (): readonly MachineNeeds[] => {
       const next = runtimes.map(runtime => ({
         runtime,
-        list: runtime.store.list(runtime.connection.daemonId, ME_QUERY),
+        list: waitingIn(runtime.store, runtime.connection.daemonId),
         names: runtime.names.getSnapshot(),
       }));
       const same =

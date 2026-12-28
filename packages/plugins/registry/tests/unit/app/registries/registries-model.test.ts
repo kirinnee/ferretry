@@ -29,7 +29,7 @@ describe('sharingGrantCommand', () => {
   });
   it('keeps the placeholder when the id is missing or is not a device id', () => {
     should(sharingGrantCommand(null)).containEql('<device>');
-    should(sharingGrantCommand('Ernest; rm -rf ~')).containEql('<device>');
+    should(sharingGrantCommand('Sam; rm -rf ~')).containEql('<device>');
   });
 });
 

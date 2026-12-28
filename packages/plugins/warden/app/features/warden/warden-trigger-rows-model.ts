@@ -31,6 +31,7 @@ import type {
   WardenStatusView,
   WardenVerdictKind,
 } from '../../wire.ts';
+import { UNREAD_QUESTION_NOTE } from '../../../contract/unread-question.ts';
 import { displaySystemCallsign, wardenActionActor } from '../../wire.ts';
 import { jevBeforeLine, jevCost } from './warden-jev-line.ts';
 import { agoLabel, compactAgo, fullTime, optional, percent } from './warden-overview-model.ts';
@@ -431,6 +432,9 @@ const actResult = (action: WardenAction): TriggerResult => {
       : undefined;
   const named = label === undefined ? {} : { label };
   if (action.outcome === 'failed') return { ...resultOf({ key: 'failed', ...named }), note: action.detail };
+  // A question the Warden could not read waits for nobody's yes: it is not a 'Held' (warn) row.
+  if (action.action === 'refuse_command' && action.outcome === 'held' && action.detail === UNREAD_QUESTION_NOTE)
+    return { ...resultOf({ key: 'skipped', label: 'Not read' }), note: action.detail };
   if (action.outcome === 'held') return { ...resultOf({ key: 'held', ...named }), note: action.detail };
   const result = resultOf(ACT_RESULT[action.action]);
   return action.action === 'failover' && action.agent !== undefined

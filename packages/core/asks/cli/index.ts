@@ -1,23 +1,32 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
+import { z } from 'zod';
 import manifest from '../manifest.ts';
-import { MAX_OBJECT_FILE_BYTES } from '../contract/v2/index.ts';
-import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
+import { AskIdSchema, MAX_OBJECT_FILE_BYTES, stripAskReferenceSigil } from '../contract/v2/index.ts';
+import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
+import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
-import { readVerb } from './lib/verb-flags.ts';
+import { rawOf, readVerb } from './lib/verb-flags.ts';
+import { namesFile, oldAddRefusal, type OpenTopic } from './lib/old-add.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
-import { TopicsController } from './lib/topics.ts';
+import { WRITING_GUIDE } from './lib/guide.ts';
+import { RulesController } from './lib/rules.ts';
+import { AgendaDocController } from './lib/agenda-doc.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 
+const OwnTopicsSchema = z.object({
+  topics: z.array(z.object({ id: z.string(), topic: z.object({ title: z.string() }) })).default([]),
+});
+
 /**
- * Asks' CLI half: every `fy agenda` item verb (`add`, `answer`, `show`, `patch`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
+ * Asks' CLI half: every `fy agenda` item verb (`add`, `put`, `show`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
  * `fy notify`. The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0: the shell
- * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410 "removed in 5.0".
+ * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410.
  * They speak Asks' own board routes, so a ferret can raise, follow and answer its owner with the Agenda plugin off; the
  * Agenda plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`). `fy ask` is the shell's own list-and-answer.
  */
@@ -40,7 +49,7 @@ export default implementCli(manifest, {
       { ...ctx, ...(readOnce === undefined ? {} : { readText: readOnce }) },
       (...deps) => new AsksController(...deps),
     );
-    // The two objects (`fy topic …`, `fy topic agenda …`) and the Requests (`fy request …`). A failure is its sentence with exit 1.
+    // The agenda written as a document (`fy topic agenda …`, `fy agenda doc …`) and the Requests (`fy request …`). A failure is its sentence with exit 1.
     const terminal = {
       success: (message: string) => io.out(`${message}\n`),
       readFile: async (path: string) => {
@@ -60,17 +69,41 @@ export default implementCli(manifest, {
           return 1;
         }
       };
-    // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
     const ferret = text(ctx.env?.FY_SESSION_ID);
-    const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
+    const topics = sentence(() => new AgendaDocController(client as never, terminal));
+    // The agenda verbs run by their home's name (`fy agenda doc …`): the sentences they print name that one.
+    const docs = sentence(() => new AgendaDocController(client as never, terminal, 'agenda doc'));
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
+    // An old word ends with 2, the code every word that is gone has.
+    const gone = (sentence: string): number => {
+      refused(sentence);
+      return 2;
+    };
+    /** The ferret's own open topics, so the new command names the one that stands already; none when they cannot be read (the refusal comes anyway). */
+    const openTopics = async (): Promise<readonly OpenTopic[]> => {
+      if (ferret === undefined) return [];
+      try {
+        const own = OwnTopicsSchema.parse(await client.call('GET /v1/agendas', { query: { ferret } }));
+        return own.topics.map(({ id, topic }) => ({ id, title: topic.title }));
+      } catch {
+        return [];
+      }
+    };
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
       const read = readVerb('put', invocation);
-      return refused(!read.ok && read.message.includes('unknown option') ? read.message : sentence);
+      return !read.ok && read.message.includes('unknown option') ? refused(read.message) : gone(sentence);
     };
-    const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
-    const addWithFlags = item('add', async (c, args, f) => void (await c.add(args, f)));
+    const failed = (message: string): number => {
+      io.err(`${message}\n`);
+      return 1;
+    };
+    const id = (invocation: VerbInvocation): string => {
+      const named = text(invocation.args[0]);
+      if (named === undefined)
+        throw new Error('nothing is named: write its number, like A12 (a shell drops a bare # and all behind it)');
+      return stripAskReferenceSigil(named);
+    };
     const showOld = item('show', async (c, [id], f) => void (await c.show(id as string, f)));
     const putOld = item('put', async (c, [id], f) => void (await c.put(id as string, f)));
     /** A file with a top-level `type:` is an item (one door); anything else is the document the old put takes. */
@@ -90,54 +123,70 @@ export default implementCli(manifest, {
         return false;
       }
     };
+    /** `fy agenda rule …`: a ferret keeps its own rules, so these run inside one (`FY_SESSION_ID`). */
+    const ruleVerb =
+      (run: (c: RulesController, invocation: VerbInvocation) => Promise<void>) =>
+      async (invocation: VerbInvocation) => {
+        if (ferret === undefined)
+          return failed('rules belong to a ferret: run this inside the ferret that was given them');
+        return await sentence(() => new RulesController(client as never, io, ferret))(run)(invocation);
+      };
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
+    // The verbs of an agenda written as a whole document, once, under the name they are run by (the list by topic is Topics': `fy topic items`).
+    const agendaObjectVerbs = (via: typeof topics) => ({
+      new: via((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
+      show: via((c, v) => c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true)),
+      put: via((c, v) =>
+        c.putAgenda(
+          id(v),
+          word(v, 'file'),
+          (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
+            .split(',')
+            .map(name => name.trim())
+            .filter(name => name !== ''),
+        ),
+      ),
+      answer: via((c, v) =>
+        c.answerAgenda(id(v), {
+          ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
+          ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
+          ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
+          ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
+          ...(word(v, 'match') === undefined ? {} : { match: word(v, 'match') as string }),
+          ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
+          ...(v.options.later === true
+            ? { later: true as const }
+            : word(v, 'later') === undefined
+              ? {}
+              : { later: word(v, 'later') as string }),
+        }),
+      ),
+    });
+    const topicAgenda = agendaObjectVerbs(topics);
+    const docAgenda = agendaObjectVerbs(docs);
     return {
       verbs: {
-        'topic new': topics((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
-        'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
-        'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
-        'topic ls': topics(c => c.listTopics()),
-        'topic autonomy <id> <value>': topics((c, v) => c.changeTopic(id(v), 'autonomy', v.args[1] as string)),
-        'topic pin <id> <text>': topics((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
-        'topic unpin <id> <pin-id>': topics((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
-        'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
-        'topic agenda show <id>': topics((c, v) =>
-          c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true),
-        ),
-        'topic agenda put <id>': topics((c, v) =>
-          c.putAgenda(
-            id(v),
-            word(v, 'file'),
-            (word(v, 'stillTrue') ?? word(v, 'still-true') ?? '')
-              .split(',')
-              .map(name => name.trim())
-              .filter(name => name !== ''),
-          ),
-        ),
-        'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
-        'topic agenda answer <id>': topics((c, v) =>
-          c.answerAgenda(id(v), {
-            ...(word(v, 'etag') === undefined ? {} : { etag: word(v, 'etag') as string }),
-            ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
-            ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
-            ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
-            ...(word(v, 'match') === undefined ? {} : { match: word(v, 'match') as string }),
-            ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
-            ...(v.options.later === true
-              ? { later: true as const }
-              : word(v, 'later') === undefined
-                ? {}
-                : { later: word(v, 'later') as string }),
-          }),
-        ),
+        'topic agenda new': topicAgenda.new,
+        'topic agenda show <id>': topicAgenda.show,
+        'topic agenda put <id>': topicAgenda.put,
+        'topic agenda answer <id>': topicAgenda.answer,
+        'agenda doc new': docAgenda.new,
+        'agenda doc show <id>': docAgenda.show,
+        'agenda doc put <id>': docAgenda.put,
+        'agenda doc answer <id>': docAgenda.answer,
         'request ls': requests(c => c.list()),
         'request end <id>': requests((c, v) => c.end(id(v), word(v, 'reason'))),
-        'agenda add [ask...]': async invocation =>
-          word(invocation, 'file') === undefined
-            ? await addWithFlags(invocation)
-            : await topics((c, v) => c.addItem(word(v, 'file'), v.options.new === true, word(v, 'reason')))(invocation),
+        'agenda add': async invocation => {
+          // One form for every item: a file. The flags it had before are answered with the whole new command, and nothing is written.
+          const raw = rawOf(invocation);
+          if (!namesFile(raw)) return gone(oldAddRefusal(raw, await openTopics()));
+          const read = readVerb('add', invocation);
+          if (!read.ok) return refused(read.message);
+          const { file, newItem, reason, json } = read.flags;
+          return await topics(c => c.addItem(text(file), newItem === true, text(reason), json === true))(invocation);
+        },
         'agenda answer <id> <text...>': goneVerb(
-          '`fy agenda answer` is gone: answer the owner by rewriting the item. Put `answer: "<text>"` in the file: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f',
+          `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         ),
         'agenda show <id>': async invocation => {
           if (
@@ -194,6 +243,57 @@ export default implementCli(manifest, {
             )(invocation);
           return await putOld(invocation);
         },
+        'agenda rule add <words...>': ruleVerb((c, v) => c.add(v.args.join(' '))),
+        'agenda rule replace <id> <words...>': ruleVerb((c, v) =>
+          c.replace(v.args[0] as string, v.args.slice(1).join(' ')),
+        ),
+        'agenda rule drop <id>': ruleVerb((c, v) => c.drop(v.args[0] as string)),
+        'agenda rules': ruleVerb((c, v) => c.list(v.options.all === true)),
+        'agenda guide': async () => {
+          io.out(WRITING_GUIDE);
+          return 0;
+        },
+        'agenda all': async () => {
+          const own = text(ctx.env?.FY_SESSION_ID);
+          if (own === undefined)
+            return failed('`fy agenda all` prints the topics and items of the ferret it runs inside: run it there');
+          if (ctx.clock === undefined) return failed('this fy has no clock to read a time against');
+          // ONE deadline for the whole page. At ALL_BUDGET_MS the reads are aborted and the page prints what it has and names what
+          // it has not (only when not even the topic list was read does it fail, and the hook prints today's sentence). The page
+          // never waits on a read that ignores the signal (the plugin list of a daemon that is down is waited out for a minute),
+          // but a second, short grace stops the verb waiting on the page itself. The shell then ends the process (bin/fy.ts).
+          const reads = new AbortController();
+          const done = new AbortController();
+          const grace = new Promise<never>((_resolve, reject) => {
+            void ctx.sleep?.(milliseconds(ALL_BUDGET_MS), done.signal).then(
+              () => {
+                reads.abort();
+                return ctx.sleep?.(milliseconds(ALL_GRACE_MS), done.signal).then(
+                  () => reject(new Error('the daemon did not answer in time')),
+                  () => undefined,
+                );
+              },
+              () => undefined,
+            );
+          });
+          const page = agendaAll(client, {
+            ferret: own,
+            helper: text(ctx.env?.FY_SUB_FERRET) === '1',
+            nowMs: ctx.clock.nowMs(),
+            signal: reads.signal,
+          });
+          // Whoever loses the race must not leave an unhandled rejection behind.
+          page.catch(() => undefined);
+          grace.catch(() => undefined);
+          try {
+            io.out(`${await Promise.race([page, grace])}\n`);
+            return 0;
+          } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+          } finally {
+            done.abort();
+          }
+        },
         'agenda ls': item('ls', async (c, _args, f) => void (await c.list(f))),
         'agenda history': item('history', async (c, _args, f) => void (await c.history(f))),
         'agenda snooze <id>': item('snooze', async (c, [id], f) => void (await c.snooze(id as string, f))),
@@ -218,6 +318,7 @@ export default implementCli(manifest, {
             request = composeNoticeRequest(invocation.args, {
               body: text(invocation.options.body),
               buzz: buzzes,
+              noAck: invocation.options.ack === false,
             });
           } catch (error) {
             return fail(error instanceof Error ? error.message : String(error));
@@ -239,7 +340,12 @@ export default implementCli(manifest, {
             io.out(`${JSON.stringify(sent.reconciled).slice(0, 2_000)}\n`);
             return 1;
           }
-          io.out(`Sent. The owner sees it in this ferret's agenda${buzzes ? ' and their phone buzzes' : ''}.\n`);
+          // The machine names what it added; one that does not (an older one) is still the owner's to see.
+          const added = AskIdSchema.safeParse(
+            sent.kind === 'done' ? (sent.answer as { readonly added?: unknown } | undefined)?.added : undefined,
+          );
+          const where = added.success ? `It is on the agenda as ^${added.data}` : 'The owner sees it on the agenda';
+          io.out(`Sent. ${where}${buzzes ? ' and their phone buzzes' : ''}.\n`);
           return 0;
         },
       },

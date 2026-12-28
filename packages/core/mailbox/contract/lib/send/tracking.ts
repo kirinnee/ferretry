@@ -538,6 +538,18 @@ export function sendStuckNotice(recipient: string, record: SendRecord, waitedMs:
   );
 }
 
+/**
+ * What an agent is told when a message it was told about before (`sendFailureNotice`) turns out to have ARRIVED. That
+ * earlier notice left the decision to send again with it, so the correction says at once that it is not needed.
+ */
+export function sendArrivedNotice(recipient: string, record: SendRecord): string {
+  return (
+    `Your message to ${recipient} (send ${record.sendId}) did arrive: it is in ${recipient}’s own record. Ferretry told you ` +
+    `earlier that it could not be confirmed or was not read; that is corrected now. Do not send it again. If you already ` +
+    `did, ${recipient} may have it twice.`
+  );
+}
+
 export function sendFailureNotice(recipient: string, record: SendRecord, clientName: string): string {
   // Its own sentence, because the generic one is wrong twice over here: the keys DID reach the
   // recipient's terminal, and "decide whether to send it again" invites the duplicate. What is

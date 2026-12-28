@@ -15,6 +15,8 @@ import {
   type GitAccountId,
   type GitAccountsApi,
   type GitApiCall,
+  type GitFileRef,
+  type GitPicture,
 } from '@ferretry/plugin-git-accounts/contract';
 
 /** How many commits GitHub's compare lists when no paging is asked for. */
@@ -120,9 +122,17 @@ export class FakeGithub {
     createdAt: '2026-01-01T00:00:00.000Z',
   };
 
+  /** What `GitAccountsApi.picture` answers, by `<commit>:<path>`, and what it was asked. */
+  readonly pictures = new Map<string, GitPicture>();
+  readonly picturesSeen: (GitFileRef & { readonly account: GitAccountId })[] = [];
+
   /** Stands in for `GitAccountsApi` (the pieces E units use). */
-  readonly accounts: Pick<GitAccountsApi, 'api' | 'list'> = {
+  readonly accounts: Pick<GitAccountsApi, 'api' | 'list' | 'picture'> = {
     list: async () => [this.account],
+    picture: async (account, file) => {
+      this.picturesSeen.push({ ...file, account });
+      return this.pictures.get(`${file.commit}:${file.path}`) ?? { kind: 'absent' };
+    },
     api: async (id, call) => await this.#api(id, call),
   };
 

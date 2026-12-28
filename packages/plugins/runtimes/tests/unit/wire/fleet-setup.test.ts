@@ -67,7 +67,12 @@ const cases: SchemaCase[] = [
     value: {
       running: true,
       items: [
-        { harness: 'kiro', how: 'Download Kiro 3.8.1 from its official release.', stage: 'installing' },
+        {
+          harness: 'kiro',
+          how: 'Download Kiro 3.8.1 from its official release.',
+          stage: 'installing',
+          bytes: { received: 88080384, total: 177209344 },
+        },
         {
           harness: 'opencode',
           how: 'Runs npm install -g opencode.',
@@ -217,6 +222,18 @@ describe('the machine setup wire contract', () => {
         sudo: true,
       }),
       rejects('a missing tool with no install plan', setup.SetupToolSchema, { ...installed, installed: false }),
+      rejects('a progress item with a zero total', setup.ToolInstallProgressSchema, {
+        running: true,
+        items: [{ harness: 'kiro', how: 'x', stage: 'installing', bytes: { received: 0, total: 0 } }],
+      }),
+      rejects('a progress item with a fractional count', setup.ToolInstallProgressSchema, {
+        running: true,
+        items: [{ harness: 'kiro', how: 'x', stage: 'installing', bytes: { received: 1.5, total: 10 } }],
+      }),
+      rejects('a progress item with a percentage of its own', setup.ToolInstallProgressSchema, {
+        running: true,
+        items: [{ harness: 'kiro', how: 'x', stage: 'installing', bytes: { received: 1, total: 10, percent: 10 } }],
+      }),
       rejects('an installed tool carrying a plan', setup.SetupToolSchema, {
         ...installed,
         install: missing.install,

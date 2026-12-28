@@ -651,7 +651,9 @@ describe.skipIf(!HAVE_GPG)('a real gpg and git (needs gpg, curl and git; skipped
         ['api', '-X', 'DELETE', '/%75ser/gpg_keys/999'],
         ['api', 'graphql', '-f', 'query=mutation { deleteGpgKey(input:{id:"999"}){clientMutationId} }'],
       ])
-        await expect(port.run(ACCOUNT, { program: 'gh', args })).rejects.toMatchObject({ status: 403 });
+        await expect(port.run(ACCOUNT, { program: 'gh', forFerret: false, args })).rejects.toMatchObject({
+          status: 403,
+        });
       expect(github.registered.map(key => key.id)).toEqual([999]);
       expect(github.deleted).toEqual([]);
     } finally {

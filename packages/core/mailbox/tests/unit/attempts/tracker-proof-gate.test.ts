@@ -99,6 +99,7 @@ function world(proofs?: SendProofGate) {
       notify: async sender => {
         notices.push(sender);
       },
+      arrived: async () => undefined,
     },
     alarm: { stuck: async () => undefined },
     channel: {

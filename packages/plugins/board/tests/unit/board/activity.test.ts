@@ -241,7 +241,10 @@ describe('two sessions on one card', () => {
 describe('the activity state', () => {
   it('should be active within two minutes of a strong signal, and idle after', () => {
     // Arrange
-    const tasks = [aged(HOUR, { id: 'F1', laneId: 'doing' }), aged(HOUR, { id: 'F2', laneId: 'doing' })];
+    const tasks = [
+      aged(HOUR, { id: 'F1', laneId: 'doing', assignee: 'lead' }),
+      aged(HOUR, { id: 'F2', laneId: 'doing', assignee: 'child' }),
+    ];
     const roster = rosterOf([
       liveSession('lead', { focusCard: { id: 'F1' }, lastTranscriptAt: ago(ACTIVE_WINDOW_MS) }),
       liveSession('child', { focusCard: { id: 'F2' }, lastTranscriptAt: ago(ACTIVE_WINDOW_MS + 1) }),
@@ -274,7 +277,19 @@ describe('the activity state', () => {
     const activity = derive(tasks, everyoneIdle, asks);
 
     // Assert
-    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'stale', 'stale']);
+    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'idle']);
+  });
+
+  it('should never call a task stale while a question about it is open: waiting for the owner, put off by them, or resting with a lead; once answered it can go stale again', () => {
+    const ask = { ferret: 'lead', id: 'A9' };
+    const tasks = ['F1', 'F2', 'F3', 'F4'].map(id => aged(5 * DAY, { id }));
+    const asks = new Map([
+      ['F1', { open: [ask], ownerWaits: true }],
+      ['F2', { open: [ask], ownerWaits: false }],
+      ['F3', { open: [], ownerWaits: false }],
+    ]);
+    const activity = derive(tasks, everyoneIdle, asks as never);
+    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'stale']);
   });
 
   it("should go stale past its lane's threshold, never in verify, closed or dropped", () => {

@@ -53,6 +53,6 @@ describe('a claim lands while the stop-and-wait cut note is in flight', () => {
     for (const release of held) release();
     await r.talk(STOP_ALONE_MS + 10_000);
     expect(r.sent.filter(each => each.includes(INTERRUPTED))).toHaveLength(1);
-    expect(r.sentIds.filter(id => id.includes(':stop:'))).toHaveLength(0);
+    expect(r.sentIds.filter(id => id.includes('-stop-'))).toHaveLength(0);
   });
 });

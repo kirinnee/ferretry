@@ -110,7 +110,7 @@ describe('composer share my location', () => {
   test('without a host the ＋ menu splits pictures from files and never offers the location', () => {
     const view = mountComposer(null);
     view.openMenu();
-    expect(view.labels()).toEqual(['Photos & screenshots', 'Files']);
+    expect(view.labels()).toEqual(['Photos & screenshots', 'Files', 'Files in this chat']);
     view.choose('files');
     expect(view.clicks()).toBe(1);
     run(() => view.composer.unmount());
@@ -123,7 +123,7 @@ describe('composer share my location', () => {
     view.openMenu();
     expect(view.menu().props.open).toBe(true);
     expect(view.menu().props.variant).toBe('popover');
-    expect(view.labels()).toEqual(['Photos & screenshots', 'Files', 'Share location']);
+    expect(view.labels()).toEqual(['Photos & screenshots', 'Files', 'Files in this chat', 'Share location']);
     view.choose('files');
     expect(view.clicks()).toBe(1);
     run(() => view.menu().props.onClose());

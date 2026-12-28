@@ -212,7 +212,14 @@ const mount = async (
   store = new DaemonDraftStore(new Memory()),
   outboxRead = true,
 ) => {
-  const daemonOutbox = createDaemonOutbox({ daemonId: daemon.daemonId, backend, environment: quiet });
+  const daemonOutbox = createDaemonOutbox({
+    daemonId: daemon.daemonId,
+    backend,
+    environment: quiet,
+    // A message that still waits when its row ends would arm a real retry timer for ever, in later files too.
+    setTimer: () => undefined,
+    clearTimer: () => undefined,
+  });
   if (outboxRead) await daemonOutbox.outbox.drainAll();
   await tick();
   const sender: OutboxSender = {
@@ -299,6 +306,29 @@ describe('the composer on a tap', () => {
     expect(box()).toBe('please');
     expect(outbox.shown()).toEqual([]);
     expect(JSON.stringify(tree.toJSON())).toContain('Session not found');
+  });
+
+  test('a ferret that ended with its login: the words come back with what to do, and go once after the sign-in', async () => {
+    const sentence = 'the ferret could not be revived: the login codex-work has ended; sign it in again';
+    let signedIn = false;
+    const arrived: string[] = [];
+    const { outbox, type, box, press, tree } = await mount(async (...args: unknown[]) => {
+      if (!signedIn) throw new DaemonCallError(409, 'send_refused', sentence);
+      arrived.push((args[1] as { message: string }).message);
+      return { disposition: 'revived' };
+    });
+    type('carry on');
+    await press();
+    await runAsync(async () => await tick());
+    expect(box()).toBe('carry on');
+    expect(outbox.shown()).toEqual([]);
+    expect(JSON.stringify(tree.toJSON())).toContain('sign it in again');
+
+    signedIn = true;
+    await press();
+    await runAsync(async () => await tick());
+    expect(arrived).toEqual(['carry on']);
+    expect(box()).toBe('');
   });
 
   test('words this device could not keep come back when there is no connection either', async () => {

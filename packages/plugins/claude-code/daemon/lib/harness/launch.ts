@@ -19,6 +19,7 @@ import {
 } from './fixed-layer.ts';
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { startupModelArguments } from './startup.ts';
+import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
@@ -64,6 +65,12 @@ export interface HomeInputs {
   readonly channels?: boolean | undefined;
   /** The `fy` executable the tools server runs as (every launch gets the server). */
   readonly fyCommand?: string | undefined;
+  /**
+   * The login the daemon is starting this ferret on, and the ferret's home. With both, the launch overlay carries the status
+   * line that hands the subscription's usage number in (see `statusline.ts`); with either missing there is none.
+   */
+  readonly login?: string | undefined;
+  readonly home?: string | undefined;
 }
 
 /**
@@ -146,6 +153,12 @@ export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
 /** The top-level keys a token launch's overlay pins besides `env`: a repo's `apiKeyHelper` would replace the token with its own key. */
 export const TOKEN_LAUNCH_SETTINGS_KEYS: Readonly<Record<string, string>> = { apiKeyHelper: '' };
 
+/** Whether a settings document's own `env` turns a cloud on (`CLAUDE_CODE_USE_BEDROCK` and its kind); empty or off does not. */
+const onACloud = (document: Readonly<Record<string, unknown>>): boolean =>
+  Object.entries((document.env ?? {}) as Record<string, unknown>).some(
+    ([name, value]) => name.startsWith('CLAUDE_CODE_USE_') && !/^(?:|0|false|no|off)$/iu.test(String(value)),
+  );
+
 /** The text of every file a launch writes into the home. */
 export function homeText(inputs: HomeInputs): HomeText {
   // The compaction hooks carry what a plugin added to them for THIS launch (Board's task lines, while Board is on).
@@ -164,7 +177,16 @@ export function homeText(inputs: HomeInputs): HomeText {
     // channel is loaded from, with its marker only when the channel is on).
     [FERRETRY_MCP_SERVER]: toolsServer(inputs.fyCommand ?? 'fy', inputs.channels === true) as never,
   };
-  const settings = deepMergeSettings(settingsDocument(inputs), fixed.settings);
+  // The runtime's default model (a `model` part) stands where the person's own `model` would: the runtime was published with
+  // that one already weighed (`runtimeModels`), and here a project's settings and a resumed conversation still win over it. Where
+  // the settings themselves send Claude to a cloud it is left out: a cloud's model names are the person's own.
+  const own = settingsDocument(inputs);
+  // (A token launch turns every cloud off in its overlay below, so there the settings' switch says nothing.)
+  const model =
+    inputs.tokenLogin !== true && onACloud(own)
+      ? undefined
+      : inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
+  const settings = deepMergeSettings({ ...own, ...(model === undefined ? {} : { model }) }, fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const ownOverlay = {
@@ -176,7 +198,25 @@ export function homeText(inputs: HomeInputs): HomeText {
   // The repository's approved settings ride in THIS file (Claude takes one `--settings`; measured), under the launch's own
   // keys, so a pinned launch reads the project's settings from nowhere else.
   const pin = projectPinOf(inputs.parts);
-  const overlay = pin === undefined ? ownOverlay : pinnedOverlay(pin.documents, ownOverlay);
+  // The person's own status line (their settings, else the approved project's last one) is chained, never replaced.
+  const ownLine = (pin?.documents ?? []).reduce<ReturnType<typeof ownStatusLine>>(
+    (found, document) => ownStatusLine(document) ?? found,
+    ownStatusLine(own),
+  );
+  const withUsage =
+    inputs.login === undefined || inputs.login === '' || inputs.home === undefined || inputs.home === ''
+      ? ownOverlay
+      : {
+          ...ownOverlay,
+          statusLine: usageStatusLine({
+            fyCommand: inputs.fyCommand ?? 'fy',
+            login: inputs.login,
+            stamp: `${inputs.home}/${USAGE_STAMP_FILE}`,
+            own: ownLine?.command,
+            extra: ownLine?.extra,
+          }),
+        };
+  const overlay = pin === undefined ? withUsage : pinnedOverlay(pin.documents, withUsage);
   return {
     memory: memory === '' ? '' : `${memory}\n`,
     settings: `${JSON.stringify(settings, null, 2)}\n`,
@@ -266,6 +306,8 @@ export interface CommandInputs {
   readonly readable?: readonly string[] | undefined;
   /** The approved project settings the launch is pinned to ({@link projectPinOf}); absent: Claude reads the project's own files. */
   readonly pin?: ProjectPin | undefined;
+  /** Pack mode is on for this launch (`FY_PACK=1`): the helper tools are refused too ({@link claudeDisallowedToolsFlag}). */
+  readonly helpersOff?: boolean | undefined;
 }
 
 /**
@@ -402,7 +444,7 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     `${inputs.home}/${HOME_FILES.overlay}`,
     '--permission-mode',
     inputs.permissionMode === 'skip' ? 'bypassPermissions' : 'auto',
-    CLAUDE_NO_QUESTIONS_FLAG,
+    claudeDisallowedToolsFlag(inputs.helpersOff === true),
     // The merged MCP catalog is the ONLY source (REG-W1): Claude reads no `.mcp.json`, user or local list of its own, so a
     // repository's server runs only once approved, and under the name and on/off switch the catalog gave it. Always set,
     // and the file named below always holds at least Ferretry's own tools server.
@@ -425,4 +467,25 @@ export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
  * interactive or auto, with no setting to turn it back on, so none stops on a form only the pane shows; an agent asks
  * through the agenda instead. Not part of the fixed layer's fingerprint, so it never reads a ferret as outdated.
  */
-export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
+/** The question tool's name: withheld from every ferret (see {@link claudeDisallowedToolsFlag}). */
+const CLAUDE_QUESTION_TOOL = 'AskUserQuestion';
+
+/**
+ * The tools that start a helper of Claude's own, refused while Pack mode is on (owner point 92, 2026-12-26): `Task` is the
+ * name in 2.1.353, `Agent` its newer one, `Workflow` runs helpers too. MEASURED on 2.1.353: with these three denied the
+ * start's tool list has no `Task` and no `Workflow`, and `WebFetch` and `WebSearch` stay.
+ */
+export const CLAUDE_HELPER_TOOLS: readonly string[] = ['Task', 'Agent', 'Workflow'];
+
+/** The variable Pack sets to `1` at every launch of a ferret in Pack mode (`packs/daemon/lib/hooks.ts`). */
+export const CLAUDE_PACK_ENV = 'FY_PACK';
+
+/**
+ * THE one list of refused tools: the question tool always, the helper tools too when `helpersOff` (Pack mode on). One flag
+ * with a comma list; a person's own `--disallowed-tools` stays on the line beside it (MEASURED: repeated flags ADD).
+ */
+export const claudeDisallowedToolsFlag = (helpersOff: boolean): string =>
+  `--disallowed-tools=${[CLAUDE_QUESTION_TOOL, ...(helpersOff ? CLAUDE_HELPER_TOOLS : [])].join(',')}`;
+
+/** The flag with no helpers refused: what every ferret outside Pack mode gets, as before. */
+export const CLAUDE_NO_QUESTIONS_FLAG = claudeDisallowedToolsFlag(false);

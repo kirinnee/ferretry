@@ -1,6 +1,7 @@
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   ONBOARDING_AUDIT,
+  ONBOARDING_NIX,
   ONBOARDING_PROGRESS,
   ONBOARDING_READ_MODELS,
   ONBOARDING_WORDS,
@@ -8,10 +9,11 @@ import {
   OnboardingPort,
 } from './contract/index.ts';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { TUNNEL_PROGRAM_SLOT, TunnelProgramPort } from '@ferretry/plugin-connections/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { McpPort } from '@ferretry/plugin-mcp/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
-import { audit, cap } from '@ferretry/core-gate/contract';
+import { audit, cap, GatePort } from '@ferretry/core-gate/contract';
 
 /**
  * Onboarding (§2.3, §6.1): the first run. It lists the steps every plugin declared in its manifest (the post-build
@@ -33,7 +35,18 @@ export default definePlugin({
   // Logins offers the provider catalog the "Which AI do you want to use?" page lists under Others; Ferrets says which harnesses are
   // installed (the page lists those, never a list of its own).
   // MCP is optional: it lists the servers the first run's MCP steps offer. Off, that list says MCP is off.
-  uses: { runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort, mcp: McpPort },
+  // Connections owns the tunnel's program (this plugin is that port's one taker): it finds and loads it, the press and its job are here.
+  // Off, "Cloudflare tunnel" is no row (a Mac keeps Homebrew's).
+  // Gate records who pressed an install (tool names only): the install job writes its own rows. Gate is always on in a real
+  // daemon; `uses` (not `needs`) keeps every host that boots Onboarding alone from having to fake it.
+  uses: {
+    gate: GatePort,
+    runtimes: RuntimesPort,
+    logins: LoginsPort,
+    ferrets: FerretsPort,
+    mcp: McpPort,
+    tunnelProgram: TunnelProgramPort,
+  },
   provides: { onboarding: OnboardingPort },
 
   actions: {
@@ -55,6 +68,29 @@ export default definePlugin({
         guard: {
           none: 'tool names, whether each is on this machine and the command that gets it; no path outside the tool locations',
         },
+      }),
+      route('GET /v1/onboarding/tools', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read' },
+        guard: {
+          none: "tool names, whether each is on this machine, the fixed command that gets it and where it comes from; the running job's states",
+        },
+      }),
+      // Installing is an act of the owner: a person, never a ferret; the same right as installing from a catalog.
+      route('POST /v1/onboarding/tools/install', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: {
+          skip: 'the install job records who pressed and which tools it got (fleet.configured:tools-install), names only',
+        },
+        guard: { none: 'the job: tool ids and their states; nothing of the machine beyond that' },
+        naturallyIdempotent:
+          'one job at a time: a press while one runs answers the running job; a press for tools already here installs nothing',
       }),
       // The MCP first run (registry design, MCP › First run): the deduped list of every server this machine's harnesses and repos declare.
       route('GET /v1/onboarding/mcp/scan', {
@@ -141,6 +177,12 @@ export default definePlugin({
     app: [
       appAction('first-run.passkey', { on: 'daemon', label: 'Add a passkey', calls: 'POST /v1/passkeys' }),
       appAction('first-run.ferret', { on: 'daemon', label: 'New ferret', calls: 'POST /v1/ferrets' }),
+      // The closing page's small "Connect GitHub" card asks, quietly, whether a GitHub account is connected (Git accounts' route, read loosely: a refusal means unknown).
+      appAction('setup.github-accounts', {
+        on: 'daemon',
+        label: 'See whether a GitHub account is connected',
+        calls: 'GET /v1/git-accounts',
+      }),
       appAction('first-run.project', { on: 'daemon', label: 'Create a project', calls: 'POST /v1/projects' }),
       // Express files the one key it is given, by NAME (no route returns a value), and takes it away again when the person goes back.
       appAction('express.key-names', { on: 'daemon', label: 'Find a free name for the key', calls: 'GET /v1/secrets' }),
@@ -170,7 +212,11 @@ export default definePlugin({
       screen('setup', { path: 'setup' }),
     ],
     // The way back to the steps screen for a machine that was paired but not set up: nothing else links to it.
-    settings: [settingsTab('setup', { icon: 'rocket', group: 'agents', label: 'Setup', order: 60 })],
+    settings: [
+      settingsTab('setup', { icon: 'rocket', group: 'agents', label: 'Setup', order: 60 }),
+      // The tools list (tmux, git, Chrome, ...) with its one install button: the same component as the first-run page.
+      settingsTab('tools', { icon: 'download', group: 'machine', label: 'Computer tools', order: 62 }),
+    ],
     // Home: the first-run stepper (Pair > Passkey > Name > Claude Code > Codex > Project) while any step is open.
     panels: [
       panel('daemon.status', { id: 'first-run-stepper', order: 1 }),
@@ -187,6 +233,10 @@ export default definePlugin({
       panel('onboarding.step', { id: 'appearance-step', order: 1 }),
       // The MCP servers this machine already declares: pick, add, sign in and test (the page skips itself when none).
       panel('onboarding.step', { id: 'mcp-step', order: 55 }),
+      // A computer's first page ("Needs you"): one line while tmux is missing, because no ferret can start without it.
+      panel('home.needs', { id: 'tools-line', order: 24 }),
+      // On the Connection card (Connections offers the slot): the tunnel is on and its program is missing, so one press gets it there.
+      panel(TUNNEL_PROGRAM_SLOT, { id: 'tunnel-program', order: 10 }),
     ],
   },
 
@@ -196,11 +246,13 @@ export default definePlugin({
     { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true, asked: false },
     // A real question a person answers (no "Skip for now": the setup flow leaves it out), asked after sign-in.
     { id: 'permissions', title: 'How much may ferrets do alone?', order: 6, group: 'This machine', stepHost: true },
-    // Only SHOWS what is missing, so a finished setup is never reopened by it (`informational`).
+    // The tools page: right after "Which AI tools" (2) and before sign-in (3), so one press gets everything. Same order as
+    // 'agents': flatten sorts by order, then id, and 'agents' < 'host-tools' < 'sign-in' (a test pins the three). It holds nothing
+    // back and a finished setup is never reopened by it (`informational`); it skips itself when nothing it offers is missing.
     {
       id: 'host-tools',
       title: 'Tools on this machine',
-      order: 7,
+      order: 2,
       group: 'This machine',
       stepHost: true,
       informational: true,
@@ -219,7 +271,7 @@ export default definePlugin({
   ],
 
   data: {
-    state: [ONBOARDING_PROGRESS],
+    state: [ONBOARDING_PROGRESS, ONBOARDING_NIX],
     readModels: ONBOARDING_READ_MODELS,
     publishes: [OnboardingChanged],
   },
@@ -229,9 +281,13 @@ export default definePlugin({
 
   permissions: {
     roots: [],
-    network: [],
+    // releases.nixos.org: the pinned Nix installer, downloaded as the person; root checks its own copy of it.
+    network: ['releases.nixos.org'],
     // `xcode-select -p`: whether a Mac has the Command Line Tools, asked BEFORE `git` (whose stub opens an install dialog).
-    spawn: ['xcode-select'],
+    // `id -u` and `sudo -n -k true` say whether an install could run without a password; the install is ONE child, `sh -c` of the fixed text
+    // of tool-recipes.ts (directly when already root or on Homebrew, else under `sudo -n`): nothing of a request becomes part of it.
+    // `sh -c` of a second fixed text only looks whether a Linux machine has a font (adapters/tools-system.ts).
+    spawn: ['xcode-select', 'id', 'sudo', 'sh', 'uname'],
     secrets: [],
     // A command's place on the daemon's search path (nothing is run), the Mac app folders Chrome lives in, the platform name.
     which: true,

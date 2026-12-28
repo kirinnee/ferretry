@@ -66,6 +66,14 @@ afterEach(async () => {
   // The shared input-capability store keeps the first `matchMedia` answers it got: forget them (after the unmounts
   // above, so no mounted reader is left subscribed to a store that restarts).
   resetInputModalityStore();
+  // The agenda's half-filled forms are kept on the device across a reload (hooks/use-kept.ts): one test's draft is never the next one's.
+  try {
+    // The page being hidden writes what waits (as a phone dropping it would), and then it is forgotten.
+    globalThis.dispatchEvent?.(new Event('pagehide'));
+    globalThis.localStorage?.removeItem?.('fy:agenda:kept');
+  } catch {
+    // A file that stands in its own storage may refuse: nothing to forget there.
+  }
 });
 
 /** The test file that is running now (Bun points `main` at each file in turn). */

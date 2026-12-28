@@ -1,4 +1,6 @@
 import { WARDEN_BOOT_RECOVERY } from '../../contract/boot-recovery.ts';
+import { WARDEN_STUCK_WORK } from '../../contract/stuck-work.ts';
+import { WARDEN_APPROVED_WAITS } from '../../contract/approved-waits.ts';
 import { WARDEN_OUTAGES } from '../../contract/outages.ts';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,6 +21,8 @@ import {
   WARDEN_REMEMBERED,
   WARDEN_REPORTS,
   WARDEN_STATE,
+  WARDEN_STOPS,
+  WARDEN_STOP_CHAINS,
 } from '../../contract/index.ts';
 
 const WARDEN_STATE_FILES: readonly StateFileDef[] = [
@@ -29,6 +33,10 @@ const WARDEN_STATE_FILES: readonly StateFileDef[] = [
   WARDEN_JEV_CHECKS,
   WARDEN_REMEMBERED,
   WARDEN_EPISODE_KEY,
+  WARDEN_STUCK_WORK,
+  WARDEN_APPROVED_WAITS,
+  WARDEN_STOPS,
+  WARDEN_STOP_CHAINS,
 ];
 
 /**
@@ -133,7 +141,9 @@ export interface FakeKernel {
 }
 
 /** The parts of the kernel the warden touches; the rest throw when used, so a stray dependency is loud. */
-export function fakeKernel(options: { readonly config?: ConfigPort; readonly start?: string } = {}): FakeKernel {
+export function fakeKernel(
+  options: { readonly config?: ConfigPort; readonly start?: string; readonly agendaOff?: boolean } = {},
+): FakeKernel {
   const clock = fixedClock(options.start ?? '2026-11-06T09:00:00.000Z');
   const scratch = fakeScratch();
   const published: { event: string; payload: unknown }[] = [];
@@ -156,6 +166,7 @@ export function fakeKernel(options: { readonly config?: ConfigPort; readonly sta
     },
     redaction: { read: async (fn: (scope: { text(s: string): string }) => unknown) => await fn({ text: s => s }) },
     jobs: { add: () => undefined, kick: () => undefined },
+    plugins: { inventory: () => [{ id: 'agenda', on: options.agendaOff !== true }] },
     lifecycle: { onStop: () => undefined, stopping: () => false, signal: new AbortController().signal },
     // No warden.yaml names a key here: the kernel answers not_configured, the guard not_set, and nothing is sent.
     secrets: {

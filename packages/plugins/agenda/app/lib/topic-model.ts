@@ -1,34 +1,18 @@
 /**
- * THE TOPIC PAGE'S PURE PARTS (Work E16): the five tabs, which agendas wait on the owner and in what order, and the buttons an
- * agenda's action offers. Plain values in, plain values out: no read, no clock, no DOM.
+ * A TOPIC'S ITEMS, PURE (Work E16): which wait on the owner and in what order, how an ended one ended, and the buttons an item's action
+ * offers. Plain values in, plain values out: no read, no clock, no DOM.
  */
 
 import {
   type AgendaAction,
   type AgendaReplyInput,
+  type AgendaSummaryRead,
   type ClosedCursor,
   closedCursorBefore,
   closedCursorOf,
+  isWaiting,
 } from '@ferretry/core-asks/contract/v2';
-import type { AgendaSummaryRead, DecisionRanking } from './topic-read.ts';
-
-export const TOPIC_TABS = ['now', 'tasks', 'decisions', 'watches', 'log'] as const;
-export type TopicTabId = (typeof TOPIC_TABS)[number];
-
-export const TOPIC_TAB_LABEL: Readonly<Record<TopicTabId, string>> = {
-  now: 'Now',
-  tasks: 'Tasks',
-  decisions: 'Decisions',
-  watches: 'Watches',
-  log: 'Log',
-};
-
-/** The tab a `?tab=` names; anything else is Now. */
-export const parseTopicTab = (value: string | null): TopicTabId => TOPIC_TABS.find(tab => tab === value) ?? 'now';
-
-/** An agenda waits on the owner while it is open and not parked (a Later reply snoozes it until its time). */
-export const isWaiting = (agenda: AgendaSummaryRead): boolean =>
-  agenda.state === 'open' && agenda.waiting !== 'snoozed';
+import type { DecisionRanking } from './topic-read.ts';
 
 const byTime = (left: AgendaSummaryRead, right: AgendaSummaryRead): number =>
   Date.parse(left.at) - Date.parse(right.at);
@@ -108,26 +92,6 @@ export const answerChoices = (action: AgendaAction): readonly AnswerChoice[] => 
   }
 };
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-
-/** "Updated 3 h ago": the newest time among `times`, in the words a header uses; empty when none parses. */
-export const updatedAgo = (times: readonly string[], now: number): string => {
-  const newest = Math.max(...times.map(time => Date.parse(time)).filter(time => !Number.isNaN(time)));
-  if (!Number.isFinite(newest)) return '';
-  const age = Math.max(0, now - newest);
-  if (age < HOUR) return `Updated ${Math.max(1, Math.floor(age / 60_000))} min ago`;
-  if (age < DAY) return `Updated ${Math.floor(age / HOUR)} h ago`;
-  return `Updated ${Math.floor(age / DAY)} d ago`;
-};
-
-/** The most OPEN agendas one topic read lists (Asks cuts there and does not say so): a list this long may be cut. */
-export const OPEN_AGENDAS_LISTED = 50;
-
-/** Whether the topic holds as many open agendas as a read lists, so there may be more than the page can show. */
-export const mayHaveMoreOpen = (agendas: readonly AgendaSummaryRead[]): boolean =>
-  agendas.filter(agenda => agenda.state === 'open').length >= OPEN_AGENDAS_LISTED;
-
 /**
  * The waiting agendas in the order the owner should take them: the board's ranking first (what each frees, most first), then the ones
  * the board does not rank, most urgent and longest waiting first.
@@ -146,20 +110,6 @@ export const rankedWaiting = (
     return l === r ? 0 : l < r ? -1 : 1;
   });
 };
-
-const numberOf = (id: string): number => Number(id.slice(1));
-
-/**
- * Where the next page of OPEN agendas goes on from: the lowest numbered open agenda read so far (a page runs newest first). The topic's own
- * old ask carries the topic's id and is no row of a page, so it never sets the cursor. `undefined` when no agenda is open.
- */
-export const openCursor = (agendas: readonly AgendaSummaryRead[], topic: string): string | undefined =>
-  agendas
-    .filter(agenda => agenda.state === 'open' && agenda.id !== topic)
-    .reduce<AgendaSummaryRead | undefined>(
-      (lowest, agenda) => (lowest === undefined || numberOf(agenda.id) < numberOf(lowest.id) ? agenda : lowest),
-      undefined,
-    )?.id;
 
 /**
  * An OLD ask read as the topic's own agenda (the topic is the ask itself, so its id is the topic's). It is answered where it always was:

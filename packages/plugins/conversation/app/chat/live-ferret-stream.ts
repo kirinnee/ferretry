@@ -144,11 +144,22 @@ export function openLiveFerretStream(
     if (stopped || client.socket === undefined) return;
     let ended = false;
     let unconfirmed = reopened;
+    let opened = false;
     let lastFrameAt: number | undefined;
     const socket = client.socket(
       EVENTS_SOCKET,
       {},
       {
+        extra: 'wait',
+        // Opened again on another way: the new stream starts the draft over, as after a drop, but nothing was missed.
+        moves: true,
+        onOpen: () => {
+          if (opened) {
+            unconfirmed = true;
+            clearTimeout(resumed);
+          }
+          opened = true;
+        },
         onFrame: data => {
           if (stopped) return;
           const at = Date.now();

@@ -789,12 +789,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const seen = found.observed;
     const record = await this.recordView(rule.record, state);
     // A link no record fingerprinted (the record is from before links were) is still Ferretry's when it leads into the
-    // folder only Ferretry fills, or is the credential link that record names. It is claimed once, and the record this
-    // apply writes stamps it.
-    const unstampedLink =
-      seen.kind === 'link' &&
-      record.withoutLinks &&
-      (found.intoStore || (rule.namedLinkIsOurs === true && record.entries.has(rule.key)));
+    // folder only Ferretry fills. It is claimed once, and the record this apply writes stamps it.
+    const unstampedLink = seen.kind === 'link' && record.withoutLinks && found.intoStore;
     // One of Ferretry's fixed names: a regular file there is its own whatever its bytes, and nothing else is.
     const fixedName = rule.byName === true ? (seen.kind === 'file' ? 'ours' : 'unrecorded') : undefined;
     const verdict = fixedName ?? (unstampedLink ? 'ours' : verdictOf(record, rule.key, seen));

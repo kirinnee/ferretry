@@ -16,7 +16,7 @@ import {
   renameSync,
   unlinkSync,
 } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
 import {
@@ -201,6 +201,40 @@ describe('S179 openChild refuses a name that is not one plain name, and a descri
       const fd = Number(/\/proc\/self\/fd\/(\d+)\//.exec(top.entryPath('x') ?? '')?.[1]);
       replaceDescriptor(fd, `${parent}/other`);
       await expect(top.openFile('f.txt')).rejects.toMatchObject({ code: 'EBADF' });
+      await top.close();
+    },
+  );
+
+  test('openPiece refuses a name that is not one plain name (EINVAL) on either host, and opens nothing', async () => {
+    const parent = await scratch();
+    await mkdir(`${parent}/a`);
+    await writeFile(`${parent}/a/b`, 'fixture');
+    for (const disk of [nodeFs(() => crypto.randomUUID()), macOS(() => loadDescriptorCalls())]) {
+      const top = await disk.openDirectory(parent);
+      const openPiece = top.openPiece;
+      if (openPiece === undefined) throw new Error('both hosts take a file in pieces');
+      for (const leaf of ['a/b', '..', '.', '', 'a\0b']) {
+        await expect(openPiece(leaf)).rejects.toMatchObject({ code: 'EINVAL' });
+      }
+      await top.close();
+    }
+    expect(await readFile(`${parent}/a/b`, 'utf8')).toBe('fixture');
+  });
+
+  test.skipIf(!ON_LINUX)(
+    'a held folder whose descriptor number now names another folder answers EBADF to openPiece and opens nothing',
+    async () => {
+      const parent = await scratch();
+      await mkdir(`${parent}/held`);
+      await mkdir(`${parent}/other`);
+      await writeFile(`${parent}/other/part`, 'other');
+      const top = await nodeFs(() => crypto.randomUUID()).openDirectory(`${parent}/held`);
+      const openPiece = top.openPiece;
+      if (openPiece === undefined) throw new Error('Linux takes a file in pieces');
+      const fd = Number(/\/proc\/self\/fd\/(\d+)\//.exec(top.entryPath('x') ?? '')?.[1]);
+      replaceDescriptor(fd, `${parent}/other`);
+      await expect(openPiece('part')).rejects.toMatchObject({ code: 'EBADF' });
+      expect(await readFile(`${parent}/other/part`, 'utf8')).toBe('other');
       await top.close();
     },
   );

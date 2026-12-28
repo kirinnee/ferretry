@@ -44,6 +44,7 @@ describe('readMachineData', () => {
     await readMachineData(recording);
     expect(calls.toSorted()).toEqual([
       'GET /v1/logins',
+      'GET /v1/logins/presets',
       'GET /v1/runtimes',
       'GET /v1/runtimes/components',
       'GET /v1/runtimes/profiles',
@@ -68,6 +69,37 @@ describe('readMachineData', () => {
   it('keeps the parts catalog when it answers', async () => {
     const data = await readMachineData(scripted(READS()));
     expect(data.components).toEqual(DATA.components);
+  });
+
+  it('reads what each tool takes from the presets, in the words the daemon’s facts make', async () => {
+    const data = await readMachineData(
+      scripted({
+        ...READS(),
+        'GET /v1/logins/presets': {
+          presets: [],
+          tools: [
+            { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic'] },
+            { key: 'opencode', label: 'OpenCode', accepts: ['api-key'] },
+            { key: 'antigravity', label: 'Google Antigravity', machine: true },
+          ],
+        },
+      }),
+    );
+    expect(data.takes?.get('claude-code')).toEqual({ words: 'Signs in with your Claude account', action: 'sign-in' });
+    expect(data.takes?.get('opencode')).toEqual({ words: 'Uses an API key you add', action: 'add-key' });
+    expect(data.takes?.get('antigravity')).toEqual({
+      words: 'Signs in on this machine, with its own program',
+      action: 'machine',
+    });
+  });
+
+  it('keeps the other answers, with nothing taken, when only the presets fail', async () => {
+    const data = await readMachineData(
+      scripted({ ...READS(), 'GET /v1/logins/presets': new DaemonCallError('No presets.', 500) }),
+    );
+    expect(data.takes?.size).toBe(0);
+    expect(data.runtimes.runtimes.length).toBeGreaterThan(0);
+    expect(data.credentials.machine).toBe('studio-mac');
   });
 
   it('still fails when a read other than the parts catalog fails', async () => {

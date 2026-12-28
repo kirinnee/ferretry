@@ -25,6 +25,8 @@ export type DocumentVerdict =
   | Extract<ConfigWriteAllOutcome, { readonly kind: 'conflict' }>
   | {
       readonly kind: 'ready';
+      /** What the def holds for an agent is waiting here: no judge and no confirmation clears it (a set is held whole). */
+      readonly program?: boolean;
       readonly document: ConfigDocumentRef;
       readonly removal: boolean;
       /** What the edit loosens against the version in effect (the def's own `loosens`), the added references included. */
@@ -63,7 +65,7 @@ export function judgeSet(ready: readonly Ready[], ask: (document: Ready) => bool
       loosened.push([]);
       continue;
     }
-    if (!ask(document)) return { held: [heldOf(document)], loosened: ready.map(() => []) };
+    if (document.program === true || !ask(document)) return { held: [heldOf(document)], loosened: ready.map(() => []) };
     loosened.push(document.loosens);
   }
   return { held: [], loosened };
@@ -87,7 +89,7 @@ function heldSetSentence(
   const count = total === 1 ? 'its one document' : `its ${total} documents`;
   return (
     `${named} ${verb} what this machine may spend or do, so the whole set is held for the owner: none of ${count} ` +
-    'was written and nothing in it took effect. Ask the owner to make this change.'
+    'was written and nothing in it took effect. To finish it, make this change at the machine.'
   );
 }
 

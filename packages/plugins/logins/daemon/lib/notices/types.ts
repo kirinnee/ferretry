@@ -8,8 +8,12 @@ export interface LoginNoticeRow {
   readonly label?: string;
   readonly signInCounter?: number;
   readonly ended?: LoginEnded;
+  /** The login is the one kept in the person's own terminal: signed in again there with `claude`, not from Settings. */
+  readonly terminal?: true;
   /** How many live ferrets on this login are parked as `login_ended`. Absent (no Ferrets) reads as none. */
   readonly waiting?: number;
+  /** Which ferrets those are. Absent when they could not be read (Ferrets off, or its read failed): not known is not none. */
+  readonly waiters?: readonly string[];
   /**
    * When the current sign-in happened, for a Claude subscription login only. NO source sets it today (measure M-1 has not
    * said what the subscription's life is), so the subscription reminder is off and this stays absent.

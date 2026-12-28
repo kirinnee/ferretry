@@ -13,6 +13,8 @@ import {
   encodeControlMessage,
   encodeFrame,
   FRAME_KINDS,
+  HEARTBEAT_REQUEST,
+  HEARTBEAT_RESPONSE,
   RELAY_LIMITS,
   RELAY_PROTOCOL_ID,
   RENDEZVOUS_SESSION_ID,
@@ -27,9 +29,17 @@ export type ScriptedHost =
       readonly kind: 'carries';
       readonly carrier: 'direct' | 'relay' | 'tunnel' | 'webrtc';
       readonly dropAfterFrames?: number;
+      /** Says nothing until this settles: a carrier that answers late. */
+      readonly when?: Promise<void>;
+      /** Answers a ping, as every real carrier does; without it a session only lives until its next ping is due. */
+      readonly pongs?: true;
+      /** Runs before a pong goes: a test moves its clock on there, so the answer took that long. */
+      readonly onPing?: () => void;
     }
   | { readonly kind: 'dead' }
   | { readonly kind: 'silent' }
+  /** Opens, and never says a word. */
+  | { readonly kind: 'opens' }
   | { readonly kind: 'absent'; readonly code: number; readonly reason?: string; readonly closeOnly?: boolean }
   /** Opens like a rendezvous, says `ready`, answers each frame with `answer`'s reply, and hangs up on one it cannot. */
   | { readonly kind: 'impostor'; readonly answer: (bytes: Uint8Array) => Promise<Uint8Array | undefined> };
@@ -66,7 +76,15 @@ export class BrowserNetwork {
       onerror: null,
       onmessage: null,
       send: data => {
-        if (closed || typeof data === 'string') return;
+        if (closed) return;
+        if (typeof data === 'string') {
+          if (script.kind === 'carries' && script.pongs === true && data === HEARTBEAT_REQUEST)
+            void tick().then(() => {
+              script.onPing?.();
+              if (!closed) socket.onmessage?.({ data: HEARTBEAT_RESPONSE });
+            });
+          return;
+        }
         const bytes = new Uint8Array(data);
         this.sent.set(host, [...(this.sent.get(host) ?? []), bytes]);
         link?.inbound(bytes);
@@ -94,7 +112,7 @@ export class BrowserNetwork {
       link?.closed('the socket closed');
       void tick().then(() => socket.onclose?.({ code, reason }));
     };
-    void tick().then(() => {
+    void Promise.all([tick(), script.kind === 'carries' ? script.when : undefined]).then(() => {
       if (closed) return;
       if (script.kind === 'dead') {
         end(1006, '');
@@ -102,6 +120,7 @@ export class BrowserNetwork {
       }
       if (script.kind === 'silent') return;
       socket.onopen?.();
+      if (script.kind === 'opens') return;
       if (script.kind === 'absent') {
         // The real Worker explains FIRST (`refusalUpgrade`: a control `error` frame on the rendezvous id), then closes.
         if (script.code >= 4000 && script.closeOnly !== true) {

@@ -39,6 +39,7 @@ import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeakerBarge } from './barge-speaker.ts';
 import { createSpeechWins } from './speech-wins.ts';
 import { createWorkGate } from './work-gate.ts';
+import { turnInFlight } from './turn-loss.ts';
 import { createWordClock, type SoundingWords } from './word-clock.ts';
 import type { LineWordsEvent } from '../stream/voice-stream.ts';
 
@@ -71,6 +72,11 @@ export interface BargeEffects {
   readonly resume: () => void;
   /** The reply is stopped; `turn`: the spoken turn whose words stopped it (none when sound alone did). */
   readonly stop: (turn?: number) => void;
+  /**
+   * The reply is over for good because a turn was SENT over it (its message is already with the ferret): a plain hush of every voice, with no cut
+   * and no note to the ferret, and nothing that falls on the new turn's answer.
+   */
+  readonly retire: () => unknown;
   readonly interruptWork: (turn: number) => void;
   /**
    * A turn's FINAL words, said over a playing reply, decided nothing, and why (a code, never a word): the reply's own words heard
@@ -115,7 +121,9 @@ export interface BargeWiring {
    * The machine's latest snapshot: which turn is open (speech-wins), and in which microphone unit its speech began (whose
    * words count as talking over the reply, `barge-confirm.ts`), and the speaker lock's verdict on it (`barge-speaker.ts`).
    */
-  snapshot(snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began' | 'speaker'>): void;
+  snapshot(
+    snapshot: Pick<StreamSnapshot, 'state' | 'turn' | 'began' | 'speaker'> & Partial<Pick<StreamSnapshot, 'last'>>,
+  ): void;
   /**
    * The text of a piece of the reply that is being played: its words are what an echo is compared with. `timed` (the same piece
    * with where each word starts in its sound) feeds the word clock: what makes a stop word the reply's own, and only then.
@@ -164,6 +172,13 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** The playback delay the clock does not hold, as of the newest unit (ms). */
   let lateMs = UNKNOWN_LATE_MS;
   const act = (action: BargeAction | undefined, turn?: number): void => {
+    if (action === 'retire') {
+      // The page says whether there was an OLD answer to end: with the sent turn's own row already on the page, what is being said is the
+      // new answer, nothing is ended, and the reply may still be talked over.
+      if (effects.retire() === false) confirm.rearm();
+      else replies.cut();
+      return;
+    }
     if (action === 'stop') replies.cut();
     if (action === 'stop') effects.stop(turn);
     else if (action !== undefined) effects[action]();
@@ -198,12 +213,16 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const fired = baseFired && (passed || counted) && !speaker.holdsPause;
       act(confirm.unit({ now, unit, armed, sounding, fired, loud }));
     },
-    snapshot({ state, turn, began, speaker: lock }) {
+    snapshot({ state, turn, began, speaker: lock, last }) {
       openTurn = state === 'hearing' ? turn : turn + 1;
       if (began !== undefined) {
         confirm.began(turn, began);
         replies.began(turn, began);
       }
+      // The machine's turn: while one is open over the reply a pause holds; a SENT turn stops the old answer for good (also a one-word
+      // turn); one the machine dropped gives the pause back.
+      const ended = confirm.turn({ open: turnInFlight({ turn, last }) ? turn : undefined, last });
+      if (ended !== undefined) act(ended.action, ended.turn);
       // Speaker lock: a turn judged another voice gives a paused reply back at once; one judged the person's lets its waiting words count.
       work.snapshot(lock);
       const effect = speaker.snapshot({ state, turn, speaker: lock });

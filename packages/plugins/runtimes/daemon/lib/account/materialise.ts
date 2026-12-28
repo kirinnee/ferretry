@@ -41,12 +41,15 @@ import type { CompactAtSchema, RuntimesHarnessKit } from '../../../contract/inde
 import { harnessAsset, ownedSkillEntriesOf } from '../assets.ts';
 import {
   buildFleetManifest,
+  type FleetManifest,
   type FleetManifestModel,
   type FleetManifestModelCatalog,
   type HarnessKind,
 } from '../manifest.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
-import { type RuntimeModels, runtimeModels } from '../models/runtime.ts';
+import { lastCatalog } from '../models/last-row.ts';
+import { ownModelsOf, type RuntimeModels, runtimeModels } from '../models/runtime.ts';
+import { catalogHalf, fableFollowsOpus, fableOfAHandMadeLogin, FABLE_VARIABLE } from '../models/schema.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
 import { type SettingsObject, serializeSettings } from '../settings.ts';
@@ -74,13 +77,12 @@ import {
   SKILLS_STORE_DIRECTORY,
 } from './adapt.ts';
 import {
-  CODEX_CREDENTIAL_FILE,
-  codexCredentialLink,
   codexWrapperLink,
   credentialLaunchArguments,
   credentialLaunchEnvironment,
   resolveCredentialStore,
 } from './credentials.ts';
+import { pinGoneSentence } from './derived-runtimes.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
 import {
   applyFixedLayer,
@@ -159,6 +161,8 @@ export interface MaterialiseInput {
    * imported, never one a PATH happens to put first (docs/harness-paths.md).
    */
   readonly harnessCommands?: Readonly<Partial<Record<HarnessKind, string>>>;
+  /** The harnesses whose search has no answer: their wrappers refuse, for a bare name could run another copy than Ferretry's own. */
+  readonly notLookedFor?: readonly HarnessKind[];
   /** What each harness's own plugin hands Runtimes (`RuntimesHarnessKit`); a harness with none has no entry. */
   readonly kits?: ReadonlyMap<HarnessKind, RuntimesHarnessKit>;
   /** The person's own Codex home (`hostCodexHome`); absent when it cannot be named. */
@@ -177,6 +181,8 @@ export interface MaterialiseInput {
    * catalog offers its models and gets its tier pins; absent, every runtime offers its profile's model set.
    */
   readonly modelCatalogs?: ModelCatalogSources;
+  /** The rows published last, when their models stand for now (`../models/last-row.ts`). */
+  readonly last?: Pick<FleetManifest, 'accounts' | 'runtimes'>;
   /**
    * Where Logins keeps each Ferretry-kept login (`LoginsApi.launchStores`): the one place a runtime's wrapper and home
    * learn the store, so a person-run wrapper is signed in where a ferret is. Absent: no `ferretry` login is reachable.
@@ -361,6 +367,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // its login then has nothing further to say, and the reason is never said twice.
     if (kitMissing !== undefined) reasons.push(kitMissing.message);
     else {
+      if (input.notLookedFor?.includes(harness) === true)
+        reasons.push(`Ferretry could not look for ${displayNameOf(harness)} on this machine; it looks again by itself`);
       if ('unavailable' in store)
         reasons.push(`its login "${runtime.credential}" cannot be reached: ${store.unavailable}`);
       if (store.store === 'environment' && store.problem !== undefined) {
@@ -440,23 +448,49 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
           });
     for (const problem of adapted.problems) problems.push({ runtime: name, message: problem.message });
 
+    // The login's catalog, with the models of the last row while those stand.
+    const known =
+      input.modelCatalogs === undefined ? undefined : loginModelCatalog(credential, harness, input.modelCatalogs);
+    const lastId = input.last?.runtimes.find(row => row.name === name)?.id;
+    const lastRow = input.last?.accounts.find(row => row.id === lastId);
+    const loginEnv = store.store === 'environment' ? store.env : {};
+    const catalog = lastCatalog(known?.catalog, harness, lastRow, resolved.modelSet, loginEnv);
+    // What the shipped model set is judged by: the login's own list, never the last row's models laid over it.
+    const knownHalf = known?.catalog === undefined ? undefined : catalogHalf(known.catalog, harness);
+    const starter = knownHalf?.models.find(model => model.default)?.id;
     // The launch environment: the credential's, the profile's, the MCP servers' forwarded secrets,
     // then Ferretry's own. A refused variable is a configuration to fix, never silently dropped.
     const derived = runtimeModels({
       harness,
       modelSet: resolved.modelSet,
+      ...ownModelsOf(resolved, input.bodies?.settings, credential),
+      ...(starter === undefined ? {} : { starter }),
       ...(availableModels === undefined ? {} : { availableModels }),
-      ...(input.modelCatalogs === undefined ? {} : loginModelCatalog(credential, harness, input.modelCatalogs)),
+      ...known,
+      ...(catalog === undefined ? {} : { catalog }),
     });
+    // A pinned model is not gone while the last models stand and it can be used: a local server says at once when one left.
+    const standing =
+      catalog === known?.catalog
+        ? []
+        : derived.models.filter(entry => entry.available).map(entry => pinGoneSentence(entry.id, runtime.credential));
     const profileEnv = Object.fromEntries(
       Object.entries(resolved.env).map(([variable, { value }]) => [variable, value]),
     );
+    const credentialEnv = credentialLaunchEnvironment(store, input.kits);
+    // The `fable` slot follows the `opus` one as the launch has it: the login's variables, the catalog's and the profile's own
+    // variables. An opus a person wrote in the profile's SETTINGS (a file, laid over the process by Claude Code) is not followed:
+    // `fable` is then the list's opus, never a Claude name.
+    const derivedEnv = fableFollowsOpus(derived.env, credentialEnv, { ...profileEnv, ...adapted.launchEnv });
     const env: Record<string, string> = {
-      ...credentialLaunchEnvironment(store, input.kits),
-      ...derived.env,
+      ...credentialEnv,
+      ...derivedEnv,
       ...profileEnv,
       ...adapted.launchEnv,
     };
+    // A login with no list that does it for it (made by hand): another address and an opus value give `fable` that value too.
+    const handMade = fableOfAHandMadeLogin(env, known?.catalog?.id);
+    if (handMade !== undefined) env[FABLE_VARIABLE] = handMade;
     for (const [variable, reason] of Object.entries(REFUSED_LAUNCH_VARIABLES)) {
       if (variable in env) problems.push({ runtime: name, message: `it may not set ${variable}: ${reason}` });
     }
@@ -464,7 +498,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // credential's (a token, a key) or a value that looks like one is never published, whether or not it names a secret.
     const plainLaunchEnv: Record<string, string> = Object.fromEntries(
       // The login's OWN variables (an environment login's), not Ferretry's credential-store plumbing.
-      Object.entries({ ...(store.store === 'environment' ? store.env : {}), ...derived.env, ...profileEnv }).filter(
+      Object.entries({ ...(store.store === 'environment' ? store.env : {}), ...derivedEnv, ...profileEnv }).filter(
         ([variable, value]) =>
           secretReferencesIn(value).length === 0 && !namesCredential(variable) && !looksSecret(variable, value),
       ),
@@ -509,7 +543,6 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
           ),
           overlay: fixed?.claudeSettingsOverlay,
           codexRules: fixed?.codexRules,
-          credentialLink: codexCredentialLink(home, store),
           layout,
           kit,
         }),
@@ -525,7 +558,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // The wrapper refuses only what stops EVERY launch. An auto launch the harness cannot honour is refused inside the
     // wrapper's auto block and published as `autoRefusal`, so a start admits it per launch mode and the runtime stays
     // available for every other mode.
-    const blocked = reasons.length === 0 ? undefined : reasons.join('; ');
+    const stopping = reasons.filter(reason => !standing.includes(reason));
+    const blocked = stopping.length === 0 ? undefined : stopping.join('; ');
     const wrapperBlocked = blocked;
     operations.push({
       kind: 'file',
@@ -658,7 +692,6 @@ interface ConfigDirectoryInput {
   readonly codexRules: string | undefined;
   /** The model catalog file a Codex runtime on a third-party provider reads: its name and text. */
   readonly codexCatalog: { readonly file: string; readonly text: string } | undefined;
-  readonly credentialLink: ReturnType<typeof codexCredentialLink>;
   readonly layout: FleetLayout;
   /** What this harness's plugin hands Runtimes (its own skill entries are read from it). */
   readonly kit: RuntimesHarnessKit | undefined;
@@ -775,17 +808,6 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
       unlessUnrecorded: { record, key: `${RUNTIME_STATE_DIRECTORY}/${input.codexCatalog.file}`, byName: true },
     });
   }
-  if (input.credentialLink !== undefined) {
-    // The one link to a credential: the canonical file may not exist yet (an empty slot), and Codex
-    // writes the login THROUGH the link when somebody signs in.
-    operations.push({
-      kind: 'symlink',
-      source: input.credentialLink.target,
-      path: input.credentialLink.path,
-      dangling: true,
-      unlessUnrecorded: { record, key: CODEX_CREDENTIAL_FILE, namedLinkIsOurs: true },
-    });
-  }
 
   // The names this apply puts in the home. What each one IS — a file's hash, a link's stamp, a folder — is read off the disk by
   // the provisioner when it writes this record, so the record can only ever vouch for what is really there.
@@ -797,7 +819,6 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
         ...(input.overlay === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${FIXED_SETTINGS_FILE}`]),
         ...(input.codexCatalog === undefined ? [] : [`${RUNTIME_STATE_DIRECTORY}/${input.codexCatalog.file}`]),
         ...(input.codexRules === undefined ? [] : [CODEX_KILL_RULES_FILE]),
-        ...(input.credentialLink === undefined ? [] : [CODEX_CREDENTIAL_FILE]),
       ]),
     ].toSorted(),
   };

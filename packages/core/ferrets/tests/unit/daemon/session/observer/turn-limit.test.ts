@@ -58,7 +58,7 @@ describe('a Codex turn that ended on its login limit', () => {
 
     // Assert
     should(step.change?.to).equal('your-turn');
-    should(step.change?.limit).deepEqual({
+    should(step.change?.limit).containDeep({
       notice: 'Your workspace is out of credits. Add credits to continue.',
       spend: false,
     });

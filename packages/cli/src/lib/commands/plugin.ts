@@ -7,9 +7,11 @@ import {
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
   skeletonSentence,
+  spokenAsMany,
+  spokenPlugin,
+  switchNote,
   switchedPluginsText,
   waitingInTerminal,
-  WORK_PLUGINS,
 } from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, waitingSentences, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
@@ -131,7 +133,12 @@ function switchedText(
   to: 'on' | 'off',
 ): string | undefined {
   const binary = ctx.world.identity.binary;
-  const edit = switchedPluginsText(existing, ids, to);
+  const edit = switchedPluginsText(
+    existing,
+    ids,
+    to,
+    id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.startsOff === true,
+  );
   if (edit.kind === 'unreadable')
     throw new ShellError(
       `config/${PLUGINS_FILE} cannot be read as it is; fix it first (\`${binary} config show ${PLUGINS_FILE}\`, then \`${binary} config check\`)`,
@@ -147,8 +154,13 @@ const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
     : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1] ?? ''}`;
 };
 
-/** "start" or "stop", in the form that agrees with how many plugins the sentence names. */
-const acts = (to: 'on' | 'off', count: number): string => `${to === 'on' ? 'start' : 'stop'}${count === 1 ? 's' : ''}`;
+/** Whether a sentence about these plugins is in the plural: more than one, or one whose name is (Watches, Loops). */
+const plural = (ids: readonly string[]): boolean => ids.length !== 1 || ids.some(spokenAsMany);
+const areOrIs = (ids: readonly string[]): string => (plural(ids) ? 'are' : 'is');
+
+/** "start" or "stop", in the form that agrees with the plugins the sentence names. */
+const acts = (to: 'on' | 'off', ids: readonly string[]): string =>
+  `${to === 'on' ? 'start' : 'stop'}${plural(ids) ? '' : 's'}`;
 
 /** A failure's own reason on one line, cut before any advice to run it under another home: that is for the person to judge, not this verb to repeat. */
 const oneLine = (message: string): string =>
@@ -199,27 +211,27 @@ async function restartOrSay(
   // `--no-restart` parses as `restart: false` (argv.ts).
   if (ctx.invocation.options.restart === false) {
     io.out(
-      `${lead}${titleList(ctx, shown)} ${acts(to, shown.length)} when the daemon restarts: \`${identity.binary} daemon restart\`\n`,
+      `${lead}${titleList(ctx, shown)} ${acts(to, shown)} when the daemon restarts: \`${identity.binary} daemon restart\`\n`,
     );
     return EXIT.ok;
   }
   // A pinned `FY_URL` names a daemon this `fy` does not control (it may be another home or machine): restarting the local one would restart the wrong daemon.
   if (daemonUrlPinned(ctx.world.environment)) {
     io.out(
-      `${lead}${titleList(ctx, shown)} ${acts(to, shown.length)} when that daemon restarts: FY_URL names it, so restart it on its own machine with \`${identity.binary} daemon restart\`\n`,
+      `${lead}${titleList(ctx, shown)} ${acts(to, shown)} when that daemon restarts: FY_URL names it, so restart it on its own machine with \`${identity.binary} daemon restart\`\n`,
     );
     return EXIT.ok;
   }
   io.out(
     already
       ? `${lead}restarting the daemon to ${to === 'on' ? 'start' : 'stop'} ${ids.length === 1 ? 'it' : 'them'}.\n`
-      : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown.length)}.\n`,
+      : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown)}.\n`,
   );
   const written = `config/${PLUGINS_FILE} is written (${titleList(ctx, shown)} ${to})`;
   const notRestarted = async (reason?: string): Promise<string> => {
     // A timeout comes AFTER the restart was issued, so "did not restart" would be untrue.
     const state = reason !== undefined && NOT_READY.test(reason) ? 'did not come back ready' : 'did not restart';
-    return `${written}; the daemon ${state}, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\n${reason === undefined ? '' : `${reason}\n`}${await restartAdvice(ctx)}`;
+    return `${written}; the daemon ${state}, so ${titleList(ctx, shown)} ${acts(to, shown)} on its next restart.\n${reason === undefined ? '' : `${reason}\n`}${await restartAdvice(ctx)}`;
   };
   let code: number;
   try {
@@ -244,9 +256,9 @@ async function restartOrSay(
   const wrong = ids.filter(id => inventory.plugins.find(held => held.id === id)?.on !== (to === 'on'));
   if (wrong.length > 0)
     throw new ShellError(
-      `The daemon restarted, but ${titleList(ctx, wrong)} ${wrong.length === 1 ? 'is' : 'are'} still ${to === 'on' ? 'off' : 'on'} (see \`${identity.binary} plugin list\`)`,
+      `The daemon restarted, but ${titleList(ctx, wrong)} ${areOrIs(wrong)} still ${to === 'on' ? 'off' : 'on'} (see \`${identity.binary} plugin list\`)`,
     );
-  io.out(`${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} now ${to}.\n`);
+  io.out(`${titleList(ctx, ids)} ${areOrIs(ids)} now ${to}.\n`);
   return EXIT.ok;
 }
 
@@ -261,7 +273,7 @@ async function alreadyWritten(
   const { io, identity } = ctx.world;
   if (file.state === 'pending') {
     io.out(
-      `${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart only once it is confirmed. ${waitingInTerminal({ file: PLUGINS_FILE, binary: identity.binary, sentences: await waitingSentences(ctx, PLUGINS_FILE) })}\n  After you confirm it: \`${identity.binary} daemon restart\`\n`,
+      `${titleList(ctx, shown)} ${acts(to, shown)} on the next daemon restart only once it is confirmed. ${waitingInTerminal({ file: PLUGINS_FILE, binary: identity.binary, sentences: await waitingSentences(ctx, PLUGINS_FILE) })}\n  After you confirm it: \`${identity.binary} daemon restart\`\n`,
     );
     // Not in effect: a script that turned a plugin on or off must not think it did.
     return EXIT.failure;
@@ -269,7 +281,7 @@ async function alreadyWritten(
   const inventory = await (await ctx.deps()).inventory.current();
   const behind = ids.filter(id => inventory.plugins.find(held => held.id === id)?.on !== (to === 'on'));
   if (behind.length === 0) {
-    ctx.world.io.out(`${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to}.\n`);
+    ctx.world.io.out(`${titleList(ctx, ids)} ${areOrIs(ids)} already ${to}.\n`);
     return EXIT.ok;
   }
   return restartOrSay(ctx, behind, to, behind, true);
@@ -282,12 +294,12 @@ async function alreadyWritten(
  */
 async function writePlugins(
   ctx: ShellContext,
-  plan: { readonly ids: readonly string[]; readonly shown: readonly string[]; readonly together: boolean },
+  plan: { readonly ids: readonly string[]; readonly shown: readonly string[] },
   to: 'on' | 'off',
 ): Promise<number> {
   const { io, identity } = ctx.world;
-  // Turning one work plugin on turns Work on, so Board and Agenda both start; only `ids` are checked afterwards.
-  const { ids, shown, together } = plan;
+  // Turning one work plugin on turns Work on and keeps the other two off by their own lines: only `ids` start.
+  const { ids, shown } = plan;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
     const text = switchedText(ctx, file.text, ids, to);
@@ -295,7 +307,7 @@ async function writePlugins(
     const simple = simpleModeOf(file.text) === true;
     if (text === undefined && simple) {
       io.out(
-        `${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`,
+        `${titleList(ctx, ids)} ${areOrIs(ids)} already ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`,
       );
       return EXIT.ok;
     }
@@ -308,7 +320,7 @@ async function writePlugins(
       );
       if (written.outcome === 'pending') {
         io.out(
-          `${writtenSentence(written, PLUGINS_FILE, identity.binary, file.state === 'pending')}\n  ${simple ? `Once you confirm it, it is written, but ${SIMPLE_MODE_ON_NOTE}.` : `Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\``}\n`,
+          `${writtenSentence(written, PLUGINS_FILE, identity.binary, file.state === 'pending')}\n  ${simple ? `Once you confirm it, it is written, but ${SIMPLE_MODE_ON_NOTE}.` : `Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown)} on the next daemon restart: \`${identity.binary} daemon restart\``}\n`,
         );
         return EXIT.failure;
       }
@@ -316,9 +328,7 @@ async function writePlugins(
         io.out(`Turned ${titleList(ctx, ids)} ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`);
         return EXIT.ok;
       }
-      io.out(
-        `Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, WORK_PLUGINS)} come on together.` : ''}\n`,
-      );
+      io.out(`Turned ${titleList(ctx, ids)} ${to}.\n`);
       return restartOrSay(ctx, ids, to, shown, false);
     } catch (error) {
       if (!(error instanceof DaemonRefusal) || error.status !== 409) throw error;
@@ -350,19 +360,25 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
   });
   if (plan.kind === 'refused') {
     const refusal = plan.refusal;
+    const named = (other: string): string =>
+      spokenPlugin(other) === other ? other : `${spokenPlugin(other)} (${other})`;
     if (refusal.kind === 'core')
       throw new ShellError(
         `${entry.facts.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
       );
     if (refusal.kind === 'needed-by')
       throw new ShellError(
-        `${entry.facts.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
+        `${entry.facts.title} is needed by ${refusal.ids.map(named).join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
       );
     throw new ShellError(
-      `${entry.facts.title} needs ${refusal.ids.join(', ')}, which ${refusal.ids.length === 1 ? 'is' : 'are'} off. Run \`${binary} plugin on ${id} --with-needs\` to turn them on too.`,
+      `${entry.facts.title} needs ${refusal.ids.map(named).join(', ')}, which ${areOrIs(refusal.ids)} off. Run \`${binary} plugin on ${id} --with-needs\` to turn them on too.`,
     );
   }
-  return writePlugins(ctx, plan, to);
+  const note = switchNote(id, to, binary, inventory.plugins.find(held => held.id === 'rounds')?.on === true);
+  if (note !== undefined && to === 'off') ctx.world.io.out(`${note}\n`);
+  const code = await writePlugins(ctx, plan, to);
+  if (note !== undefined && to === 'on') ctx.world.io.out(`${note}\n`);
+  return code;
 }
 
 /** Data plugins (add, install, check) are not built yet. */

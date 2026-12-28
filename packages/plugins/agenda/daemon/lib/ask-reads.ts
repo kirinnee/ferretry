@@ -8,7 +8,7 @@ import {
   parseFindQuery,
 } from '@ferretry/core-asks/contract/v2';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
-import type { AskMessagesPage, AskRowsPage, AskTabsPage, AskVersionsPage } from '../../contract/index.ts';
+import type { AgendaRow, AskMessagesPage, AskRowsPage, AskTabsPage, AskVersionsPage } from '../../contract/index.ts';
 
 /** The three child pages of one ask. */
 export type AskChildName = 'tabs' | 'messages' | 'versions';
@@ -20,13 +20,17 @@ export type AskChildName = 'tabs' | 'messages' | 'versions';
  * implementation behind these reads; nothing here is a second Find.
  */
 export class AskReads {
-  constructor(private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'child'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'find' | 'show' | 'child'>,
+    /** Says where each open notice stands (`notices.ts`). */
+    private readonly place: (rows: readonly AskRow[]) => Promise<readonly AgendaRow[]> = async rows => rows,
+  ) {}
 
   /** One page of summary rows. A query the engine refuses is {@link AskQueryError} (400, the message names the valid values). */
   async find(query: AskFindQuery): Promise<AskRowsPage> {
     parseFindQuery(query);
     const page = await this.asks.find(query);
-    return { ...page, rows: page.rows.map(coverRow) } as AskRowsPage;
+    return { ...page, rows: await this.place(page.rows.map(coverRow)) } as AskRowsPage;
   }
 
   /** The full ask, or {@link AskNotFoundError}. */

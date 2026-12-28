@@ -13,7 +13,7 @@
  *
  * Pure.
  */
-import { MAX_NAME, stableSuffix } from './derived-runtimes.ts';
+import { MAX_RUNTIME_NAME, stableSuffix } from '../../../contract/derived-name.ts';
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
 import { builtinProfileLayers, builtinProfileName, pinnedProfileName } from './builtin-autonomous.ts';
 import type { AccountModel, Runtime } from './schema.ts';
@@ -217,7 +217,29 @@ export function nameToSaveOn(next: AccountModel, runtime: Runtime, harness: Harn
   if (plain) return name;
   // A long model name leaves no room for the ending: it is cut, and told apart by a word of its whole self.
   const own = `${name}-own`;
-  return own.length <= MAX_NAME ? own : `${name.slice(0, MAX_NAME - 10).replace(/-+$/u, '')}-${stableSuffix(name)}-own`;
+  return own.length <= MAX_RUNTIME_NAME
+    ? own
+    : `${name.slice(0, MAX_RUNTIME_NAME - 10).replace(/-+$/u, '')}-${stableSuffix(name)}-own`;
+}
+
+/**
+ * The real profile a runtime that names a GENERATED one is saved on, and the model written into it; `undefined` when its
+ * profile is a real one already, or nothing says its model. The one rule for the files and for what is said before them.
+ */
+export function savedProfileOf(
+  next: AccountModel,
+  runtime: Runtime,
+  harness: HarnessKind,
+  derived: Pick<DerivedAtSave, 'profiles' | 'pinnedModelOf'>,
+): { readonly name: string; readonly model: string } | undefined {
+  const { profile } = runtime;
+  if (!derived.profiles.has(profile)) return undefined;
+  // A generated profile that is named after its model says which one; the built-in one follows what the login is pinned to.
+  const model =
+    profile === builtinProfileName(harness)
+      ? derived.pinnedModelOf(runtime.credential as string, harness)
+      : next.components.modelSets[profile]?.default;
+  return model === undefined ? undefined : { name: nameToSaveOn(next, runtime, harness, model), model };
 }
 
 /**
@@ -271,18 +293,14 @@ export function realisedEdits(
       continue;
     }
     const harness = runtimeHarness(next, runtime);
-    // A generated profile that is named after its model says which one; the built-in one follows what the login is pinned to.
-    const builtIn = harness !== undefined && profile === builtinProfileName(harness);
-    const model = builtIn
-      ? derived.pinnedModelOf(runtime.credential as string, harness)
-      : next.components.modelSets[profile]?.default;
+    const saved = harness === undefined ? undefined : savedProfileOf(next, runtime, harness, derived);
     const why = harness === undefined ? undefined : derived.refusedFor(runtime.credential as string, harness);
     if (why !== undefined) refused.push(`${name}: ${why}`);
-    if (harness === undefined || model === undefined) {
+    if (harness === undefined || saved === undefined) {
       edits.set(path, { path, patch: whole });
       continue;
     }
-    const real = nameToSaveOn(next, runtime, harness, model);
+    const { name: real, model } = saved;
     edits.set(path, { path, patch: { ...whole, profile: real } });
     // The real profile and model set are written unless an explicit file of that name is already there.
     const held = before.profiles[real] !== undefined && !derived.profiles.has(real);

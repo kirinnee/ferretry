@@ -7,6 +7,10 @@ import {
   type StepperFacts,
   UNKNOWN_FACTS,
   hasKnownOpenStep,
+  holdsPage,
+  lineSteps,
+  lineWords,
+  stepsForLine,
   withFact,
 } from '../../../app/features/stepper/stepper-model.ts';
 
@@ -22,7 +26,13 @@ const states = (input: StepperFacts): string[] => deriveSteps(input).map(step =>
 describe('the first-run stepper derivation', () => {
   it('lists the five steps in the owner’s order', () => {
     expect(deriveSteps(UNKNOWN_FACTS).map(step => step.id)).toEqual([...STEP_IDS]);
-    expect(deriveSteps(UNKNOWN_FACTS).map(step => step.title)).toEqual(['Pair', 'Passkey', 'Name', 'Setup', 'Project']);
+    expect(deriveSteps(UNKNOWN_FACTS).map(step => step.title)).toEqual([
+      'Paired',
+      'Passkey',
+      'Name',
+      'Setup',
+      'Project',
+    ]);
   });
 
   it('a fresh machine: paired, everything else open, the passkey the one to do now', () => {
@@ -98,5 +108,39 @@ describe('the first-run stepper derivation', () => {
     expect(hasKnownOpenStep(deriveSteps(facts({ passkey: 'locked', setup: 'locked' })))).toBe(false);
     expect(hasKnownOpenStep(deriveSteps(facts({ passkey: 'locked', setup: false })))).toBe(true);
     expect(hasKnownOpenStep(deriveSteps(facts({})))).toBe(false);
+  });
+});
+
+describe('what holds the page, and what the line says', () => {
+  const ALL_HELD: StepperFacts = { passkey: true, name: true, setup: true, project: true };
+
+  it('holds the page ALONE only while Setup itself is open', () => {
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, setup: false }))).toBe(true);
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, passkey: false, setup: false }))).toBe(true);
+    // Setup done, a passkey, a name or a project left: Home stays whole under one line.
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, passkey: false }))).toBe(false);
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, name: false }))).toBe(false);
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, project: false }))).toBe(false);
+    // Nothing open at all holds nothing.
+    expect(holdsPage(deriveSteps(ALL_HELD))).toBe(false);
+  });
+
+  it('the line never speaks of the passkey: it counts the name and the project only', () => {
+    const line = (over: Partial<StepperFacts>) => lineSteps(deriveSteps({ ...ALL_HELD, ...over }));
+    // Only the passkey left: nothing open on the line.
+    expect(line({ passkey: false }).some(step => step.state === 'current' || step.state === 'next')).toBe(false);
+    expect(stepsForLine(deriveSteps({ ...ALL_HELD, passkey: false }))).toBeUndefined();
+    expect(stepsForLine(deriveSteps(ALL_HELD))).toHaveLength(5);
+    expect(line({ passkey: false }).map(step => step.id)).not.toContain('passkey');
+    // A passkey and a project left: the project is the last step, and the one to do.
+    expect(lineWords(line({ passkey: false, project: false }), true)).toBe(
+      'Last step: add a project, where your first ferret works',
+    );
+    expect(lineWords(line({ passkey: false, project: false }), false)).toBe('Last step: a project');
+    expect(lineWords(line({ name: false }), false)).toBe('Last step: a name');
+    expect(lineWords(line({ passkey: false, name: false, project: false }), false)).toBe('2 steps left: a name');
+    expect(line({ passkey: false, name: false, project: false }).find(step => step.state === 'current')?.id).toBe(
+      'name',
+    );
   });
 });

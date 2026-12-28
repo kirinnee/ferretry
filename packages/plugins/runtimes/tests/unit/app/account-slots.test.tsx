@@ -5,6 +5,7 @@ import {
   type ChosenFerretAccount,
   NEW_FERRET_ACCOUNT_SLOT,
 } from '@ferretry/core-ferrets/contract';
+import { ARRIVING, arrived } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ComponentType, Suspense, useState } from 'react';
 import half from '../../../app/index.ts';
@@ -90,16 +91,17 @@ const props = (page: Page, extra: Record<string, unknown> = {}) => ({
 const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Record<string, unknown> = {}) => {
   const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
   const element = (
-    <Suspense fallback={null}>
+    <Suspense fallback={ARRIVING}>
       <Panel {...props(page, extra)} />
     </Suspense>
   );
   const view = await mount(element);
   mounted.push(view);
+  await arrived(view, 'the account panel');
   await settle();
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(
-    <Suspense fallback={null}>
+    <Suspense fallback={ARRIVING}>
       <Panel {...props(page, extra)} />
     </Suspense>,
   );
@@ -118,6 +120,27 @@ describe('Ferrets’ account slots and Runtimes’ panels', () => {
 });
 
 describe('the new-ferret account slot, Usage on', () => {
+  it('shows the tile of a runtime added while the page is open: one changed event, the real store, no reload', async () => {
+    // Kirin: "after adding logins or runtimes, the UI doesn't automatically show the new runtimes".
+    const changed: ((event: { runtimes: string[] }) => void)[] = [];
+    const subscribe = (event: { name: string }, handler: (event: { runtimes: string[] }) => void) => {
+      if (event.name === RuntimesChanged.name) changed.push(handler);
+      return () => undefined;
+    };
+    let roster = runtimeCatalog(runtimeView({ wrapper: 'claude-a' }));
+    const routes = { ...READS, 'GET /v1/runtimes': () => roster, 'GET /v1/usage': FEED };
+    const page: Page = { value: '', chosen: undefined };
+    const view = await draw(panelFor(NEW_FERRET_ACCOUNT_SLOT, routes, [], subscribe), page);
+    expect(tilesOf(view.container).map(tile => tile.dataset.runtimeTile)).toEqual(['claude-a']);
+
+    roster = runtimeCatalog(runtimeView({ wrapper: 'claude-a' }), runtimeView({ wrapper: 'claude-new' }));
+    await interact(async () => {
+      for (const handler of changed) handler({ runtimes: ['claude-new'] });
+    });
+    await settle();
+    expect(tilesOf(view.container).map(tile => tile.dataset.runtimeTile)).toEqual(['claude-a', 'claude-new']);
+  });
+
   it('draws every runtime as a tile, with health and Usage’s quota, and fills in the first usable one', async () => {
     const calls: Call[] = [];
     const page: Page = { value: '', chosen: undefined };
@@ -130,7 +153,7 @@ describe('the new-ferret account slot, Usage on', () => {
       'claude',
     );
     expect(claude.textContent).toContain('Claude Code');
-    expect(claude.textContent).toContain('5 h 58% left');
+    expect(claude.textContent).toContain('58% left');
     // More than a quarter is left, so it does not say when it is full again.
     expect(claude.textContent).not.toContain('refills in');
     const codex = must(
@@ -268,11 +291,12 @@ describe('the new-ferret account slot, Usage on', () => {
   it('draws nothing for props that are not the slot’s, rather than a half-wired picker', async () => {
     const Panel = panelFor(NEW_FERRET_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={null}>
+      <Suspense fallback={ARRIVING}>
         <Panel subject="f1" />
       </Suspense>,
     );
     mounted.push(view);
+    await arrived(view, 'the account panel');
     await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
@@ -413,11 +437,12 @@ describe('the move account slot', () => {
   it('draws nothing without the harness the move page owes it', async () => {
     const Panel = panelFor(MOVE_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={null}>
+      <Suspense fallback={ARRIVING}>
         <Panel {...props({ value: '', chosen: undefined })} />
       </Suspense>,
     );
     mounted.push(view);
+    await arrived(view, 'the account panel');
     await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
@@ -436,7 +461,7 @@ describe('the move account slot on a page that keeps the chosen account in state
       const [, setChosen] = useState<ChosenFerretAccount | null>(null);
       renders += 1;
       return (
-        <Suspense fallback={null}>
+        <Suspense fallback={ARRIVING}>
           <Panel
             fallbackId="agent-fallback"
             fallbackPlaceholder="runtime"
@@ -457,6 +482,7 @@ describe('the move account slot on a page that keeps the chosen account in state
     // Act: a render loop throws React's "maximum update depth" out of the act scope
     const view = await mount(<Page />);
     mounted.push(view);
+    await arrived(view, 'the account panel');
     await settle();
 
     // Assert
@@ -508,9 +534,9 @@ describe('quota reaches a runtime through its login', () => {
     }
     // codex-default is on login codex-you: it shows that login's figures, as what is LEFT.
     expect(tile(view.container, 'codex-default').disabled).toBe(false);
-    // One number: the week leaves 80 and the five hours 90, so the week is the one said.
-    expect(tile(view.container, 'codex-default').textContent).toContain('Week 80% left');
-    expect(tile(view.container, 'codex-default').textContent).not.toContain('5 h');
+    // One number: the week leaves 80 and the five hours 90, so the tighter one (80) is the one said; it no longer names the window.
+    expect(tile(view.container, 'codex-default').textContent).toContain('80% left');
+    expect(tile(view.container, 'codex-default').textContent).not.toContain('90%');
     // The runtime that is only NAMED codex-you is on login codex-other, which has no row: no quota words, still pickable.
     expect(tile(view.container, 'codex-you').disabled).toBe(false);
     expect(tile(view.container, 'codex-you').textContent).not.toContain('%');

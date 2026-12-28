@@ -26,7 +26,7 @@ import {
 } from '../../contract/index.ts';
 import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
 import { notChosen } from './chosen-runtimes.ts';
-import { type RuntimeWords, runtimeWords } from './runtime-words.ts';
+import { type RuntimeWords, runtimeWords } from '../../contract/index.ts';
 import type { RuntimesClient } from './client.ts';
 import type { PickerModel } from './picker-model.ts';
 
@@ -40,6 +40,8 @@ export interface PickerAccount {
   readonly wrapper: string;
   /** The name its owner gave it, else its login's name: no two runtimes of a machine share one. */
   readonly displayName: string;
+  /** The name its owner typed, when there is one and it is not the CLI name: the tile says it on line two. */
+  readonly called?: string;
   /** The login that pays ("GLM / Z.ai"), and the runtime's one harness ("Claude Code"). */
   readonly loginName: string;
   readonly toolName: string;
@@ -112,6 +114,9 @@ export const pickerAccount = (
   name: runtime.name,
   wrapper: runtime.wrapper,
   displayName: words?.name ?? runtime.name,
+  ...(runtime.label === undefined || runtime.label.trim() === '' || runtime.label === runtime.wrapper
+    ? {}
+    : { called: runtime.label }),
   loginName: words?.login ?? runtime.credential.id,
   toolName: words?.harness ?? runtime.harness,
   kind: runtime.harness,
@@ -169,12 +174,15 @@ export const pickerAccount = (
 const MachineDefaultSchema = z.looseObject({ defaultRuntime: z.string().nullable() });
 
 /** Read this machine's runtimes through the client bound to it. */
-export const readAccountPickerCatalog = async (client: RuntimesClient): Promise<AccountPickerCatalog> => {
+export const readAccountPickerCatalog = async (
+  client: RuntimesClient,
+  call: { readonly quiet?: true; readonly signal?: AbortSignal } = {},
+): Promise<AccountPickerCatalog> => {
   // The login names and the default only help the choice: a read of either that fails leaves the roster whole.
   const [catalog, answer, machine] = await Promise.all([
-    client.call('GET /v1/runtimes', { query: WITH_NAMES }),
-    client.call(PICKER_LOGINS_ROUTE).catch(() => undefined),
-    client.call('GET /v1/runtimes/machine').catch(() => undefined),
+    client.call('GET /v1/runtimes', { ...call, query: WITH_NAMES }),
+    client.call(PICKER_LOGINS_ROUTE, call).catch(() => undefined),
+    client.call('GET /v1/runtimes/machine', call).catch(() => undefined),
   ]);
   const runtimes = RuntimeCatalogSchema.parse(catalog).runtimes;
   const listed = LoginListSchema.safeParse(answer);

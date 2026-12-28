@@ -2,9 +2,12 @@ import type { Health } from '@ferretry/kernel/contract';
 import { type DaemonUpdateView, DaemonUpdateViewSchema, type InstallFacts } from '@ferretry/plugin-updates/contract';
 import type { InstalledDaemonBinary } from '../../../src/lib/update/machine.ts';
 import type { CommandOutcome } from '../../../src/lib/update/machine.ts';
+import type { DaemonStartHandle } from '../../../src/lib/daemon/ports.ts';
+import type { RecordedBind } from '../../../src/lib/daemon/restart-bind.ts';
 import type { UpdateActivity, UpdateObserver } from '../../../src/lib/update/activity.ts';
 import type {
   IDaemonUpdateViewPort,
+  IFormsPort,
   IInstallFactsPort,
   ILatestReleasePort,
   IPackageManagerPort,
@@ -16,6 +19,7 @@ import type {
   StagedRelease,
   StandaloneRefusal,
 } from '../../../src/lib/update/ports.ts';
+import type { FormsFile, FormsLook, LookResult } from '../../../src/lib/update/forms.ts';
 import { health } from './support.ts';
 
 export const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-ferretry-1.2.3';
@@ -104,6 +108,11 @@ export class FakeHost {
   /** What the next restart serves instead of the installed version, once. */
   serveOnce: Array<string | undefined> = [];
   restartFailures = 0;
+  /** Runs when a start begins, before it fails or serves: the new build touching the data. */
+  onBringUp: (() => void) | undefined;
+  /** The next start answers only after this many looks (a slow first start that rewrites its data). */
+  lateProbes: number | undefined;
+  pendingUp: { version: string; probes: number } | undefined;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -113,12 +122,18 @@ export class FakeHost {
   }
 
   bringUp(): void {
+    this.onBringUp?.();
     if (this.restartFailures > 0) {
       this.restartFailures -= 1;
       this.running = undefined;
       throw new Error('fyd started but its process exited during startup');
     }
     this.running = this.serveOnce.length > 0 ? this.serveOnce.shift() : this.versions.get(this.definition);
+    if (this.lateProbes !== undefined && this.running !== undefined) {
+      this.pendingUp = { version: this.running, probes: this.lateProbes };
+      this.lateProbes = undefined;
+      this.running = undefined;
+    }
   }
 }
 
@@ -212,6 +227,18 @@ export class FakeStandalone implements IStandaloneReleasePort {
   unfinished = false;
   /** A reason `commit` throws with, when set. */
   commitFailure: string | undefined;
+  /** The journal's phase, for a suite that gives the port `pendingState` (the guard's); absent: nothing waits. */
+  phase: 'swapping' | 'activated' | 'restored' | 'unreadable' | undefined;
+  /** The daemon the journal records. */
+  journalDaemon: { running: boolean; home: string } | undefined;
+  /** What `settle` answers; a refusal names why the staged files are gone. */
+  settleAnswer: { readonly ok: true } | { readonly ok: false; readonly why: string } = { ok: true };
+
+  settle(directory: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }> {
+    this.calls.push(`settle:${directory}`);
+    if (this.settleAnswer.ok) this.phase = undefined;
+    return Promise.resolve(this.settleAnswer);
+  }
 
   constructor(
     private readonly host: FakeHost,
@@ -304,27 +331,110 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
   }
 
   readonly restarts: (number | undefined)[] = [];
+  /** The address each restart was told to return to (`undefined` for an ordinary one). */
+  readonly returns: (RecordedBind | undefined)[] = [];
+  /** The address of the daemon that serves, as the first restart reads it inside its claim. */
+  incumbentBind: RecordedBind | undefined;
+  /** The pid of the daemon that serves now; absent: the pid the saved address names. */
+  servingPid: number | undefined;
+  /** ANOTHER home's daemon answering the general lookup (the fallback address) while ours is down. */
+  foreign: { readonly version: string; readonly pid: number } | undefined;
+  /** The first restart stops the daemon and then fails to start the new one. */
+  failFirstRestart: Error | undefined;
+  /** What each look for the serving build was told: the process launched, and the saved address asked at. */
+  readonly probes: { launched: DaemonStartHandle | undefined; at: RecordedBind | undefined }[] = [];
+  /** The line a restart that moved the port says once it ran there. */
+  movedLine: string | undefined;
 
-  restart(options?: { readonly ferretsKeepRunning?: number }): Promise<void> {
-    this.restarts.push(options?.ferretsKeepRunning);
-    this.host.trail.push('restart');
-    this.host.bringUp();
-    return Promise.resolve();
+  movedFrom(): Promise<string | undefined> {
+    return Promise.resolve(this.movedLine);
   }
 
-  installAt(path: string): Promise<void> {
+  /** The old daemon will not stop: a restart throws before anything is stopped. */
+  stuckStop: Error | undefined;
+  /** Why `stopNew` could not end the daemon; absent: it ends. */
+  stopFailure: string | undefined;
+  /** Each `stopNew`, in order. */
+  stopNews = 0;
+
+  async restart(options?: {
+    readonly ferretsKeepRunning?: number;
+    readonly returnTo?: RecordedBind;
+    readonly onIncumbent?: (bind: RecordedBind | undefined) => void;
+    readonly afterStop?: () => Promise<void>;
+  }): Promise<DaemonStartHandle | undefined> {
+    this.restarts.push(options?.ferretsKeepRunning);
+    this.returns.push(options?.returnTo);
+    this.host.trail.push('restart');
+    options?.onIncumbent?.(this.incumbentBind);
+    if (this.stuckStop !== undefined) {
+      const stuck = this.stuckStop;
+      this.stuckStop = undefined;
+      throw stuck;
+    }
+    if (options?.afterStop !== undefined) {
+      this.host.running = undefined;
+      this.host.trail.push('stopped');
+      await options.afterStop();
+    }
+    if (this.failFirstRestart !== undefined) {
+      const failure = this.failFirstRestart;
+      this.failFirstRestart = undefined;
+      this.host.running = undefined;
+      throw failure;
+    }
+    this.host.bringUp();
+    return { pid: 5000 + this.restarts.length };
+  }
+
+  async installAt(path: string, options?: { readonly afterStop?: () => Promise<void> }): Promise<void> {
     this.host.trail.push(`install:${path}`);
+    if (options?.afterStop !== undefined) {
+      this.host.running = undefined;
+      this.host.trail.push('stopped');
+      await options.afterStop();
+    }
     this.host.definition = path;
     this.host.bringUp();
-    return Promise.resolve();
+  }
+
+  stopNew(): Promise<{ readonly stopped: true } | { readonly stopped: false; readonly why: string }> {
+    this.stopNews += 1;
+    this.host.trail.push('stopNew');
+    if (this.stopFailure !== undefined) return Promise.resolve({ stopped: false, why: this.stopFailure });
+    this.host.running = undefined;
+    this.host.pendingUp = undefined;
+    return Promise.resolve({ stopped: true });
   }
 
   staleDefinition(): Promise<string | undefined> {
     return Promise.resolve(this.stale);
   }
 
-  probe(): Promise<Health | undefined> {
-    return Promise.resolve(this.host.running === undefined ? undefined : health({ version: this.host.running }));
+  probe(
+    launched?: DaemonStartHandle,
+    at?: RecordedBind,
+  ): Promise<(Health & { readonly pid?: number | undefined }) | undefined> {
+    this.probes.push({ launched, at });
+    if (this.host.pendingUp !== undefined) {
+      this.host.pendingUp.probes -= 1;
+      if (this.host.pendingUp.probes <= 0) {
+        this.host.running = this.host.pendingUp.version;
+        this.host.pendingUp = undefined;
+      }
+    }
+    if (this.host.running !== undefined)
+      return Promise.resolve({
+        ...health({ version: this.host.running }),
+        pid: this.servingPid ?? this.incumbentBind?.pid,
+      });
+    // Ours is down: the general lookup falls back to the default address, where another home's daemon may answer;
+    // an ask at the saved address finds nothing there.
+    return Promise.resolve(
+      at === undefined && this.foreign !== undefined
+        ? { ...health({ version: this.foreign.version }), pid: this.foreign.pid }
+        : undefined,
+    );
   }
 }
 
@@ -369,5 +479,54 @@ export class FakeReports {
     if (this.fails) return Promise.reject(new Error('read-only file system'));
     this.written.set(path, contents);
     return Promise.resolve();
+  }
+}
+
+/** The stored forms of one home, as a map a test changes, and the update's own file kept in memory. */
+export class FakeForms implements IFormsPort {
+  /** What the data looks like now. */
+  disk: FormsLook = { entries: {} };
+  file: FormsFile | undefined | 'damaged';
+  untracked = false;
+  heldBy: string | undefined;
+  lookFailure: string | undefined;
+  /** Looks that fail, in order, before one works (a torn copy of a database a daemon writes). */
+  failNext = 0;
+  writeFailure: string | undefined;
+  readonly looks: string[] = [];
+  cleared = 0;
+
+  tracked(): Promise<boolean> {
+    return Promise.resolve(!this.untracked);
+  }
+
+  look(): Promise<LookResult> {
+    this.looks.push('look');
+    if (this.failNext > 0) {
+      this.failNext -= 1;
+      return Promise.resolve({ ok: false, why: 'a copy was torn' });
+    }
+    if (this.lookFailure !== undefined) return Promise.resolve({ ok: false, why: this.lookFailure });
+    return Promise.resolve({ ok: true, look: structuredClone(this.disk) });
+  }
+
+  read(): Promise<FormsFile | undefined | 'damaged'> {
+    return Promise.resolve(this.file);
+  }
+
+  write(_home: string, file: FormsFile): Promise<void> {
+    if (this.writeFailure !== undefined) return Promise.reject(new Error(this.writeFailure));
+    this.file = structuredClone(file);
+    return Promise.resolve();
+  }
+
+  clear(): Promise<void> {
+    this.cleared += 1;
+    this.file = undefined;
+    return Promise.resolve();
+  }
+
+  holders(): Promise<string | undefined> {
+    return Promise.resolve(this.heldBy);
   }
 }

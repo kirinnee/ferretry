@@ -6,6 +6,7 @@ import {
   jsonResponse,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
+import { mayReadEmail } from '@ferretry/plugin-logins/contract';
 
 type Call = Parameters<RouteHandler>[0];
 import {
@@ -99,7 +100,11 @@ export function chatgptRoutes(deps: ChatgptRouteDeps) {
       if (!service.cancel(param(call, 'flowId'))) throw new ApiError(404, 'There is no such sign-in.', 'unknown_flow');
       return jsonResponse({ cancelled: true });
     },
-    'GET /v1/chatgpt-signin/logins/:login': async (call: Call) => jsonResponse(await service.status(loginParam(call))),
+    // The address is the owner's and a device's with fleet.configure (Logins' `mayReadEmail`); a limited device or a ferret is told the rest.
+    'GET /v1/chatgpt-signin/logins/:login': async (call: Call) => {
+      const { email, ...status } = await service.status(loginParam(call));
+      return jsonResponse(mayReadEmail(call as never) && email !== undefined ? { ...status, email } : status);
+    },
     'POST /v1/chatgpt-signin/logins/:login/sign-out': async (call: Call) => {
       const login = loginParam(call);
       const out = await service.signOut(login, auditByOf(call));

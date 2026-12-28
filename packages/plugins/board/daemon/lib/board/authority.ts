@@ -39,6 +39,7 @@ export type BoardStanding = 'owner-human' | 'owner' | 'ancestor' | 'assignee-lea
 /** Everything a caller can ask of a task, as authority sees it. */
 export type BoardOperation =
   | 'move'
+  | 'correct'
   | 'focus'
   | 'block'
   | 'unblock'
@@ -73,6 +74,8 @@ const HUMAN: readonly BoardStanding[] = ['owner-human'];
  */
 export const OPERATION_STANDINGS: Readonly<Record<BoardOperation, readonly BoardStanding[]>> = {
   move: WORKERS,
+  // Where a task really stands (`fy task stage`): also a lead whose helper holds it. Its plan, its yes, its triage and its drop are asked for as ever.
+  correct: [...WORKERS, 'assignee-lead'],
   focus: WORKERS,
   // The daemon keeps the waits a spec stands for (a stacked task's `stack-after`, `work/stack-keeper.ts`): it blocks, frees and depends, never undepends.
   block: [...WORKERS, 'daemon'],
@@ -161,9 +164,11 @@ export const claimableFrom = (
 /** The sentence a refused claim answers with: who may claim, and what to do instead. */
 export const claimRefusalMessage = (task: Pick<Task, 'id' | 'owner' | 'assignee'>, caller: BoardCaller): string => {
   const ref = formatTaskRef(task);
-  if (caller.kind !== 'ferret') return `claim is a ferret's: ${ref} is taken with \`fy task assign ${ref} <ferret>\``;
+  if (caller.kind !== 'ferret')
+    return `claim is a ferret's: ${ref} is taken with \`fy task assign ${task.id} <ferret>\``;
   if (caller.ferret === effectiveAssignee(task)) return `${ref} is already yours`;
-  if (caller.ferret === task.owner) return `you own ${ref}: take it with \`fy task assign ${ref} ${caller.ferret}\``;
+  if (caller.ferret === task.owner)
+    return `you own ${ref}: take it with \`fy task assign ${task.id} ${caller.ferret}\``;
   return `only a ferret below the ferret holding ${ref} may claim it (held by ${effectiveAssignee(task)}); a task held by a ferret outside your lineage is theirs: ask your lead`;
 };
 
@@ -179,6 +184,7 @@ const STANDING_WORDS: Readonly<Record<BoardStanding, string>> = {
 
 const OPERATION_WORDS: Readonly<Record<BoardOperation, string>> = {
   move: 'move',
+  correct: 'move',
   focus: 'focus on',
   block: 'block',
   unblock: 'unblock',
