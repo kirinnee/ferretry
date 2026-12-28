@@ -713,6 +713,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
         ...(operation.record === undefined ? {} : { record: operation.record }),
         ...(operation.onePair === undefined ? {} : { onePair: operation.onePair }),
         ...(existing === undefined ? {} : { before: existing.text }),
+        journal,
         state,
       });
       await this.writeFileAtomically(operation.path, content, operation.mode);
@@ -1212,6 +1213,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
       readonly onePair?: HomePair;
       /** The file as it stood, word for word. */
       readonly before?: string;
+      readonly journal: MutationJournal;
       readonly state: ApplyState;
     },
   ): Promise<string> {
@@ -1308,8 +1310,15 @@ export class FileFleetProvisioner implements FleetProvisioner {
       record,
       path: target,
       before,
+      journal,
       state,
-    }: { readonly record?: string; readonly path: string; readonly before?: string; readonly state: ApplyState },
+    }: {
+      readonly record?: string;
+      readonly path: string;
+      readonly before?: string;
+      readonly journal: MutationJournal;
+      readonly state: ApplyState;
+    },
   ): Promise<SettingsObject> {
     const member = (name: string): string => `${HOME_LINE}${name}`;
     const hash = (value: unknown): string => sha256Text(stableJson(value));
@@ -1330,7 +1339,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
       state.members.set(record, { ...state.members.get(record), ...written });
     }
     const { takenOut, kept } = home.lines;
-    const copy = takenOut.length === 0 || before === undefined ? undefined : await this.keepSettings(target, before);
+    const copy =
+      takenOut.length === 0 || before === undefined ? undefined : await this.keepSettings(target, before, journal);
     if (copy !== undefined)
       this.say?.(
         `took ${takenOut.join(', ')} out of ${target}: its login does not go there. The file as it was is kept at ${copy}`,
@@ -1340,10 +1350,16 @@ export class FileFleetProvisioner implements FleetProvisioner {
     return home.settings;
   }
 
-  /** The settings file as it stood, beside itself, for its owner alone and under a name of its own: an earlier copy is never replaced. */
-  private async keepSettings(target: string, before: string): Promise<string> {
+  /**
+   * The settings file as it stood, beside itself, for its owner alone and under a name of its own: an earlier copy is never replaced. An
+   * apply that fails takes the copy it made away again, for the file itself is put back.
+   */
+  private async keepSettings(target: string, before: string, journal: MutationJournal): Promise<string> {
     const copy = `${target}.before-${this.now().toISOString().replace(/[-:.]/gu, '')}`;
-    // A name that is taken refuses the apply: the line would be gone for good.
+    if ((await this.disk.lstat(copy)) !== undefined)
+      throw new Error(`refusing to replace ${copy}: it holds an earlier copy`);
+    await journal.capture(copy);
+    // A copy that cannot be made refuses the apply: the line would be gone for good.
     await this.disk.create(copy, Buffer.from(before), 0o600);
     return copy;
   }

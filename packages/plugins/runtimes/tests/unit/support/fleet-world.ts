@@ -38,6 +38,7 @@ export interface FleetWorld {
     readonly publishing?: <T>(mutate: () => Promise<T>) => Promise<T>;
     readonly disk?: FleetDisk;
     readonly say?: (sentence: string) => void;
+    readonly now?: () => Date;
     readonly onePair?: (harness: HarnessKind) => KitOnePair | undefined;
   }): FileFleetProvisioner;
   cleanup(): Promise<void>;
@@ -105,7 +106,7 @@ export async function fleetWorld(): Promise<FleetWorld> {
         options?.sharedHistory,
         options?.publishing,
         options?.say,
-        undefined,
+        options?.now,
         options?.onePair ?? (harness => REAL_KITS.get(harness as never)?.onePair),
       ),
     cleanup: async () => {

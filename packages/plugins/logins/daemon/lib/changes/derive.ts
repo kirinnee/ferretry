@@ -526,7 +526,10 @@ export function deriveLoginChange(
           change.address === null
             ? `Send login ${change.id} to its maker again`
             : `Send login ${change.id} to ${change.address}`,
-        consequences: ['Running ferrets go on as they started until they are restarted.'],
+        consequences: [
+          'Running ferrets go on as they started until they are restarted.',
+          'A tool you started yourself in a terminal: start it again, or it may go on sending to the address it had.',
+        ],
         orphanedSecrets: [],
       };
     }

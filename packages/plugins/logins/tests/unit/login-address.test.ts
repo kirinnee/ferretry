@@ -59,7 +59,10 @@ describe('changing it', () => {
     const set = deriveLoginChange(files, { kind: 'login.address', id: 'mine', address: GATE }, facts);
     expect(set.writes).toEqual([{ id: 'mine', patch: { address: GATE } }]);
     expect(set.summary).toBe(`Send login mine to ${GATE}`);
-    expect(set.consequences).toEqual(['Running ferrets go on as they started until they are restarted.']);
+    expect(set.consequences).toEqual([
+      'Running ferrets go on as they started until they are restarted.',
+      'A tool you started yourself in a terminal: start it again, or it may go on sending to the address it had.',
+    ]);
     const back = deriveLoginChange(files, { kind: 'login.address', id: 'mine', address: null }, facts);
     expect(back.writes).toEqual([{ id: 'mine', patch: { address: undefined } }]);
     expect(back.summary).toBe('Send login mine to its maker again');

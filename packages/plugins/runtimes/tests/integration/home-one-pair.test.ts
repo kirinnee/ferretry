@@ -292,6 +292,58 @@ describe('Codex: a runtime’s home and its launch file', () => {
   });
 });
 
+describe('an apply that takes a typed line out', () => {
+  /** Two homes; the first loses its line, and nobody can be asked for the second. */
+  const twoHomes = async (options: Parameters<Awaited<ReturnType<typeof fleetWorld>>['provisioner']>[0]) => {
+    const world = await fleetWorld();
+    parents.push(world.parent);
+    const homes = ['one', 'two'].map(name => path.join(world.fleet, 'homes', name));
+    const text = JSON.stringify({ env: { ANTHROPIC_API_KEY: 'typed', ANTHROPIC_BASE_URL: GATE } });
+    for (const home of homes) {
+      await mkdir(home, { recursive: true });
+      await writeFile(path.join(home, 'settings.json'), text);
+    }
+    const plan = {
+      manifest: { version: 1, generatedAt: '2026-12-28T08:00:00.000Z', accounts: [], runtimes: [] },
+      manifestPath: path.join(world.fleet, 'manifest.json'),
+      operations: homes.map(home => ({
+        kind: 'settings',
+        path: path.join(home, 'settings.json'),
+        format: 'json',
+        layers: [{ from: 'inline', settings: {} }],
+        mode: 0o600,
+        preserveExisting: true,
+        onePair: { harness: 'claude', place: 'signed-in', flags: [] },
+      })),
+    };
+    const apply = async () => await world.provisioner(options).apply(plan as never);
+    return { apply, text, homes, names: async () => (await readdir(homes[0] as string)).toSorted() };
+  };
+  const kit = REAL_KITS.get('claude')?.onePair;
+
+  it('should leave no copy behind when it fails later: the file itself stands there again', async () => {
+    let asked = 0;
+    const { apply, names, homes, text } = await twoHomes({ onePair: () => (asked++ === 0 ? kit : undefined) });
+    for (let again = 0; again < 2; again += 1) {
+      asked = 0;
+      await should(apply()).be.rejected();
+      should(asked).equal(2);
+      should(await names()).eql(['settings.json']);
+      should(await readFile(path.join(homes[0] as string, 'settings.json'), 'utf8')).equal(text);
+    }
+  });
+
+  it('should refuse, and write nothing, when the name of the copy is taken', async () => {
+    const now = () => new Date('2026-12-28T08:00:00.000Z');
+    const { apply, homes, text } = await twoHomes({ now });
+    const taken = path.join(homes[0] as string, 'settings.json.before-20261228T080000000Z');
+    await writeFile(taken, 'an earlier one');
+    await should(apply()).be.rejectedWith(/refusing to replace/u);
+    should(await readFile(taken, 'utf8')).equal('an earlier one');
+    should(await readFile(path.join(homes[0] as string, 'settings.json'), 'utf8')).equal(text);
+  });
+});
+
 describe('a harness nobody can ask', () => {
   it('should write nothing when its own part went between the plan and the write', async () => {
     const world = await fleetWorld();
