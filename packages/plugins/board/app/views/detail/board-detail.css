@@ -58,6 +58,8 @@
 }
 /* A page of its own is as wide as a text is read well, with room for the list of a document's pages beside it. */
 .fy-board-detail[data-mode='page'] .fy-board-detail__content {
+  /* The page itself scrolls: a box that could scroll here would hold on to the row that stays in sight and never move. */
+  overflow-y: visible;
   width: 100%;
   max-width: 64rem;
   margin-inline: auto;

@@ -200,6 +200,27 @@ describe('shell.prose', () => {
     expect(view.container.querySelector('.md strong')?.textContent).toBe('bold');
   });
 
+  test('leads to a page of the same document in the shell Markdown too, and leaves every other link as it was', async () => {
+    const opened: string[] = [];
+    const pageLink = (href: string) =>
+      href === 'rain.md' ? { title: 'Rain', href: '/d/x?page=rain', open: () => void opened.push(href) } : null;
+    view = await mount(
+      <ReferenceSurfaceProvider surface={{ pageLink }}>
+        <ProseView text="[the rain](rain.md) and [the web](https://a.example/x)" />
+      </ReferenceSurfaceProvider>,
+    );
+    const [page, web] = [...view.container.querySelectorAll('a')];
+    expect(page?.getAttribute('href')).toBe('/d/x?page=rain');
+    expect(page?.getAttribute('title')).toBe('Rain');
+    expect(web?.getAttribute('href')).toBe('https://a.example/x');
+    const press = (init: MouseEventInit) =>
+      interact(() => void page?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
+    await press({ metaKey: true });
+    expect(opened).toEqual([]);
+    await press({});
+    expect(opened).toEqual(['rain.md']);
+  });
+
   test('draws the Markdown while the provided view loads, then swaps to it', async () => {
     const gate = Promise.withResolvers<void>();
     const manifest = manifestOf('conversation', { ui: { screens: [] } });

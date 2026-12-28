@@ -1,6 +1,7 @@
 import {
   type CodeReference,
   findReferences,
+  type PageLink,
   type ReferenceResolvers,
   type ReferenceSurface,
   type ResolvedReference,
@@ -35,6 +36,8 @@ export type FileLinkState =
 export interface ReferenceProof {
   /** Only in a FILE's text: what a relative link written in that file points at, once proved (`fileBase`). */
   readonly fileLink?: (href: string) => FileLinkState;
+  /** Only in a page of a document with several: the page a relative link names (`ReferenceSurface.pageLink`). */
+  readonly pageLink?: (href: string) => PageLink | null;
   /** Proves a token at paint. */
   readonly resolvers: ReferenceResolvers;
   /** Re-proves a painted link (at paint and again at click). */
@@ -230,6 +233,7 @@ export function ReferenceProofProvider({
           };
     return {
       ...(fileLink === undefined ? {} : { fileLink }),
+      ...(surface.pageLink === undefined ? {} : { pageLink: surface.pageLink }),
       resolvers,
       trusted: { ...resolvers, file: path => (canonical.has(path) ? path : null) },
       hasOpener: openerOf(surface, agentPath as never),
