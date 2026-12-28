@@ -21,14 +21,26 @@ export function findPlace(root: HTMLElement, at: ThingPlace): readonly HTMLEleme
       .filter(each => each.getAttribute(COMMENT_AT) === at.comment)
       .slice(0, 1);
   const { path, line } = at;
-  if (line === undefined)
-    return [...root.querySelectorAll<HTMLElement>('[data-diff-file]')].filter(each => each.dataset.diffFile === path);
+  /** The sentence that stands where the place would be, once it is known not to be in this change. */
+  const gone = (): readonly HTMLElement[] =>
+    [...root.querySelectorAll<HTMLElement>('[data-diff-gone]')].filter(each => each.dataset.diffGone === path);
+  if (line === undefined) {
+    const file = [...root.querySelectorAll<HTMLElement>('[data-diff-file]')].filter(
+      each => each.dataset.diffFile === path,
+    );
+    return file.length > 0 ? file : gone();
+  }
   const side = at.side ?? 'right';
   const last = Math.max(line, at.endLine ?? line);
-  return [...root.querySelectorAll<HTMLElement>('[data-diff-number]')].filter(row => {
-    const number = Number(row.dataset.diffNumber);
-    return row.dataset.diffPath === path && row.dataset.diffSide === side && number >= line && number <= last;
-  });
+  const rows = new Map<number, HTMLElement>();
+  for (const row of root.querySelectorAll<HTMLElement>('[data-diff-number]')) {
+    if (row.dataset.diffPath !== path) continue;
+    // One column draws an unchanged line once, under its new number: on the old side it is found by its old one.
+    const own = row.dataset.diffSide === side;
+    const number = Number(own ? row.dataset.diffNumber : side === 'left' ? row.dataset.diffWas : undefined);
+    if (number >= line && number <= last && (own || !rows.has(number))) rows.set(number, row);
+  }
+  return rows.size > 0 ? [...rows.values()] : gone();
 }
 
 /** Names a place and the asking for it (`useGoTo`'s key). */

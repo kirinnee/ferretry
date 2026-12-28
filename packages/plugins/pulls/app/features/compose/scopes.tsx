@@ -92,22 +92,80 @@ interface DiffFound {
   readonly text: string;
   /** Set when the selection is lines of one file on one side: only then can it be commented on. */
   readonly range: DiffRange | undefined;
+  /** Where the words are, for a quote: also when they go over a removed line and the new one, or on into the next file. */
+  readonly place: DiffRange | undefined;
 }
 
-const lineOf = (
-  element: HTMLElement | undefined,
-): { readonly path: string; readonly side: 'left' | 'right'; readonly number: number } | undefined => {
-  const number = Number(element?.dataset.diffNumber);
+interface RowAt {
+  readonly path: string;
+  readonly side: 'left' | 'right';
+  readonly number: number;
+  /** Its line in the new file; a removed line has none. */
+  readonly now: number | undefined;
+  /** Its line in the old file; an added line has none. */
+  readonly was: number | undefined;
+}
+
+const numbered = (value: string | undefined): number | undefined => {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
+};
+
+const lineOf = (element: HTMLElement | undefined): RowAt | undefined => {
+  const number = numbered(element?.dataset.diffNumber);
   const side = element?.dataset.diffSide;
   const path = element?.dataset.diffPath;
-  if (!Number.isSafeInteger(number) || number < 1 || path === undefined) return undefined;
-  if (side !== 'left' && side !== 'right') return undefined;
-  return { path, side, number };
+  if (number === undefined || path === undefined || (side !== 'left' && side !== 'right')) return undefined;
+  return { path, side, number, now: numbered(element?.dataset.diffNow), was: numbered(element?.dataset.diffWas) };
 };
+
+/**
+ * The marks without the ends that cover no words: three clicks on a line end at the start of the NEXT one, a drag may begin behind the last
+ * letter of the line above. Numbers and signs beside the words are no words either.
+ */
+const wordsOf = (marked: Range): Range => {
+  const range = marked.cloneRange();
+  const { startContainer: start, endContainer: end } = marked;
+  if (start === end) return range;
+  const words = document.createTreeWalker(marked.commonAncestorContainer, NodeFilter.SHOW_TEXT, node =>
+    elementOf(node)?.closest('[aria-hidden="true"]') == null ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+  );
+  // What stands right behind the marks: a text they end before the first letter of, or a part of the next line.
+  const behind = end.childNodes[marked.endOffset] ?? (marked.endOffset === 0 ? end : undefined);
+  if (behind !== undefined) {
+    words.currentNode = behind;
+    const last = words.previousNode();
+    if (last !== null) range.setEnd(last, (last.textContent ?? '').length);
+  }
+  if (start.nodeType === Node.TEXT_NODE && marked.startOffset === (start.textContent ?? '').length) {
+    words.currentNode = start;
+    const first = words.nextNode();
+    if (first !== null && !range.collapsed && range.comparePoint(first, 0) === 0) range.setStart(first, 0);
+  }
+  return range;
+};
+
+/**
+ * The lines a quote names. A mark over a change begins on a removed line and ends on a new one, and one column shows them under each other: with a
+ * new line in it the quote names the NEW file's lines, the ones a reader finds there. With removed lines and none new it names the old side's, and
+ * with neither the new side's. On into another file: the first one's.
+ */
+function placeOfRows(rows: readonly RowAt[], path: string): DiffRange | undefined {
+  const own = rows.filter(row => row.path === path);
+  const old = own.some(row => row.now === undefined) && !own.some(row => row.side === 'right' && row.was === undefined);
+  const lines = own.flatMap(row => (old ? row.was : row.now) ?? []);
+  if (lines.length === 0) return undefined;
+  return {
+    path,
+    side: old ? 'left' : 'right',
+    startLine: lines.reduce((least, line) => Math.min(least, line)),
+    line: lines.reduce((most, line) => Math.max(most, line)),
+  };
+}
 
 /** Diff lines the person selected: the text, and the lines when both ends are on the same file and side. */
 const readDiff = (root: HTMLElement, selection: Selection): DiffFound | undefined => {
-  const range = selection.getRangeAt(0);
+  const range = wordsOf(selection.getRangeAt(0));
   const start = within(root, range.startContainer, '[data-diff-line]');
   const end = within(root, range.endContainer, '[data-diff-line]');
   if (start === undefined || end === undefined) return undefined;
@@ -121,16 +179,32 @@ const readDiff = (root: HTMLElement, selection: Selection): DiffFound | undefine
   if (text.trim() === '') return undefined;
   const first = lineOf(start);
   const last = lineOf(end);
-  if (first === undefined || last === undefined || first.path !== last.path || first.side !== last.side)
-    return { text, range: undefined };
-  return {
-    text,
-    range: {
+  if (first === undefined || last === undefined) return { text, range: undefined, place: undefined };
+  if (first.path === last.path && first.side === last.side) {
+    const same: DiffRange = {
       path: first.path,
       side: first.side,
       startLine: Math.min(first.number, last.number),
       line: Math.max(first.number, last.number),
-    },
+    };
+    // An unchanged line marked on the old half is a line of the new file too, and that is where a reader looks for it.
+    const moved = first.side === 'left' && first.now !== undefined && last.now !== undefined;
+    return {
+      text,
+      range: same,
+      place: moved
+        ? { ...same, side: 'right', startLine: Math.min(first.now, last.now), line: Math.max(first.now, last.now) }
+        : same,
+    };
+  }
+  const rows = [...root.querySelectorAll<HTMLElement>('[data-diff-line]')].filter(row => range.intersectsNode(row));
+  return {
+    text,
+    range: undefined,
+    place: placeOfRows(
+      rows.flatMap(row => lineOf(row) ?? []),
+      first.path,
+    ),
   };
 };
 
@@ -142,7 +216,7 @@ export function DiffSelectionScope({ children }: { readonly children: ReactNode 
       <>
         <Button
           onClick={() => {
-            compose?.quote(found.text, found.range);
+            compose?.quote(found.text, found.place);
             done();
           }}
           size="sm"
@@ -151,7 +225,7 @@ export function DiffSelectionScope({ children }: { readonly children: ReactNode 
           Quote
         </Button>
         {compose?.sendToFerret !== undefined && (
-          <SendToFerretButton done={done} range={found.range} send={compose.sendToFerret} text={found.text} />
+          <SendToFerretButton done={done} range={found.place} send={compose.sendToFerret} text={found.text} />
         )}
         {found.range !== undefined && (
           <Button
