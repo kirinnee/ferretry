@@ -1,6 +1,7 @@
 import type { AnalyticsIndexStatus, AnalyticsModelAliasGroup, AnalyticsRawSession } from '../../../contract/index.ts';
 import { type AnalyticsIngestRefusal, gateAnalyticsIngest } from './ingest.ts';
 import { withCostEvidence } from './cost-evidence.ts';
+import { highestCostOf } from './highest-cost.ts';
 import { type AnalyticsPricingRate, analyticsCatalogAliasGroups } from './pricing.ts';
 import { deriveAnalyticsSessionRecord, type FinishedAnalyticsSession } from './session-record.ts';
 import {
@@ -435,6 +436,11 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
    */
   rawRows(): readonly AnalyticsRawSession[] {
     return this.parts.store.rows().map(row => row.raw);
+  }
+
+  /** The most a row can have cost at the prices of the last pass ({@link highestCostOf}); `null` when nobody can say, or before a pass. */
+  highestCostOf(row: AnalyticsRawSession): number | null {
+    return this.catalog === undefined ? null : highestCostOf(row, this.catalog, this.parts.clock.now());
   }
 
   /** The stored rows and an honest account of what they are. */
