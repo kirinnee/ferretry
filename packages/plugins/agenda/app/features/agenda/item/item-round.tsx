@@ -27,6 +27,8 @@ export interface ItemRoundProps {
   readonly onRefresh: () => void;
   /** The cards of the item: they stand above its row of tabs. */
   readonly children?: ReactNode;
+  /** The item is a ferret's own (no Request, not a right the program asks): its own tabs may draw illustrations (`ItemPartsProps.illustrations`). */
+  readonly illustrations?: boolean | undefined;
 }
 
 /** What he acts in, wired to the machine: his ticks go to the ticks route. */
@@ -141,6 +143,7 @@ function Parts({
   topicPages,
   topicComing,
   topicTabTitle,
+  illustrations,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
@@ -151,6 +154,7 @@ function Parts({
   return (
     <ItemParts
       daemon={runtime.connection.daemonId}
+      illustrations={illustrations}
       read={read}
       renderTopicTab={renderTopicTab}
       topicComing={topicComing}

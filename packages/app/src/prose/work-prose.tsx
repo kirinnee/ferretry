@@ -91,7 +91,13 @@ export function WorkProse({
   useHeldHeight(box, memoryKey, heights);
   useKeptFocus(box);
   return (
-    <div className="flow-root min-w-0 max-w-full" {...{ [WORK_PROSE_ATTRIBUTE]: '' }} ref={box} tabIndex={-1}>
+    <div
+      className="flow-root min-w-0 max-w-full"
+      {...{ [WORK_PROSE_ATTRIBUTE]: '' }}
+      {...(illustrations === true ? { 'data-work-illustrations': '' } : {})}
+      ref={box}
+      tabIndex={-1}
+    >
       <FocusTargetContext.Provider value={box}>
         <ReferenceSurfaceProvider surface={surface}>
           <ProseView

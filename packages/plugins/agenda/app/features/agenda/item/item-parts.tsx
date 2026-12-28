@@ -91,6 +91,11 @@ export interface ItemPartsProps {
   readonly topicPages?: readonly string[] | undefined;
   /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
   readonly topicComing?: boolean | undefined;
+  /**
+   * The item's own tabs may DRAW a diagram, a chart or an inline picture. Only an item a ferret raised for itself says so: in an item of the
+   * program ("Approve the plan") the tab's words are what the person says yes to, so a code block stands there as the code it is.
+   */
+  readonly illustrations?: boolean | undefined;
 }
 
 /** A topic's page the item itself does not name: a colon cannot be in a tab id, so it never takes one of the item's. */
@@ -237,6 +242,7 @@ export function ItemParts({
   topicTabTitle,
   topicPages = [],
   topicComing = false,
+  illustrations = false,
 }: ItemPartsProps) {
   const page = itemPageOf(read);
   const base = useId();
@@ -341,7 +347,11 @@ export function ItemParts({
           {...(tabs.length < 2 ? {} : { 'aria-labelledby': pageTabId(base, selected), role: 'tabpanel' })}
         >
           {tab === undefined ? null : tab.kind === 'own' ? (
-            <WorkProse illustrations docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
+            <WorkProse
+              docKey={`agenda:${read.id}:tab:${tab.id}`}
+              text={tab.body}
+              {...(illustrations ? { illustrations } : {})}
+            />
           ) : tab.kind === 'unknown' ? (
             <p className="fy-item__line" data-item-unknown="" role="status">
               Update the app to see this page.

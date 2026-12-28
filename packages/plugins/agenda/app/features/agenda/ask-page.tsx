@@ -79,7 +79,7 @@ import {
   sectionQuote,
 } from '../../lib/ask-view.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
-import { allowsSomething, answeredInParts, plainAnswers } from '../../lib/plain-answers.ts';
+import { allowsSomething, answeredInParts, ownTabsDraw, plainAnswers } from '../../lib/plain-answers.ts';
 import { beginsWithName } from '../../lib/title-names-ferret.ts';
 import {
   Button,
@@ -833,6 +833,8 @@ export function AskPage({
   const notWanted =
     shown !== undefined &&
     !(itemPage !== undefined && subject.raisedBy === 'agent' && readyRound?.request === undefined);
+  /** Only an item a FERRET raised for itself draws illustrations in its own tabs; the program's ("Approve the plan") shows a code block as code. */
+  const ferretsOwn = shown !== undefined && ownTabsDraw(shown, readyRound?.request);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
@@ -1642,7 +1644,12 @@ export function AskPage({
               </div>
             )}
             {readyRound === undefined ? null : (
-              <ItemRound onRefresh={() => setRoundTurn(turn => turn + 1)} read={readyRound} runtime={runtime}>
+              <ItemRound
+                illustrations={ferretsOwn}
+                onRefresh={() => setRoundTurn(turn => turn + 1)}
+                read={readyRound}
+                runtime={runtime}
+              >
                 <AgendaRoundRest daemon={daemon} id={id} names={names} round={readyRound} words={once} />
               </ItemRound>
             )}
