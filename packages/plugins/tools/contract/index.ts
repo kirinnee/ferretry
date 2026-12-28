@@ -7,6 +7,7 @@ import type { Word } from '@ferretry/kernel/contract';
 import { defineConfig, definePort, defineState } from '@ferretry/kernel/contract';
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { PROJECT_FILE_NAME, type ProjectToolsFile, ProjectToolsFileSchema } from './install.ts';
+import { actsLoosens } from './tool-acts/loosen.ts';
 import { AskedUpdatesSchema, KeptBuildsSchema, pinLoosens } from './update.ts';
 import type { ToolCommand, ToolCommandResult } from './run.ts';
 import type { ToolSearchAnswer, ToolSearchQuery } from './search.ts';
@@ -80,6 +81,9 @@ export const TOOL_INSTALLS_CONFIG: ConfigDef = defineConfig({
   name: PROJECT_FILE_NAME,
   schema: ProjectToolsFileSchema,
   axis: 'configure',
-  loosens: (before: ProjectToolsFile | undefined, after: ProjectToolsFile | undefined) => pinLoosens(before, after),
+  loosens: (before: ProjectToolsFile | undefined, after: ProjectToolsFile | undefined) => [
+    ...pinLoosens(before, after),
+    ...actsLoosens(before, after),
+  ],
   credentialRecords: true,
 }) as ConfigDef;
