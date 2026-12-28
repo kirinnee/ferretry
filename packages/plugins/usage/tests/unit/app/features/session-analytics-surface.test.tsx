@@ -662,6 +662,18 @@ describe('SessionAnalyticsSurface', () => {
       expect(text(exact.renderer)).not.toContain('At least');
     });
 
+    it('shows the older count of a row that keeps it for good, with the reason, where the cost route has no price', async () => {
+      const kept = live({
+        row: { ...ENDED_ROW, countedOldWay: true, keepsOldPrice: true },
+        members: [{ id: 'root', state: 'stopped', micros: 0, unpriced: 3 }],
+      });
+      await settle();
+      expect(text(kept.renderer)).toContain('This session$2.70');
+      expect(text(kept.renderer)).toContain(
+        '1 session keeps an older count: its conversation cannot be read any more, or its model has no price now.',
+      );
+    });
+
     it('says WHICH model has no price under its "At least", also when the cost route cannot answer', async () => {
       const row = { ...ENDED_ROW, atLeast: true, unpricedModel: 'mystery-1' };
       for (const failCost of [false, true]) {

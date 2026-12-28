@@ -76,6 +76,10 @@ const world = (
     archiveUnread?: true;
     /** How many rows one pass reads (all, when absent). */
     readsPerPass?: number;
+    /** The clock of the passes (the day after, when absent). */
+    now?: () => string;
+    /** The signature moves with the price list. */
+    prices?: () => readonly AnalyticsPricingRate[];
     spend: () => WholeSpend | undefined | Promise<WholeSpend>;
   },
 ) => {
@@ -92,8 +96,8 @@ const world = (
     },
     folds: { foldFor: async (_id, aliasGroups) => foldFromSpend(await parts.spend(), aliasGroups) },
     store: opened.store,
-    pricing: async () => RATES,
-    clock: { now: () => '2026-12-23T00:00:00.000Z' },
+    pricing: async () => parts.prices?.() ?? RATES,
+    clock: { now: parts.now ?? (() => '2026-12-23T00:00:00.000Z') },
     concurrency: 1,
     ...(parts.readsPerPass === undefined ? {} : { readsPerPass: parts.readsPerPass }),
     rebuildRequired: opened.rebuildRequired,
@@ -198,6 +202,114 @@ describe('rows counted by the old rules', () => {
       true,
     );
     expect(archived.service.read().status.notCountedAgain).toBe(0);
+  });
+});
+
+/** What the fold says once the price list has lost the session's model, or one of its two. */
+const without = (usdMicros: number, unpricedCalls: number): WholeSpend => ({
+  model: usdMicros === 0 ? 'claude-opus-5' : undefined,
+  spend: {
+    ...RIGHT.spend,
+    cost: { usdMicros, unpricedCalls, why: 'no price for claude-opus-5 in the rate catalog at that time' },
+  } as WholeSpend['spend'],
+});
+const BOTH = [candidate('old-1', '2026-12-20T01:00:00.000Z'), candidate('old-2', '2026-12-20T02:00:00.000Z')];
+/** Any rate: only that the list is another one matters (the ingest signature carries its fingerprint). */
+const ANOTHER_LIST: readonly AnalyticsPricingRate[] = [
+  {
+    pricingKey: 'invented:other@2026-01-01',
+    modelId: 'invented-other',
+    aliases: [],
+    provider: 'anthropic',
+    currency: 'USD',
+    rates: {
+      input: 1,
+      output: 1,
+      cachedInput: 1,
+      cacheWrite: 1,
+      cacheWrite5m: null,
+      cacheWrite1h: null,
+      reasoning: null,
+      image: null,
+      tool: null,
+    },
+    source: { kind: 'manual' },
+    validFrom: '2026-01-01T00:00:00.000Z',
+    validThrough: null,
+    verifiedAt: '2026-01-01T00:00:00.000Z',
+    lastSyncedAt: null,
+  } as AnalyticsPricingRate,
+];
+
+describe('a stored cost is never replaced by less than it says because a price is missing', () => {
+  for (const [stamp, change] of [
+    ['counted the old way', 'SELECT 1'],
+    ['carried from schema 4', "UPDATE analytics_sessions SET signature = 'carried-from-4:' || signature"],
+  ] as const)
+    for (const [lost, spend] of [
+      ['its only model left the list', without(0, 2)],
+      ['one of its two models left the list', without(1_000, 1)],
+    ] as const)
+      for (const place of ['archived', 'listed'] as const)
+        it(`${stamp}, ${place}, ${lost}: the whole row stays, marked, and is counted anew the day the price is back`, async () => {
+          const database = await seeded();
+          database.exec(change);
+          let now = '2026-12-23T00:00:00.000Z';
+          let answer = spend;
+          let prices = RATES;
+          const w = world(database, {
+            listed: place === 'listed' ? BOTH : [],
+            archived: place === 'archived' ? ['old-1', 'old-2'] : [],
+            now: () => now,
+            prices: () => prices,
+            spend: () => answer,
+          });
+          const before = w.store.rows();
+          expect(before.map(row => row.raw.equivalentApiCostUsdMicros)).toEqual([41_250, 41_250]);
+          await w.service.ingest();
+          expect(w.store.rows()).toEqual(before);
+          for (const row of w.service.read().rows)
+            expect(row).toMatchObject({ countedOldWay: true, keepsOldPrice: true, equivalentApiCostUsdMicros: 41_250 });
+          // The price is back: the list is another one, so the row is read again and is counted by the rules of today.
+          answer = RIGHT;
+          prices = ANOTHER_LIST;
+          now = '2026-12-24T01:00:00.000Z';
+          await w.service.ingest();
+          for (const row of w.service.read().rows) {
+            expect(row).toMatchObject({ tokens: 4_800, equivalentApiCostUsdMicros: 41_250 });
+            expect(row.countedOldWay).toBeUndefined();
+            expect(row.keepsOldPrice).toBeUndefined();
+          }
+        });
+
+  it('an archived ferret whose row is kept has its conversation read once, not every day', async () => {
+    const database = await seeded();
+    let day = 23;
+    let folds = 0;
+    const w = world(database, {
+      listed: [],
+      archived: ['old-1', 'old-2'],
+      now: () => `2026-12-${String(day)}T00:00:00.000Z`,
+      spend: () => {
+        folds += 1;
+        return without(0, 2);
+      },
+    });
+    for (; day < 31; day += 1) await w.service.ingest();
+    expect(folds).toBe(2);
+    expect(w.service.read().rows.every(row => row.keepsOldPrice === true)).toBe(true);
+  });
+
+  it('an archived ferret behind the cap of a pass still waits: it is not said to keep its count, and the next pass reads it', async () => {
+    const database = await seeded();
+    const w = world(database, { listed: [], archived: ['old-1', 'old-2'], readsPerPass: 1, spend: () => RIGHT });
+    await w.service.ingest();
+    const old = (): readonly { readonly keepsOldPrice?: boolean | undefined }[] =>
+      w.service.read().rows.filter(row => row.countedOldWay === true);
+    expect(old()).toHaveLength(1);
+    expect(old()[0]?.keepsOldPrice).toBeUndefined();
+    await w.service.ingest();
+    expect(old()).toHaveLength(0);
   });
 });
 

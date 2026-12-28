@@ -144,8 +144,8 @@ export function notCountedAgainLine({ waiting, kept }: OldCounts): string | null
     return `${String(waiting)} ${waiting === 1 ? 'session is' : 'sessions are'} not counted again yet, so these numbers will still change.`;
   if (kept > 0)
     return kept === 1
-      ? '1 session keeps an older count: its conversation cannot be read any more.'
-      : `${String(kept)} sessions keep an older count: their conversations cannot be read any more.`;
+      ? '1 session keeps an older count: its conversation cannot be read any more, or its model has no price now.'
+      : `${String(kept)} sessions keep an older count: their conversations cannot be read any more, or their models have no price now.`;
   return null;
 }
 

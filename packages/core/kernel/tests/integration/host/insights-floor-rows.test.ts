@@ -344,3 +344,114 @@ test('fewer tokens never win, whatever the end time: a cut transcript with the e
     await w.h.stop();
   }
 }, 120_000);
+
+/**
+ * COSTS WORKED OUT BY HAND: uncached input, output, cache read, 5-minute write, 1-hour write, at $3, $15, $0.30, $3.75 and $6 a
+ * million tokens. Through the real reader, fold and index, for the shapes a Claude transcript really has.
+ */
+type Used = readonly [number, number, number, number, number];
+const PRICED = 'claude-sonnet-5-5';
+const NO_PRICE = 'claude-nobody-9';
+const START = T0 - 3_600_000;
+const ONCE: Used = [111, 222, 333, 444, 555];
+const byHand = (u: Used): number => Math.round(u[0] * 3 + u[1] * 15 + u[2] * 0.3 + u[3] * 3.75 + u[4] * 6);
+const added = (u: Used): number => u.reduce((sum, each) => sum + each, 0);
+const said = (key: string, at: number, model: string, u: Used, part = 0, extra: object = {}) => ({
+  type: 'assistant',
+  uuid: `h-${key}-${String(part)}`,
+  sessionId: 's',
+  timestamp: instantFromEpochMs(at + part),
+  message: {
+    id: `msg_01${key.padStart(22, 'Z')}`,
+    model,
+    role: 'assistant',
+    type: 'message',
+    content: [{ type: 'text', text: 'x' }],
+    usage: {
+      input_tokens: u[0],
+      output_tokens: u[1],
+      cache_read_input_tokens: u[2],
+      cache_creation_input_tokens: u[3] + u[4],
+      cache_creation: { ephemeral_5m_input_tokens: u[3], ephemeral_1h_input_tokens: u[4] },
+    },
+  },
+  ...extra,
+});
+const limitNotice = (n: number) => ({
+  ...said(`limit${String(n)}`, START + 900_000 + n, '<synthetic>', [0, 0, 0, 0, 0]),
+  isApiErrorMessage: true,
+  error: 'rate_limit',
+});
+const unsplit = (key: string, at: number) => {
+  const line = said(key, at, PRICED, ONCE);
+  const { cache_creation: _split, ...usage } = line.message.usage;
+  return { ...line, message: { ...line.message, usage } };
+};
+const HAND: readonly (readonly [string, readonly object[], object])[] = [
+  ['both cache lifetimes in one request', [said('a', START, PRICED, ONCE)], { usd: byHand(ONCE), tok: added(ONCE) }],
+  [
+    'one request in three lines whose output grows',
+    [
+      said('b', START, PRICED, [111, 1, 333, 444, 555], 0),
+      said('b', START, PRICED, [111, 50, 333, 444, 555], 1),
+      said('b', START, PRICED, ONCE, 2),
+    ],
+    { usd: byHand(ONCE), tok: added(ONCE) },
+  ],
+  [
+    'a model with no price, and a limit notice',
+    [said('c', START, NO_PRICE, ONCE), limitNotice(1), limitNotice(2)],
+    { usd: null },
+  ],
+  [
+    'a model with no price, and an empty request of a priced one (never "at least $0")',
+    [said('c', START, NO_PRICE, ONCE), said('d', START + 500, PRICED, [0, 0, 0, 0, 0])],
+    { usd: null },
+  ],
+  [
+    'one model priced, one not',
+    [said('d', START, PRICED, ONCE), said('e', START + 500, NO_PRICE, ONCE)],
+    { usd: byHand(ONCE), atLeast: true, tok: 2 * added(ONCE) },
+  ],
+  [
+    'a priced model and a limit notice',
+    [said('d', START, PRICED, ONCE), limitNotice(1)],
+    { usd: byHand(ONCE), tok: added(ONCE), pm: PRICED },
+  ],
+  [
+    '200 requests over 12 MB',
+    Array.from({ length: 200 }, (_, n) =>
+      said(`big${String(n)}`, START + n * 100, PRICED, ONCE, 0, { toolUseResult: 'y'.repeat(60_000) }),
+    ),
+    { usd: 200 * byHand(ONCE), tok: 200 * added(ONCE) },
+  ],
+  [
+    'requests copied again by a resumed conversation',
+    [
+      said('g', START, PRICED, ONCE),
+      said('h', START + 500, PRICED, ONCE),
+      human(5),
+      said('g', START, PRICED, ONCE),
+      said('h', START + 500, PRICED, ONCE),
+      said('i', START + 900, PRICED, ONCE),
+    ],
+    { usd: 3 * byHand(ONCE), tok: 3 * added(ONCE) },
+  ],
+  [
+    'a cache write with no split by lifetime',
+    [said('g', START, PRICED, ONCE), unsplit('h', START + 500)],
+    { usd: byHand(ONCE), atLeast: true, tok: 2 * added(ONCE) },
+  ],
+];
+for (const [name, lines, want] of HAND)
+  test(`an ended Claude ferret costs what a person works out by hand: ${name}`, async () => {
+    const w = await world(B);
+    try {
+      put(w, 'f0', enc([human(0), ...lines]));
+      await stop(w, 'f0');
+      await ingest(w);
+      expect(await row(w, 'f0')).toMatchObject(want);
+    } finally {
+      await w.h.stop();
+    }
+  });

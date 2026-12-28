@@ -448,11 +448,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         .rows()
         .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
         // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
-        .map(row =>
-          this.keptOld.has(row.id) || (row.countedOldWay === true && this.archivedMisses.has(row.id))
-            ? { ...row, keepsOldPrice: true }
-            : row,
-        )
+        .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
         .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true } : row)),
       status: {
         schemaVersion: status.schemaVersion,
@@ -515,6 +511,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       this.archivedMisses.set(id, { atMs: nowMs, count: (this.archivedMisses.get(id)?.count ?? 0) + 1 });
       const candidate = await read.call(this.parts.candidates, id);
       if (candidate !== undefined) found.push(candidate);
+      // Its record cannot be read: an old count cannot be made anew now, so it is kept, it does not wait.
+      else if (countedTheOldWay(stored.get(id))) this.keptOld.add(id);
     }
     return { found, left: Math.max(0, fresh.length + old.length - ARCHIVED_READS_PER_PASS) };
   }
@@ -545,6 +543,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       const gate = gateAnalyticsIngest(candidate);
       if (gate.kind === 'refused') {
         gateRefusals[gate.reason] = (gateRefusals[gate.reason] ?? 0) + 1;
+        if (countedTheOldWay(stored.get(candidate.id))) this.keptOld.add(candidate.id);
         continue;
       }
       const session = {
@@ -638,6 +637,8 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     const never = (entry: AdmittedCandidate): number => (stored.has(entry.session.id) ? 1 : 0);
     const ordered = [...pending].sort((a, b) => never(a) - never(b) || (endedAt(b) || 0) - (endedAt(a) || 0));
     const due = ordered.slice(0, Math.max(1, this.parts.readsPerPass ?? ordered.length));
+    // One that fell behind this pass's cap was not tried: an archived one is due again at the next pass, not after a miss's wait.
+    for (const entry of ordered.slice(due.length)) this.archivedMisses.delete(entry.session.id);
     let sourceErrors = 0;
     let usageRefused = 0;
     let keptProven = 0;
@@ -666,8 +667,10 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           result.row.usageRefusal === null &&
           typeof marker.tokens === 'number' &&
           (result.row.raw.tokens ?? 0) < marker.tokens;
-        // A price list that LOSES a model (an edit) must not take away dollars a proven row of the CURRENT rules already shows (an
-        // old-way row may rightly be counted again at what is on the list): the model is off the list
+        // A STORED COST IS NEVER REPLACED BY LESS THAN IT SAYS BECAUSE A PRICE IS MISSING. A price list that LOSES a model (an edit)
+        // must not take away dollars a row already shows, whatever rules counted it: old ferrets are the ones whose models leave the
+        // list, and their amount stands nowhere else. An old-way row then stays whole, tokens and dollars together, and says that it
+        // keeps an older count (its tokens alone may rightly shrink, see `shrank`). The model is off the list
         // NOW, but what was spent was priced when it was counted. The row keeps its figures and says so, and comes back to a read the
         // day the price returns (the signature moves with the list).
         // Also when only SOME models leave the list: the new reading then has calls with NO PRICE and its dollars are fewer than the
@@ -678,7 +681,6 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
         const priceLost =
           marker !== undefined &&
           marker.hasUsage &&
-          isCurrentRulesSignature(marker.signature) &&
           typeof marker.dollars === 'number' &&
           result.row.usageRefusal === null &&
           (newDollars === null || (result.unpriced && newDollars < marker.dollars));

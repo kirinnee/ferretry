@@ -384,8 +384,8 @@ const AnalyticsResponseBaseShape = {
      */
     countedOldWay: NonNegativeIntegerSchema.optional(),
     /**
-     * How many of `countedOldWay` were read again and could NOT be counted (their conversation is gone, or cannot be read now): they keep
-     * the older count, so a reader does not say that they still wait. Zero when none; absent from a daemon older than the field.
+     * How many of `countedOldWay` were read again and could NOT be counted (their conversation is gone or cannot be read now, or a model of
+     * theirs has no price any more, so a new count would drop dollars): they keep the older count, so a reader does not say that they still wait. Zero when none; absent from a daemon older than the field.
      */
     oldWayKept: NonNegativeIntegerSchema.optional(),
     /**

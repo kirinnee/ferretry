@@ -43,10 +43,10 @@ describe('the line about sessions with an older count', () => {
       '1 session is not counted again yet, so these numbers will still change.',
     );
     expect(notCountedAgainLine({ waiting: 0, kept: 10 })).toBe(
-      '10 sessions keep an older count: their conversations cannot be read any more.',
+      '10 sessions keep an older count: their conversations cannot be read any more, or their models have no price now.',
     );
     expect(notCountedAgainLine({ waiting: 0, kept: 1 })).toBe(
-      '1 session keeps an older count: its conversation cannot be read any more.',
+      '1 session keeps an older count: its conversation cannot be read any more, or its model has no price now.',
     );
     expect(notCountedAgainLine({ waiting: 0, kept: 0 })).toBeNull();
   });

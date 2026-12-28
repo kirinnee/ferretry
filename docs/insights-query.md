@@ -518,26 +518,28 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
 - `results[].unpricedModel` (raw rows): the model of the session that has no price. Beside `atLeast` the dollars leave its part out and the
   page says so with its name; a session none of whose models has a price has no cost at all, never "at least $0". It is kept in the
   row's stored pricing decision, which was empty for such a row, so no column moved.
-- `scope.oldWayKept`: how many of `scope.countedOldWay` were read again and could not be counted (their conversation is gone, or cannot
-  be read now). They keep the older count, so they do not wait any more. Zero when none; absent from an older daemon.
+- `scope.oldWayKept`: how many of `scope.countedOldWay` were read again and could not be counted (their conversation is gone or cannot
+  be read now, or a model of theirs has no price any more). They keep the older count, so they do not wait any more. Zero when none; absent from an older daemon.
 - `scope.atLeast`: how many of the **matched** sessions are such rows. In a group they are counted in `costFloors` as
   `counted_at_least`, beside the price's own reasons, so a client prints one "≥" and one sentence for both (`costFloorReason`). Zero when none; absent from a daemon older than the field. Summed across machines when every machine reports it.
 - **Open:** other readers of a finished row (the Board's `spentToday`, the quota spend and the pack medians) take a floor row's dollars as
   exact; they are better than nothing but do not say "at least" yet.
-- **Open:** archived ferrets are not priced again after a price edit (the old price stays, as before this change).
+- **Open:** archived ferrets are not priced again after a price edit (the old price stays, as before this change). A ferret that was resumed
+  after its row was kept says "at least" from the daemon's memory only, so after a restart an archived one shows the kept figure alone.
 - **On the page.** While sessions wait to be counted again (`countedOldWay` less `oldWayKept`), Insights says in one quiet line how many sessions are not counted again yet
   and puts "~" before the sums that hold them (an old number may be too high, so "≥" would be untrue); Home's week says "still being
   counted"; `fy insights` prints the same line. The line and the "~" are gone once the last one is counted. Where some can never be
   counted again, the same line then says how many keep an older count, and the "~" stays while the period holds them.
-- **A price that leaves the list.** A row keeps the dollars it was counted at when a model of it has no price any more, or when the two
+- **A price that leaves the list.** A stored cost is never replaced by less than it says because a price is missing. A row keeps the
+  dollars it was counted at (one counted the old way stays whole, tokens and dollars) when a model of it has no price any more, or when the two
   price lists state different prices for it (`results[].keepsOldPrice`, `scope.keepsOldPrice`); a price that is corrected replaces it.
 - A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,
   marked, never deleted and never 0. Only a read that succeeds replaces it.
 - Nothing is stored beside the signature, so no table, column or schema version moved. **Going back one build** is safe for the file
   and for every row whose transcript still exists: the older build does not know `r2:`, reads the row again and writes it its own way. A row
-  never counted again keeps its old stamp and its figures there, and so does an archived ferret's. One case loses figures: a row
-  counted the new way, still in the live list, whose transcript was removed since; the older build replaces it by its refusal, as it
-  does after any price edit. Take a copy of `analytics.sqlite` before going back.
+  never counted again keeps its old stamp and its figures there, and so does an archived ferret's. A row
+  whose transcript was removed since stays too: the build before keeps a row it cannot read. One case loses dollars there: a listed ferret
+  whose model has left the price list is read again by that build and stored without a price. Take a copy of `analytics.sqlite` before going back.
 
 ## Declared gaps
 
