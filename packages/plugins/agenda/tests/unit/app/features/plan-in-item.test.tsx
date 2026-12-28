@@ -4,7 +4,15 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, RouterProvider, ShellContext } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  RouterProvider,
+  ShellContext,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { useEffect } from 'react';
 import { type AgendaItemWorkSlotProps, isAgendaItemWorkSlotProps, type SpecSeen } from '../../../../contract/slots.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
@@ -80,6 +88,8 @@ const open = async (
     readonly tabs?: unknown[];
     readonly closed?: boolean;
     readonly next?: boolean;
+    /** The plan of another task waits too, as A11. */
+    readonly other?: boolean;
     readonly key?: string;
     /** Another item than the Board's yes to a plan. */
     readonly over?: Record<string, unknown>;
@@ -107,6 +117,10 @@ const open = async (
     const { raiseKey: _key, ...listed } = item;
     world.daemon.pages[''] = page([row(10, listed as never)]);
     world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
+  }
+  if (options.other === true) {
+    world.daemon.asks.A11 = full(11, { ...item, raiseKey: 'board.spec:F13:v1' } as never);
+    world.daemon.agendas.A11 = roundOf(options.tabs ?? COPY, { id: 'A11' });
   }
   const table = tableOf(world);
   const given: AgendaItemWorkSlotProps[] = [];
@@ -148,19 +162,28 @@ const open = async (
     },
   } as never;
   const went: AskRow[] = [];
-  mounted = await mount(
+  const pageOf = (ask: string) => (
     <ShellContext.Provider value={shell}>
-      <RouterProvider>
-        <AskPage ask="A9" onBack={() => {}} onItem={each => went.push(each)} runtime={table.runtime} />
-      </RouterProvider>
-    </ShellContext.Provider>,
+      <WithViewPlace place={{ daemon: table.runtime.connection.daemonId, machine: 'studio', online: true } as never}>
+        <RouterProvider>
+          <AskPage ask={ask} onBack={() => {}} onItem={each => went.push(each)} runtime={table.runtime} />
+        </RouterProvider>
+      </WithViewPlace>
+    </ShellContext.Provider>
   );
+  const view = await mount(pageOf('A9'));
+  mounted = view;
   await settle();
-  const root = mounted.container;
+  const root = view.container;
   return {
     root,
     given,
     went,
+    /** The same page goes on to another item. */
+    goOn: async (ask: string) => {
+      await view.render(pageOf(ask));
+      await settle();
+    },
     tell: async (seen: SpecSeen | null) => {
       await interact(() => tell?.(seen));
       await settle();
@@ -247,7 +270,7 @@ describe('the plan in its item', () => {
   });
 
   it('says how many pages of a long copy were read, and leads to the next; it holds no yes', async () => {
-    const { root, yes } = await open({ panel: false });
+    const { root, yes, goOn } = await open({ panel: false, other: true });
     const line = () => root.querySelector('[data-plan-pages]')?.textContent;
     expect(line()).toBe('You have read 1 of 2 pages of this plan.Read page 2');
     expect(yes()?.disabled).toBe(false);
@@ -256,6 +279,9 @@ describe('the plan in its item', () => {
     expect(root.textContent).toContain('Then the fence.');
     expect(line()).toBe('You have read 2 of 2 pages of this plan.');
     expect(root.querySelector('[data-plan-next-page]')).toBeNull();
+    // The next plan has pages of the same names, and none of them was read.
+    await goOn('A11');
+    expect(line()).toStartWith('You have read 1 of 2 pages of this plan.');
     await mounted?.unmount();
     const short = await open({ panel: false, tabs: COPY.slice(0, 1) });
     expect(short.root.querySelector('[data-plan-pages]')).toBeNull();
@@ -265,6 +291,8 @@ describe('the plan in its item', () => {
     const tabs = [{ id: 'plan', title: 'Plan', body: `Merge ${OURS} first.` }];
     const plan = await open({ panel: false, tabs, over: { from: 'f1' } });
     expect(plan.root.querySelector('[data-item-looked-up]')?.textContent).toContain(`Merge ${OURS} first.`);
+    // It is a page of ours there too: only its words stay.
+    expect(plan.root.querySelector('[data-item-looked-up] a[data-own-page]')).not.toBeNull();
     await mounted?.unmount();
     const own = await open({
       panel: false,

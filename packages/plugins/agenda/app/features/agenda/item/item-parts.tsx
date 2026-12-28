@@ -295,8 +295,9 @@ export function ItemParts({
   /** The group whose small list of pages is open, and the page last read in each group. */
   const [listed, setListed] = useState<string | undefined>();
   const [lastRead, setLastRead] = useState<Record<string, string>>({});
-  /** The pages of a plan's own copy that stood here whole. */
+  /** The pages of a plan's own copy that stood here whole, by item and tab: the next item's plan has pages of the same names. */
   const [readPages, setReadPages] = useState<ReadonlySet<string>>(new Set());
+  const pageKey = (id: string): string => `${read.id}:${id}`;
   const written = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   // The Board's view shows the whole document in one tab, so only the first page of the item's own copy keeps its place in the row.
   const copies = plan === undefined ? [] : written.filter(isPlanCopy);
@@ -403,16 +404,21 @@ export function ItemParts({
             // Written for the page by the machine: what is asked about stands there by its letters, and the yes waits until all of it does.
             <>
               <ShownWhole
-                key={`${read.id}:${tab.id}`}
+                key={pageKey(tab.id)}
                 onShown={whole => {
                   plan.onCopy(whole);
-                  if (whole) setReadPages(held => (held.has(tab.id) ? held : new Set([...held, tab.id])));
+                  if (whole)
+                    setReadPages(held => (held.has(pageKey(tab.id)) ? held : new Set([...held, pageKey(tab.id)])));
                 }}
                 written={tab.body}
               >
                 <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
               </ShownWhole>
-              <PlanPages onOpen={pick} pages={copies.map(each => each.id)} read={readPages} />
+              <PlanPages
+                onOpen={pick}
+                pages={copies.map(each => each.id)}
+                read={new Set(copies.map(each => each.id).filter(id => readPages.has(pageKey(id))))}
+              />
             </>
           ) : tab.kind === 'own' ? (
             <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
