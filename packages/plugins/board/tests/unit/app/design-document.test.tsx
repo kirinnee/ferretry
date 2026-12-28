@@ -178,6 +178,8 @@ const again = async (w: World, props: Partial<DesignDocumentProps>): Promise<voi
   await must(view, 'a view').render(element(w, props));
   await settle();
 };
+/** The yes takes a press only once the view stood still for a moment, from the first look on. */
+const stoodStill = async (): Promise<void> => await interact(() => clock.advance(APPROVE_SETTLE_MS));
 const find = (selector: string): HTMLElement => must(document.querySelector<HTMLElement>(selector), selector);
 const press = async (element_: HTMLElement): Promise<void> => {
   await interact(() => element_.click());
@@ -201,6 +203,9 @@ describe('a task’s design', () => {
     expect(find('.fy-work-doc').dataset.docVersion).toBe('3');
     expect(root.textContent).toContain('about rain');
     expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 3 waits for your yes`);
+    await press(must(button('Approve version 3'), 'the yes'));
+    expect(w.approved).toEqual([]);
+    await stoodStill();
     await press(must(button('Approve version 3'), 'the yes'));
     expect(w.approved).toEqual([3]);
   });
@@ -228,6 +233,7 @@ describe('a task’s design', () => {
     await show(world(design(1, { a: 'a' }), ['a']), { approve: 'host', onDesign: each => seen.push(each) });
     expect(document.querySelector('.fy-work-approve')).toBeNull();
     expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 1`);
+    await stoodStill();
     expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true, whole: true });
   });
 
@@ -237,6 +243,7 @@ describe('a task’s design', () => {
     const w = world(design(1, { a: 'the words' }), ['the words']);
     await show(w, { onDesign });
     const whole = { task: 'F1', version: 1, newest: 1, canApprove: true, whole: true };
+    await stoodStill();
     expect(seen.at(-1)).toEqual(whole);
     const good = w.now;
     w.now = new Error('the machine did not answer');
@@ -308,6 +315,7 @@ describe('a task’s design', () => {
     const w = world(design(3, { a: 'old words', b: 'same' }), ['old words', 'same', 'new words']);
     const seen: (SpecSeen | null)[] = [];
     const root = await show(w, { onDesign: each => seen.push(each) });
+    await stoodStill();
     w.now = design(4, { a: 'new words', b: 'same' });
     await again(w, { stamp: 's2', onDesign: each => seen.push(each) });
     expect(root.textContent).toContain('old words');
@@ -348,6 +356,7 @@ describe('a task’s design', () => {
     const w = world(design(3, { a: 'a' }), ['a', 'b']);
     w.refuse = true;
     await show(w);
+    await stoodStill();
     w.now = design(4, { a: 'b' });
     await press(must(button('Approve version 3'), 'the yes'));
     expect(find('[data-newer]').dataset.newer).toBe('4');
@@ -434,6 +443,7 @@ describe('a task’s design', () => {
     await w.release();
     await settle();
     expect(document.querySelector('[data-pages-coming]')).toBeNull();
+    await stoodStill();
     expect(yes(3).disabled).toBe(false);
     expect(seen.at(-1)?.whole).toBe(true);
     // Between two pages the look before says nothing about the one after.
@@ -461,6 +471,7 @@ describe('a task’s design', () => {
     await settle();
     expect(find('[data-shown-whole]').dataset.shownWhole).toBe('code');
     expect(find('[data-shown-whole]').textContent).toBe('water the beds twice');
+    await stoodStill();
     expect(yes(3).disabled).toBe(false);
   });
 
@@ -671,6 +682,7 @@ describe('what is new for the reader', () => {
     expect((must(button('Approve version 4'), 'the yes') as HTMLButtonElement).disabled).toBe(true);
     await w.release();
     await settle();
+    await stoodStill();
     expect((must(button('Approve version 4'), 'the yes') as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -771,6 +783,7 @@ describe('what is new for the reader', () => {
     const w = world(design(2, { a: 'a', b: 'b' }), ['a', 'b']);
     await show(w);
     const yes = () => must(button('Approve version 2'), 'the yes') as HTMLButtonElement;
+    await stoodStill();
     expect(yes().disabled).toBe(false);
     await press(find('.fy-work-doc__next'));
     await settle();
