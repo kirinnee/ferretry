@@ -105,6 +105,31 @@ describe('at most ten messages in 24 hours', () => {
     expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')).toEqual([{ n: 0 }]);
   });
 
+  test('a lead that was away for 30 hours hears a thing that goes on once a day again, not at every check', async () => {
+    const r = await timerRig();
+    await r.start('F1', spec({ everySec: 3600, rules: [{ kind: 'exit-nonzero' }] }), true);
+    r.script(() => ({
+      startedAtMs: r.time.clock.nowMs(),
+      observation: quiet(r.time.clock, { exitCode: 1, text: 'down', fingerprint: 'down' }),
+    }));
+    const hours = async (count: number): Promise<number> => {
+      for (let i = 0; i < count; i += 1) {
+        await r.fire();
+        r.time.advance(3_600_000);
+      }
+      return r.woke.length;
+    };
+    r.failWake();
+    await hours(30);
+    r.restoreWake();
+    const back = await hours(2);
+    expect(back).toBeGreaterThan(0);
+    // The wakes older than a day were never sent and never will be: they owe nothing.
+    expect(r.db.rows('SELECT count(*) AS n FROM unsent_wakes')).not.toEqual([{ n: 0 }]);
+    expect(await hours(12)).toBe(back);
+    expect(await hours(10)).toBe(back + 1);
+  });
+
   test('a thing that goes on is one message a day, and what is only seen again uses none', async () => {
     const r = await timerRig();
     await r.start('F1', spec({ everySec: 30, rules: [{ kind: 'exit-nonzero' }] }), true);

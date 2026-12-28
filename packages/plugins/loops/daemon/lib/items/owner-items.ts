@@ -72,6 +72,8 @@ export interface HoldFacts {
   readonly owner?: string | undefined;
   /** The task's own title, for the words the owner reads. */
   readonly title?: string | undefined;
+  /** What the task's ferret wrote it is for. */
+  readonly purpose?: string | undefined;
   readonly hold: { readonly ask: string; readonly words: string } | undefined;
 }
 
@@ -215,13 +217,13 @@ export class OwnerItems {
           const known = await this.known(asks, key);
           if (known === 'open' || known === 'dismissed') return;
           if (known === 'none') {
-            const taskTitle = (await this.deps.board.hold(watch.task))?.title;
+            const task = await this.deps.board.hold(watch.task);
             await asks.raise(
               {
                 kind: 'reply',
-                title: watchItemTitle(taskTitle),
+                title: watchItemTitle(task?.title),
                 why: watchItemWhy(),
-                context: watchItemContext({ lead: watch.lead, taskTitle }),
+                context: watchItemContext({ taskTitle: task?.title, purpose: task?.purpose }),
                 urgency: 2,
                 about: { kind: 'task', ref: watch.task },
                 raisedBy: 'daemon',

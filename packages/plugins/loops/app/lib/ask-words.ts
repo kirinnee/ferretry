@@ -4,6 +4,7 @@
  * daemon's refusal as one sentence.
  */
 import type { WatchRule, WatchRow } from '../../contract/index.ts';
+import { WATCH_ITEM_HEAD } from '../../contract/ask-keys.ts';
 import { hasUnseenCharacters, MAX_WATCH_MESSAGES } from '../../contract/watch-wire.ts';
 
 /** A stretch of text, and whether it is a visible escape written for a character the owner could not otherwise see. */
@@ -97,6 +98,10 @@ export const LOOK_FIRST = {
   file: 'It only reads this file.',
   github: 'It only reads this on GitHub.',
 } as const;
+
+/** The watch by its task's title, out of the title of its item; plain words where the item has none. */
+export const watchNameOf = (subject: string | undefined): string =>
+  subject?.startsWith(WATCH_ITEM_HEAD) === true ? `the watch “${subject.slice(WATCH_ITEM_HEAD.length)}”` : 'this watch';
 
 /** How many messages it may send, and when they are used up that silence does not mean all is quiet. Nothing where the daemon has no limit. */
 export const messageWords = (row: Pick<WatchRow, 'messagesToday'>): string | undefined =>
