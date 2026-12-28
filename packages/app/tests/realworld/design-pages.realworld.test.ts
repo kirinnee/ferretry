@@ -53,12 +53,29 @@ const picture = (): Uint8Array => {
     chunk('IEND', new Uint8Array()),
   ]);
 };
+/** A bed as shapes, with one line of words the picture does not show. */
+const PLAN = [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="140" viewBox="0 0 320 140">',
+  '  <desc>The bed stands north to south.</desc>',
+  '  <rect x="8" y="24" width="304" height="100" rx="14" fill="#8a5a3c"/>',
+  ...[52, 124, 196, 268].map(x => `  <circle cx="${x}" cy="74" r="22" fill="#4f8a4b"/>`),
+  '</svg>',
+].join('\n');
+const DRAWING = [
+  '```mermaid',
+  'flowchart TD',
+  '  A[Before sunrise] --> B[Is the bed dry?]',
+  '  B --> C[Water it]',
+  '  %% Never at noon.',
+  '```',
+];
 const texts = Array.from({ length: PAGES }, (_, index) => {
   const number = index + 1;
   return [
     `# Bed ${number}`,
     '',
-    ...(number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
+    ...(number === 1 ? ['![The plan of the bed](pictures/plan.svg)', '', ...DRAWING, ''] : []),
+    ...(number > 1 && number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
     ...Array.from(
       { length: 30 },
       (_each, line) => `Line ${line + 1} of bed ${number}: it is watered before sunrise.\n`,
@@ -81,7 +98,7 @@ const call = async (method: string, path: string, body?: unknown): Promise<unkno
 const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): Promise<void> => {
   const at = `/v1/board/tasks/${task}/design`;
   for (const text of pages) await call('PUT', `${at}/parts/${shaOf(text)}`, { kind: 'page', text });
-  for (const bytes of pictures)
+  for (const bytes of [...pictures, Buffer.from(PLAN)])
     await call('PUT', `${at}/parts/${shaOf(bytes)}`, {
       kind: 'picture',
       base64: Buffer.from(bytes).toString('base64'),
@@ -95,12 +112,15 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
         sha: shaOf(text),
         bytes: Buffer.byteLength(text),
       })),
-      pictures: pictures.map((bytes, index) => ({
-        path: `pictures/bed-${index + 1}.png`,
-        sha: shaOf(bytes),
-        bytes: bytes.byteLength,
-        type: 'png',
-      })),
+      pictures: [
+        ...pictures.map((bytes, index) => ({
+          path: `pictures/bed-${index + 1}.png`,
+          sha: shaOf(bytes),
+          bytes: bytes.byteLength,
+          type: 'png',
+        })),
+        { path: 'pictures/plan.svg', sha: shaOf(PLAN), bytes: Buffer.byteLength(PLAN), type: 'svg' },
+      ],
     },
   })) as { design: { state: string; version: number; pages: unknown[] }; next?: string };
   say(`handed over: version ${handed.design.version}, ${handed.design.pages.length} pages, ${handed.design.state}`);
@@ -219,7 +239,22 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'first-390');
   // All of the page stands there as a page, with its link to the next one, and only then the yes takes a press.
   await page.getByRole('button', { name: 'Approve version 1' }).and(page.locator(':enabled')).waitFor();
-  expect(await page.locator('[data-shown-whole]').getAttribute('data-shown-whole')).toBe('page');
+  expect(
+    await page.locator('[data-shown-whole]').evaluateAll(all => all.map(each => each.getAttribute('data-shown-whole'))),
+  ).not.toContain('code');
+  // The diagram is drawn, the picture is a picture, and what neither shows is read under them.
+  await page.locator('[data-page-drawing] img').first().waitFor({ timeout: 60_000 });
+  const drawnWidths = await page
+    .locator('[data-page-picture] img')
+    .evaluateAll(all => all.map(each => (each as HTMLImageElement).naturalWidth));
+  expect(drawnWidths).toEqual([320]);
+  expect(await page.locator('[data-page-drawing] [data-source="open"]').innerText()).toContain('%% Never at noon.');
+  expect(await page.locator('[data-page-picture="pictures/plan.svg"] [data-source="open"]').innerText()).toContain(
+    'The bed stands north to south.',
+  );
+  await shot(page, 'drawn-390');
+  await page.locator('[data-page-drawing]').evaluate(each => each.scrollIntoView({ block: 'start' }));
+  await shot(page, 'drawing-390');
   expect(await page.locator('[data-doc-page="bed-1"] a.fy-page-link', { hasText: 'bed 2' }).count()).toBe(1);
   await page.getByRole('button', { name: 'All pages' }).click();
   await page.locator('[role="dialog"] input').fill('lantern');
