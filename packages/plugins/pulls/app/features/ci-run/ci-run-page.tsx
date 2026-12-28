@@ -73,6 +73,8 @@ function RunView({
   }
   useGoTo(root, within => [...within.querySelectorAll<HTMLElement>(`[data-ci-job="${String(jobId)}"]`)], goal);
   const byDefault = useMemo(() => opensByDefault(run.jobs), [run.jobs]);
+  // Which logs are read by themselves: of a job somebody opened (or a link led to), and of the first red one. The others wait for a press.
+  const firstRed = run.jobs.find(job => job.status === 'failed')?.id;
   const shut = needLookCount(run.jobs) - byDefault.size;
   // The slowest step is only named once the run has finished: a step still running has no final length.
   const slowest = isLive(run) ? undefined : slowestStep(run, nowMs);
@@ -151,6 +153,7 @@ function RunView({
               }
               slowestStep={slowest?.job.id === job.id ? slowest.step.number : undefined}
               logs={logs}
+              readLog={chosen.get(job.id) === true || (jobId === undefined && job.id === firstRed)}
             />
           ))}
         </div>
