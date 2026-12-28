@@ -23,6 +23,7 @@ import {
 } from '../../contract/index.ts';
 import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
+import { usePagePictures } from '../hooks/use-page-pictures.ts';
 import { usePageReads } from '../hooks/use-page-reads.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -191,6 +192,7 @@ function DesignReading({
 }): ReactNode {
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
+  const pictures = usePagePictures(store, machine, design);
   const found = useMemo(() => discoveryText(task), [task]);
   // It opens on the first page of the design: what was found stands before it in the list. An address that names no page of it opens there too.
   const first = pages[0]?.id ?? FOUND_PAGE;
@@ -257,7 +259,9 @@ function DesignReading({
   const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
   // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
   const [looked, setLooked] = useState<PageShown | null>(null);
-  const stands = looked?.whole === true && looked.page === open && looked.version === version;
+  const atHand = looked !== null && looked.page === open && looked.version === version ? looked : null;
+  const stands = atHand?.whole === true;
+  const lost = atHand?.missing ?? [];
   // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
   // design itself could be read just now.
   const known = unsure === null;
@@ -302,14 +306,16 @@ function DesignReading({
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
   // Said beside the yes, whoever draws its button. How much was read never holds the yes back; a page that could not be read does.
-  const counted = design.state === 'waits' && (missing.length > 0 || pages.length > 1);
+  const counted = design.state === 'waits' && (missing.length > 0 || lost.length > 0 || pages.length > 1);
   const count = (go: (page: string) => void): ReactNode =>
     !counted ? null : missing.length > 0 ? (
       <PagesMissing onRetry={retry} pages={missing} />
+    ) : lost.length > 0 ? (
+      <PagesMissing onRetry={pictures.retry} pages={lost.map(path => ({ id: path, title: path }))} what="picture" />
     ) : (
       <>
         <ReadCount onOpen={go} total={pages.length} unread={unread} />
-        {coming === 0 ? null : <PagesComing />}
+        {coming === 0 && stands ? null : <PagesComing here={coming === 0} key={coming === 0 ? open : ''} />}
       </>
     );
   return (
@@ -343,6 +349,7 @@ function DesignReading({
         onEnd={onEnd}
         onShown={setLooked}
         pageHref={href}
+        pictures={pictures}
         pages={all}
         state={design.state === 'approved' ? 'approved' : design.state === 'waits' ? 'waits' : 'draft'}
         stateText={mine || design.state !== 'waits' ? designWords(design) : undefined}
