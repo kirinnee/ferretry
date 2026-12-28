@@ -76,8 +76,8 @@ const folderWith = async (options: { readonly git?: boolean; readonly first?: bo
       await commit(BEFORE, 'before the task');
     }
   }
-  const read = async (linked: readonly string[] = []) =>
-    await new GitChangeRead(spawn as never).read(folder, T, linked, root);
+  const read = async (linked: readonly string[] = [], counted = false) =>
+    await new GitChangeRead(spawn as never).read(folder, T, linked, root, counted);
   return { folder, git, write, commit, read };
 };
 
@@ -99,6 +99,34 @@ describe('the real change of a folder since a task began', () => {
       uncommitted: [],
       others: [],
     });
+  });
+
+  test('counts the lines of what is not committed only when asked: changed, staged, new, and never an older edit', async () => {
+    const world = await folderWith();
+    await world.write('src/old.ts', 'x\n'.repeat(50), BEFORE);
+    await world.write('src/badge.ts', 'one\nTWO\nthree\n');
+    await world.write('src/new name.ts', 'a\nb\n');
+    await world.write('src/staged.ts', 'a\nb\nc\n');
+    await world.git(AFTER, 'add', 'src/staged.ts');
+    await world.write('src/empty.ts', '');
+    expect(await world.read()).not.toHaveProperty('loose');
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect([...(change.loose ?? [])].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: 'src/badge.ts', lines: 2 },
+      { path: 'src/empty.ts', lines: 0 },
+      { path: 'src/new name.ts', lines: 2 },
+      { path: 'src/staged.ts', lines: 3 },
+    ]);
+  });
+
+  test('counts new files in a repository with no commit yet, and names every one of very many', async () => {
+    const world = await folderWith({ first: false });
+    for (let at = 0; at < 22; at += 1) await world.write(`src/f${String(at).padStart(2, '0')}.ts`, 'a\n');
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect(change.loose).toHaveLength(22);
+    expect(change.loose?.reduce((sum, file) => sum + file.lines, 0)).toBe(20);
   });
 
   test('does not count what a pull brought in between, and still counts the work on both sides of it', async () => {
