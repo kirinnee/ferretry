@@ -88,4 +88,50 @@ describe('a document of several pages', () => {
           expect(run.errors).toEqual([]);
         });
   });
+
+  it('has its comments at the words: beside the page where it is wide, behind their number where it is narrow', async () => {
+    for (const view of VIEWS)
+      for (const mode of ['light', 'dark'] as const)
+        await scene.open({ width: view.width, scheme: mode }, async (page, run) => {
+          const narrow = view.name !== 'full-1280';
+          await run.goto(`/?theme=watercolour-${mode}&style=paint&open=when&comments=1${view.query}`);
+          await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
+          await settled(page);
+          expect(await page.locator('[data-comment-mark]').count()).toBe(4);
+          const [mark, words, text] = await Promise.all([
+            page.locator('[data-comment-mark="2"]').boundingBox(),
+            page.locator('.fy-work-doc__text p', { hasText: 'dry again by noon' }).boundingBox(),
+            page.locator('.fy-work-doc__text').boundingBox(),
+          ]);
+          const middle = (mark?.y ?? 0) + (mark?.height ?? 0) / 2;
+          expect(middle > (words?.y ?? 9999) && middle < (words?.y ?? 0) + (words?.height ?? 0)).toBe(true);
+          expect((mark?.x ?? 0) + 8, 'over the edge, not on the words').toBeGreaterThan(
+            (text?.x ?? 9999) + (text?.width ?? 0) - 2,
+          );
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          expect(await page.locator('.fy-work-doc__beside').isVisible()).toBe(!narrow);
+          await run.shot(page, `comments-${view.name}-${mode}`);
+          await page.locator('[data-comment-mark="1"]').click();
+          if (narrow) {
+            await page.locator('[role="dialog"] [data-comment="1"]').waitFor();
+            await settled(page);
+            await run.shot(page, `comment-open-${view.name}-${mode}`);
+            await page.keyboard.press('Escape');
+            await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
+          }
+          // Words marked by hand, then Comment: the box names them.
+          await page.locator('.fy-work-doc__text strong').first().selectText();
+          await page.locator('[data-comment-add]').click();
+          await page.locator('.fy-doc-comment__box textarea').fill('Say it shorter.');
+          expect(await page.locator('[role="dialog"] .fy-doc-comment__quote').textContent()).toBe(
+            'Each bed is watered once a day, before sunrise, and only when it is dry.',
+          );
+          await settled(page);
+          await run.shot(page, `comment-write-${view.name}-${mode}`);
+          await page.getByRole('button', { name: 'Keep' }).click();
+          await page.getByRole('button', { name: 'Send 2 comments' }).waitFor();
+          expect(await page.locator('[data-comment-mark]').count()).toBe(5);
+          expect(run.errors).toEqual([]);
+        });
+  });
 });

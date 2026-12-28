@@ -1,0 +1,58 @@
+/**
+ * COMMENTS ON A DESIGN: something in a page that shall change. What the owner writes waits until they send all of it with one press (or say
+ * Change it or Approve); the ferret that holds the task answers each one. Only the owner settles a comment.
+ */
+import { z } from 'zod';
+import { BoardInstantSchema } from '../refs.ts';
+import { DesignPageIdSchema, DesignShaSchema } from './design.ts';
+
+export const DESIGN_COMMENT_LIMITS = { words: 20_000, quote: 2_000, heading: 200 } as const;
+const WordsSchema = z.string().trim().min(1).max(DESIGN_COMMENT_LIMITS.words);
+
+export const DesignCommentSaySchema = z.strictObject({
+  by: z.enum(['owner', 'ferret']),
+  words: z.string().min(1).max(DESIGN_COMMENT_LIMITS.words),
+  at: BoardInstantSchema,
+  /** The owner's words wait until they are sent. */
+  sent: z.boolean(),
+  /** A ferret's answer: the newest version of the design then. */
+  version: z.number().int().positive().optional(),
+});
+export type DesignCommentSay = z.infer<typeof DesignCommentSaySchema>;
+
+/** Where a comment stands: the page as it was read, and the words as the reader saw them (never the Markdown). */
+const PlaceShape = {
+  page: DesignPageIdSchema,
+  sha: DesignShaSchema,
+  heading: z.string().min(1).max(DESIGN_COMMENT_LIMITS.heading).optional(),
+  /** The marked words; none: the whole page. */
+  quote: z.string().min(1).max(DESIGN_COMMENT_LIMITS.quote).optional(),
+  /** Which of the places with these words, from 0 through the whole page. */
+  nth: z.number().int().nonnegative().optional(),
+};
+
+/** `draft`: never sent. `open`: the last word is the owner's. `answered`: the ferret's. `settled`: done, or its page is gone. */
+export const DESIGN_COMMENT_STATES = ['draft', 'open', 'answered', 'settled'] as const;
+export const DesignCommentSchema = z.strictObject({
+  number: z.number().int().positive(),
+  ...PlaceShape,
+  version: z.number().int().positive(),
+  /** The first one is the comment. */
+  says: z.array(DesignCommentSaySchema).min(1),
+  state: z.enum(DESIGN_COMMENT_STATES),
+});
+export type DesignComment = z.infer<typeof DesignCommentSchema>;
+
+export const DesignCommentsAnswerSchema = z.strictObject({ comments: z.array(DesignCommentSchema) });
+export const DesignCommentAnswerSchema = z.strictObject({ comment: DesignCommentSchema.nullable() });
+
+export const DesignCommentRequestSchema = z.strictObject({ ...PlaceShape, words: WordsSchema });
+export type DesignCommentRequest = z.infer<typeof DesignCommentRequestSchema>;
+export const DesignCommentWordsRequestSchema = z.strictObject({ words: WordsSchema });
+
+export const DesignCommentsSentSchema = z.strictObject({
+  sent: z.number().int().nonnegative(),
+  /** One sentence when nobody could be told now. */
+  next: z.string().optional(),
+});
+export type DesignCommentsSent = z.infer<typeof DesignCommentsSentSchema>;
