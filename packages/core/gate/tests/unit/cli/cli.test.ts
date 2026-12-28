@@ -71,7 +71,7 @@ describe('fy daemon audit', () => {
 });
 
 describe('a plugin own audit kinds', () => {
-  test('every Claude connector kind prints as a sentence, and its actor as the connector', () => {
+  test('every kind of the MCP server prints as a sentence, and its actor as an app', () => {
     const kinds = [
       'connector.client-registered',
       'connector.grant-approved',
@@ -89,8 +89,8 @@ describe('a plugin own audit kinds', () => {
     }));
     const text = renderAudit({ records, kept: records, keptTotal: records.length, unreadable: 0 } as never);
     for (const kind of kinds) expect(text, kind).not.toContain(kind);
-    expect(text).toContain('A Claude connector sign-in was approved');
-    expect(text).toContain('by a remote MCP connector');
+    expect(text).toContain('A sign-in to the MCP server was approved');
+    expect(text).toContain('by an app over the MCP server');
   });
 
   test('a press on "Update now" that went through reads "An update was started"; a refused one stays a security record', () => {

@@ -144,13 +144,13 @@ contract is [docs/account-model.md](docs/account-model.md); the why is
 copied**. **Starting a daemon imports nothing**: a machine is "not set up" until somebody chooses.
 The PWA opens New machine setup by itself (after pairing, and on Settings › Machines) — one rail whose
 Claude Code and Codex steps import, sign in and name each runtime on one screen —
-`fy daemon setup` asks the same questions at a terminal, and `fy daemon import claude|codex` is the
+`fy daemon setup` asks the same questions at a terminal, and `fy runtime link claude|codex` is the
 no-questions verb for scripts. Each import is of the host's own setup with `store: host`, so the
 login is shared in place and never seeded. A stray `fleet/config.yaml` is **ignored**:
 never read, converted or refused, so a machine that still has one boots as if it were not there.
 There is no switch, no old reader and no migration: the old account system is deleted.
 
-`packages/app` and Conversation's hypermedia reader read every reference — `:agent`, `@file`, `&task`, `^attention` (the old `!A3` is still read, never written: `!` is shell mode in agent composers), `/skill` or
+`packages/app` and Conversation's hypermedia reader read every reference — `:agent`, `@file`, `&task`, `^attention`, `#topic` (`#T12`), `/skill` or
 `$skill`, `%terminal:<key>`, `%browser:<key>` — through one grammar, one proof-before-link gate and
 one click behaviour. The authoring and implementation contract is
 [docs/reference-standard.md](docs/reference-standard.md) — implement against that document, and
@@ -331,8 +331,8 @@ Board and Agenda both say what keeps a ferret live; a write or a pin brings one 
 archived.
 The rule, what keeps a session live, the timer and the declared gaps are [docs/session-archive.md](docs/session-archive.md).
 
-The **Claude connector** (`packages/plugins/connector`) lets the Claude app reach a machine's ferrets as a remote MCP
-server, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
+The **MCP server** (`packages/plugins/connector`, `fy mcp-server`) lets an app like Claude reach a machine's ferrets over
+MCP, behind an OAuth server the daemon runs and a per-sign-in passkey approval. Its OAuth and `/mcp` routes are
 **public-door routes** — served only to a door arrival (its own `127.0.0.1` listener, or the built-in tunnel while no
 `publicUrl` is set), never on the API listener, with Gate reading no credential there — and its `/v1/connector` routes
 are a person's. The contract, the pages a person sees and what is built so far are

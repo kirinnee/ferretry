@@ -11,7 +11,7 @@ set -euo pipefail
 # FERRETRY 5.0, DAY 1: the hosts are stubs (packages/cli/bin/fy.ts, packages/core/kernel/host/fyd.ts), so
 # this is the LAUNCH stage only — it proves the compiled bytes run on the target, which is what a broken
 # cross-compile or a missing embedded addon breaks first. The 4.x smoke also drove the first-session
-# journey (`daemon start` through the supervisor, `daemon import claude` into a fake harness, a session to
+# journey (`daemon start` through the supervisor, `runtime link claude` into a fake harness, a session to
 # running and back, `fyd --check` starting every worker and the WebRTC engine — guarantee R689). That stage
 # returns here as `fy`/`fyd` gain those verbs; the 4.x script is in the reference tree at
 # scripts/release/smoke.sh.

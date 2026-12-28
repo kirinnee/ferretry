@@ -954,7 +954,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     return read === undefined ? notThere() : jsonResponse(read);
   });
 
-  /** Replaces the open item with the document (`fy agenda patch --file`): read-before-write by its etag, once per request id. */
+  /** Replaces the open item with the document (`fy agenda put --file`): read-before-write by its etag, once per request id. */
   const documentWrite: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
     const document = await parseBody(call.request, AskDocumentSchema);

@@ -293,7 +293,7 @@ describe('/mcp — a request the transport cannot take, and one it must still an
     const r = rig();
     const response = await post(r.endpoint, INIT, { protocolVersion: 'bad\nvalue' });
     should(response?.status).equal(500);
-    should(JSON.parse(response?.body ?? '{}').error.message).equal('The connector could not answer that.');
+    should(JSON.parse(response?.body ?? '{}').error.message).equal('The MCP server could not answer that.');
   });
 });
 
@@ -477,7 +477,7 @@ describe('a revoke in the middle of a request, and the other review findings', (
     });
     const reply = await tool(r, 'stop_ferret', { ferret: 'lizzette' });
     should(reply.isError).be.true();
-    should(reply.text).equal('The connector is switched off.');
+    should(reply.text).equal('The MCP server is switched off.');
     should(r.delegate.calls.map(entry => entry.call.path)).eql(['/v1/ferrets']);
   });
 
@@ -524,7 +524,7 @@ describe('an off in the middle of a request', () => {
     });
     const reply = await tool(r, 'stop_ferret', { ferret: 'lizzette' });
     should(reply.isError).be.true();
-    should(reply.text).equal('The connector is switched off.');
+    should(reply.text).equal('The MCP server is switched off.');
     should(r.delegate.calls.map(entry => entry.call.path)).eql(['/v1/ferrets']);
     should(r.calls.records.map(entry => entry.outcome)).eql(['refused']);
   });

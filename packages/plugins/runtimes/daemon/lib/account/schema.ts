@@ -111,7 +111,7 @@ export const isRuntimeName = (value: string): boolean => RuntimeNameSchema.safeP
  *
  * `listComputer` is "Keep in sync": while it is on, the Continue list also shows the conversations in
  * the owner's default Claude Code and Codex homes (read-only, read when the list is opened or
- * `fy import conversations` runs, never on a timer). Nothing is adopted until the owner continues one.
+ * `fy link` runs, never on a timer). Nothing is adopted until the owner continues one.
  * On by default; switching it off hides them from Continue and nothing else.
  */
 const ConversationsSchema = z

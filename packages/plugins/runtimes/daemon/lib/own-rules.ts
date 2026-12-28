@@ -11,7 +11,7 @@
  * `FY_BROWSER_STEALTH`, `FY_PACK_ROUTING`: `env` parts) and from the record's own role and parent, so this source answers in its
  * `after` step, once all the others have. An absent switch is off, as it always was for the wrapper.
  *
- * AGENDA MODE IS NOT HERE. Its old text (`AGENDA_INSTRUCTION`) teaches verbs and an item shape 5.0 does not have; what still holds
+ * AGENDA MODE IS NOT HERE. Its text for a wrapper (`AGENDA_INSTRUCTION`) says the rule in short; the whole of it
  * is said by the Agenda plugin's own text (agenda.md) or, with that plugin off, by those of Asks (chat.md, notify.md), which every ferret
  * that may raise an ask is given.
  */

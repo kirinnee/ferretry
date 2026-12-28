@@ -1,0 +1,3530 @@
+# Every verb, flag of a verb and route this program has: the base the breaking gate (scripts/validate/surface.ts) compares with.
+# Owned by that script: do not edit by hand. A row may leave only through a line of config/surface-removed.tsv that says what to type instead.
+kind	id
+flag	account add --dest
+flag	account add --domain
+flag	account add --for
+flag	account add --host
+flag	account add --label
+flag	account add --method
+flag	account add --no-password
+flag	account add --sso-name
+flag	account add --tool
+flag	account add --username
+flag	account add --via
+flag	account default rm --folder
+flag	account default rm --project
+flag	account default set --folder
+flag	account default set --project
+flag	account edit --label
+flag	account edit --no-username
+flag	account edit --password
+flag	account edit --totp
+flag	account edit --username
+flag	account factor add --app
+flag	account factor add --authenticator
+flag	account factor add --email
+flag	account factor add --ends-with
+flag	account factor add --i-understand-totp
+flag	account factor add --label
+flag	account factor add --push
+flag	account factor add --security-key
+flag	account factor add --session
+flag	account factor add --sms
+flag	account factor add --to
+flag	account factor add --totp
+flag	account factor add -s
+flag	account factor ls --json
+flag	account factor rm --yes
+flag	account factor rm -y
+flag	account hint --json
+flag	account look-alike --json
+flag	account ls --json
+flag	account merge --yes
+flag	account merge -y
+flag	account password change --ferret
+flag	account password change --site
+flag	account password change --yes
+flag	account password change -y
+flag	account password discard --yes
+flag	account password discard -y
+flag	account password generate --length
+flag	account password generate --maxlength
+flag	account password generate --pin
+flag	account password generate --rules
+flag	account password generate --separator
+flag	account password generate --words
+flag	account password generate --yes
+flag	account password generate -y
+flag	account password promote --yes
+flag	account password promote -y
+flag	account rm --yes
+flag	account rm -y
+flag	account run --registry
+flag	account site add --auto-apply-recipe
+flag	account site add --dest
+flag	account site add --domain
+flag	account site add --for
+flag	account site add --host
+flag	account site add --method
+flag	account site add --sso-name
+flag	account site add --tool
+flag	account site add --via
+flag	account site edit --auto-apply-recipe
+flag	account site edit --dest
+flag	account site edit --domain
+flag	account site edit --for
+flag	account site edit --host
+flag	account site edit --method
+flag	account site edit --no-via
+flag	account site edit --sso-name
+flag	account site edit --tool
+flag	account site edit --via
+flag	account site ls --json
+flag	account site recipe set --file
+flag	account site recipe show --json
+flag	account site rm --yes
+flag	account site rm -y
+flag	agenda --after
+flag	agenda --ferret
+flag	agenda --json
+flag	agenda --limit
+flag	agenda --session
+flag	agenda -s
+flag	agenda add --ask
+flag	agenda add --blocking
+flag	agenda add --body-file
+flag	agenda add --by
+flag	agenda add --context
+flag	agenda add --decided
+flag	agenda add --field
+flag	agenda add --file
+flag	agenda add --impact
+flag	agenda add --json
+flag	agenda add --json-file
+flag	agenda add --kind
+flag	agenda add --link
+flag	agenda add --new
+flag	agenda add --offer-close
+flag	agenda add --option
+flag	agenda add --premise
+flag	agenda add --question
+flag	agenda add --reason
+flag	agenda add --recommend
+flag	agenda add --resolve
+flag	agenda add --session
+flag	agenda add --stage
+flag	agenda add --step
+flag	agenda add --still-open
+flag	agenda add --tab-file
+flag	agenda add --task
+flag	agenda add --term
+flag	agenda add --title
+flag	agenda add --todo
+flag	agenda add --where-file
+flag	agenda add --why
+flag	agenda add -c
+flag	agenda add -f
+flag	agenda add -k
+flag	agenda add -l
+flag	agenda add -o
+flag	agenda add -q
+flag	agenda add -r
+flag	agenda add -s
+flag	agenda add -t
+flag	agenda add -w
+flag	agenda answer --json
+flag	agenda answer --session
+flag	agenda answer -s
+flag	agenda clear --agents
+flag	agenda clear --dry-run
+flag	agenda clear --json
+flag	agenda clear --yes
+flag	agenda dismiss --json
+flag	agenda dismiss --note
+flag	agenda dismiss --session
+flag	agenda dismiss -n
+flag	agenda dismiss -s
+flag	agenda doc answer --choice
+flag	agenda doc answer --etag
+flag	agenda doc answer --later
+flag	agenda doc answer --match
+flag	agenda doc answer --reply
+flag	agenda doc answer --text
+flag	agenda doc answer --values
+flag	agenda doc new --file
+flag	agenda doc new --new
+flag	agenda doc new --reason
+flag	agenda doc new -f
+flag	agenda doc put --file
+flag	agenda doc put --still-true
+flag	agenda doc put -f
+flag	agenda doc show --changes
+flag	agenda doc show --yaml
+flag	agenda done --ack
+flag	agenda done --answer
+flag	agenda done --approve
+flag	agenda done --choice
+flag	agenda done --good
+flag	agenda done --json
+flag	agenda done --note
+flag	agenda done --other
+flag	agenda done --reason
+flag	agenda done --result
+flag	agenda done --session
+flag	agenda done --yes
+flag	agenda done -n
+flag	agenda done -s
+flag	agenda history --json
+flag	agenda history --session
+flag	agenda history -s
+flag	agenda ls --json
+flag	agenda ls --session
+flag	agenda ls -s
+flag	agenda mode --ferret
+flag	agenda mode --json
+flag	agenda open --after
+flag	agenda open --json
+flag	agenda open --limit
+flag	agenda patch --file
+flag	agenda patch --json
+flag	agenda patch --session
+flag	agenda patch -f
+flag	agenda patch -s
+flag	agenda put --file
+flag	agenda put --json
+flag	agenda put --session
+flag	agenda put --still-true
+flag	agenda put -f
+flag	agenda put -s
+flag	agenda rules --all
+flag	agenda show --json
+flag	agenda show --session
+flag	agenda show --tab
+flag	agenda show --yaml
+flag	agenda show -s
+flag	agenda snooze --for
+flag	agenda snooze --json
+flag	agenda snooze --session
+flag	agenda snooze --until
+flag	agenda snooze -s
+flag	agenda unsnooze --json
+flag	agenda unsnooze --session
+flag	agenda unsnooze -s
+flag	answer --json
+flag	answer --other
+flag	answer --response
+flag	ask --answer
+flag	ask --approve
+flag	ask --choice
+flag	ask --clarify
+flag	ask --done
+flag	ask --good
+flag	ask --no
+flag	ask --other
+flag	ask --reject
+flag	ask --text
+flag	ask --yes
+flag	board --activity
+flag	board --all
+flag	board --closed
+flag	board --ferret
+flag	board --json
+flag	board --kind
+flag	board --md
+flag	board --mine
+flag	board --pr
+flag	board --private
+flag	board --project
+flag	board --query
+flag	board --session
+flag	board --state
+flag	board decisions --json
+flag	board decisions --topic
+flag	board history --before
+flag	board history --json
+flag	board history --limit
+flag	board history --project
+flag	board history --topic
+flag	board join --json
+flag	board join --reason
+flag	board join --replaces
+flag	board off --json
+flag	board off --project
+flag	board on --json
+flag	board on --project
+flag	board plan --json
+flag	board status --json
+flag	board status --project
+flag	board trains --json
+flag	board units --json
+flag	browser activate-page --ferret
+flag	browser activate-page --json
+flag	browser activate-page --session
+flag	browser activate-page -s
+flag	browser back --ferret
+flag	browser back --json
+flag	browser back --session
+flag	browser back -s
+flag	browser click --ferret
+flag	browser click --json
+flag	browser click --session
+flag	browser click -s
+flag	browser close --ferret
+flag	browser close --json
+flag	browser close --session
+flag	browser close -s
+flag	browser close-page --ferret
+flag	browser close-page --json
+flag	browser close-page --session
+flag	browser close-page -s
+flag	browser forward --ferret
+flag	browser forward --json
+flag	browser forward --session
+flag	browser forward -s
+flag	browser goto --ferret
+flag	browser goto --json
+flag	browser goto --session
+flag	browser goto -s
+flag	browser login close --json
+flag	browser login close --primed
+flag	browser login confirm --json
+flag	browser login start --json
+flag	browser login start --minutes
+flag	browser login start -m
+flag	browser login status --json
+flag	browser login stop --json
+flag	browser login stop --primed
+flag	browser navigate --ferret
+flag	browser navigate --json
+flag	browser navigate --session
+flag	browser navigate -s
+flag	browser new-page --ferret
+flag	browser new-page --json
+flag	browser new-page --session
+flag	browser new-page -s
+flag	browser open --ferret
+flag	browser open --json
+flag	browser open --session
+flag	browser open -s
+flag	browser page ask --ferret
+flag	browser page ask --json
+flag	browser page ask --session
+flag	browser page ask -s
+flag	browser page check --ferret
+flag	browser page check --json
+flag	browser page check --off
+flag	browser page check --session
+flag	browser page check -s
+flag	browser page click --double
+flag	browser page click --ferret
+flag	browser page click --json
+flag	browser page click --right
+flag	browser page click --session
+flag	browser page click -s
+flag	browser page close --ferret
+flag	browser page close --json
+flag	browser page close --session
+flag	browser page close -s
+flag	browser page console --ferret
+flag	browser page console --json
+flag	browser page console --level
+flag	browser page console --limit
+flag	browser page console --session
+flag	browser page console --since
+flag	browser page console -s
+flag	browser page control --ferret
+flag	browser page control --json
+flag	browser page control --session
+flag	browser page control -s
+flag	browser page dialog --ferret
+flag	browser page dialog --json
+flag	browser page dialog --session
+flag	browser page dialog --text
+flag	browser page dialog -s
+flag	browser page download --ferret
+flag	browser page download --id
+flag	browser page download --json
+flag	browser page download --overwrite
+flag	browser page download --session
+flag	browser page download -s
+flag	browser page drag --ferret
+flag	browser page drag --json
+flag	browser page drag --session
+flag	browser page drag --steps
+flag	browser page drag -s
+flag	browser page emulate --color-scheme
+flag	browser page emulate --contrast
+flag	browser page emulate --cpu-throttle
+flag	browser page emulate --ferret
+flag	browser page emulate --forced-colors
+flag	browser page emulate --geolocation
+flag	browser page emulate --json
+flag	browser page emulate --latency
+flag	browser page emulate --locale
+flag	browser page emulate --offline
+flag	browser page emulate --permission
+flag	browser page emulate --print
+flag	browser page emulate --reduced-motion
+flag	browser page emulate --reset
+flag	browser page emulate --session
+flag	browser page emulate --throughput
+flag	browser page emulate --timezone
+flag	browser page emulate --viewport
+flag	browser page emulate -s
+flag	browser page eval --ferret
+flag	browser page eval --json
+flag	browser page eval --of
+flag	browser page eval --session
+flag	browser page eval --timeout
+flag	browser page eval -s
+flag	browser page handback --ferret
+flag	browser page handback --json
+flag	browser page handback --session
+flag	browser page handback -s
+flag	browser page handover --ferret
+flag	browser page handover --json
+flag	browser page handover --session
+flag	browser page handover -s
+flag	browser page highlight --clear
+flag	browser page highlight --ferret
+flag	browser page highlight --json
+flag	browser page highlight --session
+flag	browser page highlight -s
+flag	browser page hover --ferret
+flag	browser page hover --json
+flag	browser page hover --session
+flag	browser page hover -s
+flag	browser page list --ferret
+flag	browser page list --json
+flag	browser page list --session
+flag	browser page list -s
+flag	browser page navigate --ferret
+flag	browser page navigate --json
+flag	browser page navigate --session
+flag	browser page navigate -s
+flag	browser page network --ferret
+flag	browser page network --filter
+flag	browser page network --json
+flag	browser page network --session
+flag	browser page network --type
+flag	browser page network -s
+flag	browser page open --ask
+flag	browser page open --ferret
+flag	browser page open --incognito
+flag	browser page open --json
+flag	browser page open --session
+flag	browser page open -s
+flag	browser page pdf --ferret
+flag	browser page pdf --json
+flag	browser page pdf --overwrite
+flag	browser page pdf --session
+flag	browser page pdf -s
+flag	browser page press --ferret
+flag	browser page press --json
+flag	browser page press --on
+flag	browser page press --session
+flag	browser page press -s
+flag	browser page read --a11y
+flag	browser page read --ferret
+flag	browser page read --find
+flag	browser page read --json
+flag	browser page read --selector
+flag	browser page read --session
+flag	browser page read --snapshot
+flag	browser page read -s
+flag	browser page screenshot --ferret
+flag	browser page screenshot --full-page
+flag	browser page screenshot --jpeg
+flag	browser page screenshot --json
+flag	browser page screenshot --of
+flag	browser page screenshot --session
+flag	browser page screenshot -s
+flag	browser page scroll --by
+flag	browser page scroll --ferret
+flag	browser page scroll --json
+flag	browser page scroll --pages
+flag	browser page scroll --session
+flag	browser page scroll --text
+flag	browser page scroll --to
+flag	browser page scroll -s
+flag	browser page select --ferret
+flag	browser page select --json
+flag	browser page select --session
+flag	browser page select -s
+flag	browser page tabs --ferret
+flag	browser page tabs --json
+flag	browser page tabs --session
+flag	browser page tabs -s
+flag	browser page takeover --ferret
+flag	browser page takeover --json
+flag	browser page takeover --session
+flag	browser page takeover -s
+flag	browser page type --ferret
+flag	browser page type --json
+flag	browser page type --secret
+flag	browser page type --session
+flag	browser page type --slowly
+flag	browser page type --stdin
+flag	browser page type --submit
+flag	browser page type -s
+flag	browser page upload --drop
+flag	browser page upload --ferret
+flag	browser page upload --json
+flag	browser page upload --session
+flag	browser page upload -s
+flag	browser page wait --ferret
+flag	browser page wait --json
+flag	browser page wait --load
+flag	browser page wait --ref
+flag	browser page wait --selector
+flag	browser page wait --session
+flag	browser page wait --state
+flag	browser page wait --text
+flag	browser page wait --text-gone
+flag	browser page wait --time
+flag	browser page wait --timeout
+flag	browser page wait --url
+flag	browser page wait -s
+flag	browser page wait -t
+flag	browser proxy test --bypass
+flag	browser proxy test --json
+flag	browser proxy test --password-secret
+flag	browser proxy test --url
+flag	browser proxy test --username-secret
+flag	browser read --ferret
+flag	browser read --json
+flag	browser read --session
+flag	browser read -s
+flag	browser reload --ferret
+flag	browser reload --json
+flag	browser reload --session
+flag	browser reload -s
+flag	browser resize --ferret
+flag	browser resize --json
+flag	browser resize --session
+flag	browser resize -s
+flag	browser screenshot --ferret
+flag	browser screenshot --json
+flag	browser screenshot --session
+flag	browser screenshot -s
+flag	browser start --ferret
+flag	browser start --json
+flag	browser start --session
+flag	browser start -s
+flag	browser status --ferret
+flag	browser status --json
+flag	browser status --session
+flag	browser status -s
+flag	browser stop --ferret
+flag	browser stop --json
+flag	browser stop --session
+flag	browser stop -s
+flag	browser type --ferret
+flag	browser type --json
+flag	browser type --secret
+flag	browser type --session
+flag	browser type --stdin
+flag	browser type -s
+flag	compact-at --json
+flag	config check --json
+flag	config confirm --etag
+flag	config discard --etag
+flag	config show --json
+flag	config status --json
+flag	config write --if-match
+flag	connector --json
+flag	connector approve --json
+flag	connector deny --json
+flag	connector revoke --json
+flag	connector status --json
+flag	copy ls --json
+flag	copy ls --session
+flag	copy ls -s
+flag	copy rules add --count
+flag	copy rules add --expires
+flag	copy rules add --from
+flag	copy rules add --json
+flag	copy rules add --session
+flag	copy rules add --to
+flag	copy rules add -s
+flag	copy rules ls --json
+flag	copy rules profile --json
+flag	copy rules rm --json
+flag	daemon audit --json
+flag	daemon audit --kept-skip
+flag	daemon audit --limit
+flag	daemon config history --json
+flag	daemon config ls --json
+flag	daemon config set --configure
+flag	daemon config set --no-configure
+flag	daemon config set --no-use
+flag	daemon config set --use
+flag	daemon logs --follow
+flag	daemon logs -f
+flag	daemon name --clear
+flag	daemon profile --json
+flag	daemon profile --out
+flag	daemon profile --seconds
+flag	daemon profile --trace-syscalls
+flag	daemon reset --yes
+flag	daemon reset -y
+flag	daemon restart --when-idle
+flag	daemon security show --json
+flag	daemon setup --dry-run
+flag	daemon setup --json
+flag	daemon setup --yes
+flag	daemon setup -y
+flag	daemon simple --no-restart
+flag	daemon status --json
+flag	daemon which --json
+flag	device grant --configure
+flag	device grant --no-configure
+flag	device grant --no-use
+flag	device grant --use
+flag	device ls --json
+flag	device revoke --yes
+flag	device revoke -y
+flag	events --after
+flag	events --json
+flag	events --limit
+flag	feed refresh --json
+flag	feed status --json
+flag	ferret effort --ferret
+flag	ferret effort --json
+flag	ferret model --effort
+flag	ferret model --ferret
+flag	ferret model --json
+flag	ferret move --agent
+flag	ferret move --allow-context-downgrade
+flag	ferret move --conversation
+flag	ferret move --convert
+flag	ferret move --force-inflight
+flag	ferret move --json
+flag	ferret move --model
+flag	ferret move --preview
+flag	ferret move --request-id
+flag	ferret move -a
+flag	fs cat --head
+flag	fs cat --json
+flag	fs changes --json
+flag	fs diff --json
+flag	fs index --json
+flag	fs index --query
+flag	fs ls --json
+flag	gc --dry-run
+flag	gc --json
+flag	gc --limit
+flag	gh --account
+flag	git account add --json
+flag	git account add --replace
+flag	git account add --token
+flag	git account ls --json
+flag	git account rm --json
+flag	guide clean-up --apply
+flag	guide clean-up --json
+flag	guide clean-up --model
+flag	guide clean-up --prompt
+flag	guide clean-up --prompt-file
+flag	guide clean-up --runtime
+flag	guide clean-up -y
+flag	guide inventory --json
+flag	guide show --json
+flag	guide write --apply
+flag	guide write --idea
+flag	guide write --json
+flag	guide write --model
+flag	guide write --runtime
+flag	guide write -y
+flag	harness claude-code hooks add --arg
+flag	harness claude-code hooks add --command
+flag	harness claude-code hooks add --default
+flag	harness claude-code hooks add --dry-run
+flag	harness claude-code hooks add --env
+flag	harness claude-code hooks add --file
+flag	harness claude-code hooks add --flag
+flag	harness claude-code hooks add --harness
+flag	harness claude-code hooks add --item
+flag	harness claude-code hooks add --json
+flag	harness claude-code hooks add --model
+flag	harness claude-code hooks add --url
+flag	harness claude-code hooks add --yes
+flag	harness claude-code hooks add -y
+flag	harness claude-code hooks edit --arg
+flag	harness claude-code hooks edit --command
+flag	harness claude-code hooks edit --default
+flag	harness claude-code hooks edit --dry-run
+flag	harness claude-code hooks edit --env
+flag	harness claude-code hooks edit --file
+flag	harness claude-code hooks edit --flag
+flag	harness claude-code hooks edit --harness
+flag	harness claude-code hooks edit --item
+flag	harness claude-code hooks edit --json
+flag	harness claude-code hooks edit --model
+flag	harness claude-code hooks edit --url
+flag	harness claude-code hooks edit --yes
+flag	harness claude-code hooks edit -y
+flag	harness claude-code hooks ls --json
+flag	harness claude-code hooks rm --dry-run
+flag	harness claude-code hooks rm --json
+flag	harness claude-code hooks rm --remove-from-profiles
+flag	harness claude-code hooks rm --yes
+flag	harness claude-code hooks rm -y
+flag	harness claude-code hooks show --json
+flag	harness claude-code settings add --arg
+flag	harness claude-code settings add --command
+flag	harness claude-code settings add --default
+flag	harness claude-code settings add --dry-run
+flag	harness claude-code settings add --env
+flag	harness claude-code settings add --file
+flag	harness claude-code settings add --flag
+flag	harness claude-code settings add --harness
+flag	harness claude-code settings add --item
+flag	harness claude-code settings add --json
+flag	harness claude-code settings add --model
+flag	harness claude-code settings add --url
+flag	harness claude-code settings add --yes
+flag	harness claude-code settings add -y
+flag	harness claude-code settings edit --arg
+flag	harness claude-code settings edit --command
+flag	harness claude-code settings edit --default
+flag	harness claude-code settings edit --dry-run
+flag	harness claude-code settings edit --env
+flag	harness claude-code settings edit --file
+flag	harness claude-code settings edit --flag
+flag	harness claude-code settings edit --harness
+flag	harness claude-code settings edit --item
+flag	harness claude-code settings edit --json
+flag	harness claude-code settings edit --model
+flag	harness claude-code settings edit --url
+flag	harness claude-code settings edit --yes
+flag	harness claude-code settings edit -y
+flag	harness claude-code settings ls --json
+flag	harness claude-code settings rm --dry-run
+flag	harness claude-code settings rm --json
+flag	harness claude-code settings rm --remove-from-profiles
+flag	harness claude-code settings rm --yes
+flag	harness claude-code settings rm -y
+flag	harness claude-code settings show --json
+flag	harness claude-code status --json
+flag	harness claude-code update --allow-unverified
+flag	harness claude-code update --to
+flag	harness claude-code update --yes
+flag	harness codex settings add --arg
+flag	harness codex settings add --command
+flag	harness codex settings add --default
+flag	harness codex settings add --dry-run
+flag	harness codex settings add --env
+flag	harness codex settings add --file
+flag	harness codex settings add --flag
+flag	harness codex settings add --harness
+flag	harness codex settings add --item
+flag	harness codex settings add --json
+flag	harness codex settings add --model
+flag	harness codex settings add --url
+flag	harness codex settings add --yes
+flag	harness codex settings add -y
+flag	harness codex settings edit --arg
+flag	harness codex settings edit --command
+flag	harness codex settings edit --default
+flag	harness codex settings edit --dry-run
+flag	harness codex settings edit --env
+flag	harness codex settings edit --file
+flag	harness codex settings edit --flag
+flag	harness codex settings edit --harness
+flag	harness codex settings edit --item
+flag	harness codex settings edit --json
+flag	harness codex settings edit --model
+flag	harness codex settings edit --url
+flag	harness codex settings edit --yes
+flag	harness codex settings edit -y
+flag	harness codex settings ls --json
+flag	harness codex settings rm --dry-run
+flag	harness codex settings rm --json
+flag	harness codex settings rm --remove-from-profiles
+flag	harness codex settings rm --yes
+flag	harness codex settings rm -y
+flag	harness codex settings show --json
+flag	harness codex status --json
+flag	harness codex update --allow-unverified
+flag	harness codex update --to
+flag	harness codex update --yes
+flag	history claim --from-arguments
+flag	history claim --harness
+flag	history claim --pid
+flag	instructions --json
+flag	instructions --text
+flag	interrupt --json
+flag	item ls --cursor
+flag	item ls --downloaded
+flag	item ls --json
+flag	item ls --limit
+flag	item ls --list
+flag	item ls --search
+flag	item ls --type
+flag	item show --json
+flag	job attach --from-start
+flag	job attach --session
+flag	job attach --tail
+flag	job attach -s
+flag	job logs --session
+flag	job logs --tail
+flag	job logs -s
+flag	job ls --all
+flag	job ls --json
+flag	job ls --session
+flag	job ls -s
+flag	job run --name
+flag	job run --session
+flag	job run -s
+flag	job stop --session
+flag	job stop -s
+flag	job wait --session
+flag	job wait --timeout
+flag	job wait -s
+flag	layout list --json
+flag	layout reset --device
+flag	layout reset --json
+flag	layout save --json
+flag	layout set --device
+flag	layout set --json
+flag	layout show --json
+flag	layout use --device
+flag	layout use --json
+flag	lesson --all
+flag	lesson --json
+flag	lesson --state
+flag	lesson accept --json
+flag	lesson apply --json
+flag	lesson apply --yes
+flag	lesson categorize --json
+flag	lesson config --json
+flag	lesson edit --json
+flag	lesson global --json
+flag	lesson global edit --json
+flag	lesson global remove --json
+flag	lesson ls --all
+flag	lesson ls --json
+flag	lesson ls --state
+flag	lesson patch --json
+flag	lesson reject --json
+flag	lesson reject --note
+flag	lesson reject -n
+flag	lesson reopen --json
+flag	lesson run --json
+flag	lesson run --spawn
+flag	lesson scan --agent
+flag	lesson scan --estimate
+flag	lesson scan --ferrets
+flag	lesson scan --json
+flag	lesson scan --model
+flag	lesson scan --sessions
+flag	lesson scan --start
+flag	lesson show --json
+flag	lesson status --json
+flag	lesson suggest --json
+flag	lesson suggest --scope
+flag	link --all
+flag	link --harness
+flag	link --json
+flag	link --limit
+flag	link --runtime
+flag	link --select
+flag	link --since
+flag	link --source
+flag	link --start
+flag	link keep --json
+flag	link keep --start
+flag	link preview --json
+flag	login add --cloud-credential
+flag	login add --dry-run
+flag	login add --env
+flag	login add --for
+flag	login add --from-env
+flag	login add --id
+flag	login add --json
+flag	login add --label
+flag	login add --no-sign-in
+flag	login add --preset
+flag	login add --test
+flag	login add --yes
+flag	login add -y
+flag	login budget --clear
+flag	login budget --daily-hard
+flag	login budget --daily-trigger
+flag	login budget --dry-run
+flag	login budget --json
+flag	login budget --time-zone
+flag	login budget --weekly-hard
+flag	login budget --weekly-trigger
+flag	login check --json
+flag	login disable --dry-run
+flag	login disable --json
+flag	login disable --reason
+flag	login disable --until
+flag	login disable --yes
+flag	login disable -y
+flag	login enable --dry-run
+flag	login enable --json
+flag	login enable --yes
+flag	login enable -y
+flag	login label --clear
+flag	login label --dry-run
+flag	login label --json
+flag	login label --yes
+flag	login label -y
+flag	login ls --json
+flag	login models list --json
+flag	login models refresh --json
+flag	login presets --json
+flag	login rm --dry-run
+flag	login rm --json
+flag	login rm --yes
+flag	login rm -y
+flag	login signin --force
+flag	login signout --dry-run
+flag	login signout --json
+flag	login signout --yes
+flag	login signout -y
+flag	login test --allow-inference
+flag	login test --json
+flag	logs --limit
+flag	logs --turn
+flag	loop edit --after
+flag	loop edit --brief
+flag	loop edit --card
+flag	loop edit --disable
+flag	loop edit --enable
+flag	loop edit --event
+flag	loop edit --every
+flag	loop edit --goal
+flag	loop edit --json
+flag	loop edit --runtime
+flag	loop edit --title
+flag	loop edit --tz
+flag	loop halt --all
+flag	loop halt --clear
+flag	loop halt --json
+flag	loop list --json
+flag	loop list --project
+flag	loop new --after
+flag	loop new --brief
+flag	loop new --card
+flag	loop new --event
+flag	loop new --every
+flag	loop new --from
+flag	loop new --goal
+flag	loop new --json
+flag	loop new --project
+flag	loop new --runtime
+flag	loop new --slug
+flag	loop new --title
+flag	loop new --tz
+flag	loop pause --json
+flag	loop resume --json
+flag	loop settings --json
+flag	loop settings --set
+flag	loop settings --unset
+flag	loop show --json
+flag	loop stop --json
+flag	loop tighten --concurrent
+flag	loop tighten --halt-after
+flag	loop tighten --json
+flag	loop tighten --max-runs
+flag	loop tighten --minutes
+flag	loop tighten --runs-per-day
+flag	loop tighten --until
+flag	loop tighten --usd-per-day
+flag	loop tighten --usd-per-run
+flag	machine --json
+flag	machine clone --alongside
+flag	machine clone --dry-run
+flag	machine clone --forget
+flag	machine clone --json
+flag	machine clone --login
+flag	machine clone --mine
+flag	machine clone --remove
+flag	machine clone --replace
+flag	machine clone --skip
+flag	machine clone --theirs
+flag	machine clone --yes
+flag	machine clone -y
+flag	machine install --dry-run
+flag	machine install --json
+flag	machine install --yes
+flag	machine install -y
+flag	machine set --dry-run
+flag	machine set --json
+flag	machine set --yes
+flag	machine set -y
+flag	mcp add --arg
+flag	mcp add --command
+flag	mcp add --default
+flag	mcp add --dry-run
+flag	mcp add --env
+flag	mcp add --file
+flag	mcp add --flag
+flag	mcp add --harness
+flag	mcp add --item
+flag	mcp add --json
+flag	mcp add --model
+flag	mcp add --url
+flag	mcp add --yes
+flag	mcp add -y
+flag	mcp check --json
+flag	mcp check --machine
+flag	mcp check --scope
+flag	mcp check --session
+flag	mcp edit --arg
+flag	mcp edit --command
+flag	mcp edit --default
+flag	mcp edit --dry-run
+flag	mcp edit --env
+flag	mcp edit --file
+flag	mcp edit --flag
+flag	mcp edit --harness
+flag	mcp edit --item
+flag	mcp edit --json
+flag	mcp edit --model
+flag	mcp edit --url
+flag	mcp edit --yes
+flag	mcp edit -y
+flag	mcp ls --json
+flag	mcp ls --machine
+flag	mcp ls --session
+flag	mcp rm --dry-run
+flag	mcp rm --json
+flag	mcp rm --remove-from-profiles
+flag	mcp rm --yes
+flag	mcp rm -y
+flag	mcp show --json
+flag	mcp-server --json
+flag	mcp-server approve --json
+flag	mcp-server deny --json
+flag	mcp-server revoke --json
+flag	mcp-server status --json
+flag	member forget-key --json
+flag	member forget-key --yes
+flag	member forget-key -y
+flag	member ls --json
+flag	member rename --json
+flag	member revoke --json
+flag	member revoke --yes
+flag	member revoke -y
+flag	member take --json
+flag	member take --yes
+flag	member take -y
+flag	merge grant --json
+flag	merge grant --project
+flag	merge grants --json
+flag	merge revoke --json
+flag	model-set add --default
+flag	model-set add --dry-run
+flag	model-set add --json
+flag	model-set add --model
+flag	model-set add --yes
+flag	model-set add -y
+flag	model-set edit --default
+flag	model-set edit --dry-run
+flag	model-set edit --json
+flag	model-set edit --model
+flag	model-set edit --yes
+flag	model-set edit -y
+flag	model-set ls --json
+flag	model-set rm --dry-run
+flag	model-set rm --json
+flag	model-set rm --remove-from-profiles
+flag	model-set rm --yes
+flag	model-set rm -y
+flag	model-set show --json
+flag	name --count
+flag	name --json
+flag	name -n
+flag	new --agent
+flag	new --allow-scratch
+flag	new --auto
+flag	new --compact-at
+flag	new --continue
+flag	new --cwd
+flag	new --direct-max
+flag	new --effort
+flag	new --fast
+flag	new --file
+flag	new --harness
+flag	new --harness-flag
+flag	new --interval
+flag	new --json
+flag	new --label
+flag	new --login
+flag	new --max-snapshots
+flag	new --mode
+flag	new --model
+flag	new --name
+flag	new --no-fast
+flag	new --no-rc
+flag	new --nudge-after
+flag	new --pack
+flag	new --parent
+flag	new --prompt-file
+flag	new --purpose
+flag	new --rc
+flag	new --request-id
+flag	new --runtime
+flag	new --secure-browser
+flag	new --since
+flag	new --stall-kill-after
+flag	new --task
+flag	new --teammate
+flag	new --teammate-fallback
+flag	new --turn-timeout
+flag	new -a
+flag	new -f
+flag	notify --body
+flag	notify --buzz
+flag	notify --ferret
+flag	notify --no-ack
+flag	notify --session
+flag	notify -s
+flag	onboard --check
+flag	onboard --json
+flag	onboard --yes
+flag	onboard -y
+flag	onboard mcp scan --json
+flag	onboard status --json
+flag	pack --json
+flag	pair --large
+flag	pair --limited
+flag	pair --no-wait
+flag	pair --open
+flag	pin add --json
+flag	pin add --session
+flag	pin add -s
+flag	pin edit --json
+flag	pin edit --session
+flag	pin edit -s
+flag	pin ls --json
+flag	pin ls --session
+flag	pin ls -s
+flag	pin rm --json
+flag	pin rm --session
+flag	pin rm -s
+flag	plugin inspect --diff
+flag	plugin inspect --json
+flag	plugin logs --json
+flag	plugin ls --json
+flag	plugin new --both
+flag	plugin new --client
+flag	plugin new --daemon
+flag	plugin new --json
+flag	plugin off --no-restart
+flag	plugin off --with-dependents
+flag	plugin on --no-restart
+flag	plugin on --with-needs
+flag	plugin rm --json
+flag	pr logs --job
+flag	pr logs --json
+flag	pr status --json
+flag	profile build --dry-run
+flag	profile build --json
+flag	profile build --layer
+flag	profile build --yes
+flag	profile build -y
+flag	profile edit --dry-run
+flag	profile edit --json
+flag	profile edit --layer
+flag	profile edit --yes
+flag	profile edit -y
+flag	profile ls --json
+flag	profile rm --dry-run
+flag	profile rm --json
+flag	profile rm --switch-runtimes-to
+flag	profile rm --yes
+flag	profile rm -y
+flag	profile show --json
+flag	profiles --json
+flag	project add --bring-back
+flag	project add --fresh
+flag	project add --json
+flag	project add --name
+flag	project archive --json
+flag	project list --json
+flag	project move --confirm-different
+flag	project move --confirm-home
+flag	project move --json
+flag	project remove --accept-dirty
+flag	project remove --accept-unpushed
+flag	project remove --json
+flag	project remove --keep-worktrees
+flag	project remove --remove-worktrees
+flag	project show --json
+flag	project status --json
+flag	project unarchive --json
+flag	proxies --json
+flag	ps --all
+flag	ps --json
+flag	ps --label
+flag	ps --pack
+flag	ps -a
+flag	ps -l
+flag	purge --json
+flag	purge --kind
+flag	purge --older-than
+flag	purge --yes
+flag	purge -y
+flag	queue --json
+flag	recommend --json
+flag	registry add --item
+flag	registry add --json
+flag	registry add --mcp
+flag	registry add --plugin
+flag	registry add --skill
+flag	registry add --summary
+flag	registry add --tool
+flag	registry add --yes
+flag	registry add -y
+flag	registry create --description
+flag	registry create --json
+flag	registry default --json
+flag	registry describe --json
+flag	registry export --force
+flag	registry export --item
+flag	registry export --json
+flag	registry export --out
+flag	registry export --yes
+flag	registry export -y
+flag	registry install --bind
+flag	registry install --harness
+flag	registry install --item
+flag	registry install --json
+flag	registry install --machine
+flag	registry install --older
+flag	registry install --profile
+flag	registry install --project
+flag	registry install --runtime
+flag	registry install --unbound
+flag	registry install --yes
+flag	registry install -y
+flag	registry installs --json
+flag	registry link --json
+flag	registry ls --json
+flag	registry public --json
+flag	registry publish --json
+flag	registry publish --yes
+flag	registry publish -y
+flag	registry rename --json
+flag	registry rm --json
+flag	registry rm --yes
+flag	registry rm -y
+flag	registry share --cap
+flag	registry share --expires
+flag	registry share --json
+flag	registry share --large
+flag	registry share --member
+flag	registry share --multi
+flag	registry share --to
+flag	registry share --yes
+flag	registry share -y
+flag	registry shares --json
+flag	registry site --json
+flag	registry site --namespace
+flag	registry site --out
+flag	registry site --yes
+flag	registry site -y
+flag	registry uninstall --json
+flag	registry uninstall --yes
+flag	registry uninstall -y
+flag	registry unshare --json
+flag	registry versions --json
+flag	registry withdraw --json
+flag	registry withdraw --yes
+flag	registry withdraw -y
+flag	remote list --json
+flag	remote revoke --yes
+flag	remote revoke -y
+flag	rename --json
+flag	rename --title
+flag	reply --file
+flag	reply --json
+flag	reply --kind
+flag	reply --message-file
+flag	reply --now
+flag	reply --session
+flag	reply --until
+flag	reply --wait
+flag	reply -f
+flag	reply -s
+flag	request end --reason
+flag	restart --all
+flag	restart --cancel
+flag	restart --dry-run
+flag	restart --json
+flag	restart --outdated
+flag	restart --request-id
+flag	resume --json
+flag	rm --json
+flag	rm -f
+flag	rm -r
+flag	rm -rf
+flag	round design --decision
+flag	round design --invariant
+flag	round design --why
+flag	round finding --at
+flag	round finding --evidence
+flag	round finding --issue
+flag	round finding --json
+flag	round finding --lens
+flag	round finding --outside-diff
+flag	round finding --reach
+flag	round finding --severity
+flag	round finding --sha
+flag	round finding --text
+flag	round rule --evidence
+flag	round rule --json
+flag	round rule --reason
+flag	round show --json
+flag	round show --round
+flag	round start --branch
+flag	round start --builder
+flag	round start --fixer
+flag	round start --folder
+flag	round start --json
+flag	round start --lead
+flag	round start --repo
+flag	round start --reviewer
+flag	round start --verifier
+flag	round status --json
+flag	round stop --json
+flag	round stop --reason
+flag	round verdict --blocked
+flag	round verdict --not-reproduced
+flag	round verdict --ready
+flag	round verdict --resolved
+flag	round verdict --sha
+flag	rules add --expires
+flag	rules add --i-understand-one-factor
+flag	rules add --json
+flag	rules add --open
+flag	rules add --scope
+flag	rules add --totp
+flag	rules add --username
+flag	rules add --uses
+flag	rules ls --json
+flag	rules narrow --drop-totp
+flag	rules narrow --expires
+flag	rules narrow --json
+flag	rules narrow --uses
+flag	rules renew --expires
+flag	rules renew --i-understand-one-factor
+flag	rules renew --json
+flag	rules renew --open
+flag	rules renew --totp
+flag	rules renew --uses
+flag	rules resume --i-understand-one-factor
+flag	rules resume --json
+flag	rules resume --open
+flag	rules resume --totp
+flag	rules rm --account
+flag	rules rm --json
+flag	rules widen --expires
+flag	rules widen --i-understand-one-factor
+flag	rules widen --json
+flag	rules widen --open
+flag	rules widen --scope
+flag	rules widen --totp
+flag	rules widen --username
+flag	rules widen --uses
+flag	runtime add --add-another
+flag	runtime add --dry-run
+flag	runtime add --harness
+flag	runtime add --json
+flag	runtime add --label
+flag	runtime add --login
+flag	runtime add --model
+flag	runtime add --profile
+flag	runtime add --yes
+flag	runtime add -y
+flag	runtime disable --dry-run
+flag	runtime disable --json
+flag	runtime disable --reason
+flag	runtime disable --until
+flag	runtime disable --yes
+flag	runtime disable -y
+flag	runtime enable --dry-run
+flag	runtime enable --json
+flag	runtime enable --yes
+flag	runtime enable -y
+flag	runtime link --dry-run
+flag	runtime link --json
+flag	runtime link --name
+flag	runtime link --only
+flag	runtime link --yes
+flag	runtime link -y
+flag	runtime ls --json
+flag	runtime rename --dry-run
+flag	runtime rename --json
+flag	runtime rename --yes
+flag	runtime rename -y
+flag	runtime rm --dry-run
+flag	runtime rm --json
+flag	runtime rm --yes
+flag	runtime rm -y
+flag	runtime scan --json
+flag	runtime set --channel
+flag	runtime set --dry-run
+flag	runtime set --json
+flag	runtime set --label
+flag	runtime set --login
+flag	runtime set --profile
+flag	runtime set --yes
+flag	runtime set -y
+flag	runtime show --json
+flag	runtimes --json
+flag	search --all
+flag	search --cursor
+flag	search --json
+flag	search --kind
+flag	search --limit
+flag	search --offset
+flag	search --open
+flag	search --project
+flag	search --session
+flag	search --state
+flag	search --topic
+flag	secret --json
+flag	secret keep --ferret
+flag	secret limits --any-host
+flag	secret limits --any-program
+flag	secret limits --host
+flag	secret limits --json
+flag	secret limits --program
+flag	secret ls --json
+flag	secret rm --ferret
+flag	secret rm --project
+flag	secret set --ferret
+flag	secret set --project
+flag	secret use --cwd
+flag	secret use --json
+flag	secret use --timeout
+flag	secret use --with
+flag	secret use -w
+flag	send --ask
+flag	send --expect-reply
+flag	send --file
+flag	send --json
+flag	send --kind
+flag	send --message-file
+flag	send --now
+flag	send --session
+flag	send --until
+flag	send --wait
+flag	send -f
+flag	send -s
+flag	session pin --json
+flag	session revoke-credential --json
+flag	session unpin --json
+flag	setting set --by
+flag	setup --check
+flag	setup --json
+flag	setup --yes
+flag	setup -y
+flag	shell add --description
+flag	shell add --flake
+flag	shell add --floating
+flag	shell add --json
+flag	shell add --packages
+flag	shell add --yes
+flag	shell build --json
+flag	shell ls --json
+flag	shell nix --json
+flag	shell relock --json
+flag	shell relock --yes
+flag	shell rm --json
+flag	shell show --json
+flag	signal --for
+flag	signal --json
+flag	signal --on
+flag	signal --peer
+flag	signal --session
+flag	signal --until
+flag	signal --why
+flag	skill add --dry-run
+flag	skill add --item
+flag	skill add --json
+flag	skill add --yes
+flag	skill add -y
+flag	skill edit --dry-run
+flag	skill edit --item
+flag	skill edit --json
+flag	skill edit --yes
+flag	skill edit -y
+flag	skill ls --json
+flag	skill rm --dry-run
+flag	skill rm --json
+flag	skill rm --remove-from-profiles
+flag	skill rm --yes
+flag	skill rm -y
+flag	skill show --json
+flag	start --agent
+flag	start --compact-at
+flag	start --cwd
+flag	start --detach
+flag	start --direct-max
+flag	start --effort
+flag	start --fast
+flag	start --file
+flag	start --harness
+flag	start --harness-flag
+flag	start --interval
+flag	start --json
+flag	start --label
+flag	start --login
+flag	start --max-snapshots
+flag	start --mode
+flag	start --model
+flag	start --name
+flag	start --no-fast
+flag	start --no-rc
+flag	start --nudge-after
+flag	start --pack
+flag	start --parent
+flag	start --prompt-file
+flag	start --purpose
+flag	start --rc
+flag	start --request-id
+flag	start --runtime
+flag	start --secure-browser
+flag	start --stall-kill-after
+flag	start --task
+flag	start --teammate
+flag	start --teammate-fallback
+flag	start --turn-timeout
+flag	start -a
+flag	start -f
+flag	status --json
+flag	status --subtree
+flag	statusline --then
+flag	stop --dry-run
+flag	stop --include-caller
+flag	stop --reason
+flag	stop --yes
+flag	stop -n
+flag	stop -r
+flag	stop -y
+flag	stop cascade --dry-run
+flag	stop cascade --include-caller
+flag	stop cascade --reason
+flag	stop cascade --yes
+flag	stop cascade -n
+flag	stop cascade -r
+flag	stop cascade -y
+flag	stop children --dry-run
+flag	stop children --include-caller
+flag	stop children --reason
+flag	stop children --yes
+flag	stop children -n
+flag	stop children -r
+flag	stop children -y
+flag	stop label --dry-run
+flag	stop label --include-caller
+flag	stop label --reason
+flag	stop label --yes
+flag	stop label -n
+flag	stop label -r
+flag	stop label -y
+flag	stop orphan --dry-run
+flag	stop orphan --include-caller
+flag	stop orphan --reason
+flag	stop orphan --yes
+flag	stop orphan -n
+flag	stop orphan -r
+flag	stop orphan -y
+flag	stream --after
+flag	stream --json
+flag	task adopt --json
+flag	task adopt --reason
+flag	task adopt --session
+flag	task answer --file
+flag	task answer --json
+flag	task answer --next
+flag	task answer --session
+flag	task answer --text
+flag	task answer -f
+flag	task approve --json
+flag	task approve --session
+flag	task approve --version
+flag	task assign --json
+flag	task assign --none
+flag	task assign --session
+flag	task block --freed-by
+flag	task block --json
+flag	task block --kind
+flag	task block --nudge
+flag	task block --on
+flag	task block --session
+flag	task claim --json
+flag	task claim --session
+flag	task clarify --json
+flag	task clarify --session
+flag	task clarify --source
+flag	task comments --all
+flag	task comments --answer
+flag	task comments --json
+flag	task comments --session
+flag	task depend --freed-by
+flag	task depend --json
+flag	task depend --override
+flag	task depend --session
+flag	task depend --until
+flag	task design --check
+flag	task design --draft
+flag	task design --from
+flag	task design --get
+flag	task design --json
+flag	task design --session
+flag	task design --version
+flag	task design --withdraw
+flag	task drop --json
+flag	task drop --reason
+flag	task drop --session
+flag	task edit --brief
+flag	task edit --brief-file
+flag	task edit --context
+flag	task edit --how-to-test
+flag	task edit --how-to-test-file
+flag	task edit --json
+flag	task edit --premise
+flag	task edit --session
+flag	task edit --status-done
+flag	task edit --status-file
+flag	task edit --status-next
+flag	task edit --status-now
+flag	task edit --summary
+flag	task edit --term
+flag	task edit --title
+flag	task edit --visibility
+flag	task file --json
+flag	task file --reason
+flag	task file --remove
+flag	task file --session
+flag	task focus --json
+flag	task focus --session
+flag	task link --branch
+flag	task link --commit
+flag	task link --doc
+flag	task link --json
+flag	task link --pr
+flag	task link --session
+flag	task loop --json
+flag	task loop --said
+flag	task loop --session
+flag	task loop --why
+flag	task mode --ferret
+flag	task new --approval
+flag	task new --ask
+flag	task new --ask-source
+flag	task new --assignee
+flag	task new --branch
+flag	task new --brief
+flag	task new --brief-file
+flag	task new --broad
+flag	task new --context
+flag	task new --depends-on
+flag	task new --doc
+flag	task new --file
+flag	task new --how-to-test
+flag	task new --how-to-test-file
+flag	task new --json
+flag	task new --kind
+flag	task new --new
+flag	task new --parent
+flag	task new --pr
+flag	task new --premise
+flag	task new --private
+flag	task new --project
+flag	task new --public
+flag	task new --related
+flag	task new --session
+flag	task new --summary
+flag	task new --term
+flag	task new --thread
+flag	task new --title
+flag	task new -k
+flag	task new -t
+flag	task note --json
+flag	task note --session
+flag	task order --json
+flag	task order --none
+flag	task order --session
+flag	task patch --file
+flag	task patch --json
+flag	task patch --session
+flag	task patch -f
+flag	task progress --done
+flag	task progress --file
+flag	task progress --json
+flag	task progress --next
+flag	task progress --now
+flag	task refile --json
+flag	task refile --project
+flag	task refile --reason
+flag	task refile --session
+flag	task reparent --json
+flag	task reparent --none
+flag	task reparent --parent
+flag	task reparent --reason
+flag	task reparent --session
+flag	task show --json
+flag	task show --session
+flag	task show --yaml
+flag	task skip --json
+flag	task skip --session
+flag	task spec --file
+flag	task spec --json
+flag	task spec --open-work
+flag	task spec --session
+flag	task spec --template
+flag	task spec -f
+flag	task stage --clear
+flag	task stage --discovery-file
+flag	task stage --json
+flag	task stage --reason
+flag	task stage --session
+flag	task stage --settle
+flag	task supersede --file
+flag	task supersede --json
+flag	task supersede --session
+flag	task supersede --words
+flag	task supersede -f
+flag	task triage --assume
+flag	task triage --assume-blocking
+flag	task triage --discovery
+flag	task triage --emergency
+flag	task triage --file
+flag	task triage --goal-unclear
+flag	task triage --json
+flag	task triage --kind
+flag	task triage --less-risk
+flag	task triage --loop
+flag	task triage --loop-said
+flag	task triage --loop-why
+flag	task triage --no
+flag	task triage --perf
+flag	task triage --perf-mode
+flag	task triage --risk
+flag	task triage --session
+flag	task triage --size
+flag	task triage --tag
+flag	task triage --title
+flag	task triage --topic
+flag	task triage -f
+flag	task unblock --json
+flag	task unblock --kind
+flag	task unblock --on
+flag	task unblock --reason
+flag	task unblock --session
+flag	task undepend --json
+flag	task undepend --reason
+flag	task undepend --session
+flag	task unknown --json
+flag	task unknown --session
+flag	task unknown --size
+flag	terminal ask --ferret
+flag	terminal ask --session
+flag	terminal ask -s
+flag	terminal close --all-finished
+flag	terminal close --ferret
+flag	terminal close --json
+flag	terminal close --session
+flag	terminal close -s
+flag	terminal control --ferret
+flag	terminal control --session
+flag	terminal control -s
+flag	terminal handback --ferret
+flag	terminal handback --session
+flag	terminal handback -s
+flag	terminal handover --ferret
+flag	terminal handover --session
+flag	terminal handover -s
+flag	terminal list --ferret
+flag	terminal list --session
+flag	terminal list -s
+flag	terminal open --ask
+flag	terminal open --ferret
+flag	terminal open --folder
+flag	terminal open --session
+flag	terminal open -f
+flag	terminal open -s
+flag	terminal read --ferret
+flag	terminal read --lines
+flag	terminal read --session
+flag	terminal read -n
+flag	terminal read -s
+flag	terminal send --ferret
+flag	terminal send --key
+flag	terminal send --session
+flag	terminal send -k
+flag	terminal send -s
+flag	terminal slots --json
+flag	terminal takeover --ferret
+flag	terminal takeover --session
+flag	terminal takeover -s
+flag	terminal wait --exit
+flag	terminal wait --ferret
+flag	terminal wait --session
+flag	terminal wait --text
+flag	terminal wait --timeout
+flag	terminal wait -s
+flag	terminal wait -t
+flag	theme list --json
+flag	theme use --device
+flag	theme use --json
+flag	tidy --ferret
+flag	tidy --json
+flag	tidy --reason
+flag	tidy --session
+flag	tidy --yes
+flag	tool add --as
+flag	tool add --json
+flag	tool add --project
+flag	tool add --secret
+flag	tool add --skip-sign-in
+flag	tool ls --json
+flag	tool ls --project
+flag	tool need --json
+flag	tool need --update
+flag	tool need --why
+flag	tool rm --json
+flag	tool rm --project
+flag	tool search --json
+flag	tool search --limit
+flag	tool search --system
+flag	tool show --files
+flag	tool show --json
+flag	tool show --project
+flag	tool undo --json
+flag	tool undo --project
+flag	tool update --json
+flag	tool update --project
+flag	tool update --seen
+flag	tool update --to
+flag	tool use --json
+flag	tool use --project
+flag	topic agenda answer --choice
+flag	topic agenda answer --etag
+flag	topic agenda answer --later
+flag	topic agenda answer --match
+flag	topic agenda answer --reply
+flag	topic agenda answer --text
+flag	topic agenda answer --values
+flag	topic agenda new --file
+flag	topic agenda new --new
+flag	topic agenda new --reason
+flag	topic agenda new -f
+flag	topic agenda put --file
+flag	topic agenda put --still-true
+flag	topic agenda put -f
+flag	topic agenda show --changes
+flag	topic agenda show --yaml
+flag	topic close --why
+flag	topic items --before
+flag	topic items --state
+flag	topic mode --ferret
+flag	topic move --agenda
+flag	topic move --json
+flag	topic move --to
+flag	topic new --file
+flag	topic new --new
+flag	topic new --reason
+flag	topic new -f
+flag	topic put --file
+flag	topic put -f
+flag	topic show --changes
+flag	topic show --yaml
+flag	topic split --json
+flag	topic split --title
+flag	topic split --why
+flag	topic tasks --json
+flag	transcript --cursor
+flag	transcript --json
+flag	transcript --limit
+flag	transcript --tail
+flag	transcript --through
+flag	tunnel --json
+flag	tunnel status --json
+flag	update --check
+flag	update --json
+flag	update --major
+flag	update --report
+flag	update --run
+flag	update --switch-to-profile
+flag	update --to
+flag	update --when-idle
+flag	update --yes
+flag	update -y
+flag	update check --json
+flag	usage --json
+flag	usage spend --json
+flag	usage spend --under
+flag	voice --context
+flag	voice --json
+flag	voice --model
+flag	voice --term
+flag	voice -c
+flag	voice -m
+flag	voice -t
+flag	voice enhance --context
+flag	voice enhance --json
+flag	voice enhance --model
+flag	voice enhance --term
+flag	voice enhance -c
+flag	voice enhance -m
+flag	voice enhance -t
+flag	wait --interval
+flag	wait --json
+flag	wait --keep
+flag	wait --timeout
+flag	wait --until-marker
+flag	warden ack --json
+flag	warden ack --needs-owner
+flag	warden dialog learn --confirm
+flag	warden dialog learn --json
+flag	warden dialog learn --row
+flag	warden stops --json
+flag	watch approve --digest
+flag	watch approve --json
+flag	watch heard --json
+flag	watch show --json
+flag	watch start --api
+flag	watch start --every
+flag	watch start --json
+flag	watch start --model
+flag	watch start --probe
+flag	watch start --rule
+flag	watch start --target
+flag	watch start --timeout
+flag	watch start --until
+flag	watch start --wake
+flag	watch stop --json
+flag	worktree --json
+flag	worktree add --base
+flag	worktree add --from
+flag	worktree add --from-default
+flag	worktree add --from-head
+flag	worktree add --json
+flag	worktree add --project
+flag	worktree add --session
+flag	worktree adopt --json
+flag	worktree check --json
+flag	worktree fork --base
+flag	worktree fork --from
+flag	worktree fork --from-default
+flag	worktree fork --from-head
+flag	worktree fork --json
+flag	worktree fork --project
+flag	worktree fork --session
+flag	worktree list --json
+flag	worktree ls --json
+flag	worktree remove --accept-unpushed
+flag	worktree remove --delete-branch
+flag	worktree remove --delete-preexisting
+flag	worktree remove --delete-unmerged
+flag	worktree remove --discard-changes
+flag	worktree remove --json
+flag	worktree remove --yes
+flag	worktree remove -y
+flag	worktree rm --accept-unpushed
+flag	worktree rm --delete-branch
+flag	worktree rm --delete-preexisting
+flag	worktree rm --delete-unmerged
+flag	worktree rm --discard-changes
+flag	worktree rm --json
+flag	worktree rm --yes
+flag	worktree rm -y
+flag	worktree trash --json
+flag	worktrees --json
+flag	writing --json
+flag	writing reset --json
+flag	writing set --json
+route	account_hint
+route	account_propose
+route	avatar_video_status
+route	browser_ask_owner
+route	browser_check
+route	browser_click
+route	browser_close
+route	browser_console
+route	browser_dialog
+route	browser_download
+route	browser_drag
+route	browser_emulate
+route	browser_eval
+route	browser_fill_form
+route	browser_highlight
+route	browser_hover
+route	browser_list
+route	browser_mouse
+route	browser_navigate
+route	browser_network
+route	browser_open
+route	browser_pdf
+route	browser_press
+route	browser_read
+route	browser_request_input
+route	browser_screenshot
+route	browser_scroll
+route	browser_select
+route	browser_tabs
+route	browser_type
+route	browser_upload
+route	browser_wait_for
+route	change_password
+route	channel_claim
+route	channel_poll
+route	config_read
+route	config_validate
+route	config_write
+route	DELETE /mcp
+route	DELETE /v1/:pluginId/*rest
+route	DELETE /v1/accounts/:id
+route	DELETE /v1/accounts/:id/factors/:factor
+route	DELETE /v1/accounts/:id/factors/seed/:stage
+route	DELETE /v1/accounts/:id/ssh-servers/:server
+route	DELETE /v1/accounts/:id/switch/codes
+route	DELETE /v1/accounts/imports/:id
+route	DELETE /v1/accounts/sign-ins/:signIn
+route	DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity
+route	DELETE /v1/antigravity/sign-in
+route	DELETE /v1/chatgpt-signin/sign-in/:flowId
+route	DELETE /v1/config/file
+route	DELETE /v1/copy-rules/:ruleId
+route	DELETE /v1/copy-rules/stages/:stage
+route	DELETE /v1/ferrets/:ferretId/attachments/:attachmentId/unlock
+route	DELETE /v1/ferrets/:ferretId/attachments/uploads/:uploadId
+route	DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId
+route	DELETE /v1/ferrets/:ferretId/queue/:messageId
+route	DELETE /v1/ferrets/:ferretId/terminals/:terminalId
+route	DELETE /v1/git-accounts/:id
+route	DELETE /v1/git-accounts/:id/keys/:purpose
+route	DELETE /v1/git-accounts/:id/repositories/copy/:job
+route	DELETE /v1/git-accounts/gh-leaves/:ask
+route	DELETE /v1/git-accounts/merge-grants/:ferret
+route	DELETE /v1/hosts/:id
+route	DELETE /v1/layouts/:layoutId
+route	DELETE /v1/logins/changes/:changeId
+route	DELETE /v1/logins/sign-in/:flowId
+route	DELETE /v1/mcp/auth/:component
+route	DELETE /v1/mcp/auth/flows/:flowId
+route	DELETE /v1/pair/code/:pairingId
+route	DELETE /v1/pair/devices/:deviceId
+route	DELETE /v1/plugins/added/:id
+route	DELETE /v1/projects/:id
+route	DELETE /v1/projects/:id/repos/extra
+route	DELETE /v1/projects/:id/settings-proposal
+route	DELETE /v1/proxies/workers/:worker
+route	DELETE /v1/push/subscriptions/:pushId
+route	DELETE /v1/registries/:id
+route	DELETE /v1/registries/:id/items/:itemId
+route	DELETE /v1/registry-installs/machine/:installId
+route	DELETE /v1/registry-installs/project/:installId
+route	DELETE /v1/registry-installs/runtime/:installId
+route	DELETE /v1/registry-links/:linkId
+route	DELETE /v1/registry-members/:memberId
+route	DELETE /v1/registry-members/:memberId/keys/:keyId
+route	DELETE /v1/registry-members/:memberId/registries/:registryId
+route	DELETE /v1/registry-pulls/blocked/:publisher
+route	DELETE /v1/registry-shares/:shareId
+route	DELETE /v1/registry-shares/:shareId/members
+route	DELETE /v1/registry-shares/:shareId/new-passkey
+route	DELETE /v1/registry-sites/:id
+route	DELETE /v1/restarts
+route	DELETE /v1/secrets/:name
+route	DELETE /v1/secrets/:name/every-terminal
+route	DELETE /v1/shared/me/keys/self
+route	DELETE /v1/shells/:name
+route	DELETE /v1/sign-in-rules/:id
+route	DELETE /v1/sign-in-rules/stages/:stage
+route	DELETE /v1/tools/installs/:tool/:install
+route	DELETE /v1/voice/engine
+route	DELETE /v1/voice/reply-voice
+route	ferret_settings
+route	generate_avatar_video
+route	generate_image
+route	generate_music
+route	generate_sfx
+route	generate_speech
+route	generate_video
+route	generation_status
+route	GET /.well-known/oauth-authorization-server
+route	GET /.well-known/oauth-protected-resource
+route	GET /.well-known/oauth-protected-resource/mcp
+route	GET /healthz
+route	GET /mcp
+route	GET /metrics
+route	GET /oauth/authorize
+route	GET /oauth/authorize/wait
+route	GET /usage
+route	GET /v1/:pluginId/*rest
+route	GET /v1/accounts
+route	GET /v1/accounts/:id/factors/seed/:stage
+route	GET /v1/accounts/:id/history
+route	GET /v1/accounts/:id/ssh-servers/:server/host-key
+route	GET /v1/accounts/docker-sign-in
+route	GET /v1/accounts/git-accounts
+route	GET /v1/accounts/health
+route	GET /v1/accounts/hint
+route	GET /v1/accounts/identity-links
+route	GET /v1/accounts/imports
+route	GET /v1/accounts/look-alike
+route	GET /v1/accounts/seed-stages/:stage
+route	GET /v1/accounts/sign-in-trees
+route	GET /v1/accounts/switches
+route	GET /v1/agenda/asks
+route	GET /v1/agenda/asks/:ask
+route	GET /v1/agenda/asks/:ask/:child
+route	GET /v1/agenda/open
+route	GET /v1/agendas
+route	GET /v1/agendas/:id
+route	GET /v1/agendas/:id/previous
+route	GET /v1/antigravity/sign-in
+route	GET /v1/antigravity/usage
+route	GET /v1/archived-sessions
+route	GET /v1/audit
+route	GET /v1/board
+route	GET /v1/board/cards
+route	GET /v1/board/cards/:cardId
+route	GET /v1/board/cards/:cardId/history
+route	GET /v1/board/counts
+route	GET /v1/board/find
+route	GET /v1/board/history
+route	GET /v1/board/ids
+route	GET /v1/board/merge-gate
+route	GET /v1/board/projects
+route	GET /v1/board/projects/:projectId/needs
+route	GET /v1/board/projects/:projectId/switch
+route	GET /v1/board/tasks
+route	GET /v1/board/tasks/:taskId
+route	GET /v1/board/tasks/:taskId/design
+route	GET /v1/board/tasks/:taskId/design/comments
+route	GET /v1/board/tasks/:taskId/design/parts/:sha
+route	GET /v1/board/tasks/:taskId/history
+route	GET /v1/board/tasks/:taskId/spec
+route	GET /v1/board/topics/:ask
+route	GET /v1/board/work/decisions
+route	GET /v1/board/work/join/:taskId
+route	GET /v1/board/work/plan
+route	GET /v1/board/work/trains
+route	GET /v1/board/work/units
+route	GET /v1/browser/identities
+route	GET /v1/browser/login
+route	GET /v1/browser/state
+route	GET /v1/bus
+route	GET /v1/carriers
+route	GET /v1/cgroups/config
+route	GET /v1/chatgpt-signin/logins/:login
+route	GET /v1/chatgpt-signin/sign-in/:flowId
+route	GET /v1/claude-code/update
+route	GET /v1/codex/update
+route	GET /v1/config/file
+route	GET /v1/config/status
+route	GET /v1/connector
+route	GET /v1/copy-rules
+route	GET /v1/copy-rules/settings
+route	GET /v1/copy-rules/stages
+route	GET /v1/copy-rules/stages/:stage
+route	GET /v1/copy-saves
+route	GET /v1/copy-saves/:saveId
+route	GET /v1/daemon/update
+route	GET /v1/daemon/update/copies
+route	GET /v1/device-codes
+route	GET /v1/devices
+route	GET /v1/devices/:worker/:phone/stream
+route	GET /v1/devices/:worker/:phone/tree
+route	GET /v1/diagnostics/profile/:id
+route	GET /v1/doctor
+route	GET /v1/events
+route	GET /v1/feed
+route	GET /v1/ferrets
+route	GET /v1/ferrets/:ferretId
+route	GET /v1/ferrets/:ferretId/agenda
+route	GET /v1/ferrets/:ferretId/agenda-mode
+route	GET /v1/ferrets/:ferretId/agenda-rules
+route	GET /v1/ferrets/:ferretId/agenda/:id
+route	GET /v1/ferrets/:ferretId/agenda/:id/conversation
+route	GET /v1/ferrets/:ferretId/agenda/:id/document
+route	GET /v1/ferrets/:ferretId/agenda/:id/versions
+route	GET /v1/ferrets/:ferretId/agenda/:id/versions/:version
+route	GET /v1/ferrets/:ferretId/apps/:sha256
+route	GET /v1/ferrets/:ferretId/attach
+route	GET /v1/ferrets/:ferretId/attachments
+route	GET /v1/ferrets/:ferretId/attachments/:attachmentId
+route	GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes
+route	GET /v1/ferrets/:ferretId/attachments/uploads/:uploadId
+route	GET /v1/ferrets/:ferretId/browser
+route	GET /v1/ferrets/:ferretId/browser/stream
+route	GET /v1/ferrets/:ferretId/causes
+route	GET /v1/ferrets/:ferretId/compact-at
+route	GET /v1/ferrets/:ferretId/context
+route	GET /v1/ferrets/:ferretId/conversation-around
+route	GET /v1/ferrets/:ferretId/conversation-rows
+route	GET /v1/ferrets/:ferretId/conversation-rows/:recordId
+route	GET /v1/ferrets/:ferretId/conversation-search
+route	GET /v1/ferrets/:ferretId/copies
+route	GET /v1/ferrets/:ferretId/events
+route	GET /v1/ferrets/:ferretId/fs
+route	GET /v1/ferrets/:ferretId/fs/changes
+route	GET /v1/ferrets/:ferretId/fs/diff
+route	GET /v1/ferrets/:ferretId/fs/file
+route	GET /v1/ferrets/:ferretId/fs/index
+route	GET /v1/ferrets/:ferretId/fs/media
+route	GET /v1/ferrets/:ferretId/handoffs/:name
+route	GET /v1/ferrets/:ferretId/hypermedia
+route	GET /v1/ferrets/:ferretId/input-requests
+route	GET /v1/ferrets/:ferretId/input-requests/:requestId/shot
+route	GET /v1/ferrets/:ferretId/job-attachments
+route	GET /v1/ferrets/:ferretId/jobs
+route	GET /v1/ferrets/:ferretId/jobs/:jobId
+route	GET /v1/ferrets/:ferretId/jobs/:jobId/output
+route	GET /v1/ferrets/:ferretId/last-screen
+route	GET /v1/ferrets/:ferretId/live
+route	GET /v1/ferrets/:ferretId/logs
+route	GET /v1/ferrets/:ferretId/mcp
+route	GET /v1/ferrets/:ferretId/mcp/repo-files
+route	GET /v1/ferrets/:ferretId/mcp/servers
+route	GET /v1/ferrets/:ferretId/messages
+route	GET /v1/ferrets/:ferretId/pack
+route	GET /v1/ferrets/:ferretId/pack/events
+route	GET /v1/ferrets/:ferretId/pack/messages
+route	GET /v1/ferrets/:ferretId/phone-approvals/:approvalId
+route	GET /v1/ferrets/:ferretId/pins
+route	GET /v1/ferrets/:ferretId/processes
+route	GET /v1/ferrets/:ferretId/processes/:processId/output
+route	GET /v1/ferrets/:ferretId/prompt
+route	GET /v1/ferrets/:ferretId/question
+route	GET /v1/ferrets/:ferretId/queue
+route	GET /v1/ferrets/:ferretId/references
+route	GET /v1/ferrets/:ferretId/relaunch-settings
+route	GET /v1/ferrets/:ferretId/result
+route	GET /v1/ferrets/:ferretId/sends
+route	GET /v1/ferrets/:ferretId/sends/:sendId
+route	GET /v1/ferrets/:ferretId/shared-draft
+route	GET /v1/ferrets/:ferretId/shared-draft/stream
+route	GET /v1/ferrets/:ferretId/skills
+route	GET /v1/ferrets/:ferretId/skills/inventory
+route	GET /v1/ferrets/:ferretId/snapshot
+route	GET /v1/ferrets/:ferretId/start-wait
+route	GET /v1/ferrets/:ferretId/subtree
+route	GET /v1/ferrets/:ferretId/surfaces/browser/control
+route	GET /v1/ferrets/:ferretId/surfaces/terminals/control
+route	GET /v1/ferrets/:ferretId/terminals
+route	GET /v1/ferrets/:ferretId/terminals/:terminalId/stream
+route	GET /v1/ferrets/:ferretId/time
+route	GET /v1/ferrets/:ferretId/time/calls
+route	GET /v1/ferrets/:ferretId/time/pack
+route	GET /v1/ferrets/:ferretId/time/pack/calls
+route	GET /v1/ferrets/:ferretId/topics-mode
+route	GET /v1/ferrets/:ferretId/transcript-images/:handle
+route	GET /v1/ferrets/:ferretId/work-mode
+route	GET /v1/ferrets/:id/runtime-models
+route	GET /v1/ferrets/by-request/:requestId
+route	GET /v1/gc
+route	GET /v1/git-accounts
+route	GET /v1/git-accounts/:id/backup
+route	GET /v1/git-accounts/:id/backup/restore
+route	GET /v1/git-accounts/:id/repositories
+route	GET /v1/git-accounts/:id/repositories/copy-state/:project
+route	GET /v1/git-accounts/:provider/device/:flowId
+route	GET /v1/git-accounts/gh-acts
+route	GET /v1/git-accounts/gh-leaves
+route	GET /v1/git-accounts/merge-consent/:project
+route	GET /v1/git-accounts/merge-grants
+route	GET /v1/git-accounts/project-keys
+route	GET /v1/glossary
+route	GET /v1/grants
+route	GET /v1/grants/audit
+route	GET /v1/health
+route	GET /v1/hosts
+route	GET /v1/input-requests
+route	GET /v1/instructions/:part
+route	GET /v1/layouts
+route	GET /v1/layouts/current
+route	GET /v1/layouts/themes
+route	GET /v1/lessons/config
+route	GET /v1/lessons/directory
+route	GET /v1/lessons/ferrets
+route	GET /v1/lessons/global
+route	GET /v1/lessons/proposals
+route	GET /v1/lessons/proposals/:id/apply-preview
+route	GET /v1/lessons/proposals/:id/patch
+route	GET /v1/lessons/scan
+route	GET /v1/lessons/status
+route	GET /v1/links/conversations
+route	GET /v1/links/conversations/:harness/:conversationId/preview
+route	GET /v1/logins
+route	GET /v1/logins/burn
+route	GET /v1/logins/presets
+route	GET /v1/logins/sign-in/:flowId
+route	GET /v1/loop-settings/:scope
+route	GET /v1/loops
+route	GET /v1/loops/:loopId
+route	GET /v1/loops/:loopId/runs
+route	GET /v1/machine/agenda
+route	GET /v1/machine/agenda/:id
+route	GET /v1/mcp
+route	GET /v1/mcp/auth
+route	GET /v1/mcp/screens/status
+route	GET /v1/mcp/servers/adopt
+route	GET /v1/mcp/stored
+route	GET /v1/mcp/trust
+route	GET /v1/models
+route	GET /v1/names
+route	GET /v1/onboarding
+route	GET /v1/onboarding/host-tools
+route	GET /v1/onboarding/mcp/scan
+route	GET /v1/onboarding/tools
+route	GET /v1/pack
+route	GET /v1/pack/inventory
+route	GET /v1/pack/routing/jobs/:jobId
+route	GET /v1/pair/code/:pairingId
+route	GET /v1/pair/devices
+route	GET /v1/pair/identity
+route	GET /v1/passkeys
+route	GET /v1/password-changes
+route	GET /v1/phone-approvals
+route	GET /v1/plugins
+route	GET /v1/plugins/:id/client/:file
+route	GET /v1/plugins/added
+route	GET /v1/plugins/added/:id
+route	GET /v1/plugins/added/:id/logs
+route	GET /v1/plugins/added/:id/review
+route	GET /v1/plugins/commands
+route	GET /v1/plugins/list
+route	GET /v1/plugins/simple
+route	GET /v1/projects
+route	GET /v1/projects/:id/files
+route	GET /v1/projects/:id/files/content
+route	GET /v1/projects/:id/files/status
+route	GET /v1/projects/:id/folder
+route	GET /v1/projects/:id/removal
+route	GET /v1/projects/:id/repos
+route	GET /v1/projects/:id/settings-proposal
+route	GET /v1/projects/folders
+route	GET /v1/projects/jobs/:id
+route	GET /v1/projects/suggestions
+route	GET /v1/proxies
+route	GET /v1/pulls/:project/:repo/:number
+route	GET /v1/pulls/:project/:repo/:number/content
+route	GET /v1/pulls/:project/:repo/:number/ferrets
+route	GET /v1/pulls/:project/:repo/:number/files
+route	GET /v1/pulls/:project/:repo/:number/merge-state
+route	GET /v1/pulls/:project/:repo/:number/poster
+route	GET /v1/pulls/:project/:repo/:number/threads
+route	GET /v1/pulls/:project/:repo/branches
+route	GET /v1/pulls/:project/:repo/issues/:number
+route	GET /v1/pulls/:project/:repo/jobs/:jobId/log
+route	GET /v1/pulls/:project/:repo/runs
+route	GET /v1/pulls/:project/:repo/runs/:runId
+route	GET /v1/pulls/:project/issues
+route	GET /v1/pulls/:project/releases
+route	GET /v1/pulls/for-ferret/:ferret
+route	GET /v1/pulls/for-ferret/:ferret/project
+route	GET /v1/pulls/names/:project
+route	GET /v1/pulls/watch
+route	GET /v1/pulls/webhook
+route	GET /v1/push/subscriptions
+route	GET /v1/push/vapid
+route	GET /v1/questions
+route	GET /v1/registries
+route	GET /v1/registries/:id/public-link
+route	GET /v1/registry-find
+route	GET /v1/registry-find/:id
+route	GET /v1/registry-installs
+route	GET /v1/registry-installs/targets
+route	GET /v1/registry-items
+route	GET /v1/registry-items/:itemId
+route	GET /v1/registry-items/:itemId/changes
+route	GET /v1/registry-items/:itemId/versions/:version
+route	GET /v1/registry-links
+route	GET /v1/registry-links/:linkId
+route	GET /v1/registry-links/store
+route	GET /v1/registry-mcp
+route	GET /v1/registry-members
+route	GET /v1/registry-pulls
+route	GET /v1/registry-shares
+route	GET /v1/registry-sites
+route	GET /v1/registry/links/ready
+route	GET /v1/relocate/:ferretId/held
+route	GET /v1/relocate/exports/:exportId/chunks/:index
+route	GET /v1/relocate/moved
+route	GET /v1/relocate/offers/:offerId/chunks
+route	GET /v1/relocate/offers/:offerId/outcome
+route	GET /v1/remotes
+route	GET /v1/remotes/link
+route	GET /v1/renders/:id
+route	GET /v1/renders/:id/meta
+route	GET /v1/rendezvous/:daemonId/client
+route	GET /v1/requests
+route	GET /v1/requests/rows
+route	GET /v1/restarts
+route	GET /v1/retention/due
+route	GET /v1/rounds/:task
+route	GET /v1/rounds/:task/detail
+route	GET /v1/rounds/:task/run
+route	GET /v1/runtimes
+route	GET /v1/runtimes/components
+route	GET /v1/runtimes/export
+route	GET /v1/runtimes/machine
+route	GET /v1/runtimes/machine/tools/install/progress
+route	GET /v1/runtimes/profiles
+route	GET /v1/runtimes/proposals/:proposalId
+route	GET /v1/runtimes/setup/scan
+route	GET /v1/search
+route	GET /v1/secrets
+route	GET /v1/security
+route	GET /v1/shared/contract
+route	GET /v1/shared/me
+route	GET /v1/shared/public/:registryId/items/:itemId/:version
+route	GET /v1/shared/public/:registryId/items/:itemId/versions
+route	GET /v1/shared/public/:registryId/manifest
+route	GET /v1/shared/registries/:registryId/items/:itemId/:version
+route	GET /v1/shared/registries/:registryId/items/:itemId/versions
+route	GET /v1/shared/registries/:registryId/manifest
+route	GET /v1/shells
+route	GET /v1/shells/:name
+route	GET /v1/shells/nix
+route	GET /v1/sign-in-grants
+route	GET /v1/sign-in-rules
+route	GET /v1/sign-in-rules/eligibility
+route	GET /v1/sign-in-rules/stages/:stage
+route	GET /v1/sign-in-stops
+route	GET /v1/skills
+route	GET /v1/skills/file
+route	GET /v1/speedups
+route	GET /v1/ssh-grants
+route	GET /v1/sync
+route	GET /v1/terminals
+route	GET /v1/tidy/worktrees/:project
+route	GET /v1/tools
+route	GET /v1/tools/:tool
+route	GET /v1/tools/:tool/package
+route	GET /v1/tools/needs
+route	GET /v1/tools/search
+route	GET /v1/tools/update-offer
+route	GET /v1/tools/updates
+route	GET /v1/topic-overview
+route	GET /v1/topics
+route	GET /v1/topics/:id
+route	GET /v1/topics/:id/previous
+route	GET /v1/tunnel
+route	GET /v1/update-door
+route	GET /v1/usage
+route	GET /v1/usage/budgets
+route	GET /v1/usage/cost
+route	GET /v1/usage/insights
+route	GET /v1/usage/insights/commands
+route	GET /v1/usage/pricing
+route	GET /v1/usage/system
+route	GET /v1/voice/engine
+route	GET /v1/voice/reply-voice
+route	GET /v1/voice/reply-voice/elevenlabs
+route	GET /v1/voice/reply-voice/elevenlabs/voices
+route	GET /v1/voice/stream
+route	GET /v1/warden/agenda
+route	GET /v1/warden/command-refusals
+route	GET /v1/warden/config
+route	GET /v1/warden/dialog/rules
+route	GET /v1/warden/report
+route	GET /v1/warden/status
+route	GET /v1/warden/stops
+route	GET /v1/warden/verdicts
+route	GET /v1/watches/:task
+route	GET /v1/web-search
+route	GET /v1/worktrees
+route	GET /v1/worktrees/removal
+route	GET /v1/worktrees/repo
+route	GET /v1/worktrees/trash
+route	GET /v1/writing
+route	input_wait
+route	instructions
+route	lessons_suggest
+route	PATCH /v1/:pluginId/*rest
+route	PATCH /v1/accounts/:id/factors/:factor
+route	PATCH /v1/daemon/update/settings
+route	PATCH /v1/ferrets/:ferretId/agenda-mode
+route	PATCH /v1/ferrets/:ferretId/compact-at
+route	PATCH /v1/ferrets/:ferretId/hypermedia
+route	PATCH /v1/ferrets/:ferretId/lessons
+route	PATCH /v1/ferrets/:ferretId/pack
+route	PATCH /v1/ferrets/:ferretId/queue/:messageId
+route	PATCH /v1/ferrets/:ferretId/terminals/:terminalId
+route	PATCH /v1/ferrets/:ferretId/topics-mode
+route	PATCH /v1/ferrets/:ferretId/work-mode
+route	PATCH /v1/ferrets/agent-control
+route	PATCH /v1/git-accounts/gh-acts
+route	PATCH /v1/grants
+route	PATCH /v1/layouts/current
+route	PATCH /v1/lessons/config
+route	PATCH /v1/loop-settings/:scope
+route	PATCH /v1/pair/devices/:deviceId/grants
+route	PATCH /v1/pair/devices/:deviceId/unlock
+route	PATCH /v1/projects/:id
+route	PATCH /v1/pulls/watch/:project
+route	PATCH /v1/registries/:id
+route	PATCH /v1/registry-installs/machine/:installId
+route	PATCH /v1/registry-installs/project/:installId
+route	PATCH /v1/registry-installs/runtime/:installId
+route	PATCH /v1/registry-items/:itemId/versions/:version
+route	PATCH /v1/registry-links/:linkId
+route	PATCH /v1/registry-members/:memberId
+route	PATCH /v1/security
+route	PATCH /v1/usage/budget
+route	PATCH /v1/usage/pricing
+route	PATCH /v1/warden/config
+route	plugin_tool_call
+route	plugin_tools_list
+route	POST /hooks/github
+route	POST /mcp
+route	POST /oauth/register
+route	POST /oauth/revoke
+route	POST /oauth/token
+route	POST /v1/:pluginId/*rest
+route	POST /v1/account-run
+route	POST /v1/accounts/:id/apart
+route	POST /v1/accounts/:id/archive
+route	POST /v1/accounts/:id/factors
+route	POST /v1/accounts/:id/factors/seed
+route	POST /v1/accounts/:id/factors/seed/:stage/commit
+route	POST /v1/accounts/:id/factors/seed/:stage/confirm-in-app
+route	POST /v1/accounts/:id/merge
+route	POST /v1/accounts/:id/password/change
+route	POST /v1/accounts/:id/password/generate
+route	POST /v1/accounts/:id/password/pending/discard
+route	POST /v1/accounts/:id/password/pending/promote
+route	POST /v1/accounts/:id/rename
+route	POST /v1/accounts/:id/reveal
+route	POST /v1/accounts/:id/sign-in-rules/revoke
+route	POST /v1/accounts/:id/sign-ins
+route	POST /v1/accounts/:id/ssh-key
+route	POST /v1/accounts/:id/ssh-servers
+route	POST /v1/accounts/:id/switch/stage
+route	POST /v1/accounts/:id/unarchive
+route	POST /v1/accounts/export
+route	POST /v1/accounts/imports
+route	POST /v1/accounts/imports/:id/commit
+route	POST /v1/accounts/sign-ins/:signIn/identity-links/:identity/link-again
+route	POST /v1/accounts/sign-ins/:signIn/recipe/proposals/:proposalId
+route	POST /v1/agenda/clear-agents
+route	POST /v1/agenda/notices
+route	POST /v1/agendas
+route	POST /v1/agendas/:id/answer
+route	POST /v1/agendas/:id/promote
+route	POST /v1/agent/config
+route	POST /v1/agent/tools
+route	POST /v1/antigravity/sign-in
+route	POST /v1/antigravity/sign-in/code
+route	POST /v1/board/cards
+route	POST /v1/board/cards/:cardId
+route	POST /v1/board/cards/:cardId/start
+route	POST /v1/board/skip
+route	POST /v1/board/tasks
+route	POST /v1/board/tasks/:taskId
+route	POST /v1/board/tasks/:taskId/answer
+route	POST /v1/board/tasks/:taskId/design/approve
+route	POST /v1/board/tasks/:taskId/design/comments
+route	POST /v1/board/tasks/:taskId/design/comments/:number/drop
+route	POST /v1/board/tasks/:taskId/design/comments/:number/say
+route	POST /v1/board/tasks/:taskId/design/comments/:number/settle
+route	POST /v1/board/tasks/:taskId/design/comments/:number/write
+route	POST /v1/board/tasks/:taskId/design/comments/send
+route	POST /v1/board/tasks/:taskId/design/missing
+route	POST /v1/board/tasks/:taskId/design/read
+route	POST /v1/board/tasks/:taskId/design/withdraw
+route	POST /v1/board/tasks/:taskId/hold
+route	POST /v1/board/tasks/:taskId/spec/approve
+route	POST /v1/board/tasks/:taskId/stage
+route	POST /v1/board/tasks/:taskId/start
+route	POST /v1/board/tasks/:taskId/supersede
+route	POST /v1/board/tasks/:taskId/triage
+route	POST /v1/board/tasks/:taskId/unknown
+route	POST /v1/board/topics/:ask/move
+route	POST /v1/browser/identities/:identity/stop
+route	POST /v1/browser/login
+route	POST /v1/browser/proxy/test
+route	POST /v1/chatgpt-signin/logins/:login/sign-out
+route	POST /v1/chatgpt-signin/logins/:login/welcome-seen
+route	POST /v1/chatgpt-signin/sign-in
+route	POST /v1/chatgpt-signin/sign-in/:flowId
+route	POST /v1/claude-code/update
+route	POST /v1/codex/update
+route	POST /v1/config/confirm
+route	POST /v1/config/confirm-set
+route	POST /v1/config/discard
+route	POST /v1/config/discard-set
+route	POST /v1/connector/grants/:id/revoke
+route	POST /v1/connector/requests/:id/approve
+route	POST /v1/connector/requests/:id/deny
+route	POST /v1/copy-rules
+route	POST /v1/copy-rules/settings/stages
+route	POST /v1/copy-rules/settings/stages/:stage/commit
+route	POST /v1/copy-rules/stages
+route	POST /v1/copy-rules/stages/:stage/bind
+route	POST /v1/copy-rules/stages/:stage/commit
+route	POST /v1/copy-saves/:saveId/decline
+route	POST /v1/copy-saves/:saveId/save
+route	POST /v1/daemon/restart
+route	POST /v1/daemon/update
+route	POST /v1/daemon/update/copies/delete
+route	POST /v1/devices/:worker/:phone/close
+route	POST /v1/devices/:worker/:phone/control
+route	POST /v1/devices/:worker/:phone/open
+route	POST /v1/diagnostics/profile
+route	POST /v1/feed/refresh
+route	POST /v1/ferrets
+route	POST /v1/ferrets/:ferretId/agenda
+route	POST /v1/ferrets/:ferretId/agenda-rules
+route	POST /v1/ferrets/:ferretId/answer
+route	POST /v1/ferrets/:ferretId/apps/:sha256/call
+route	POST /v1/ferrets/:ferretId/attachments
+route	POST /v1/ferrets/:ferretId/attachments/:attachmentId/unlock
+route	POST /v1/ferrets/:ferretId/attachments/uploads
+route	POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/finish
+route	POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces
+route	POST /v1/ferrets/:ferretId/browser
+route	POST /v1/ferrets/:ferretId/chatgpt/token
+route	POST /v1/ferrets/:ferretId/composer
+route	POST /v1/ferrets/:ferretId/console/input
+route	POST /v1/ferrets/:ferretId/conversion-preview
+route	POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss
+route	POST /v1/ferrets/:ferretId/dialog
+route	POST /v1/ferrets/:ferretId/fork
+route	POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form
+route	POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel
+route	POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver
+route	POST /v1/ferrets/:ferretId/input-requests/:requestId/observe
+route	POST /v1/ferrets/:ferretId/input-requests/:requestId/save
+route	POST /v1/ferrets/:ferretId/interrupt
+route	POST /v1/ferrets/:ferretId/job-attachments
+route	POST /v1/ferrets/:ferretId/job-attachments/detach
+route	POST /v1/ferrets/:ferretId/jobs
+route	POST /v1/ferrets/:ferretId/jobs/:jobId/stop
+route	POST /v1/ferrets/:ferretId/mcp/login
+route	POST /v1/ferrets/:ferretId/mcp/login/preview
+route	POST /v1/ferrets/:ferretId/mcp/project
+route	POST /v1/ferrets/:ferretId/mcp/project/preview
+route	POST /v1/ferrets/:ferretId/mcp/repo-files/approve
+route	POST /v1/ferrets/:ferretId/mcp/servers/approve
+route	POST /v1/ferrets/:ferretId/mcp/servers/approve/preview
+route	POST /v1/ferrets/:ferretId/mcp/servers/switch
+route	POST /v1/ferrets/:ferretId/mcp/token
+route	POST /v1/ferrets/:ferretId/move
+route	POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs
+route	POST /v1/ferrets/:ferretId/permission
+route	POST /v1/ferrets/:ferretId/phone-approvals/:approvalId/refuse
+route	POST /v1/ferrets/:ferretId/pin
+route	POST /v1/ferrets/:ferretId/pins
+route	POST /v1/ferrets/:ferretId/processes/:processId/stop
+route	POST /v1/ferrets/:ferretId/rename
+route	POST /v1/ferrets/:ferretId/resume
+route	POST /v1/ferrets/:ferretId/revoke-credential
+route	POST /v1/ferrets/:ferretId/send
+route	POST /v1/ferrets/:ferretId/sends/:sendId/cancel
+route	POST /v1/ferrets/:ferretId/sends/:sendId/enter
+route	POST /v1/ferrets/:ferretId/sends/:sendId/retry
+route	POST /v1/ferrets/:ferretId/settings
+route	POST /v1/ferrets/:ferretId/shared-draft
+route	POST /v1/ferrets/:ferretId/signal
+route	POST /v1/ferrets/:ferretId/stop
+route	POST /v1/ferrets/:ferretId/surfaces/browser/control
+route	POST /v1/ferrets/:ferretId/surfaces/browser/tools
+route	POST /v1/ferrets/:ferretId/surfaces/terminals/control
+route	POST /v1/ferrets/:ferretId/surfaces/terminals/tools
+route	POST /v1/ferrets/:ferretId/terminals
+route	POST /v1/ferrets/:ferretId/unpin
+route	POST /v1/ferrets/:ferretId/waited
+route	POST /v1/ferrets/:id/runtime
+route	POST /v1/ferrets/auto-preview
+route	POST /v1/ferrets/hook-event
+route	POST /v1/gc
+route	POST /v1/git-accounts/:id/backup/restore
+route	POST /v1/git-accounts/:id/keys
+route	POST /v1/git-accounts/:id/repositories/copy
+route	POST /v1/git-accounts/:id/repositories/placement
+route	POST /v1/git-accounts/:id/repositories/refresh
+route	POST /v1/git-accounts/:id/repositories/search
+route	POST /v1/git-accounts/:provider/device
+route	POST /v1/git-accounts/:provider/token
+route	POST /v1/git-accounts/gh/run
+route	POST /v1/git-accounts/ssh/ask
+route	POST /v1/git-accounts/ssh/check
+route	POST /v1/git-accounts/ssh/pushed
+route	POST /v1/hosts/local
+route	POST /v1/layouts
+route	POST /v1/layouts/reset
+route	POST /v1/lessons/proposals/:id
+route	POST /v1/lessons/proposals/:id/apply
+route	POST /v1/lessons/proposals/from-evidence
+route	POST /v1/lessons/run
+route	POST /v1/lessons/scan
+route	POST /v1/lessons/scan/cancel
+route	POST /v1/lessons/scan/estimate
+route	POST /v1/lessons/suggest
+route	POST /v1/links/conversations/keep
+route	POST /v1/logins/:loginId/check
+route	POST /v1/logins/:loginId/model-list/force
+route	POST /v1/logins/:loginId/model-list/refresh
+route	POST /v1/logins/:loginId/test
+route	POST /v1/logins/:loginId/token/code
+route	POST /v1/logins/:loginId/token/start
+route	POST /v1/logins/changes
+route	POST /v1/logins/changes/:changeId/apply
+route	POST /v1/logins/sign-in
+route	POST /v1/logins/sign-in/:flowId
+route	POST /v1/loop-halt
+route	POST /v1/loops
+route	POST /v1/loops/:loopId/edit
+route	POST /v1/loops/:loopId/pause
+route	POST /v1/loops/:loopId/resume
+route	POST /v1/loops/:loopId/stop
+route	POST /v1/loops/:loopId/tighten
+route	POST /v1/machine/agenda
+route	POST /v1/mcp/auth/:component
+route	POST /v1/mcp/auth/:component/refresh
+route	POST /v1/mcp/auth/flows/:flowId
+route	POST /v1/mcp/check
+route	POST /v1/mcp/screens/approve
+route	POST /v1/mcp/screens/read
+route	POST /v1/mcp/screens/switch
+route	POST /v1/mcp/servers
+route	POST /v1/mcp/servers/adopt
+route	POST /v1/mcp/servers/preview
+route	POST /v1/mcp/stored/:name/use
+route	POST /v1/mcp/trust/narrow
+route	POST /v1/mcp/trust/revoke
+route	POST /v1/models/local/refresh
+route	POST /v1/models/refresh
+route	POST /v1/onboarding/reset
+route	POST /v1/onboarding/steps/:plugin/:stepId
+route	POST /v1/onboarding/tools/install
+route	POST /v1/pack/recommend
+route	POST /v1/pack/routing/accept
+route	POST /v1/pack/routing/clean-up
+route	POST /v1/pack/routing/undo
+route	POST /v1/pair/code
+route	POST /v1/pair/redirect
+route	POST /v1/passkeys
+route	POST /v1/passkeys/failure
+route	POST /v1/passkeys/options
+route	POST /v1/passkeys/registration-window
+route	POST /v1/password-changes/:id/answer
+route	POST /v1/plugins/added
+route	POST /v1/plugins/added/:id/approve
+route	POST /v1/plugins/added/:id/command
+route	POST /v1/plugins/added/:id/reject
+route	POST /v1/plugins/switch
+route	POST /v1/projects
+route	POST /v1/projects/:id/archive
+route	POST /v1/projects/:id/files/rescan
+route	POST /v1/projects/:id/move
+route	POST /v1/projects/:id/repos
+route	POST /v1/projects/:id/repos/extra
+route	POST /v1/projects/:id/repos/scan
+route	POST /v1/projects/:id/unarchive
+route	POST /v1/projects/folders
+route	POST /v1/projects/suggestions/dismiss
+route	POST /v1/projects/suggestions/scan
+route	POST /v1/proxies/:name/sign-in
+route	POST /v1/proxies/workers/approve
+route	POST /v1/pulls/:project/:repo/:number/comment
+route	POST /v1/pulls/:project/:repo/:number/enqueue
+route	POST /v1/pulls/:project/:repo/:number/line-comment
+route	POST /v1/pulls/:project/:repo/:number/merge
+route	POST /v1/pulls/:project/:repo/:number/reply
+route	POST /v1/pulls/:project/:repo/:number/resolve
+route	POST /v1/pulls/:project/:repo/:number/review
+route	POST /v1/pulls/:project/:repo/issues/:number/comment
+route	POST /v1/pulls/:project/:repo/issues/:number/task
+route	POST /v1/pulls/:project/:repo/runs/:runId/rerun
+route	POST /v1/push/seen
+route	POST /v1/push/subscriptions
+route	POST /v1/registries
+route	POST /v1/registries/:id/export
+route	POST /v1/registries/:id/items
+route	POST /v1/registries/:id/items/:itemId/versions
+route	POST /v1/registries/:id/items/preview
+route	POST /v1/registry-installs/machine
+route	POST /v1/registry-installs/machine/link-preview
+route	POST /v1/registry-installs/machine/preview
+route	POST /v1/registry-installs/machine/public-preview
+route	POST /v1/registry-installs/project
+route	POST /v1/registry-installs/project/link-preview
+route	POST /v1/registry-installs/project/preview
+route	POST /v1/registry-installs/project/public-preview
+route	POST /v1/registry-installs/runtime
+route	POST /v1/registry-installs/runtime/link-preview
+route	POST /v1/registry-installs/runtime/preview
+route	POST /v1/registry-installs/runtime/public-preview
+route	POST /v1/registry-items/:itemId/versions
+route	POST /v1/registry-items/:itemId/versions/preview
+route	POST /v1/registry-items/quick-add
+route	POST /v1/registry-items/quick-add/undo
+route	POST /v1/registry-links
+route	POST /v1/registry-links/:linkId/copy
+route	POST /v1/registry-links/preview
+route	POST /v1/registry-mcp/offers
+route	POST /v1/registry-pulls/blocked
+route	POST /v1/registry-pulls/withdrawn
+route	POST /v1/registry-shares
+route	POST /v1/registry-site/preview
+route	POST /v1/registry-sites
+route	POST /v1/registry-sites/offers
+route	POST /v1/registry/links/open
+route	POST /v1/registry/links/resume
+route	POST /v1/registry/public/open
+route	POST /v1/relocate/:ferretId/export
+route	POST /v1/relocate/:ferretId/preflight
+route	POST /v1/relocate/exports/:exportId/complete
+route	POST /v1/relocate/exports/release
+route	POST /v1/relocate/imports/:ferretId/start
+route	POST /v1/relocate/offers
+route	POST /v1/relocate/offers/:offerId/begin
+route	POST /v1/relocate/offers/:offerId/cancel
+route	POST /v1/relocate/offers/:offerId/import
+route	POST /v1/relocate/offers/:offerId/preflight
+route	POST /v1/renders
+route	POST /v1/requests/:id/end
+route	POST /v1/requests/:id/later
+route	POST /v1/requests/:id/put-away
+route	POST /v1/restarts
+route	POST /v1/retention/purge
+route	POST /v1/rounds/:task/design
+route	POST /v1/rounds/:task/findings
+route	POST /v1/rounds/:task/rule
+route	POST /v1/rounds/:task/start
+route	POST /v1/rounds/:task/stop
+route	POST /v1/rounds/:task/verdict
+route	POST /v1/runtimes/clone/forget
+route	POST /v1/runtimes/clone/keys
+route	POST /v1/runtimes/clone/review
+route	POST /v1/runtimes/machine/tools/install
+route	POST /v1/runtimes/profiles/preview
+route	POST /v1/runtimes/proposals
+route	POST /v1/runtimes/proposals/:proposalId/apply
+route	POST /v1/search/related
+route	POST /v1/secrets
+route	POST /v1/secrets/:name/keep
+route	POST /v1/secrets/exports/:importId
+route	POST /v1/secrets/imports
+route	POST /v1/secrets/imports/:importId
+route	POST /v1/secrets/reveal
+route	POST /v1/secrets/use
+route	POST /v1/shared/passkeys
+route	POST /v1/shared/passkeys/options
+route	POST /v1/shared/redeem
+route	POST /v1/shared/unlock
+route	POST /v1/shared/unlock/options
+route	POST /v1/shells
+route	POST /v1/shells/:name/build
+route	POST /v1/shells/:name/relock
+route	POST /v1/shells/preview
+route	POST /v1/sign-in-grants/:ask/answer
+route	POST /v1/sign-in-rules/:id/narrow
+route	POST /v1/sign-in-rules/stages
+route	POST /v1/sign-in-rules/stages/:stage/bind
+route	POST /v1/sign-in-rules/stages/:stage/commit
+route	POST /v1/sign-in-rules/stages/:stage/confirm-in-app
+route	POST /v1/sign-in-stops/:id/answer
+route	POST /v1/speedups/:provider/test
+route	POST /v1/ssh-grants/:ask/answer
+route	POST /v1/ssh-plan
+route	POST /v1/step-up
+route	POST /v1/step-up/options
+route	POST /v1/stt/enhance
+route	POST /v1/system/open-url
+route	POST /v1/terminals/close-finished
+route	POST /v1/tidy/close
+route	POST /v1/tidy/plan
+route	POST /v1/tidy/worktrees/:project/clean-merged
+route	POST /v1/tools/installs
+route	POST /v1/tools/need
+route	POST /v1/tools/run
+route	POST /v1/tools/undo
+route	POST /v1/tools/update
+route	POST /v1/tools/use
+route	POST /v1/topics
+route	POST /v1/topics/:id/close
+route	POST /v1/topics/:id/open
+route	POST /v1/unlock
+route	POST /v1/unlock/options
+route	POST /v1/update-door
+route	POST /v1/usage/pricing/sync/apply
+route	POST /v1/usage/pricing/sync/preview
+route	POST /v1/usage/time-zone
+route	POST /v1/voice/engine/cancel
+route	POST /v1/voice/engine/install
+route	POST /v1/voice/kept/:turn/drop
+route	POST /v1/voice/kept/:turn/send
+route	POST /v1/voice/reply-voice/cancel
+route	POST /v1/voice/reply-voice/install
+route	POST /v1/voice/warm
+route	POST /v1/warden/command-overrule
+route	POST /v1/warden/dialog/learn
+route	POST /v1/warden/investigate
+route	POST /v1/warden/jev-key
+route	POST /v1/warden/leave
+route	POST /v1/warden/run
+route	POST /v1/warden/stops/ack
+route	POST /v1/watches/:task
+route	POST /v1/watches/:task/approve
+route	POST /v1/watches/:task/heard
+route	POST /v1/watches/:task/stop
+route	POST /v1/web-search/test
+route	POST /v1/webrtc/offer
+route	POST /v1/workers/key
+route	POST /v1/worktrees
+route	POST /v1/worktrees/adopt
+route	POST /v1/worktrees/move
+route	POST /v1/worktrees/remove
+route	POST /v1/worktrees/restore
+route	POST /v1/worktrees/trash
+route	PUT /v1/:pluginId/*rest
+route	PUT /v1/accounts/:id
+route	PUT /v1/accounts/:id/change-url
+route	PUT /v1/accounts/:id/ssh-servers/:server/pin
+route	PUT /v1/accounts/:id/switch
+route	PUT /v1/accounts/defaults
+route	PUT /v1/accounts/docker-sign-in
+route	PUT /v1/accounts/sign-ins/:signIn
+route	PUT /v1/agendas/:id
+route	PUT /v1/agendas/:id/ticks
+route	PUT /v1/board/projects/:projectId/switch
+route	PUT /v1/board/tasks/:taskId/design
+route	PUT /v1/board/tasks/:taskId/design/parts/:sha
+route	PUT /v1/board/tasks/:taskId/spec
+route	PUT /v1/config/file
+route	PUT /v1/connector
+route	PUT /v1/copy-rules/settings
+route	PUT /v1/ferrets/:ferretId/agenda/:id
+route	PUT /v1/ferrets/:ferretId/fs/file
+route	PUT /v1/git-accounts/:id/backup/:owner
+route	PUT /v1/git-accounts/merge-grants/:ferret
+route	PUT /v1/layouts/current
+route	PUT /v1/layouts/theme
+route	PUT /v1/lessons/global
+route	PUT /v1/projects/:id/accounts
+route	PUT /v1/projects/:id/repo-order
+route	PUT /v1/projects/:id/settings-proposal
+route	PUT /v1/pulls/webhook/:project/:repo
+route	PUT /v1/registries/:id/visibility
+route	PUT /v1/registry-items/:itemId/current
+route	PUT /v1/registry-links/:linkId/version
+route	PUT /v1/registry-mcp/added
+route	PUT /v1/registry-shares/:shareId/new-passkey
+route	PUT /v1/relocate/offers/:offerId/chunks/:index
+route	PUT /v1/secrets/:name/every-terminal
+route	PUT /v1/secrets/:name/limits
+route	PUT /v1/topics/:id
+route	PUT /v1/tunnel
+route	PUT /v1/web-search/setup
+route	PUT /v1/writing
+route	search_work
+route	secret_request
+route	secure_copy
+route	secure_discard
+route	secure_list
+route	secure_paste
+route	sign_in
+route	task_progress
+route	terminal_ask_owner
+route	terminal_close
+route	terminal_list
+route	terminal_open
+route	terminal_read
+route	terminal_request_input
+route	terminal_send
+route	terminal_wait
+route	web_search
+verb	account add
+verb	account apart
+verb	account default rm
+verb	account default set
+verb	account edit
+verb	account factor add
+verb	account factor ls
+verb	account factor rm
+verb	account hint
+verb	account import
+verb	account look-alike
+verb	account ls
+verb	account merge
+verb	account password change
+verb	account password change-url
+verb	account password discard
+verb	account password generate
+verb	account password promote
+verb	account rename
+verb	account rm
+verb	account run
+verb	account site add
+verb	account site edit
+verb	account site ls
+verb	account site recipe approve
+verb	account site recipe clear
+verb	account site recipe decline
+verb	account site recipe set
+verb	account site recipe show
+verb	account site rm
+verb	agenda
+verb	agenda add
+verb	agenda all
+verb	agenda answer
+verb	agenda clear
+verb	agenda dismiss
+verb	agenda doc answer
+verb	agenda doc new
+verb	agenda doc put
+verb	agenda doc show
+verb	agenda done
+verb	agenda guide
+verb	agenda history
+verb	agenda ls
+verb	agenda mode
+verb	agenda open
+verb	agenda patch
+verb	agenda put
+verb	agenda rule add
+verb	agenda rule drop
+verb	agenda rule replace
+verb	agenda rules
+verb	agenda show
+verb	agenda snooze
+verb	agenda unsnooze
+verb	answer
+verb	ask
+verb	attach
+verb	board
+verb	board decisions
+verb	board history
+verb	board join
+verb	board off
+verb	board on
+verb	board plan
+verb	board status
+verb	board trains
+verb	board units
+verb	browser activate-page
+verb	browser back
+verb	browser click
+verb	browser close
+verb	browser close-page
+verb	browser firewall entry
+verb	browser firewall script
+verb	browser firewall timer
+verb	browser firewall unit
+verb	browser firewall verify-unit
+verb	browser forward
+verb	browser goto
+verb	browser login close
+verb	browser login confirm
+verb	browser login start
+verb	browser login status
+verb	browser login stop
+verb	browser navigate
+verb	browser new-page
+verb	browser open
+verb	browser page ask
+verb	browser page check
+verb	browser page click
+verb	browser page close
+verb	browser page console
+verb	browser page control
+verb	browser page dialog
+verb	browser page download
+verb	browser page drag
+verb	browser page emulate
+verb	browser page eval
+verb	browser page handback
+verb	browser page handover
+verb	browser page highlight
+verb	browser page hover
+verb	browser page list
+verb	browser page navigate
+verb	browser page network
+verb	browser page open
+verb	browser page pdf
+verb	browser page press
+verb	browser page read
+verb	browser page screenshot
+verb	browser page scroll
+verb	browser page select
+verb	browser page tabs
+verb	browser page takeover
+verb	browser page type
+verb	browser page upload
+verb	browser page wait
+verb	browser proxy test
+verb	browser read
+verb	browser reload
+verb	browser resize
+verb	browser screenshot
+verb	browser start
+verb	browser status
+verb	browser stop
+verb	browser type
+verb	card
+verb	compact-at
+verb	config check
+verb	config confirm
+verb	config discard
+verb	config guide
+verb	config path
+verb	config schema
+verb	config show
+verb	config status
+verb	config write
+verb	connector
+verb	connector approve
+verb	connector deny
+verb	connector revoke
+verb	connector status
+verb	copy ls
+verb	copy rules add
+verb	copy rules ls
+verb	copy rules profile
+verb	copy rules rm
+verb	daemon audit
+verb	daemon config
+verb	daemon config history
+verb	daemon config ls
+verb	daemon config set
+verb	daemon import
+verb	daemon install
+verb	daemon logs
+verb	daemon name
+verb	daemon profile
+verb	daemon reset
+verb	daemon restart
+verb	daemon security
+verb	daemon security set
+verb	daemon security show
+verb	daemon setup
+verb	daemon simple
+verb	daemon start
+verb	daemon status
+verb	daemon stop
+verb	daemon tunnel
+verb	daemon uninstall
+verb	daemon update
+verb	daemon which
+verb	device grant
+verb	device ls
+verb	device revoke
+verb	doctor
+verb	events
+verb	feed refresh
+verb	feed status
+verb	ferret effort
+verb	ferret model
+verb	ferret move
+verb	fs
+verb	fs cat
+verb	fs changes
+verb	fs diff
+verb	fs index
+verb	fs ls
+verb	gc
+verb	gh
+verb	gh-doctor
+verb	git account add
+verb	git account ls
+verb	git account rm
+verb	git-ssh
+verb	guide
+verb	guide accept
+verb	guide clean-up
+verb	guide inventory
+verb	guide show
+verb	guide undo
+verb	guide write
+verb	harness claude-code hooks add
+verb	harness claude-code hooks edit
+verb	harness claude-code hooks ls
+verb	harness claude-code hooks rm
+verb	harness claude-code hooks show
+verb	harness claude-code settings add
+verb	harness claude-code settings edit
+verb	harness claude-code settings ls
+verb	harness claude-code settings rm
+verb	harness claude-code settings show
+verb	harness claude-code status
+verb	harness claude-code update
+verb	harness codex settings add
+verb	harness codex settings edit
+verb	harness codex settings ls
+verb	harness codex settings rm
+verb	harness codex settings show
+verb	harness codex status
+verb	harness codex update
+verb	history
+verb	history claim
+verb	instructions
+verb	interrupt
+verb	item get
+verb	item ls
+verb	item show
+verb	job attach
+verb	job logs
+verb	job ls
+verb	job run
+verb	job stop
+verb	job wait
+verb	layout list
+verb	layout reset
+verb	layout save
+verb	layout set
+verb	layout show
+verb	layout use
+verb	lesson
+verb	lesson accept
+verb	lesson apply
+verb	lesson categorize
+verb	lesson config
+verb	lesson edit
+verb	lesson global
+verb	lesson global edit
+verb	lesson global remove
+verb	lesson ls
+verb	lesson patch
+verb	lesson reject
+verb	lesson reopen
+verb	lesson run
+verb	lesson scan
+verb	lesson show
+verb	lesson status
+verb	lesson suggest
+verb	link
+verb	link keep
+verb	link preview
+verb	login add
+verb	login budget
+verb	login check
+verb	login disable
+verb	login enable
+verb	login label
+verb	login ls
+verb	login models list
+verb	login models refresh
+verb	login presets
+verb	login rm
+verb	login signin
+verb	login signout
+verb	login test
+verb	login token claude
+verb	logs
+verb	loop edit
+verb	loop halt
+verb	loop list
+verb	loop new
+verb	loop pause
+verb	loop resume
+verb	loop settings
+verb	loop show
+verb	loop stop
+verb	loop tighten
+verb	machine
+verb	machine clone
+verb	machine export
+verb	machine install
+verb	machine set
+verb	mcp add
+verb	mcp check
+verb	mcp edit
+verb	mcp ls
+verb	mcp rm
+verb	mcp serve
+verb	mcp show
+verb	mcp token
+verb	mcp-server
+verb	mcp-server approve
+verb	mcp-server deny
+verb	mcp-server revoke
+verb	mcp-server status
+verb	member forget-key
+verb	member ls
+verb	member rename
+verb	member revoke
+verb	member take
+verb	merge grant
+verb	merge grants
+verb	merge revoke
+verb	model-set add
+verb	model-set edit
+verb	model-set ls
+verb	model-set rm
+verb	model-set show
+verb	name
+verb	new
+verb	notify
+verb	onboard
+verb	onboard mcp import
+verb	onboard mcp scan
+verb	onboard mcp signin
+verb	onboard mcp status
+verb	onboard mcp test
+verb	onboard reset
+verb	onboard status
+verb	pack
+verb	pair
+verb	passkey
+verb	passkey window
+verb	pin add
+verb	pin edit
+verb	pin ls
+verb	pin rm
+verb	plugin add
+verb	plugin check
+verb	plugin inspect
+verb	plugin list
+verb	plugin logs
+verb	plugin ls
+verb	plugin new
+verb	plugin off
+verb	plugin on
+verb	plugin remove
+verb	plugin rm
+verb	plugin show
+verb	pr logs
+verb	pr status
+verb	profile build
+verb	profile edit
+verb	profile list
+verb	profile ls
+verb	profile rm
+verb	profile show
+verb	profiles
+verb	project add
+verb	project archive
+verb	project list
+verb	project ls
+verb	project move
+verb	project remove
+verb	project show
+verb	project status
+verb	project unarchive
+verb	proxies
+verb	ps
+verb	purge
+verb	queue
+verb	queue cancel
+verb	queue edit
+verb	recommend
+verb	registry add
+verb	registry create
+verb	registry default
+verb	registry describe
+verb	registry export
+verb	registry install
+verb	registry installs
+verb	registry link
+verb	registry ls
+verb	registry public
+verb	registry publish
+verb	registry rename
+verb	registry rm
+verb	registry share
+verb	registry shares
+verb	registry site
+verb	registry uninstall
+verb	registry unshare
+verb	registry versions
+verb	registry withdraw
+verb	remote list
+verb	remote revoke
+verb	rename
+verb	render
+verb	render check
+verb	render guide
+verb	reply
+verb	request end
+verb	request ls
+verb	restart
+verb	resume
+verb	rm
+verb	round design
+verb	round finding
+verb	round rule
+verb	round show
+verb	round start
+verb	round status
+verb	round stop
+verb	round verdict
+verb	rules add
+verb	rules ls
+verb	rules narrow
+verb	rules renew
+verb	rules resume
+verb	rules rm
+verb	rules widen
+verb	runtime add
+verb	runtime disable
+verb	runtime enable
+verb	runtime link
+verb	runtime ls
+verb	runtime rename
+verb	runtime rm
+verb	runtime scan
+verb	runtime set
+verb	runtime show
+verb	runtimes
+verb	search
+verb	secret
+verb	secret keep
+verb	secret limits
+verb	secret ls
+verb	secret rm
+verb	secret set
+verb	secret use
+verb	send
+verb	session
+verb	session pin
+verb	session revoke-credential
+verb	session unpin
+verb	setting find
+verb	setting set
+verb	setting show
+verb	setup
+verb	shell add
+verb	shell build
+verb	shell ls
+verb	shell nix
+verb	shell relock
+verb	shell rm
+verb	shell show
+verb	show sign-in
+verb	signal
+verb	skill add
+verb	skill edit
+verb	skill ls
+verb	skill rm
+verb	skill show
+verb	ssh-plan
+verb	start
+verb	status
+verb	statusline
+verb	stop
+verb	stop cascade
+verb	stop children
+verb	stop label
+verb	stop orphan
+verb	stream
+verb	task adopt
+verb	task answer
+verb	task approve
+verb	task assign
+verb	task block
+verb	task claim
+verb	task clarify
+verb	task comments
+verb	task depend
+verb	task design
+verb	task drop
+verb	task edit
+verb	task file
+verb	task focus
+verb	task link
+verb	task loop
+verb	task merge-gate
+verb	task mode
+verb	task new
+verb	task note
+verb	task order
+verb	task patch
+verb	task progress
+verb	task refile
+verb	task reparent
+verb	task show
+verb	task skip
+verb	task spec
+verb	task stage
+verb	task supersede
+verb	task triage
+verb	task unblock
+verb	task undepend
+verb	task unknown
+verb	terminal ask
+verb	terminal close
+verb	terminal control
+verb	terminal handback
+verb	terminal handover
+verb	terminal list
+verb	terminal open
+verb	terminal read
+verb	terminal send
+verb	terminal slots
+verb	terminal takeover
+verb	terminal wait
+verb	theme list
+verb	theme use
+verb	tidy
+verb	tool add
+verb	tool ls
+verb	tool need
+verb	tool rm
+verb	tool run
+verb	tool search
+verb	tool show
+verb	tool undo
+verb	tool update
+verb	tool use
+verb	topic agenda answer
+verb	topic agenda new
+verb	topic agenda put
+verb	topic agenda show
+verb	topic autonomy
+verb	topic close
+verb	topic items
+verb	topic ls
+verb	topic mode
+verb	topic move
+verb	topic new
+verb	topic open
+verb	topic pin
+verb	topic put
+verb	topic show
+verb	topic split
+verb	topic tasks
+verb	topic unpin
+verb	transcript
+verb	tunnel
+verb	tunnel off
+verb	tunnel on
+verb	tunnel status
+verb	update
+verb	update check
+verb	usage
+verb	usage spend
+verb	voice
+verb	voice enhance
+verb	wait
+verb	warden ack
+verb	warden dialog learn
+verb	warden stops
+verb	watch approve
+verb	watch heard
+verb	watch show
+verb	watch start
+verb	watch stop
+verb	words
+verb	worktree
+verb	worktree add
+verb	worktree adopt
+verb	worktree check
+verb	worktree fork
+verb	worktree list
+verb	worktree ls
+verb	worktree remove
+verb	worktree restore
+verb	worktree rm
+verb	worktree trash
+verb	worktrees
+verb	writing
+verb	writing reset
+verb	writing set

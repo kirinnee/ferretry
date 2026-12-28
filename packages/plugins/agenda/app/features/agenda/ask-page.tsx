@@ -43,6 +43,7 @@ import {
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
+import { useSuccessor } from '../../hooks/use-successor.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { answerWordsKey, failureWords, useGiveAnswer } from '../../hooks/use-give-answer.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
@@ -56,7 +57,7 @@ import type { PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteApproved, noteLater } from '../../lib/answered-notice.ts';
-import { closedWord } from '../../lib/closed-words.ts';
+import { closedLine, closedWord } from '../../lib/closed-words.ts';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
@@ -135,7 +136,7 @@ import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
-import { askFormFor, askFromOf } from './ask-renderers.tsx';
+import { askFormFor, askFromOf, contextStandsFirst } from './ask-renderers.tsx';
 import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { OVERVIEW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
@@ -329,6 +330,8 @@ export function AskPage({
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
+  // An item the program closed for a new one (a watch whose command changed) offers a press to the new item.
+  const successor = useSuccessor(runtime, subject);
   // THE ONE CARD: when the ask's own card stands on this page (Vault's host holds the ask on screen), its words are the title and
   // the list's fixed sentences around it ("A secure entry is waiting…", "What it is for…", "Answer it in its input form") are not drawn.
   const onPage = useRequestHeld(daemon, id);
@@ -920,7 +923,9 @@ export function AskPage({
             onPress: () => press(answer),
           }));
   const need = shown === undefined ? undefined : needOf(shown);
-  const background = shown === undefined || owned || agenda ? undefined : backgroundOf(shown.context);
+  const contextFirst = open && owned && shown !== undefined && contextStandsFirst(shown);
+  const background =
+    shown === undefined || (owned && !contextFirst) || agenda ? undefined : backgroundOf(shown.context);
   const where = tabs.tabs.filter(isWhereTab);
   /** Every part once: words that stand in the title or in a part above are not drawn again (`saidOnce`). */
   // A CLOSED secure entry says only what is true: it is closed. The list's fixed sentence ("A secure entry is waiting: open it to
@@ -1592,6 +1597,9 @@ export function AskPage({
   /** What I need from you, over its answers; what a yes that allows something rests on stands right before it. */
   const needCards = (
     <>
+      {contextFirst && once.background !== undefined ? (
+        <AskSection docKey={`agenda:${id}:context`} label="Background" part="background" text={once.background} whole />
+      ) : null}
       {basisFirst && once.basis !== undefined ? (
         <AskSection allows={allows} docKey={`agenda:${id}:basis`} label="Based on" part="basis" text={once.basis} />
       ) : null}
@@ -1695,10 +1703,16 @@ export function AskPage({
               {who}
             </p>
           ) : null}
-          {!open && (!yours || approvedStays !== null) ? (
+          {/* An item that gave way to a new one says why even where the owner's card above already says "Closed" (a card with its own part). */}
+          {!open && (!yours || approvedStays !== null || closedLine(subject) !== closedWord(subject)) ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
-              {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
+              {approvedStays === null ? closedLine(subject) : `Approved: ${approvedStays}`}
             </p>
+          ) : null}
+          {!open && successor !== undefined && onItem !== undefined ? (
+            <button className="kt-btn" data-ask-successor="" onClick={() => onItem(successor)} type="button">
+              Open the new item
+            </button>
           ) : null}
           {/* What the item says about its answer's delivery ("<name> is stopped, so your answer waits ..."): the daemon derives it, the page only draws it. */}
           {!open && shown?.delivery !== undefined ? (
@@ -1869,7 +1883,7 @@ export function AskPage({
                   />
                 </ItemRound>
               )}
-              {readyRound !== undefined || once.background === undefined ? null : (
+              {readyRound !== undefined || contextFirst || once.background === undefined ? null : (
                 <AskSection
                   allows={allows}
                   docKey={`agenda:${id}:context`}

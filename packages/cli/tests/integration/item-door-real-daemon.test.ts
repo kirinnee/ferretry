@@ -67,6 +67,23 @@ describe('fy agenda add --file / show --yaml / put --file, as a ferret, on a rea
     id = (found as RegExpExecArray)[1] as string;
   });
 
+  it('the old fields sent past `fy`, to the item route itself, are refused by name and nothing is written', async () => {
+    const as = { authorization: `Bearer ${daemon.tokenOf('g1')}` };
+    const before = (await daemon.call('GET', '/v1/ferrets/g1/agenda', undefined, as)).text;
+    const sent = await daemon.call(
+      'POST',
+      '/v1/agendas',
+      { item: { kind: 'choice', title: 'Region', premise: 'A relay ships Friday', context: 'Two regions are near' } },
+      { ...as, 'x-fy-request-id': crypto.randomUUID() },
+    );
+    expect(sent.status, sent.text).toBe(400);
+    expect(sent.text).toContain('type');
+    expect(sent.text).toMatch(/kind|premise/u);
+    const after = (await daemon.call('GET', '/v1/ferrets/g1/agenda', undefined, as)).text;
+    const items = (text: string): unknown => (JSON.parse(text) as { items: unknown }).items;
+    expect(items(after)).toEqual(items(before));
+  });
+
   it('show --yaml gives the ferret the ITEM file (type, steps, etag), not the old shape', async () => {
     const out = await daemon.fy('g1', ['agenda', 'show', id, '--yaml']);
     expect(out.code, out.err).toBe(0);

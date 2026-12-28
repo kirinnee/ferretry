@@ -132,7 +132,12 @@ describe('the switch (PUT /v1/connector)', () => {
 
   test('a switch-on the config judge holds for the owner is a refusal with its sentence, and nothing opens', async () => {
     const w = world({ publicUrl: 'https://mcp.example.com', port: 7487 });
-    w.config.next = { kind: 'held', etag: 'e', id: 'h1', sentences: ['Turns the Claude connector on.'] };
+    w.config.next = {
+      kind: 'held',
+      etag: 'e',
+      id: 'h1',
+      sentences: ['Turns the MCP server on, so an AI app can reach your ferrets.'],
+    };
     const result = await w.service.change({ enabled: true }, 'device:d1');
     expect(result.ok).toBe(false);
     expect((result as { message: string }).message).toContain('waiting for your confirmation');
@@ -239,7 +244,7 @@ describe('the redirect URIs the owner allowed apply live, and the boot notice sa
 
   test('over the tunnel the notice says so, with no listener named', () => {
     expect(world({ enabled: true }).service.bootNotice()).toBe(
-      'connector on, served over the built-in tunnel once it has a hostname',
+      'MCP server on, served over the built-in tunnel once it has a hostname',
     );
   });
 });

@@ -248,23 +248,23 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
 
   if (title === '') {
     warnings.push(
-      `no title: fix it with \`show <id> --yaml\` → \`patch <id> --file\`, setting \`title\` ("<what this is about>") — a few plain words, under ${AGENDA_PUSH_TITLE_LENGTH} characters; it is the notification heading`,
+      `no title: fix it with \`show <id> --yaml\` → \`put <id> --file\`, setting \`title\` ("<what this is about>") — a few plain words, under ${AGENDA_PUSH_TITLE_LENGTH} characters; it is the notification heading`,
     );
   } else if (title.length > AGENDA_PUSH_TITLE_LENGTH) {
     warnings.push(
-      `title is ${title.length} characters; keep it under ${AGENDA_PUSH_TITLE_LENGTH} so a lock screen shows it whole: what the item is about, not the question (--title)`,
+      `title is ${title.length} characters; keep it under ${AGENDA_PUSH_TITLE_LENGTH} so a lock screen shows it whole: what the item is about, not the question`,
     );
   }
 
   if (ask.length > AGENDA_ASK_TARGET_LENGTH) {
     warnings.push(
-      `ask is ${ask.length} characters; keep it to about ${AGENDA_ASK_TARGET_LENGTH}: a short title of the one question or action, answer first; move the detail to --body (or --context)`,
+      `ask is ${ask.length} characters; keep it to about ${AGENDA_ASK_TARGET_LENGTH}: a short title of the one question or action, answer first; move the detail to a tab (or to \`context\`)`,
     );
   }
 
   if (isDecision(item) && isBlank(item.premise) && isBlank(item.context)) {
     warnings.push(
-      'a reader opening this cold cannot tell what is going on — add premise points (the situation, one bullet each) at the top of `context`, then the facts around it: fix it with `show <id> --yaml` → `patch <id> --file`',
+      'a reader opening this cold cannot tell what is going on — add premise points (the situation, one bullet each) at the top of `context`, then the facts around it: fix it with `show <id> --yaml` → `put <id> --file`',
     );
   }
 
@@ -322,7 +322,7 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
   if (unexplainedLinks.length > 0) {
     const names = unexplainedLinks.map(entry => entry.label ?? entry.target);
     warnings.push(
-      `links without a meaning (${quoted(names)}): say what ${names.length === 1 ? 'it is' : 'each is'}, in plain words — best inside the sentence it belongs to, [what it is](address), or as --link "label=target=meaning"`,
+      `links without a meaning (${quoted(names)}): say what ${names.length === 1 ? 'it is' : 'each is'}, in plain words — best inside the sentence it belongs to, [what it is](address)`,
     );
   }
 
@@ -371,7 +371,7 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
   const sections = sectionCount(body);
   if (body.length > AGENDA_MIXED_BODY_LENGTH && sections >= AGENDA_MIXED_BODY_SECTIONS) {
     warnings.push(
-      `the body has ${String(sections)} sections in ${String(body.length)} characters: if they are different kinds (steps, status, results…), give each its own entry under \`tabs\` (fix it with \`show <id> --yaml\` → \`patch <id> --file\`); keep a continuous report, where each part builds on the last, as one tab`,
+      `the body has ${String(sections)} sections in ${String(body.length)} characters: if they are different kinds (steps, status, results…), give each its own entry under \`tabs\` (fix it with \`show <id> --yaml\` → \`put <id> --file\`); keep a continuous report, where each part builds on the last, as one tab`,
     );
   }
   return warnings;

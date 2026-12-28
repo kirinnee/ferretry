@@ -1,0 +1,161 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "agentControl": {
+        "additionalProperties": false,
+        "properties": {
+          "browsers": {
+            "type": "boolean"
+          },
+          "ferretrySettings": {
+            "type": "boolean"
+          },
+          "files": {
+            "type": "boolean"
+          },
+          "pageScripts": {
+            "type": "boolean"
+          },
+          "terminals": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "fleet": {
+        "additionalProperties": false,
+        "properties": {
+          "cpuPercent": {
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          "cpuWeight": {
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "memoryHigh": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "memoryMax": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "swapMax": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "tasksMax": {
+            "anyOf": [
+              {
+                "maximum": 4194304,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "const": "infinity",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ionice": {
+        "type": "boolean"
+      },
+      "perFerret": {
+        "additionalProperties": false,
+        "properties": {
+          "cpuPercent": {
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          "cpuWeight": {
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "interactiveCpuWeight": {
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "memoryHigh": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "memoryMax": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "tasksMax": {
+            "anyOf": [
+              {
+                "maximum": 4194304,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "const": "infinity",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "limits.yaml",
+  "x-kind": "file"
+}

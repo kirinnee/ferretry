@@ -25,31 +25,25 @@ const read = (verb: GrammarName, ...raw: string[]) => readVerb(verb, typed(...ra
 
 describe('an item verb reads the words as they were typed', () => {
   test('keeps the order of the words around several switches', () => {
-    expect(read('add', '--todo', 'First', '--json', 'Second')).toMatchObject({
+    expect(read('put', '--json', 'A1', '--json', '--file', 'f.yaml')).toMatchObject({
       ok: true,
-      args: ['First', 'Second'],
-      flags: { todo: true, json: true },
+      args: ['A1'],
+      flags: { json: true, file: 'f.yaml' },
     });
   });
 
   test('a value flag takes the next word whatever it looks like, and `=` and the short spelling work', () => {
-    expect(read('add', 'Ask', '--title', '-dash-start')).toMatchObject({ ok: true, flags: { title: '-dash-start' } });
-    expect(read('add', 'Ask', '--title=Equals')).toMatchObject({ ok: true, flags: { title: 'Equals' } });
-    expect(read('add', 'Ask', '-t', 'Short')).toMatchObject({ ok: true, flags: { title: 'Short' } });
+    expect(read('done', 'A1', '--note', '-dash-start')).toMatchObject({ ok: true, flags: { note: '-dash-start' } });
+    expect(read('done', 'A1', '--note=Equals')).toMatchObject({ ok: true, flags: { note: 'Equals' } });
+    expect(read('done', 'A1', '-n', 'Short')).toMatchObject({ ok: true, flags: { note: 'Short' } });
   });
 
-  test('repeats of a list flag keep every value in order', () => {
-    expect(read('add', 'Ask', '--premise', 'one', '--premise', 'two')).toMatchObject({
-      ok: true,
-      flags: { premise: ['one', 'two'] },
-    });
+  test('a flag given twice counts as it was given last', () => {
+    expect(read('done', 'A1', '--note', 'one', '--note', 'two')).toMatchObject({ ok: true, flags: { note: 'two' } });
   });
 
   test('everything after -- is a word, even one that looks like a flag', () => {
-    expect(read('add', '--', '--json', 'is', 'text')).toMatchObject({
-      ok: true,
-      args: ['--json', 'is', 'text'],
-    });
+    expect(read('dismiss', '--', '--json')).toMatchObject({ ok: true, args: ['--json'] });
   });
 });
 
@@ -79,7 +73,7 @@ describe('nothing a verb was given is ignored', () => {
   });
 
   test('a value flag with no value, and a switch given one, are refused', () => {
-    expect(read('add', 'Ask', '--title')).toMatchObject({ ok: false });
+    expect(read('done', 'A1', '--note')).toMatchObject({ ok: false });
     expect(read('ls', '--json=maybe')).toMatchObject({ ok: false });
   });
 

@@ -19,11 +19,11 @@ export interface TopicsSubsystem {
 
 type Call = Parameters<RouteHandler>[0];
 
-/** The topic's ask id in the path (`A12`, or `^A12` as a person types it). */
+/** The topic's ask id in the path (`A12`). */
 const pathTopic = (call: Call): string => {
-  const raw = pathParameter(call, 'ask', 'topic').replace(/^\^/u, '');
+  const raw = pathParameter(call, 'ask', 'topic');
   const parsed = AskIdTextSchema.safeParse(raw.toUpperCase());
-  if (!parsed.success) throw new ApiError(400, 'the topic in the path is not an ask id like A12', 'invalid');
+  if (!parsed.success) throw new ApiError(400, 'the topic in the path is not a number like A12', 'invalid');
   return parsed.data;
 };
 
@@ -47,10 +47,9 @@ export function topicRoutes(topics: TopicsSubsystem): {
     },
     'GET /v1/board/work/decisions': async call => {
       const raw = queryValue(call.request, 'topic');
-      const named =
-        raw === undefined || raw === '' ? undefined : AskIdTextSchema.safeParse(raw.replace(/^\^/u, '').toUpperCase());
+      const named = raw === undefined || raw === '' ? undefined : AskIdTextSchema.safeParse(raw.toUpperCase());
       if (named !== undefined && !named.success)
-        throw new ApiError(400, 'the topic is not an ask id like A12: ?topic=A12', 'invalid');
+        throw new ApiError(400, 'the topic is not a number like A12: ?topic=A12', 'invalid');
       return await answer(async () => await topics.decisions(named?.data));
     },
   };

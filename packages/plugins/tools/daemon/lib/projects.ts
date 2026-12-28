@@ -25,7 +25,7 @@ export async function resolveProject(directory: ProjectDirectory, reference: str
   if (named.length > 1)
     throw new ToolsRefused(
       409,
-      `${String(named.length)} projects are named ${reference}; name one by its id (fy project ls)`,
+      `${String(named.length)} projects are named ${reference}; name one by its id (fy project list)`,
     );
   throw new ToolsRefused(404, `no project ${reference}; register it first, or name one of: ${names(projects)}`);
 }

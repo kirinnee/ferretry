@@ -192,3 +192,25 @@ describe('what the owner wrote later', () => {
     expect(askedLater(other, after('more'), 100)).toBe(other);
   });
 });
+
+describe('a done nobody heard: whether its ferret only answered a question', () => {
+  it('should say yes, no, or that the conversation cannot be read, which is no answer', async () => {
+    expect(await world(first(), [his, read, said]).subject.wasPlainAnswer('solo')).toBe(true);
+    expect(await world(first(), [his, edit, said]).subject.wasPlainAnswer('solo')).toBe(false);
+    expect(await world(first(), [], { tail: async () => undefined }).subject.wasPlainAnswer('solo')).toBe('unread');
+    const broken = async () => await Promise.reject(new Error('no journal'));
+    expect(await world(first(), [], { tail: broken }).subject.wasPlainAnswer('solo')).toBe('unread');
+  });
+
+  it('should not read a conversation for a task that is work already', async () => {
+    const tail = async () => await Promise.reject(new Error('nobody asks'));
+    expect(await world(first({ ask: AGENT_ASK }), [], { tail }).subject.wasPlainAnswer('solo')).toBe(false);
+  });
+
+  it('should keep a task in sight when the live turn cannot be read', async () => {
+    const { subject, state } = world(first(), [], { tail: async () => undefined });
+    await subject.turnEnded('solo');
+    expect(state.task.visibility).toBe('public');
+    expect(await subject.isPlainAnswer('solo')).toBe(false);
+  });
+});

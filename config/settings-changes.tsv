@@ -1,0 +1,3 @@
+# Settings files a person wrote that changed form ON PURPOSE (scripts/validate/settings-files.ts). One line per file, never deleted.
+# id: as the program says (config/settings-files/<id>.json minus .json). now: ONE sentence naming the new way, which a source of the program must hold and print.
+id	now

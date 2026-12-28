@@ -159,7 +159,7 @@ export class FleetGateway {
       {
         method: 'POST',
         path: `/v1/ferrets/${encodeURIComponent(id)}/stop`,
-        body: { reason: `stopped from the Claude connector (${this.grantId})` },
+        body: { reason: `stopped by an app over the MCP server (${this.grantId})` },
       },
       StopResultSchema,
     );
@@ -303,7 +303,7 @@ export class FleetGateway {
   }
 
   private async call(call: DelegateRequest): Promise<DelegateResponse> {
-    if (!(await this.serving())) throw new ToolFailure('The connector is switched off.', { refused: true });
+    if (!(await this.serving())) throw new ToolFailure('The MCP server is switched off.', { refused: true });
     let answer: DelegateResponse;
     try {
       answer = await this.delegate.call({ grant: this.grantId }, call);

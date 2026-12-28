@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { chmod, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { type RealDaemon, bootRealDaemon } from '../support/daemon.ts';
+import { type RealDaemon, bootRealDaemon, SEEDED_FERRET } from '../support/daemon.ts';
 import { systemPickedPort } from '../support/system-picked-port.ts';
 import { DEAD_CONNECTION_TEXT } from '../../daemon/lib/oauth/model.ts';
 
@@ -118,7 +118,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       for (let wait = 0; wait < 30 && !listening; wait++) {
         const answered =
           (await fetch(`${originOf(candidate)}/oauth/authorize/wait`).catch(() => undefined))?.status === 400;
-        if (answered) listening = ((await daemon.fy(['connector', '--json'])).json as { enabled: boolean }).enabled;
+        if (answered) listening = ((await daemon.fy(['mcp-server', '--json'])).json as { enabled: boolean }).enabled;
         if (!listening) await Bun.sleep(100);
       }
       if (listening) {
@@ -142,7 +142,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     const html = await (await fetch(waitUrl)).text();
     const code = /<strong class="code">([A-Z0-9]{3}-[A-Z0-9]{3})<\/strong>/u.exec(html)?.[1] ?? '';
     expect(code).not.toBe('');
-    const approved = await daemon.fy(['connector', 'approve', code]);
+    const approved = await daemon.fy(['mcp-server', 'approve', code]);
     expect(approved.code, approved.err).toBe(0);
     const callback = new URL((await fetch(waitUrl, { redirect: 'manual' })).headers.get('location') ?? '');
     await transport.finishAuth(callback.searchParams.get('code') ?? '');
@@ -184,54 +184,56 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(out).toEqual({ text: 'session e2e-lead has no transcript this daemon can prove is its own', isError: true });
   });
 
-  // An item is listed by its short `--title` (owner, 2026-12-23); its ask (the words of `fy agenda add`) stands beside it.
+  // An item is listed by its short `title` (owner, 2026-12-23); what it is about stands beside it.
   const REGION_ASK = 'Which region should the relay use?';
   const REGION_TITLE = 'Region choice';
+  const REGION_ABOUT = 'The relay needs a home.';
+  const NOTES_ABOUT = 'The notes of the Friday release.';
   const NOTES_TITLE = 'Release notes';
 
-  test('the agenda: a seeded ask is read whole, its secrets masked, then snoozed and answered', async () => {
-    // A real vault value, and an ask a real ferret raised that carries it, a session token, a device token and a digest.
+  const raise = async (name: string, item: Readonly<Record<string, unknown>>) => {
+    const file = join(project, name);
+    await writeFile(file, JSON.stringify(item));
+    return await daemon.fyAs('e2e-lead', ['agenda', 'add', '--file', file, '--json']);
+  };
+
+  test('the agenda: an item is seen by its title and subject, its secrets masked; answer and snooze are refused, openly', async () => {
+    // A real vault value, and two items a real ferret raised that carry it, a session token, a device token and a digest.
     expect((await daemon.call('POST', '/v1/secrets', { name: 'E2E_VAULT_VALUE', value: VAULT_VALUE })).status).toBe(
       200,
     );
-    const added = await daemon.fyAs('e2e-lead', [
-      'agenda',
-      'add',
-      'Which region should the relay use?',
-      '--title',
-      REGION_TITLE,
-      '--premise',
-      `The relay ships Friday; token ${SESSION_TOKEN} was printed by mistake`,
-      '--context',
-      `device ${DEVICE_TOKEN}; digest ${DIGEST}; value ${VAULT_VALUE}`,
-      '--option',
-      'eu-west',
-      '--option',
-      'us-east',
-      '--ferret',
-      'e2e-lead',
-      '--json',
-    ]);
+    const added = await raise('region.yaml', {
+      type: 'choice',
+      newTopic: REGION_TITLE,
+      title: REGION_TITLE,
+      about: `${REGION_ABOUT} token ${SESSION_TOKEN}, device ${DEVICE_TOKEN}`,
+      context:
+        'The relay lets a phone reach this computer. It is new, and it ships on Friday, so its region comes first.',
+      where: 'The relay is built.',
+      need: REGION_ASK,
+      tabs: 'not-needed',
+      options: [{ label: 'eu-west' }, { label: 'us-east' }],
+      recommended: 'eu-west',
+      why: 'It is the nearest one.',
+      after: 'I set the relay up there.',
+    });
     expect(added.code, added.err).toBe(0);
-    const note = await daemon.fyAs('e2e-lead', [
-      'agenda',
-      'add',
-      'Read the notes',
-      '--title',
-      NOTES_TITLE,
-      '--todo',
-      '--premise',
-      'Friday release',
-      '--context',
-      'Read them once',
-      '--ferret',
-      'e2e-lead',
-      '--json',
-    ]);
+    const note = await raise('notes.yaml', {
+      type: 'todo',
+      newTopic: NOTES_TITLE,
+      title: NOTES_TITLE,
+      about: `${NOTES_ABOUT} digest ${DIGEST}, value ${VAULT_VALUE}`,
+      context: 'The release goes out on Friday. Its notes are written, and nobody but me has read them until now.',
+      where: 'The notes are ready.',
+      need: 'Read the notes once.',
+      tabs: 'not-needed',
+      steps: [{ id: 'read', text: 'Read the notes' }],
+      after: 'I send the release out.',
+    });
     expect(note.code, note.err).toBe(0);
 
     const list = await call('list_attention');
-    expect(list.text).toContain(REGION_ASK);
+    expect(list.text).toContain(`${REGION_TITLE} — ${REGION_ABOUT}`);
     const idOf = (title: string) =>
       new RegExp(`\\^(A\\d+) — from E2e-lead — ${title.replaceAll('?', '\\?')}`, 'u').exec(list.text)?.[1] ?? '';
     const region = idOf(REGION_TITLE);
@@ -239,27 +241,83 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(region).not.toBe('');
     const whole = await call('get_attention', { item: region });
     expect(whole.isError, whole.text).toBe(false);
+    const second = await call('get_attention', { item: notes });
+    expect(second.isError, second.text).toBe(false);
     // The raw board DOES hold them (the owner's own read is the daemon's, unmasked), so the masking below is the connector's work.
-    const raw = (await daemon.call('GET', `/v1/ferrets/e2e-lead/agenda/${region}`)).text;
-    for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST]) expect(raw).toContain(secret);
+    const rawOf = async (id: string) => (await daemon.call('GET', `/v1/ferrets/e2e-lead/agenda/${id}`)).text;
+    const raw = `${await rawOf(region)}\n${await rawOf(notes)}`;
+    for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) expect(raw).toContain(secret);
     // The e2e that matters: no credential shape, digest or Vault value reaches Claude, whichever door it leaves by.
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) {
       expect(whole.text, secret.slice(0, 6)).not.toContain(secret);
+      expect(second.text, secret.slice(0, 6)).not.toContain(secret);
       expect(list.text).not.toContain(secret);
     }
-    expect(whole.text).toContain(REGION_ASK);
-
+    // The four masked places are SEEN, in a field that is given out: a value that is missing was masked, not left out with its field.
+    expect(whole.text).toContain(`${REGION_ABOUT} token [redacted], device [redacted]`);
+    expect(second.text).toContain(`${NOTES_ABOUT} digest [redacted], value [redacted`);
+    // TODAY that is all Claude can do with an item of the new form: its need, context, options and tabs do not come, and an answer or a
+    // snooze is refused with the reason and changes nothing. Round 24 turns these lines (read whole, answer, snooze).
+    expect(whole.text).not.toContain(REGION_ASK);
     const snoozed = await call('snooze_attention', { item: region, duration: '2h' });
+    expect(snoozed.isError, snoozed.text).toBe(true);
+    expect(snoozed.text).toContain(`${region} is an agenda`);
+    const answered = await call('answer_attention', { item: notes, answer: 'read it' });
+    expect(answered.isError, answered.text).toBe(true);
+    expect(answered.text).toContain(`${notes} is an agenda`);
+    const after = (await call('list_attention')).text;
+    expect(after).toContain(REGION_TITLE);
+    expect(after).toContain(NOTES_TITLE);
+  }, 60_000);
+
+  test('the agenda: an item from before is still read by its title and question, its secrets masked, then snoozed and answered', async () => {
+    // As the old command sent it: a home that was updated still holds such items.
+    const before = async (title: string, asked: Readonly<Record<string, unknown>>) => {
+      const sent = await daemon.call(
+        'POST',
+        `/v1/ferrets/${SEEDED_FERRET}/agenda`,
+        {
+          action: 'add',
+          source: 'agent-raised',
+          sourceRef: null,
+          subject: title,
+          title,
+          kind: 'reply',
+          howToResolve: 'Answer this item on the agenda (it records who answered).',
+          ask: { kind: 'open-question' },
+          ...asked,
+        },
+        { authorization: `Bearer ${daemon.ferretToken}`, 'x-fy-request-id': crypto.randomUUID() },
+      );
+      expect(sent.status, sent.text).toBe(200);
+    };
+    await before('Badge colour', {
+      why: `Which colour? token ${SESSION_TOKEN}, device ${DEVICE_TOKEN}`,
+      premise: 'The badge ships Friday',
+      context: 'Two colours are near',
+    });
+    await before('Badge notes', { why: 'Read the notes', premise: 'Friday release', context: 'Read them once' });
+    const list = (await call('list_attention')).text;
+    const idOf = (title: string) => new RegExp(`\\^(A\\d+) — [^\\n]*${title}`, 'u').exec(list)?.[1] ?? '';
+    const colour = idOf('Badge colour');
+    const whole = await call('get_attention', { item: colour });
+    expect(whole.isError, whole.text).toBe(false);
+    expect(whole.text).toContain('Which colour? token [redacted], device [redacted]');
+    for (const secret of [SESSION_TOKEN, DEVICE_TOKEN]) {
+      expect(whole.text, secret.slice(0, 6)).not.toContain(secret);
+      expect(list).not.toContain(secret);
+    }
+    const snoozed = await call('snooze_attention', { item: colour, duration: '2h' });
     expect(snoozed.isError, snoozed.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain(REGION_TITLE);
     const open = await daemon.call('GET', '/v1/agenda/open');
     const parked = JSON.parse(open.text) as { sessions: { items: { id: string; parked?: { reason: string } }[] }[] };
-    const item = parked.sessions.flatMap(session => session.items).find(entry => entry.id === region);
+    const item = parked.sessions.flatMap(session => session.items).find(entry => entry.id === colour);
     expect(item?.parked?.reason).toBe('snoozed');
-
-    const answered = await call('answer_attention', { item: notes, answer: 'read it' });
+    const answered = await call('answer_attention', { item: idOf('Badge notes'), answer: 'read it' });
     expect(answered.isError, answered.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain(NOTES_TITLE);
+    const after = (await call('list_attention')).text;
+    expect(after).not.toContain('Badge colour');
+    expect(after).not.toContain('Badge notes');
   }, 60_000);
 
   test('send_to_ferret, restart_ferret, stop_ferret and spawn_ferret go through the real routes, and the journal names the connector', async () => {
@@ -368,8 +426,8 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
   });
 
   test('the owner revokes the grant: the next call is a 401 that says how to reconnect', async () => {
-    const grants = (await daemon.fy(['connector', '--json'])).json as { grants: { id: string }[] };
-    const revoked = await daemon.fy(['connector', 'revoke', grants.grants[0]?.id ?? '']);
+    const grants = (await daemon.fy(['mcp-server', '--json'])).json as { grants: { id: string }[] };
+    const revoked = await daemon.fy(['mcp-server', 'revoke', grants.grants[0]?.id ?? '']);
     expect(revoked.code, revoked.err).toBe(0);
     const answer = await fetch(mcpUrl(), {
       method: 'POST',

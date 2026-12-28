@@ -1,0 +1,23 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "brokenAfter": {
+        "default": 3,
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "maxProbes": {
+        "default": 4,
+        "maximum": 8,
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "watch.yaml",
+  "x-kind": "file"
+}

@@ -127,9 +127,10 @@ export default implementDaemon(manifest, {
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
       zone,
-      // Rounds are in use while Loops contributes its live round ferrets through `board.round-roles` (the same question as the gate of a skipped review asks): only then is a make spec refused for what the rounds cannot read.
+      // A plan is written for its task, not for a loop, and is never refused for one. While Loops is on it is put in order, so a loop started later reads the plan the owner said yes to.
       rounds: {
-        inUse: () => ctx.hooks.contributions(RoundRoles).length > 0,
+        inUse: () => false,
+        readable: () => ctx.hooks.contributions(RoundRoles).length > 0,
         repositoryOf: projectRepository(() => ctx.uses.projects.current(), kernel),
       },
     });
@@ -291,9 +292,17 @@ export default implementDaemon(manifest, {
       },
     });
     kernel.jobs.add({
+      id: 'board-missed-done',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.missed.look();
+      },
+    });
+    kernel.jobs.add({
       id: 'board-sweep',
       schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
       run: async signal => {
+        await world.missed.through();
         await world.sweepTick(signal);
       },
     });
@@ -310,6 +319,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A task whose done was missed is not given to another ferret.
+        await world.missed.through();
         // A ferret that runs again gets what the owner decided meanwhile.
         await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);

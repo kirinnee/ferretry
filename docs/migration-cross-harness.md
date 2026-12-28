@@ -5,7 +5,7 @@ Ferretry does this by **converting** the conversation into the other harness's o
 model is involved: the conversion is a pure rewrite, checked by the target CLI before anything switches.
 
 - **PWA:** Actions › **Move to Codex…** (or **Move to Claude…**). The sheet shows a preview first.
-- **CLI:** `fy migrate <id> --agent <codex-or-claude runtime> --convert`. Add `--preview` to see the
+- **CLI:** `fy ferret move <id> --agent <codex-or-claude runtime> --convert`. Add `--preview` to see the
   preview and change nothing.
 - **API:** `POST /v1/ferrets/:ferretId/conversion-preview` `{agent, model?}` for the preview; the move is the
   ordinary `POST /v1/ferrets/:ferretId/move` with `conversation: "convert"`

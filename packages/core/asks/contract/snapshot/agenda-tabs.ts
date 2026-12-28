@@ -110,7 +110,7 @@ export const applyAgendaTabEdits = (
   let tabs: AgendaTab[] = [...(current ?? [])];
   for (const edit of edits) {
     if (/^(?:main|body)$/iu.test(edit.tab) || agendaTabNameProblem(edit.tab)?.includes('fixed tab') === true)
-      return { ok: false, problem: 'the main tab is --where-file and the full picture is --body-file, not a tab edit' };
+      return { ok: false, problem: 'the main tab and the full picture are fields of their own, not a tab edit' };
     const at = findAgendaTab(tabs, edit.tab);
     if (edit.remove === true) {
       if (at < 0) return { ok: false, problem: `there is no tab "${edit.tab}" to remove` };
@@ -120,7 +120,7 @@ export const applyAgendaTabEdits = (
     let index = at;
     if (index < 0) {
       if (edit.body === undefined)
-        return { ok: false, problem: `there is no tab "${edit.tab}": a new tab needs its words (--tab-file)` };
+        return { ok: false, problem: `there is no tab "${edit.tab}": a new tab needs its words` };
       const nameProblem = agendaTabNameProblem(edit.tab);
       if (nameProblem !== undefined) return { ok: false, problem: nameProblem };
       tabs = [

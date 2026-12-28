@@ -73,7 +73,7 @@ const fakeAsks = () => {
   return { port: port as unknown as ItemsAsks, items, raised, state };
 };
 
-export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } = {}) => {
+export const itemsRig = () => {
   const asks = fakeAsks();
   const world = {
     watches: new Map<string, WatchFacts>(),
@@ -85,14 +85,10 @@ export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } =
     rosterComplete: true,
     tellOk: true,
     asksOff: false,
-    watchApprovalOnAgenda: options.watchApprovalOnAgenda ?? true,
   };
   const told: { ferret: string; sendId: string; message: string }[] = [];
   const warnings: string[] = [];
   const items = new OwnerItems({
-    get watchApprovalOnAgenda() {
-      return world.watchApprovalOnAgenda;
-    },
     asks: () => (world.asksOff ? undefined : asks.port),
     watches: {
       waiting: async () =>

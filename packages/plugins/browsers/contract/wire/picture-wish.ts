@@ -31,8 +31,9 @@ export const pictureWayOf = (carrier: 'direct' | 'webrtc' | 'tunnel' | 'relay' |
 /** The pictures a second the choice comes to on this way. */
 export const picturesAtSecond = (mode: PictureMode, way: PictureWay): number => {
   if (mode === 'save') return MIN_PICTURES_A_SECOND;
-  if (mode === 'sharp') return ORDINARY_PICTURES_A_SECOND;
-  return way === 'fast' ? MAX_PICTURES_A_SECOND : ORDINARY_PICTURES_A_SECOND;
+  // Only Smooth asks for more than the ordinary 15 (and only on a fast way): the cost of 30 a second is not measured for Automatic.
+  if (mode === 'smooth' && way === 'fast') return MAX_PICTURES_A_SECOND;
+  return ORDINARY_PICTURES_A_SECOND;
 };
 
 /** The message the viewer sends for a choice on a way. */

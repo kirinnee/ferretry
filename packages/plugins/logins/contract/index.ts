@@ -527,6 +527,7 @@ export const LOGINS_AUDIT = {
   loginTest: 'secrets.used:login-test',
   changeStage: 'fleet.configured:propose',
   changeApply: 'fleet.configured:apply',
+  changeDiscard: 'fleet.configured:discard',
   tokenStart: 'fleet.configured:token-start',
   tokenCode: 'fleet.configured:token-code',
 } as const;

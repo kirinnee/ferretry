@@ -17,7 +17,7 @@ interface Scheduled {
 }
 
 /** `restartMoves`: a restart stops the cast first, which moves its epoch, as the worker's own does. */
-function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {}) {
+function rig({ restartMoves = false, pace = 0 }: { readonly restartMoves?: boolean; readonly pace?: number } = {}) {
   const epochs = new Map<string, number>([['p1', 1]]);
   const timers: Scheduled[] = [];
   const restarts: string[] = [];
@@ -32,6 +32,7 @@ function rig({ restartMoves = false }: { readonly restartMoves?: boolean } = {})
       if (restartMoves) epochs.set(id, (epochs.get(id) ?? 0) + 1);
     },
     epoch: id => epochs.get(id),
+    pace: () => pace,
     usedUp: id => usedUp.push(id),
     queue: (id, work) => {
       const next = (queues.get(id) ?? Promise.resolve()).then(work);
@@ -69,6 +70,20 @@ describe('asking a cast for a fresh frame after the guard withheld one', () => {
     await fire();
 
     should(restarts).deepEqual(['p1']);
+  });
+
+  it('should wait two paces and a margin for a cast paced slowly, and never less than it always waited', () => {
+    // A page that moves at 5 a second sends its next good frame after 200 ms: the first ask waits for 450
+    const slow = rig({ pace: 200 });
+    slow.rearm.withheld(PAGE, 'p1', 1);
+    should(slow.timers.map(timer => timer.milliseconds)).deepEqual([450]);
+    // The ordinary pace of 66 ms is under the 250 it always waited, and so is no pace at all
+    const ordinary = rig({ pace: 66 });
+    ordinary.rearm.withheld(PAGE, 'p1', 1);
+    should(ordinary.timers.map(timer => timer.milliseconds)).deepEqual([250]);
+    const none = rig();
+    none.rearm.withheld(PAGE, 'p1', 1);
+    should(none.timers.map(timer => timer.milliseconds)).deepEqual([250]);
   });
 
   it('should not restart a cast whose pending ask was cancelled by a frame going out or the viewer leaving', async () => {

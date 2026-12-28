@@ -86,6 +86,15 @@ const record = (version: number, texts: readonly string[], over: Partial<DesignR
   ...over,
 });
 const request = (id: string) => ({ caller: 'ferret:lead', id, asked: { id } });
+/**
+ * Why something was refused: the sentence, and the cause behind it. Never `expect(…).rejects` here: while Bun waits inside that it may hear no
+ * answer of the database's thread, and what comes is the end of the wait, which reads like any other refusal.
+ */
+const refusal = async (asked: Promise<unknown>): Promise<string> =>
+  await asked.then(
+    () => 'not refused',
+    (error: Error & { detail?: string }) => `${error.message}: ${error.detail ?? ''}`,
+  );
 
 test('a damaged file is the designs’ alone: the Board does not stop for it', () => {
   for (const file of [DesignsDbFile, DesignPartsState]) expect(file.onDamaged).toHaveProperty('narrower');
@@ -147,9 +156,13 @@ describe('versions', () => {
     const world = await rig();
     await send(world, C1, 'one');
     await world.store.add(C1, record(1, ['one']), [], request('r1'));
-    await expect(
-      world.store.add(C1, record(2, ['one', 'gone']), [{ version: 1, from: 'waits', to: 'older' }], request('r2')),
-    ).rejects.toThrow();
+    const second = world.store.add(
+      C1,
+      record(2, ['one', 'gone']),
+      [{ version: 1, from: 'waits', to: 'older' }],
+      request('r2'),
+    );
+    expect(await refusal(second)).toContain('nothing was written');
     expect((await world.store.rows(C1)).map(row => [row.version, row.state])).toEqual([[1, 'waits']]);
   });
   test('more parts than one statement names', async () => {
@@ -225,7 +238,9 @@ describe('parts', () => {
     expect(await world.store.held(C2, [sha])).toEqual([]);
     expect(await world.store.part(C1, sha)).toBeUndefined();
     expect(new TextDecoder().decode(await world.store.bytes(C1, sha))).toBe('one');
-    await expect(world.store.bytes(C2, sha)).rejects.toThrow('cannot be read');
+    expect(await refusal(world.store.bytes(C2, sha))).toContain(
+      'cannot be read on this computer right now: C2 has no design part',
+    );
     await world.store.add(C1, record(1, ['one']), [], request('r1'));
     expect((await world.store.part(C1, sha))?.part.kind).toBe('page');
     expect(await world.store.part(C2, sha)).toBeUndefined();
@@ -235,9 +250,13 @@ describe('parts', () => {
     const sha = await send(world, C1, 'one');
     await world.store.add(C1, record(1, ['one']), [], request('r1'));
     await writeFile(join(world.folder, sha), 'another text');
-    await expect(world.store.part(C1, sha)).rejects.toThrow('cannot be read');
+    expect(await refusal(world.store.part(C1, sha))).toContain(
+      `cannot be read on this computer right now: the file of design part ${sha} was changed`,
+    );
     await rm(join(world.folder, sha));
-    await expect(world.store.part(C1, sha)).rejects.toThrow('cannot be read');
+    expect(await refusal(world.store.part(C1, sha))).toContain(
+      `cannot be read on this computer right now: the file of design part ${sha} is gone`,
+    );
     await send(world, C1, 'one');
     expect(new TextDecoder().decode((await world.store.part(C1, sha))?.bytes)).toBe('one');
   });
@@ -345,7 +364,7 @@ test('a state this build does not know is unreadable, never guessed at', async (
     () => 'read',
     (error: Error & { detail?: string }) => `${error.message}: ${error.detail ?? ''}`,
   );
-  expect(said).toContain('cannot be read');
+  expect(said).toContain('has a state this build does not know');
 });
 
 test('a part of a kind this build does not know, and a version whose words are no JSON, are unreadable too', async () => {

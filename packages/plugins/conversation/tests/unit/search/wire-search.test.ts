@@ -46,10 +46,10 @@ describe('the search query', () => {
     expect(parse({ q: 'x', state: 'half' }).success).toBe(false);
   });
 
-  test('keeps a topic whole: <ferret>/<ask id>, or the bare id read upper-case without its sigil', () => {
+  test('keeps a topic whole: <ferret>/<ask id>, or the bare id read upper-case; the sign of an item names no topic', () => {
     expect(parse({ q: 'x', topic: 'lead/a12' })).toMatchObject({ success: true, data: { topic: 'lead/A12' } });
-    expect(parse({ q: 'x', topic: '^a12' })).toMatchObject({ success: true, data: { topic: 'A12' } });
-    expect(parse({ q: 'x', topic: '!A12' })).toMatchObject({ success: true, data: { topic: 'A12' } });
+    expect(parse({ q: 'x', topic: 'a12' })).toMatchObject({ success: true, data: { topic: 'A12' } });
+    for (const topic of ['^A12', '!A12', '&A12']) expect(parse({ q: 'x', topic }).success).toBe(false);
     expect(parse({ q: 'x', topic: 'F12' }).success).toBe(false);
     expect(parse({ q: 'x', topic: 'lead/' }).success).toBe(false);
   });
