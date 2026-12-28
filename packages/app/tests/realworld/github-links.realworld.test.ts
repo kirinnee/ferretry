@@ -109,6 +109,39 @@ describe('links to GitHub in the chat', () => {
     }));
 });
 
+describe('the red check of a pull request', () => {
+  for (const [width, scheme] of [
+    [1280, 'dark'],
+    [1280, 'light'],
+    [390, 'dark'],
+    [390, 'light'],
+  ] as const)
+    it(`leads to its job, the end of its log in view, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        await open(page, run.goto, CHAT, scheme);
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        await page.getByRole('tab', { name: /^CI/u }).first().click();
+        await press(page, `${HOME}/actions/runs/1002/job/5`, '[data-ci-job="5"] [data-ci-log-ready]');
+        const line = (words: string) => page.locator('[data-ci-log-line]', { hasText: words }).first();
+        await line('The pump test ended with exit code 1.').waitFor({ timeout: 20_000 });
+        // Its box stands at the end: the last line is inside the box's own window.
+        const inBox = await line('The pump test ended').evaluate(row => {
+          const box = row.closest('section[tabindex]')?.getBoundingClientRect();
+          const own = row.getBoundingClientRect();
+          return box !== undefined && own.top >= box.top - 1 && own.bottom <= box.bottom + 1;
+        });
+        expect(inBox).toBe(true);
+        await run.shot(page, `${String(width)}-${scheme}-log`);
+        await page.locator('[data-ci-log-search]').first().fill('no water');
+        await page.keyboard.press('Enter');
+        await page.locator('[data-ci-log-here] mark').waitFor({ timeout: 10_000 });
+        await run.shot(page, `${String(width)}-${scheme}-search`);
+        // Nothing pushes the page sideways.
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+});
+
 describe('the same link in an item, a topic and a task', () => {
   for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40', '/d/ws/task/F12'])
     it(`${path} opens our page, and Back leads there again`, () =>
