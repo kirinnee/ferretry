@@ -267,6 +267,9 @@ describe('who made it survives a restart', () => {
     await second.settle();
     expect(second.fake.asks).toHaveLength(1);
     expect(second.raiser.about({ path: 'logins/b.yaml', etag: 'e-b' }).set).toBe('f-wren');
+    // Read back from the file, the claim does not say what waited before it: not alone any more, so the window keeps its line in sight.
+    expect(first.raiser.about({ path: 'logins/b.yaml', etag: 'e-b' }).alone).toBe(true);
+    expect(second.raiser.about({ path: 'logins/b.yaml', etag: 'e-b' }).alone).toBeUndefined();
   });
 
   test('a sweep that fails half way and runs again does not end the open item it already kept', async () => {

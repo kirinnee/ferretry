@@ -56,6 +56,14 @@ export const UNKNOWN_AUTHOR =
 /** The one line in sight (not folded) about what No also does; the whole sentence stands under Details. */
 export const NO_ALSO_TAKES_BACK = 'No also takes back everything else saved in this file since.';
 
+/**
+ * Whether the card KNOWS that nothing else is in the waiting version: only the daemon can say so (`alone`: its claim of this write is
+ * known and nothing waited in the file when it began). Who made the edit is no proof: a ferret may have written over the person's own save
+ * or another ferret's edit, and the person's own save may sit over another of theirs. Without the word (an older daemon, a restart) the
+ * line stands in sight.
+ */
+const knowsNoLaterChange = (pending: ConfigPending): boolean => pending.alone === true;
+
 /** What the card says when the change moved after it was first shown. */
 export const EDITED_WORDS =
   'This change was edited since you opened it. Look at it again before you decide: Allow and No stay off until you do.';
@@ -173,9 +181,11 @@ export function HeldChangeCard({
           I have looked at the change as it is now
         </Button>
       ) : null}
-      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
-        {NO_ALSO_TAKES_BACK}
-      </p>
+      {knowsNoLaterChange(pending) ? null : (
+        <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
+          {NO_ALSO_TAKES_BACK}
+        </p>
+      )}
       <details className="min-w-0" data-held-change-details="">
         <summary className="cursor-pointer text-cell text-fg-muted">Details</summary>
         <div className="mt-2 flex flex-col gap-2">
