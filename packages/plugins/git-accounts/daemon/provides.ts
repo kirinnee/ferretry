@@ -8,6 +8,7 @@ export function gitAccountsProvides(
   service: GitAccountsService,
   keyService: ProjectKeyService,
   agents: KeyAgents,
+  looks?: () => 'on' | 'ask' | 'off' | 'unknown',
 ): GitAccountsApi {
   return {
     list: () => service.list(),
@@ -20,5 +21,12 @@ export function gitAccountsProvides(
     recordKeys: (account, keys) => service.recordKeys(account, keys),
     agentSocket: (account, project) => keyService.agentSocket(account, project),
     knownHostsFile: () => agents.knownHostsFile(),
+    lookSetting: async () => {
+      try {
+        return looks?.() ?? 'unknown';
+      } catch {
+        return 'unknown';
+      }
+    },
   };
 }

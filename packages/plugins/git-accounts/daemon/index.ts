@@ -9,6 +9,7 @@ import {
   GitAccountsConfigSchema,
   isGpgKey,
   keptHere,
+  settingOf,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
@@ -404,7 +405,11 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           });
           overrides.booted?.(booting);
         },
-        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
+        provides: {
+          gitAccounts: gitAccountsProvides(service, keyService, agents, () =>
+            settingOf('read', ghRulesFrom(kernel.config).rows),
+          ),
+        },
       };
     },
   });

@@ -37,7 +37,11 @@ export interface GithubReader {
   read(
     target: string,
     signal: AbortSignal,
+    /** The ferret whose project the read goes through. */
+    lead: FerretId,
   ): Promise<Result<{ readonly text: string; readonly value?: number }, string>>;
+  /** Whether a watch on this target may begin without a yes: the person's setting lets it read and the repository is the lead's project's own. Absent: never. */
+  own?(target: string, lead: FerretId): Promise<boolean>;
 }
 
 export interface ProbeDeps {
@@ -185,7 +189,7 @@ export class ProbeRunner {
         case 'file':
           return await this.file(approved, probe, signal, finish);
         case 'github':
-          return await this.github(probe, signal, finish);
+          return await this.github(probe, signal, finish, approved.lead);
       }
     } catch {
       // Whatever went wrong inside the runner (a root that refuses, a spawn that throws) is a failed probe, never a crash.
@@ -337,9 +341,10 @@ export class ProbeRunner {
     probe: Probe,
     signal: AbortSignal,
     finish: (status: Observation['status'], rest?: Omit<Observation, 'at' | 'status'>) => ProbeRun,
+    lead: FerretId,
   ): Promise<ProbeRun> {
     if (this.deps.github === undefined) return finish('error');
-    const read = await this.deps.github.read(probe.target, signal);
+    const read = await this.deps.github.read(probe.target, signal, lead);
     if (!read.ok) return finish('error');
     return finish(
       'ok',

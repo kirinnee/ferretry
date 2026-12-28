@@ -115,6 +115,7 @@ function renderWatch(row: WatchRow): string {
     `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
     ...(row.messagesToday === undefined ? [] : [`messages: ${messagesWords(row)}`]),
     `digest: ${row.digest}`,
+    ...(row.note === undefined ? [] : [`note: ${printable(row.note)}`]),
   ];
   for (const check of row.recent.slice(0, 5))
     lines.push(`  ${check.tickAt}  ${check.outcome}  ${printable(check.reason)}`);

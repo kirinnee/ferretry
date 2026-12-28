@@ -1,0 +1,83 @@
+/**
+ * THE GITHUB PROBE: "how are the checks of this pull request" (point 176, second part). A READ of the project's own repository through Ferretry's linked
+ * account, by Pulls (`ciRuns`): one rate budget, no new poller, no `gh`, no key in the watch. The target is `owner/repo#12`.
+ *
+ *  - ONLY THE PROJECT'S OWN REPOSITORY: Pulls resolves the repository through the lead's project and answers `unknown` for any other, so a pull request of another
+ *    repository is never read here (and a start that cannot read it asks the owner).
+ *  - WHAT THE PERSON CHOSE, READ EACH TIME: the "Read repositories" row of the GitHub table (`Pulls.lookSetting`): `on` reads, anything else does not.
+ *  - "DONE" ONLY ON WHOLE EVIDENCE: `unknown` is an error and never a change; an EMPTY list is "not yet"; the head's short sha stands in the text, so a new push
+ *    is another head and an old head's green is not the answer.
+ *  - WORDS OF STRANGERS: the names of checks come from whoever opened the pull request and never go into the text: only OUR words and counts do.
+ */
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import { err, ok, type Result } from '@ferretry/std';
+import type { GithubReader } from './probes.ts';
+
+const TARGET = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,8})$/u;
+
+export const parseGithubTarget = (
+  target: string,
+): { readonly owner: string; readonly name: string; readonly pr: number } | undefined => {
+  const found = TARGET.exec(target);
+  return found === null ? undefined : { owner: found[1] as string, name: found[2] as string, pr: Number(found[3]) };
+};
+
+export interface GithubReaderDeps {
+  readonly pulls: () => Pick<PullsApi, 'ciRuns' | 'lookSetting'> | undefined;
+  readonly board: () => Pick<BoardApi, 'projectOf'> | undefined;
+}
+
+/** The text of one read: our words and numbers only. */
+export const checksText = (
+  target: string,
+  sha: string,
+  checks: readonly { readonly status: string }[],
+): { readonly text: string; readonly state: 'not yet' | 'pending' | 'failed' | 'passed' } => {
+  const count = (...statuses: string[]): number => checks.filter(check => statuses.includes(check.status)).length;
+  const failed = count('failed', 'cancelled');
+  const pending = count('queued', 'running');
+  const passed = count('passed', 'skipped');
+  const state = checks.length === 0 ? 'not yet' : failed > 0 ? 'failed' : pending > 0 ? 'pending' : 'passed';
+  return {
+    state,
+    text: `checks of ${target} on head ${sha.slice(0, 7)}: ${String(passed)} passed, ${String(failed)} failed, ${String(pending)} not done\nstate: ${state}`,
+  };
+};
+
+export const githubReader = (deps: GithubReaderDeps): GithubReader => {
+  const project = async (lead: FerretId): Promise<string | undefined> => {
+    try {
+      const id = await deps.board()?.projectOf?.(lead);
+      return id === undefined || id === 'unfiled' ? undefined : id;
+    } catch {
+      return undefined;
+    }
+  };
+  const read = async (
+    target: string,
+    lead: FerretId,
+  ): Promise<Result<{ readonly text: string; readonly state: string }, string>> => {
+    const parsed = parseGithubTarget(target);
+    if (parsed === undefined) return err('a github target is owner/repo#12 (a pull request)');
+    const pulls = deps.pulls();
+    if (pulls === undefined) return err('Pulls is not running');
+    // What the person chose, read now and never remembered: anything but "on" reads nothing.
+    if ((await pulls.lookSetting?.()) !== 'on')
+      return err('the GitHub settings do not let a ferret read without a question now');
+    const id = await project(lead);
+    if (id === undefined) return err('the lead has no project to read through');
+    const runs = await pulls.ciRuns(id, { owner: parsed.owner, name: parsed.name }, { pr: parsed.pr });
+    if (runs.kind !== 'read') return err('the checks could not be read as a whole');
+    return ok(checksText(target, runs.sha, runs.checks));
+  };
+  return {
+    read: async (target, _signal, lead) => {
+      const answer = await read(target, lead);
+      return answer.ok ? ok({ text: answer.value.text }) : err(answer.error);
+    },
+    // Whether this start may begin at once: the setting says `on` and the repository is the project's own (a whole read of it answers).
+    own: async (target, lead) => (await read(target, lead)).ok,
+  };
+};

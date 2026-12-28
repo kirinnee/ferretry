@@ -157,6 +157,12 @@ export interface GitAccountsApi {
   agentSocket(account: GitAccountId, project: string): Promise<string | undefined>;
   /** A `known_hosts` file pinning GitHub's published host keys (`GITHUB_HOST_KEYS`), for `UserKnownHostsFile`. */
   knownHostsFile(): Promise<string>;
+  /**
+   * Additive (Loops' watches that start without a yes): what the person chose, in the GitHub table, for ferrets READING repositories (the row `read`, the one
+   * that also lets `gh pr checks` go) at THIS moment, read from the file in effect and never cached: `on` (no question), `ask`, `off`, or `unknown` when it cannot be
+   * read. Names no repository and holds no value that is secret. Never throws.
+   */
+  lookSetting?(): Promise<'on' | 'ask' | 'off' | 'unknown'>;
 }
 export const GitAccountsPort = definePort<GitAccountsApi>('git-accounts');
 

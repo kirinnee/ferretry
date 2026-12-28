@@ -11,7 +11,10 @@ import { seconds } from '@ferretry/std';
 import { ok } from '@ferretry/std';
 import type { BoardApi, TaskId } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import type { WatchSpec } from '../../../contract/index.ts';
+import { githubReader } from './github-reader.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
 import { leadStandingOf } from '../lead-standing.ts';
@@ -83,6 +86,8 @@ export function buildWatches(input: {
   readonly asks: () => Pick<AsksApiV2, 'readTopic'> | undefined;
   /** The Runtimes plugin: what the lead's runtime lets it run unasked (point 176). Off: nothing runs unasked, so every watch asks. */
   readonly runtimes: () => RuntimesApi | undefined;
+  /** Pulls: the checks of a pull request and the person's setting for reading GitHub. Off: a github watch asks. */
+  readonly pulls: () => Pick<PullsApi, 'ciRuns' | 'lookSetting'> | undefined;
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
@@ -96,6 +101,7 @@ export function buildWatches(input: {
       return sent.ok;
     },
   };
+  const github = githubReader({ pulls: input.pulls, board: input.board });
   // The probe runner asks the timer (built below) before every launch: a late reference, set once the timer exists.
   let stillApproved: (approved: ApprovedWatch, folder: string) => Promise<boolean> = async () => false;
   const runner = new ProbeRunner({
@@ -105,7 +111,7 @@ export function buildWatches(input: {
     // Without Terminals there is no limits slice to offer: the command runs as given (still sealed, still bounded).
     place: async (ferret, command) => (await input.placement()?.place(ferret, command)) ?? ok(command),
     work: ferret => kernel.roots.root('work', { ferret }),
-    github: undefined,
+    github,
   });
   const folderOf = (lead: FerretId): string | undefined => {
     const folder = kernel.roots.root('work', { ferret: lead }).resolve('');
@@ -123,8 +129,13 @@ export function buildWatches(input: {
    * The lead's own mode, read NOW from its runtime's agent permissions: `skip` runs any command unasked and without a sandbox of its own (Claude's
    * bypass mode, Codex's `never` with full access). Auto, any other mode, a ferret without a named runtime, a runtime that cannot be read: `ask`.
    */
-  const leadMode = async (lead: FerretId): Promise<'free' | 'ask' | 'unknown'> => {
+  const leadMode = async (lead: FerretId, spec: WatchSpec): Promise<'free' | 'ask' | 'unknown'> => {
     try {
+      // A read of GitHub through Ferretry's account needs no shell and no sandbox: the PERSON's setting for reading is the question, not the ferret's mode.
+      if (spec.probe.kind === 'github') {
+        const looks = await input.pulls()?.lookSetting?.();
+        return looks === 'on' ? 'free' : looks === 'ask' || looks === 'off' ? 'ask' : 'unknown';
+      }
       const runtimes = input.runtimes();
       const record = await ferrets.get(lead);
       if (runtimes === undefined || record === undefined || record.runtime === undefined) return 'unknown';
@@ -183,7 +194,7 @@ export function buildWatches(input: {
       return view !== undefined && (view.owner === ferret || view.assignee === ferret);
     },
     clock: kernel.clock,
-    github: undefined,
+    github,
     resolveFerret: reference => ferrets.resolve(reference),
     folderOf,
     abort: task => timer.abort(task),

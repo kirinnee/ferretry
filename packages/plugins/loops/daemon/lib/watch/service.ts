@@ -26,7 +26,16 @@ import {
 } from '../../../contract/index.ts';
 import { callerKey, type LoopCaller } from '../caller.ts';
 import { BARRED } from '../../../contract/watch-wire.ts';
-import { type Asker, approvalHolds, bindingDigest, endsWithin, mayApprove, mayStartAlone } from './approval.ts';
+import {
+  type Asker,
+  approvalHolds,
+  bindingDigest,
+  endsWithin,
+  GH_HINT,
+  mayApprove,
+  mayStartAlone,
+  namesGh,
+} from './approval.ts';
 import type { WatchSpec } from '../../../contract/index.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
@@ -55,7 +64,7 @@ export interface WatchServiceDeps {
    * Whether this ferret's own mode runs any command unasked, read NOW: `free` only when its runtime's agent permissions are `skip` (no
    * question, no sandbox). Auto, every other mode and a mode that cannot be read are `ask`: the watch then asks the owner once.
    */
-  readonly leadMode: (lead: FerretId) => Promise<'free' | 'ask' | 'unknown'>;
+  readonly leadMode: (lead: FerretId, spec: WatchSpec) => Promise<'free' | 'ask' | 'unknown'>;
   /**
    * Whether this task is the ferret's own (the Board's rule for who may move it: the task's owner or its assignee). A ferret starts a watch alone only on
    * a task that is its own: another ferret's task, or the owner's, asks. A Board that cannot be read is no.
@@ -140,7 +149,10 @@ export class WatchService {
     if (!mayStartAlone(spec)) return false;
     if (!endsWithin(spec, this.deps.clock.nowMs(), SELF_START_DAYS)) return false;
     if ((await this.deps.store.countSelf(lead)) >= SELF_START_LIMIT) return false;
-    return (await this.deps.leadMode(lead).catch(() => 'unknown' as const)) === 'free';
+    // A github probe is a read the PERSON's setting allows and that needs no sandbox: the lead's own mode is not the question there, but the repository must be the project's own.
+    if (spec.probe.kind === 'github' && !(await this.deps.github?.own?.(spec.probe.target, lead).catch(() => false)))
+      return false;
+    return (await this.deps.leadMode(lead, spec).catch(() => 'unknown' as const)) === 'free';
   }
 
   /**
@@ -359,6 +371,7 @@ export class WatchService {
         canProve: report.canProve && row.approvedBy !== 'self',
       }))(windowState(row.spec, this.deps.clock.now(), row.stats)),
       ...(row.approvedBy === 'self' ? { startedAlone: true } : {}),
+      ...(row.state === 'active' && row.approvedDigest === null && namesGh(row.spec) ? { note: GH_HINT } : {}),
       messagesToday: (await this.deps.store.messages(task, this.deps.clock.nowMs() - DAY_MS)).told,
       recent: [...(await this.deps.store.recent(task, RECENT))],
     };
