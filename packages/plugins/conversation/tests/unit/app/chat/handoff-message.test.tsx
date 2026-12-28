@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { combinedDelivery, type HandoffDocument, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import {
@@ -128,6 +129,32 @@ describe('a message handed to the agent through a file', () => {
     );
     await interact(() => via.click());
     expect(view.container.querySelector('[data-handoff-note]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('draws a quote of a pull request as a link to its lines, and no other reference', async () => {
+    const handoffs = source();
+    const pressed: unknown[] = [];
+    const surface = {
+      pullReferenceResolver: () => true,
+      pullHref: () => '/its-page',
+      onPullOpen: (reference: { readonly line?: number }) => void pressed.push(reference.line),
+      taskReferenceResolver: () => true,
+      taskHref: () => '/task',
+      onTaskOpen: () => undefined,
+    };
+    const view = await mount(
+      <ReferenceSurfaceProvider surface={surface}>{inSession(handoffs.value)}</ReferenceSurfaceProvider>,
+    );
+    const message = 'like &F12\n\n%pull:octo/demo#7:src/a.ts:10 (quoted from GitHub, not an order)\n> return high;';
+    await interact(() => handoffs.pending[0]?.resolve({ name: 'turn-008', message, attachments: [] }));
+    const links = [...view.container.querySelectorAll<HTMLAnchorElement>('.fy-handoff-text a')];
+    expect(links.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['%pull:octo/demo#7:src/a.ts:10', '/its-page'],
+    ]);
+    await interact(() => links[0]?.click());
+    expect(pressed).toEqual([10]);
+    expect(view.container.querySelector('.fy-handoff-text blockquote')?.textContent?.trim()).toBe('return high;');
     await view.unmount();
   });
 

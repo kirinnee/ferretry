@@ -16,7 +16,6 @@ import {
   insideCodeBlock,
   LiveMarkdownEditor,
   type LocationDraft,
-  Markdown,
   PanelSlot,
   useSlotHasPanels,
   type ReferenceSurface,
@@ -38,6 +37,7 @@ import { useAnswerExtras } from './answer-extras.ts';
 import { type FormFields, useAppDraftNote } from './app-draft-note.tsx';
 import { useChatFiles } from '../files/chat-files-menu.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
+import { ChipReference } from './chip-reference.tsx';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
@@ -391,12 +391,7 @@ function ComposerReferenceStrip({
             data-composer-reference={reference.raw}
             key={`${reference.start}:${reference.raw}`}
           >
-            {/* A div, not a span: the shared renderer emits block content, and a
-              paragraph inside an inline element is markup the browser repairs
-              by moving it somewhere the reader did not put it. */}
-            <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
-              <Markdown text={reference.raw} {...surface} />
-            </div>
+            <ChipReference raw={reference.raw} reference={reference.reference} surface={surface} />
             {/* Two quotes of one thing carry the same reference: their first words tell which is which. Short on a phone, so two chips share a row. */}
             {words === '' ? null : (
               <span
