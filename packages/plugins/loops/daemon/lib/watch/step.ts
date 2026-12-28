@@ -58,18 +58,21 @@ export interface Settled {
   readonly reason: string;
 }
 
-/**
- * Whether this check only sees again what the check before already told: that one woke the lead too (no quiet run stands between them), and a number is
- * still past its limit, or the probe answered word for word the same. A probe that answers something else (another run that failed in another way,
- * a new line in a log) is a new thing. What cannot be compared is new: a wake too many costs little. A thing that goes on is told again once a day.
- */
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The lead must know that silence does not mean it is over. */
 const ONCE = 'As long as the checks see just this, you hear of it once a day.';
+
+/**
+ * Whether this check only sees again what the check before already told: that one woke the lead too (no quiet run stands between them), and a number is
+ * still past its limit, or the probe answered word for word the same. A probe that answers something else (another run that failed in another way,
+ * a new line in a log) is a new thing. What cannot be compared is new: a wake too many costs little. Nothing was told yet while a wake is still owed
+ * (the lead was away): each finding is kept, and the lead gets them as one message. A thing that goes on is told again once a day.
+ */
 const sameThing = (
-  { spec, stats, observation, tick }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick'>,
+  { spec, stats, observation, tick, owed }: Pick<SettleInput, 'spec' | 'stats' | 'observation' | 'tick' | 'owed'>,
   decision: Decision,
 ): boolean => {
+  if (owed === true) return false;
   if (decision.reason.code !== 'rule-hit' || stats.checks === 0 || stats.quietRun > 0 || stats.failuresInARow > 0)
     return false;
   const day = (at: Instant): number => Math.floor((epochMs(at) - epochMs(stats.startedAt)) / DAY_MS);
@@ -85,6 +88,8 @@ export interface SettleInput {
   readonly observation: Observation;
   readonly tick: Instant;
   readonly brokenAfter: number;
+  /** A wake of this watch still waits to be sent. */
+  readonly owed?: boolean;
   readonly format: TimeFormatter;
   /** What the decision API and the cheap model said (E13); absent is doubt. Part D's chain decides how far each is believed. */
   readonly verdicts?: Verdicts;

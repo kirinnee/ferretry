@@ -93,7 +93,7 @@ const topicLead = async (
   taskId: string,
 ): Promise<{ readonly lead: string } | { readonly why: string }> => {
   const name = 'name the ferret to wake: --wake <ferret>';
-  const { task } = readTask(await client.call('GET /v1/board/tasks/:taskId', { params: { taskId } }));
+  const { card: task } = readTask(await client.call('GET /v1/board/tasks/:taskId', { params: { taskId } }));
   // A task that is not triaged yet holds the topic it was made for beside its Work block.
   const topic = task.effectiveTopic ?? task.topic;
   if (topic == null) return { why: `${taskId} is on no topic, so it has no lead: ${name}` };

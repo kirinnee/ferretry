@@ -375,6 +375,7 @@ export class WatchTimer {
       verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
+      owed: await this.deps.store.owes(row.task),
       format: pacificTime,
     });
     let unsent: { readonly sendId: string; readonly message: string } | undefined;
