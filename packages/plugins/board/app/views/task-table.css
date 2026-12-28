@@ -77,6 +77,14 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+.fy-table__left-out {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  text-decoration: underline;
+}
 /* Narrow (a phone): the name on one or two lines, its type and status under it, and the choices in one line. */
 @container task-table (max-width: 639px) {
   .fy-table__choices {
@@ -92,6 +100,9 @@
   }
   .fy-table__head {
     display: none;
+  }
+  .fy-table__left-out {
+    min-height: 44px;
   }
   :root a.fy-table__line {
     min-height: 56px;

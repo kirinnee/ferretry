@@ -894,10 +894,10 @@ ask and no record of it; each next task of a Discovery is a line of its own.
 
 - **What stands there:** the open tasks. "Needs you" comes first, then Doing, Discovery, Spec, Ready, Triage, Proving, Built, Parked, the newest touched first. A
   Discovery that ended has left; the status Done shows it, with where the work goes on. A Discovery that is looked at says Doing.
-- **"Needs you":** an open question on the task waits for the owner, or the task is theirs and is built to be tried.
+- **"Needs you":** an open question on the task waits for the owner, and nothing else. A task whose proof runs by itself (a watch, a stage run) says Proving.
 - **Asked by me** (how it opens): tasks a person asked for (`askedBy: person`, else `origin: human`) that are no step under another one, private ones too. Whatever
   needs the owner stands there as well, a ferret's own step included. **All** adds the ferrets' own. It changes what is shown and no right.
-- Whose, type and status are kept per device (`fy-board-table-v1`). They narrow what was read: 50 tasks of a lane at a time, "Show more tasks" reads on, and until
+- Whose, type and status are kept per device (`fy-board-table-v1`); a line says how many that need the owner a type or a status leaves out, and a press shows them. They narrow what was read: 50 tasks of a lane at a time, "Show more tasks" reads on, and until
   all are read a question on a task that is not read yet is not on top.
 
 **On the Board** (Board, List, Table, Tree, Dependencies, Archive) public tasks show by default and the **Show private**

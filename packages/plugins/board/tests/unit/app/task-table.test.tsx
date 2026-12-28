@@ -116,6 +116,17 @@ describe('the Table', () => {
     expect(said(root)).toEqual(['Mend the clock Make · Needs you']);
   });
 
+  it('says Proving, not "Needs you", of a task whose proof runs by itself, unless a question on it is open', async () => {
+    const proving = { work: { kind: 'make', stage: 'built' }, lastTouchedAt: '2026-08-01T10:00:00.000Z' };
+    const { root } = await draw({
+      open: [
+        task('F1', 'Water the beds early', 'proving', proving),
+        task('F2', 'Paint the gate', 'proving', { ...proving, badges: ['needs-you'] }),
+      ],
+    });
+    expect(said(root)).toEqual(['Paint the gate Make · Needs you', 'Water the beds early Make · Proving']);
+  });
+
   it('a press on a line opens the task', async () => {
     const { root, went } = await draw({ phone: true });
     await press(root, '[data-task="F1"] .fy-table__line');
@@ -131,6 +142,16 @@ describe('the Table', () => {
     await view?.unmount();
     keepTableChoices({ mine: true, kind: null, status: 'Parked' });
     expect((await draw()).root.textContent).toContain('No task fits.');
+  });
+
+  it('says how many that need the owner a kept choice leaves out, and one press shows them', async () => {
+    keepTableChoices({ mine: true, kind: null, status: 'Doing' });
+    const { root } = await draw();
+    expect(root.querySelector('.fy-table__left-out')?.textContent).toBe('1 more needs you');
+    await press(root, '.fy-table__left-out');
+    expect(said(root)).toEqual(MINE);
+    expect(root.querySelector('.fy-table__left-out')).toBeNull();
+    expect(readTableChoices()).toEqual({ mine: true, kind: null, status: null });
   });
 
   it('reads the finished ones only for Done, and says where an ended Discovery goes on', async () => {

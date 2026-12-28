@@ -51,11 +51,12 @@ export interface TableRow {
  */
 const askedByMe = (task: TaskView): boolean => task.parent === null && taskAsker(task) !== 'agent';
 
-/** An open question on it waits for the owner, or it is theirs and stands built to be tried. A private step that is built is tried by its lead. */
+/**
+ * An open question on it waits for the owner (the daemon's own badge). A task in Proving asks nobody for anything: its proof is a watch or a stage
+ * run that goes by itself.
+ */
 const needsYou = ({ card: { task }, category }: BoardListRow): boolean =>
-  task.dropped === null &&
-  category !== 'closed' &&
-  (task.badges.includes('needs-you') || (category === 'verify' && askedByMe(task)));
+  task.dropped === null && category !== 'closed' && task.badges.includes('needs-you');
 
 /** A Discovery that is looked at says Doing: its lane has the name of its type. */
 const laneOf = ({ card, laneId }: BoardListRow): string =>
@@ -96,6 +97,12 @@ export const tableRows = (models: readonly BoardModel[], choices: TableChoices):
         (choices.status === null || each.status === choices.status),
     )
     .sort((one, other) => rank(one) - rank(other) || touchedAt(other).localeCompare(touchedAt(one)));
+};
+
+/** How many that need the owner the type and the status chosen leave out: a choice that is kept must not hide a new question. */
+export const needsYouLeftOut = (models: readonly BoardModel[], choices: TableChoices): number => {
+  const all = tableRows(models, { ...NO_CHOICES, status: NEEDS_YOU }).length;
+  return all - tableRows(models, choices).filter(each => each.status === NEEDS_YOU).length;
 };
 
 export const TABLE_CHOICES_KEY = 'fy-board-table-v1';

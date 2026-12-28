@@ -7,7 +7,14 @@ import type { ReactElement } from 'react';
 import { kindWord, WORK_KINDS } from '../../contract/index.ts';
 import type { BoardModel } from '../lib/board-model.ts';
 import { WORK_KIND_HINT } from '../lib/board-work-lanes.ts';
-import { NEEDS_YOU, TABLE_STATUSES, type TableChoices, type TableRow, tableRows } from '../lib/task-table.ts';
+import {
+  NEEDS_YOU,
+  needsYouLeftOut,
+  TABLE_STATUSES,
+  type TableChoices,
+  type TableRow,
+  tableRows,
+} from '../lib/task-table.ts';
 import { type BoardTaskEnv, ShowMore } from './board-views.tsx';
 
 function Line({ line, env }: { readonly line: TableRow; readonly env: BoardTaskEnv }): ReactElement {
@@ -98,6 +105,7 @@ export function TaskTable({
   readonly failed?: boolean;
 }): ReactElement {
   const rows = tableRows(models, choices);
+  const leftOut = needsYouLeftOut(models, choices);
   const more = models.some(model => model.groups.some(group => group.lanes.some(lane => lane.more)));
   const narrowed = choices.kind !== null || choices.status !== null;
   const none = more
@@ -110,6 +118,18 @@ export function TaskTable({
   return (
     <div className="fy-table" data-board-table="">
       <Choices choices={choices} onChoose={onChoose} />
+      {leftOut === 0 ? null : (
+        <p className="fy-table__note" role="status">
+          <button
+            className="fy-table__left-out"
+            onClick={() => onChoose({ ...choices, kind: null, status: null })}
+            title="Shows every type and status"
+            type="button"
+          >
+            {leftOut === 1 ? '1 more needs you' : `${String(leftOut)} more need you`}
+          </button>
+        </p>
+      )}
       {failed ? (
         <p className="fy-table__note" role="alert">
           The finished tasks could not be read.
