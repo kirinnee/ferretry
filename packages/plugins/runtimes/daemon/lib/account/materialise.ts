@@ -35,6 +35,7 @@
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import { isConnectionVariableName } from '@ferretry/std';
 import { looksSecret, namesCredential } from '@ferretry/std/credential-words';
 import type { z } from 'zod';
 import type { CompactAtSchema, RuntimesHarnessKit } from '../../../contract/index.ts';
@@ -477,11 +478,20 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     const profileEnv = Object.fromEntries(
       Object.entries(resolved.env).map(([variable, { value }]) => [variable, value]),
     );
+    // A login's own address, connection and key hold: a profile's variable of the same name never lies over them. Any other variable of
+    // the profile (a model, a limit) still wins, and so does its address beside a login that names none.
+    const loginOwn = Object.fromEntries(
+      Object.entries(loginEnv).filter(
+        ([variable, value]) =>
+          isConnectionVariableName(variable) || namesCredential(variable) || secretReferencesIn(value).length > 0,
+      ),
+    );
     const env: Record<string, string> = {
       ...credentialLaunchEnvironment(store, input.kits),
       ...derived.env,
       ...profileEnv,
       ...adapted.launchEnv,
+      ...loginOwn,
     };
     for (const [variable, reason] of Object.entries(REFUSED_LAUNCH_VARIABLES)) {
       if (variable in env) problems.push({ runtime: name, message: `it may not set ${variable}: ${reason}` });
@@ -490,7 +500,12 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     // credential's (a token, a key) or a value that looks like one is never published, whether or not it names a secret.
     const plainLaunchEnv: Record<string, string> = Object.fromEntries(
       // The login's OWN variables (an environment login's), not Ferretry's credential-store plumbing.
-      Object.entries({ ...(store.store === 'environment' ? store.env : {}), ...derived.env, ...profileEnv }).filter(
+      Object.entries({
+        ...(store.store === 'environment' ? store.env : {}),
+        ...derived.env,
+        ...profileEnv,
+        ...loginOwn,
+      }).filter(
         ([variable, value]) =>
           secretReferencesIn(value).length === 0 && !namesCredential(variable) && !looksSecret(variable, value),
       ),

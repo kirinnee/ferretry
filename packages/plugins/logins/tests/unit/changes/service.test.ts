@@ -25,6 +25,7 @@ function world(overrides: Partial<LoginChangeServiceDeps> = {}) {
     presets: async () => [],
     machineName: () => 'this machine',
     newKeys: { add: async () => 'exists', takeBack: async () => false },
+    savedKey: async () => true,
     usedBy: async () => [],
     view: async id =>
       id === 'work'

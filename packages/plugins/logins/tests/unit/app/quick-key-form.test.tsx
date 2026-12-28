@@ -205,8 +205,9 @@ describe('the key-only form', () => {
     expect(c.querySelectorAll('input')).toHaveLength(1);
     // Uncontrolled and not autofilled: the browser is told this is a new secret, and React mirrors nothing into the DOM.
     expect(field.autocomplete).toBe('new-password');
-    await type(view, KEY);
-    expect(field.value).toBe(KEY);
+    // Copied with a space behind it: the key alone is stored.
+    await type(view, `${KEY} `);
+    expect(field.value).toBe(`${KEY} `);
     expect(field.getAttribute('value')).toBeNull();
     expect(c.innerHTML).not.toContain(KEY);
     expect(c.outerHTML).not.toContain(KEY);
