@@ -813,6 +813,7 @@ export class AsksService {
             moves,
             'fy',
             idText(row.id),
+            { stored: before, written: after },
           );
           if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
         }
