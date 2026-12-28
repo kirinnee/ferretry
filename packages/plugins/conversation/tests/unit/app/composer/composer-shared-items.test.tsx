@@ -235,6 +235,36 @@ describe('useSharedComposerItems', () => {
     expect(m.items().entries.length).toBe(1);
   });
 
+  test('the same file twice while both go up: whichever ends first stays, the other goes, in either order; one chip, one number', async () => {
+    const told: string[] = [];
+    const m = mountWithAlready(told, { entries: [], items: [] });
+    const up = (id: string) => entry(id, 'uploading');
+    const done = (id: string, name: string) => entry(id, 'ready', view('clip', name, 'video/mp4'));
+    // The SECOND ends first.
+    m.world.setEntries?.([up('v1'), up('v2')]);
+    await settle();
+    m.world.setEntries?.([up('v1'), done('v2', 'file-2-clip.mp4')]);
+    await settle();
+    m.world.setEntries?.([done('v1', 'file-1-clip.mp4'), done('v2', 'file-2-clip.mp4')]);
+    await settle();
+    await settle();
+    expect(m.removedLocally).toEqual(['v1']);
+    expect(m.items().entries.length).toBe(1);
+    expect(m.items().attachmentIds).toEqual(['clip']);
+    // The FIRST ends first.
+    const n = mountWithAlready([], { entries: [], items: [] });
+    n.world.setEntries?.([up('w1'), up('w2')]);
+    await settle();
+    n.world.setEntries?.([done('w1', 'file-1-clip.mp4'), up('w2')]);
+    await settle();
+    n.world.setEntries?.([done('w1', 'file-1-clip.mp4'), done('w2', 'file-2-clip.mp4')]);
+    await settle();
+    await settle();
+    expect(n.removedLocally).toEqual(['w2']);
+    expect(n.items().entries.length).toBe(1);
+    expect(n.items().attachmentIds).toEqual(['clip']);
+  });
+
   test('a file this device already held when the chat is opened is its own, never "added again", even though the draft shows it', async () => {
     const told: string[] = [];
     const { removedLocally } = mountWithAlready(told, {
