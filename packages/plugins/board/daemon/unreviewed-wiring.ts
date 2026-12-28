@@ -39,8 +39,8 @@ import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/w
 
 type Ferrets = Pick<FerretsApi, 'get' | 'workFolder'>;
 
-/** The real change of a task in its holder's folder: since `from`, else since the task was made, or since the holder was, whichever came later. */
-export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: Ferrets) => {
+/** The real change of a task in its holder's folder: since `from`, else since the task was made, or since the holder was, whichever came later. `counted`: with the lines of what is not committed. */
+export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: Ferrets, counted = false) => {
   const reader = new GitChangeRead(kernel.spawn);
   return async (task: Task, from?: string): Promise<RealChange> => {
     try {
@@ -57,6 +57,7 @@ export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: 
         since,
         task.links.commits,
         kernel.roots.root('work', { ferret: ferret.id }),
+        counted,
       );
     } catch (error) {
       return { kind: 'later', why: error instanceof Error ? error.message : String(error) };
