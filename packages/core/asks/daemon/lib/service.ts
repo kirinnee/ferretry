@@ -1946,7 +1946,7 @@ export class AsksService {
       row.close_reason === null || row.raiser === WARDEN_RAISER
         ? undefined
         : (await this.closeNotes([row.id])).get(row.id);
-    const full = note === undefined ? head : { ...head, closeNote: note.slice(0, 2_048) };
+    const full = note === undefined ? head : { ...head, closeNote: clipText(note, 2_048) };
     if (row.state !== 'answered') return full;
     const delivery = await this.#deliveryLine(row.id);
     return delivery === undefined ? full : { ...full, delivery };

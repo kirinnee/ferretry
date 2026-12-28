@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { successorOf } from '../../../app/lib/successor.ts';
+import type { AskRow } from '../../../contract/index.ts';
 import { row } from '../../support/app/ask-world.ts';
 
-const watch = (n: number, over = {}) =>
+const watch = (n: number, over: Partial<AskRow> = {}) =>
   row(n, { raiser: 'loops', about: { kind: 'task', ref: 'F12' }, from: undefined, ...over });
 
 describe('the new item an item gave way to', () => {
