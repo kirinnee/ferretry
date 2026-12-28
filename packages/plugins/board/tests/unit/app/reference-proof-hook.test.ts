@@ -7,6 +7,8 @@ import { describe, expect, it } from 'bun:test';
 import type { AppHookProviders, ReferenceProof } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import app from '../../../app/index.ts';
+import { taskProof } from '../../../app/reference-proof-hooks.ts';
+import { boardRuntimeOf } from '../../../app/views/runtime.ts';
 import { PROJECT } from './board-support.ts';
 
 const HOOK = 'conversation.reference-proof.task';
@@ -47,7 +49,7 @@ const settle = async (): Promise<void> => {
 };
 
 describe('conversation.reference-proof.task', () => {
-  it('is a machine-wide proof with an address and no opener of its own', () => {
+  it('is a machine-wide proof with an address', () => {
     const { client } = scripted([]);
     const proof = proofOver(client);
     expect(proof.scope).toBe('machine');
@@ -82,8 +84,26 @@ describe('conversation.reference-proof.task', () => {
     const proof = proofOver(client, 'daemon/laptop');
     proof.watch({});
     await settle();
-    expect(proof.href?.('F12', {})).toMatch(/^\/d\/[^/]*\/board\/F12$/u);
+    expect(proof.href?.('F12', {})).toMatch(/^\/d\/[^/]*\/task\/F12$/u);
     expect(proof.href?.('not a task', {})).toBeUndefined();
+  });
+
+  it('opens a task beside the chat on screen, under its canonical id and on this machine; words that are no task ask for nothing', () => {
+    const asked: unknown[] = [];
+    const proof = (taken: boolean): ReferenceProof =>
+      taskProof(boardRuntimeOf(scripted(['F12']).client), 'laptop', at => {
+        asked.push(at);
+        return taken;
+      });
+    expect(proof(true).here?.('f12', {}, null)).toBe(true);
+    // No chat stands beside the words: the reader goes to the task's own address.
+    expect(proof(false).here?.('F12', {}, null)).toBe(false);
+    expect(asked).toEqual([
+      { daemon: 'laptop', task: 'F12' },
+      { daemon: 'laptop', task: 'F12' },
+    ]);
+    expect(proof(true).here?.('not a task', {}, null)).toBe(false);
+    expect(asked).toHaveLength(2);
   });
 
   it('tells its listeners when the machine’s board moves, so a task made a moment ago links', async () => {
