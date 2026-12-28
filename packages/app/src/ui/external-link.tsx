@@ -108,10 +108,6 @@ export function ExternalLink(props: ExternalLinkProps) {
   return <OutsideAnchor {...props} />;
 }
 
-/** Whether a link's words are its address and nothing more: nobody gave it a name. */
-const isBare = (href: string | undefined, children: ReactNode): boolean =>
-  href !== undefined && [children].flat().join('') === href;
-
 /**
  * A link in somebody's words (a chat, an item, a topic, a task, a pull request): the external link, except that a plain press on an
  * address Ferretry has a page of its own for opens that page (`links/own-pages.tsx`). A control that says it goes outside ("Open on
@@ -133,7 +129,7 @@ function OwnPageAnchor({
   ...rest
 }: ExternalLinkProps & { readonly page: OwnPage; readonly first: boolean }) {
   const press = useOwnPagePress(page);
-  const { label, ref } = useLinkLabel(isBare(href, children) ? page.label : undefined, first);
+  const { label, ref } = useLinkLabel(page.label, href, first);
   const where = `${page.name}. Opens here; with Ctrl or Cmd at its own address`;
   return (
     <a

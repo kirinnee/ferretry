@@ -18,6 +18,7 @@ export * from './poke.ts';
 export * from './job-log.ts';
 export * from './merge.ts';
 export * from './repo-facts.ts';
+export * from './app-hooks.ts';
 export * from './ferret-project.ts';
 export * from './link-names.ts';
 export * from './ferret-repo-status.ts';

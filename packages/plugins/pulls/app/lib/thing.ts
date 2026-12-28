@@ -43,7 +43,7 @@ export const ThingSchema = z.discriminatedUnion('kind', [Pull, Run, Issue]);
 type Placed = { readonly at?: ThingPlace | undefined };
 export type PullThing = Readonly<z.infer<typeof Pull>> & Placed;
 export type RunThing = Readonly<z.infer<typeof Run>>;
-export type IssueThing = Readonly<z.infer<typeof Issue>> & Placed;
+type IssueThing = Readonly<z.infer<typeof Issue>> & Placed;
 export type Thing = PullThing | RunThing | IssueThing;
 
 /** Its id in the Project panel's list of tabs: GitHub reads names without case, so one thing never has two. */
