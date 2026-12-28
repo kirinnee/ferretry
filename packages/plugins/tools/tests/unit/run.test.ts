@@ -341,7 +341,7 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
       tools: { aws: { default: 'w', installs: { w: install({ TOKEN: '${secret:ARGO_TOKEN}' }, 'needed') } } },
     });
     const said = refusedWith(await runToolCommand(named.deps, command()));
-    expect(said).toContain('secret card');
+    expect(said).toContain('secret_request');
     expect(said).toContain('ARGO_TOKEN');
     expect(said).not.toContain('${secret:');
     expect(named.spawned).toEqual([]);

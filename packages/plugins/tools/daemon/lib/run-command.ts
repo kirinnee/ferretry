@@ -91,7 +91,7 @@ export async function runToolCommand(
   if (why !== undefined) return refused(why);
   if (install.signIn === 'needed')
     return refused(
-      `${label} waits for sign-in. Do not raise an agenda item for it: ask the person with the sign-in card (a request for input, sensitivity secret) for the secrets of this install. Their names come from the install (${secretNames(install.secrets) || 'it names none: tell the person it waits for sign-in'}), never from you. Or install it again with --skip-sign-in.`,
+      `${label} waits for sign-in. Do not raise an agenda item for it: ask the person with the secret_request tool (one card of secret rows, each in the scope project: the value goes straight to the Vault under that name and you never see it) for the secrets of this install. Their names come from the install (${secretNames(install.secrets) || 'it names none: tell the person it waits for sign-in'}), never from you. Or install it again with --skip-sign-in.`,
     );
 
   if (
@@ -117,7 +117,7 @@ export async function runToolCommand(
     const missing = [...new Set(opened.unknown)];
     const unknown = missing.length === 0 ? 'a secret' : missing.join(', ');
     return refused(
-      `${label} needs ${missing.length > 1 ? 'the secrets' : 'the secret'} ${unknown}, which the secret store does not hold or the owner has not confirmed: ask the person with a secret card (a request for input, sensitivity secret, no agenda item) naming exactly these names, or they run \`fy secret set <NAME>\``,
+      `${label} needs ${missing.length > 1 ? 'the secrets' : 'the secret'} ${unknown}, which the secret store does not hold or the owner has not confirmed: ask the person with the secret_request tool (secret rows, scope project, these names: the value goes straight to the Vault and you never see it), or they run \`fy secret set <NAME>\``,
     );
   }
 
