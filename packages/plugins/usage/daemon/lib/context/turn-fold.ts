@@ -605,6 +605,24 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
     });
 }
 
+/**
+ * Follows whether every question so far was turned away at the door (`TurnedAway`). A person's second question while the first has
+ * no answer is unsure: the first may have been broken off in the middle of an answer nobody wrote down (Claude Code writes that a
+ * person interrupted it as such a second message). So is any other answer, a tool call, thinking and a try that failed.
+ */
+function onAsked(fold: FerretFold, event: ContextEvent): void {
+  const seen = fold.turnedAway;
+  if (event.kind !== 'message') seen.unsure = true;
+  else if (event.turnedAway === true) {
+    seen.some = true;
+    seen.asking = null;
+  } else if (event.role === 'assistant') seen.unsure = true;
+  else if (event.role === 'user') {
+    if (!event.harness && seen.asking === 'person') seen.unsure = true;
+    seen.asking = event.harness ? (seen.asking ?? 'harness') : 'person';
+  }
+}
+
 function onMessage(fold: FerretFold, event: Extract<ContextEvent, { kind: 'message' }>): void {
   const at = atMs(event.at);
   if (event.ended !== undefined) endReported(fold, event.ended, at);
@@ -679,20 +697,28 @@ export function foldEvents(
   for (const event of events) {
     if (fold.accountingOverflow || fold.accountingDoubt !== undefined) break;
     const history = inheritedEvent(fold, event);
+    // What only seems inherited (no proved start of its own) is not left out here: it may be the answer that cost something.
+    const own = !history || fold.spendFromOffset === undefined;
     switch (event.kind) {
       case 'usage':
         onUsage(fold, event, catalog, timeline, nowMs);
         break;
       case 'tool-call':
+        if (own) onAsked(fold, event);
         onToolCall(fold, event, history);
         break;
       case 'tool-result':
         onToolResult(fold, event, history);
         break;
       case 'message':
+        if (own) onAsked(fold, event);
         onMessage(fold, history ? { ...event, harness: true } : event);
         break;
+      case 'other':
+        if (own) onAsked(fold, event);
+        break;
       case 'compaction':
+        if (own) onAsked(fold, event);
         if (history) {
           fold.compactionBetween = true;
           fold.epoch += 1;
