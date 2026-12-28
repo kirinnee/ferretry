@@ -52,6 +52,15 @@ describe('findHeading, by a heading’s words', () => {
     expect(findHeading(pane, 'Why before sunrise', 7)).toBe(first);
     expect(findHeading(pane, '???')).toBeNull();
   });
+
+  it('finds the second “Why” of a text that is drawn in parts, each with slugs of its own', () => {
+    const pane = page('dh-a-why', 'dh-b-why');
+    for (const heading of pane.children) heading.textContent = 'Why';
+    expect(findHeading(pane, 'why')).toBe(pane.children[0] as Element);
+    expect(findHeading(pane, 'why-1')).toBe(pane.children[1] as Element);
+    expect(findHeading(pane, 'why-2')).toBeNull();
+    expect(findHeading(pane, '?-1')).toBeNull();
+  });
 });
 
 describe('useHeadingLanding', () => {
