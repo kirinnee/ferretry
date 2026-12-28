@@ -88,10 +88,13 @@ describe('splitJobLog', () => {
         cut(
           [
             stamp(0, '##[group]Run water the beds'),
+            // A run inside the action, in that very second, is no new step: the error comes behind it.
+            stamp(4, '##[group]Run open the tap', '0500000'),
             stamp(4, 'bed 9: no water', '1000000'),
             '    a line without a time',
             stamp(4, '##[error]The pump gave up.', '1100000'),
             stamp(4, '##[error]Process completed with exit code 1.', '1200000'),
+            stamp(4, 'a last word', '1300000'),
             stamp(4, begin, '3000000'),
             stamp(5, 'its own line'),
           ],
@@ -101,7 +104,7 @@ describe('splitJobLog', () => {
         [
           1,
           true,
-          '▸ Run water the beds\nbed 9: no water\n    a line without a time\n##[error]The pump gave up.\n##[error]Process completed with exit code 1.',
+          '▸ Run water the beds\n▸ Run open the tap\nbed 9: no water\n    a line without a time\n##[error]The pump gave up.\n##[error]Process completed with exit code 1.\na last word',
         ],
         [2, false, `${shown}\nits own line`],
       ]);
