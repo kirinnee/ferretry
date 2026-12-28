@@ -312,3 +312,134 @@ test('A STOP MUST STOP: a root whose start could not be read once is named by th
   await w.end(await nameDoomed(w.host, [10], undefined, 'own'));
   expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
 });
+
+/** Limits off, or the moment tmux took the pane: no process stands in a group the manager can call this ferret's. */
+const inGroup = (pid: number, ppid: number, group: string): Row => ({ pid, ppid, start: pid, scope: `/user/${group}` });
+
+test('A STOP MUST STOP, LIMITS OFF: what stands below the pane in the pane’s own group is ended', async () => {
+  for (const group of ['tmux-spawn-a.scope', 'tmux.service', '']) {
+    const w = world([inGroup(10, 1, group), inGroup(11, 10, group), inGroup(12, 11, group)], [11, 12]);
+    const named = await nameDoomed(w.host, [10], undefined, 'own');
+    await patient(w, named);
+    expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGTERM:12']);
+    expect(w.live.size).toBe(0);
+  }
+});
+
+test('A STOP MUST STOP, LIMITS OFF: a second ferret in the very same group is not touched', async () => {
+  const shared = 'ferretry-tmux-1.scope';
+  const w = world(
+    [inGroup(10, 5, shared), inGroup(11, 10, shared), inGroup(20, 5, shared), inGroup(21, 20, shared)],
+    [11],
+  );
+  await patient(w, await nameDoomed(w.host, [10], undefined, 'own'));
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+  expect([...w.live.keys()]).toEqual([20, 21]);
+});
+
+test('A STOP MUST STOP: a program left in the group tmux made, while its pane went back to the ferret’s, is ended too', async () => {
+  const w = world([row(10, 1), inGroup(11, 10, 'tmux-spawn-a.scope')], [11]);
+  await patient(w, await nameDoomed(w.host, [10], owned, 'own'));
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+});
+
+test('A STOP MUST STOP: a pane that tmux takes into its own group while the stop is on is the same program still', async () => {
+  const w = world([row(10, 1)]);
+  const named = await nameDoomed(w.host, [10], owned, 'own');
+  w.live.set(10, inGroup(10, 1, 'tmux-spawn-a.scope'));
+  await patient(w, named);
+  expect(w.signals).toEqual(['SIGTERM:10']);
+});
+
+test('A STOP MUST STOP: a program below the pane that nobody can place gets no signal, and is said while it runs', async () => {
+  const w = world([row(10, 1), inGroup(11, 10, 'build-of-the-ferret.scope')], [11]);
+  await expect(patient(w, await nameDoomed(w.host, [10], owned, 'own'))).rejects.toThrow(
+    'could not prove whose pid 11 is, so it got no signal',
+  );
+  expect(w.signals).toEqual(['SIGTERM:10']);
+  // It ends by itself with the window: then there is nothing left to say.
+  const quiet = world([row(10, 1), inGroup(11, 10, 'build-of-the-ferret.scope')], [11]);
+  const named = await nameDoomed(quiet.host, [10], owned, 'own');
+  quiet.live.delete(11);
+  await patient(quiet, named);
+  expect(quiet.signals).toEqual(['SIGTERM:10']);
+});
+
+test('A STOP MUST STOP: a pane number given to another process while its tree is read names no stranger', async () => {
+  const w = world([row(10, 1, other), inGroup(11, 10, 'tmux-spawn-b.scope')], [11]);
+  const tree = w.host.tree.bind(w.host);
+  w.live.set(10, inGroup(10, 1, 'tmux-spawn-a.scope'));
+  w.host.tree = async root => {
+    const rows = await tree(root);
+    w.live.set(10, { ...inGroup(10, 1, 'tmux-spawn-b.scope'), start: 999 });
+    return rows;
+  };
+  expect(await nameDoomed(w.host, [10], undefined, 'own')).toEqual([]);
+});
+
+const withLater = async (w: ReturnType<typeof world>, scope: string | undefined) => {
+  const named = await nameDoomed(w.host, [10], scope, 'own');
+  await endDoomed(
+    w.host,
+    named,
+    'fy-own',
+    async () => {},
+    { stepMs: 5, pollMs: 1 },
+    async roots => await nameDoomed(w.host, roots, scope, 'own'),
+  );
+};
+
+test('A STOP MUST STOP: what the agent started after the naming is found in the group, and ended', async () => {
+  const w = world([row(10, 1)]);
+  const signal = w.host.signal;
+  w.host.signal = (pid, how) => {
+    signal(pid, how);
+    if (pid === 10) w.live.set(78, row(78, 1));
+  };
+  await withLater(w, owned);
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGKILL:78']);
+  expect(w.live.size).toBe(0);
+});
+
+test('A STOP MUST STOP, LIMITS OFF: what a named program started after the naming is found below it, and ended', async () => {
+  const group = 'tmux-spawn-a.scope';
+  const w = world([inGroup(10, 1, group), inGroup(11, 10, group)], [11]);
+  const tree = w.host.tree.bind(w.host);
+  w.host.tree = async root =>
+    root === 11 && w.live.has(12)
+      ? ({ kind: 'read', rows: [w.live.get(12)] } as unknown as Awaited<ReturnType<typeof tree>>)
+      : await tree(root);
+  const signal = w.host.signal;
+  w.host.signal = (pid, how) => {
+    if (pid === 11 && how === 'SIGTERM') {
+      w.signals.push(`${how}:${pid}`);
+      w.live.set(12, inGroup(12, 11, group));
+    } else signal(pid, how);
+  };
+  await withLater(w, undefined);
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11', 'SIGKILL:11', 'SIGKILL:12']);
+  expect(w.live.size).toBe(0);
+});
+
+test('A STOP MUST STOP: an agent that never stops starting programs is said, and the looking has an end', async () => {
+  const w = world([row(10, 1)]);
+  const signal = w.host.signal;
+  let next = 100;
+  w.host.signal = (pid, how) => {
+    signal(pid, how);
+    next += 1;
+    w.live.set(next, row(next, 1));
+  };
+  await expect(withLater(w, owned)).rejects.toThrow('still runs');
+  expect(w.signals.length).toBeLessThan(10);
+});
+
+test('A STOP MUST STOP: without a procfs, a pane whose start cannot be read stops the stop, never the list', async () => {
+  const w = world([row(10, 1)]);
+  const host = {
+    ...w.host,
+    processOf: undefined,
+    startOf: async () => await Promise.reject(new Error('ps did not start')),
+  };
+  await expect(nameDoomed(host as never, [10], undefined, 'own')).rejects.toThrow('ps did not start');
+});

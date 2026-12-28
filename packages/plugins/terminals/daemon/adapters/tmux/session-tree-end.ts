@@ -1,4 +1,4 @@
-import { isAgentScope, sessionOfScope } from '../../lib/cgroups/scope.ts';
+import { isAgentScope, safeUnitPart, sessionOfScope } from '../../lib/cgroups/scope.ts';
 import type { PaneProcessHost } from './tmux-runner.ts';
 
 /**
@@ -21,6 +21,8 @@ export interface DoomedProcess {
   readonly ferret?: string;
   /** Whose stop this is: a target that moved to another group meanwhile is ours again only when the manager proves it with this id. */
   readonly owner?: string;
+  /** It stands below the pane, in a group that says nothing of whose it is: it gets no signal, and the stop says so while it runs. */
+  readonly unproven?: true;
 }
 
 export interface ProcessSnapshot extends DoomedProcess {
@@ -72,9 +74,47 @@ function protectedRows(
 
 export const DEFAULT_TREE_END_TIMES: TreeEndTimes = Object.freeze({ stepMs: 2_000, pollMs: 50 });
 
+/** tmux built with systemd gives a pane a group of its own, and only a pane: whoever stands in one below our pane came with it. */
+const TMUX_GROUP = /^tmux-spawn-[^/]+\.scope$/u;
+const unitOf = (group: string): string => group.split('/').at(-1) ?? '';
+/** Another ferret's group. Without the ferret's id only the group it was named in can say whose is whose. */
+const isTheirs = (unit: string, ferret: string | undefined, was?: string): boolean =>
+  isAgentScope(unit) &&
+  (ferret === undefined
+    ? was === undefined || sessionOfScope(unit) !== sessionOfScope(was)
+    : sessionOfScope(unit) !== safeUnitPart(ferret));
+
 /**
- * Pane descendants need individual ownership proof on Linux; only a verified launch record authorises a scope sweep.
- * Pruned subtrees win over both sources. A live root PID never selects the scope to sweep.
+ * Whose is a process that stands below a pane of this ferret (a host with a procfs)?
+ *
+ * - The manager proves it to stand in the ferret's own group: the ferret's, and asked again before each signal.
+ * - It stands in the group of the pane's own program, or in one tmux made for a pane: the ferret's, by its parents, which are read now.
+ *   With ferret limits off, and in the moment tmux took the pane, there is no other proof, and leaving it out let the stop say it was
+ *   done while the program ran.
+ * - In another ferret's group: not ours, never touched.
+ * - In any other group: nobody can say. It is named as unproven.
+ */
+async function claim(
+  host: PaneProcessHost,
+  row: DoomedProcess,
+  paneGroup: string | undefined,
+  ferret: string | undefined,
+): Promise<DoomedProcess | undefined> {
+  const now = await host.processOf?.(row.pid);
+  if (now?.start !== row.start) return undefined;
+  if (ferret !== undefined) {
+    const owned = await host.ownedProcess?.(row.pid, ferret);
+    if (owned?.start === row.start) return { ...row, scope: owned.scope, ferret };
+  }
+  const unit = unitOf(now.scope);
+  if (isTheirs(unit, ferret)) return undefined;
+  if (now.scope === paneGroup || TMUX_GROUP.test(unit)) return { ...row, scope: now.scope };
+  return { ...row, scope: now.scope, unproven: true };
+}
+
+/**
+ * Names what a stop has to end: each root, what stands below it, and the members of the recorded launch scope. Only a verified launch
+ * record authorises a scope sweep; a live root PID never selects the scope to sweep. Pruned subtrees win over both sources.
  */
 export async function nameDoomed(
   host: PaneProcessHost,
@@ -86,33 +126,38 @@ export async function nameDoomed(
   const protectedPids = new Set(protectedChain);
   const pruned = new Set(protectedPids);
   const named = new Map<number, DoomedProcess>();
+  const groups = new Map<number, string | undefined>();
   for (const root of roots) {
     if (!Number.isSafeInteger(root) || root <= 1 || protectedPids.has(root)) continue;
     // Gone, or not read? A root that could not be read throws: a stop that cannot name its programs must not go on as if none ran.
     const start = await rootStart(host, root);
     if (start === undefined) continue;
-    named.set(root, { pid: root, start, root });
+    const before = await host.processOf?.(root);
     const tree = await host.tree(root);
+    const after = await rootStart(host, root);
+    // The number was given to another process while the tree was read: the rows may be that one's.
+    if (after !== undefined && after !== start) continue;
+    named.set(root, { pid: root, start, root });
+    groups.set(root, (await host.processOf?.(root))?.scope ?? before?.scope);
     if (tree.kind !== 'read') {
       // A root that ended meanwhile has no tree. One that still runs has, and what it started would not be named.
-      if ((await rootStart(host, root)) === start)
+      if (after === start)
         throw new Error(`could not read what process ${String(root)} started, so it was not stopped (${tree.reason})`);
-    } else {
-      const below = protectedRows(root, tree.rows, protectedChain);
-      for (const row of tree.rows) {
-        if (below.has(row.pid)) pruned.add(row.pid);
-        else if (row.pid > 1) named.set(row.pid, { pid: row.pid, start: row.start, root });
-      }
+      continue;
+    }
+    const below = protectedRows(root, tree.rows, protectedChain);
+    for (const row of tree.rows) {
+      if (below.has(row.pid)) pruned.add(row.pid);
+      else if (row.pid > 1) named.set(row.pid, { pid: row.pid, start: row.start, root });
     }
   }
   const descendants: DoomedProcess[] = [];
   for (const row of named.values()) {
     if (pruned.has(row.pid)) continue;
-    if (host.processOf === undefined && scope === undefined) descendants.push(row);
-    else if (ferret !== undefined) {
-      const owned = await host.ownedProcess?.(row.pid, ferret);
-      if (owned?.start === row.start) descendants.push({ ...row, scope: owned.scope, ferret });
-    }
+    if (host.processOf !== undefined) {
+      const ours = await claim(host, row, groups.get(row.root ?? row.pid), ferret);
+      if (ours !== undefined) descendants.push(ours);
+    } else if (scope === undefined) descendants.push(row);
   }
   const ofThisStop = (row: DoomedProcess): DoomedProcess => (ferret === undefined ? row : { ...row, owner: ferret });
   if (scope === undefined) return descendants.map(ofThisStop);
@@ -126,7 +171,7 @@ export async function nameDoomed(
       return tree?.start === row.start ? { ...row, root: tree.root } : row;
     });
   const targets = new Map(swept.map(row => [row.pid, row]));
-  for (const row of descendants) targets.set(row.pid, row);
+  for (const row of descendants) if (row.unproven !== true || !targets.has(row.pid)) targets.set(row.pid, row);
   return [...targets.values()].map(ofThisStop);
 }
 
@@ -144,9 +189,10 @@ async function locate(host: PaneProcessHost, target: DoomedProcess): Promise<Sta
     if (fresh?.start !== target.start) return ENDED;
     if (target.scope === undefined || fresh.scope === target.scope) return { kind: 'running', target };
     // It runs, elsewhere: tmux or our own put-back moved the pane while this stop is on, or it is somebody else's now.
-    const unit = fresh.scope.split('/').at(-1) ?? '';
-    const was = target.scope.split('/').at(-1) ?? '';
-    if (isAgentScope(unit) && sessionOfScope(unit) !== sessionOfScope(was)) return PROTECTED;
+    const unit = unitOf(fresh.scope);
+    if (isTheirs(unit, target.owner, unitOf(target.scope))) return PROTECTED;
+    // tmux takes a pane's own program into a group it makes for it: still the same program, and no manager can say more of it.
+    if (TMUX_GROUP.test(unit)) return { kind: 'running', target: { ...target, scope: fresh.scope, ferret: undefined } };
     const owned = target.owner === undefined ? undefined : await host.ownedProcess?.(target.pid, target.owner);
     return owned?.start === target.start && owned.scope === fresh.scope
       ? { kind: 'running', target: { ...target, scope: fresh.scope } }
@@ -189,6 +235,7 @@ async function standingOf(host: PaneProcessHost, named: DoomedProcess): Promise<
   const located = await locate(host, named);
   if (located.kind !== 'running') return located;
   const { target } = located;
+  if (target.unproven === true) return NOT_KNOWN;
   const chain = await host.protectedPids();
   if (chain.includes(target.pid)) return PROTECTED;
   if (target.root !== undefined && target.root !== target.pid) {
@@ -266,9 +313,15 @@ async function untilGone(
   return left;
 }
 
+/** How often what is left is looked over for programs that started after the naming: an agent that never stops starting some is said. */
+const LOOKS = 5;
+
 /**
  * Ends every process of `doomed` that is still running, and returns only once none is. Throws, naming the session and the
  * pids, when one survives SIGKILL: the caller must then NOT report the ferret stopped.
+ *
+ * `nameAgain` names once more after the session was killed, below the processes that still run and in the recorded group: what the
+ * agent started between the first naming and the kill is on no list, and would outlive the ferret unseen.
  */
 export async function endDoomed(
   host: PaneProcessHost,
@@ -276,16 +329,32 @@ export async function endDoomed(
   session: string,
   sleep: (ms: number) => Promise<void>,
   times: TreeEndTimes = DEFAULT_TREE_END_TIMES,
+  nameAgain: (roots: readonly number[]) => Promise<readonly DoomedProcess[]> = async () => [],
 ): Promise<void> {
+  const key = (process: DoomedProcess): string => `${String(process.pid)}:${String(process.start)}`;
+  const seen = new Set(doomed.map(key));
+  const later = async (left: readonly DoomedProcess[]): Promise<readonly DoomedProcess[]> => {
+    const found = (await nameAgain(left.map(process => process.pid))).filter(process => !seen.has(key(process)));
+    for (const process of found) seen.add(key(process));
+    return found;
+  };
   let left = await untilGone(host, doomed, sleep, times);
+  left = [...left, ...(await later(left))];
   if (left.length > 0) {
     left = await untilGone(host, left, sleep, times, 'SIGTERM');
+    left = [...left, ...(await later(left))];
   }
-  if (left.length > 0) {
+  for (let look = 0; left.length > 0 && look < LOOKS; look += 1) {
     left = await untilGone(host, left, sleep, times, 'SIGKILL');
+    const found = await later(left);
+    if (found.length === 0) break;
+    left = [...left, ...found];
   }
-  if (left.length > 0)
-    throw new Error(
-      `could not end every process of ${session} (pid ${left.map(process => process.pid).join(', ')} still runs), so it was not stopped; it may still be running`,
-    );
+  if (left.length === 0) return;
+  const unproven = left.filter(process => process.unproven === true).map(process => process.pid);
+  throw new Error(
+    `could not end every process of ${session} (pid ${left.map(process => process.pid).join(', ')} still runs), so it was not stopped; it may still be running${
+      unproven.length === 0 ? '' : ` (could not prove whose pid ${unproven.join(', ')} is, so it got no signal)`
+    }`,
+  );
 }

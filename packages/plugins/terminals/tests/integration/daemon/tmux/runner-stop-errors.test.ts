@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, RunnerHandle } from '@ferretry/core-ferrets/contract';
-import { TmuxRunner } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
+import { type PaneProcessHost, TmuxRunner } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
 
 const STALE_OWNER = 'mw7bp88g-50e00159' as FerretId;
 const LIVE_OWNER = 'mw7bp99h-61f11260' as FerretId;
@@ -16,19 +16,19 @@ interface Reply {
   readonly stderr: string;
 }
 
-type Script = Partial<Record<'has-session' | 'send-keys' | 'kill-session', Reply | 'throw'>>;
+type Script = Partial<Record<'has-session' | 'send-keys' | 'kill-session' | 'list-panes', Reply | 'throw'>>;
 
 /** The pane `%5` is `LIVE_OWNER`'s and alive; every command answers OK unless the script says otherwise. */
-function runner(script: Script) {
+function runner(script: Script, processes?: PaneProcessHost) {
   const calls: (readonly string[])[] = [];
   const subject = new TmuxRunner({
     tmux: {
       execute: async args => {
         calls.push(args);
         if (args[0] === 'display-message') return { code: 0, stdout: `%5|4242|0|fy-${LIVE_OWNER}|1\n`, stderr: '' };
-        if (args[0] === 'list-panes') return { code: 0, stdout: '0\n', stderr: '' };
         const scripted = script[args[0] as keyof Script];
         if (scripted === 'throw') throw new Error('spawn failed');
+        if (args[0] === 'list-panes' && scripted === undefined) return { code: 0, stdout: '0\n', stderr: '' };
         return { code: scripted?.code ?? 0, stdout: '', stderr: scripted?.stderr ?? '' };
       },
     },
@@ -43,6 +43,7 @@ function runner(script: Script) {
     },
     socketPath: '/fixture/tmux.sock',
     politeGraceMs: 0,
+    ...(processes === undefined ? {} : { processes }),
     instantOf: () => '2026-11-08T10:00:00.000Z' as never,
     now: () => '2026-11-08T10:00:00.000Z' as never,
   });
@@ -114,5 +115,41 @@ describe('TmuxRunner.stop on a handle the ferret owns', () => {
     const now = runner({});
     await now.subject.stop(PANE, 'now', LIVE_OWNER);
     expect(now.writes().map(args => args[0])).toEqual(['kill-session']);
+  });
+});
+
+/** A list of panes that could not be read is not an empty one: nothing would be named, and the stop would say it is done. */
+describe('TmuxRunner.stop when the panes cannot be listed', () => {
+  const nobody: PaneProcessHost = {
+    startOf: async () => undefined,
+    tree: async () => ({ kind: 'read', rows: [] }),
+    signal: () => {
+      throw new Error('nothing may be signalled');
+    },
+    protectedPids: async () => [],
+  };
+
+  test('a failure is thrown before anything is pressed or killed, by handle and by name', async () => {
+    for (const panes of [
+      'throw',
+      { code: 1, stderr: 'server exited unexpectedly' },
+      { code: 1, stderr: '' },
+    ] as const) {
+      for (const owner of [LIVE_OWNER, STALE_OWNER]) {
+        const { subject, writes } = runner({ 'list-panes': panes }, nobody);
+        await expect(subject.stop(PANE, 'now', owner)).rejects.toThrow(
+          /could not read the panes of fy-.*so it was not stopped/u,
+        );
+        expect(writes()).toEqual([]);
+      }
+    }
+  });
+
+  test('an answer that the session or the server is not there means it has no panes', async () => {
+    for (const stderr of ["can't find session: fy-x", 'no server running on /fixture/tmux.sock']) {
+      const { subject, writes } = runner({ 'list-panes': { code: 1, stderr } }, nobody);
+      await subject.stop(PANE, 'now', LIVE_OWNER);
+      expect(writes().map(args => args[0])).toEqual(['kill-session']);
+    }
   });
 });

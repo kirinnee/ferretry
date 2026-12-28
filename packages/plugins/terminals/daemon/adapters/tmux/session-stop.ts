@@ -69,7 +69,7 @@ export class SessionStop {
         throw new Error(
           `could not stop ${facts.session}: ${killed.stderr.trim() || `tmux exited ${String(killed.code)}`}`,
         );
-      await this.endProcesses(facts.session, doomed);
+      await this.endProcesses(facts.session, doomed, ferret);
     }
   }
 
@@ -99,7 +99,7 @@ export class SessionStop {
         isServerEmpty(present.stderr) ||
         isTmuxServerAbsent(present.stderr)
       ) {
-        await this.endProcesses(session, await this.nameSession(session, ferret));
+        await this.endProcesses(session, await this.nameSession(session, ferret), ferret);
         return;
       }
       const why = present.stderr.trim() || `tmux exited ${String(present.code)}`;
@@ -123,7 +123,7 @@ export class SessionStop {
       // `can't find session` IS an answer (the session ended between the check and the read: already stopped).
       if (panes.code !== 0) {
         if (/can't find session/iu.test(panes.stderr) || isTmuxServerAbsent(panes.stderr)) {
-          await this.endProcesses(session, doomed);
+          await this.endProcesses(session, doomed, ferret);
           return;
         }
         const why = panes.stderr.trim() || `tmux exited ${String(panes.code)}`;
@@ -147,7 +147,7 @@ export class SessionStop {
     // A session that went away between the check and the kill is the stop already made; any other refusal is not.
     if (killed.code !== 0 && !/can't find session/iu.test(killed.stderr) && !isTmuxServerAbsent(killed.stderr))
       throw new Error(`could not stop ${session}: ${killed.stderr.trim() || `tmux exited ${killed.code}`}`);
-    await this.endProcesses(session, doomed);
+    await this.endProcesses(session, doomed, ferret);
   }
 
   private async sleepFor(ms: number): Promise<void> {
@@ -167,20 +167,37 @@ export class SessionStop {
     if (host === undefined) return [];
     const listed = await this.options.tmux
       .execute(['list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_pid}'])
-      .catch(() => undefined);
+      .catch((error: unknown) => ({
+        code: 1,
+        stdout: '',
+        stderr: error instanceof Error ? error.message : String(error),
+      }));
+    // Only an ANSWER that the session or the server is not there means "no panes". Any other failure leaves its programs unnamed.
+    if (
+      listed.code !== 0 &&
+      !/can't find session/iu.test(listed.stderr) &&
+      !isServerEmpty(listed.stderr) &&
+      !isTmuxServerAbsent(listed.stderr)
+    )
+      throw new Error(
+        `could not read the panes of ${session} (${listed.stderr.trim() || `tmux exited ${String(listed.code)}`}), so it was not stopped; it may still be running`,
+      );
     const roots = [
       ...(first === undefined ? [] : [first]),
-      ...(listed === undefined || listed.code !== 0
+      ...(listed.code !== 0
         ? []
         : listed.stdout
             .split('\n')
             .map(line => Number(line.trim()))
             .filter(pid => Number.isSafeInteger(pid) && pid > 1)),
     ];
+    return await nameDoomed(host, [...new Set(roots)], await this.scopeToSweep(session, ferret), ferret);
+  }
+
+  /** The scope recorded at the launch, when it is this ferret's. */
+  private async scopeToSweep(session: string, ferret: string | undefined): Promise<string | undefined> {
     const recorded = this.#scopes.get(session) ?? (await this.options.scopes?.scopeOf(session));
-    const scope =
-      recorded !== undefined && ferret !== undefined && scopeBelongsTo(recorded, ferret) ? recorded : undefined;
-    return await nameDoomed(host, [...new Set(roots)], scope, ferret);
+    return recorded !== undefined && ferret !== undefined && scopeBelongsTo(recorded, ferret) ? recorded : undefined;
   }
 
   /**
@@ -205,10 +222,22 @@ export class SessionStop {
     return [...named, ...again.filter(process => !seen.has(`${process.pid}:${process.start}`))];
   }
 
-  /** Once the session is killed: ends every process that was named under it, or throws that one could not be ended. */
-  private async endProcesses(session: string, doomed: readonly DoomedProcess[]): Promise<void> {
+  /** Once the session is killed: ends every process that was named under it and what it started since, or throws that one could not be ended. */
+  private async endProcesses(
+    session: string,
+    doomed: readonly DoomedProcess[],
+    ferret: string | undefined,
+  ): Promise<void> {
     const host = this.options.processes;
-    if (host === undefined || doomed.length === 0) return;
-    await endDoomed(host, doomed, session, ms => this.sleepFor(ms), this.options.treeEnd ?? DEFAULT_TREE_END_TIMES);
+    if (host === undefined) return;
+    const scope = await this.scopeToSweep(session, ferret);
+    await endDoomed(
+      host,
+      doomed,
+      session,
+      ms => this.sleepFor(ms),
+      this.options.treeEnd ?? DEFAULT_TREE_END_TIMES,
+      async roots => (roots.length === 0 && scope === undefined ? [] : await nameDoomed(host, roots, scope, ferret)),
+    );
   }
 }

@@ -585,6 +585,9 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 
 ## Declared gaps
 
+- **A Stop with limits off finds a program only below the ferret.** With limits on, everything a ferret started stands in its group and a Stop ends
+  it there. Without that group a Stop ends what stands below the ferret's pane, and what that starts while the Stop is on. A program that had
+  detached itself before (`setsid`, and its parent ended), or one started during the Stop whose parent ended at once, stands nowhere a Stop can look.
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several
   ferrets' scopes vanish in the same 30 s the one with the most memory at the last look is named. What was
   using the memory is the biggest process at the last look near the limit, not at the instant of the kill.
