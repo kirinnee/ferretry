@@ -110,10 +110,10 @@ const pending = (sentence: string): never => {
   throw new ApiError(503, sentence, 'conversation_terminal_unavailable');
 };
 
-/** Said by a repeat of a send that was typed and not proven: it is not typed again, and the answer names it. */
 /** Said for a ferret on a linked computer while the Tail host carries no send. */
 const LINKED_UNREACHABLE =
   'this ferret runs on another computer, and a message cannot be sent to it from here; write to it on that computer';
+/** Said by a repeat of a send that was typed and not proven: it is not typed again, and the answer names it. */
 const UNCONFIRMED_AGAIN =
   "this message was already typed into the agent's box and nothing proved it landed, so it was not typed again. Check the ferret's terminal before sending it again";
 

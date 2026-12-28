@@ -83,11 +83,11 @@ class CarriedFerrets extends FakeFerrets {
   }
 }
 
-async function booted(state: StatePort = memoryStatePort(CONVERSATION_STATE)) {
+async function booted(state: StatePort = memoryStatePort(CONVERSATION_STATE), start: Instant = START) {
   const ferrets = new CarriedFerrets();
   ferrets.add({ id: HERE, state: 'idle' });
   ferrets.add({ id: AWAY, state: 'idle', machine: 'invented-other-computer' });
-  const clock = fixedClock(START);
+  const clock = fixedClock(start);
   /** Every use of the attempt ledger's file, by the port's own word for it. */
   const opened: string[] = [];
   const mailbox = {
@@ -159,20 +159,46 @@ test('a ferret on a linked computer is refused in words, and nothing is kept or 
   await w.host.stop();
 });
 
-test('a send an older release had given to the Tail host and never typed arrives once', async () => {
+/** What the new way leaves when it cannot open its ledger: the send it took, and the next one, waiting behind it. */
+async function leftovers(): Promise<StatePort> {
   const state = memoryStatePort(CONVERSATION_STATE);
-  await new StateSendLedger(state, { now: () => START }).accept(parseSessionId('here'), {
-    sendId: 'left-over',
-    message: 'left over words',
-    matchText: 'left over words',
+  const ledger = new StateSendLedger(state, { now: () => START });
+  const row = (sendId: string, words: string) => ({
+    sendId,
+    message: words,
+    matchText: words,
     acceptedAt: START,
-    fate: 'accepted',
-    path: 'native-inline',
-    owner: 'tail',
-  } as never);
-  const w = await booted(state);
+    acceptedTurn: 1,
+    fate: 'accepted' as const,
+    path: 'native-inline' as const,
+  });
+  await ledger.accept(parseSessionId('here'), { ...row('left-over', 'left over words'), owner: 'tail' });
+  await ledger.accept(parseSessionId('here'), {
+    ...row('behind-it', 'words behind them'),
+    owner: 'mailbox',
+    untyped: true,
+  });
+  return state;
+}
+
+test('left over for over a day, neither is typed: both are said as not delivered', async () => {
+  const state = await leftovers();
+  const w = await booted(state, '2026-12-30T09:00:00.000Z' as Instant);
+  await w.advance(400);
+  expect(w.ferrets.typed).toEqual([]);
+  const rows = await new StateSendLedger(state, { now: () => START }).list(parseSessionId('here'));
+  expect(rows.map(row => [row.sendId, row.fate, row.unaccountedReason])).toEqual([
+    ['left-over', 'timed_out', 'not_delivered'],
+    ['behind-it', 'timed_out', 'not_delivered'],
+  ]);
+  await w.host.stop();
+});
+
+test('a send an older release had given to the Tail host, and the one behind it, arrive once within the day', async () => {
+  const w = await booted(await leftovers());
   await w.advance(400);
   expect(timesTyped(w.ferrets, 'left over words')).toBe(1);
+  expect(timesTyped(w.ferrets, 'words behind them')).toBe(1);
   expect(w.opened).toEqual([]);
   await w.host.stop();
 });
