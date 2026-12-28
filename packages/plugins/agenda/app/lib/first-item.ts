@@ -61,7 +61,13 @@ export const askMayOpen = (now: OpeningNow): 'open' | 'wait' | 'chat' => {
  */
 const spoken = new Set<string>();
 export const markSpoken = (ferret: string): void => void spoken.add(ferret);
-export const arriving = (ferret: string): boolean => spoken.has(ferret);
+/** A page comes for `ferret`: whether it had its word already. Every other ferret is forgotten (the person went from an item straight to another ferret). */
+export const arriving = (ferret: string): boolean => {
+  const had = spoken.has(ferret);
+  spoken.clear();
+  if (had) spoken.add(ferret);
+  return had;
+};
 export const leaving = (ferret: string, stillHere: () => boolean): void => {
   if (!stillHere()) spoken.delete(ferret);
 };

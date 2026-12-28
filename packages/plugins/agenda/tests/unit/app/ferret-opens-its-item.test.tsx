@@ -68,7 +68,7 @@ describe('opening a ferret', () => {
     await draw([
       mine(1, { type: 'notice', noticeAs: 'counts' }),
       mine(2, { urgency: 1 }),
-      mine(3, { urgency: 5 }),
+      mine(3, { urgency: 3 }),
       mine(4, { urgency: 1, at: '2026-12-09T09:00:00.000Z' }),
     ]);
     expect(here(), 'the urgent question, over its own ferret').toMatch(/\/agenda\/ferret-1\/A3(\?|$)/u);

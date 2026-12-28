@@ -27,7 +27,7 @@ describe('the first item', () => {
     const rows = [
       mine(1, { type: 'notice', noticeAs: 'counts' }),
       mine(2, { urgency: 1 }),
-      mine(3, { urgency: 5 }),
+      mine(3, { urgency: 3 }),
       mine(4, { urgency: 1 }),
     ];
     expect(oldestFirst(rows).map(each => each.id)).toEqual(['A3', 'A2', 'A4', 'A1']);
@@ -112,6 +112,15 @@ describe('the opening of a ferret', () => {
     );
     leaving('m/f', () => false);
     expect(arriving('m/f'), 'the person went elsewhere: a fresh opening').toBe(false);
+    resetSpoken();
+  });
+
+  test('forgets every other ferret when a page comes for one: who went from an item straight to another ferret opens the first one afresh later', () => {
+    resetSpoken();
+    markSpoken('m/a');
+    markSpoken('m/b');
+    expect(arriving('m/b')).toBe(true);
+    expect(arriving('m/a'), 'a page that came for b forgot a').toBe(false);
     resetSpoken();
   });
 });
