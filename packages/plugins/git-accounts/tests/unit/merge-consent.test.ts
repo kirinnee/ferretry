@@ -9,6 +9,7 @@ import type { GitApiAnswer, GitApiCall } from '../../contract/index.ts';
 import type { MergeHold } from '@ferretry/plugin-pulls/contract';
 import { GhRunner, WAITS_UNREADABLE } from '../../daemon/features/gh-run/gh-runner.ts';
 import { mergeOrderVia } from '../../daemon/features/gh-run/merge-order.ts';
+import { unusedAsking } from '../support/unused-asking.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 import {
   MergeConsent,
@@ -741,6 +742,7 @@ function ferretRunner(
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const pull = options.pull ?? { state: 'open', title: 'Fix the thing', head: { sha: HEAD } };
   const runner = new GhRunner({
+    asking: unusedAsking,
     rules: () => START_RULES,
     commonDirectory: fakeCheckouts([{ path: '/w', repos: [{ path: '.' }] }] as never),
     help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
