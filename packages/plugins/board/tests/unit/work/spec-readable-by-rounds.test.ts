@@ -14,6 +14,7 @@ import {
 } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, NOW } from '../../support/board.ts';
+import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -254,6 +255,36 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
     await world.spec.write(F1, { markdown: spec(record, { 'Built check': 'merged green' }) }, LEAD);
 
     should(stored(world).work?.spec).containEql({ version: 1 });
+  });
+
+  it('should refuse such a plan for one of the four that an older build kept a loop for, and take it for any other wish', async () => {
+    const record = triage({ risk: { level: 'medium', tags: [] } });
+    const loops = new MemoryLoopDecisions('on');
+    loops.rows.set(F1, { loop: 'yes', why: 'a mistake here would hurt', by: 'ferret', at: NOW });
+    const markdown = spec(record, { 'Built check': 'merged green' });
+    const world = (title: string) => workWorld([{ ...atSpec(record), title } as Task], { roundsInUse: true, loops });
+
+    const refused = await refusal(world('Delete the old accounts').spec.write(F1, { markdown }, LEAD));
+    should(refused.message).containEql('name a check there that can be run');
+
+    const other = world('Paint the lid');
+    await other.spec.write(F1, { markdown }, LEAD);
+    should(stored(other).work?.spec).containEql({ version: 1 });
+  });
+
+  it('should say, beside why such a plan needs a yes, what finishes it, and speak of no other ferret while Loops is off', async () => {
+    const record = triage();
+    const reasons = async (roundsInUse: boolean, check: string) => {
+      const world = workWorld([atSpec(record)], { roundsInUse });
+      await world.spec.write(F1, { markdown: spec(record, { ...RIGHT_RUN, 'Built check': check }) }, LEAD);
+      const state = await world.spec.approvalState(F1, OWNER);
+      should(state.state).equal('waiting-owner');
+      return state.reasons.filter(reason => reason.code === 'no-loop').map(reason => reason.text);
+    };
+    const done = 'It is done when it is merged and the tests are green.';
+    should(await reasons(true, 'merged green')).eql([`No other ferret checks it. ${done}`]);
+    should(await reasons(false, 'merged green')).eql([done]);
+    should(await reasons(true, RIGHT_RUN['Built check'])).eql([]);
   });
 
   it('should not read a plan again that a change of mind keeps as it was, but read new text', async () => {

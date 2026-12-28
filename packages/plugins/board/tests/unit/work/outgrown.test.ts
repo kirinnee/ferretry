@@ -35,7 +35,7 @@ const atWork = async (
   );
   await world.work.triage(
     F1,
-    { triage: TINY, ...(loops === undefined ? {} : { loop: { answer: 'no', why: 'one word' } }) },
+    { triage: TINY },
     LEAD,
   );
   const task = () => world.store.cards.get(F1) as Task;
@@ -163,11 +163,11 @@ describe('a tiny task at work that is triaged larger', () => {
       'run `fy task triage F1 --kind make --size small --risk low` and write what you do not know into its plan';
     expect((await refusal(work.triage(F1, { triage: unknown }, LEAD))).message).toContain(way);
     expect((await refusal(work.triage(F1, { triage: triage({ kind: 'find-out' }) }, LEAD))).message).toContain(way);
-    // What the ferret said of the risk is not lost on the way, and where a loop is asked the command says it too.
+    // What the ferret said of the risk is not lost on the way.
     const risky = { ...unknown, risk: { level: 'high' as const, tags: ['security' as const] } };
-    const looped = await atWork({ loops: new MemoryLoopDecisions('on') });
-    expect((await refusal(looped.work.triage(F1, { triage: risky }, LEAD))).message).toContain(
-      '--size small --risk high --tag security --loop <yes|no> --loop-why "<one line>"`',
+    const risk = await atWork();
+    expect((await refusal(risk.work.triage(F1, { triage: risky }, LEAD))).message).toContain(
+      '--size small --risk high --tag security`',
     );
     expect(task().work.stage).toBe('work');
 
@@ -183,24 +183,6 @@ describe('a tiny task at work that is triaged larger', () => {
     await work.triage(F1, { triage: LARGER }, LEAD);
 
     expect(task().work.doneSignalledAt).toBeUndefined();
-  });
-
-  it('should ask loop or no loop again after a ferret’s "no", and never after the owner’s', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    const { work, task } = await atWork({ loops });
-    expect((await refusal(work.triage(F1, { triage: LARGER }, LEAD))).message).toContain('does a mistake here hurt?');
-    expect(task().work.stage).toBe('work');
-
-    await work.triage(F1, { triage: LARGER, loop: { answer: 'yes', why: 'many visitors' } }, LEAD);
-    expect(task().work.stage).toBe('triage');
-    expect(loops.rows.get('F1')?.loop).toBe('yes');
-
-    const his = new MemoryLoopDecisions('on');
-    const other = await atWork({ loops: his });
-    his.rows.set('F1', { loop: 'no', why: 'he said so', by: 'owner', words: 'no loop', at: NOW });
-    await other.work.triage(F1, { triage: LARGER }, LEAD);
-    expect(other.task().work.stage).toBe('triage');
-    expect(his.rows.get('F1')?.by).toBe('owner');
   });
 
   it('should answer a repeated request from the first one', async () => {
