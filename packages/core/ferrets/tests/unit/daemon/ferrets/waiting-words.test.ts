@@ -94,6 +94,20 @@ describe('the words of a start that waited in line', () => {
     expect(await each.w.service.firstMessageKept(KID)).toEqual({ messageKept: true });
   });
 
+  test('a start that could not be put in line is refused with its reason, also when its end cannot be written', async () => {
+    const full = (): never => {
+      throw new Error('disk full');
+    };
+    const each = await waiting({ save: full });
+    const { save } = each.ports;
+    each.ports.save = async record => (record.state === 'stopped' ? full() : await save(record));
+    expect(await each.w.service.start(ASK, AGENT_ORIGIN)).toMatchObject({
+      ok: false,
+      error: { reason: 'the machine is full and this start could not be put in line, so it did not start' },
+    });
+    expect(each.w.registry.get(KID)?.state).toBe('starting');
+  });
+
   test('take their files along, and stay without them, saying so, when those cannot be taken any more', async () => {
     let takes: 'yes' | 'refused' | 'broken' = 'yes';
     const source: OpeningAttachmentsSource = {
