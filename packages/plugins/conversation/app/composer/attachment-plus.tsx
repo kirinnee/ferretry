@@ -19,6 +19,7 @@ import { referenceToken } from './composer-references.ts';
 import { addToChatFor } from './add-to-chat.ts';
 import type { StoredTranscriptAttachment } from './attachments.ts';
 import { NumberPill } from './number-pill.tsx';
+import { plainName } from './picture-numbers.ts';
 import type { DaemonConnection } from './seam.ts';
 
 /** The canonical `%attachment:` token of a stored file, or `null` when its id or delivered name cannot be written. */
@@ -63,14 +64,17 @@ export const AttachmentPlusButton = ({
   <button
     type="button"
     onClick={add}
-    aria-label={`Add ${filename} to the message`}
+    aria-label={`Add ${plainName(filename)} to the message`}
     title="Add to the message"
     className={cn(
-      'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+      // Quiet: a small plus, 44px to touch and not to see, in the middle of its place.
+      'group inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center self-center rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
       className,
     )}
   >
-    <Plus size={16} aria-hidden="true" />
+    <span className="inline-flex size-5 items-center justify-center rounded-full text-faint group-hover:bg-surface group-hover:text-fg">
+      <Plus size={12} aria-hidden="true" />
+    </span>
   </button>
 );
 
@@ -115,14 +119,10 @@ const PictureWithPlus = ({
   const plus = useAttachmentPlus({ daemon, attachment });
   return (
     <div className="w-fit max-w-full">
-      <div className="flex max-w-full items-start gap-2">
+      <div className="flex max-w-full items-center gap-2">
         <NumberPill filename={attachment.filename} />
         {children}
-        <AttachmentPlusButton
-          add={plus.add}
-          filename={attachment.filename}
-          className="shrink-0 border border-border-soft bg-surface-2"
-        />
+        <AttachmentPlusButton add={plus.add} filename={attachment.filename} />
       </div>
       <AttachmentPlusNote note={plus.note} />
     </div>

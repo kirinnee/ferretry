@@ -338,11 +338,7 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
         )}
         <AttachmentPlusNote note={plus.note} />
       </div>
-      <AttachmentPlusButton
-        add={plus.add}
-        filename={attachment.filename}
-        className="shrink-0 self-start border border-border-soft bg-surface"
-      />
+      <AttachmentPlusButton add={plus.add} filename={attachment.filename} />
     </div>
   );
 };
