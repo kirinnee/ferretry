@@ -34,7 +34,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   - `choice`: `options: [{label, detail}]` (2 or 3, label: 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
 - `overview`: 1 to 3 lines over the tabs, you pick which count: "You wanted" (only what THEY wrote, never a ferret, the Warden or a job; your own idea: "My idea"), "Now", "What it is". Label up to 16 characters, text up to 90.
-- `now`, the first tab, about 80 words, more in `tabs`: for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now. In an item that asks, the LAST paragraph says what they do now, in one sentence (first 45 characters count most). No unexplained name or number, nothing twice.
+- `now`, what they read first, about 80 words, more in `tabs`: for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now. In an item that asks, the LAST paragraph says what they do now, in one sentence (first 45 characters count most). No unexplained name or number, nothing twice.
   - Bad: "P95 in r3 is still over the gate."
   - Good: "Your shop page shows a map. On phones it took six seconds to open, you wanted two; smaller pictures brought three. Only the map is left.\n\nPick what happens to the map."
 - Before you write a page or `tabs`: `fy agenda guide`.
