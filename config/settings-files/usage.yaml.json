@@ -1,0 +1,59 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "budgets": {
+        "additionalProperties": {
+          "additionalProperties": false,
+          "properties": {
+            "daily": {
+              "additionalProperties": false,
+              "properties": {
+                "hard": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "trigger": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "weekly": {
+              "additionalProperties": false,
+              "properties": {
+                "hard": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "trigger": {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "propertyNames": {
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "publicFeed": {
+        "type": "boolean"
+      },
+      "timeZone": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "usage.yaml",
+  "x-kind": "file"
+}

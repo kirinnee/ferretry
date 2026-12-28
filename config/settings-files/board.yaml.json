@@ -1,0 +1,136 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "github": {
+        "additionalProperties": false,
+        "default": {
+          "watch": true
+        },
+        "properties": {
+          "watch": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "projectRoots": {
+        "default": ["~/Workspace", "~/.config"],
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "work": {
+        "additionalProperties": false,
+        "default": {
+          "capacity": {
+            "defaultProject": {
+              "maxRunning": 6
+            },
+            "machine": {
+              "maxRunning": 12
+            },
+            "projects": {}
+          },
+          "dispatch": "off",
+          "minCostUsd": 0.5
+        },
+        "properties": {
+          "capacity": {
+            "additionalProperties": false,
+            "default": {
+              "defaultProject": {
+                "maxRunning": 6
+              },
+              "machine": {
+                "maxRunning": 12
+              },
+              "projects": {}
+            },
+            "properties": {
+              "defaultProject": {
+                "additionalProperties": false,
+                "default": {
+                  "maxRunning": 6
+                },
+                "properties": {
+                  "maxRunning": {
+                    "default": 6,
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "machine": {
+                "additionalProperties": false,
+                "default": {
+                  "maxRunning": 12
+                },
+                "properties": {
+                  "maxRunning": {
+                    "default": 12,
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "usdPerDay": {
+                    "maximum": 1000000000,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "type": "object"
+              },
+              "projects": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "maxRunning": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "usdPerDay": {
+                      "maximum": 1000000000,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "default": {},
+                "propertyNames": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "dispatch": {
+            "default": "off",
+            "enum": ["off", "on"],
+            "type": "string"
+          },
+          "minCostUsd": {
+            "default": 0.5,
+            "maximum": 1000000000,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "board.yaml",
+  "x-kind": "file"
+}

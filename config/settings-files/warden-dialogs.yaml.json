@@ -1,0 +1,81 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "rules": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "press": {
+                      "const": "escape",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["press"],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "choose": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": ["choose"],
+                  "type": "object"
+                }
+              ]
+            },
+            "body": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "harness": {
+              "enum": ["claude", "codex"],
+              "type": "string"
+            },
+            "id": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+              "type": "string"
+            },
+            "kind": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "rows": {
+              "const": "none",
+              "type": "string"
+            },
+            "text": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["id", "harness", "kind", "action"],
+          "type": "object"
+        },
+        "maxItems": 64,
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "warden-dialogs.yaml",
+  "x-kind": "file"
+}

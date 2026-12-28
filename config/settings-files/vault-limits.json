@@ -1,0 +1,34 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "hosts": {
+        "default": [],
+        "items": {
+          "maxLength": 255,
+          "pattern": "^(?:\\[[0-9a-f:]+\\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::[0-9]{1,5})?$",
+          "type": "string"
+        },
+        "maxItems": 32,
+        "readOnly": true,
+        "type": "array"
+      },
+      "programs": {
+        "default": [],
+        "items": {
+          "maxLength": 512,
+          "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9._+-]*|\\/[^\\s\\0]+)$",
+          "type": "string"
+        },
+        "maxItems": 32,
+        "readOnly": true,
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "vault-limits",
+  "x-kind": "collection",
+  "x-name": "^(?:(?:project|ferret)\\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}\\.)?[A-Z][A-Z0-9_]{0,63}$"
+}

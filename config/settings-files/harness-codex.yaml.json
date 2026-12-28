@@ -1,0 +1,32 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "binary": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "hostHistory": {
+        "default": true,
+        "type": "boolean"
+      },
+      "permissionMode": {
+        "default": "skip",
+        "enum": ["auto", "skip"],
+        "type": "string"
+      },
+      "searchPaths": {
+        "default": [],
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "harness-codex.yaml",
+  "x-kind": "file"
+}

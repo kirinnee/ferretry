@@ -1,0 +1,138 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "captcha": {
+        "additionalProperties": false,
+        "properties": {
+          "apiKey": {
+            "const": "${secret:CAPSOLVER_API_KEY}",
+            "type": "string"
+          }
+        },
+        "required": ["apiKey"],
+        "type": "object"
+      },
+      "engine": {
+        "const": "chromium",
+        "type": "string"
+      },
+      "identities": {
+        "additionalProperties": {
+          "additionalProperties": false,
+          "properties": {
+            "engine": {
+              "const": "chromium",
+              "type": "string"
+            },
+            "machine": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+$",
+              "type": "string"
+            },
+            "pool": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+              "type": "string"
+            },
+            "proxy": {
+              "additionalProperties": false,
+              "properties": {
+                "bypass": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[A-Za-z0-9*._:/<>[\\]-]{1,253}$",
+                    "type": "string"
+                  },
+                  "maxItems": 64,
+                  "type": "array"
+                },
+                "password": {
+                  "pattern": "^\\$\\{secret:([A-Z][A-Z0-9_]{0,63})\\}$",
+                  "type": "string"
+                },
+                "url": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "username": {
+                  "pattern": "^\\$\\{secret:([A-Z][A-Z0-9_]{0,63})\\}$",
+                  "type": "string"
+                }
+              },
+              "required": ["url"],
+              "type": "object"
+            },
+            "proxyDirect": {
+              "const": true,
+              "type": "boolean"
+            },
+            "proxyMode": {
+              "enum": ["sticky", "rotate"],
+              "type": "string"
+            },
+            "stealth": {
+              "const": false,
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "maxRunning": {
+        "maximum": 16,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "mode": {
+        "default": "headless",
+        "enum": ["headless", "window"],
+        "type": "string"
+      },
+      "proxy": {
+        "additionalProperties": false,
+        "properties": {
+          "bypass": {
+            "default": [],
+            "items": {
+              "pattern": "^[A-Za-z0-9*._:/<>[\\]-]{1,253}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "password": {
+            "pattern": "^\\$\\{secret:([A-Z][A-Z0-9_]{0,63})\\}$",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "username": {
+            "pattern": "^\\$\\{secret:([A-Z][A-Z0-9_]{0,63})\\}$",
+            "type": "string"
+          }
+        },
+        "required": ["url"],
+        "type": "object"
+      },
+      "stealth": {
+        "default": "off",
+        "enum": ["off", "on"],
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "browsers.yaml",
+  "x-kind": "file"
+}

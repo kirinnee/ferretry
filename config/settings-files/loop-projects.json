@@ -1,0 +1,89 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "concurrentRuns": {
+        "default": 4,
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "haltAfter": {
+        "default": 2,
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "perLoop": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "concurrent": {
+            "default": 1,
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxRuns": {
+            "default": 5,
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "runsPerDay": {
+            "default": 8,
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "usdPerDay": {
+            "default": 5,
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "run": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "minutes": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "usd": {
+            "default": 3,
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "runsPerDay": {
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "selfHalt": {
+        "default": 3,
+        "maximum": 1000000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "usdPerDay": {
+        "exclusiveMinimum": 0,
+        "maximum": 1000000,
+        "type": "number"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "loop-projects",
+  "x-kind": "collection",
+  "x-name": "^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|unfiled)$"
+}
