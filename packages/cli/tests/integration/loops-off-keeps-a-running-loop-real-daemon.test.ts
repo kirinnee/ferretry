@@ -47,6 +47,8 @@ beforeAll(async () => {
   folder = dirname(daemon.home);
   id = await onALoop();
   expect(await runState(id)).toBe('active');
+  // Loops tells the Board its running loops every some seconds; the task keeps that in its history.
+  await says(id, 'A loop works on this task now');
   running = rowsOf(loopRows(), id);
   // The update: the same home, on a daemon that has loops off where their own line does not say on.
   await restartWith(BEFORE);
@@ -94,8 +96,7 @@ const onALoop = async (): Promise<string> => {
   const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
   const made = await ran('owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
   const task = (made.json as { task: { id: string } }).task.id;
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes'];
-  await ran(LEAD, 'task', 'triage', task, ...triage, '--loop-why', 'a wrong order is hard to see');
+  await ran(LEAD, 'task', 'triage', task, '--kind', 'make', '--size', 'small', '--risk', 'low');
   await ran('owner', 'task', 'stage', task, 'spec', '--reason', 'triaged');
   const spec = join(folder, 'spec.md');
   await writeFile(spec, SPEC);
@@ -104,6 +105,14 @@ const onALoop = async (): Promise<string> => {
   const roles = ['--builder', 'build', '--reviewer', 'check', '--lead', LEAD];
   await ran(LEAD, 'round', 'start', task, '--folder', folder, ...roles);
   return task;
+};
+
+/** Waits until the task says `words`. */
+const says = async (id: string, words: string): Promise<void> => {
+  let task = '';
+  for (const until = Date.now() + 40_000; Date.now() < until && !task.includes(words); await Bun.sleep(500))
+    task = (await ran('owner', 'task', 'show', id, '--json')).out;
+  expect(task).toContain(words);
 };
 
 describe('Loops starts off', () => {
@@ -120,10 +129,7 @@ describe('Loops starts off', () => {
     // The watches of the same home are on.
     expect((await ran('owner', 'plugin', 'list')).out).toMatch(/^loops +\S+ +on /mu);
     // Nobody waits in silence for a loop that is off: the task says so.
-    let task = '';
-    for (const until = Date.now() + 30_000; Date.now() < until && !task.includes('stands still'); await Bun.sleep(500))
-      task = (await ran('owner', 'task', 'show', id, '--json')).out;
-    expect(task).toContain('Loops is off: the loop of this task stands still');
+    await says(id, 'Loops is off: the loop of this task stands still');
     expect(loopRows()).toEqual(before);
 
     await restartWith(LOOPS_ON);

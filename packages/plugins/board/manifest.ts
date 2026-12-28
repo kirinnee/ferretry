@@ -919,20 +919,13 @@ export default definePlugin({
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
           {
-            withPlugin: 'rounds',
-            flag: '--loop <yes|no>',
-            help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
-          },
-          { withPlugin: 'rounds', flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
-          {
-            withPlugin: 'rounds',
-            flag: '--loop-said <text>',
-            help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
-          },
-          {
             flag: '--title <text>',
             help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
           },
+          // Read only to be refused with one sentence: a ferret that runs over the update still types them.
+          { flag: '--loop <answer>', help: 'gone: a task knows no loop', hidden: true },
+          { flag: '--loop-why <text>', help: 'gone: a task knows no loop', hidden: true },
+          { flag: '--loop-said <text>', help: 'gone: a task knows no loop', hidden: true },
           {
             flag: '--topic <topic>',
             help: 'the topic of yours the task belongs to (T12), when the wish names one or continues one; only while the task stands on none',
@@ -941,21 +934,6 @@ export default definePlugin({
             flag: '--less-risk <why>',
             help: 'a next task of a Discovery only: why it risks less than the triage of the wish it came out of said',
           },
-        ],
-      }),
-      verb('task loop', {
-        withPlugin: 'rounds',
-        summary:
-          'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
-        args: [
-          { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'answer', help: 'yes or no' },
-        ],
-        options: [
-          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--why <text>', help: 'one line: why that answer' },
-          { flag: '--said <text>', help: "the owner's own words, when he said it: his word wins from then on" },
         ],
       }),
       verb('task answer', {
@@ -1049,10 +1027,7 @@ export default definePlugin({
           { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
           {
             flag: '--template <kind>',
-            help: 'print the spec template of a kind (discovery | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
-            withPlugin: 'rounds',
-            helpWithout:
-              'print the spec template of a kind (discovery | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
+            help: 'print the spec template of a kind (discovery | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
           },
           { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],

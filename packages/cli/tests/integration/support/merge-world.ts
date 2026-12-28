@@ -123,7 +123,7 @@ export async function approvedTask(
   const wish = ['--kind', 'feature', '--ask', 'Please sort the apples.', '--ask-source', 'https://example.test/apples'];
   const made = await ran(daemon, lead, ['task', 'new', 'Sort apples', ...wish, '--thread', item, '--new', '--json']);
   const task = (made.json as { task: { id: string } }).task.id;
-  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes', '--loop-why', 'easy to miss'];
+  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
   await ran(daemon, lead, ['task', 'triage', task, ...sized]);
   await ran(daemon, 'owner', ['task', 'stage', task, 'spec', '--reason', 'triaged']);
   const template = (await ran(daemon, lead, ['task', 'spec', '--template', 'make'])).out.split('\n');

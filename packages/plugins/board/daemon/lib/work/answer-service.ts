@@ -373,7 +373,7 @@ export class AnswerService {
   private async requireAnswerable(task: Task, request: WorkAnswerRequest): Promise<void> {
     const ref = formatTaskRef(task);
     const { kind, stage, answer, ownerHold } = task.work;
-    if (isUntriaged(task)) throw new BoardError('invalid', triageFirstSentence(task, false));
+    if (isUntriaged(task)) throw new BoardError('invalid', triageFirstSentence(task));
     if (kind !== 'find-out')
       throw new BoardError(
         'invalid',
@@ -403,7 +403,7 @@ export class AnswerService {
 
   private requireUnderWay(task: Task): void {
     const ref = formatTaskRef(task);
-    if (isUntriaged(task)) throw new BoardError('invalid', triageFirstSentence(task, false));
+    if (isUntriaged(task)) throw new BoardError('invalid', triageFirstSentence(task));
     if (task.dropped !== null || ['done', 'failed', 'superseded', 'dropped'].includes(task.work.stage))
       throw new BoardError('invalid', `${ref} is over: a new question is a new task (fy task new)`);
     if ((task.work.asks?.length ?? 0) >= MAX_ASKED_DISCOVERIES)

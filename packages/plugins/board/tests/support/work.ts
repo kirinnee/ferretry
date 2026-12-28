@@ -80,7 +80,7 @@ export const workWorld = (
     readonly hisPress?: SpecEffects['hisPress'];
     /** What he wrote beside it, as the tiny check looks it up. */
     readonly beside?: (task: Task, since?: string) => Promise<string | undefined>;
-    /** Loop or no loop (`loops.json`) in memory; absent: no such question is asked (every older test). */
+    /** Loop or no loop as an older build kept it (`loops.json`), in memory. */
     readonly loops?: MemoryLoopDecisions;
     /** The owner is answering the open plan item just now, so it cannot be taken back. */
     readonly answeringNow?: true;
@@ -109,7 +109,6 @@ export const workWorld = (
   });
   const reviews = new MemoryReviewMarks();
   const roundRuns = new RoundRuns(() => options.loopsOff !== true);
-  const loopNotes: string[] = [];
   /** The lines said on the tasks that waited on one that went back. */
   const waitingNotes: { task: TaskId; text: string }[] = [];
   const warned: string[] = [];
@@ -135,15 +134,10 @@ export const workWorld = (
     ...(options.beside === undefined ? {} : { beside: options.beside }),
     ...(options.threads === undefined ? {} : { threads: options.threads }),
     ...(options.olderTopics === undefined ? {} : { olderTopics: options.olderTopics }),
-    ...(options.loops === undefined
-      ? {}
-      : {
-          loops: options.loops,
-          loopNote: async (_task: TaskId, text: string) => {
-            loopNotes.push(text);
-          },
-        }),
+    ...(options.loops === undefined ? {} : { loops: options.loops }),
   };
+  const marked: { task: TaskId; runs: boolean }[] = [];
+  Object.assign(workPorts, { markLoop: async (task: TaskId, runs: boolean) => void marked.push({ task, runs }) });
   const prove = new ProveService(workPorts, board);
   const rounds = new RoundOutcomeService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
@@ -259,7 +253,6 @@ export const workWorld = (
     board,
     options.startRefused,
     options.beforeMove,
-    (id, caller, write) => spec.turnLoop(id, caller, write),
     {
       leaving: (task, caller) => spec.leaving(task, caller),
       arrived: (id, caller) => spec.arrived(id, caller),
@@ -282,7 +275,7 @@ export const workWorld = (
     raised,
     reviews,
     roundRuns,
-    loopNotes,
+    marked,
     waitingNotes,
     warned,
   };

@@ -75,8 +75,6 @@ export const besideUnread = (task: Pick<Task, 'id' | 'work' | 'title'>, error: u
 export const neverTinyRefusal = (
   task: Wish & Pick<Task, 'id' | 'work'>,
   record: Pick<TriageRecord, 'kind' | 'size' | 'risk' | 'emergency'>,
-  /** Whether loop or no loop is asked at all (Loops is live). */
-  loops: boolean,
   /** The title this triage gives the task: a new name neither hides what it asks for nor may ask for more. */
   title?: string,
   /** Everything else the task says of itself, whoever wrote it. Read only for a TINY one, which goes to work with no yes: a word too many costs one short plan. */
@@ -91,20 +89,8 @@ export const neverTinyRefusal = (
   if (found === undefined) return undefined;
   const size = record.size === 'tiny' ? 'small' : record.size;
   const risk = record.risk.level === 'low' ? 'medium' : record.risk.level;
-  // Only a make task has rounds, so only there is loop or no loop said.
-  const asked = loops && record.kind === 'make';
-  const loop = asked ? ' --loop yes --loop-why "<one line>"' : '';
   const named = title === undefined ? '' : ' --title "<your title>"';
-  const noLoop = asked ? '"no loop" is `--loop no --loop-said "<those words>"`, ' : '';
-  return `${about(task, found)}, which always gets a plan first${asked ? ' and a second look' : ''}: run \`fy task triage ${task.id} --kind ${record.kind} --size ${size} --risk ${risk}${loop}${named}\` and write the plan (ask nothing yourself: the Board asks the owner${record.kind === 'act' ? '' : ' when the plan needs a yes'}). Only the owner's own words change that: ${noLoop}"just do it" is, after this triage, \`fy task stage ${task.id} work --reason 'the owner said: "<those words>"'\`.`;
-};
-
-/** Why a ferret's own "no loop" does not count for such a task. */
-export const neverTinyNoLoop = (task: Wish & Pick<Task, 'id'>): string | undefined => {
-  const found = neverTiny(task);
-  return found === undefined
-    ? undefined
-    : `${about(task, found)}, which always gets a second look: answer loop yes, or bring the owner's own words for no loop (--said on \`fy task loop\`, --loop-said on \`fy task triage\`)`;
+  return `${about(task, found)}, which always gets a plan first: run \`fy task triage ${task.id} --kind ${record.kind} --size ${size} --risk ${risk}${named}\` and write the plan (ask nothing yourself: the Board asks the owner${record.kind === 'act' ? '' : ' when the plan needs a yes'}). Only the owner's own words change that: "just do it" is, after this triage, \`fy task stage ${task.id} work --reason 'the owner said: "<those words>"'\`.`;
 };
 
 /** Why a plan that only its merge finishes is not taken for such a task: no round reads it, so nobody would look. */
