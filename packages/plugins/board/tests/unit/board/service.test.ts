@@ -56,7 +56,7 @@ const action = (input: TaskActionRequestInput) => CardActionRequestSchema.parse(
 
 /** A service over a store already holding `tasks`. */
 const serviceWith = (tasks: readonly Task[], overrides: Partial<ServiceWorld> = {}) => {
-  const ports = world({ store: new MemoryBoardStore(tasks), ...overrides });
+  const ports = world({ store: MemoryBoardStore.ofParts(tasks), ...overrides });
   return { ports, service: new BoardService(ports) };
 };
 
