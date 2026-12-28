@@ -148,7 +148,7 @@ function noMemoryLimit(
 }
 
 /** The same in lines, for a terminal: `fy daemon status`. */
-export const noMemoryLimitLines = (it: NonNullable<LimitsView['noMemoryLimit']>): readonly string[] => [
+const noMemoryLimitLines = (it: NonNullable<LimitsView['noMemoryLimit']>): readonly string[] => [
   'Ferrets have no memory limit on this computer.',
   `Why: ${it.because}`,
   `What to do: ${[it.say, it.command].filter(part => part !== undefined).join(' ')}`,

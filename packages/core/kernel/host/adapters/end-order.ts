@@ -16,7 +16,7 @@ export interface EndOrderHost {
   readonly write: (path: string, text: string) => void;
 }
 
-export const THIS_END_ORDER_HOST: EndOrderHost = {
+const THIS_HOST: EndOrderHost = {
   platform: process.platform,
   read: path => readFileSync(path, 'utf8'),
   write: (path, text) => writeFileSync(path, text),
@@ -39,11 +39,11 @@ function setNumber(host: EndOrderHost, who: 'self' | number, wanted: number, whe
  * there would make it worse. A process may lower itself no further than its session began with, which under systemd's user
  * manager is 100.
  */
-export function daemonEndsLast(host: EndOrderHost = THIS_END_ORDER_HOST): void {
+export function daemonEndsLast(host: EndOrderHost = THIS_HOST): void {
   setNumber(host, 'self', END_ORDER.daemon, now => now > END_ORDER.daemon);
 }
 
 /** A child of the daemon is ended before it. Only ever UP: a program that already volunteered further stays where it is. */
-export function childEndsBefore(pid: number, number: number, host: EndOrderHost = THIS_END_ORDER_HOST): void {
+export function childEndsBefore(pid: number, number: number, host: EndOrderHost = THIS_HOST): void {
   setNumber(host, pid, number, now => now < number);
 }
