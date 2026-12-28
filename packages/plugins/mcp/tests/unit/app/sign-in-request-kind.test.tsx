@@ -34,7 +34,7 @@ const client = (rows: readonly object[], wholes: Record<string, object>, down = 
 });
 
 const cards = async (c: ReturnType<typeof client>): Promise<readonly RequestCard[]> =>
-  await mcpSignInKind(c, () => undefined).list();
+  await mcpSignInKind(c as never, () => undefined).list();
 
 describe('MCP sign-in Requests in the window', () => {
   it('lists only its own open Request by key; every other row stays on its page', async () => {
@@ -75,7 +75,7 @@ describe('MCP sign-in Requests in the window', () => {
 
   it('the one button opens the page where the sign-in is and then leaves the card', async () => {
     const calls: string[] = [];
-    const kind = mcpSignInKind(client([{ id: 'A1', raiser: 'mcp', at: AT }], { A1: whole() }), () =>
+    const kind = mcpSignInKind(client([{ id: 'A1', raiser: 'mcp', at: AT }], { A1: whole() }) as never, () =>
       calls.push('open'),
     );
     const [card] = await kind.list();

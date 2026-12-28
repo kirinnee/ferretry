@@ -33,7 +33,7 @@ const client = (rows: readonly object[], wholes: Record<string, object>, down = 
 });
 
 const cards = async (c: ReturnType<typeof client>, open: () => void = () => undefined) =>
-  await gitSignedOutKind(c, open).list();
+  await gitSignedOutKind(c as never, open).list();
 
 describe('signed-out GitHub accounts in the window', () => {
   it('lists only the signed-out notice by its key; a merge or command question is the Agenda kind’s, never this one', async () => {

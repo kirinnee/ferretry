@@ -47,7 +47,7 @@ const row = (id: string, urgency: number, over: Record<string, unknown> = {}) =>
 });
 
 const cards = async (c: ReturnType<typeof client>, open: (login: string | undefined) => void = () => undefined) =>
-  await loginSignInKind(c, open).list();
+  await loginSignInKind(c as never, open).list();
 
 describe('login Requests in the window', () => {
   it('an ended login that blocks a ferret is a card; one nobody waits for is quiet and draws none', async () => {
