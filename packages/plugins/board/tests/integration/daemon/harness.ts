@@ -1,9 +1,10 @@
 import type { AskFull, AskId, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
+import type { Admission, ApiRequest, Clock } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import type { BoardApi, Task, TaskId, TriageRecord } from '../../../contract/index.ts';
+import { SILENT_WRITE_MS } from '../../../daemon/adapters/store/lazy-db.ts';
 import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
@@ -41,6 +42,63 @@ export const TEST_IDENTITY = {
 };
 
 export const as = (caller: string) => ({ 'x-test-caller': caller });
+
+/** The longest rest of the card database between two tries (`WRITE_AGAIN_MS` in `lazy-db.ts`). Were it longer there, the row with a real read would hang. */
+export const WRITE_AGAIN_MS = 500;
+
+/**
+ * The clock the board's half gets here: the test's own, but a REST OF THE CARD DATABASE ENDS BY ITSELF. A call that ran out rests half a second and asks
+ * again, and a test's clock stands until the test moves it, so that rest had no end where a test moved the clock once and then waited for an answer. A
+ * rest up to the program's own (`WRITE_AGAIN_MS`) now ends when the test moves the clock or after the same time on the real one, whichever is first.
+ * Every longer sleep is a pause the daemon takes on purpose, and stays the test's to move.
+ *
+ * A rest that ends by itself does NOT move the test's clock: whoever rests "until 10 s are over" sees no time go by. So such rests in a row, on a clock
+ * that stands, end after `standsMs` of real time (as long as the program itself asks a silent thread) with an error that says so, and never turn for ever.
+ */
+export const restsOnRealTime = (
+  clock: Clock,
+  standsMs: number = SILENT_WRITE_MS,
+): { readonly clock: Clock; readonly end: () => void; readonly resting: () => number } => {
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  /** The rests in a row that ended by themselves while the test's clock stood at `at`. */
+  let row: { readonly at: number; readonly since: number; last: number } | undefined;
+  const sleep: Clock['sleep'] = async (ms, signal) => {
+    if (ms <= 0 || ms > WRITE_AGAIN_MS) return await clock.sleep(ms, signal);
+    signal?.throwIfAborted();
+    const at = clock.nowMs();
+    const began = performance.now();
+    if (row === undefined || row.at !== at || began - row.last > WRITE_AGAIN_MS)
+      row = { at, since: began, last: began };
+    const mine = row;
+    if (began - mine.since >= standsMs)
+      throw new Error(`the board rested for ${String(standsMs)} ms while the test's clock stood still: move the clock`);
+    await new Promise<void>((resolve, reject) => {
+      const over = (then: () => void): void => {
+        clearTimeout(timer);
+        timers.delete(timer);
+        cancel();
+        signal?.removeEventListener('abort', stopped);
+        then();
+      };
+      const stopped = (): void => over(() => reject(signal?.reason));
+      const cancel = clock.after(ms, () => over(resolve));
+      const timer = setTimeout(() => {
+        mine.last = performance.now();
+        over(resolve);
+      }, ms);
+      timers.add(timer);
+      signal?.addEventListener('abort', stopped, { once: true });
+    });
+  };
+  return {
+    clock: { ...clock, sleep },
+    end: () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    },
+    resting: () => timers.size,
+  };
+};
 
 /** A job the half registered with the kernel, as the kernel would run it: `run` takes the stop signal. */
 export interface TakenJob {
@@ -133,13 +191,22 @@ export const boot = async (
     ...daemon,
     build: (ctx: never) => {
       // The kernel's identity port (DECISIONS-1 #1) is not on the test host yet: the daemon id it will carry.
-      const kernel = (ctx as { kernel: { jobs: { add: (job: TakenJob) => void } } }).kernel;
+      const { kernel } = ctx as {
+        kernel: {
+          clock: Clock;
+          jobs: { add: (job: TakenJob) => void };
+          lifecycle: { onStop: (stop: () => void) => void };
+        };
+      };
+      const rests = restsOnRealTime(kernel.clock);
+      kernel.lifecycle.onStop(rests.end);
       const withIdentity = {
         ...(ctx as object),
         kernel: {
           ...kernel,
           identity: TEST_IDENTITY,
           workers,
+          clock: rests.clock,
           jobs: {
             ...kernel.jobs,
             add: (job: TakenJob) => {
