@@ -32,16 +32,19 @@ export type FerretRow = z.infer<typeof FerretRowSchema>;
 
 /**
  * A ferret's two names, by the rule the ferret list and Home use (one rule, in the Ferrets contract): the TASK big, the call name small.
- * `ferret` is null when there is nothing to put beside the title.
+ * `ferret` is null when there is nothing to put beside the title. ON A PROJECT'S OWN PAGE the rule's fallback (no task: the folder it
+ * works in) would say the project's name again over every ferret, so there a ferret with no task has its CALL NAME big and nothing under it.
  */
-export const ferretNames = (row: FerretRow): { readonly title: string; readonly ferret: string | null } =>
-  ferretTitles({
+export const ferretNames = (row: FerretRow): { readonly title: string; readonly ferret: string | null } => {
+  const names = ferretTitles({
     id: row.id,
     name: row.name,
     folder: row.folder,
     title: row.title,
     titleSource: row.titleSource,
   } as Parameters<typeof ferretTitles>[0]);
+  return names.ferret !== null && names.title !== ferretTask(row) ? { title: names.ferret, ferret: null } : names;
+};
 
 /**
  * The name "Needs you" uses in its words. Two ferrets with no task in one folder have the same title (the folder), so the call name goes

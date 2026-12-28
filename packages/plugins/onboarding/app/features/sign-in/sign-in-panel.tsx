@@ -86,8 +86,21 @@ export function createSignInPanel(client: PluginClient) {
               />
             </span>
           );
+        if (daemon === undefined) return null;
         const opens = OPENS[row.key];
-        if (daemon === undefined || opens === undefined) return null;
+        // Any other tool that needs a login (Kiro, OpenCode, ...) has no sign-in slot of its own here: it gets Logins' add-login panel locked
+        // to ITS keys, so the row is never an empty line a person cannot act on.
+        if (opens === undefined)
+          return (
+            <span className="contents" data-sign-in-keys={row.key}>
+              <PanelSlot
+                daemon={daemon}
+                slot="settings"
+                include={ref => ref.plugin === 'logins' && ref.id === 'add-login'}
+                subject={`keys:${row.key}`}
+              />
+            </span>
+          );
         return way === 'sign-in' ? (
           // The press on the row already said "sign in": the sign-in is prepared as the page opens, and the footer is only Next.
           <PanelSlot
