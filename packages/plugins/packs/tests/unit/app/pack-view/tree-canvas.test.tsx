@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { act, type ReactElement } from 'react';
 import { DRAG_SLOP, isDrag, twoFingerStep } from '../../../../app/lib/touch-gesture.ts';
@@ -17,6 +17,8 @@ const click = async (element: Element | null): Promise<void> => {
 };
 
 let view: Mounted | null = null;
+// The end of a drag arms a short timer (`SWALLOW_MS`): on a busy machine a row took longer than that and waited on the real clock.
+beforeEach(() => void jest.useFakeTimers());
 afterEach(async () => {
   await view?.unmount();
   view = null;
@@ -704,7 +706,6 @@ describe('what a real browser found', () => {
     expect(surface).toBeDefined();
   });
   it('does not keep swallowing clicks after a touch drag (a touch drag sends none), not after a key and not after a moment', async () => {
-    jest.useFakeTimers();
     let clicks = 0;
     view = await mount(
       canvas({
