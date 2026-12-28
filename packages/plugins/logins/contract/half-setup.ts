@@ -112,14 +112,24 @@ export function halfSetUp<Login extends OpencodeLoginShape>(
 /** The secret names this plugin writes by itself (a Claude 1-year token). The manifest declares them, and no key a person brings gets one. */
 export const OWN_SECRET_NAMES = 'CLAUDE_TOKEN_[A-Z0-9_]+';
 
+/** The number behind a name. */
+const NUMBERED = /_[1-9]\d{0,3}$/u;
+const stemOf = (name: string): string => name.replace(NUMBERED, '');
+
 /**
  * Whether a new key for the half may be stored under `name`: the name of a key the half shares, with a number behind it
  * (`DEEPSEEK_API_KEY_2`), and none this plugin writes by itself.
  */
 export const mayNameNewKey = (login: OpencodeLoginShape, half: AddressedHalf, name: string): boolean =>
   !new RegExp(`^(?:${OWN_SECRET_NAMES})$`, 'u').test(name) &&
-  halfGiven(login, half).keys.includes(name.replace(/_[1-9]\d{0,3}$/u, '')) &&
-  /_[1-9]\d{0,3}$/u.test(name);
+  NUMBERED.test(name) &&
+  halfGiven(login, half).keys.some(key => stemOf(key) === stemOf(name));
+
+/** The name a new key gets: the shared key's, with the first free number behind it (`DEEPSEEK_API_KEY_2`, then `_3`, never `_2_2`). */
+export const newKeyName = (key: string, taken: ReadonlySet<string>): string => {
+  const stem = stemOf(key);
+  for (let number = 2; ; number += 1) if (!taken.has(`${stem}_${String(number)}`)) return `${stem}_${String(number)}`;
+};
 
 /** The words of the second choice. */
 export const ownKeyChoice = (maker: string): string => `At ${maker}, with a key of its own`;
