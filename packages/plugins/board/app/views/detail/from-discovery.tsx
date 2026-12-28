@@ -67,7 +67,7 @@ export function FromDiscovery({ id, ...reads }: Reads & { readonly id: string })
     );
   const text = discoveryText(task);
   return (
-    <div data-from-discovery={id}>
+    <div className="fy-from-discovery" data-from-discovery={id}>
       <div className="fy-board-detail__chips">
         <button
           className="fy-board-detail__link"

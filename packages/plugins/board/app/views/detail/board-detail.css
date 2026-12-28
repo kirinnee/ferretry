@@ -546,3 +546,9 @@ fieldset.fy-board-detail__chiprow {
     overflow-wrap: anywhere;
   }
 }
+
+/* The Discovery a task came from: its name and where it stands, then its answer, with air between the two. */
+.fy-from-discovery {
+  display: grid;
+  gap: 1rem;
+}
