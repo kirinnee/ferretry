@@ -13,6 +13,8 @@ export const useEndSeen = (
   /** Which text it is: another one is looked at anew. Undefined while there is none to read. */
   of: string | undefined,
   onSeen: (() => void) | undefined,
+  /** What may lie over the foot of the screen: an end behind it is not in sight. */
+  over?: RefObject<HTMLElement | null>,
 ): void => {
   const tell = useRef(onSeen);
   tell.current = onSeen;
@@ -22,25 +24,48 @@ export const useEndSeen = (
     if (!asked || of === undefined || mark === null || typeof IntersectionObserver === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inside = false;
+    let watch: IntersectionObserver | undefined;
+    /** How much of the window's foot is covered at the place of the end; 0 when the end stands free. */
+    const covered = (): number => {
+      const lid = over?.current?.getBoundingClientRect();
+      const spot = mark.getBoundingClientRect();
+      return lid === undefined || spot.bottom <= lid.top + 1 || spot.top >= lid.bottom
+        ? 0
+        : window.innerHeight - lid.top;
+    };
     const look = (): void => {
       clearTimeout(timer);
       if (!inside || document.visibilityState !== 'visible') return;
       timer = setTimeout(() => {
+        const foot = covered();
+        if (foot > 0) {
+          // Asked again for the part of the window above the foot: it answers when the reader has scrolled that far.
+          begin(foot);
+          return;
+        }
         stop();
         tell.current?.();
       }, END_SEEN_MS);
     };
-    const watch = new IntersectionObserver(entries => {
-      inside = entries.at(-1)?.isIntersecting === true;
-      look();
-    });
+    const begin = (foot: number): void => {
+      watch?.disconnect();
+      inside = false;
+      watch = new IntersectionObserver(
+        entries => {
+          inside = entries.at(-1)?.isIntersecting === true;
+          look();
+        },
+        { rootMargin: `0px 0px -${Math.ceil(foot)}px 0px` },
+      );
+      watch.observe(mark);
+    };
     const stop = (): void => {
       clearTimeout(timer);
-      watch.disconnect();
+      watch?.disconnect();
       document.removeEventListener('visibilitychange', look);
     };
     document.addEventListener('visibilitychange', look);
-    watch.observe(mark);
+    begin(0);
     return stop;
-  }, [end, of, asked]);
+  }, [end, of, asked, over]);
 };
