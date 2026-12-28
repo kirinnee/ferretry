@@ -27,19 +27,31 @@ export interface Board {
   readonly resolved?: readonly Item[];
 }
 
-/** The words a ferret needs to raise one independent item. */
-export const raise = (title: string): string[] => [
-  'agenda',
-  'add',
-  `Choose ${title}?`,
-  '--title',
-  title,
-  '--premise',
-  'A relay ships Friday',
-  '--context',
-  'Two regions are near',
-  '--json',
-];
+/**
+ * An item as the versions before stored it (a `reply`, raised with flags): `fy agenda add` writes none any more, but a home that was updated
+ * holds them, so they are still read, answered and closed. Sent as the ferret, over the road the old command took.
+ */
+export const olderItem = async (daemon: RealDaemon, ferret: string, title: string) => {
+  const sent = await daemon.call(
+    'POST',
+    `/v1/ferrets/${ferret}/agenda`,
+    {
+      action: 'add',
+      source: 'agent-raised',
+      sourceRef: null,
+      subject: `Choose ${title}?`,
+      title,
+      kind: 'reply',
+      why: `Choose ${title}?`,
+      premise: 'A relay ships Friday',
+      context: 'Two regions are near',
+      howToResolve: 'Answer this item on the agenda (it records who answered).',
+      ask: { kind: 'open-question' },
+    },
+    { authorization: `Bearer ${daemon.tokenOf(ferret)}`, 'x-fy-request-id': crypto.randomUUID() },
+  );
+  return { code: sent.status === 200 ? 0 : 1, err: sent.text, out: '', json: JSON.parse(sent.text) as unknown };
+};
 
 /** The board the daemon serves for `ferret`, as the owner reads it. */
 export const boardReader = (daemon: () => RealDaemon) => {

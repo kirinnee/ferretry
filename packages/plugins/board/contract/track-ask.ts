@@ -1,7 +1,20 @@
 /**
  * The ask a ferret raises to track work on a board that is off (docs/board.md § A project's board is on unless you turn it off), as the command it
- * is told to run. It is a contract fact so a test in the plugin that owns `fy agenda add` can read it with that plugin's
- * own parser: the wording and the flags the command needs cannot drift apart unseen.
+ * is told to run: the whole item, the one form `fy agenda add` takes. It is a contract fact so a test in the program that owns the command can read
+ * it with the real parser: the wording and the fields an item needs cannot drift apart unseen. The title and the two labels are what
+ * `approvalProblem` reads the owner's Yes by.
  */
-export const TRACK_ASK_COMMAND =
-  'fy agenda add -k yesno "Track this on the board?" --premise "<what you are doing>" --context "<why it needs a task>"';
+export const TRACK_ASK_COMMAND = `fy agenda add --file - <<'E'
+type: choice
+newTopic: "Small questions"
+title: "Track this on the board?"
+about: not-needed
+where: "<what you are doing>"
+need: "Say if this gets a task."
+context: "<what this work is, what happened until now, why it needs a task>"
+options: [{label: "Yes", detail: "I make one task for it"}, {label: "No", detail: "I go on without a task"}]
+recommended: "Yes"
+why: "<why it needs a task>"
+tabs: not-needed
+after: "On a Yes I make the task."
+E`;

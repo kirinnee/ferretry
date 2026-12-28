@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import should from 'should';
-import { type Board, bootAgendaDaemon, boardReader, type Item, raise } from './support/agenda-daemon.ts';
+import { type Board, bootAgendaDaemon, boardReader, type Item, olderItem } from './support/agenda-daemon.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
 
 /**
@@ -26,9 +26,9 @@ const { boardOf, openIds } = boardReader(() => daemon);
 
 describe('fy agenda answer: a switch never takes the word after it', () => {
   it('V-0032: should refuse the gone `answer` with the command to run, and leave both items untouched', async () => {
-    const first = await daemon.fy('f2', raise('Answer target'));
+    const first = await olderItem(daemon, 'f2', 'Answer target');
     expect(first.code, first.err).toBe(0);
-    const second = await daemon.fy('f2', raise('Answer bystander'));
+    const second = await olderItem(daemon, 'f2', 'Answer bystander');
     expect(second.code, second.err).toBe(0);
     const [a, b] = (await boardOf('f2')).items.slice(-2) as [Item, Item];
     const answered = await daemon.fy('f2', ['agenda', 'answer', a.id, '--json', 'the-text-word']);
@@ -42,7 +42,7 @@ describe('fy agenda answer: a switch never takes the word after it', () => {
 
 describe('fy agenda: nothing a verb was given is ignored', () => {
   it('V-0032: should refuse an unknown flag on answer and write nothing', async () => {
-    const made = await daemon.fy('f3', raise('Typed flag'));
+    const made = await olderItem(daemon, 'f3', 'Typed flag');
     const id = ((made.json as Board).items.at(-1) as Item).id;
     const ran = await daemon.fy('f3', ['agenda', 'answer', id, 'some words', '--no-such-flag', '--json']);
     should(ran.code).equal(1);
@@ -51,8 +51,8 @@ describe('fy agenda: nothing a verb was given is ignored', () => {
   });
 
   it('V-0035: should refuse a second id on dismiss and dismiss neither', async () => {
-    const one = await daemon.fy('f3', raise('Dismiss one'));
-    const two = await daemon.fy('f3', raise('Dismiss two'));
+    const one = await olderItem(daemon, 'f3', 'Dismiss one');
+    const two = await olderItem(daemon, 'f3', 'Dismiss two');
     expect(one.code, one.err).toBe(0);
     expect(two.code, two.err).toBe(0);
     const [a, b] = ((two.json as Board).items as readonly Item[]).slice(-2) as [Item, Item];

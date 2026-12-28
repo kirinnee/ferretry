@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import should from 'should';
-import { type Board, bootAgendaDaemon, boardReader, type Item, raise } from './support/agenda-daemon.ts';
+import { type Board, bootAgendaDaemon, boardReader, type Item, olderItem } from './support/agenda-daemon.ts';
 import type { RealDaemon } from './support/real-daemon.ts';
 
 /**
@@ -25,7 +25,7 @@ const FERRET = 'f5';
 
 describe('fy agenda put: a stored item of today, rewritten whole', () => {
   it('shows it, refuses a half rewrite naming the fields, takes the whole one with its answer, and refuses the old verbs', async () => {
-    const made = await daemon.fy(FERRET, raise('Relay plan'));
+    const made = await olderItem(daemon, FERRET, 'Relay plan');
     expect(made.code, made.err).toBe(0);
     const id = ((made.json as Board).items.at(-1) as Item).id;
 
@@ -76,7 +76,7 @@ describe('fy agenda put: a stored item of today, rewritten whole', () => {
   });
 
   it('a wrong name in --still-true is refused with the reason, and the second try, as the sentence says, is written', async () => {
-    const made = await daemon.fy(FERRET, raise('Relay second try'));
+    const made = await olderItem(daemon, FERRET, 'Relay second try');
     expect(made.code, made.err).toBe(0);
     const id = ((made.json as Board).items.at(-1) as Item).id;
     const yaml = await daemon.fy(FERRET, ['agenda', 'show', id, '--yaml']);

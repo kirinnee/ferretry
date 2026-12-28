@@ -738,25 +738,6 @@ export const agendaNoticeProblems = (value: {
 };
 
 /**
- * What a NEW ferret-raised item lacks of the two fields a cold reader starts from: the premise (the situation)
- * and the context (the facts around it). Both are required on every new item a ferret raises; a notice is read,
- * not answered, so it is exempt, and an item already on the board keeps working without them — this is checked
- * when an item is raised, never when one is read. A blank field counts as missing.
- */
-export const agendaBriefRequiredProblems = (value: {
-  readonly notice?: true | undefined;
-  readonly premise?: string | undefined;
-  readonly context?: string | null | undefined;
-}): string[] => {
-  if (value.notice === true) return [];
-  const blank = (field: string | null | undefined): boolean => (field ?? '').trim() === '';
-  return [
-    ...(blank(value.premise) ? ['premise (--premise) is required: the situation, what is going on'] : []),
-    ...(blank(value.context) ? ['context (--context) is required: the facts around it'] : []),
-  ];
-};
-
-/**
  * The agenda fields an edit clears before `agenda.patch.1`: they have no empty value to write, so clearing is named.
  * `questionAnswer` is the ferret's stale answer to the owner's question (`--clear-question-answer`, `agenda.asks.1`).
  */

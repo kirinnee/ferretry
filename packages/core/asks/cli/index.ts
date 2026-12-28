@@ -7,7 +7,8 @@ import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/in
 import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
-import { readVerb } from './lib/verb-flags.ts';
+import { rawOf, readVerb } from './lib/verb-flags.ts';
+import { namesFile, oldAddRefusal } from './lib/old-add.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
 import { WRITING_GUIDE } from './lib/guide.ts';
@@ -83,7 +84,6 @@ export default implementCli(manifest, {
         throw new Error('nothing is named: write its number, like A12 (a shell drops a bare # and all behind it)');
       return stripAskReferenceSigil(named);
     };
-    const addWithFlags = item('add', async (c, args, f) => void (await c.add(args, f)));
     const showOld = item('show', async (c, [id], f) => void (await c.show(id as string, f)));
     const putOld = item('put', async (c, [id], f) => void (await c.put(id as string, f)));
     /** A file with a top-level `type:` is an item (one door); anything else is the document the old put takes. */
@@ -156,10 +156,15 @@ export default implementCli(manifest, {
         'agenda doc answer <id>': docAgenda.answer,
         'request ls': requests(c => c.list()),
         'request end <id>': requests((c, v) => c.end(id(v), word(v, 'reason'))),
-        'agenda add [ask...]': async invocation =>
-          word(invocation, 'file') === undefined
-            ? await addWithFlags(invocation)
-            : await topics((c, v) => c.addItem(word(v, 'file'), v.options.new === true, word(v, 'reason')))(invocation),
+        'agenda add': async invocation => {
+          // One form for every item: a file. The flags it had before are answered with the whole new command, and nothing is written.
+          const raw = rawOf(invocation);
+          if (!namesFile(raw)) return refused(oldAddRefusal(raw));
+          const read = readVerb('add', invocation);
+          if (!read.ok) return refused(read.message);
+          const { file, newItem, reason, json } = read.flags;
+          return await topics(c => c.addItem(text(file), newItem === true, text(reason), json === true))(invocation);
+        },
         'agenda answer <id> <text...>': goneVerb(
           `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         ),
