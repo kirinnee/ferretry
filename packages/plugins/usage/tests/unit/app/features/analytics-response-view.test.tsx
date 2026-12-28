@@ -134,6 +134,32 @@ describe('AnalyticsResponseView', () => {
     expect(text).not.toContain('$0.00');
   });
 
+  it('says "≥" before the cost of one session that is only a floor, with and without a chosen measure', () => {
+    const base = raw();
+    if (base.kind !== 'raw') throw new Error('raw expected');
+    const [one] = base.results;
+    if (one === undefined) throw new Error('row expected');
+    const shown = (over: object, metric?: 'cost_usd'): string =>
+      JSON.stringify(
+        render(
+          <RouterProvider>
+            <AnalyticsResponseView
+              response={raw({
+                parsed: { groupBy: [], matchers: [], ...(metric === undefined ? {} : { metric }) },
+                results: [{ ...one, equivalentApiCostUsdMicros: 5_200_000, ...over }],
+              })}
+            />
+          </RouterProvider>,
+        ).toJSON(),
+      );
+    for (const metric of [undefined, 'cost_usd'] as const) {
+      expect(shown({ atLeast: true }, metric)).toContain('≥ $5.20');
+      expect(shown({ costFloor: 'long_prompt' }, metric)).toContain('≥ $5.20');
+      expect(shown({}, metric)).toContain('$5.20');
+      expect(shown({}, metric)).not.toContain('≥');
+    }
+  });
+
   it('links each session row to where the host says it opens, in-app under a router', () => {
     const linked = render(
       <AnalyticsResponseView response={raw()} sessionHref={row => `/d/elsewhere/ferrets/${row.id}`} />,

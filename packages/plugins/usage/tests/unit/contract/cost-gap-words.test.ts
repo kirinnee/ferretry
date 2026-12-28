@@ -20,6 +20,20 @@ describe('a cost that is "at least"', () => {
   });
 });
 
+describe('a floor whose missing part is a model without a price', () => {
+  test('names the model, and a price’s own reason still comes first', () => {
+    const reason = costFloorReason({ atLeast: true, unpricedModel: 'mystery-1' });
+    expect(costFloorSentence(reason ?? '')).toBe(
+      'No list price for mystery-1, so its part is left out: at least this much',
+    );
+    expect(costFloorReason({ atLeast: true, unpricedModel: 'mystery-1', costFloor: 'long_prompt' })).toBe(
+      'long_prompt',
+    );
+    // With no cost at all it is a gap, not a floor.
+    expect(costFloorReason({ unpricedModel: 'mystery-1' })).toBeUndefined();
+  });
+});
+
 describe('the line about sessions with an older count', () => {
   test('names how many wait and that the numbers move, then those that keep it for good, and is gone when there is neither', () => {
     expect(notCountedAgainLine({ waiting: 12, kept: 3 })).toBe(

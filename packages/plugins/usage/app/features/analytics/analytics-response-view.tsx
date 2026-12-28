@@ -11,6 +11,7 @@ import {
   type AnalyticsRawSession,
   type AnalyticsResponse,
   analyticsRawMetricValue,
+  costFloorReason,
   notCountedAgainLine,
   oldCountsOf,
 } from '../../../contract/index.ts';
@@ -43,14 +44,19 @@ export const analyticsErrorMessage = (error: unknown): string => {
 const rawEquivalentCost = (row: AnalyticsRawSession): string => {
   const value = row.equivalentApiCostUsdMicros;
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-    ? formatUsdMicros(BigInt(value))
+    ? `${costFloorReason(row) === undefined ? '' : '≥ '}${formatUsdMicros(BigInt(value))}`
     : 'No list price';
 };
 
 const rawValue = (row: AnalyticsRawSession, metric: AnalyticsMetric | undefined): string => {
   if (metric === undefined) return rawEquivalentCost(row);
   const value = analyticsRawMetricValue(row, metric);
-  return formatMetricMeasure(metric, { value, known: value === null ? 0 : 1, total: 1 });
+  const floor = costFloorReason(row);
+  return formatMetricMeasure(
+    metric,
+    { value, known: value === null ? 0 : 1, total: 1 },
+    floor === undefined ? undefined : { [floor]: 1 },
+  );
 };
 
 /**

@@ -4,6 +4,7 @@ import {
   mostMendableWhy,
   type PricedCall,
   priceCall,
+  unpricedModelOf,
 } from '../../../daemon/lib/context/call-cost.ts';
 import { at, CATALOG, T0 } from '../../support/context-fixtures.ts';
 
@@ -171,6 +172,16 @@ describe('what one request cost, apart by what it was spent on', () => {
     ).toBe(false);
     expect(isMissingPriceReason('the request has no readable timestamp for price selection')).toBe(false);
     expect(isMissingPriceReason(undefined)).toBe(false);
+  });
+
+  test('names the model that a missing price is about, from every sentence of its own, and none from the others', () => {
+    const unknown = priceCall({ ...base, model: 'mystery-1' }, CATALOG);
+    expect(unpricedModelOf('why' in unknown ? unknown.why : undefined)).toBe('mystery-1');
+    expect(unpricedModelOf('the catalog has no reasoning price for sonnet-x')).toBe('sonnet-x');
+    expect(unpricedModelOf('the catalog has no cache-write price for sonnet-x')).toBe('sonnet-x');
+    expect(unpricedModelOf('the lists state different prices for sonnet-x and its maker states none')).toBe('sonnet-x');
+    expect(unpricedModelOf('the request has no readable timestamp for price selection')).toBeUndefined();
+    expect(unpricedModelOf(undefined)).toBeUndefined();
   });
 
   test('names the reason a price edit can mend, whatever order the calls came in', () => {

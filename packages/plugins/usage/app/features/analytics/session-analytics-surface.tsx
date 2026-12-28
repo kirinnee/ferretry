@@ -16,6 +16,7 @@ import {
   type AnalyticsRawSession,
   type AnalyticsResponse,
   costFloorReason,
+  costFloorSentence,
   InsightsChanged,
 } from '../../../contract/index.ts';
 import { ChevronRight } from 'lucide-react';
@@ -649,6 +650,8 @@ function SessionCostFigures({
   const childrenCount = money?.children ?? cost?.children ?? 0;
   const childrenPartial = money?.childrenPartial ?? cost?.childrenPartial ?? false;
   const unseen = money?.unseen ?? 0;
+  // Why this ferret's own ended cost is "at least" (which model has no price, a long prompt, a count that is not exact).
+  const floor = session === undefined || ownSo || own === null ? undefined : costFloorReason(session);
   const facts = [
     ...(session === undefined || session.contextEndPercent === null
       ? []
@@ -669,7 +672,7 @@ function SessionCostFigures({
                 ? live
                   ? 'Not known yet'
                   : 'No list price'
-                : formatUsd(own)
+                : moneyWords(own, floor !== undefined)
               : moneyWords(own, money.ownFloor, money.ownNoPrice)
           }
           note={
@@ -692,8 +695,10 @@ function SessionCostFigures({
           unpriced={money === undefined ? (cost?.unpriced ?? 0) : 0}
         />
       </div>
+      {/* The split is made from the rows: one that still holds the older count would name dollars the figure above does not. */}
       {cost !== undefined &&
         cost.session.equivalentApiCostUsdMicros !== null &&
+        cost.session.countedOldWay !== true &&
         (cool ? (
           <>
             <CostDonut
@@ -719,6 +724,11 @@ function SessionCostFigures({
           {ownSo
             ? 'This ferret is still running, so these figures grow. They are read again by themselves.'
             : 'A ferret under this one is still running, so the total grows. It is read again by itself.'}
+        </p>
+      )}
+      {floor !== undefined && (
+        <p className="m-0 text-meta text-muted" data-cost-floor="">
+          {costFloorSentence(floor, { model: session?.pricingModel })}
         </p>
       )}
       {facts.length > 0 && <p className="m-0 text-meta text-muted">{facts.join(' · ')}</p>}

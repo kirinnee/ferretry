@@ -390,7 +390,7 @@ export function FerretUsageInfoPanel({
             {row.equivalentApiCostUsdMicros === null ? (
               <Muted>
                 {costGapReason(row.costGap ?? 'unknown_pricing_model', {
-                  model: row.pricingModel,
+                  model: row.pricingModel ?? row.unpricedModel,
                   harness: row.harness,
                 })}
               </Muted>

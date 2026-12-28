@@ -288,6 +288,11 @@ export const AnalyticsRawSessionSchema = z.object({
    */
   atLeast: z.boolean().optional(),
   /**
+   * The model of this session that has no price: beside `atLeast` the one whose part the dollars leave out, with no cost at all the one
+   * `costGap` speaks of. Absent when every model has a price, when the gap is not a missing price, and from an older daemon.
+   */
+  unpricedModel: z.string().optional(),
+  /**
    * `true` when this row keeps the figures (and the price) it was stored with because its conversation cannot be read (it is gone, or only partly readable): a
    * price edit or a new rule sent it to be read again, the read was refused, and a stored number is never dropped because its
    * source is gone. Absent otherwise, and from a daemon older than the field. A different reason from `countedOldWay`.

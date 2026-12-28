@@ -230,6 +230,39 @@ describe('active time against wall time', () => {
     should(actual.raw.equivalentApiCostUsdMicros).equal(1_234);
   });
 
+  it('should keep which model has no price beside the known dollars, and the finer reason of the token counts', () => {
+    const unpriced = { model: 'Mystery-1', reason: 'unknown_pricing_model' } as const;
+    // Some requests priced: the dollars stand and the missing model is named beside them.
+    const some = deriveAnalyticsSessionRecord(
+      { ...finished, usage: { ...finished.usage!, pricingModel: null, costUsdMicros: 1_234, unpriced } },
+      catalog,
+    );
+    should(some.raw.equivalentApiCostUsdMicros).equal(1_234);
+    should(some.raw.pricingModel).be.null();
+    should(some.pricing).match({
+      kind: 'unpriced',
+      reason: 'unknown_pricing_model',
+      identity: { modelId: 'mystery-1' },
+    });
+    // Two models and neither priced: no longer "the transcript names no model".
+    const none = deriveAnalyticsSessionRecord(
+      { ...finished, usage: { ...finished.usage!, pricingModel: null, costUsdMicros: null, unpriced } },
+      catalog,
+    );
+    should(none.raw.equivalentApiCostUsdMicros).be.null();
+    should(none.pricing).match({ kind: 'unpriced', reason: 'unknown_pricing_model' });
+    // One model whose price was not in force that day: the token counts know that, the fold does not.
+    const early = deriveAnalyticsSessionRecord(
+      {
+        ...finished,
+        createdAt: '2001-01-01T00:00:00.000Z',
+        usage: { ...finished.usage!, costUsdMicros: null, unpriced: { ...unpriced, model: 'transcript-model' } },
+      },
+      catalog,
+    );
+    should(early.pricing).match({ kind: 'unpriced', reason: 'pricing_outside_validity_window' });
+  });
+
   it('should list a ferret that was started without naming a model under the one its conversation names', () => {
     const unnamed = { ...finished, selectedModel: null };
     should(deriveAnalyticsSessionRecord(unnamed, catalog).raw.model).equal('transcript-model');

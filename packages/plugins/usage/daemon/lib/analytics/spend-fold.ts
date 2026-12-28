@@ -1,6 +1,6 @@
 import { type AnalyticsModelAliasGroup, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
 import type { SessionSpend } from '../../../contract/index.ts';
-import { isMissingPriceReason } from '../context/call-cost.ts';
+import { callGapCode, isMissingPriceReason, unpricedModelOf } from '../context/call-cost.ts';
 import type { AnalyticsTranscriptFold } from './turn-fold.ts';
 
 /**
@@ -58,6 +58,7 @@ export function foldFromSpend(
   )
     return { usage: { kind: 'refused', reason: 'ambiguous_token_accounting' }, activity: none };
   const identity = normalizeAnalyticsModelIdentity(whole.model, aliasGroups);
+  const unpricedModel = spend.cost.unpricedCalls > 0 ? unpricedModelOf(spend.cost.why) : undefined;
   return {
     usage: {
       kind: 'usage',
@@ -72,10 +73,15 @@ export function foldFromSpend(
         reasoningTokens: null,
         // Priced request by request in the fold. A request with no price makes the row unpriced, never a floor passed off as a total,
         // EXCEPT a floor row: the money that IS known is kept ("at least $45", not nothing); only a row with no price at all is unknown.
+        // "At least $0" says nothing, so it is unknown too.
         costUsdMicros:
-          spend.cost.unpricedCalls === 0 || (floor && spend.cost.unpricedCalls < spend.calls)
+          (spend.cost.unpricedCalls === 0 || (floor && spend.cost.unpricedCalls < spend.calls)) &&
+          !(floor && spend.cost.usdMicros === 0)
             ? spend.cost.usdMicros
             : null,
+        ...(unpricedModel === undefined
+          ? {}
+          : { unpriced: { model: unpricedModel, reason: callGapCode(spend.cost.why) } }),
       },
       ...(floor ? { floor: true as const } : {}),
       ...(spend.cost.unpricedCalls > 0 && isMissingPriceReason(spend.cost.why) ? { unpriced: true as const } : {}),

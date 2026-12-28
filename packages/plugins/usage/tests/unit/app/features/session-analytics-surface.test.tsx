@@ -662,6 +662,20 @@ describe('SessionAnalyticsSurface', () => {
       expect(text(exact.renderer)).not.toContain('At least');
     });
 
+    it('says WHICH model has no price under its "At least", also when the cost route cannot answer', async () => {
+      const row = { ...ENDED_ROW, atLeast: true, unpricedModel: 'mystery-1' };
+      for (const failCost of [false, true]) {
+        const page = live({ row, members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }], failCost });
+        await settle();
+        const shown = text(page.renderer);
+        expect(shown).toContain('At least $2.70');
+        expect(shown).toContain('No list price for mystery-1, so its part is left out: at least this much');
+      }
+      const exact = live({ row: ENDED_ROW, members: [{ id: 'root', state: 'stopped', micros: 2_700_000 }] });
+      await settle();
+      expect(exact.renderer.root.findAllByProps({ 'data-cost-floor': '' })).toHaveLength(0);
+    });
+
     it('takes the cost route’s figure while its own ended row is still the older, doubled count', async () => {
       const old = live({
         row: { ...ENDED_ROW, equivalentApiCostUsdMicros: 5_400_000, countedOldWay: true },

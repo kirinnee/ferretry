@@ -86,6 +86,8 @@ export function costGapSentence(reason: string, about: CostGapAbout = {}): strin
  * unknown reason is shown as itself. Never empty.
  */
 export function costFloorSentence(reason: string, about: CostGapAbout = {}): string {
+  if (reason.startsWith(MODEL_WITHOUT_PRICE))
+    return `No list price for ${named(reason.slice(MODEL_WITHOUT_PRICE.length))}, so its part is left out: at least this much`;
   const model = named(about.model);
   switch (reason) {
     case 'long_prompt':
@@ -101,6 +103,8 @@ export function costFloorSentence(reason: string, about: CostGapAbout = {}): str
 
 /** The reason a floor carries when the WHOLE count is one (`AnalyticsRawSession.atLeast`), beside the price's own reasons. */
 const COUNTED_AT_LEAST = 'counted_at_least';
+/** The reason when a model of the session has no price: it carries the model, so the ordinary count per reason keeps two apart. */
+const MODEL_WITHOUT_PRICE = 'model_without_price|';
 
 /**
  * Why a row's cost is "at least", whichever of its two marks says so: the price's own (`costFloor`) or the count's (`atLeast`);
@@ -109,7 +113,12 @@ const COUNTED_AT_LEAST = 'counted_at_least';
 export const costFloorReason = (row: {
   readonly costFloor?: string | undefined;
   readonly atLeast?: boolean | undefined;
-}): string | undefined => row.costFloor ?? (row.atLeast === true ? COUNTED_AT_LEAST : undefined);
+  readonly unpricedModel?: string | undefined;
+}): string | undefined => {
+  if (row.costFloor !== undefined) return row.costFloor;
+  if (row.atLeast !== true) return undefined;
+  return row.unpricedModel === undefined ? COUNTED_AT_LEAST : `${MODEL_WITHOUT_PRICE}${row.unpricedModel}`;
+};
 
 /** The sessions of an answer counted by the older rules: those still to be counted again, and those that cannot be. */
 export interface OldCounts {

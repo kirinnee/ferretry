@@ -252,6 +252,7 @@ const endedWith = async (lines: (at: string) => readonly string[]) => {
         costGap?: string | null;
         tokens: number | null;
         atLeast?: boolean;
+        unpricedModel?: string;
       }[];
     }>();
     expect(results).toHaveLength(1);
@@ -278,5 +279,16 @@ test('a finished Claude ferret that met a limit and an API error costs what its 
 test('a finished Claude ferret whose second model has no price costs "at least" what the first spent, never a guess', async () => {
   const row = await endedWith(at => [spoke(at, MODEL, 1200, 100), spoke(at, 'claude-opus-4-5', 0, 300)]);
   // 1,200 input at $3 and 100 output at $15 a million: the 300 of the second model are counted as tokens, not in dollars.
-  expect(row).toMatchObject({ equivalentApiCostUsdMicros: 5_100, tokens: 1600, atLeast: true });
+  expect(row).toMatchObject({
+    equivalentApiCostUsdMicros: 5_100,
+    tokens: 1600,
+    atLeast: true,
+    unpricedModel: 'claude-opus-4-5',
+  });
+});
+
+test('a finished Claude ferret none of whose models has a price has no price, never "at least $0"', async () => {
+  const row = await endedWith(at => [spoke(at, 'claude-opus-4-5', 1200, 100), spoke(at, 'claude-haiku-4-5', 0, 300)]);
+  expect(row).toMatchObject({ equivalentApiCostUsdMicros: null, tokens: 1600, costGap: 'unknown_pricing_model' });
+  expect(row?.atLeast).toBeUndefined();
 });

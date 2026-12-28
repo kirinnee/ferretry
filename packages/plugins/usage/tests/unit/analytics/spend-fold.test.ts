@@ -121,6 +121,35 @@ describe('what a read says beyond its figures', () => {
     expect(fold.usage).toMatchObject({ kind: 'usage', usage: { costUsdMicros: null } });
     expect(fold.usage).not.toHaveProperty('floor');
   });
+  it('names the model that has no price beside the known dollars', () => {
+    const why = 'no price for mystery-1 in the rate catalog at that time';
+    const fold = foldFromSpend({
+      spend: read({ cost: { usdMicros: 9_000, unpricedCalls: 1, why } }),
+      model: undefined,
+    });
+    expect(fold.usage).toMatchObject({
+      floor: true,
+      usage: { costUsdMicros: 9_000, unpriced: { model: 'mystery-1', reason: 'unknown_pricing_model' } },
+    });
+    const exact = foldFromSpend({ spend: read(), model: 'claude-opus-5' });
+    expect(exact.usage.kind === 'usage' ? exact.usage.usage : {}).not.toHaveProperty('unpriced');
+  });
+  it('never says "at least $0": a floor with no known dollar is unknown', () => {
+    for (const spend of [
+      read({ cost: { usdMicros: 0, unpricedCalls: 1 } }),
+      partial({ cost: { usdMicros: 0, unpricedCalls: 0 } }),
+    ])
+      expect(foldFromSpend({ spend, model: undefined, toEnd: true }).usage).toMatchObject({
+        kind: 'usage',
+        usage: { costUsdMicros: null },
+      });
+    // An exact read of a free model is a real zero.
+    expect(
+      foldFromSpend({ spend: read({ cost: { usdMicros: 0, unpricedCalls: 0 } }), model: 'free' }).usage,
+    ).toMatchObject({
+      usage: { costUsdMicros: 0 },
+    });
+  });
   it('makes a floor to be read again from a pause at a record that was not whole', () => {
     const fold = foldFromSpend({ spend: partial(), model: undefined, toEnd: true, again: true });
     expect(fold.usage).toMatchObject({ kind: 'usage', floor: true, again: true });

@@ -53,6 +53,8 @@ export interface AnalyticsTokenUsage {
    * counts here, as a reader that states no per-request price must.
    */
   readonly costUsdMicros?: number | null;
+  /** The model a request ran on that has no price, and why, where the fold priced request by request and met one. */
+  readonly unpriced?: { readonly model: string; readonly reason: AnalyticsPricingUnknownReason };
   /** Gross output including any separately billed reasoning tokens. */
   readonly outputTokens: number | null | undefined;
   /**
@@ -133,6 +135,7 @@ export type AnalyticsPricingUnknownReason =
   | 'missing_anthropic_cache_write_split'
   | 'inconsistent_anthropic_cache_write_split'
   | 'missing_reasoning_rate'
+  | 'missing_cache_write_rate'
   | 'invalid_rate_table'
   | 'cost_out_of_range';
 

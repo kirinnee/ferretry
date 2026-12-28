@@ -158,10 +158,17 @@ export function deriveAnalyticsSessionRecord(
   // snapshot from the summed tokens is kept beside it); one it could not price stays unknown, with the token counts' own pricing
   // reason kept beside it so the gap says why; with none stated, the token counts are priced here.
   const folded = session.usage?.costUsdMicros;
-  const pricing =
+  // A model that has no price is kept beside the known part ("at least"), so a person can be told WHICH one is missing.
+  const missing = session.usage?.unpriced;
+  const counted =
     session.usage === null || session.usage === undefined || (folded !== undefined && folded !== null)
       ? null
       : snapshotAnalyticsUsagePricing({ ...session.usage, createdAt: session.createdAt }, pricingCatalog);
+  // The token counts' own reason is the finer one, unless they could name no single model.
+  const pricing: AnalyticsUsagePricingSnapshot | null =
+    missing !== undefined && (counted?.kind !== 'unpriced' || counted.reason === 'missing_pricing_model')
+      ? { kind: 'unpriced', identity: normalizeAnalyticsModelIdentity(missing.model), reason: missing.reason }
+      : counted;
   const tokens = tokenFields(session.usage);
   const createdAt = canonicalInstant(session.createdAt);
   const finishedAt = canonicalInstant(session.finishedAt);
@@ -174,7 +181,7 @@ export function deriveAnalyticsSessionRecord(
   // recorded start, or whose clock ran ahead, is bounded by the run it belongs to.
   const activeDurationMs = active === null || durationMs === null ? active : Math.min(active, durationMs);
   const pricingModel =
-    pricing?.identity?.modelId ??
+    counted?.identity?.modelId ??
     (folded === undefined
       ? null
       : (normalizeAnalyticsModelIdentity(session.usage?.pricingModel, analyticsCatalogAliasGroups(pricingCatalog))

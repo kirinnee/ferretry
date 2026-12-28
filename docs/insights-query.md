@@ -515,6 +515,9 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   `r2f:` instead of `r2:` (the same free-text signature: no column, no table, no version moves; a build before it reads `r2f:` as a
   signature it does not know and reads the session again).
 - `results[].atLeast: true` (raw rows): this row's figures are a floor. Absent on an exact row.
+- `results[].unpricedModel` (raw rows): the model of the session that has no price. Beside `atLeast` the dollars leave its part out and the
+  page says so with its name; a session none of whose models has a price has no cost at all, never "at least $0". It is kept in the
+  row's stored pricing decision, which was empty for such a row, so no column moved.
 - `scope.oldWayKept`: how many of `scope.countedOldWay` were read again and could not be counted (their conversation is gone, or cannot
   be read now). They keep the older count, so they do not wait any more. Zero when none; absent from an older daemon.
 - `scope.atLeast`: how many of the **matched** sessions are such rows. In a group they are counted in `costFloors` as

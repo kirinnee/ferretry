@@ -136,6 +136,9 @@ export function withCostEvidence(
     ...(stored.usageRefusal === null && !isCurrentRulesSignature(stored.signature) ? { countedOldWay: true } : {}),
     // A row whose figures are a floor says "at least": its tokens and its known dollars stand, and no total is shown as exact.
     ...(stored.usageRefusal === null && isFloorSignature(stored.signature) ? { atLeast: true } : {}),
+    ...(stored.pricing?.kind === 'unpriced' && stored.pricing.identity !== null
+      ? { unpricedModel: stored.pricing.identity.modelId }
+      : {}),
     equivalentApiCostCurrentUsdMicros: currentRateCost(stored.raw, catalog, now),
   };
 }
