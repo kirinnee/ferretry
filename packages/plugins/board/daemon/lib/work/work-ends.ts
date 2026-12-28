@@ -22,7 +22,7 @@ import { stagedWork } from './stage-rules.ts';
 const REASON = 'every pull request is merged, and the plan asks for no proof after it';
 
 /** Whether a built task has nothing left to prove, by what stands on it. */
-export const mayEnd = (task: Task): boolean => {
+const mayEnd = (task: Task): boolean => {
   const { work } = task;
   if (task.dropped !== null || work.kind !== 'make' || work.stage !== 'built' || isQuick(task)) return false;
   if (work.ownerHold !== undefined || work.proof !== undefined || hasProvenCheck(work.spec?.markdown)) return false;
