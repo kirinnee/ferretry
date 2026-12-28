@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   ANSWER_IN_APP,
@@ -325,7 +326,7 @@ describe('a question for a right keeps its words', () => {
     },
     'an item': async (id: string, by: string) => {
       const read = await topics.readAgenda(id as never, { existing: false });
-      const item = {
+      const item = itemFile({
         type: 'got-it',
         topic: read?.agenda.topic,
         title: 'Other words',
@@ -334,7 +335,7 @@ describe('a question for a right keeps its words', () => {
         need: 'Press Got it.',
         tabs: 'not-needed',
         after: 'It will be done.',
-      };
+      });
       await topics.replaceItem(by, id as never, { etag: read?.etag, item } as never, meta());
     },
     'its result': async (id: string, by: string) => {

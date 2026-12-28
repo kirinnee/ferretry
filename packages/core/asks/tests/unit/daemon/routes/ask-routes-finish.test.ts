@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
@@ -59,7 +60,7 @@ const raiseItem = async (): Promise<string> => {
     path: '/v1/agendas',
     headers: who as never,
     body: JSON.stringify({
-      item: {
+      item: itemFile({
         topic,
         title: 'A job',
         type: 'choice',
@@ -68,10 +69,10 @@ const raiseItem = async (): Promise<string> => {
         why: 'It is cheaper.',
         about: 'Why it matters.',
         where: 'Where it stands.',
-        need: 'not-needed',
+        need: 'Pick one.',
         tabs: 'not-needed',
         after: 'It will be done.',
-      },
+      }),
     }),
   });
   expect([made.status, made.status === 200 ? '' : JSON.stringify(made.body)]).toEqual([200, '']);

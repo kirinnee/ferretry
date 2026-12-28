@@ -5,18 +5,11 @@ import { FIRST_TAB_WORDS, firstTabProblem, wordsRead } from '../../../../daemon/
 const words = (count: number): string => Array.from({ length: count }, () => 'boat').join(' ');
 
 describe('the first tab of an item is short', () => {
-  test('its four parts together, and a few words over are let through', () => {
-    const item = { context: words(40), about: words(15), where: words(20), need: words(15) };
-    expect(firstTabProblem(item)).toBeUndefined();
-    expect(firstTabProblem({ ...item, need: words(16) })).toBe(
-      'the first tab has 91 words (context 40, about 15, where 20, need 16) and holds about 80: keep what they need to answer now, put the rest in a tab, and leave out about or where (not-needed) when the question is clear without it',
+  test('about 80 words, and a few over are let through', () => {
+    expect(firstTabProblem({ now: words(90) })).toBeUndefined();
+    expect(firstTabProblem({ now: `${words(80)}\n\n${words(11)}` })).toBe(
+      'now has 91 words and holds about 80: keep what they need to answer now, and put the rest in a tab',
     );
-  });
-
-  test('a part that is left out has no words and is not named', () => {
-    const left = { context: undefined, about: 'not-needed', where: words(90), need: 'not-needed' };
-    expect(firstTabProblem(left)).toBeUndefined();
-    expect(firstTabProblem({ ...left, where: words(95) })).toContain('has 95 words (where 95) and');
   });
 
   test('counts what is read: not the owner’s quoted words, the address of a link, or a mark that stands alone', () => {
@@ -33,6 +26,6 @@ describe('the first tab of an item is short', () => {
   });
 
   test('the guide says the same number', () => {
-    expect(WRITING_GUIDE).toContain(`together about ${String(FIRST_TAB_WORDS)} words`);
+    expect(WRITING_GUIDE).toContain(`about ${String(FIRST_TAB_WORDS)} words`);
   });
 });

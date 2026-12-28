@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { chmod, mkdtemp } from 'node:fs/promises';
@@ -91,7 +92,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
   const NOTES_ABOUT = 'The notes of the Friday release.';
   const NOTES_TITLE = 'Release notes';
 
-  const LAMP = {
+  const LAMP = itemFile({
     type: 'choice',
     newTopic: 'Lamp',
     title: 'Lamp',
@@ -104,7 +105,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     recommended: 'Red',
     why: 'It is the warm one.',
     after: 'I put it up.',
-  } as const;
+  }) as const;
 
   const raise = async (name: string, item: Readonly<Record<string, unknown>>) => {
     const file = join(project, name);
@@ -117,33 +118,39 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect((await daemon.call('POST', '/v1/secrets', { name: 'E2E_VAULT_VALUE', value: VAULT_VALUE })).status).toBe(
       200,
     );
-    const added = await raise('region.yaml', {
-      type: 'choice',
-      newTopic: REGION_TITLE,
-      title: REGION_TITLE,
-      about: `${REGION_ABOUT} token ${SESSION_TOKEN}, device ${DEVICE_TOKEN}`,
-      context: `${REGION_WHY} It is new, and it ships on Friday, so its region comes first. value ${VAULT_VALUE}`,
-      where: 'The relay is built.',
-      need: REGION_ASK,
-      tabs: [{ id: 'costs', title: 'Costs', body: `| eu | us |\n| -- | -- |\n| 4 | ${DIGEST} |` }],
-      options: [{ label: 'eu-west', detail: `Near. ${SESSION_TOKEN}` }, { label: 'us-east' }],
-      recommended: 'eu-west',
-      why: 'It is the nearest one.',
-      after: 'I set the relay up there.',
-    });
+    const added = await raise(
+      'region.yaml',
+      itemFile({
+        type: 'choice',
+        newTopic: REGION_TITLE,
+        title: REGION_TITLE,
+        about: `${REGION_ABOUT} token ${SESSION_TOKEN}, device ${DEVICE_TOKEN}`,
+        context: `${REGION_WHY} It is new, and it ships on Friday, so its region comes first. value ${VAULT_VALUE}`,
+        where: 'The relay is built.',
+        need: REGION_ASK,
+        tabs: [{ id: 'costs', title: 'Costs', body: `| eu | us |\n| -- | -- |\n| 4 | ${DIGEST} |` }],
+        options: [{ label: 'eu-west', detail: `Near. ${SESSION_TOKEN}` }, { label: 'us-east' }],
+        recommended: 'eu-west',
+        why: 'It is the nearest one.',
+        after: 'I set the relay up there.',
+      }),
+    );
     expect(added.code, added.err).toBe(0);
-    const note = await raise('notes.yaml', {
-      type: 'todo',
-      newTopic: NOTES_TITLE,
-      title: NOTES_TITLE,
-      about: `${NOTES_ABOUT} digest ${DIGEST}, value ${VAULT_VALUE}`,
-      context: 'The release goes out on Friday. Its notes are written, and nobody but me has read them until now.',
-      where: 'The notes are ready.',
-      need: 'Read the notes once.',
-      tabs: 'not-needed',
-      steps: [{ id: 'read', text: 'Read the notes' }],
-      after: 'I send them to the team.',
-    });
+    const note = await raise(
+      'notes.yaml',
+      itemFile({
+        type: 'todo',
+        newTopic: NOTES_TITLE,
+        title: NOTES_TITLE,
+        about: `${NOTES_ABOUT} digest ${DIGEST}, value ${VAULT_VALUE}`,
+        context: 'The release goes out on Friday. Its notes are written, and nobody but me has read them until now.',
+        where: 'The notes are ready.',
+        need: 'Read the notes once.',
+        tabs: 'not-needed',
+        steps: [{ id: 'read', text: 'Read the notes' }],
+        after: 'I send them to the team.',
+      }),
+    );
     expect(note.code, note.err).toBe(0);
 
     const list = await call('list_attention');
@@ -195,8 +202,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     // A choice is answered by its option; the words an item was read by are the ones that count.
     const again = await raise('lamp.yaml', { ...LAMP, need: 'Which lamp?' });
     expect(again.code, again.err).toBe(0);
-    const lamp =
-      new RegExp('\\^(A\\d+) — from E2e-lead — Lamp', 'u').exec((await call('list_attention')).text)?.[1] ?? '';
+    const lamp = /\^(A\d+) — from E2e-lead — Lamp/u.exec((await call('list_attention')).text)?.[1] ?? '';
     const changed = join(project, 'lamp-2.yaml');
     const written = await daemon.fyAs('e2e-lead', ['agenda', 'show', lamp, '--yaml']);
     await writeFile(changed, written.out.replace('Which lamp?', 'Which lamp now?'));

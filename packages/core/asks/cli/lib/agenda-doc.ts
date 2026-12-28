@@ -6,6 +6,7 @@ import {
   AgendaReplyInputSchema,
   ItemCreateSchema,
   ItemReplaceSchema,
+  nullsAsWords,
   type ItemPage,
   NOT_NEEDED,
   itemOfRead,
@@ -185,7 +186,7 @@ export class AgendaDocController {
     if (gaps.length > 0)
       throw new Error(`write ${gaps.map(([key]) => key).join(', ')} first: "${FILL_IN.trim()}" still stands there`);
     const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
-    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
+    const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, nullsAsWords(body), file));
     // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
     if (json) return this.io.success(JSON.stringify(made, null, 2));
     const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
@@ -199,7 +200,7 @@ export class AgendaDocController {
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
       ItemReplaceSchema,
-      { etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) },
+      nullsAsWords({ etag, item, ...(stillTrue.length === 0 ? {} : { stillTrue }) }),
       file,
     );
     const result = await this.#sendItem('PUT /v1/agendas/:id', written, { id }).catch((error: unknown) => {
@@ -360,7 +361,7 @@ function withoutReplies(document: unknown): unknown {
 
 /** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
 const ITEM_HELP =
-  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); context, about, where and need are about 80 words together; the first sentence of need is always in view, keep it under 45 characters; a link goes into its sentence: [what it is](address).';
+  'overview is 1 to 3 lines like {label: "You wanted", text: "Open in under 2 seconds"}; now is about 80 words for somebody who knows nothing of it, and its last paragraph says what they do; tabs is a list, or the word not-needed; a link goes into its sentence: [what it is](address).';
 
 /** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
 export function ticksComment(page: ItemPage): readonly string[] {
