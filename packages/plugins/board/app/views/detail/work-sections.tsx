@@ -78,7 +78,6 @@ function TriageSection({ view }: { readonly view: TriageView }) {
 export function ApproveSpec({
   version,
   onApprove,
-  onRefusal,
   note,
   waits,
 }: {
@@ -88,11 +87,6 @@ export function ApproveSpec({
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
-  /**
-   * Told the refusal's sentence (and `null` when a new press starts) INSTEAD of drawing it here: a host whose button can go away once the
-   * state is read again (the Decisions row) keeps the sentence itself, so the owner still reads why.
-   */
-  readonly onRefusal?: (sentence: string | null) => void;
 }) {
   const [state, setState] = useState<{ readonly pending: boolean; readonly refusal: string | null }>({
     pending: false,
@@ -100,14 +94,7 @@ export function ApproveSpec({
   });
   const press = (): void => {
     setState({ pending: true, refusal: null });
-    onRefusal?.(null);
-    const refused = (sentence: string | null): void => {
-      if (onRefusal === undefined) setState({ pending: false, refusal: sentence });
-      else {
-        setState({ pending: false, refusal: null });
-        onRefusal(sentence);
-      }
-    };
+    const refused = (sentence: string | null): void => setState({ pending: false, refusal: sentence });
     onApprove(version).then(
       answer => refused(answer.ok ? null : specApprovalRefusal(answer.error)),
       () => refused('The yes was not saved: the machine did not answer.'),
