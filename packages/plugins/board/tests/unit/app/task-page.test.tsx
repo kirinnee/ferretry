@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ReactElement } from 'react';
 import { ensureDom, interact, type Mounted, mount, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
+import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
@@ -20,7 +21,10 @@ import { openTab, specState, specTask, tabsOf } from './work-detail-support.ts';
 
 ensureDom();
 let view: Mounted | null = null;
+/** What the daemon of one row answers another way than `openIn` does. */
+let answers: Partial<BoardPort> = {};
 afterEach(async () => {
+  answers = {};
   await view?.unmount();
   view = null;
   localStorage.clear();
@@ -42,6 +46,7 @@ const openIn = async (around: (page: ReactElement) => ReactElement, ...tasks: re
       },
       specState: async () => specState() as never,
       ...servedBoard(async () => boardAnswer([...served.values()], { projectId: PROJECT })),
+      ...answers,
     }),
     fakeEnvironment(),
   );
@@ -235,6 +240,29 @@ describe('a Discovery and the tasks that come from it', () => {
     expect(page(root)).not.toContain('The lid lets the steam out.');
     await press(root, '[data-discovery-whole="F12"]');
     expect(went).toEqual([expect.stringMatching(/F12$/u)]);
+  });
+
+  it('has the way to the design of the Discovery when there is one', async () => {
+    answers = { designOf: async (_daemon, id) => (id === 'F12' ? ({} as never) : null) };
+    const { root, went } = await open(next('F13'), discovery());
+    await openTab(root, 'from-discovery');
+    expect(root.querySelector('[data-discovery-design]')?.textContent).toBe('Open its design');
+    await press(root, '[data-discovery-design="F12"]');
+    expect(went).toEqual([expect.stringMatching(/F12\?tab=design$/u)]);
+  });
+
+  it('says that the Discovery could not be read, never that it is gone', async () => {
+    const task = next('F13');
+    answers = {
+      card: async (_daemon, id) => {
+        if (id === 'F12') throw new Error('The line is down.');
+        return { card: task };
+      },
+    };
+    const { root } = await open(task);
+    await openTab(root, 'from-discovery');
+    expect(page(root)).toContain('This task comes from &F12, which could not be read');
+    expect(page(root)).not.toContain('not on this machine');
   });
 
   it('says what the task changes, with every sign of it in sight, and that the wish it came from goes on', async () => {

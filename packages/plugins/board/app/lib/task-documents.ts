@@ -4,6 +4,7 @@
  * never say something the task does not; `null` where the task has nothing of it. Pure.
  */
 import {
+  type CardStage,
   DONE_PREFIX,
   formatTaskRef,
   type InconclusiveOption,
@@ -58,6 +59,15 @@ export const plansText = (task: Pick<TaskView, 'work'>, children: readonly Child
   ].join('\n');
 };
 
+const REACHED_ITS_END: ReadonlySet<CardStage> = new Set(['built', 'proven', 'done']);
+const STOPPED: ReadonlySet<CardStage> = new Set(['superseded', 'dropped', 'failed']);
+
+/** How a record that nobody closed reads: before answers were stored, a Discovery was ended by a move alone, and what was found stands with that move. */
+const unclosedWords = ({ kind, stage }: Pick<TaskView['work'], 'kind' | 'stage'>): string => {
+  if (kind === 'find-out' && REACHED_ITS_END.has(stage)) return 'It is done. What was found stands in its History.';
+  return REACHED_ITS_END.has(stage) || STOPPED.has(stage) ? 'It ended without an answer.' : 'It is still running.';
+};
+
 /**
  * What a Discovery found: its answer first, then how it ended, what was looked into and what it settled. A task that is no Discovery and whose own
  * record is empty (nothing ended, asked or assumed) has none: it never looked into anything.
@@ -74,7 +84,7 @@ export const discoveryText = (task: Pick<TaskView, 'work'>): string | null => {
   const open = assumptions.filter(each => each.status === 'open');
   const ended =
     outcome === null
-      ? 'It is still running.'
+      ? unclosedWords(task.work)
       : outcome.outcome === 'clear'
         ? 'Clear: everything that had to be known is known.'
         : outcome.outcome === 'inconclusive'
