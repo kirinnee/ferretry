@@ -67,7 +67,6 @@ const textOf = (side: Compared, name: string): string =>
 /** Why a field a ferret listed as still true is not: nothing was there before, nothing is written now, or the words changed; and what to do. */
 const notStill = (
   name: string,
-  binary: string,
   sides: { readonly stored: Compared; readonly written: Compared } | undefined,
 ): string => {
   if (sides === undefined) return `${name} changed (or is empty), so it cannot be called still true`;
