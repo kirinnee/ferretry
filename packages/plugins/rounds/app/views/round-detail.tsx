@@ -10,7 +10,7 @@ import {
   classifyWithReason,
   isSmallNote,
   stepBackLine,
-} from '../../contract/index.ts';
+} from '@ferretry/plugin-loops/contract';
 import { ageLabel, runText, watchFacts } from '../lib/detail-view.ts';
 
 function Findings({

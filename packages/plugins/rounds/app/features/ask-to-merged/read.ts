@@ -10,7 +10,7 @@ import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { HistoryPageSchema, readTask, type TaskEvent } from '@ferretry/plugin-board/contract';
 import { type CiRun, CiRunSchema, newestPerCheck, repoSegment } from '@ferretry/plugin-pulls/contract';
 import { z } from 'zod';
-import { LoopsEndpoints } from '../../../contract/index.ts';
+import { LoopsEndpoints } from '@ferretry/plugin-loops/contract';
 import { assignedSpans } from './lanes.ts';
 import type { CheckFact, Facts, FerretFact, Got, PrFact, SpanFact } from './model.ts';
 

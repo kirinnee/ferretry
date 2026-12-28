@@ -11,7 +11,7 @@ import {
   LoopsEndpoints,
   type LoopTightenRequest,
   type LoopWriteAnswer,
-} from '../../contract/index.ts';
+} from '@ferretry/plugin-loops/contract';
 import { renderHalt, renderList, renderSettings, renderShow, renderWrite } from './render.ts';
 
 const OK = 0;

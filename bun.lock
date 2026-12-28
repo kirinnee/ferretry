@@ -1044,6 +1044,24 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/rounds": {
+      "name": "@ferretry/plugin-rounds",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/plugin-loops": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+      },
+    },
     "packages/plugins/runtimes": {
       "name": "@ferretry/plugin-runtimes",
       "version": "5.0.0",
@@ -1566,6 +1584,8 @@
     "@ferretry/plugin-relocate": ["@ferretry/plugin-relocate@workspace:packages/plugins/relocate"],
 
     "@ferretry/plugin-remotes": ["@ferretry/plugin-remotes@workspace:packages/plugins/remotes"],
+
+    "@ferretry/plugin-rounds": ["@ferretry/plugin-rounds@workspace:packages/plugins/rounds"],
 
     "@ferretry/plugin-runtimes": ["@ferretry/plugin-runtimes@workspace:packages/plugins/runtimes"],
 
