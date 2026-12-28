@@ -117,6 +117,71 @@ describe('AgendaAgentClearer', () => {
     expect(await world.clearer.clear()).toEqual({ cleared: 1, ferrets: 1 });
   });
 
+  describe('one ferret that a person stops', () => {
+    const NOTE = 'not needed any more: the owner stopped its ferret';
+
+    it('counts its open items, whatever its mode, and changes nothing on a dry run', async () => {
+      const world = build();
+      await raiseAsk(world.store, 'lead', 'l1');
+      await raiseAsk(world.store, 'lead', 'l2');
+      await raiseTaskAsk(world.store, 'lead', 'c1');
+      await raiseAsk(world.store, 'other', 'o1');
+      expect(await world.clearer.ofFerret('lead' as FerretId, { dryRun: true, by: 'host' })).toEqual({
+        cleared: 2,
+        ferrets: 1,
+      });
+      expect(await world.clearer.ofFerret('none' as FerretId, { dryRun: true, by: 'host' })).toEqual({
+        cleared: 0,
+        ferrets: 0,
+      });
+      expect(world.closed).toEqual([]);
+    });
+
+    it('closes each as dismissed, never as an answer, and leaves the task’s ask and other ferrets’ alone', async () => {
+      const world = build();
+      await raiseAsk(world.store, 'lead', 'l1');
+      await raiseTaskAsk(world.store, 'lead', 'c1');
+      await raiseAsk(world.store, 'other', 'o1');
+      expect(await world.clearer.ofFerret('lead' as FerretId, { dryRun: false, by: 'device:d1' })).toEqual({
+        cleared: 1,
+        ferrets: 1,
+      });
+      expect(world.closed).toEqual([
+        { id: 'A1', reason: 'dismissed', note: NOTE, requestId: 'agenda.stopped:A1', by: 'device:d1' },
+      ]);
+      expect(await openOn(world, 'lead')).toEqual(['A2']);
+      expect(await openOn(world, 'other')).toEqual(['A3']);
+    });
+
+    it('an item that stays open is an error, after the others were closed; an unreadable list is one too', async () => {
+      const world = build({ refuse: ['A1'], unreadable: ['broken'] });
+      await raiseAsk(world.store, 'lead', 'l1');
+      await raiseAsk(world.store, 'lead', 'l2');
+      await expect(world.clearer.ofFerret('lead' as FerretId, { dryRun: false, by: 'host' })).rejects.toThrow(
+        'refused',
+      );
+      expect(await openOn(world, 'lead')).toEqual(['A1']);
+      await expect(world.clearer.ofFerret('broken' as FerretId, { dryRun: true, by: 'host' })).rejects.toThrow(
+        'unreadable',
+      );
+    });
+
+    it('an item that somebody closed in the same moment is no error', async () => {
+      const row = { id: 'A1', type: 'agenda', about: { kind: 'ferret', ref: 'lead' }, raisedBy: 'agent' };
+      let reads = 0;
+      const clearer = new AgendaAgentClearer({ agentFerrets: async () => [] }, {
+        find: async () => ({ rows: reads++ === 0 ? [row] : [], next: null }),
+        close: async () => {
+          throw new Error('it is closed');
+        },
+      } as never);
+      expect(await clearer.ofFerret('lead' as FerretId, { dryRun: false, by: 'host' })).toEqual({
+        cleared: 1,
+        ferrets: 1,
+      });
+    });
+  });
+
   it('dismisses every open ask of the agent ferrets as the owner, and counts what actually went', async () => {
     const world = build({ unreadable: ['broken'], refuse: ['A2'] });
     await seed(world);

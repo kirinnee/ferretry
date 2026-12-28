@@ -10,8 +10,10 @@ import { useCallback } from 'react';
 import { AnsweredLine } from '../components/answered-line.tsx';
 import { AgendaBannerSlot } from '../features/agenda/agenda-banner-slot.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
+import { AskStepsContext } from '../features/agenda/ask-steps.tsx';
 import { PlacesPage } from '../features/places/places-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
+import { useItemSteps } from '../hooks/use-item-steps.ts';
 import { useNextItem } from '../hooks/use-next-item.ts';
 import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
@@ -20,6 +22,7 @@ import { useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { askFromSearch } from '../lib/ask-link.ts';
+import type { AskRow } from '../../contract/index.ts';
 import { type Place, placeHref } from '../lib/places.ts';
 import { useRouter } from '../shell.ts';
 
@@ -41,6 +44,10 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
       [navigate, links, itemOpened],
     );
     const next = useNextItem(runtime, asked ?? '');
+    /** Another item in place of this one. */
+    const goTo = (row: AskRow): void =>
+      navigate(placeHref(links.ask(daemon, boardOf(row), row.id), place), { replace: true });
+    const steps = useItemSteps(runtime, asked ?? '', undefined, goTo);
     const onAnswering = useCallback(() => {
       const row = next();
       return () => {
@@ -73,14 +80,17 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
             runtime={runtime}
           />
         ) : (
-          <AskPage
-            ask={asked}
-            key={asked}
-            ofRequest={ofRequest}
-            onAnswering={onAnswering}
-            onBack={back}
-            runtime={runtime}
-          />
+          <AskStepsContext.Provider value={steps}>
+            <AskPage
+              ask={asked}
+              key={asked}
+              ofRequest={ofRequest}
+              onAnswering={onAnswering}
+              onBack={back}
+              onItem={goTo}
+              runtime={runtime}
+            />
+          </AskStepsContext.Provider>
         )}
       </AgendaClientContext.Provider>
     );

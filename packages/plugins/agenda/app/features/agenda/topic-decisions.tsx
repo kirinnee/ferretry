@@ -6,7 +6,7 @@
  * and a press sends the etag of the read that drew the button (a rewrite since is refused and read again, never answered blind). A choice shows
  * its options with the writer's recommendation marked and its reason. A form is answered with the CLI's `--values` (no field is drawn here yet).
  * An OLD ask read as this topic's own agenda is answered where it always was: it gets a link to it, never buttons that would answer 404.
- * An agenda about tasks also offers the slot `agenda.decision-action` (Board's spec gate: the version and an Approve in place): a panel there
+ * An agenda about tasks also offers the slot `agenda.decision-action` (Board's spec gate: the version of the plan and the way to it): a panel there
  * may claim some of the agenda's own options as its own, and the row then draws the rest. With no panel installed the row is the agenda's alone.
  * What a panel's press came to (a refusal) is kept by THIS TAB, keyed to the agenda and the task: a live refresh can close the agenda (and
  * drop its row, the panel with it) while the press is in flight, and the sentence must still be read. It shows under its row, or, when the row is
