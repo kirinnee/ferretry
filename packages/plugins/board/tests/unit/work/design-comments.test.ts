@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { DesignComment, TaskId } from '../../../contract/index.ts';
+import { type DesignComment, MAX_DESIGN_COMMENTS, type TaskId } from '../../../contract/index.ts';
 import { designLine } from '../../../daemon/design-wiring.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { commentLines } from '../../../daemon/lib/work/design-comment-rules.ts';
@@ -95,6 +95,17 @@ describe('what the owner writes', () => {
     expect((await w.comments.drop(F1, 2, OWNER)).comment).toBeNull();
     expect(await w.all()).toHaveLength(1);
   });
+  test('a design holds so many comments and no more; one that is dropped makes room', async () => {
+    const w = await world();
+    const first = await w.on('rain', 'twice');
+    const full = Array.from({ length: MAX_DESIGN_COMMENTS }, (_, at) => ({ ...first, number: at + 1 }));
+    w.designs.noted.set(F1, full);
+    const no = await refusal(w.on('rain', 'one more'));
+    expect([no.code, no.message.includes(`${String(MAX_DESIGN_COMMENTS)} comments`)]).toEqual(['invalid', true]);
+    expect(await w.all()).toHaveLength(MAX_DESIGN_COMMENTS);
+    await w.comments.drop(F1, 1, OWNER);
+    expect((await w.on('rain', 'one more')).number).toBe(MAX_DESIGN_COMMENTS + 1);
+  });
   test('changing what was not sent puts the new words in its place', async () => {
     const w = await world();
     await w.on('rain', 'twice');
@@ -170,7 +181,59 @@ describe('answered and settled', () => {
   });
 });
 
+describe('how much is kept', () => {
+  const LONG = 'x'.repeat(20_000);
+  test('a comment that is full takes no more words, from nobody, and stays as it is', async () => {
+    const w = await world();
+    await w.on('rain', LONG);
+    await w.comments.send(F1, OWNER);
+    for (let at = 0; at < 12; at += 1) await w.comments.answer(F1, 1, `${String(at)}${LONG.slice(3)}`, LEAD);
+    expect((await refusal(w.comments.answer(F1, 1, LONG, LEAD))).message).toStartWith('comment 1 is full');
+    expect((await refusal(w.comments.write(F1, 1, LONG, OWNER))).message).toStartWith('comment 1 is full');
+    expect((await w.all())[0]?.says).toHaveLength(13);
+    await w.on('rain', 'a new one has its own room');
+    expect((await w.comments.settle(F1, 1, OWNER)).comment.state).toBe('settled');
+  });
+  test('a hundred short messages are the most, too', async () => {
+    const w = await world();
+    await w.on('rain', 'when');
+    await w.comments.send(F1, OWNER);
+    for (let at = 1; at < 100; at += 1) await w.comments.answer(F1, 1, `at ${String(at)}`, LEAD);
+    expect((await refusal(w.comments.answer(F1, 1, 'once more', LEAD))).message).toContain('100 messages');
+  });
+  test('all comments of a design together have an end, and the yes still goes through', async () => {
+    const w = await world();
+    const first = await w.on('rain', 'when');
+    const say = { by: 'owner' as const, words: LONG, at: first.says[0]?.at ?? '', sent: true };
+    const large = Array.from({ length: 18 }, (_, at) => ({
+      ...first,
+      number: at + 2,
+      says: Array.from({ length: at === 0 ? 4 : 12 }, () => say),
+      state: 'open' as const,
+    }));
+    w.designs.noted.set(F1, [first, ...large]);
+    expect((await refusal(w.on('rain', LONG))).message).toContain('4 MB in all');
+    await w.service.approve(F1, { version: 1 }, OWNER);
+    expect(w.told.at(-1)).toMatchObject({ verb: 'approve', comments: [{ number: 1 }], open: 18 });
+  });
+});
+
 describe('with the owner’s answer and with a new version', () => {
+  test('comments that cannot be read refuse the press before anything is written; a new version is kept all the same', async () => {
+    const w = await world();
+    const read = w.designs.comments.bind(w.designs);
+    w.designs.comments = async () => await Promise.reject(new Error('not readable'));
+    for (const press of [
+      async () => await w.service.approve(F1, { version: 1 }, OWNER),
+      async () => await w.service.change(F1, 1, 'less', OWNER, 'a1'),
+    ])
+      expect(await press().then(() => 'taken', String)).toContain('not readable');
+    expect((await w.view(F1, OWNER)).state).toBe('waits');
+    await w.hand(F1, { start: PAGES.start }, LEAD);
+    expect((await w.view(F1, OWNER)).version).toBe(2);
+    expect(w.warned.join()).toContain('not settled: not readable');
+    w.designs.comments = read;
+  });
   test('"Change it" takes along what waits, in its own message', async () => {
     const w = await world();
     await w.on('rain', 'twice in summer');
@@ -224,6 +287,12 @@ describe('the message', () => {
     expect(lines.length).toBeLessThanOrEqual(3_600);
     expect(lines).toMatch(/and \d+ more/u);
     expect(lines).toContain('Read them whole: fy task comments C12');
+  });
+  test('a long one ends at a word; one that fits keeps its line breaks', () => {
+    const long = commentLines('C12', [comment(1, 'water '.repeat(400), 'garden '.repeat(60))], 4_000);
+    expect(long).toMatch(/garden…”: /u);
+    expect(long).toMatch(/water…\n/u);
+    expect(commentLines('C12', [comment(1, 'first\n\nsecond')], 4_000)).toContain('first\n\nsecond');
   });
   test('comes alone, or behind the owner’s answer', () => {
     const task = discovery();
