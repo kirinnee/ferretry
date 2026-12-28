@@ -10,6 +10,7 @@ import {
 import { heldRead } from '@ferretry/kernel/manifest';
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import {
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   requestSidePanel,
   useAppHook,
@@ -87,5 +88,9 @@ export function TopicReferences({
     () => ({ onNavigate: navigate, ...fleetFields, ...proofs.props, referenceAnswers: proofs.answers, ...outer }),
     [outer, proofs, fleetFields, navigate],
   );
-  return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
+  return (
+    <ReferenceSurfaceProvider surface={surface}>
+      <LinkPlaceProvider ferret={lead}>{children}</LinkPlaceProvider>
+    </ReferenceSurfaceProvider>
+  );
 }

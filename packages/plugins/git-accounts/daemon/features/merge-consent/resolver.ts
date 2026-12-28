@@ -21,15 +21,10 @@
  * Nothing here holds a token: GitHub is read through the account seam. A read that fails is "no standing consent", never a
  * yes, so every doubt falls to the owner's question.
  */
-import { randomUUID } from 'node:crypto';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
-  ANSWER_IN_APP,
-  type AnswerInput,
   type AsksApiV2,
-  type AskId,
   clipAtWord,
-  isDevice,
   MERGE_QUESTION_KEY,
   ferretInTitle,
   type RaiseInput,
@@ -47,6 +42,13 @@ import type {
   StandingConsent,
 } from '../../../contract/index.ts';
 import { MERGE_ASK_MINUTES, MergeRequestsState } from '../../../contract/index.ts';
+import {
+  oneLine,
+  OwnerQuestions,
+  type QuestionBook,
+  type QuestionKind,
+  type QuestionWords,
+} from '../owner-question/owner-question.ts';
 import { readMergeLines } from './phrases.ts';
 import type { Lineage } from './grants.ts';
 
@@ -80,6 +82,8 @@ export interface MergeConsentDeps {
   readonly claim?: (identity: string, ask: string) => Promise<boolean>;
   /** Whether that yes was already spent: then the next call asks the owner anew. */
   readonly claimed?: (identity: string, ask: string) => Promise<boolean>;
+  /** The machine's one asker, when other questions share it (Asks takes one answer check per plugin). Absent: its own. */
+  readonly questions?: OwnerQuestions;
 }
 
 /** The pull request a merge is of, as GitHub has it right now. */
@@ -123,8 +127,6 @@ export type MergeVerdict =
   | { readonly allowed: true; readonly source: MergeConsentSource }
   | { readonly allowed: false; readonly sentence: string; readonly reason?: MergeRefusal };
 
-const WINDOW_MS = MERGE_ASK_MINUTES * 60_000;
-const POLL_MS = 2_000;
 const FILES = ['CLAUDE.md', 'AGENTS.md'] as const;
 const BRANCH = /^[A-Za-z0-9._/-]{1,200}$/u;
 const MAX_FILE_BYTES = 256 * 1024;
@@ -136,58 +138,42 @@ interface Memo {
   readonly value: { readonly source?: StandingConsent; readonly note?: string };
 }
 
-const oneLine = (text: string, max: number): string =>
-  text
-    .replace(/\p{Cc}+/gu, ' ')
-    .trim()
-    .slice(0, max);
-
 /**
- * What the key of every merge question starts with (Asks takes its yes from a paired device alone by it). Until the press on one was heard they were
- * raised as `merge:`, and a yes given to such a question did nothing: it must not merge something later, so a question without this start is
- * never read, only replaced.
+ * A merge's question, and a push's to the default branch. Until the press on one was heard they were raised under `merge:`, and a yes given to such a
+ * question did nothing: it must not merge something later, so a question whose key does not start with this one is never read, only replaced.
  */
-const RAISED_AS = MERGE_QUESTION_KEY;
+export const MERGE_QUESTION: QuestionKind = {
+  key: MERGE_QUESTION_KEY,
+  name: 'merge',
+  /** The title every merge question has. */
+  title: { search: 'wants to merge', pattern: / wants to merge /u },
+  yes: ['Yes', 'yes'],
+  no: ['No', 'no'],
+  openMs: MERGE_ASK_MINUTES * 60_000,
+  late: 'This merge question expired. Run the command again to ask a new question.',
+};
 
-/** The longest part of the owner's words a refusal carries (a whole refusal is at most 1,000 characters). */
-const MAX_WORDS = 500;
-
-/** What an answer says about the merge. Only a plain yes is a yes; `nothing` is an answer that says neither (a Done, another option). */
-type Said =
-  | { readonly kind: 'yes' | 'nothing' }
-  | { readonly kind: 'no'; readonly words?: string }
-  | { readonly kind: 'words'; readonly words: string };
-
-/**
- * The owner's answer to a merge question. It is raised as a yes-or-no, so a press is `choose` with that very label (`Yes`, or the option's id `yes`);
- * `approve` and `reject` say the same. WORDS BESIDE A YES are no yes: they may hold a condition ("yes, but first …"), and a condition must not be lost.
- */
-function saidBy(answer: Pick<AnswerInput, 'effect' | 'choice' | 'text'>): Said {
-  const { effect, choice, text } = answer;
-  // Blanks alone are no words.
-  const words = clipAtWord(oneLine(text ?? '', 2 * MAX_WORDS), MAX_WORDS) || undefined;
-  if (effect === 'reject' || (effect === 'choose' && (choice === 'No' || choice === 'no')))
-    return { kind: 'no', ...(words === undefined ? {} : { words }) };
-  if (words !== undefined) return { kind: 'words', words };
-  return {
-    kind: effect === 'approve' || (effect === 'choose' && (choice === 'Yes' || choice === 'yes')) ? 'yes' : 'nothing',
-  };
-}
-
-const isOwner = (by: string): boolean => by === 'host' || by.startsWith('device:');
-const EXPIRED = 'This merge question expired. Run the command again to ask a new question.';
-/** The title every merge question has: how a restart finds the open ones again. */
-const ASK_TITLE = / wants to merge /u;
+/** What the ferret is told about its merge, one sentence per outcome. */
+const wordsOf = (where: string): QuestionWords => ({
+  noAgenda: `Merging ${where} needs the owner's yes, and there is no agenda here to ask on. The owner can merge it on GitHub.`,
+  expired: MERGE_QUESTION.late,
+  closed: 'The owner closed this merge question. Ask them before trying again.',
+  notOwner: 'Only the owner can approve this merge.',
+  waiting: ask => waiting(where, ask),
+  no: (ask, words) =>
+    `The owner said no to merging ${where} (^${ask}). Do not try again unless they say otherwise.${words === undefined ? '' : ` They said: “${words}”`}`,
+  unclear: (ask, words) =>
+    `The owner gave no plain yes to merging ${where} (^${ask}), so it was not merged. They said: “${words}” Do what they ask, then run the same command again: it asks them anew.`,
+});
 
 export class MergeConsent {
   readonly #memo = new Map<string, Memo>();
   readonly #etags = new Map<string, { readonly etag: string; readonly body: unknown }>();
-  /** Asks with a deadline timer running in this process. */
-  readonly #armed = new Set<string>();
-  /** The agenda handles this consent has registered its answer check on. */
-  readonly #attached = new WeakSet<object>();
+  readonly #questions: OwnerQuestions;
 
-  constructor(private readonly deps: MergeConsentDeps) {}
+  constructor(private readonly deps: MergeConsentDeps) {
+    this.#questions = deps.questions ?? new OwnerQuestions(deps, [MERGE_QUESTION]);
+  }
 
   /** What the project page shows: the setting and the standing consent in force. Raises no question. */
   async status(
@@ -318,58 +304,9 @@ export class MergeConsent {
     return undefined;
   }
 
-  /**
-   * Takes the deadline into the ask's own life, so it does not depend on anybody running the command again:
-   * - a timer closes each merge question at its deadline (30 minutes from when it was raised), with no second command;
-   * - an answer that arrives after the deadline is refused where it is given, so the owner is told instead of approving
-   *   something that does nothing;
-   * - after a restart, the questions still open are found again and given their timers.
-   * Safe to call as often as you like; it does nothing the second time for the same agenda.
-   */
+  /** The answer check and the deadlines of the questions ({@link OwnerQuestions.attach}). */
   async attach(): Promise<boolean> {
-    const asks = this.deps.asks();
-    if (asks === undefined) return false;
-    if (this.#attached.has(asks)) return true;
-    this.#attached.add(asks);
-    asks.registerSource({
-      apply: async answer => {
-        const row = await asks.show(answer.ask);
-        const age = row === undefined ? 0 : this.deps.nowMs() - Date.parse(row.at);
-        if (row === undefined || (Number.isFinite(age) && age < WINDOW_MS)) return 'applied';
-        // Closing waits for the answer call to finish: the store is mid-answer right now.
-        this.deps.after(0, () => void this.#expire(asks, row.id));
-        return { refused: EXPIRED };
-      },
-    });
-    try {
-      const open = await asks.find({ state: ['open'], search: 'wants to merge', limit: 100 });
-      for (const row of open.rows)
-        if (ASK_TITLE.test(row.title) && (row.raiser === undefined || row.raiser === 'git-accounts'))
-          this.#arm(asks, row.id, Date.parse(row.at));
-    } catch {
-      // The scan is a courtesy; every ask is armed when it is raised, and an answer is checked either way.
-    }
-    return true;
-  }
-
-  #arm(asks: AsksApiV2, id: string, raisedAt: number): void {
-    if (this.#armed.has(id) || !Number.isFinite(raisedAt)) return;
-    this.#armed.add(id);
-    this.deps.after(Math.max(0, raisedAt + WINDOW_MS - this.deps.nowMs()), () => void this.#expire(asks, id));
-  }
-
-  /** The timer: closes the ask when it is still open at its deadline. A clock that fired early arms it again. */
-  async #expire(asks: AsksApiV2, id: string): Promise<void> {
-    this.#armed.delete(id);
-    try {
-      const row = await asks.show(id as AskId);
-      if (row === undefined || row.state !== 'open') return;
-      const left = Date.parse(row.at) + WINDOW_MS - this.deps.nowMs();
-      if (left > 0) return this.#arm(asks, id, Date.parse(row.at));
-      await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
-    } catch {
-      // A close that failed is tried again when the question is next looked at; it is never answerable late (see attach).
-    }
+    return await this.#questions.attach();
   }
 
   /**
@@ -430,92 +367,42 @@ export class MergeConsent {
   }
 
   async #ask(question: Question): Promise<MergeVerdict> {
-    await this.attach();
-    const asks = this.deps.asks();
-    const { where } = question;
-    if (asks === undefined)
-      return {
-        allowed: false,
-        sentence: `Merging ${where} needs the owner's yes, and there is no agenda here to ask on. The owner can merge it on GitHub.`,
-      };
-    // The state update serializes creation per requester/PR/head and remembers the current ask across restarts.
-    const slot = await this.deps.state.update(
-      MergeRequestsState,
-      async current => {
-        const row = current === undefined ? undefined : await asks.show(current.ask as AskId);
-        // A yes already spent buys nothing more (the send may have failed): he is asked again.
-        const spent = row !== undefined && (await this.deps.claimed?.(question.identity, row.id)) === true;
-        if (row !== undefined && row.raiseKey?.startsWith(RAISED_AS) !== true) {
-          // Asked before a press was heard ({@link RAISED_AS}): whatever lies on it lets nothing through, he is asked anew.
-          if (row.state === 'open')
-            await asks.close(row.id, { reason: 'superseded' }, { requestId: `merge-superseded:${row.id}` });
-        } else if (row !== undefined && !spent) {
-          const age = this.deps.nowMs() - Date.parse(row.at);
-          if (Number.isFinite(age) && age < WINDOW_MS) return current!;
-          if (row.state === 'open')
-            await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
-        }
-        const id = `${RAISED_AS}${question.identity}:${randomUUID()}`;
-        const ask = await asks.raise(question.raise, { requestId: id, raiseKey: id });
-        return { format: 1 as const, ask: String(ask) };
+    const answer = await this.#questions.ask({
+      kind: MERGE_QUESTION,
+      identity: question.identity,
+      book: this.#bookOf(question.identity),
+      raise: question.raise,
+      waitMs: question.waitMs,
+      words: wordsOf(question.where),
+      ended: async () =>
+        (await this.deps.setting(question.project)) === 'never'
+          ? 'This project is now set to never let ferrets merge.'
+          : undefined,
+    });
+    return answer.yes
+      ? { allowed: true, source: { kind: 'owner-yes', ask: answer.ask } }
+      : { allowed: false, sentence: answer.sentence };
+  }
+
+  /** The state update serializes creation per requester/PR/head and remembers the current ask across restarts. */
+  #bookOf(identity: string): QuestionBook {
+    return {
+      hold: async next => {
+        const slot = await this.deps.state.update(
+          MergeRequestsState,
+          async current => {
+            const ask = await next(current?.ask);
+            return ask === current?.ask ? current : { format: 1 as const, ask };
+          },
+          identity,
+        );
+        return slot.ok
+          ? { ask: slot.value.ask }
+          : { refused: 'The merge question could not be recorded, so nothing was merged.' };
       },
-      question.identity,
-    );
-    if (!slot.ok)
-      return { allowed: false, sentence: 'The merge question could not be recorded, so nothing was merged.' };
-    const raised = slot.value.ask;
-    // The deadline timer: the question closes itself 30 minutes after it was raised, whoever is or is not asking again.
-    const created = await asks.show(raised as AskId).catch(() => undefined);
-    if (created !== undefined) this.#arm(asks, created.id, Date.parse(created.at));
-    const asked = async (): Promise<MergeVerdict | undefined> => {
-      const row = await asks.show(raised as AskId);
-      if (row !== undefined) {
-        const age = this.deps.nowMs() - Date.parse(row.at);
-        if (!Number.isFinite(age) || age >= WINDOW_MS) {
-          if (row.state === 'open')
-            await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
-          return { allowed: false, sentence: EXPIRED };
-        }
-        if (row.state === 'dismissed' || row.state === 'archived')
-          return { allowed: false, sentence: 'The owner closed this merge question. Ask them before trying again.' };
-        // The answer that CLOSED the question is its last: a question asked back leaves it open and comes before.
-        const answer = (await asks.answers({ ask: row.id as AskId })).rows.at(-1);
-        if (answer !== undefined && row.state !== 'open') {
-          if (!isOwner(answer.by)) return { allowed: false, sentence: 'Only the owner can approve this merge.' };
-          const said = saidBy(answer.answer);
-          // Asks already refuses a yes that is no paired device's; said once more where it is read.
-          if (said.kind === 'yes' && !isDevice(answer.by))
-            return { allowed: false, sentence: `${ANSWER_IN_APP} (^${row.id})` };
-          if (said.kind === 'yes') return { allowed: true, source: { kind: 'owner-yes', ask: row.id } };
-          if (said.kind === 'no')
-            return {
-              allowed: false,
-              sentence: `The owner said no to merging ${where} (^${row.id}). Do not try again unless they say otherwise.${said.words === undefined ? '' : ` They said: “${said.words}”`}`,
-            };
-          if (said.kind === 'words') {
-            // Told once: the question is spent by it, so the next try asks the owner anew.
-            await this.deps.claim?.(question.identity, row.id);
-            return {
-              allowed: false,
-              sentence: `The owner gave no plain yes to merging ${where} (^${row.id}), so it was not merged. They said: “${said.words}” Do what they ask, then run the same command again: it asks them anew.`,
-            };
-          }
-        }
-        if (row.state === 'open') return { allowed: false, sentence: waiting(where, row.id) };
-      }
-      return undefined;
+      used: async ask => (await this.deps.claimed?.(identity, ask)) === true,
+      use: async ask => (await this.deps.claim?.(identity, ask)) === true,
     };
-    const first = await asked();
-    if (first !== undefined && (first.allowed || !first.sentence.startsWith('Still waiting'))) return first;
-    // A short wait, so a ferret that asked and an owner who is looking agree in one call; otherwise the ferret runs it again.
-    for (let waited = 0; waited < question.waitMs; waited += POLL_MS) {
-      await this.deps.sleep(Math.min(POLL_MS, question.waitMs - waited));
-      if ((await this.deps.setting(question.project)) === 'never')
-        return { allowed: false, sentence: 'This project is now set to never let ferrets merge.' };
-      const verdict = await asked();
-      if (verdict !== undefined && (verdict.allowed || !verdict.sentence.startsWith('Still waiting'))) return verdict;
-    }
-    return { allowed: false, sentence: waiting(where, raised) };
   }
 
   /** The leave CLAUDE.md or AGENTS.md gives on the default branch, as GitHub has it (memoised for a minute). */

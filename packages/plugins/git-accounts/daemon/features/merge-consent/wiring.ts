@@ -17,7 +17,11 @@ import { topicGrant } from '../../lib/merge-grant/topic-grant.ts';
 import { MergeClaims } from './claims.ts';
 import { mergeGrantRoutes } from './grant-routes.ts';
 import { EndedGrants, type Lineage } from './grants.ts';
-import { MergeConsent } from './resolver.ts';
+import { AskBook } from '../gh-ask/book.ts';
+import { GH_QUESTION, GhAsk } from '../gh-ask/ask.ts';
+import type { AskPasses } from '../gh-ask/passes.ts';
+import { OwnerQuestions } from '../owner-question/owner-question.ts';
+import { MERGE_QUESTION, MergeConsent } from './resolver.ts';
 
 /** How long one merge command waits for the owner's yes before it answers "still waiting" (the ferret runs it again). */
 export const MERGE_WAIT_MS = 20_000;
@@ -34,6 +38,8 @@ export interface MergeWiringPorts {
   readonly board: () => Pick<BoardApi, 'card' | 'mergeGate'> | undefined;
   readonly loops: () => Pick<LoopsApi, 'judgePassed'> | undefined;
   readonly api: (account: GitAccountId, call: GitApiCall) => Promise<GitApiAnswer>;
+  /** The passes the account service knows: a yes at Ask me is one of them. */
+  readonly passes: AskPasses;
   /** The plugin list, read at each refusal: while the Topics plugin is off no refusal speaks of a topic or its grant. Absent: on. */
   readonly plugins?: { inventory(): readonly { readonly id: string; readonly on: boolean }[] };
 }
@@ -50,10 +56,33 @@ export function mergeWiring(ports: MergeWiringPorts) {
   };
   const facts = mergeGrantFacts(ports);
   const claims = new MergeClaims(ports.state);
+  const nameOf = async (ferret: string) => (await ports.ferrets()?.get(ferret as never))?.name;
+  const time = {
+    nowMs: () => ports.clock.nowMs(),
+    waitMs: MERGE_WAIT_MS,
+    sleep: (ms: number) => new Promise<void>(done => ports.clock.after(milliseconds(ms), done)),
+    after: (ms: number, fn: () => void) => void ports.clock.after(milliseconds(ms), fn),
+  };
+  // One asker for every question of this plugin: Asks takes one answer check from it.
+  const questions = new OwnerQuestions({ asks: ports.asks, ...time, answered: row => asking.tell(row) }, [
+    MERGE_QUESTION,
+    GH_QUESTION,
+  ]);
+  const asking = new GhAsk({
+    questions,
+    book: new AskBook(ports.state, time.nowMs),
+    passes: ports.passes,
+    asks: ports.asks,
+    api: ports.api,
+    nameOf,
+    nowMs: time.nowMs,
+    waitMs: time.waitMs,
+  });
   const consent = new MergeConsent({
     state: ports.state,
     lineage,
-    nameOf: async ferret => (await ports.ferrets()?.get(ferret as never))?.name,
+    nameOf,
+    questions,
     reviewProof: async request => await reviewProof(facts, request),
     topicGrant: async request => await topicGrant(facts, request),
     topicsLive,
@@ -62,10 +91,7 @@ export function mergeWiring(ports: MergeWiringPorts) {
     setting: async project => (await ports.projects()?.mergeConsent(project as ProjectId)) ?? 'ask',
     api: ports.api,
     asks: ports.asks,
-    nowMs: () => ports.clock.nowMs(),
-    waitMs: MERGE_WAIT_MS,
-    sleep: ms => new Promise<void>(done => ports.clock.after(milliseconds(ms), done)),
-    after: (ms, fn) => void ports.clock.after(milliseconds(ms), fn),
+    ...time,
   });
   // The agenda is bound after this build: join it as soon as it is there, so a merge question closes at its deadline and a
   // late yes is refused even when nobody has run a merge since this daemon started.
@@ -82,6 +108,7 @@ export function mergeWiring(ports: MergeWiringPorts) {
   attach(120);
   return {
     consent,
+    asking,
     routes: mergeGrantRoutes({
       grants: new EndedGrants(ports.state),
       resolve: async reference => (await ports.ferrets()?.resolve(reference)) ?? { kind: 'unknown' },

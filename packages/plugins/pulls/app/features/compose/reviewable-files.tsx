@@ -1,11 +1,13 @@
 import { useCallback, useMemo } from 'react';
 import { findLine, type ParsedPatch, parsePatch } from '../../../contract/diff-hunks.ts';
 import type { PullDetail, PullFile } from '../../../contract/index.ts';
-import { type LineExtras, PullFilesView } from '../diff/index.ts';
+import { type LineExtras, PullFilesView, type Reach } from '../diff/index.ts';
 import { usePullFiles } from '../diff/use-pull-files.ts';
 import { OutdatedThreads, placeThreads, ThreadCard, threadsAt, useThreads } from '../threads/index.ts';
 import type { DiffRows } from '../threads/index.ts';
 import type { PullAddress, PullsClient } from '../../lib/client.ts';
+import type { ThingPlace } from '../../lib/thing.ts';
+import { commentName } from '../pr-page/place.ts';
 import { useMaybeCompose } from './context.tsx';
 import { DiffSelectionScope } from './scopes.tsx';
 import { ReplyBox } from './reply-box.tsx';
@@ -37,8 +39,11 @@ export function ReviewableFiles({
   daemon,
   address,
   pull,
+  at,
   refresh = 0,
 }: {
+  /** The comment or the lines a link led to: their file is opened as far as them. */
+  readonly at?: ThingPlace | undefined;
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: PullAddress;
@@ -62,6 +67,16 @@ export function ReviewableFiles({
       threads.status === 'ready' ? threads.answer : threads.status === 'failed' ? threads.answer : undefined;
     return known === undefined ? undefined : placeThreads(known.threads, rowsOf(files.answer.files));
   }, [files, threads]);
+
+  const reach = useMemo((): Reach | undefined => {
+    if (at === undefined) return undefined;
+    if (!('comment' in at)) return { path: at.path, side: at.side ?? 'right', line: at.endLine ?? at.line };
+    for (const threadsOfLine of placement?.onLine.values() ?? [])
+      for (const thread of threadsOfLine)
+        if (thread.comments.some(comment => commentName(comment.url) === at.comment))
+          return { path: thread.path, side: thread.side, line: thread.line };
+    return undefined;
+  }, [at, placement]);
 
   const lineExtras = useCallback<LineExtras>(
     at => {
@@ -112,6 +127,7 @@ export function ReviewableFiles({
           lineExtras={lineExtras}
           number={address.number}
           project={address.project}
+          reach={reach}
           refresh={refresh}
           repo={{ provider: 'github', owner: address.owner, name: address.name }}
         />

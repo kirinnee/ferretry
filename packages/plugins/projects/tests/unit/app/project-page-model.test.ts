@@ -42,11 +42,16 @@ describe('the needs-you words', () => {
     expect(needsSentence({})).toBeNull();
   });
 
-  it('says a source is still being checked until it has answered', () => {
-    expect(needItems(['asks', 'checks'], { checks: { state: 'loading' } })).toEqual([
+  it('draws nothing for a source that has not answered, so the strip does not come and go while the page fills', () => {
+    expect(needItems(['asks', 'checks'], { checks: { state: 'loading' } })).toEqual([]);
+  });
+
+  it('says a source is still being checked once it has been silent for a while, and not after it answered', () => {
+    expect(needItems(['asks', 'checks'], { checks: { state: 'loading' } }, true)).toEqual([
       { id: 'asks', note: 'Checking asks…' },
       { id: 'checks', note: 'Checking PRs…' },
     ]);
+    expect(needItems(['asks', 'checks'], { asks: ready(0), checks: ready(0) }, true)).toEqual([]);
   });
 
   it('says a failed source could not be checked, beside the last count it knew when it knew one', () => {
