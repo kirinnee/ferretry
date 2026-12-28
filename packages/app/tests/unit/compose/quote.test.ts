@@ -112,6 +112,39 @@ describe('cleanQuotedText', () => {
     should(sourcedQuote('\u3164\u115f\u2800\ufe0f', { token: '^A1' })).equal('');
   });
 
+  test('should keep no character of the whole class, alone or with a joiner or a selector behind it', () => {
+    // Arrange
+    const unseen: string[] = [];
+    for (let point = 0; point <= 0x10ffff; point += 1) {
+      if (point >= 0xd800 && point <= 0xdfff) continue;
+      const char = String.fromCodePoint(point);
+      if (/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u.test(char) && !'\n\t\r'.includes(char))
+        unseen.push(char);
+    }
+
+    // Act
+    const left = unseen.filter(char =>
+      ['', '\u200c', '\u200d', '\ufe0e', '\ufe0f'].some(behind => cleanQuotedText(`a${char}${behind}b`) !== 'ab'),
+    );
+
+    // Assert
+    should(unseen.length).be.above(4_000);
+    should(left).eql([]);
+  });
+
+  test('should read a line of many blanks once, not once for each blank', () => {
+    // Arrange
+    const line = `${' '.repeat(32_000)}x`;
+    const start = performance.now();
+
+    // Act
+    const clean = cleanQuotedText(line);
+
+    // Assert: about 1 ms; the square of its length took a second
+    should(performance.now() - start).be.below(250);
+    should(clean).equal(line);
+  });
+
   test('should keep every line inside the quote, and every blank a plain one', () => {
     // Assert
     should(sourcedQuote('one\u2028two\u2029three')).equal('> one\n> two\n> three');

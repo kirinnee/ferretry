@@ -125,11 +125,15 @@ const JOINING = [
   .map(script => `\\p{Script_Extensions=${script}}`)
   .join('');
 /**
+ * What draws nothing. Some of it counts as a letter of a script above, so a letter that keeps its joiner is asked for this too.
+ */
+const UNSEEN = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800`;
+/**
  * First what stays whole although a part of it draws nothing by itself (a joined emoji, a digit in its key, ONE joiner after a letter of a script
  * that needs it, the line break, the tab), then every character that draws nothing: the same class as `packages/std/src/held-words.ts`.
  */
 const DRAWN_OR_UNSEEN = new RegExp(
-  String.raw`(${EMOJI}(?:\u200d${EMOJI})*|[0-9#*]\ufe0f\u20e3|[${JOINING}][\u200c\u200d]|[\n\t])|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]`,
+  String.raw`(${EMOJI}(?:\u200d${EMOJI})*|[0-9#*]\ufe0f\u20e3|(?![${UNSEEN}])[${JOINING}][\u200c\u200d]|[\n\t])|[${UNSEEN}]`,
   'gu',
 );
 
@@ -142,7 +146,8 @@ export const cleanQuotedText = (text: string): string =>
     .replace(/\r\n?|[\p{Zl}\p{Zp}]/gu, '\n')
     .replace(DRAWN_OR_UNSEEN, (_char, drawn: string | undefined) => drawn ?? '')
     .replace(/\p{Zs}/gu, ' ')
-    .replace(/[ \t]+$/gmu, '');
+    // Only from the first blank of a run: asked from each of them, one long run would take the square of its length.
+    .replace(/(?<![ \t])[ \t]+$/gmu, '');
 
 /**
  * One quote as the message carries it: the reference on a line of its own, then the words behind `> `. The reference is
