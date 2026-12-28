@@ -340,6 +340,22 @@ describe('an item on the ask page', () => {
     expect(root.textContent).not.toContain('](https://');
   });
 
+  it('words that begin with a quote are marked, so the quote and the lines after it are shown; a Got it never folds its where', async () => {
+    const quote =
+      '> Which bus?\n\nBus 12, every 20 minutes. It stops at the garden gate and the lamp house on the way.';
+    const asked = await open(saying(choicePage(), { whereWeAre: quote }));
+    const where = asked.root.querySelector('[data-ask-part="where"] .fy-ask-part__text') as HTMLElement;
+    expect(where.getAttribute('data-quoted')).toBe('');
+    expect(where.textContent).toContain('Bus 12');
+    await mounted?.unmount();
+    const told = await open(
+      saying(choicePage({ type: 'got-it', need: 'Check the lamp before Friday.', tabs: [] }), { whereWeAre: quote }),
+    );
+    const answer = told.root.querySelector('[data-ask-part="where"] .fy-ask-part__text') as HTMLElement;
+    expect(answer.hasAttribute('data-top')).toBe(false);
+    expect(told.root.textContent).toContain('Bus 12');
+  });
+
   it('draws no about and no where for the parts the item leaves out', async () => {
     const { root } = await open(agendaOf(todoPage({ leftOut: ['about', 'where'] })));
     expect(root.textContent).not.toContain('The garden needs two chores.');
