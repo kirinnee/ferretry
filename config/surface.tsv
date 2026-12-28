@@ -2315,7 +2315,7 @@ route	GET /v1/pulls/:project/:repo/:number
 route	GET /v1/pulls/:project/:repo/:number/content
 route	GET /v1/pulls/:project/:repo/:number/ferrets
 route	GET /v1/pulls/:project/:repo/:number/files
-route	GET /v1/pulls/:project/:repo/:number/merge-card
+route	GET /v1/pulls/:project/:repo/:number/merge-box
 route	GET /v1/pulls/:project/:repo/:number/merge-state
 route	GET /v1/pulls/:project/:repo/:number/poster
 route	GET /v1/pulls/:project/:repo/:number/threads
