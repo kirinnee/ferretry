@@ -5,6 +5,7 @@
  */
 export const TASK_TABS = [
   { key: 'task', title: 'Task' },
+  { key: 'design', title: 'Design' },
   { key: 'spec', title: 'Spec' },
   { key: 'plans', title: 'Plans' },
   { key: 'discovery', title: 'Discovery' },
@@ -18,13 +19,13 @@ export type TaskTabKey = (typeof TASK_TABS)[number]['key'];
 
 /** What each stage wants to show, the best first; a stage that is not here opens the first tab there is. */
 const WANTED: Readonly<Record<string, readonly TaskTabKey[]>> = {
-  discovery: ['discovery'],
+  discovery: ['design', 'discovery'],
   spec: ['spec'],
   plans: ['plans', 'spec'],
-  work: ['plans'],
-  built: ['result'],
-  proven: ['result'],
-  done: ['result'],
+  work: ['plans', 'task', 'spec'],
+  built: ['result', 'task', 'spec'],
+  proven: ['result', 'task', 'spec'],
+  done: ['result', 'task', 'spec'],
 };
 
 export const firstTab = (stage: string, there: readonly TaskTabKey[]): TaskTabKey =>
