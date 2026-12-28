@@ -8,6 +8,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Clock, StateFileDef, WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import { bunWorkers, state, workersFor } from '@ferretry/kernel/host';
 import type { DbFailure, Mutation } from '@ferretry/kernel/worker-db';
 import { BoardDbFile } from '../../../contract/board-db.ts';
@@ -53,6 +54,9 @@ const rig = () => {
   });
   const real = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
   let next: Silence | undefined;
+  /** Until when (on the fast clock) the thread stands still: what it is sent meanwhile is heard after that, in the order it came. */
+  let frozenUntil = 0;
+  let held: Promise<void> = Promise.resolve();
   const workers: WorkersPort = {
     ...real,
     start: (url, options): WorkerHandle => {
@@ -70,7 +74,11 @@ const rig = () => {
             else deaf = true;
             next = undefined;
           }
-          if (!deaf) handle.post(message);
+          if (deaf) return;
+          if (frozenUntil <= clock.nowMs()) return handle.post(message);
+          held = held
+            .then(async () => await clock.sleep(milliseconds(Math.max(0, frozenUntil - clock.nowMs()))))
+            .then(() => handle.post(message));
         },
         onMessage: listener =>
           handle.onMessage(message => {
@@ -111,9 +119,13 @@ const rig = () => {
   const silence = (kind: Silence): void => {
     next = kind;
   };
+  /** The thread stands still for this long from now (the disk under it is frozen), and then answers everything it was sent. */
+  const freeze = (ms: number): void => {
+    frozenUntil = clock.nowMs() + ms;
+  };
   /** A thread of its own on the same file: what the one that was stuck still makes, late. */
   const late = () => over(real);
-  return { db, store, mark, marks, timed, silence, late };
+  return { db, store, mark, marks, timed, silence, freeze, late };
 };
 const create = async (store: SqliteTaskStore): Promise<string> =>
   await store
@@ -177,6 +189,50 @@ describe('a write whose answer never came', () => {
   });
 });
 
+describe('a thread that stands still for a while and then answers', () => {
+  test('the reads that stand before a save wait for it as the write does: nothing is refused for a stand-still of 7 s', async () => {
+    const world = rig();
+    await create(world.store);
+    world.freeze(7_000);
+    const read = await world.timed(async () => await world.store.get('F1' as TaskId));
+    expect(read.got?.id).toBe('F1');
+    expect(read.ms).toBeGreaterThan(5_000);
+    expect(read.ms).toBeLessThan(SILENT_WRITE_MS);
+  });
+
+  test('a save that begins with a read is made once the thread is back, and is told as made', async () => {
+    const world = rig();
+    await create(world.store);
+    world.freeze(7_000);
+    const written = await world.store
+      .write('F1' as TaskId, async task => ({ task: { ...(task ?? boardTask()), title: 'Kept' }, result: 'saved' }))
+      .catch((error: Error) => error.message);
+    expect(written).toBe('saved');
+    expect((await world.store.get('F1' as TaskId))?.title).toBe('Kept');
+  });
+
+  test('a stand-still longer than the wait still ends: the read says the board cannot be reached, after 15 s and not before', async () => {
+    const world = rig();
+    await create(world.store);
+    world.freeze(40_000);
+    const read = await world.timed(
+      async () => await world.store.get('F1' as TaskId).catch((error: Error) => error.message),
+    );
+    expect(read.got).toBe(BOARD_UNAVAILABLE_MESSAGE);
+    expect(read.ms).toBeGreaterThan(SILENT_WRITE_MS - 3_000);
+    expect(read.ms).toBeLessThan(SILENT_WRITE_MS + 3_000);
+  });
+});
+
+describe('a thread that stops hearing reads', () => {
+  test('it is replaced while the read waits, and the read is answered by the new one', async () => {
+    const world = rig();
+    await create(world.store);
+    world.silence('read');
+    expect(await create(world.store)).toBe('F2');
+  });
+});
+
 describe('what a person reads of it', () => {
   test('a write that was refused keeps its own sentence: only the one without an answer is not sure', () => {
     const refusals: readonly DbFailure[] = [
@@ -222,7 +278,8 @@ describe('what a person reads of it', () => {
   test('only a write that ran out is not sure; a read before it that ran out says that the board cannot be reached', async () => {
     const world = rig();
     await create(world.store);
-    world.silence('read');
+    // For good: a read now waits as long as a write, so a thread that is replaced meanwhile (see the row above) is heard; here every one is deaf.
+    world.silence('for good');
     expect(await create(world.store)).toBe(BOARD_UNAVAILABLE_MESSAGE);
     const unsure = rig();
     await unsure.marks();
