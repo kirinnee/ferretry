@@ -1,0 +1,99 @@
+/**
+ * THE PARTS OF ONE PAGE OF A DESIGN, in their order: text, drawings, pictures. What is approved is shown whole, so a part is a drawing or a picture
+ * only where there is no doubt about it, and all the rest stays text, letter for letter:
+ *
+ *  - A DRAWING is a closed block at the edge of the page whose word is `mermaid` or `fy-render`. Where a block begins and ends is told by the one
+ *    reader of an approved text (`writtenLines`), so a block that only quotes another stays the code it is. Its `source` is what the page would
+ *    show of it as text.
+ *  - A PICTURE is a line of its own, `![words](pictures/bed.png)`, that names a picture of this very version.
+ */
+import { type DesignPicture, type letterForLetter, type WrittenLine, writtenLines } from '../../contract/index.ts';
+
+export type PagePart =
+  /** `written`: as it goes to the page. `plain`: the same lines as their author wrote them. */
+  | { readonly kind: 'text'; readonly written: string; readonly plain: string }
+  /** `block`: the block alone, for the reader that draws it. `lines`: how many it holds. */
+  | {
+      readonly kind: 'drawing';
+      readonly block: string;
+      readonly source: string;
+      readonly plain: string;
+      readonly lines: number;
+    }
+  | { readonly kind: 'picture'; readonly words: string; readonly picture: DesignPicture };
+
+const DRAWN: ReadonlySet<string> = new Set(['mermaid', 'fy-render']);
+const PICTURE = /^!\[([^[\]]*)\]\(([^()<>"'\\&]+)\)[ \t]*$/u;
+
+/** Whether a comment of HTML is still open behind this line, which another reader would hide with all that stands in it. */
+const inComment = (line: string, open: boolean): boolean => {
+  let from = 0;
+  let inside = open;
+  for (;;) {
+    const at = line.indexOf(inside ? '-->' : '<!--', from);
+    if (at < 0) return inside;
+    from = at + 3;
+    inside = !inside;
+  }
+};
+
+export const pageParts = (
+  markdown: string,
+  live: Parameters<typeof letterForLetter>[1],
+  pictures: readonly DesignPicture[],
+): readonly PagePart[] => {
+  const raw = markdown.split(/\r\n|\r|\n/u);
+  const written = writtenLines(markdown, live);
+  const named = new Map(pictures.map(picture => [picture.path, picture]));
+  const parts: PagePart[] = [];
+  let text: WrittenLine[] = [];
+  const endText = (): void => {
+    const first = text[0]?.at;
+    const last = text.at(-1)?.at;
+    if (first !== undefined && last !== undefined && text.some(line => line.text.trim() !== ''))
+      parts.push({
+        kind: 'text',
+        written: text.map(line => line.text).join('\n'),
+        plain: raw.slice(first, last + 1).join('\n'),
+      });
+    text = [];
+  };
+  const blank = (at: number): boolean => (raw[at] ?? '').trim() === '';
+  let hidden = false;
+  for (let index = 0; index < written.length; index += 1) {
+    const line = written[index] as WrittenLine;
+    if (line.opens !== undefined) {
+      let upto = index + 1;
+      while (upto < written.length - 1 && written[upto]?.closes !== true) upto += 1;
+      const ends = written[upto]?.closes === true;
+      const above = text.at(-1)?.names === true ? text.length - 1 : text.length;
+      if (ends && !hidden && line.word !== undefined && DRAWN.has(line.word)) {
+        const source = [...text.slice(above), ...written.slice(index, upto + 1)];
+        text = text.slice(0, above);
+        endText();
+        const block = raw.slice(line.at, (written[upto] as WrittenLine).at + 1).join('\n');
+        parts.push({
+          kind: 'drawing',
+          block,
+          source: source.map(each => each.text).join('\n'),
+          plain: block,
+          lines: upto - index - 1,
+        });
+      } else text.push(...written.slice(index, upto + 1));
+      index = upto;
+      continue;
+    }
+    const own = raw[line.at] ?? '';
+    const [, words = '', path = ''] = PICTURE.exec(own) ?? [];
+    const picture = hidden || !blank(line.at - 1) || !blank(line.at + 1) ? undefined : named.get(path);
+    if (picture !== undefined) {
+      endText();
+      parts.push({ kind: 'picture', words, picture });
+      continue;
+    }
+    if (line.names !== true) hidden = inComment(own, hidden);
+    text.push(line);
+  }
+  endText();
+  return parts;
+};
