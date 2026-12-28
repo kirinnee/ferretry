@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, type RefObject, useRef, useState } from 'react';
 import type { DaemonFerretScope } from '../compose/ferret-scope.ts';
-import { quoteSelectionIntoComposer } from '../compose/quote.ts';
+import { quoteBoxInFront, quoteSelectionIntoComposer } from '../compose/quote.ts';
 import { ContextMenu, type ContextMenuItem } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { type ContextMenuEventLike, textContextMenuEventAllowed } from '../ui/lib/context-menu-policy.ts';
@@ -37,7 +37,9 @@ export interface QuoteSurfaceHandlers {
 /**
  * "Quote in composer" for any surface of prose: the chat's transcript and the open agenda item share this one
  * implementation. Selecting text and opening the context menu offers the quote; a phone's long-press is the
- * native selection gesture and is left alone. The quote goes to the composer of `scope` only.
+ * native selection gesture and is left alone. The quote goes to the box in front of the reader on `scope`'s machine (the chat
+ * under an opened agenda item has the item's box), else to the composer of `scope`. The button that stands at marked words on every
+ * surface, this one included, is `quote-selection.tsx`.
  */
 export function useQuoteMenu(
   rootRef: RefObject<HTMLElement | null>,
@@ -72,7 +74,13 @@ export function useQuoteMenu(
   const items: readonly ContextMenuItem[] =
     open === null || scope === null
       ? []
-      : [{ key: 'quote', label: 'Quote in composer', onSelect: () => quoteSelectionIntoComposer(open.text, scope) }];
+      : [
+          {
+            key: 'quote',
+            label: 'Quote in composer',
+            onSelect: () => quoteSelectionIntoComposer(open.text, quoteBoxInFront(scope.daemonId) ?? scope),
+          },
+        ];
 
   return {
     handlers: {

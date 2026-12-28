@@ -1,3 +1,4 @@
+import { CodeCopy } from '@ferretry/app';
 import { Button, ExternalLink, TextLink } from '@ferretry/app/ui';
 import { type ReactNode, useMemo, useState } from 'react';
 import { VisibleRuns } from '../diff/visible-text.tsx';
@@ -88,11 +89,14 @@ function drawBlocks(blocks: readonly Block[], sourceUrl: string, key = ''): Reac
         );
       case 'code':
         return (
-          <pre className="mono overflow-x-auto rounded-control bg-surface-2 p-sm text-meta" key={id}>
-            <code>
-              <VisibleRuns text={block.text} />
-            </code>
-          </pre>
+          <div className="fy-code" key={id}>
+            <pre className="mono overflow-x-auto rounded-control bg-surface-2 p-sm text-meta">
+              <code>
+                <VisibleRuns text={block.text} />
+              </code>
+            </pre>
+            <CodeCopy text={block.text} />
+          </div>
         );
       default:
         // a rule
