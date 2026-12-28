@@ -15,9 +15,21 @@ import { z } from 'zod';
 const ChangeReadSchema = z.object({
   etag: z.string(),
   previous: z.object({ at: z.string() }).optional(),
-  topic: z.unknown().optional(),
+  goal: z.string().optional(),
+  topic: z.record(z.string(), z.unknown()),
 });
-const ChangePreviousSchema = z.object({ of: z.string(), at: z.string(), topic: z.unknown().optional() });
+const ChangePreviousSchema = z.object({
+  of: z.string(),
+  at: z.string(),
+  goal: z.string().optional(),
+  topic: z.record(z.string(), z.unknown()),
+});
+
+/** The topic as one document: a read gives the goal beside the topic, a file holds it under the title. */
+const whole = (read: { readonly goal?: string | undefined; readonly topic: object }): Record<string, unknown> => {
+  const { title, ...rest } = read.topic as { readonly title?: unknown };
+  return { title, ...(read.goal === undefined ? {} : { goal: read.goal }), ...rest };
+};
 
 /** A topic in a command to run: without the sign, which a shell would drop. */
 const typed = (id: string): string => topicReference(id).slice(1);
@@ -83,12 +95,13 @@ export class TopicsController {
 
   async showTopic(id: string, yaml: boolean, changes = false): Promise<void> {
     if (changes) return await this.#changes(id);
-    const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as { etag: string; topic: unknown };
+    const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as TopicRead;
     this.io.success(
       yaml
-        ? documentYaml({ etag: read.etag, topic: read.topic as Record<string, unknown> }, [
+        ? documentYaml({ etag: read.etag, topic: whole(read) }, [
             `${typed(id)} as one document: edit it, then \`fy topic put ${typed(id)} --file <this file>\`.`,
             'A topic is written whole: send every tab you keep. `etag` is the read-before-write token: leave it.',
+            '`goal` is what the topic is for (one line, at most 200 characters); `goal: ""` takes it away.',
           ])
         : JSON.stringify(read, null, 2),
     );
@@ -107,7 +120,7 @@ export class TopicsController {
         await this.client.call('GET /v1/topics/:id/previous', { params: { id } }),
       );
       if (previous.of !== current.etag) continue;
-      const changes = topicChanges(TopicBodySchema.parse(previous.topic), TopicBodySchema.parse(current.topic));
+      const changes = topicChanges(TopicBodySchema.parse(whole(previous)), TopicBodySchema.parse(whole(current)));
       this.io.success([`${topicReference(id)}: changed since ${previous.at}`, changesText(changes)].join('\n\n'));
       return;
     }

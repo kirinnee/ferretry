@@ -19,7 +19,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
 import { idText } from '../store/rows.ts';
-import { projectionOfTopic, isExisting } from './existing.ts';
+import { projectionOfTopic, isExisting, keepingGoal } from './existing.ts';
 import { type ObjectWrite, projectionOf } from './statements.ts';
 import { numberOf, whoOf } from './service-parts.ts';
 import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } from './write-parts.ts';
@@ -174,13 +174,15 @@ export async function replaceTopic(
       requireOwnerOrRaiser(by, row.raiser);
       // A ferret's put on a topic the owner closed is refused; the owner's own write of the topic's words is theirs and goes through.
       await refuseIfClosed(ctx, by, row.id);
-      requireTopicPreferences(by, parsed.topic, projectionOf(await objectOf(ctx, row.id)));
+      const stored = projectionOf(await objectOf(ctx, row.id));
+      requireTopicPreferences(by, parsed.topic, stored);
+      const topic = keepingGoal(parsed.topic, stored);
       const write: ObjectWrite = {
         kind: 'topic',
-        title: parsed.topic.title,
-        premise: parsed.topic.premise,
-        context: parsed.topic.context,
-        document: { ...projectionOfTopic(parsed.topic), tabs: parsed.topic.tabs },
+        title: topic.title,
+        premise: topic.premise,
+        context: topic.context,
+        document: { ...projectionOfTopic(topic), tabs: topic.tabs },
         topicId: null,
         urgency: row.urgency,
       };
