@@ -888,11 +888,14 @@ Notable details:
   `scripts/ci/pin-codex.ts` downloads it once into `~/.cache/ferretry/codex`, checks the hash BEFORE it unpacks a byte, and prints the binary. `test.sh sit`
   installs it when `CI=true` or `CODEX_SIT_REQUIRED=1` and exits 1 when it cannot; the test files skip only when nothing requires the binary
   (`packages/plugins/codex/tests/support/sit-binary.ts`). The test servers' `fy-run` installs and exports it for every run.
-- **The preview's publish download is cut at 2 minutes and tried once more.** In `pwa-pages-v5.yaml`, `publish-build`'s
-  `actions/download-artifact` hung for 6 minutes (run 52211173162) and 80 s (52215608095) where 7 s is normal, and a second try took
-  seconds. Each try now has `timeout-minutes: 2` and `continue-on-error: true`; a step empties `preview-out` between them, and only when
-  both fail does a step print one sentence and turn the job red. Nothing is changed before "Replace the release's files", so a repeat
-  is safe. `token-jobs.json` holds the new pin of the job, and `release-guards.sh` expects the two downloads.
+- **The preview's publish download is cut at 2 minutes, tried once more, and never believed on its word.** In `pwa-pages-v5.yaml`,
+  `publish-build`'s `actions/download-artifact` hung for 6 minutes (run 52211173162) and 80 s (52215608095) where 7 s is normal, and a
+  second try took seconds. The same action can also stop part-way and exit 0 (see below), and `preview.sh publish` would then delete the
+  public file the half build lacks. So each try has `timeout-minutes: 2` and `continue-on-error: true`, and `preview.sh check` (every file,
+  every checksum, against the build's sha and run) judges what came: a step `whole` after the first try; when it is not green the folder is
+  emptied and the download is made once more; a last step runs the check again WITHOUT `continue-on-error` and says one sentence when it
+  fails. Nothing is changed before "Replace the release's files", so a repeat is safe. `token-jobs.json` holds the new pin of the job and
+  `release-guards.sh` expects the two downloads.
 - **A download is held to a manifest.** `actions/download-artifact` can stop part-way and still exit
   0 (actions/download-artifact#454): its log ends at `Starting download of artifact` with no digest
   line. That left `Smoke linux-x64-baseline` on `main` with no daemon in `dist/bin` while the other
