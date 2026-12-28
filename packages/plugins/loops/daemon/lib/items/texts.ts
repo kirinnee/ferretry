@@ -15,8 +15,13 @@ export interface WatchItemFacts {
   readonly purpose?: string | undefined;
 }
 
-/** Every sign that is read as a double quotation mark, and two single ones, which look like one. */
-const QUOTES = /[“”„‟«»"″‴‶‷＂〝〞〟❝❞ˮ˝ʺ״🙶🙷🙸]|['’‘ʼ′]{2,}/gu;
+/** Every sign that is read as a double quotation mark. */
+const QUOTES = /[“”„‟«»"″‴‶‷＂〝〞〟❝❞ˮ˝ʺ״🙶🙷🙸]/gu;
+/**
+ * A single one stays only between two letters ("can’t"): two of them look like a double one, and Markdown may take away what stands between them when it draws
+ * ("’_’_"). So no two can ever meet.
+ */
+const SINGLES = /(?<!\p{L})['’‘‚‛ʼ′´＇]|['’‘‚‛ʼ′´＇](?!\p{L})/gu;
 /**
  * A ferret's words as one line of plain words, so that nothing in them can leave the quotation they stand in, start a heading or hide a link. They are
  * drawn as Markdown, where "&#8221;" is a quotation mark too: so an "&" is written out as a word, before any other sign goes.
@@ -27,6 +32,7 @@ const plainWords = (text: string): string =>
     .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
     .replace(/[\p{Cf}`*<>[\]|\\]/gu, '')
     .replace(QUOTES, '')
+    .replace(SINGLES, '')
     .replace(/^[\s#>+-]+/u, '')
     .replace(/ {2,}/gu, ' ')
     .trim();

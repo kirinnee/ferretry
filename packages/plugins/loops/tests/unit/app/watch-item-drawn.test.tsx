@@ -31,6 +31,15 @@ const CLOSERS = [
   '»',
   "''",
   '’’',
+  '’"’',
+  `'"'`,
+  '’″’',
+  '’_’_',
+  '’~~’~~',
+  '’**’**',
+  '’ʼ',
+  '’\\’',
+  '’',
   '`&#8221;`',
 ];
 const QUOTE = /["“”„‟«»″＂❝❞]|['’]{2}/gu;
@@ -48,6 +57,8 @@ describe('the ferret’s words on the item of a watch, as they are drawn', () =>
       const drawn = (mounted.container.textContent ?? '').trim();
       expect(drawn.match(QUOTE)).toEqual(['“', '”', '“', '”']);
       expect(drawn).toEndWith('”');
+      // A single one stands only between two letters, so no two can look like a double one.
+      expect(drawn).not.toMatch(/(?<!\p{L})['’ʼ]|['’ʼ](?!\p{L})/u);
       expect(watchNameOf(watchItemTitle(said)).match(QUOTE)).toEqual(['“', '”']);
     });
 
