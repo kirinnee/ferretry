@@ -7,7 +7,6 @@ import {
   type AnalyticsIndexStore,
   type AnalyticsIngestedMarker,
   type AnalyticsStoredSession,
-  type AnalyticsStoreStatus,
   analyticsIngestSignature,
   analyticsPricingCatalogFingerprint,
   floorSignature,
@@ -317,15 +316,8 @@ class MarkedSet extends Set<string> {
 
 export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   /** The finished rows of the last read, for the questions that come with it: see {@link SHARED_ROWS_MS}. Nobody may change them. */
-  private finished:
-    | {
-        readonly rows: readonly AnalyticsRawSession[];
-        readonly atMs: number;
-        readonly sessions: number;
-        readonly lastIngestedAt: string | null;
-      }
-    | undefined;
-  /** Something the finished rows are made of moved: the next read makes them anew. */
+  private finished: { readonly rows: readonly AnalyticsRawSession[]; readonly atMs: number } | undefined;
+  /** Something the finished rows are made of moved (also in the middle of a pass): the next read makes them anew. */
   private readonly outdated = (): void => {
     this.finished = undefined;
   };
@@ -478,24 +470,17 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   }
 
   /** Every stored row as an answer shows it, made once for the questions that come together. */
-  private finishedRows(now: string, status: AnalyticsStoreStatus): readonly AnalyticsRawSession[] {
+  private finishedRows(now: string): readonly AnalyticsRawSession[] {
     const atMs = Date.parse(now);
     const held = this.finished;
-    if (
-      held !== undefined &&
-      atMs >= held.atMs &&
-      atMs - held.atMs < SHARED_ROWS_MS &&
-      held.sessions === status.sessions &&
-      held.lastIngestedAt === status.lastIngestedAt
-    )
-      return held.rows;
+    if (held !== undefined && atMs >= held.atMs && atMs - held.atMs < SHARED_ROWS_MS) return held.rows;
     const rows = this.parts.store
       .rows()
       .map(row => withCostEvidence(row, this.catalog, now, this.noPrice))
       // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
       .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
       .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true } : row));
-    const made = { rows, atMs, sessions: status.sessions, lastIngestedAt: status.lastIngestedAt };
+    const made = { rows, atMs };
     this.finished = made;
     // Nothing is held for a page nobody looks at.
     this.parts.trigger?.after?.(SHARED_ROWS_MS, () => {
@@ -511,7 +496,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
     this.notCounted ??= countOld(this.parts.store.ingested());
     return {
       now,
-      rows: this.finishedRows(now, status),
+      rows: this.finishedRows(now),
       status: {
         schemaVersion: status.schemaVersion,
         sessions: status.sessions,

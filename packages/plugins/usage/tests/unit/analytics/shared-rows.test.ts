@@ -132,21 +132,43 @@ const world = () => {
     prices: [rate(1_000_000)] as readonly AnalyticsPricingRate[],
     reasons: new Map<string, string>(),
     spend: (_id: string): WholeSpend | undefined => spent(1_000),
+    /** A page that asks all the while: also in the middle of a pass, at every step that waits for something. */
+    asking: false,
+  };
+  const seen: { readonly step: string; readonly rows: readonly AnalyticsRawSession[] }[] = [];
+  const look = (step: string): void => {
+    if (state.asking) seen.push({ step, rows: service.read().rows });
   };
   const later: { readonly delayMs: number; readonly fire: () => void }[] = [];
   const service = new AnalyticsIngestionService({
-    candidates: { listCandidates: async () => state.listed },
-    folds: { foldFor: async (id, aliasGroups) => foldFromSpend(state.spend(id), aliasGroups) },
+    candidates: {
+      listCandidates: async () => {
+        look('list');
+        return state.listed;
+      },
+    },
+    folds: {
+      foldFor: async (id, aliasGroups) => {
+        look('fold');
+        return foldFromSpend(state.spend(id), aliasGroups);
+      },
+    },
     store,
-    pricing: async () => state.prices,
-    noPriceReasons: async () => state.reasons,
+    pricing: async () => {
+      look('prices');
+      return state.prices;
+    },
+    noPriceReasons: async () => {
+      look('reasons');
+      return state.reasons;
+    },
     clock: { now: () => new Date(state.now).toISOString() },
     concurrency: 1,
     rebuildRequired: false,
     trigger: { nudge: () => undefined, after: (delayMs, fire) => later.push({ delayMs, fire }) },
   });
   const rowOf = (id: string): AnalyticsRawSession | undefined => service.read().rows.find(row => row.id === id);
-  return { service, state, saved, count, later, rowOf };
+  return { service, state, saved, count, later, seen, rowOf };
 };
 
 const ask = (q: string, extra: Record<string, string> = {}): ApiRequest =>
@@ -196,6 +218,7 @@ describe('the finished rows of the index', () => {
 
   it('show a write of the index at once', async () => {
     const w = world();
+    w.state.asking = true;
     await w.service.ingest();
     expect(w.rowOf('a')?.tokens).toBe(1_000);
     // The same number of rows and the same moment: only the figures of one moved (it was resumed and ended again).
@@ -208,6 +231,7 @@ describe('the finished rows of the index', () => {
 
   it('show a ferret that came, one that is gone, and an index made anew', async () => {
     const w = world();
+    w.state.asking = true;
     await w.service.ingest();
     const ids = () => w.service.read().rows.map(row => row.id);
     expect(ids()).toEqual(['a', 'b']);
@@ -218,13 +242,22 @@ describe('the finished rows of the index', () => {
     w.state.listed = [candidate('a'), candidate('b'), candidate('d')];
     await w.service.ingest();
     expect(ids()).toEqual(['a', 'b', 'd']);
+    // Only gone, nothing written.
+    w.state.listed = [candidate('a'), candidate('b')];
+    expect((await w.service.ingest()).ingested).toBe(0);
+    expect(ids()).toEqual(['a', 'b']);
+    w.state.listed = [candidate('a'), candidate('b'), candidate('d')];
     w.state.spend = () => spent(7_000);
+    w.seen.length = 0;
     await w.service.rebuild();
+    // Asked right after the index was emptied: nothing, never the rows from before.
+    expect(w.seen.find(each => each.step === 'prices')?.rows).toEqual([]);
     expect(w.service.read().rows.map(row => row.tokens)).toEqual([7_000, 7_000, 7_000]);
   });
 
   it('show a price edit after the pass that took it in', async () => {
     const w = world();
+    w.state.asking = true;
     await w.service.ingest();
     expect(w.rowOf('a')?.equivalentApiCostCurrentUsdMicros).toBe(1_000);
     w.state.prices = [rate(3_000_000)];
@@ -232,7 +265,12 @@ describe('the finished rows of the index', () => {
       ...spent(1_000),
       spend: { ...spent(1_000).spend, cost: { usdMicros: 3_000, unpricedCalls: 0 } } as never,
     });
+    w.seen.length = 0;
     await w.service.ingest();
+    // From the moment the pass has the new list, every answer is made with it.
+    const during = (step: string) =>
+      w.seen.find(each => each.step === step)?.rows[0]?.equivalentApiCostCurrentUsdMicros;
+    expect([during('prices'), during('reasons'), during('list')]).toEqual([1_000, 3_000, 3_000]);
     expect(w.rowOf('a')).toMatchObject({
       equivalentApiCostCurrentUsdMicros: 3_000,
       equivalentApiCostUsdMicros: 3_000,
@@ -241,6 +279,7 @@ describe('the finished rows of the index', () => {
 
   it('show the new prices and the new reasons also while the pass that brought them still runs, and when it wrote nothing', async () => {
     const w = world();
+    w.state.asking = true;
     w.state.prices = [];
     w.state.spend = () => ({
       model: 'invented-1',
@@ -259,6 +298,7 @@ describe('the finished rows of the index', () => {
 
   it('show the mark of a kept row at once, though nothing was written, and take it off again', async () => {
     const w = world();
+    w.state.asking = true;
     await w.service.ingest();
     expect(w.rowOf('a')?.keepsOldPrice).toBeUndefined();
     const whole = w.state.spend;
@@ -272,7 +312,7 @@ describe('the finished rows of the index', () => {
     w.state.spend = whole;
     w.state.prices = [rate(1_000_000)];
     w.state.listed = [candidate('a'), candidate('b')];
-    await w.service.ingest();
+    expect((await w.service.ingest()).ingested).toBe(0);
     expect(w.rowOf('a')?.keepsOldPrice).toBeUndefined();
     expect(w.rowOf('a')?.atLeast).toBeUndefined();
   });
