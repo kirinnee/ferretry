@@ -93,7 +93,9 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
       ...(total === 0 ? {} : { total, left: Math.round(left * 100) / 100, percent }),
       ...(total === 0
         ? {}
-        : { line: `${creditText(left)} of ${creditText(total)} credits left, ${String(percent)} %` }),
+        : {
+            line: `${creditText(left)} of ${creditText(total)} credit${total === 1 ? '' : 's'} left, ${String(percent)} %`,
+          }),
       back,
       notKnown,
     });

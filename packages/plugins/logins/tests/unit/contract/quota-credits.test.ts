@@ -71,7 +71,7 @@ describe('creditsOf', () => {
     expect(second?.id).toBe('chatgpt');
     expect(second?.unit).toBe('1 credit = a week of Plus');
     expect([second?.total, second?.left, second?.percent]).toEqual([1, 0.5, 50]);
-    expect(second?.line).toBe('0.5 of 1 credits left, 50 %');
+    expect(second?.line).toBe('0.5 of 1 credit left, 50 %');
     expect(second?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +0.5 (50 %)']);
     expect(second?.notKnown).toHaveLength(1);
   });
