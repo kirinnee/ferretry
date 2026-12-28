@@ -189,7 +189,8 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     expect(field().value).toBe('the button in [Picture 1]');
     await press(field(), { ctrlKey: true });
     expect(seen.sent[0]?.map(file => file.name)).toEqual(['picture-1-shot.png', 'file-2-notes.txt']);
-    expect(seen.words.at(-1)).toBe('the button in [Picture 1]');
+    // The host heard the mark with the words before the send emptied the box.
+    expect(seen.words).toContain('the button in [Picture 1]');
   });
 
   test('"#2" and a space is the mark of number 2; "#7" with no file 7, "#T12" and a number still being typed are left alone', async () => {
