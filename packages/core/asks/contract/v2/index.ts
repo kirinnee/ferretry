@@ -9,6 +9,7 @@ export * from './api.ts';
 export * from './authority.ts';
 export * from './find.ts';
 export * from './harness-prompt.ts';
+export * from './heavy-answers.ts';
 export * from './ids.ts';
 export * from './input.ts';
 export * from './one-off.ts';

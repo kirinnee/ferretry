@@ -522,6 +522,8 @@ export interface AgendaRead {
   readonly page?: ItemPage;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
+  /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */
+  readonly answeredInChat?: boolean;
 }
 
 /** The body of the version a topic's last whole write replaced. `of` is the etag of the version it precedes (the one the reader holds). */
