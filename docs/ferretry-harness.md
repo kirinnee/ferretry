@@ -113,6 +113,12 @@ What has a gate of its own (a right a ferret asks for, the owner's own yes, a se
 
 An agent that was started before Auto was there sends no finding: under `auto` its questions are asked until it is restarted.
 
+## What a question shows
+
+A tool call an agent asks about is shown **whole, or it can only be denied**. A command stands bare, exactly as it runs; other short
+fields of the call (`workdir`) are named beside it. The request carries up to 16,000 characters (`REQUEST_SHOWN_LIMIT`). A long one
+stands in a box that scrolls, Allow waits until its end was in sight, and Deny never waits. A longer one can only be denied, and says so.
+
 ## MCP Apps
 
 A tool result that names a `ui://` resource is shown in the chat in an opaque-origin sandbox frame. The agent stores the HTML

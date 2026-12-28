@@ -208,7 +208,7 @@ describe('permission requests', () => {
           toolCallId: 'tc-9',
           title: 'Run it',
           kind: 'execute',
-          rawInput: { command: `echo ${'a'.repeat(600)}` },
+          rawInput: { command: `echo ${'a'.repeat(16_000)}` },
         },
         options: FULL,
       },
@@ -231,6 +231,28 @@ describe('permission requests', () => {
     expect(answers).toHaveLength(1);
     expect(answers[0]).toContain('"optionId":"no"');
     expect(answers.join('')).not.toContain('"optionId":"yo"');
+    await w.runner.stop(handle, 'now');
+  });
+
+  test('a long command stands whole on the request, and its allow reaches the agent', async () => {
+    const w = await open();
+    const command = `kubectl apply -f a.yaml\n${'# a line\n'.repeat(1_500)}ls`;
+    const asked = {
+      permission: {
+        toolCall: { toolCallId: 'tc-7', title: `bash: ${'a'.repeat(200)}`, kind: 'execute', rawInput: { command } },
+        options: FULL,
+      },
+    };
+    const handle = await started(w, { prompts: [[asked, { end: 'end_turn' }]] });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    const request = PermissionRequestSchema.parse((await w.runner.look(handle))?.request);
+    expect(request.what).toBe(command);
+    const allow = request.options.findIndex(option => option.kind === 'allow') + 1;
+    expect(await w.runner.answerRequest?.(handle, request.id, { kind: 'choice', number: allow })).toBe('answered');
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    const answers = (await Bun.file(w.logPath).text()).split('\n').filter(line => line.includes('permissionAnswer'));
+    expect(answers.join('')).toContain('"optionId":"yo"');
     await w.runner.stop(handle, 'now');
   });
 

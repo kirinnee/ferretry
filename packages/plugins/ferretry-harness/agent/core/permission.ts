@@ -26,6 +26,9 @@ export function allowed(result: unknown): boolean {
   return outcome?.outcome === 'selected' && outcome.optionId === ALLOW_ONCE;
 }
 
+/** The longest title a request is asked with: a longer one counts as cut, and a request that is cut can only be denied. */
+const MAX_TITLE = 120;
+
 /** A short line for a tool row: the tool and the most telling thing about its input (a command, a path), bounded. */
 export function titleOf(name: string, input: unknown): string {
   const record = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
@@ -33,7 +36,8 @@ export function titleOf(name: string, input: unknown): string {
     const value = record[key];
     if (typeof value === 'string' && value.trim() !== '') {
       const line = value.trim().split('\n')[0] as string;
-      return `${name}: ${line.length > 120 ? `${line.slice(0, 117)}...` : line}`;
+      const title = `${name}: ${line}`;
+      return title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 3)}...` : title;
     }
   }
   return name;
