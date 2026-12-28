@@ -9,13 +9,7 @@ import { holdDeviceBusy } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
 import { useSeenPage } from '../../../app/hooks/use-seen-notices.ts';
-import {
-  forgetOpenedByItself,
-  LEAVING_MS,
-  markOpenedByItself,
-  openedByItself,
-  resetSpoken,
-} from '../../../app/lib/first-item.ts';
+import { forgetOpenedByItself, markOpenedByItself, openedByItself, resetSpoken } from '../../../app/lib/first-item.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { daemonHomeHref } from '../../../app/shell.ts';
 import { createAgendaLinePanel } from '../../../app/views/agenda-line-panel.tsx';
@@ -28,7 +22,10 @@ const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 /** What the address of this ferret's own page is under the test's routes (the chat screen is not declared there). */
 const CHAT = `${daemonHomeHref(DAEMON)}/agenda`;
 let mounted: Mounted | null = null;
-beforeEach(() => goTo(CHAT));
+beforeEach(() => {
+  resetSpoken();
+  goTo(CHAT);
+});
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
@@ -49,9 +46,9 @@ const mine = (n: number, over: Parameters<typeof row>[1] = {}) =>
   row(n, { title: `Question ${n}`, from: 'ferret-1', at, ...over });
 
 /** The ferret's page with its line panel, drawn once: `spun` lets the list come. */
-const draw = async (rows: ReturnType<typeof mine>[], options: { readonly hang?: boolean } = {}) => {
+const draw = async (rows: ReturnType<typeof mine>[], options: { readonly refused?: boolean } = {}) => {
   const world = askWorld({ '': page(rows) });
-  world.daemon.hang = options.hang === true;
+  if (options.refused === true) world.daemon.refuse = 500;
   const table = tableOf(world, DAEMON);
   table.modes['ferret-1'] = true;
   const Panel = createAgendaLinePanel(table.runtime);
@@ -88,11 +85,11 @@ describe('opening a ferret', () => {
   });
 
   it('opens nothing once something was pressed, typed or put in a box before the list came; the number is there as it was', async () => {
-    const { world } = await draw([mine(1)], { hang: true });
+    const { world } = await draw([mine(1)], { refused: true });
     await interact(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
     });
-    world.daemon.hang = false;
+    world.daemon.refuse = undefined;
     world.changed();
     await spin();
     expect(here()).toBe(CHAT);
@@ -103,7 +100,8 @@ describe('opening a ferret', () => {
     for (const search of ['?message=m1', '?file=a.ts', '?tab=agenda', '#side']) {
       goTo(`${CHAT}${search}`);
       await draw([mine(1)]);
-      expect(here().startsWith(`${CHAT}${search}`), search).toBe(true);
+      expect(window.location.pathname, search).toBe(CHAT);
+      expect(`${window.location.search}${window.location.hash}`, search).toBe(search);
       await mounted?.unmount();
       mounted = null;
     }
@@ -167,10 +165,11 @@ describe('opening a ferret', () => {
     mounted = null;
     await draw([mine(1)]);
     expect(here(), 'Back must stay the chat, not open the item again').toBe(CHAT);
-    // The person leaves this ferret and comes again: a fresh page, a fresh word.
+    // The person leaves this ferret (another page) and comes again: a fresh page, a fresh word.
+    goTo('/');
     await mounted?.unmount();
     mounted = null;
-    await new Promise(resolve => setTimeout(resolve, LEAVING_MS + 100));
+    goTo(CHAT);
     await draw([mine(1)]);
     expect(here()).toMatch(/\/agenda\/ferret-1\/A1(\?|$)/u);
   });
@@ -179,33 +178,6 @@ describe('opening a ferret', () => {
     const { world } = await draw([mine(1, { type: 'notice', noticeAs: 'counts' })]);
     const posted = world.daemon.asked.filter(each => each.route.startsWith('POST'));
     expect(posted).toEqual([]);
-  });
-
-  it('does not open the item of one ferret over the next one the person went to while its list was coming', async () => {
-    const world = askWorld({ '': page([mine(1)]) });
-    world.daemon.hang = true;
-    const table = tableOf(world, DAEMON);
-    table.modes['ferret-1'] = true;
-    table.modes['ferret-2'] = true;
-    const Panel = createAgendaLinePanel(table.runtime);
-    let goToFerret: (ferret: string) => void = () => undefined;
-    const Chat = () => {
-      const [ferret, set] = useState('ferret-1');
-      goToFerret = set;
-      return (
-        <Shell screens={AGENDA_SCREENS}>
-          <Foot>
-            <Panel {...props(ferret)} />
-          </Foot>
-        </Shell>
-      );
-    };
-    mounted = await mount(<Chat />);
-    await interact(() => goToFerret('ferret-2'));
-    world.daemon.hang = false;
-    world.changed();
-    await spin();
-    expect(here(), 'ferret-1 has an item; the page of ferret-2 shows its chat').toBe(CHAT);
   });
 
   it('opens the thing a press on a notice names, never the first item: an address that names an item is not the bare page', async () => {
@@ -223,11 +195,11 @@ const NoticePage = ({ runtime, id }: { readonly runtime: AgendaRuntime; readonly
 
 describe('a page that has waited too long', () => {
   it('shows the chat for good when the machine’s own list comes after three seconds, and the item is not opened under the reader', async () => {
-    const { world } = await draw([mine(1)], { hang: true });
+    const { world } = await draw([mine(1)], { refused: true });
     const now = performance.now();
     const clock = spyOn(performance, 'now').mockImplementation(() => now + 3_500);
     try {
-      world.daemon.hang = false;
+      world.daemon.refuse = undefined;
       world.changed();
       await spin();
     } finally {

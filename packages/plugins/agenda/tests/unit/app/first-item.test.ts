@@ -6,8 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   askMayOpen,
   arriving,
-  LEAVING_MS,
-  leavingFor,
+  leaving,
   markSpoken,
   resetSpoken,
   WAIT_FOR_LIST_MS,
@@ -103,29 +102,16 @@ describe('an item that opened by itself', () => {
 });
 
 describe('the opening of a ferret', () => {
-  test('is the same one when its page comes again at once (drawn anew under an item), and a new one after the ferret was left', async () => {
+  test('is the same one when its page comes again at once, or after ten seconds, under an item; a new one only after the ferret was left', () => {
     resetSpoken();
     expect(arriving('m/f')).toBe(false);
     markSpoken('m/f');
-    leavingFor('m/f');
-    expect(arriving('m/f'), 'the page came back within a moment').toBe(true);
-    leavingFor('m/f');
-    await new Promise(resolve => setTimeout(resolve, LEAVING_MS + 100));
-    expect(arriving('m/f'), 'left for longer: a fresh opening').toBe(false);
-    resetSpoken();
-  });
-
-  test('is still the same opening ten seconds on, while an item of the ferret stands on the screen and its chat page is down', async () => {
-    resetSpoken();
-    let here = true;
-    markSpoken('m/g');
-    leavingFor('m/g', () => here);
-    await new Promise(resolve => setTimeout(resolve, LEAVING_MS * 2 + 200));
-    expect(arriving('m/g'), 'the item still stands: the chat comes back as the chat').toBe(true);
-    here = false;
-    leavingFor('m/g', () => here);
-    await new Promise(resolve => setTimeout(resolve, LEAVING_MS + 100));
-    expect(arriving('m/g'), 'gone elsewhere: forgotten').toBe(false);
+    leaving('m/f', () => true);
+    expect(arriving('m/f'), 'the page was taken down while the address was still the ferret’s (an item over it)').toBe(
+      true,
+    );
+    leaving('m/f', () => false);
+    expect(arriving('m/f'), 'the person went elsewhere: a fresh opening').toBe(false);
     resetSpoken();
   });
 });

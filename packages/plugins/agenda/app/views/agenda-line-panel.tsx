@@ -23,7 +23,7 @@ import { ChatAnswers } from '../features/agenda/chat-answers.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { useFirstItem } from '../hooks/use-first-item.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
-import { firstItem } from '../lib/first-item.ts';
+import { firstItem, openedByItself } from '../lib/first-item.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
@@ -112,9 +112,11 @@ function AgendaLine({
       window.location.search === '' &&
       window.location.hash === '',
     busy,
+    // The address is still the ferret's page, an item of it, or the item this page opened (which may stand under another board's name).
     stillHere: () =>
       window.location.pathname === links.chat(daemon, ferret) ||
-      window.location.pathname.includes(`/agenda/${encodeURIComponent(ferret)}/`),
+      window.location.pathname.includes(`/agenda/${encodeURIComponent(ferret)}/`) ||
+      window.location.pathname.split('/').some(openedByItself),
     off: inItem,
     open: row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true }),
   });

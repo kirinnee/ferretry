@@ -6,7 +6,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { AskRow } from '../../contract/index.ts';
-import { arriving, askMayOpen, leavingFor, markOpenedByItself, markSpoken } from '../lib/first-item.ts';
+import { arriving, askMayOpen, leaving, markOpenedByItself, markSpoken } from '../lib/first-item.ts';
 
 /** What a person does when they act on the page, as the browser says it. A scroll alone is not one: the chat scrolls itself as it draws. */
 const ACTS = ['keydown', 'pointerdown', 'touchstart', 'wheel', 'input'] as const;
@@ -78,7 +78,7 @@ export function useFirstItem(options: {
     const seen = (): void => decide();
     document.addEventListener('visibilitychange', seen);
     return () => {
-      leavingFor(latest.current.ferret, latest.current.stillHere);
+      leaving(latest.current.ferret, latest.current.stillHere);
       for (const name of ACTS) document.removeEventListener(name, act, { capture: true });
       document.removeEventListener('visibilitychange', seen);
     };

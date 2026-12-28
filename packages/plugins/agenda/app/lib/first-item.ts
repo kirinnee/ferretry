@@ -55,41 +55,18 @@ export const askMayOpen = (now: OpeningNow): 'open' | 'wait' | 'chat' => {
 
 /**
  * WHICH FERRETS HAVE HAD THEIR WORD in this opening of them. The panel's own memory is not enough: when the chat's page is taken down while the item stands
- * over it and drawn anew on Back, the panel is new, and the item would open again (the person would never reach the chat). A page that goes away says
- * so (`leaving`); one that comes for the same ferret within a moment (`arriving`) is the same opening. Only a ferret left for longer is forgotten.
+ * over it and drawn anew on Back, the panel is new, and the item would open again (the person would never reach the chat). So the word is kept here,
+ * and a page that goes away says whether the person has LEFT the ferret: the address is no longer its page, nor any item of it (`stillHere`). Only then
+ * is the word forgotten; a page taken down under an item, for a moment or for ten seconds, keeps it. No timer: it is asked at the moment the page goes.
  */
-export const LEAVING_MS = 1_500;
 const spoken = new Set<string>();
-const leaving = new Map<string, ReturnType<typeof setTimeout>>();
 export const markSpoken = (ferret: string): void => void spoken.add(ferret);
-export const arriving = (ferret: string): boolean => {
-  const timer = leaving.get(ferret);
-  if (timer !== undefined) clearTimeout(timer);
-  leaving.delete(ferret);
-  return spoken.has(ferret);
+export const arriving = (ferret: string): boolean => spoken.has(ferret);
+export const leaving = (ferret: string, stillHere: () => boolean): void => {
+  if (!stillHere()) spoken.delete(ferret);
 };
-/**
- * The ferret's page went. It is only LEFT when its address is no longer anywhere of this ferret (`stillHere`): an item that stands over the chat
- * for ten seconds, with the chat's page taken down under it, is still this opening, and Back to the chat must stay the chat. While it is here the
- * question is asked again after each moment.
- */
-export const leavingFor = (ferret: string, stillHere: () => boolean = () => false): void => {
-  const check = (): void => {
-    leaving.delete(ferret);
-    if (stillHere()) {
-      leaving.set(ferret, setTimeout(check, LEAVING_MS));
-      return;
-    }
-    spoken.delete(ferret);
-  };
-  leaving.set(ferret, setTimeout(check, LEAVING_MS));
-};
-/** For a test's own clean-up: nobody has had a word, nobody is leaving. */
-export const resetSpoken = (): void => {
-  for (const timer of leaving.values()) clearTimeout(timer);
-  leaving.clear();
-  spoken.clear();
-};
+/** For a test's own clean-up: nobody has had a word. */
+export const resetSpoken = (): void => spoken.clear();
 
 /** The items that stood open by themselves, for their own page: the page takes its focus on the sheet, and a Got it is not "seen" by the opening alone. */
 const byItself = new Set<string>();
