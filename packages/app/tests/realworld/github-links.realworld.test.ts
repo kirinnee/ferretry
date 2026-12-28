@@ -308,3 +308,33 @@ describe('the same link in an item, a topic and a task', () => {
         expect(await page.evaluate(() => location.pathname)).toBe(path);
       }));
 });
+
+const TRIAL_PROJECT = "9f3c2a54-7b1e-4d6a-9c11-2f8e77d3b901";
+describe("trial look", () => {
+  for (const [width, scheme] of [[1280, 'light'], [390, 'dark']] as const) {
+    it(`tables ${String(width)}`, () => scene.open({ width, scheme }, async (page, run) => {
+      const cells = (where: string) => page.evaluate(sel => {
+        const all = [...document.querySelectorAll(sel + ' table')]; const table = all.at(-1); const cell = table?.querySelector('td'); const head = table?.querySelector('th'); if (table === undefined || !cell || !head) return 'no table';
+        const of = (e: Element) => { const c = getComputedStyle(e); const r = document.createRange(); r.selectNodeContents(e); return { pad: c.padding, fromLeft: +(r.getBoundingClientRect().left - e.getBoundingClientRect().left).toFixed(1) }; };
+        return { inDurian: table.closest('.dh-doc') !== null, th: of(head), td: of(cell) };
+      }, where);
+      await open(page, run.goto, CHAT, scheme);
+      await page.locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
+      console.log('MEASURE', width, 'chat, no sheet', JSON.stringify(await cells('.dh-doc')));
+      await durianStyles(page);
+      console.log('MEASURE', width, 'chat, sheet', JSON.stringify(await cells('.dh-doc')));
+      await page.locator('.dh-doc table').last().scrollIntoViewIfNeeded(); await run.shot(page, `look-${String(width)}-chat`);
+      await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+      await page.locator('[data-pull-page] [data-gh-text] .dh-doc table td').first().waitFor({ timeout: 20_000 });
+      console.log('MEASURE', width, 'pull, sheet', JSON.stringify(await cells('[data-pull-page] [data-gh-text]')));
+      await page.evaluate(() => document.head.querySelector('style')?.remove());
+      console.log('MEASURE', width, 'pull, no sheet', JSON.stringify(await cells('[data-pull-page] [data-gh-text]')));
+    }));
+    it(`back to the files ${String(width)}`, () => scene.open({ width, scheme }, async (page, run) => {
+      await run.goto(`/d/ws/projects/${TRIAL_PROJECT}?tab=files&file=plan%2Fbeds.md&${look(scheme)}`);
+      const back = page.locator('[data-project-file-back]').first(); await back.waitFor({ timeout: 30_000 }); await settled(page, { within: 20_000 }).catch(() => undefined);
+      console.log('MEASURE', width, 'back', JSON.stringify(await back.evaluate(e => { const b = e.getBoundingClientRect(); const row = (e.parentElement as Element).getBoundingClientRect(); return { width: b.width, height: b.height, row: row.height, over: document.documentElement.scrollWidth - window.innerWidth }; })));
+      await run.shot(page, `look-${String(width)}-back`);
+    }));
+  }
+});

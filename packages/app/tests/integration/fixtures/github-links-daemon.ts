@@ -29,6 +29,11 @@ const WORDS = [
   `- the [failed job](${LINKS.job}) is a slow pump test`,
   `- it closes [the leaking hose](${LINKS.issue})`,
   `- the pump library has [its own change](${LINKS.elsewhere})`,
+  '',
+  '| Bed | Hour | Litres |',
+  '| --- | ---: | ---: |',
+  '| Roses | 6:00 | 12 |',
+  '| Beans | 7:30 | 9 |',
 ].join('\n');
 
 export const GITHUB_ROWS = [
@@ -310,6 +315,7 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
   if (request.method === 'GET') {
     if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
       return json({ kind: 'text', text: BEDS, sha: 'c'.repeat(40) });
+    if (request.path.split('?')[0] === `/v1/projects/${PROJECT}/files/content`) return json({ path: 'plan/beds.md', size: 60, content: 'Roses at six\nBeans at half past seven\nThe hose stops when it rains\n' });
     const answer = ANSWERS[request.path];
     if (answer !== undefined) return json(answer);
     const under = base(request);
