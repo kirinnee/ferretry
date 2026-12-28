@@ -115,7 +115,7 @@ describe('a design over the wire', () => {
     expect(read.headers.get('content-type')).toContain('application/json');
     expect(read.headers.get('x-content-type-options')).toBe('nosniff');
 
-    await world.ownerAnswer(ask.id, 'approve', undefined, 'host', 'click-1');
+    await world.ownerAnswer(ask.id, 'approve', undefined, 'host', 'click-1', ask.version);
     // Nothing is written before Asks has recorded the answer.
     expect((await view(world, id))?.state).toBe('waits');
     await deliver(world, ask.id);
@@ -140,7 +140,7 @@ describe('a design over the wire', () => {
 
     await hand(world, id, { start: `${START}\nLess.\n` });
     const second = item(world, id, 2);
-    await world.ownerAnswer(second.id, 'approve');
+    await world.ownerAnswer(second.id, 'approve', undefined, 'host', undefined, second.version);
     await hand(world, id, { start: `${START}\nEven less.\n` });
     await deliver(world, second.id);
     expect(await view(world, id)).toMatchObject({ version: 3, state: 'waits', inForce: null });
@@ -154,7 +154,9 @@ describe('a design over the wire', () => {
     const ask = item(world, id, 1);
     world.host.state('board').plantBytes(DesignPartsState, new TextEncoder().encode('# Other words\n'), shaOf(START));
     // No `rejects` here: it holds the thread, and the answer of the database's worker never comes.
-    const said = await world.ownerAnswer(ask.id, 'approve').then(() => 'taken', String);
+    const said = await world
+      .ownerAnswer(ask.id, 'approve', undefined, 'host', undefined, ask.version)
+      .then(() => 'taken', String);
     expect(said).toContain('not as it was handed over');
     expect(await view(world, id)).toMatchObject({ state: 'waits' });
     expect((await world.store.get(id as never))?.work?.stage).toBe('discovery');

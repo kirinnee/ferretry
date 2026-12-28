@@ -32,7 +32,6 @@ const item = (over: Partial<DesignItem['body']> = {}, more: Partial<DesignItem> 
   task,
   topic: undefined,
   version: 3,
-  first: '# The garden\n\nHow it shall be.\n',
   body: {
     content: { pages: [page('start'), page('rain', 'Water')], pictures: [] },
     reasons: [],
@@ -47,10 +46,14 @@ describe('the item about a design', () => {
     const words = designItemWords(item());
     expect(words.premise).toBe('The design for “Water the garden” waits for your yes: 2 pages.');
     expect(words.tabs).toHaveLength(1);
-    expect(words.tabs[0]?.title).toBe('Design');
+    // Not `design`, `plan` or `spec`: the Agenda would take the list for the text the yes is for.
+    expect(words.tabs[0]).toMatchObject({ id: 'pages', title: 'Its pages' });
     expect(words.tabs[0]?.body).toContain('Version 3, 2 pages. Your yes is for this version.');
     expect(words.tabs[0]?.body).toContain('**Water**\n\n- &C12/rain The rain');
-    expect(words.tabs[0]?.body).toContain('How it shall be.');
+    expect(words.tabs[0]?.body).toContain(
+      'This is only the list. Read its pages in the tab Design before you say yes.',
+    );
+    expect(words.context).toContain('Read its pages in the tab Design before you say yes.');
   });
   test('names the decisions nobody made yet, each with its page', () => {
     const decisions = Array.from({ length: 7 }, (_, at) => ({ page: 'rain', words: `tank ${String(at)}` }));
@@ -67,13 +70,11 @@ describe('the item about a design', () => {
       'Version 2 counts until you say yes to this one.',
     );
   });
-  test('stays inside what a tab may hold, with a hundred long names and a long first page', () => {
-    const pages = Array.from({ length: 100 }, (_, at) => ({ ...page(`p${String(at)}`), title: 'x'.repeat(120) }));
-    const body =
-      designItemWords(item({ content: { pages, pictures: [] } }, { first: 'y'.repeat(90_000) })).tabs[0]?.body ?? '';
+  test('stays inside what a tab may hold, with a hundred long names, and ends the list between two of them', () => {
+    const pages = Array.from({ length: 100 }, (_, at) => ({ ...page(`p${String(at)}`), title: '*'.repeat(120) }));
+    const body = designItemWords(item({ content: { pages, pictures: [] } })).tabs[0]?.body ?? '';
     expect(body.length).toBeLessThanOrEqual(20_000);
-    expect(body).toContain('The list goes on');
-    expect(body).toContain('This page goes on');
+    expect(body).toMatch(/- &C12\/p\d+ (?:\\\*){120}\n\nThe list goes on on the task’s page\.$/u);
   });
 });
 

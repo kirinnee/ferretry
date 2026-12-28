@@ -20,7 +20,7 @@ export const shaOf = (bytes: string | Uint8Array): string => createHash('sha256'
 export const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 /** The designs in memory, with the same guards as the database: a version changes only from the state it is in. */
-export class MemoryDesigns implements DesignStore {
+class MemoryDesigns implements DesignStore {
   readonly versions = new Map<string, DesignRecord[]>();
   readonly parts = new Map<
     string,
