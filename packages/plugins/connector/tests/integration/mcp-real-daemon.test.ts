@@ -206,9 +206,8 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       newTopic: REGION_TITLE,
       title: REGION_TITLE,
       about: REGION_ABOUT,
-      context:
-        'The relay lets a phone reach this computer. It is new, and it ships on Friday, so its region comes first.',
-      where: `The token ${SESSION_TOKEN} was printed by mistake.`,
+      context: `The relay lets a phone reach this computer. It is new, and it ships on Friday, so its region comes first. The token ${SESSION_TOKEN} was printed by mistake.`,
+      where: 'The relay is built.',
       need: REGION_ASK,
       tabs: [
         { id: 'facts', title: 'Facts', body: `device ${DEVICE_TOKEN}\n\ndigest ${DIGEST}\n\nvalue ${VAULT_VALUE}` },
