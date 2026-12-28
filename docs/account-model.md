@@ -83,7 +83,9 @@ prove that it wrote the line, the file goes aside first, as it was: `settings.js
 for Codex), readable by its owner only, never replaced; the page and the daemon's log say where, and it is yours to delete. A line
 nobody can account for beside a login with only a key stays, and is named there too. Claude Code's `--settings` flag brings a whole
 settings document, so beside the first two it is not used at all. A project's own settings are the project's
-([secrets.md](secrets.md)).
+([secrets.md](secrets.md)). A ferret takes a changed address when it is started again. A tool a person started in a terminal reads its
+settings while it runs, so it may send to a new address with its next message, and go on to one that was taken away until it is
+started again.
 
 ## Where state lives
 
