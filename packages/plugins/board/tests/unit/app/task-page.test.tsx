@@ -117,6 +117,19 @@ describe('the tabs of a task', () => {
     ).toEqual(['result', expect.stringMatching(/It boils\.[\s\S]*Press the button/u)]);
   });
 
+  it('never opens on Task when nothing is written there: the spec that was approved is open, and Task still has its tab', async () => {
+    const markdown = '# Kettle\n\n## Goal\n\nHot water.\n';
+    const one = { version: 1, bytes: new TextEncoder().encode(markdown).length, markdown };
+    const bare = await open(specTask({}, { stage: 'work', spec: one }));
+    expect(tabsOf(bare.root).open).toBe('spec');
+    expect(bare.root.querySelector('[data-task-page]')?.textContent).toContain('Hot water.');
+    expect(tabsOf(bare.root).there).toContain('task');
+    await view?.unmount();
+    const said = await open(specTask({ brief: 'Mind the handle.' }, { stage: 'work', spec: one }));
+    expect(tabsOf(said.root).open).toBe('task');
+    expect(said.root.querySelector('[data-task-page]')?.textContent).toContain('Mind the handle.');
+  });
+
   it('stays on the page the reader has when the task moves on', async () => {
     const { root, move } = await open(specTask({}, { stage: 'spec', spec }));
     await move(specTask({ title: 'Kettle, moved' }, { stage: 'work', spec }));
