@@ -34,7 +34,7 @@ describe('the names a browser keeps a choice under are a list that only grows', 
       ['CARRIER', new Set(['fy-carrier-preference-v1'])],
       ['NUDGE', new Set(['fy-passkey-nudge-dismissed-v1'])],
     ]);
-    expect(keysOf('x.ts', text, global).sort()).toEqual([
+    expect([...keysOf('x.ts', text, global)].sort()).toEqual([
       'fy-carrier-preference-v1',
       'fy-passkey-nudge-dismissed-v1',
       'fy-theme-v1',
