@@ -937,11 +937,22 @@ describe('FolderExplorer bar', () => {
 describe('FolderExplorer: the broad-root warning (F6061 U4)', () => {
   const broadListing = (call: Call) => ({ ...listingFor(call), broad: true as const });
 
-  it('warns when the open folder is a broad root, with the one shared sentence, and not for an ordinary folder', async () => {
+  it('warns when a broad root is CHOSEN (not on arrival), with the one shared sentence, and not for an ordinary folder', async () => {
     explorerViewPreference.write('auto');
-    const mounted = await open([], {
-      [LIST]: (call: Call) => ((call.query?.path ?? '/home/k') === '/home/k' ? broadListing(call) : listingFor(call)),
-    });
+    const chosen: string[] = [];
+    const mounted = await open(
+      [],
+      {
+        [LIST]: (call: Call) => ((call.query?.path ?? '/home/k') === '/home/k' ? broadListing(call) : listingFor(call)),
+      },
+      path => chosen.push(path),
+    );
+    // The window opens on the home folder, where everybody starts: no amber warning before anything was chosen.
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen, 'the first press only warns').toEqual([]);
     expect(must(mounted.container.querySelector('[data-explorer-broad]'), 'the warning').textContent).toContain(
       BROAD_ROOT_WARNING,
     );
