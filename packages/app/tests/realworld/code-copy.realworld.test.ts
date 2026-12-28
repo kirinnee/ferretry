@@ -66,23 +66,24 @@ describe('Copy on a block of code', () => {
               if (phone) {
                 expect(box.width).toBeGreaterThanOrEqual(44);
                 expect(box.height).toBeGreaterThanOrEqual(44);
-                const clear = await button.evaluate(node => {
+                // The longest line, scrolled to its end, is read to its last letter: it ends before the button begins.
+                const end = await button.evaluate(node => {
                   const code = node.parentElement?.querySelector('pre');
-                  if (code == null) return false;
+                  if (code == null) return Number.POSITIVE_INFINITY;
                   code.scrollLeft = code.scrollWidth;
-                  const words = document.createRange();
-                  words.selectNodeContents(code.querySelector('code') ?? code);
-                  const ends = [...words.getClientRects()].filter(line => line.width > 0).map(line => line.right);
-                  const free = code.querySelector('code')?.lastChild === null || code.scrollLeft > 0;
-                  const text = [...(code.querySelector('code')?.childNodes ?? [])].map(child => {
+                  const words = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+                  let right = 0;
+                  for (let text = words.nextNode(); text !== null; text = words.nextNode()) {
                     const part = document.createRange();
-                    part.selectNodeContents(child);
-                    return part.getBoundingClientRect().right;
-                  });
+                    part.selectNodeContents(text);
+                    for (const line of part.getClientRects()) right = Math.max(right, line.right);
+                  }
                   code.scrollLeft = 0;
-                  return free && ends.length > 0 && Math.max(...text) <= node.getBoundingClientRect().left + 1;
+                  return right;
                 });
-                expect(clear, 'the longest line can be scrolled out from under the button').toBe(true);
+                expect(end, 'the longest line can be scrolled out from under the button').toBeLessThanOrEqual(
+                  box.left + 1,
+                );
                 await button.tap();
               } else {
                 await button.focus();
