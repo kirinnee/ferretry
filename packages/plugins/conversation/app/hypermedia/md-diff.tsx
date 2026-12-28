@@ -49,7 +49,7 @@ export default function MarkdownDiff(props: MarkdownDiffProps) {
     );
   return (
     // `mode` is read once by the package's view: a new mode is a new view.
-    <div className="fy-dh12 min-w-0 overflow-x-auto" data-md-diff={trust} key={mode}>
+    <div className="fy-dh12 min-w-0 overflow-x-auto [&_.dh-ctl_.dh-seg]:hidden" data-md-diff={trust} key={mode}>
       {unseen.length > 0 && (
         <p className="m-0 px-3 py-1 text-meta text-warn" data-md-diff-unseen="" role="status">
           {unseenSentence(unseen)}

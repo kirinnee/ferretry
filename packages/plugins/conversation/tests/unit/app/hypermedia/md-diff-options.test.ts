@@ -15,6 +15,7 @@ describe('the options of the rendered diff', () => {
       const options = viewOptions({ trust, mode: 'split' }, 'n');
       expect(options.components).toEqual({});
       expect(options.partStatic).toBe('1');
+      expect(options.modeToggle).toBe(false);
       expect(options.urlPolicy?.('https://example.com/p.png', 'image')).toBeNull();
       expect(options.urlPolicy?.('javascript:alert(1)', 'link')).toBeNull();
       expect(options.urlPolicy?.('https://example.com/', 'link')).toBe('https://example.com/');

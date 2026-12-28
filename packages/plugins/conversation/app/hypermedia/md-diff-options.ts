@@ -39,6 +39,8 @@ export const diffOptions = (names: string): DiffOptions => ({
 export const viewOptions = (props: Pick<MarkdownDiffProps, 'trust' | 'mode'>, names: string): DiffViewOptions => ({
   mode: props.mode,
   view: 'rendered',
+  // Our own bar over the file (Code / Rendered, Split / Unified) drives the view: the package's Split / Unified buttons are not drawn.
+  modeToggle: false,
   components: {},
   loadMedia: async () => ({ refused: REFUSED }),
   urlPolicy: hypermediaUrlPolicy,
