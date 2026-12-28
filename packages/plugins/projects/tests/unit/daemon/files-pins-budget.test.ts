@@ -3,7 +3,13 @@
  * judging a descendant each list whole folders, and none of them may run on after the time is gone.
  */
 import { describe, expect, test } from 'bun:test';
-import { FsError, type HeldRoot, type KernelPorts, type SpawnBudget } from '@ferretry/kernel/contract';
+import {
+  FsError,
+  type FsEntryType,
+  type HeldRoot,
+  type KernelPorts,
+  type SpawnBudget,
+} from '@ferretry/kernel/contract';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
 import { kernelPins } from '../../../daemon/features/files/pins.ts';
 
@@ -443,7 +449,7 @@ describe('a folder below a held root is opened once, and judged and placed from 
   };
 
   test('an ordinary folder answers its device and what is in it, from one open that is closed again', async () => {
-    const entries = new Map([
+    const entries = new Map<string, FsEntryType>([
       ['a.ts', 'file'],
       ['b.ts', 'file'],
     ]);
