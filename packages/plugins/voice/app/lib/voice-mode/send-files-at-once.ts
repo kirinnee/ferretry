@@ -18,6 +18,8 @@
  * edited, and a composer that is not in voice mode (no Talk controls in it) is never touched.
  */
 
+import { fitPlainName, plainName } from '@ferretry/plugin-conversation/contract';
+
 /** How long a file that never made it to a sendable tray (an upload that failed) is waited for before it is let go. */
 const GIVE_UP_MS = 60_000;
 /** Lets the composer's own handler put the file on its tray first (it runs after this page-level listener). */
@@ -43,7 +45,7 @@ const filesOf = (event: Event): readonly File[] => {
   return target instanceof HTMLInputElement && target.type === 'file' ? Array.from(target.files ?? []) : [];
 };
 
-/** The file names the composer's tray shows (each chip names its file in a `title`). */
+/** The file names the composer's tray shows (a numbered file shows the name a person knows: its number's prefix is not drawn) (each chip names its file in a `title`). */
 const trayNames = (form: HTMLFormElement): ReadonlySet<string> =>
   new Set(Array.from(form.querySelectorAll('[title]'), node => node.getAttribute('title') ?? ''));
 
@@ -77,12 +79,12 @@ export function sendFilesAtOnce(page: Document = document): () => void {
 
   const wait = (form: HTMLFormElement, files: readonly File[]): void => {
     const held = waiting.get(form);
-    if (held !== undefined) for (const file of files) held.names.add(file.name);
+    if (held !== undefined) for (const file of files) held.names.add(fitPlainName(plainName(file.name)));
     else {
       const observer = new MutationObserver(() => check(form));
       observer.observe(form, { attributes: true, attributeFilter: ['disabled'], childList: true, subtree: true });
       waiting.set(form, {
-        names: new Set(files.map(file => file.name)),
+        names: new Set(files.map(file => fitPlainName(plainName(file.name)))),
         observer,
         giveUp: setTimeout(() => release(form), GIVE_UP_MS),
       });

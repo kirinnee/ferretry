@@ -20,6 +20,32 @@ const build = (failures: Error[] = []) => {
   return { client, calls };
 };
 
+describe('a failed send is tried again under its own id only for the same files under the same names', () => {
+  it('the same picture sent as number 3 and as number 4 are two sends, not one', async () => {
+    const { client, calls } = build([new Error('lost'), new Error('lost')]);
+    let minted = 0;
+    const api = composerApi(client, { requestId: () => `m-${++minted}` });
+    const id = `att_${'a'.repeat(64)}`;
+    await expect(
+      api.send('f1', { message: 'x', attachmentIds: [id], attachmentNames: ['picture-3-lamp.jpg'] }),
+    ).rejects.toThrow();
+    await expect(
+      api.send('f1', { message: 'x', attachmentIds: [id], attachmentNames: ['picture-4-lamp.jpg'] }),
+    ).rejects.toThrow();
+    // The same pair again: the id of the first try.
+    await api.send('f1', { message: 'x', attachmentIds: [id], attachmentNames: ['picture-3-lamp.jpg'] });
+    expect(minted).toBe(2);
+    expect(calls.map(call => (call.init?.body as { sendId: string } | undefined)?.sendId)).toEqual([
+      'm-1',
+      'm-2',
+      'm-1',
+    ]);
+    expect((calls[1]?.init?.body as { attachmentNames: string[] } | undefined)?.attachmentNames).toEqual([
+      'picture-4-lamp.jpg',
+    ]);
+  });
+});
+
 describe('the composer’s send carries its idempotency key in the header the daemon requires', () => {
   it('sends x-fy-request-id equal to the body sendId, or the daemon refuses the send (missing_request_id)', async () => {
     const { client, calls } = build();

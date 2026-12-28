@@ -22,6 +22,7 @@ import type { ComposerApi } from '../composer/composer-api.ts';
 import type { ComposerAttachmentUploader } from '../composer/attachment-shelf.ts';
 import { Composer } from '../composer/composer.tsx';
 import { DaemonDraftStore, type DraftStorage } from '../composer/drafts.ts';
+import { plainName } from '../composer/picture-numbers.ts';
 import { daemonConnection, daemonFerretScope } from '../composer/seam.ts';
 
 /** The name a form's box files under (with the form's key); it is never a ferret and never reaches a daemon. */
@@ -116,7 +117,7 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
           if (file === undefined)
             // A refusal that is the box's own: said in the box, not left to the host's Start.
             throw Object.assign(
-              new Error(`${names.get(`${form}/${id}`) ?? 'A file'} is gone from this page; add it again.`),
+              new Error(`${plainName(names.get(`${form}/${id}`) ?? 'A file')} is gone from this page; add it again.`),
               {
                 boxOwn: true,
               },
