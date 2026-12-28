@@ -1,0 +1,11 @@
+/* THE SMALL PALE NUMBER BESIDE A TITLE (item-number.tsx). Tokens only; 12 px at the least; it never wraps. */
+.fy-item-number {
+  display: inline-block;
+  flex: none;
+  color: var(--faint);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+}
