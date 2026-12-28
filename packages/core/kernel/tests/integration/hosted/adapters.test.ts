@@ -116,7 +116,9 @@ describe('the real spawn', () => {
       }) as typeof spawn;
       const child = await nodeHostedSpawn(startProcess).start(plain(['sleep', '60']));
       try {
-        expect(readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8').trim()).toBe('300');
+        // Only ever raised: where the test itself stands higher (GitHub's computers: 500), the child keeps that number.
+        const mine = Number(readFileSync('/proc/self/oom_score_adj', 'utf8'));
+        expect(Number(readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8'))).toBe(Math.max(300, mine));
       } finally {
         child.kill();
         await child.exited;
