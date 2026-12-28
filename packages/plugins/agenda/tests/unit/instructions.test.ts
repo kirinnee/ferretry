@@ -56,7 +56,7 @@ describe('the Agenda instructions', () => {
       // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
       'for somebody who knows NOTHING of it. What this is, what happened, the answer or the state, why it comes up now.',
       // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.
-      '`now`, the first tab, about 80 words, more in `tabs`',
+      '`now`, what they read first, about 80 words, more in `tabs`',
       'In an item that asks, the LAST paragraph says what they do',
       '`fy agenda guide`',
       'a Got it they have not pressed is not',

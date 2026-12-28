@@ -1448,6 +1448,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/agendas/:id/talk",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/antigravity/sign-in",
       "minimum": "operator",
       "caller": "person",
