@@ -11,6 +11,19 @@ const BY_REASON: Readonly<Record<string, string>> = {
   dismissed: 'Dismissed',
 };
 
+/**
+ * The line an open page draws for an item that closed. The sentence its closer wrote stands only for an item that GAVE WAY to a new one
+ * (`superseded`: only the program says that, so the words are Ferretry's own); for every other closed item the word is the program's
+ * ("Approved", "Dismissed", "Closed"), because a ferret that takes back its own item writes a reason of its own and the page must not
+ * read it as the program's word.
+ */
+export const closedLine = (
+  ask: Parameters<typeof closedWord>[0] & { readonly closeNote?: string | undefined },
+): string =>
+  ask.closeReason === 'superseded' && ask.closeNote !== undefined && ask.closeNote.trim() !== ''
+    ? ask.closeNote.trim()
+    : closedWord(ask);
+
 export const closedWord = (ask: {
   readonly state: string;
   readonly type?: string | undefined;
