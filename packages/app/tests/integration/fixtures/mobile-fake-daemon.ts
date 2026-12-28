@@ -2367,6 +2367,12 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/skills': () => SKILLS_VIEW,
   'GET /v1/terminals': () => TERMINALS_VIEW,
   'GET /v1/warden/config': () => WARDEN_CONFIG_VIEW,
+  'GET /v1/cgroups/config': () => {
+    const state = new URLSearchParams(globalThis.location?.search ?? '').get('limits');
+    return { switchedOn: state !== 'off', enforcement: state === 'off' ? 'none' : 'cgroups', file: 'limits.yaml', explicit: false,
+      lines: state === 'off' ? ['limits not enforced: limits are switched off in limits.yaml'] : ['ferrets together may use 27 GB of memory; the daemon keeps 4 GB', 'each ferret may use 13.5 GB; above 11 GB it is slowed', 'ferrets have the lowest disk priority', 'the daemon and voice come before the ferrets for the processor'],
+      warnings: state === 'outside' ? ['2 programs of kai run outside their memory limit. Restart that ferret; those that run on by themselves stay named here.'] : [] };
+  },
   'GET /v1/warden/status': () => WARDEN_STATUS_VIEW,
   'GET /v1/warden/dialog/rules': () => DIALOG_RULES_VIEW,
   'GET /v1/speedups': () => SPEEDUPS_VIEW,
