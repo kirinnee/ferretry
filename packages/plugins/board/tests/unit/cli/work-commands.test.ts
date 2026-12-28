@@ -155,6 +155,13 @@ describe('WorkController.triage', () => {
     should(await said({ triage: triage() })).equal(plan + again + next);
     should(await said({ triage: triage({ size: 'medium' }) })).equal(plan + again + next);
     should(await said({ triage: triage() }, {}, {}, { loop: 'no', loopWhy: 'easy to see' })).equal(plan + again + next);
+    // One that was tiny and grew: what is changed stays, and "tiny" is not offered to it again.
+    should(await said({ triage: triage() }, {}, { grew: true })).equal(
+      plan.replace(
+        'Change no file yet.',
+        'It is not tiny any more, so it gets a plan. What you changed stays: leave it where it is, change no file more, and say in the plan what is there already.',
+      ) + next,
+    );
     // Not offered where a tiny task would not go straight to work: a loop, a risk. Whoever asked for it, it is offered.
     should(await said({ triage: triage() }, { askedBy: 'agent' })).equal(plan + again + next);
     should(await said({ triage: triage() }, { parent: { id: 'F1' } })).equal(plan + again + next);

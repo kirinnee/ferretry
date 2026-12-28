@@ -60,6 +60,7 @@ export * from './login-names.ts';
 export * from './offered-for.ts';
 export * from './login-need.ts';
 export * from './quota-notes.ts';
+export * from './maker-address.ts';
 export * from './read-ago.ts';
 export * from './sign-ins-address.ts';
 export * from './sign-in-asked.ts';
