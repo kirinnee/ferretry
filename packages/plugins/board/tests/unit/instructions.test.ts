@@ -35,7 +35,7 @@ describe('the Board instruction', () => {
     const [head, , first] = BOARD_RULE.split('\n');
     expect(head).toBe('## How work goes here');
     expect(first).toBe(
-      '- **Every piece of work starts with triage:** type, size, risk, what is unknown. A plain question is just answered: no triage, no task.',
+      '- **Every piece of work starts with triage:** type, size, risk, what is unknown. A question that reading answers is just answered: no triage, no task. One you must measure or try out is a Discovery.',
     );
     for (const word of [
       'Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer',
@@ -54,6 +54,8 @@ describe('the Board instruction', () => {
       'Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.',
       'goes on without, never one of the four. Work nobody asked for: ask first.',
       '`fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`',
+      // A cure asked for after the answer comes out of that Discovery too, so the work still says why it is done.
+      'a `--next` for each task, also later ("then fix it").',
       '`fy task unknown F12 "<question>"`; it waits.',
       '`fy task design F12 --from <folder>`',
       'No answer, nothing next: ask the owner (wider, another way, park, drop).',
