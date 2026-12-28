@@ -207,10 +207,33 @@ describe('a done nobody heard: whether its ferret only answered a question', () 
     expect(await world(first({ ask: AGENT_ASK }), [], { tail }).subject.wasPlainAnswer('solo')).toBe(false);
   });
 
-  it('should keep a task in sight when the live turn cannot be read', async () => {
-    const { subject, state } = world(first(), [], { tail: async () => undefined });
-    await subject.turnEnded('solo');
-    expect(state.task.visibility).toBe('public');
-    expect(await subject.isPlainAnswer('solo')).toBe(false);
+  it('should write nothing when the live turn cannot be read, and judge it all at the next one', async () => {
+    for (const [then, hidden, notes] of [
+      [[his, read, said], true, []],
+      [[his, edit, said], false, ['work began on it before anybody triaged it']],
+    ] as const) {
+      let events: readonly TranscriptEvent[] | undefined;
+      const { subject, state } = world(first(), [], { tail: async () => events });
+      const before = state.task;
+      await subject.turnEnded('solo');
+      expect(state.task).toBe(before);
+      expect([state.writes, state.notes, state.warnings]).toEqual([0, [], []]);
+      expect(await subject.isPlainAnswer('solo')).toBe(false);
+      events = then;
+      await subject.turnEnded('solo');
+      expect([isHeldReady(state.task), state.notes]).toEqual([hidden, [...notes]]);
+    }
+  });
+
+  it('should bring one that is out of sight back when the turn cannot be read, with no word of work: a ferret may be at it', async () => {
+    const closed = async () => await Promise.reject(new Error('the conversation is closed'));
+    for (const [tail, warned] of [
+      [async () => undefined, 0],
+      [closed, 1],
+    ] as const) {
+      const { subject, state } = world(first({ visibility: 'private' }), [], { tail });
+      await subject.turnEnded('solo');
+      expect([state.task.visibility, state.notes, state.warnings.length]).toEqual(['public', [], warned]);
+    }
   });
 });
