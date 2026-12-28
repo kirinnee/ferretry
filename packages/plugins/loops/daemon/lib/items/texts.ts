@@ -32,7 +32,8 @@ const plainWords = (text: string): string =>
   text
     .replace(/&/gu, ' and ')
     .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
-    .replace(/[\p{Cf}`*<>[\]|\\]/gu, '')
+    // The signs nobody sees go as well: some of them count as letters ("\u3164"), and two marks around one look like a pair.
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}`*<>[\]|\\]/gu, '')
     .replace(QUOTES, '')
     .replace(ANY_SINGLE, '’')
     .replace(SINGLES, '')
