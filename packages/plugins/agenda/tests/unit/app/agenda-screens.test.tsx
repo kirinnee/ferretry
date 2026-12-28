@@ -11,9 +11,16 @@ import {
   type ManualClock,
   type Mounted,
   mount,
+  must,
+  QuoteSelection,
   WithAppHooks,
 } from '@ferretry/app/testing';
-import { ScreenHrefProvider } from '@ferretry/app';
+import {
+  clearForegroundPinScope,
+  registerComposerQuoteTarget,
+  ScreenHrefProvider,
+  setForegroundPinScope,
+} from '@ferretry/app';
 import { CloseOverlayProvider } from '@ferretry/app/testing/router';
 import { useRouter } from '../../../app/shell.ts';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
@@ -65,6 +72,85 @@ const draw = async (view: ReactNode, told: string[] = [], shell = true): Promise
 const screenProps = (params: Record<string, string> = {}): ScreenProps => ({ params }) as unknown as ScreenProps;
 
 const world = () => askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' })]) });
+
+/** Marks the first words of the item's page and presses Quote; the message box in front as it is then. */
+const quotedFrom = async (root: HTMLElement): Promise<string> => {
+  const scope = { daemonId: DAEMON, ferretId: 'ferret-1' };
+  let draft = '';
+  const dispose = registerComposerQuoteTarget({
+    ...scope,
+    draft: () => draft,
+    replaceDraft: next => {
+      draft = next;
+    },
+  });
+  setForegroundPinScope(scope);
+  const settle = async () => {
+    await interact(() => clock.advance(100));
+    await spin();
+  };
+  try {
+    const walker = document.createTreeWalker(
+      must(root.querySelector('[data-ask-page]'), 'the item'),
+      NodeFilter.SHOW_TEXT,
+    );
+    let words = walker.nextNode();
+    while (
+      words !== null &&
+      ((words.textContent ?? '').trim() === '' || words.parentElement?.closest('button') != null)
+    )
+      words = walker.nextNode();
+    const range = document.createRange();
+    range.selectNodeContents(must(words, 'words of the item'));
+    const selection = must(window.getSelection(), 'a selection');
+    await interact(() => {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await settle();
+    const quote = must(document.querySelector<HTMLButtonElement>('[data-quote-button="box"]'), 'the Quote button');
+    await interact(() => quote.click());
+    await settle();
+    return draft;
+  } finally {
+    window.getSelection()?.removeAllRanges();
+    clearForegroundPinScope(scope);
+    dispose();
+  }
+};
+
+describe('words marked in an item are quoted with its reference', () => {
+  const itemWorld = () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
+    return tableOf(w, DAEMON);
+  };
+
+  it('on the item’s own page', async () => {
+    const Screen = createAgendaAskScreen(itemWorld().runtime);
+    const root = await draw(
+      <>
+        <Screen {...screenProps({ ask: 'A1', ferret: 'ferret-1' })} />
+        <QuoteSelection />
+      </>,
+    );
+    expect(await quotedFrom(root)).toMatch(/^\^A1\n> \S/u);
+  });
+
+  it('and on the Agenda’s page that ?ask= opens', async () => {
+    const table = itemWorld();
+    goTo('/d/x/agenda?ask=A1');
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(
+      <>
+        <Screen {...screenProps()} />
+        <QuoteSelection />
+      </>,
+    );
+    expect(await quotedFrom(root)).toMatch(/^\^A1\n> \S/u);
+  });
+});
 
 describe('the Agenda screen', () => {
   it('draws the list, and a tap tells the provider the ask was opened and goes to the ask’s own page', async () => {
