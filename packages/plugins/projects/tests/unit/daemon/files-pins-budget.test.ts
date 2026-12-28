@@ -442,8 +442,16 @@ describe('a folder below a held root is opened once, and judged and placed from 
     return { look, log };
   };
 
-  test('an ordinary folder answers its device, from one open that is closed again', async () => {
-    expect(await below({ names: ['a.ts', 'b.ts'] })).toEqual({ look: { device: '7' }, log: { opened: 1, closed: 1 } });
+  test('an ordinary folder answers its device and what is in it, from one open that is closed again', async () => {
+    const entries = new Map([
+      ['a.ts', 'file'],
+      ['b.ts', 'file'],
+    ]);
+
+    expect(await below({ names: ['a.ts', 'b.ts'] })).toEqual({
+      look: { device: '7', entries },
+      log: { opened: 1, closed: 1 },
+    });
   }, 2_000);
 
   test('a sign-in file, however it is spelled, makes it private; the disk is not asked by path', async () => {
