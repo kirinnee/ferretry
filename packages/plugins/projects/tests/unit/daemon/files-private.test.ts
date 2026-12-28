@@ -8,6 +8,7 @@ import type { Instant } from '@ferretry/std';
 import { ProjectFilesAnswerSchema } from '../../../contract/index.ts';
 import type { ProjectIndex } from '../../../daemon/features/files/build.ts';
 import { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
+import { EVERYTHING, listsOver } from './files-lists-support.ts';
 import { listable, NAMES_AT_ONCE, prepareListing } from '../../../daemon/features/files/listing.ts';
 import { type FilePlace, filesRoute } from '../../../daemon/features/files/routes.ts';
 import { isHiddenPath, isSecretPath, visibilityOf } from '../../../daemon/features/folders/fence.ts';
@@ -188,7 +189,12 @@ const setup = async () => {
 
 const listed = async (query: Record<string, string>, standing: object = {}) => {
   const { registry, cache, id } = await setup();
-  const response = await filesRoute(registry, cache, IN_HOME)(callWith({ limit: '50', ...query }, id, standing));
+  const response = await filesRoute(
+    registry,
+    listsOver(cache),
+    IN_HOME,
+    EVERYTHING,
+  )(callWith({ limit: '50', ...query }, id, standing));
   return ProjectFilesAnswerSchema.parse(JSON.parse(String(response.body)));
 };
 const names = (answer: { files: readonly { path: string }[] }) => answer.files.map(file => file.path).sort();
@@ -246,8 +252,9 @@ describe('GET /v1/projects/:id/files — what it lists', () => {
     const { registry, cache, id } = await setup();
     const refused = await filesRoute(
       registry,
-      cache,
+      listsOver(cache),
       IN_HOME,
+      EVERYTHING,
     )(callWith({ showHidden: 'yes' }, id)).catch((error: { status: number; code: string }) => error);
     expect(refused).toMatchObject({ status: 400, code: 'invalid_show_hidden' });
   });

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CallContext, KernelPorts } from '@ferretry/kernel/contract';
+import { type CallContext, type KernelPorts, NO_HOSTED_PORT } from '@ferretry/kernel/contract';
 import { DEFAULT_PROJECT_INDEX_LIMITS, ProjectFolderRefused } from '../../../daemon/features/files/build.ts';
 import { ProjectFilesAnswerSchema, ProjectIndexSummarySchema } from '../../../contract/index.ts';
 import type { ProjectRegistry } from '../../../daemon/lib/registry.ts';
@@ -470,6 +470,7 @@ describe('the build the daemon itself makes', () => {
     let turns = 0;
     const kernel = {
       ...w.kernel,
+      hosted: NO_HOSTED_PORT,
       clock: {
         nowMs: () => Date.now(),
         after: (delay: number, fn: () => void) => {
@@ -478,7 +479,7 @@ describe('the build the daemon itself makes', () => {
           return () => clearTimeout(timer);
         },
       },
-    } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'clock'>;
+    } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'clock' | 'hosted' | 'log'>;
     const { routes } = filesRoutes(kernel, registry);
     const ask = async (query: Readonly<Record<string, string>>) => {
       const response = await routes['GET /v1/projects/:id/files']({

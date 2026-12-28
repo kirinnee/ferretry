@@ -14,6 +14,7 @@ import {
   MAX_PROJECT_FILE_MATCHES,
   type ProjectFilesAnswer,
   type ProjectFilesStatus,
+  type ProjectIndexSummary,
   ProjectIdSchema,
   type ProjectInfo,
 } from '../../../contract/index.ts';
@@ -23,9 +24,9 @@ import type { ProjectRegistry } from '../../lib/registry.ts';
 import { belowHome, visibilityOf } from '../folders/fence.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
 import { ProjectFolderRefused } from './build.ts';
-import { type CachedStatus, IndexCacheBusy, type ProjectIndexCache } from './cache.ts';
-import { listable } from './listing.ts';
-import { searchFiles } from './search.ts';
+import type { Listed, ProjectLists } from './beside.ts';
+import { IndexCacheBusy } from './cache.ts';
+import type { LookAtNames } from './look.ts';
 
 /** The project a request names, or the 400/404 that says why not. */
 async function projectOf(registry: ProjectRegistry, raw: string | undefined): Promise<ProjectInfo> {
@@ -92,7 +93,7 @@ export interface FilePlace {
  */
 async function admit(
   call: CallContext,
-  cache: ProjectIndexCache,
+  lists: Pick<ProjectLists, 'evict'>,
   project: ProjectInfo,
   place: FilePlace,
 ): Promise<void> {
@@ -106,22 +107,41 @@ async function admit(
   const resolved = await place.resolve(project.path);
   if (resolved !== undefined && belowHome(resolved, home) === undefined) await gate();
   if (resolved === project.path.replace(/(?<=.)\/+$/u, '')) return;
-  cache.evict(project.id);
+  lists.evict(project.id);
   throw new ProjectFolderRefused('unavailable');
 }
 
-const statusOf = (held: CachedStatus): ProjectFilesStatus => ({
-  rebuilding: held.rebuilding,
-  ...(held.index === undefined ? {} : { index: held.index.summary }),
+/** A summary that names only the folders the daemon let through; one it did not is left out without a word. */
+const summaryOf = (summary: ProjectIndexSummary, folders: ReadonlySet<string>): ProjectIndexSummary => ({
+  ...summary,
+  biggestFolders: summary.biggestFolders.filter(row => folders.has(row.folder)),
+  nestedWorktrees: summary.nestedWorktrees.filter(folder => folders.has(folder)),
 });
+
+const foldersOf = (summary: ProjectIndexSummary | undefined): readonly string[] =>
+  summary === undefined ? [] : [...summary.biggestFolders.map(row => row.folder), ...summary.nestedWorktrees];
+
+/** Said only where it matters: the small list was whole, so nothing is missing. */
+const reducedOf = (held: Listed): { readonly reduced?: true } =>
+  held.reduced && held.summary?.coverage === 'partial' ? { reduced: true } : {};
+
+/** The status of a project's list, with its folder names looked at like every other name. */
+async function statusOf(held: Listed, project: ProjectInfo, look: LookAtNames): Promise<ProjectFilesStatus> {
+  if (held.summary === undefined) return { rebuilding: held.rebuilding };
+  const shown = await look(project.path, { paths: [], folders: foldersOf(held.summary), showHidden: false });
+  return { rebuilding: held.rebuilding, index: summaryOf(held.summary, shown.folders), ...reducedOf(held) };
+}
 
 /**
  * `GET /v1/projects/:id/files?q=<text>&limit=<1..200, default 50>`: the best matches in the project's file index, and what
  * the index could and could not see. The FIRST read of a project waits for its build; later ones answer from memory.
- * Search runs here, so a phone over a relay is sent a few rows and never the list.
+ * The search runs on this machine, so a phone over a relay is sent a few rows and never the list.
+ *
+ * Every name of the answer passed the daemon's own look. Of a SEARCH only what passed is counted, and `more` says that there
+ * are more than one page: a count the list program made would tell somebody who types a private name that it is there.
  */
 export const filesRoute =
-  (registry: ProjectRegistry, cache: ProjectIndexCache, place: FilePlace): RouteHandler =>
+  (registry: ProjectRegistry, lists: ProjectLists, place: FilePlace, look: LookAtNames): RouteHandler =>
   async call => {
     for (const [name] of call.request.query) {
       if (name !== 'q' && name !== 'limit' && name !== 'showHidden')
@@ -131,16 +151,29 @@ export const filesRoute =
     const query = queryOf(queryValue(call.request, 'q'));
     const limit = limitOf(queryValue(call.request, 'limit'));
     const showHidden = showHiddenOf(call, queryValue(call.request, 'showHidden'));
-    const held = await admit(call, cache, project, place)
-      .then(() => cache.read(project.id, project.path))
+    const what = { ...(query === undefined ? {} : { query }), showHidden };
+    const answer = await admit(call, lists, project, place)
+      .then(async (): Promise<ProjectFilesAnswer> => {
+        const held = await lists.ask('read', project, what);
+        // A read waits for the first list, so there is one; an answer without it is no answer to a read.
+        if (held.summary === undefined) throw new IndexCacheBusy();
+        const { files, folders } = await look(project.path, {
+          paths: held.paths,
+          folders: foldersOf(held.summary),
+          showHidden,
+        });
+        const more = files.length > limit;
+        const page = files.slice(0, limit);
+        return {
+          files: page,
+          total: query === undefined && more ? held.total : page.length,
+          ...(more ? { more: true } : {}),
+          rebuilding: held.rebuilding,
+          index: summaryOf(held.summary, folders),
+          ...reducedOf(held),
+        };
+      })
       .catch(refusal);
-    const matches = searchFiles(listable(held.index.files, showHidden, held.index.base), query, limit);
-    const answer: ProjectFilesAnswer = {
-      files: [...matches.files],
-      total: matches.total,
-      rebuilding: held.rebuilding,
-      index: held.index.summary,
-    };
     return jsonResponse(answer);
   };
 
@@ -194,7 +227,7 @@ async function mayShow(pins: FolderPins, folder: string, path: string): Promise<
 export const fileContentRoute =
   (
     registry: ProjectRegistry,
-    cache: ProjectIndexCache,
+    lists: Pick<ProjectLists, 'evict'>,
     place: FilePlace,
     ferrets: () => Pick<FerretsApi, 'readProjectFileAsPerson'> | undefined,
     pins: () => Promise<FolderPins>,
@@ -215,7 +248,7 @@ export const fileContentRoute =
         'files cannot be opened here: this machine has no file reader',
         'file_reader_unavailable',
       );
-    await admit(call, cache, project, place).catch(refusal);
+    await admit(call, lists, project, place).catch(refusal);
     const base = await mayShow(await pins(), project.path, path).catch(refusal);
     // What the list never shows to anyone (a key, a sign-in file, a private folder's name wherever it sits) is not opened either.
     if (visibilityOf(path, base) === 'secret')
@@ -225,22 +258,22 @@ export const fileContentRoute =
 
 /** `GET /v1/projects/:id/files/status`: the coverage block alone, never waiting for a build, for a badge. */
 export const filesStatusRoute =
-  (registry: ProjectRegistry, cache: ProjectIndexCache, place: FilePlace): RouteHandler =>
+  (registry: ProjectRegistry, lists: ProjectLists, place: FilePlace, look: LookAtNames): RouteHandler =>
   async call => {
     const project = await projectOf(registry, call.params.get('id'));
-    const held = await admit(call, cache, project, place)
-      .then(() => cache.status(project.id, project.path))
+    const status = await admit(call, lists, project, place)
+      .then(async () => await statusOf(await lists.ask('status', project, { showHidden: false }), project, look))
       .catch(refusal);
-    return jsonResponse(statusOf(held));
+    return jsonResponse(status);
   };
 
 /** `POST /v1/projects/:id/files/rescan`: starts a rebuild (or joins the one running) and answers at once. */
 export const filesRescanRoute =
-  (registry: ProjectRegistry, cache: ProjectIndexCache, place: FilePlace): RouteHandler =>
+  (registry: ProjectRegistry, lists: ProjectLists, place: FilePlace, look: LookAtNames): RouteHandler =>
   async call => {
     const project = await projectOf(registry, call.params.get('id'));
-    const held = await admit(call, cache, project, place)
-      .then(() => cache.rescan(project.id, project.path))
+    const status = await admit(call, lists, project, place)
+      .then(async () => await statusOf(await lists.ask('rescan', project, { showHidden: false }), project, look))
       .catch(refusal);
-    return jsonResponse(statusOf(held));
+    return jsonResponse(status);
   };

@@ -102,8 +102,20 @@ describe('emptyResultSentence', () => {
 
 describe('small pieces', () => {
   it('matchCountLine is absent when every match is on screen', () => {
-    expect(matchCountLine(3, 3)).toBeNull();
-    expect(matchCountLine(50, 1_312)).toBe('Showing 50 of 1,312 matches.');
+    const files = Array.from({ length: 50 }, (_, at) => ({ path: `f${String(at)}`, name: `f${String(at)}` }));
+    expect(matchCountLine({ files, total: 50 }, true)).toBeNull();
+    // Of a search nobody counted the rest; of the whole project the number is about right.
+    expect(matchCountLine({ files, total: 50, more: true }, true)).toBe(
+      'Showing the first 50 matches. Type more to narrow it down.',
+    );
+    expect(matchCountLine({ files, total: 1_312, more: true }, false)).toBe('Showing 50 of about 1,312 files.');
+  });
+
+  it('says why a large project is cut short while the program that lists it does not run, and only then', () => {
+    expect(coverageBanner(AT_CAP, true)?.tip).toContain(
+      'is not running, so this list is short. It starts again by itself.',
+    );
+    expect(coverageBanner(AT_CAP)?.tip).toBe('Tip: add big generated folders to .gitignore.');
   });
 
   it('splitPath keeps the trailing slash on the folder so the halves rejoin to the path', () => {

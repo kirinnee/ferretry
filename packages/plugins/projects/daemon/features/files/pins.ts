@@ -16,7 +16,7 @@ import {
   treeGit,
 } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
-import { SIGN_IN_READ_LIMIT } from '../folders/adapter.ts';
+import { type ReadingKernel, SIGN_IN_READ_LIMIT } from '../folders/adapter.ts';
 import { holdsSignIn } from '../folders/fence.ts';
 import { type FolderPolicy, folderPolicy } from '../folders/policy.ts';
 import type { FolderBrowser, FolderVerdict } from '../folders/port.ts';
@@ -178,7 +178,7 @@ export interface FolderPins {
   settled?(): Promise<void>;
 }
 
-type Kernel = Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'clock'>;
+type Kernel = ReadingKernel & Pick<KernelPorts, 'clock'>;
 
 /** The held root's refusals that say "no such folder there", as against one it would not open. */
 const NOT_A_FOLDER: ReadonlySet<string> = new Set(['not_found', 'not_a_directory', 'not_a_file', 'escapes_root']);
@@ -418,7 +418,7 @@ const GIT_STDERR_BYTES = 64 * 1024;
  * list and a ferret's agree on what Git ignores because there is one definition of how Git is held at arm's length. The
  * cwd is always a directory held by this plugin's own root (the kernel refuses any other).
  */
-export function kernelGit(kernel: Pick<KernelPorts, 'spawn'>): TreeGit {
+export function kernelGit(kernel: Pick<ReadingKernel, 'spawn'>): TreeGit {
   const runner: TreeGitRunner = {
     run: async invocation =>
       await kernel.spawn.runBytes('git', [...HARDENED_GIT_ARGUMENTS, ...invocation.args], {

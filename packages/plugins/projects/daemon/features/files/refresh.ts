@@ -1,4 +1,4 @@
-import type { ProjectIndexCache } from './cache.ts';
+import type { ProjectLists } from './beside.ts';
 
 /** A path without its trailing slashes (a lone `/` stays). */
 const bare = (path: string): string => path.replace(/(?<=.)\/+$/u, '');
@@ -36,7 +36,7 @@ export interface RefreshSources {
  */
 export class FilesRefresh {
   constructor(
-    private readonly cache: ProjectIndexCache,
+    private readonly lists: Pick<ProjectLists, 'invalidate' | 'evict'>,
     private readonly sources: RefreshSources,
   ) {}
 
@@ -52,17 +52,17 @@ export class FilesRefresh {
     if (spelled === undefined) return;
     const folder = (await this.sources.resolve(spelled)) ?? spelled;
     for (const project of await this.sources.projects()) {
-      if (folderInProject(folder, project.path)) this.cache.invalidate(project.id);
+      if (folderInProject(folder, project.path)) this.lists.invalidate(project.id);
     }
   }
 
   /** A project was registered (again): what it points at may have moved. */
   registered(id: string): void {
-    this.cache.invalidate(id);
+    this.lists.invalidate(id);
   }
 
   /** A project was removed: nothing about it is answered from memory any longer. */
   removed(id: string): void {
-    this.cache.evict(id);
+    this.lists.evict(id);
   }
 }

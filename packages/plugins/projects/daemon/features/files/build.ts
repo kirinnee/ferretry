@@ -4,6 +4,8 @@ import {
   indexPinnedTree,
   isIndexExcludedPath,
   isSharedSecretRoot,
+  MAX_INDEX_CANDIDATES,
+  MAX_INDEX_FILES,
   MAX_PROJECT_INDEX_CANDIDATES,
   MAX_PROJECT_INDEX_FILES,
   MAX_PROJECT_INDEX_WALL_MS,
@@ -90,6 +92,16 @@ export const DEFAULT_PROJECT_INDEX_LIMITS: ProjectIndexLimits = {
 export const PATIENT_PROJECT_INDEX_LIMITS: ProjectIndexLimits = {
   ...DEFAULT_PROJECT_INDEX_LIMITS,
   budgetMs: MAX_PROJECT_INDEX_WALL_MS,
+};
+
+/**
+ * What the daemon lists itself while the list program does not answer: as much as a ferret's own file list, so that it never
+ * stands still for a large project. Nothing here is patient: what 15 seconds do not find is not looked for.
+ */
+export const REDUCED_PROJECT_INDEX_LIMITS: ProjectIndexLimits = {
+  ...DEFAULT_PROJECT_INDEX_LIMITS,
+  maxFiles: MAX_INDEX_FILES,
+  maxCandidates: MAX_INDEX_CANDIDATES,
 };
 
 /** What a build needs from outside: the held folders, Git, a clock and the limits. */
@@ -184,7 +196,7 @@ const join = (parent: string, name: string): string => (parent === '' ? name : `
  * pinned walk opened — never from a path that could be swapped for another after it was looked at. `undefined` when it is
  * not a folder there now.
  */
-async function deviceOf(root: HeldRoot, rel: string): Promise<string | undefined> {
+export async function deviceOf(root: HeldRoot, rel: string): Promise<string | undefined> {
   try {
     const target = await root.open(rel, { wantDirectory: true });
     try {

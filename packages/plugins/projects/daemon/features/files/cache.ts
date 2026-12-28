@@ -7,6 +7,9 @@ export const STALE_AFTER_MS = 30_000;
  * of names, and some tens of MB for one at the file cap. */
 export const MAX_CACHED_PROJECTS = 16;
 
+/** The most names held in memory at once, over every project: the oldest idle lists go first, never the newest one. */
+export const MAX_HELD_NAMES = 400_000;
+
 /**
  * The most builds that run at once, across every project. A build walks a disk and holds descriptors, and it is the one
  * thing here a caller can ask for by naming a project; the rest wait their turn rather than all starting together.
@@ -81,6 +84,7 @@ export class ProjectIndexCache {
     ) => Promise<ProjectIndex>,
     private readonly nowMs: () => number,
     private readonly staleMs: number = STALE_AFTER_MS,
+    private readonly maxNames: number = MAX_HELD_NAMES,
   ) {}
 
   /** How many projects are held (an index, or a build in flight). */
@@ -161,6 +165,18 @@ export class ProjectIndexCache {
     return entry;
   }
 
+  /** Lets the oldest lists nobody is building go until the names held fit {@link MAX_HELD_NAMES}; `newest` stays. */
+  private makeRoom(newest: Entry): void {
+    let names = 0;
+    for (const held of this.entries.values()) names += held.index?.files.length ?? 0;
+    for (const [key, held] of this.entries) {
+      if (names <= this.maxNames) return;
+      if (held === newest || held.running !== undefined) continue;
+      this.entries.delete(key);
+      names -= held.index?.files.length ?? 0;
+    }
+  }
+
   /** Starts the build now when one of the {@link MAX_CONCURRENT_BUILDS} slots is free (synchronously), else when one is. */
   private start(path: string, entry: Entry): Promise<ProjectIndex> {
     if (this.building >= MAX_CONCURRENT_BUILDS)
@@ -204,6 +220,7 @@ export class ProjectIndexCache {
           entry.index = index;
           entry.checkedMs = this.nowMs();
           entry.builtAt = changes;
+          this.makeRoom(entry);
           return index;
         },
         (error: unknown) => {

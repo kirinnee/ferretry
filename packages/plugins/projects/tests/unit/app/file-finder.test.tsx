@@ -129,18 +129,31 @@ describe('FileFinder', () => {
     await mounted.unmount();
   });
 
+  it('says why a large project is cut short while the program that lists it is not running', async () => {
+    const mounted = await mount(
+      finder(scripted({ [FILES]: () => ({ ...answerFor(CAPPED, undefined, 50), reduced: true }) })),
+    );
+    await until(mounted, c => c.querySelector('[data-finder-banner]') !== null, 'the banner');
+
+    const text = mounted.container.querySelector('[data-finder-banner]')?.textContent ?? '';
+    expect(text).toContain('The part of Ferretry that lists large projects is not running, so this list is short.');
+    expect(text).toContain('Your chats are not affected.');
+    expect(text).not.toContain('.gitignore');
+    await mounted.unmount();
+  });
+
   it('says how many matches are not on screen', async () => {
     const mounted = await mount(
       finder(
         scripted({
-          [FILES]: () => ({ ...answerFor(summaryOf(), undefined, 50), total: 1_312 }),
+          [FILES]: () => ({ ...answerFor(summaryOf(), undefined, 50), total: 1_312, more: true }),
         }),
       ),
     );
     await until(mounted, c => c.querySelector('[data-finder-count]') !== null, 'the count');
 
     expect(mounted.container.querySelector('[data-finder-count]')?.textContent).toContain(
-      'Showing 7 of 1,312 matches.',
+      'Showing 7 of about 1,312 files.',
     );
     await mounted.unmount();
   });
