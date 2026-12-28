@@ -1,0 +1,105 @@
+/**
+ * WHAT HAPPENS TO A COMMENT ON A DESIGN (pure): each act gives the comment as it is after it, or the sentence that says why not.
+ *
+ * What the owner writes waits as ONE unsent say at the end. Their words reach the ferret only by a send; the ferret answers what was sent; the
+ * owner alone settles.
+ */
+import type { DesignComment, DesignCommentRequest, DesignCommentSay } from '../../../contract/index.ts';
+
+export interface CommentAct {
+  readonly words: string;
+  readonly at: string;
+}
+
+const unsent = (say: DesignCommentSay | undefined): boolean => say !== undefined && !say.sent;
+/** What was sent and what was answered: all a ferret ever sees. */
+export const sentSays = (comment: DesignComment): readonly DesignCommentSay[] => comment.says.filter(say => say.sent);
+export const waitsToBeSent = (comment: DesignComment): boolean => unsent(comment.says.at(-1));
+
+/** The state its sent words give it: the owner's last word is open, the ferret's is answered. */
+const stateOf = (says: readonly DesignCommentSay[]): DesignComment['state'] => {
+  const last = says.findLast(say => say.sent);
+  return last === undefined ? 'draft' : last.by === 'owner' ? 'open' : 'answered';
+};
+
+export const newComment = (
+  number: number,
+  version: number,
+  { words, ...place }: DesignCommentRequest,
+  at: string,
+): DesignComment => ({ number, ...place, version, says: [{ by: 'owner', words, at, sent: false }], state: 'draft' });
+
+/** Writes back, or puts other words in the place of what was not sent yet. A settled comment is taken up again. */
+export const writeBack = (comment: DesignComment, { words, at }: CommentAct): DesignComment => {
+  const kept = waitsToBeSent(comment) ? comment.says.slice(0, -1) : comment.says;
+  return { ...comment, says: [...kept, { by: 'owner', words, at, sent: false }], state: stateOf(kept) };
+};
+
+/** Takes away what was not sent; `undefined`: nothing of the comment is left. */
+export const dropUnsent = (comment: DesignComment): DesignComment | undefined => {
+  if (!waitsToBeSent(comment)) return comment;
+  const says = comment.says.slice(0, -1);
+  return says.length === 0 ? undefined : { ...comment, says };
+};
+
+export const send = (comment: DesignComment, at: string): DesignComment => ({
+  ...comment,
+  says: comment.says.map(say => (say.sent ? say : { ...say, sent: true, at })),
+  state: 'open',
+});
+
+/** The ferret's answer stands before words the owner is still writing: those were not sent, so the answer is not about them. */
+export const answer = (comment: DesignComment, { words, at }: CommentAct, version: number): DesignComment => {
+  const said: DesignCommentSay = { by: 'ferret', words, at, sent: true, version };
+  const says = [...sentSays(comment), said];
+  return { ...comment, says: [...says, ...comment.says.filter(say => !say.sent)], state: 'answered' };
+};
+
+export const settle = (comment: DesignComment): DesignComment => ({ ...comment, state: 'settled' });
+
+/** After the owner's yes: what the ferret answered and the owner said nothing more to is settled. */
+export const settledByYes = (comment: DesignComment): boolean =>
+  comment.state === 'answered' && !waitsToBeSent(comment);
+
+/** As a ferret sees it: `undefined` for one that was never sent. */
+export const forFerret = (comment: DesignComment): DesignComment | undefined => {
+  const says = sentSays(comment);
+  return says.length === 0 ? undefined : { ...comment, says: [...says] };
+};
+
+const WORDS_ROOM = 900;
+const QUOTE_ROOM = 160;
+const cut = (text: string, room: number): string => (text.length <= room ? text : `${text.slice(0, room - 1)}…`);
+
+/** The last line, which says how to read and to answer, always has its place. */
+const FOOT_ROOM = 220;
+
+/**
+ * The comments as one message to the task's ferret, at most `room` long: where each stands, the marked words, and what the owner says. What does not
+ * fit is read with the command.
+ */
+export const commentLines = (id: string, comments: readonly DesignComment[], within: number): string => {
+  const read = `fy task comments ${id}`;
+  const lines: string[] = [];
+  let room = within - FOOT_ROOM;
+  let whole = true;
+  for (const comment of comments) {
+    const words = comment.says.findLast(say => say.by === 'owner')?.words ?? '';
+    const at = comment.quote === undefined ? '' : `, at “${cut(comment.quote.replaceAll(/\s+/gu, ' '), QUOTE_ROOM)}”`;
+    const line = `${String(comment.number)}. &${id}/${comment.page}${at}: ${cut(words, WORDS_ROOM)}`;
+    if (words.length > WORDS_ROOM) whole = false;
+    if (line.length + 1 > room) {
+      const left = comments.length - lines.length;
+      if (lines.length > 0) lines.push(`and ${String(left)} more`);
+      whole = false;
+      break;
+    }
+    room -= line.length + 1;
+    lines.push(line);
+  }
+  const first = comments[0]?.number ?? 1;
+  return [
+    ...lines,
+    `${whole ? '' : `Read them whole: ${read}. `}Answer each one: ${read} --answer ${String(first)} "what you did or why not".`,
+  ].join('\n');
+};

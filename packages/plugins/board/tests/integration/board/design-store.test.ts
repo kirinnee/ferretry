@@ -254,6 +254,33 @@ describe('parts', () => {
   });
 });
 
+test('comments are there after a restart, by their number; one that was taken away is gone', async () => {
+  const world = await rig();
+  const comment = (number: number, state: 'draft' | 'open') => ({
+    number,
+    page: 'rain',
+    sha: shaOf('one'),
+    version: 1,
+    quote: 'once "a" day',
+    nth: 1,
+    says: [{ by: 'owner' as const, words: 'twice', at: AT, sent: state === 'open' }],
+    state,
+  });
+  const asked = { page: 'rain' };
+  await world.store.putComments(C1, [{ number: 1, comment: comment(1, 'draft') }], AT, {
+    caller: 'owner',
+    id: 'c1',
+    asked,
+  });
+  await world.store.putComments(C1, [{ number: 2, comment: comment(2, 'draft') }], AT);
+  await world.store.putComments(C1, [{ number: 1, comment: comment(1, 'open') }, { number: 2 }], LATER);
+  await open.pop()?.close();
+  const again = await rig(world.home);
+  expect(await again.store.comments(C1)).toEqual([comment(1, 'open')]);
+  expect(await again.store.comments(C2)).toEqual([]);
+  expect(await again.store.madeBy({ caller: 'owner', id: 'c1', asked })).toBe(1);
+});
+
 test('what the owner read last of each page is there after a restart, for that task alone', async () => {
   const world = await rig();
   await world.store.noteRead(C1, { page: 'rain', sha: shaOf('one'), at: AT });

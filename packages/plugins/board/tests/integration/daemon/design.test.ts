@@ -223,6 +223,37 @@ describe('a design over the wire', () => {
     expect(seen.json<Answer>().design.reads).toEqual([]);
   });
 
+  test('comments: written, sent as one message, answered by its ferret, settled by the owner', async () => {
+    const world = await boot({ through });
+    const id = await inDiscovery(world);
+    await hand(world, id, { start: START });
+    const on = (rest: string) => at(id, `/comments${rest}`);
+    const post = async (rest: string, body: object, who: object = owner) =>
+      await world.host.request('POST', on(rest), { body, ...who });
+    const ferret = { headers: as('ferret:f1') };
+    const place = { page: 'start', sha: shaOf(START), quote: 'How it shall be.', nth: 0 };
+    expect((await post('', { ...place, words: 'say when' })).json()).toMatchObject({
+      comment: { number: 1, state: 'draft' },
+    });
+    expect((await post('', { page: 'start', sha: shaOf(START), nth: 1, words: 'x' })).status).toBe(400);
+    expect((await post('', { ...place, words: 'x' }, ferret)).status).toBe(403);
+    expect((await post('/send', {})).json()).toMatchObject({ sent: 1 });
+    expect((await post('/1/settle', {})).json()).toMatchObject({ comment: { state: 'settled' } });
+    expect((await post('/x/settle', {})).status).toBe(400);
+    expect((await post('/7/drop', {})).status).toBe(404);
+    expect((await post('/1/write', { words: 'one thing more' })).json()).toMatchObject({ comment: { state: 'open' } });
+    expect((await post('/1/drop', {})).json()).toMatchObject({
+      comment: { says: [{ words: 'say when', sent: true }] },
+    });
+    const read = await world.host.request('GET', on(''), owner);
+    expect(read.json<{ comments: object[] }>().comments).toHaveLength(1);
+    const notes = (await world.store.get(id as never))?.history.flatMap(event =>
+      event.type === 'note' ? event.text : [],
+    );
+    expect(notes).toContain('the owner sent 1 comment on the design');
+    expect(notes).toContain('the owner settled comment 1 on the design');
+  });
+
   test('a body over what a picture may be is refused before it is read whole', async () => {
     const world = await boot({ through });
     const id = await inDiscovery(world);

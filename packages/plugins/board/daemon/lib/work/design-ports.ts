@@ -1,5 +1,6 @@
 /** WHAT THE DESIGN SERVICE NEEDS OF THE WORLD: where designs are kept, the owner's agenda, and the parts of the Board it does not own. */
 import type {
+  DesignComment,
   DesignRead,
   DesignApprover,
   DesignPage,
@@ -49,6 +50,11 @@ export interface DesignRequest {
   readonly asked: unknown;
 }
 
+export interface CommentChange {
+  readonly number: number;
+  readonly comment?: DesignComment | undefined;
+}
+
 /** Every method throws `BoardUnavailableError` when the designs cannot be read: never an empty answer in its place. */
 export interface DesignStore {
   /** Every version of a task, the newest first. */
@@ -74,6 +80,10 @@ export interface DesignStore {
   /** What the owner read last of each page. */
   reads(task: TaskId): Promise<readonly DesignRead[]>;
   noteRead(task: TaskId, read: DesignRead): Promise<void>;
+  /** Every comment on the design of a task, by its number. */
+  comments(task: TaskId): Promise<readonly DesignComment[]>;
+  /** Puts these comments in one step; `comment` absent takes its row away. `request`: the write a repeated request is known by. */
+  putComments(task: TaskId, changes: readonly CommentChange[], at: string, request?: DesignRequest): Promise<void>;
   /** Clears what was sent before `before` and named by no version. */
   clearLoose(before: string): Promise<void>;
 }
@@ -122,13 +132,20 @@ export interface DesignAsks {
 
 /** What the owner decided about a design, for the line its ferret is told. */
 export interface DesignTold {
-  readonly verb: 'approve' | 'change' | 'park';
+  readonly verb: 'approve' | 'change' | 'park' | 'comments';
   readonly task: Task;
   readonly version: number;
   readonly words?: string;
+  /** What the owner wrote on its pages and sends with this. */
+  readonly comments?: readonly DesignComment[];
+  /** How many comments were sent before and have no answer yet. */
+  readonly open?: number;
   /** Why the task did not go on by itself after the yes. */
   readonly holds?: string;
   /** The task is past its spec: it did not move, and the spec is looked at again. */
   readonly later?: true;
   readonly requestId?: string;
 }
+
+/** `waits`: its ferret does not run and is told when it does. `noted`: nobody could be told, the task's story says so. */
+export type DesignHeard = 'told' | 'waits' | 'noted';

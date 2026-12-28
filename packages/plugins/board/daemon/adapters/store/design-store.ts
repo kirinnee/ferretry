@@ -8,7 +8,11 @@ import { createHash } from 'node:crypto';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { type DbResult, requestDigest, SELF_CALLER, type Statement } from '@ferretry/kernel/worker-db';
 import {
+  type DesignComment,
   type DesignRead,
+  DesignCommentStateSchema,
+  MAX_DESIGN_COMMENTS,
+  StoredDesignCommentSchema,
   DesignApproverSchema,
   DesignPictureTypeSchema,
   DesignStateSchema,
@@ -18,6 +22,7 @@ import { DesignPartsState, StoredDesignSchema } from '../../../contract/designs-
 import { BOARD_UNAVAILABLE_MESSAGE, BoardUnavailableError } from '../../lib/board/errors.ts';
 import type { SerialRun } from '../../lib/projects/serial.ts';
 import type {
+  CommentChange,
   DesignChange,
   DesignRecord,
   DesignRequest,
@@ -177,6 +182,52 @@ export class SqliteDesignStore implements DesignStore {
             params: [task, read.page, read.sha, read.at],
           },
         ],
+      }),
+    );
+  }
+
+  async comments(task: TaskId): Promise<readonly DesignComment[]> {
+    const rows = this.unwrap(
+      await this.ports.db.page<{ readonly number: number; readonly state: string; readonly body: string }>(
+        `SELECT number, state, body FROM design_comments WHERE task = ? ORDER BY number LIMIT ${String(MAX_DESIGN_COMMENTS)}`,
+        [task],
+      ),
+    );
+    return rows.map(({ number, state, body }) => {
+      const stored = StoredDesignCommentSchema.safeParse(parsed(body));
+      const known = DesignCommentStateSchema.safeParse(state);
+      if (!stored.success || !known.success)
+        throw unreadable(`comment ${String(number)} on the design of ${task} is not what this build can read`);
+      return { number, ...stored.data, state: known.data };
+    });
+  }
+
+  async putComments(
+    task: TaskId,
+    changes: readonly CommentChange[],
+    at: string,
+    request?: DesignRequest,
+  ): Promise<void> {
+    this.unwrap(
+      await this.ports.db.mutate({
+        request:
+          request === undefined
+            ? this.own(`comments:${task}`)
+            : {
+                caller: request.caller,
+                requestId: request.id,
+                digest: requestDigest(request.asked),
+                result: String(changes[0]?.number ?? 0),
+              },
+        statements: changes.map(({ number, comment }) => {
+          if (comment === undefined)
+            return { sql: 'DELETE FROM design_comments WHERE task = ? AND number = ?', params: [task, number] };
+          const { number: _number, state, ...body } = comment;
+          return {
+            sql: 'INSERT INTO design_comments (task, number, state, at, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT (task, number) DO UPDATE SET state = excluded.state, at = excluded.at, body = excluded.body',
+            params: [task, number, state, at, JSON.stringify(body)],
+          };
+        }),
       }),
     );
   }
