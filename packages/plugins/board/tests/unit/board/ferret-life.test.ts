@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { FerretDonePayload, FerretStartedPayload } from '@ferretry/core-ferrets/contract';
+import { DONE_WITHOUT_WORDS, type FerretDonePayload, type FerretStartedPayload } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { TaskId } from '../../../contract/index.ts';
 import { ferretLife } from '../../../daemon/ferret-tasks-wiring.ts';
@@ -18,7 +18,10 @@ const started = (extra: Partial<FerretStartedPayload> = {}): FerretStartedPayloa
 
 const world = (
   tasks: Partial<Record<'startOn' | 'takeOver' | 'open' | 'signalled', (...args: never[]) => unknown>> = {},
+  reads: object = {},
+  ferrets: object = {},
 ) => {
+  const slept: number[] = [];
   const calls: string[] = [];
   const log: string[] = [];
   const stopped: string[] = [];
@@ -44,10 +47,16 @@ const world = (
     } as never,
     {
       stop: async (_ferret: unknown, _when: unknown, reason: string) => void stopped.push(reason),
+      ...ferrets,
     } as never,
-    { info: message => void log.push(`info ${message}`), warn: message => void log.push(`warn ${message}`) },
+    {
+      log: { info: message => void log.push(`info ${message}`), warn: message => void log.push(`warn ${message}`) },
+      clock: { nowMs: () => 0, sleep: async (ms: number) => void slept.push(ms) },
+      lifecycle: { signal: new AbortController().signal },
+    } as never,
+    reads as never,
   );
-  return { life, calls, log, stopped };
+  return { life, calls, log, stopped, slept };
 };
 
 describe('a ferret started', () => {
@@ -148,5 +157,72 @@ describe('a ferret said done', () => {
     const { life, calls } = world({ signalled: () => null });
     await expect(life.ferretDone(done())).resolves.toBeUndefined();
     expect(calls).toEqual(['signalled f1 undefined']);
+  });
+});
+
+describe('a done the Board could not write, or missed', () => {
+  const AT = '1970-01-01T00:00:00.000Z';
+  const gone = { id: FERRET, state: 'stopped', stateAt: AT, finishedAt: AT };
+  const task = {
+    id: 'F1',
+    owner: 'f1',
+    assignee: null,
+    projectId: 'p',
+    work: { kind: 'make', stage: 'work' },
+    ask: { text: 'x', source: 'owner' },
+    history: [{ seq: 1, at: AT, type: 'created', actor: { kind: 'owner' } }],
+  };
+  const reads = {
+    focus: {
+      focusOf: async () => ({ id: 'F1' }),
+      focusOfAll: async () =>
+        new Map<string, unknown>([
+          [FERRET as string, { id: 'F1' }],
+          ['idle', null],
+          ['not a name', { id: 'F1' }],
+        ]),
+    },
+    task: async () => task,
+    readOnly: async () => false,
+    answered: async () => false,
+    lastRan: async () => null,
+  };
+
+  test('the write fails: it is told again, by the way a live done goes, with the words the ferret left', async () => {
+    const answers = [{ unavailable: 'the disk is full' }, {}];
+    const { life, calls, log, slept } = world({ signalled: () => answers.shift() }, reads, {
+      get: async () => gone,
+      summary: async () => 'built\n',
+    });
+    await life.ferretDone({ ferret: FERRET, message: 'built' });
+    expect(calls).toEqual(['signalled f1 built', 'signalled f1 built']);
+    expect(slept).toEqual([1_000]);
+    expect(log).toEqual([]);
+  });
+
+  test('a start looks at the ferrets that ended on their own word; the stock sentence is no word of theirs', async () => {
+    for (const [summary, words] of [
+      [DONE_WITHOUT_WORDS, 'undefined'],
+      [undefined, 'undefined'],
+      ['built\n', 'built'],
+    ] as const) {
+      const { life, calls, log } = world({ signalled: () => ({}) }, reads, {
+        list: async () => [gone, { ...gone, id: 'idle' }, { ...gone, id: 'f2', state: 'working' }],
+        get: async () => gone,
+        summary: async () => summary,
+      });
+      await life.missed.through();
+      expect(calls).toEqual([`signalled f1 ${words}`]);
+      expect(log).toEqual(['info the Board made up 1 done it had missed']);
+    }
+  });
+
+  test('a ferret nobody knows any more, or with a name that is none, is left alone', async () => {
+    const { life, calls } = world({}, reads, {
+      list: async () => [gone, { ...gone, id: 'not a name' }],
+      get: async () => undefined,
+    });
+    await life.missed.look();
+    expect(calls).toEqual([]);
   });
 });
