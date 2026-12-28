@@ -106,10 +106,15 @@ describe('a file of GitHub', () => {
     console.info(`base64-like, 200,000 letters: ${(performance.now() - began).toFixed(0)} ms`);
   });
 
-  test('is not passed on when the check runs out of its time', async () => {
+  test('is refused, not replaced, when only the time runs out: a replaced content would be kept as the answer', async () => {
     let now = 0;
     const slow = { ...FILE_MASK_LIMITS, budgetMs: 10, now: () => (now += 6) };
-    expect(await mayHold(LONG, around, slow)).toBe(true);
+    await expect(mayHold(LONG, around, slow)).rejects.toThrow('too long to check');
+    await expect(maskAnswer(answer(LONG), around, slow)).rejects.toThrow('too long to check');
+    // The next look, with time enough, has the file.
+    expect(await maskAnswer(answer(LONG), around)).toMatchObject({ content: sent(LONG) });
+    // A find comes before the clock.
+    expect(await maskAnswer(answer(`${TOKEN} ${LONG}`), around, slow)).toMatchObject({ content: R });
     expect(await mayHold('short', around, slow)).toBe(false);
   });
 
@@ -159,9 +164,9 @@ describe('any other answer', () => {
       ],
       ['a list', [{ type: 'file', encoding: 'base64', content: sent(LONG) }]],
     ] as const)
-      expect(maskAnswer(JSON.stringify(body), around), name).rejects.toThrow();
+      await expect(maskAnswer(JSON.stringify(body), around), name).rejects.toThrow();
     expect(await maskAnswer(JSON.stringify([{ a: `x ${TOKEN}`, b: 1 }]), around)).toEqual([{ a: R, b: 1 }]);
-    expect(maskAnswer('not JSON', around)).rejects.toThrow(SyntaxError);
+    await expect(maskAnswer('not JSON', around)).rejects.toThrow(SyntaxError);
   });
 
   test('holds nothing back when nothing was sent', async () => {
