@@ -171,6 +171,7 @@ export function hostProcessTable(options: ProcessTableOptions): ProcessTable {
   /** A Linux process's variables as one text, empty when it was started with none: `gone` when it has ended, `untold` when nobody can say. */
   const linuxVariables = async (pid: number): Promise<'gone' | 'untold' | { readonly text: string }> => {
     let began: string | undefined;
+    let none = false;
     for (let looks = 0; ; looks += 1) {
       const found = await readFile(`${proc}/${pid}/environ`, 'utf8').then(
         text => ({ text }),
@@ -183,7 +184,10 @@ export function hostProcessTable(options: ProcessTableOptions): ProcessTable {
       if (!isLive(now) || (looks > 0 && beganAt(now) !== began)) return 'gone';
       if (told) return found;
       began = beganAt(now);
-      if (found !== 'untold' && startedWithNone(now)) return { text: '' };
+      // Two looks in a row: one that is just being built may show both places as one before its variables are laid out.
+      const again = none;
+      none = found !== 'untold' && startedWithNone(now);
+      if (none && again) return { text: '' };
       if (looks === EMPTY_LOOKS) return 'untold';
       await nextLook();
     }

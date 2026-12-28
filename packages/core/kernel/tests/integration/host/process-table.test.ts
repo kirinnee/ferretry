@@ -4,6 +4,7 @@
  * that stands in for `ps` and records how it was run.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
+import { renameSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { elapsedSeconds, hostProcessTable, type PsRun } from '../../../host/adapters/process-table.ts';
@@ -178,6 +179,18 @@ describe('process table: the list', () => {
     await chmod(`${proc}/6/environ`, 0o600);
     expect(await opens).toEqual({ real: HOME });
     expect((await table.withEnvironment([`CODEX_HOME=${HOME}`]))?.toSorted()).toEqual([1, 6]);
+  });
+
+  test('one look that says "started with none" is not believed: the next one shows the folder', async () => {
+    const { proc, ownerOf } = await fakeProc([
+      { pid: 1, argv: ['claude'], environment: [], variablesAt: [7001, 7001] },
+    ]);
+    await writeFile(`${proc}/next`, `CODEX_HOME=${HOME}\0`);
+    const table = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: proc, ownerOf });
+    const asked = table.folderIn(1, 'CODEX_HOME');
+    await Bun.sleep(1);
+    renameSync(`${proc}/next`, `${proc}/1/environ`);
+    expect(await asked).toEqual({ real: HOME });
   });
 
   test('many programs that show nothing for good are looked at side by side', async () => {
