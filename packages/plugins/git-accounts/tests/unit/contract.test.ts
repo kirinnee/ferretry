@@ -317,6 +317,7 @@ describe('git-accounts manifest', () => {
       'merge-claims',
       'merge-requests',
       'merge-grants',
+      'gh-asks',
     ]);
     expect(Object.keys(manifest.permissions ?? {}).sort()).toEqual([
       'checkDirectory',
