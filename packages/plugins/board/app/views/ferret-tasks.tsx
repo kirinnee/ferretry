@@ -96,6 +96,7 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
         ),
       [],
     );
+    const opened = useCallback((): void => setOpen(current => current.map(({ openOn: _taken, ...task }) => task)), []);
     return (
       <>
         {/* The list stays drawn behind a task, so it is where it was when the reader comes back to it. */}
@@ -124,6 +125,7 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
             onClose={() => undefined}
             onNavigate={navigateTo}
             onTitle={title => told(shown.id, title)}
+            onOpenedOn={opened}
             openOn={shown.openOn}
             projectName={projectName}
             store={runtime.store}

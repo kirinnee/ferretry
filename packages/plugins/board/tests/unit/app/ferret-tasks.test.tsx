@@ -112,6 +112,14 @@ describe('a task opened beside the chat', () => {
     await until(() => on() === 'spec', 'its spec again');
     await show('F3');
     expect(on()).toBe('spec');
+    // Drawn anew (another tab and back) it opens on the task's own choice: the press was taken, and is not taken again.
+    await show('F3/history');
+    await until(() => on() === 'history', 'its history');
+    await show('F1');
+    await until(() => shownTask(root) === '&F1', 'another task');
+    await show('F3');
+    await until(() => shownTask(root) === '&F3', 'the task again');
+    expect(on()).toBe('spec');
     await show('F1/nothing');
     await until(() => shownTask(root) === '&F1', 'the other task');
     expect(on()).not.toBe('nothing');

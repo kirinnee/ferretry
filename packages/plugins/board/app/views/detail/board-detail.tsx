@@ -28,6 +28,8 @@ export interface BoardDetailProps {
   readonly tab?: boolean;
   /** Beside a chat: the tab the last press asked for (`spec`), a new value for each press; absent: the task's own choice. */
   readonly openOn?: { readonly tab: string } | undefined;
+  /** Told that `openOn` was taken: it is let go then, so a page drawn anew does not go there again. */
+  readonly onOpenedOn?: () => void;
   /** Told the task's title once it is read, and when it changes. */
   readonly onTitle?: (title: string) => void;
   readonly onClose: () => void;
