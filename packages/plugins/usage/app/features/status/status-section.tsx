@@ -26,7 +26,7 @@ import {
   firstRead,
   type LoginBurn,
   LoginBurnSchema,
-  ultrasNeeded,
+  fullDaysUsed,
   type LoginList,
   LoginListSchema,
   type LoginView,
@@ -52,18 +52,18 @@ export const fetchLogins = async (client: UsageClient): Promise<LoginList> =>
 export const fetchBurn = async (client: UsageClient): Promise<LoginBurn> =>
   LoginBurnSchema.parse(await client.call('GET /v1/logins/burn'));
 
-/** A used amount of credits in words: "0.5 credits, 6 %" of the maker's total where it has one; never finer than what was read. */
+/** A used amount of credits in words: "0.5 credits, 6%" of the maker's total where it has one; never finer than what was read. */
 export const usedWords = (credits: number, total: number | undefined): string => {
   const amount = creditText(credits);
   const words = amount === '0' ? '<0.01 credits' : `${amount} credit${amount === '1' ? '' : 's'}`;
   if (total === undefined || total <= 0) return words;
   const percent = (credits / total) * 100;
-  return `${words}, ${percent > 0 && percent < 1 ? '<1' : String(Math.round(percent))} %`;
+  return `${words}, ${percent > 0 && percent < 1 ? '<1' : String(Math.round(percent))}%`;
 };
 
 /** A used amount of a login of unknown size, in words: percent of ONE week of its own, never finer than what was read. */
 const apartWords = (percent: number): string =>
-  percent > 0 && percent < 1 ? '<1 % of one week' : `${String(Math.round(percent))} % of one week`;
+  percent > 0 && percent < 1 ? '<1% of one week' : `${String(Math.round(percent))}% of one week`;
 
 /** What the logins of unknown size used, in percent of one week of each, by the viewer's quarter hours, hours and days. */
 function apartOf(rises: LoginBurn['makers'][number]['apart'], now: number, zone?: string): StatusApartView {
@@ -87,20 +87,20 @@ export function burnViews(
     const { quarters, hours, days } = barsOf(maker.rises, now, zone);
     const mine = credits.find(each => each.id === maker.kind);
     const total = mine?.total;
-    // Nothing was read before `since`: those bars are drawn as not read, and the speed waits for 7 whole days that were read.
+    // Nothing was read before `since`: those bars are drawn as not read, and the sentence counts only the full days that were read.
     const read = firstRead(maker.since, now, zone);
-    const speed = ultrasNeeded(days, maker.held, read.day);
-    const needed = speed === undefined ? undefined : Math.round(speed.needed * POINTS_PER_CREDIT * 10) / 10;
+    const lately = fullDaysUsed(days, read.day);
+    const used = lately === undefined ? undefined : Math.round((lately.points / POINTS_PER_CREDIT) * 10) / 10;
     const sinceWords =
       maker.since === undefined
         ? 'Counting starts with the next reading.'
-        : `Counted since ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', ...(zone === undefined ? {} : { timeZone: zone }) }).format(maker.since)}. The speed comes after 7 days.`;
+        : `Counted since ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', ...(zone === undefined ? {} : { timeZone: zone }) }).format(maker.since)}. The last days are said once a day is whole.`;
     const line =
-      needed === undefined
+      lately === undefined || used === undefined
         ? sinceWords
-        : needed === 0 || maker.held <= 0
+        : used === 0 || maker.held <= 0
           ? undefined
-          : `At this speed a week needs ${creditText(needed)} credits; you have ${creditText(maker.held * POINTS_PER_CREDIT)}.`;
+          : `In the last ${lately.count === 1 ? '1 full day' : `${String(lately.count)} full days`} you used ${creditText(used)} ${used === 1 ? 'credit' : 'credits'}; you have ${creditText(maker.held * POINTS_PER_CREDIT)} a week.`;
     // What a press or a hover on a bar says first: its quarter, hour or day, in the viewer's own zone.
     const starts = barStarts(now, zone);
     const words = (format: Intl.DateTimeFormatOptions) => (at: number) =>

@@ -2,6 +2,7 @@ import { langFromPath } from '@ferretry/app';
 import { isPicturePath } from '@ferretry/std';
 import {
   Button,
+  type DiffHunk,
   DiffLines,
   type DiffSide,
   diffView,
@@ -21,11 +22,53 @@ import { useWide } from './use-wide.ts';
 /** A diff longer than this many characters waits behind a button, so opening a PR never lays out a huge file by itself. */
 const LARGE_PATCH_CHARS = 120_000;
 
-/** A line of a file that somebody is on their way to. */
+/** The lines of a file that somebody is on their way to: `from` to `line`, or `line` alone. */
 export interface Reach {
   readonly path: string;
   readonly side: DiffSide;
+  readonly from?: number | undefined;
   readonly line: number | undefined;
+}
+
+/** The last of the asked lines that this change holds: the window is drawn as far as it. None: the change has moved on since. */
+const lastOf = (hunks: readonly DiffHunk[], { side, from, line }: Reach): number | undefined => {
+  if (line === undefined) return undefined;
+  let last: number | undefined;
+  for (const hunk of hunks)
+    for (const each of hunk.lines) {
+      const number = side === 'left' ? each.oldLine : each.newLine;
+      if (number !== undefined && number >= (from ?? line) && number <= line) last = Math.max(last ?? 0, number);
+    }
+  return last;
+};
+
+/** Said where the asked lines would stand. A quote keeps its numbers, and a later push moves the lines. `hollow`: the file came without any. */
+function LinesGone({
+  reach,
+  url,
+  hollow = false,
+}: {
+  readonly reach: Reach;
+  readonly url: string | undefined;
+  readonly hollow?: boolean;
+}) {
+  const { from, line = 0, side } = reach;
+  const many = from !== undefined && from < line;
+  const [one, more] = side === 'left' ? ['Old line', 'Old lines'] : ['Line', 'Lines'];
+  const which = many ? `${more} ${String(from)}-${String(line)}` : `${one} ${String(line)}`;
+  return (
+    <p className="m-0 px-3 py-2 text-meta leading-base text-warn" data-diff-gone={reach.path} role="status">
+      {hollow ? (
+        // Why, and the way to GitHub, stand right under it.
+        `${which} cannot be shown here.`
+      ) : (
+        <>
+          {which} {many ? 'are' : 'is'} not in the changes shown here. A newer push may have moved{' '}
+          {many ? 'them' : 'it'}. <GithubLink label="Open the file on GitHub" url={url} />
+        </>
+      )}
+    </p>
+  );
 }
 
 const STATUS_WORD: Readonly<Record<PullFile['status'], string>> = {
@@ -91,14 +134,20 @@ function DiffBody({
 }) {
   const parsed = useMemo(() => parsePatch(patch), [patch]);
   const { wrap } = useDiffView();
+  const last = useMemo(() => (reach === undefined ? undefined : lastOf(parsed.hunks, reach)), [parsed, reach]);
+  const upTo = useMemo(
+    () => (reach === undefined || last === undefined ? undefined : { side: reach.side, line: last }),
+    [reach, last],
+  );
   return (
     <>
+      {reach?.line !== undefined && last === undefined ? <LinesGone reach={reach} url={url} /> : null}
       <DiffLines
         extras={extras}
         hunks={parsed.hunks}
         lang={langFromPath(path)}
         path={path}
-        reach={reach}
+        reach={upTo}
         split={split}
         wrap={wrap}
       />
@@ -223,18 +272,21 @@ export function DiffFile({
       ) : drawn && !asCode && contentOf !== undefined && isMarkdownPath(file.path) ? (
         <RenderedFile contentOf={contentOf} file={file} split={split} />
       ) : file.patch === undefined || file.patch === '' ? (
-        <Hollow
-          file={file}
-          onDrawn={
-            picture
-              ? () => {
-                  diffView.set({ drawn: true });
-                  // Also when Rendered was chosen all along, and only the way to a line had this file show its code.
-                  setAsCode(false);
-                }
-              : undefined
-          }
-        />
+        <>
+          {reach?.line === undefined ? null : <LinesGone hollow reach={reach} url={file.url} />}
+          <Hollow
+            file={file}
+            onDrawn={
+              picture
+                ? () => {
+                    diffView.set({ drawn: true });
+                    // Also when Rendered was chosen all along, and only the way to a line had this file show its code.
+                    setAsCode(false);
+                  }
+                : undefined
+            }
+          />
+        </>
       ) : large && !showLarge ? (
         <p className="m-0 px-3 py-2 text-meta text-muted">
           This is a large diff.{' '}

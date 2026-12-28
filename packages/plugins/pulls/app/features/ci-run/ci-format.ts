@@ -80,6 +80,13 @@ export function barMs(item: Timed, nowMs: number, ticking: boolean): number | un
   return durationMs(item, nowMs);
 }
 
+/** What a duration cell says for an item: its length (the same number its bar is drawn from), or why it has none. */
+export function durationText(item: CiStep | CiJob, nowMs: number, ticking: boolean): string {
+  const ms = barMs(item, nowMs, ticking);
+  if (ms !== undefined) return formatDuration(ms);
+  return item.status === 'skipped' ? 'skipped' : '–';
+}
+
 /** The span a job's steps are drawn against: the job's own bar, so a step's bar says what share of the job it took. */
 export interface BarFrame {
   readonly start: number;

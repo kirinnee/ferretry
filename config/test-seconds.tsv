@@ -1504,6 +1504,7 @@ unit	0.2	packages/core/kernel/tests/unit/host/doctor-route.test.ts
 unit	0.0	packages/core/kernel/tests/unit/host/embedded-worker.test.ts
 unit	0.0	packages/core/kernel/tests/unit/host/exit-with-parent.test.ts
 unit	0.1	packages/core/kernel/tests/unit/host/fence-departed-marker.test.ts
+unit	0.3	packages/core/kernel/tests/unit/host/stored-forms.test.ts
 unit	1.5	packages/core/kernel/tests/unit/host/fence-departed.test.ts
 unit	0.0	packages/core/kernel/tests/unit/host/fence-index-age.test.ts
 unit	0.1	packages/core/kernel/tests/unit/host/fence-overlay.test.ts
@@ -6499,7 +6500,7 @@ int	2.0	packages/app/tests/integration/ferret-asks.visual.test.ts
 int	5.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	1.1	packages/app/tests/integration/home-hooks-app.visual.test.ts
-int	8.9	packages/app/tests/integration/loading-in-place.visual.test.ts
+int	5.3	packages/app/tests/integration/loading-in-place.visual.test.ts
 int	2.1	packages/app/tests/integration/machine-stop.visual.test.ts
 int	17.8	packages/app/tests/integration/mobile-pages.visual.test.ts
 int	4.8	packages/app/tests/integration/notification-open.test.ts
@@ -6508,7 +6509,7 @@ int	17.8	packages/app/tests/integration/onboarding-e2e.visual.test.ts
 int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
-int	13.2	packages/app/tests/integration/phone-list-scroll.visual.test.ts
+int	9.6	packages/app/tests/integration/phone-list-scroll.visual.test.ts
 int	5.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
@@ -7613,7 +7614,7 @@ int	4.6	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test
 int	0.0	packages/plugins/onboarding/tests/integration/onboarding-host.test.ts
 int	0.1	packages/plugins/opencode/tests/integration/session-store.test.ts
 int	3.8	packages/plugins/packs/tests/integration/app/pack-messages.visual.test.ts
-int	9.1	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
+int	5.7	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/adapters.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/guide-config.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/guide-snapshot.test.ts
@@ -7664,7 +7665,7 @@ int	3.0	packages/plugins/proxies/tests/integration/forwarder.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/proxies.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/worker-approval.test.ts
 int	0.4	packages/plugins/pulls/tests/integration/app/pr-page.visual.test.ts
-int	2.5	packages/plugins/pulls/tests/integration/app/project-ci.visual.test.ts
+int	1.6	packages/plugins/pulls/tests/integration/app/project-ci.visual.test.ts
 int	0.5	packages/plugins/pulls/tests/integration/app/pulls-list.visual.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/branch-pulls-loopback.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/cache-disk.test.ts
@@ -8169,6 +8170,7 @@ scripts	0.0	scripts/train/regressions.test.ts
 scripts	0.0	scripts/train/round2.test.ts
 scripts	0.1	scripts/train/train.test.ts
 scripts	0.1	scripts/validate/after-merge.test.ts
+scripts	0.5	scripts/validate/browser-keys.test.ts
 scripts	5.2	scripts/validate/bun-deps-hash.test.ts
 scripts	0.6	scripts/validate/conflict-markers.test.ts
 scripts	0.1	scripts/validate/doc-paths.test.ts
@@ -8200,6 +8202,7 @@ scripts	0.0	scripts/validate/security-index.test.ts
 scripts	0.2	scripts/validate/settle-before-match.test.ts
 scripts	4.0	scripts/validate/settings-files.test.ts
 scripts	0.5	scripts/validate/store-schemas.test.ts
+scripts	0.5	scripts/validate/stored-files.test.ts
 scripts	1.5	scripts/validate/surface.test.ts
 scripts	0.5	scripts/validate/try-instance.test.ts
 scripts	0.5	scripts/validate/unit-budgets.test.ts
