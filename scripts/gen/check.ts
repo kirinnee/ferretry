@@ -47,6 +47,7 @@ import { check as screenPaths } from '../validate/screen-paths.ts';
 import { check as startsOffClosed } from '../validate/starts-off-closed.ts';
 import { check as settingsFiles } from '../validate/settings-files.ts';
 import { check as storeSchemas } from '../validate/store-schemas.ts';
+import { check as storedFiles } from '../validate/stored-files.ts';
 import { check as surface } from '../validate/surface-check.ts';
 import { check as shellPluginRatchet } from '../validate/shell-plugin-ratchet.ts';
 import { check as shellProvides } from '../validate/shell-provides.ts';
@@ -87,6 +88,7 @@ export const CHECKS: readonly Check[] = [
   upgradeFixture,
   storeSchemas,
   settingsFiles,
+  storedFiles,
   surface,
   noCompat,
   noMacros,
