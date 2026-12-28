@@ -1,8 +1,10 @@
 import { useRouter } from '@ferretry/app';
 import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
+import { useMemo } from 'react';
 import { GITHUB_LOGIN, GITHUB_REPO_NAME } from '../../../contract/index.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { parseRepoSegment } from '../../../contract/repo-segment.ts';
+import { placeOf, pullTabOf } from '../../lib/thing.ts';
 import { PullPageView, type PullTab } from './pr-page.tsx';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -11,6 +13,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const createScreen = (client: PullsClient, tab: PullTab): AppComponent<ScreenProps> =>
   function PullScreen({ params }) {
     const { route, navigate } = useRouter();
+    const search = globalThis.location?.search ?? '';
+    const at = useMemo(() => placeOf(search), [search]);
     const daemon = route.kind === 'screen' ? route.daemon : undefined;
     const repo = parseRepoSegment(params.repo ?? '');
     const number = /^[1-9][0-9]{0,8}$/u.test(params.number ?? '') ? Number(params.number) : 0;
@@ -35,11 +39,13 @@ const createScreen = (client: PullsClient, tab: PullTab): AppComponent<ScreenPro
       );
     return (
       <PullPageView
+        at={at}
+        key={`${params.project}/${params.repo}/${params.number}${search}`}
         address={{ project, owner: repo.owner, name: repo.name, number }}
         client={client}
         daemon={daemon}
         onNavigate={navigate}
-        tab={tab}
+        tab={tab === 'conversation' ? (pullTabOf(search) ?? tab) : tab}
       />
     );
   };

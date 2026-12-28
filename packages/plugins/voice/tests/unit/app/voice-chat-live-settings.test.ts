@@ -116,8 +116,8 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(mixed.rate).toBe(1.1);
   });
 
-  test('rate is clamped to 0.8 – 2.0', () => {
-    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: 9 })).rate).toBe(2);
+  test('rate is clamped to 0.8 – 4.0', () => {
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: 9 })).rate).toBe(4);
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: 0.1 })).rate).toBe(0.8);
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, rate: -4 })).rate).toBe(0.8);
   });
@@ -178,7 +178,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
   });
 
   test('normalise clamps what a caller hands in', () => {
-    expect(normaliseLiveVoiceSettings({ ...DEFAULT_LIVE_VOICE_SETTINGS, rate: 50 }).rate).toBe(2);
+    expect(normaliseLiveVoiceSettings({ ...DEFAULT_LIVE_VOICE_SETTINGS, rate: 50 }).rate).toBe(4);
   });
 
   test('readOptionsOf is the voice, the rate and the length', () => {
@@ -218,7 +218,7 @@ describe('LiveVoiceSettingsStore', () => {
     const storage = memory();
     const store = new LiveVoiceSettingsStore(storage);
     store.update({ rate: 99, maxSeconds: 5 });
-    expect(store.get().rate).toBe(2);
+    expect(store.get().rate).toBe(4);
     expect(store.get().maxSeconds).toBe(60);
   });
 
