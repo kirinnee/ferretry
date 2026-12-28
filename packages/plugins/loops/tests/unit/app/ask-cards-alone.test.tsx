@@ -47,6 +47,7 @@ describe('the quiet line of a watch its ferret started for itself', () => {
     await flush();
     expect(sent(STOP)[0]?.init).toEqual({ params: { task: 'F12' }, body: { digest: DIGEST } });
     expect(root.querySelector('[data-settled]')?.textContent).toBe('This watch was stopped. Nothing runs.');
+    expect(root.querySelector('[data-alone-line]')?.textContent).toContain('it ran ');
     expect(root.querySelector('button')).toBeNull();
   });
 

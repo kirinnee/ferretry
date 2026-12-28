@@ -86,8 +86,9 @@ export function AloneCard({
       data-watch-state={past ?? 'running'}
     >
       <p className="fy-ask-card__line" data-alone-line="">
-        <VisibleText text={`${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`} /> started on its own: it runs{' '}
-        <code data-watch-target="">
+        <VisibleText text={`${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`} /> started on its own: it{' '}
+        {past === undefined ? 'runs' : 'ran'}{' '}
+        <code data-watch-target="" style={{ padding: 0 }}>
           <VisibleText text={row.spec.probe.target} />
         </code>{' '}
         {everyWords(row.spec.everySec)}, {until === undefined ? 'until stopped' : `until ${pacific(until)} Pacific`}.
