@@ -186,7 +186,7 @@ describe('which half rests', () => {
       }
     }
     // The maker's own name on top speaks for every tool that shares the key, never for a key of its own.
-    const own = { ...made('deepseek'), env: { DEEPSEEK_BASE_URL: GATEWAY } };
+    const own: File = { ...made('deepseek'), env: { DEEPSEEK_BASE_URL: GATEWAY } };
     expect(resting(own)).toEqual(['claude', 'codex']);
     expect(resting({ ...own, codex: { ...own.codex, env: { DEEPSEEK_API_KEY: '${secret:MY_OWN_KEY}' } } })).toEqual([]);
   });
