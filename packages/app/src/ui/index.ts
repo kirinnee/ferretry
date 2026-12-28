@@ -127,3 +127,4 @@ export {
   segmentById,
   segmentOfPart,
 } from './segments.tsx';
+export * from '../diff/index.ts';

@@ -450,6 +450,7 @@ describe('listing, removing and the port', () => {
       'knownHostsFile',
       'list',
       'mergePull',
+      'picture',
       'recordKeys',
       'run',
     ]);
@@ -1008,6 +1009,9 @@ describe('device codes are dropped as soon as a flow ends (review MED 3)', () =>
   class ScriptedHttp implements GithubHttp {
     answers: Array<Record<string, unknown>> = [{ error: 'authorization_pending' }];
     async logText(): Promise<never> {
+      throw new Error('not used');
+    }
+    async fileBytes(): Promise<never> {
       throw new Error('not used');
     }
     async request(request: GithubRequest): Promise<GithubResponse> {
