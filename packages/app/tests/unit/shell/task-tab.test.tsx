@@ -7,6 +7,7 @@ import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
 import { showTaskHere, taskBesideAddress } from '../../../src/shell/panel-reveal.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
+import { requestSidePanel } from '../../../src/shell/side-panel-request.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
@@ -92,6 +93,45 @@ describe('a task pressed beside a chat', () => {
     await open('/d/d1/page', ['board']);
     expect(await press()).toBe(false);
     expect(showTaskHere({ daemon: 'd2', task: 'F12' })).toBe(false);
+  });
+});
+
+describe('Back from a task’s own page on a phone', () => {
+  const go = async (path: string, state: unknown = null): Promise<void> => {
+    window.history.pushState(state, '', path);
+    await interact(() => window.dispatchEvent(new PopStateEvent('popstate')));
+    await settle();
+  };
+  const tab = (root: ParentNode) => root.querySelector('[data-phone-tab]')?.getAttribute('data-phone-tab');
+  const askTasks = async (): Promise<void> => {
+    await interact(() => requestSidePanel({ ferret: 'zoe', panelId: 'cards-of-ferret' }));
+    await settle();
+  };
+
+  test('is the tab it was pressed in; a new visit starts on the chat', async () => {
+    const root = await open('/d/d1/page', [], 390);
+    expect(tab(root)).toBe('chat');
+    await askTasks();
+    expect(tab(root)).toBe('board.cards-of-ferret');
+    const visit = window.history.state;
+    await go('/d/d1/list');
+    expect(tab(root)).toBeUndefined();
+    await go('/d/d1/page', visit);
+    expect(tab(root)).toBe('board.cards-of-ferret');
+    await go('/d/d1/page');
+    await go('/d/d1/list');
+    await go('/d/d1/page');
+    expect(tab(root)).toBe('chat');
+  });
+
+  test('is the chat when the reader had gone back to it', async () => {
+    const root = await open('/d/d1/page', [], 390);
+    await askTasks();
+    await interact(() => requestSidePanel({ ferret: 'zoe', panelId: 'chat' }));
+    const visit = window.history.state;
+    await go('/d/d1/list');
+    await go('/d/d1/page', visit);
+    expect(tab(root)).toBe('chat');
   });
 });
 
