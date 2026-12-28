@@ -2,8 +2,9 @@ import { ApiError, queryValue, type Redaction } from '@ferretry/kernel/contract'
 import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import { type ProjectsApi, ProjectIdSchema } from '@ferretry/plugin-projects/contract';
-import { type CiEndpoints, PULLS_CODES } from '../../../contract/index.ts';
+import { type CiEndpoints, type CiRun, PULLS_CODES } from '../../../contract/index.ts';
 import type { ReadFailure } from '../../adapters/github/client.ts';
+import { maskedRuns } from './masked.ts';
 import type { CiReader, CiScope } from './reader.ts';
 import { resolveTarget, type TargetFailure } from './target.ts';
 
@@ -101,7 +102,7 @@ export const runsHandler =
     );
     if (!head.ok) return failWith(head.error);
     const runs = await deps.reader.runs(scope, head.value);
-    return runs.ok ? [...runs.value] : failWith(runs.error);
+    return runs.ok ? await maskedRuns(runs.value, deps.redaction) : failWith(runs.error);
   };
 
 /** `GET /v1/pulls/:project/:repo/runs/:runId[?attempt=<n>]`: one Actions run with its jobs, steps and timing. */
@@ -114,5 +115,7 @@ export const runHandler =
     const wanted = attempt === undefined ? undefined : positiveInt(attempt, 'attempt', MAX_ATTEMPT);
     const scope = await scopeOf(deps, params);
     const run = await deps.reader.run(scope, runId, wanted);
-    return run.ok ? run.value : failWith(run.error);
+    if (!run.ok) return failWith(run.error);
+    const [masked] = await maskedRuns([run.value], deps.redaction);
+    return masked as CiRun;
   };

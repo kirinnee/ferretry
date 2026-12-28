@@ -1,15 +1,8 @@
 import { ApiError } from '@ferretry/kernel/contract';
-import type { Redaction } from '@ferretry/kernel/contract';
 import type { EndpointHandler } from '@ferretry/kernel/manifest';
 import { GIT_ACCOUNT_CODES } from '@ferretry/plugin-git-accounts/contract';
-import {
-  type CiEndpoints,
-  type CiJobLog,
-  JOB_LOG_MAX_BYTES,
-  JOB_LOG_NAME_MAX,
-  JOB_LOG_STEP_MAX,
-  PULLS_CODES,
-} from '../../../contract/index.ts';
+import { type CiEndpoints, type CiJobLog, JOB_LOG_MAX_BYTES, PULLS_CODES } from '../../../contract/index.ts';
+import { maskedLog } from './masked.ts';
 import type { CiScope } from './reader.ts';
 import { failWith, onlyParameters, positiveInt, scopeOf, type CiRouteDeps } from './routes.ts';
 import { splitJobLog } from './log-parse.ts';
@@ -68,26 +61,6 @@ export class JobLogCache {
   }
 }
 
-/**
- * The log as it leaves this machine: every value the machine keeps secret is a mark in it. The log in memory stays as GitHub gave it, so a
- * secret saved after it was read is hidden too. A masker that cannot answer refuses the log (fail closed).
- */
-async function masked(log: CiJobLog, redaction: Pick<Redaction, 'read'>): Promise<CiJobLog> {
-  return await redaction.read(async scope => {
-    const mask = async (text: string): Promise<string> =>
-      scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
-    const steps: CiJobLog['steps'] = [];
-    // A mark can be longer than what it hides: the end is kept, as of every long log. A step without a name is called by its command.
-    for (const step of log.steps)
-      steps.push({
-        ...step,
-        name: (await mask(step.name)).slice(0, JOB_LOG_NAME_MAX),
-        text: (await mask(step.text)).slice(-JOB_LOG_STEP_MAX),
-      });
-    return { ...log, steps };
-  });
-}
-
 /** What GitHub refused, and what gives it: a log needs more than being able to see that the job failed. */
 async function refusedLog(deps: CiRouteDeps, scope: CiScope): Promise<string> {
   const login = (await deps.accounts.list()).find(account => account.id === scope.account)?.login;
@@ -112,7 +85,7 @@ export const jobLogHandler =
     const scope = await scopeOf(deps, params);
     const key = `${scope.project}|${scope.account}|${scope.repo.owner}/${scope.repo.name}|${jobId}`;
     const kept = cache.get(key);
-    if (kept !== undefined) return await masked(kept, deps.redaction);
+    if (kept !== undefined) return await maskedLog(kept, deps.redaction);
     const job = await deps.reader.job(scope, jobId);
     if (!job.ok) return failWith(job.error);
     let fetched: Awaited<ReturnType<CiRouteDeps['accounts']['jobLog']>>;
@@ -146,5 +119,5 @@ export const jobLogHandler =
       totalBytes: fetched.totalBytes,
     };
     if (job.value.status === 'completed') cache.put(key, log, generation);
-    return await masked(log, deps.redaction);
+    return await maskedLog(log, deps.redaction);
   };

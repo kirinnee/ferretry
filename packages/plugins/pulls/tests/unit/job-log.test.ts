@@ -261,6 +261,32 @@ describe('GET …/jobs/:jobId/log', () => {
     expect(long.steps[1]?.text.endsWith('exit code 1.')).toBe(true);
   });
 
+  test('a step’s name is masked whole and cut after: a value that stands across the cut is hidden too', async () => {
+    const github = new FakeGithub();
+    github.set('/repos/octo/hello/actions/jobs/55', { ...job({ conclusion: 'failure' }), steps: [] });
+    const hidden = 'the green door by the pond';
+    const lead = 'x'.repeat(490);
+    const host = await boot(
+      github,
+      async () => ({
+        text: [stamp(1, `##[group]${lead}${hidden}`), stamp(2, 'ran'), stamp(3, '##[error]no')].join('\n'),
+        truncated: false,
+        endMissing: false,
+        totalBytes: 1,
+      }),
+      false,
+      {
+        redaction: {
+          read: async fn => await fn({ text: (text: string) => text.replaceAll(hidden, '[secret:PUMP]') } as never),
+        },
+      },
+    );
+    const log = CiJobLogSchema.parse((await host.request('GET', path(55), { as: owner() })).json());
+    const name = log.steps.find(step => step.name.startsWith('xxx'))?.name;
+    expect(name).toBe(`${lead}[secret:P`.slice(0, 500));
+    expect(JSON.stringify(log)).not.toContain('the green');
+  });
+
   test('a masker that cannot answer refuses the log', async () => {
     const github = new FakeGithub();
     github.set('/repos/octo/hello/actions/jobs/55', job({ conclusion: 'failure' }));
