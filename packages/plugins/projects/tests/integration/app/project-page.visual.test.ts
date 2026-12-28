@@ -59,7 +59,7 @@ const VIEWS: Readonly<Record<string, { query: string; ready: string; says: strin
   overview: { query: 'tab=overview', ready: '[data-project-needs]', says: 'Ferrets' },
   board: { query: 'tab=board', ready: '[data-project-tabpanel="board"] section', says: 'Fix the flaky retry' },
   prs: { query: 'tab=prs', ready: '[data-project-tabpanel="prs"] section', says: 'PRs & CI' },
-  ferrets: { query: 'tab=ferrets', ready: '[data-project-agents="ready"]', says: 'hayden' },
+  ferrets: { query: 'tab=ferrets', ready: '[data-project-agents="ready"]', says: 'Hayden' },
   files: { query: 'tab=files', ready: '[data-project-tabpanel="files"] section', says: 'Files' },
   ci: { query: 'tab=ci', ready: '[data-project-tabpanel="ci"] section', says: 'CI' },
   'old-runs': { query: 'tab=runs', ready: '[data-project-tabpanel="ci"] section', says: 'CI' },
