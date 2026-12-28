@@ -76,6 +76,12 @@ describe('the checks of a pull request, read through Pulls', () => {
     expect(await refusal(rig())).toBeUndefined();
   });
 
+  test('with reading OFF in the settings the start is refused and GitHub is not asked at all', async () => {
+    const r = rig({ setting: 'off' });
+    expect(await r.reader.refusal?.('acme/oak#12', LEAD)).toBe('reading GitHub is off in the settings');
+    expect(r.asked).toEqual([]);
+  });
+
   test('a read that is not whole (Pulls says unknown: another repository, no account, a cut list) is an error, never a change', async () => {
     expect((await read(rig({ runs: { kind: 'unknown', why: 'x' } }))).ok).toBe(false);
   });
