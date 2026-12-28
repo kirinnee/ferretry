@@ -1,7 +1,6 @@
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
 import {
   isUsableBranch,
-  JOB_LOG_NAME_MAX,
   MAX_CI_CHECKS,
   newestPerCheck,
   PULLS_CODES,
@@ -20,7 +19,6 @@ export interface CiRunsPortDeps {
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
-const bounded = (name: string): string => name.slice(0, JOB_LOG_NAME_MAX);
 const unknown = (why: string): CiRunsRead => ({ kind: 'unknown', why });
 
 /** A failed read as one sentence: a pause says so (the budget is shared), anything else says GitHub did not answer. */
@@ -71,15 +69,7 @@ export const ciRunsPort = (deps: CiRunsPortDeps): Pick<PullsApi, 'ciRuns'> => {
         }
         const runs = await reader.runs(scope, sha);
         if (!runs.ok) return failed('run list', runs.error);
-        // The reader keeps names whole for the masker of the routes; this answer goes to another plugin and is bounded here.
-        const checks = newestPerCheck(
-          runs.value.map(run => ({
-            ...run,
-            name: bounded(run.name),
-            jobs: run.jobs.map(job => ({ ...job, name: bounded(job.name) })),
-          })),
-          deps.nowMs(),
-        );
+        const checks = newestPerCheck(runs.value, deps.nowMs());
         if (checks.length > MAX_CI_CHECKS)
           return unknown(`the head has more than ${MAX_CI_CHECKS} checks, more than this reads`);
         return { kind: 'read', sha, checks };

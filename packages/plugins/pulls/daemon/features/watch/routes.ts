@@ -3,7 +3,6 @@ import { rawAnswer, serveEndpoints } from '@ferretry/kernel/manifest';
 import type { GitAccount } from '@ferretry/plugin-git-accounts/contract';
 import { ProjectIdSchema, type ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
-  linkNames,
   PULLS_CODES,
   settingsOf,
   WatchEndpoints,
@@ -52,12 +51,6 @@ export interface WatchRouteDeps {
 export function watchRoutes(deps: WatchRouteDeps) {
   return serveEndpoints(WatchEndpoints, {
     overview: async ({ call }) => await deps.service.overview(readOptions(call)),
-
-    // Passive: a link on a screen is no reason to look at GitHub sooner.
-    names: async ({ params }) => {
-      const { projects } = await deps.service.overview({ passive: true });
-      return linkNames(projects.find(view => view.project === params.project));
-    },
 
     patch: async ({ params, body: patch }) => {
       const id = WatchProjectIdSchema.safeParse(params.project);

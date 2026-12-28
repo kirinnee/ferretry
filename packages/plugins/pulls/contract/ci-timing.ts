@@ -60,6 +60,8 @@ export interface CheckRunInput {
   readonly htmlUrl: string | null;
 }
 
+const NAME_MAX = 500;
+
 /** The instant (ms) GitHub's text names, or `undefined` for "not yet" or text that is not a date. */
 const at = (text: string | null | undefined): number | undefined => {
   if (text === null || text === undefined || text === '') return undefined;
@@ -67,6 +69,7 @@ const at = (text: string | null | undefined): number | undefined => {
   return Number.isFinite(parsed) ? parsed : undefined;
 };
 const iso = (ms: number): string => new Date(ms).toISOString();
+const clip = (name: string): string => (name.length > NAME_MAX ? name.slice(0, NAME_MAX) : name);
 
 /**
  * GitHub's `status` + `conclusion` pair as one word. A status that is not `completed` has not finished (`in_progress`
@@ -102,7 +105,7 @@ interface Bounds {
 
 function buildStep(step: ActionsStepInput, job: Bounds | undefined, nowMs: number): CiStep {
   const status = foldStatus(step.status, step.conclusion);
-  const base = { name: step.name, number: step.number, status };
+  const base = { name: clip(step.name), number: step.number, status };
   const start = at(step.startedAt);
   if (status === 'skipped' || status === 'queued' || start === undefined) return base;
   const done = at(step.completedAt);
@@ -152,7 +155,7 @@ function buildJob(job: ActionsJobInput, base: number, nowMs: number, settledMs: 
       : Math.max(0, (done ?? (isFinal(status) || runFinal ? settledMs : nowMs)) - base);
   return {
     id: job.id,
-    name: job.name,
+    name: clip(job.name),
     status,
     queuedMs,
     ...(hasBar && end !== undefined ? { start: iso(started), end: iso(end) } : {}),
@@ -186,7 +189,7 @@ export function buildRun(run: ActionsRunInput, jobs: readonly ActionsJobInput[],
   const queuedMs = Math.max(0, (firstStart ?? end ?? nowMs) - base);
   return {
     id: run.id,
-    name: run.name,
+    name: clip(run.name),
     status,
     trigger: run.event.slice(0, 100),
     attempt: Math.max(1, Math.floor(run.runAttempt)),
@@ -212,7 +215,7 @@ export function buildCheckRun(check: CheckRunInput, headSha: string, nowMs: numb
   const end = live ? undefined : Math.max(base, done ?? base);
   return {
     id: check.id,
-    name: check.name,
+    name: clip(check.name),
     status,
     trigger: 'check',
     attempt: 1,
