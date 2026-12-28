@@ -90,6 +90,22 @@ describe('every ferret’s launch gets the shim, and never a token', () => {
     ] satisfies LaunchPart[]);
   });
 
+  test('a computer without gh: a ferret in a linked folder is told so at the start, one elsewhere is not', async () => {
+    const start = async (linked: boolean) =>
+      await ghShimLaunchParts(
+        async () => folders,
+        async () => linked,
+        async () => folders.paneConfig,
+        async () => 'gh is missing on this computer.',
+      ).parts(spec);
+    expect((await start(true)).at(-1)).toEqual({
+      kind: 'instruction',
+      id: 'git-accounts-gh-missing',
+      text: 'gh is missing on this computer.',
+    });
+    expect(await start(false)).toHaveLength(2);
+  });
+
   test('no GitHub token name and no PATH/HOME in the env it contributes; the sentence says what is refused', async () => {
     const parts = await ghShimLaunchParts(
       async () => folders,

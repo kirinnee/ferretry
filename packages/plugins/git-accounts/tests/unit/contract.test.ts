@@ -229,6 +229,7 @@ describe('git-accounts manifest', () => {
       'GET /v1/git-accounts/:provider/device/:flowId',
       'GET /v1/git-accounts/gh-acts',
       'GET /v1/git-accounts/gh-leaves',
+      'GET /v1/git-accounts/gh-program',
       'GET /v1/git-accounts/merge-consent/:project',
       'GET /v1/git-accounts/merge-grants',
       'GET /v1/git-accounts/project-keys',

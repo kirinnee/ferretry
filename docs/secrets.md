@@ -4079,6 +4079,13 @@ the launch refuses too. A successful repair supplies:
   shared kernel identity-bound removal work (K1); the separate managed scopes alone do not close them.
 - **One instruction**: `gh` here is Ferretry's; it acts as the linked account; it refuses `auth`, `config`, extensions,
   aliases, codespaces and commands that check out or clone; use `git`.
+- **A computer without `gh` says so once.** The setup ticks `gh` by itself. Where a project is linked and there is none, the owner gets ONE
+  item for the computer ("Install gh on …?", `features/gh-missing/`): looked for at the daemon's start, when a project is linked, when a
+  ferret starts in a linked project and when its `gh` finds none. Its press opens Settings, Computer tools; the same press stands on the
+  project's GitHub settings under the linked account (`GET /v1/git-accounts/gh-program`, `fleet.use`, a person's). It closes by itself when
+  `gh` is there. An item the owner closes stays closed until one more project is linked. The ferret reads one line, at its start and as the
+  refusal: `gh` is missing, whether the person was asked or said no, do not install it, use git meanwhile. A `gh` in a folder outside the
+  fixed list (`/snap/bin`, `~/.local/bin`) is named with its folder, and the setup counts it as not installed.
 
 **The pane never holds a token.** The part sets no `GH_TOKEN`, `GITHUB_TOKEN` or `GH_ENTERPRISE_TOKEN`, and the launch
 refuses any `pane-env` part that names one (or `PATH`, `HOME`, a harness home, any `FY_*`, a `${secret…}` value). The
@@ -4114,7 +4121,8 @@ after the first `--` is passed byte for byte. It waits for the daemon's own budg
 `pr checks --watch`, plus a margin), not the CLI's default 60 s.
 
 **Which `gh` gets a token.** The daemon never starts `gh` by bare name. Both `gh` and `git` are selected in fixed order:
-`/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, the owner's `~/.nix-profile/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, Ferretry's own Nix profile
+`~/.local/share/ferretry/nix/now/bin` (only for the daemon of the default home), the owner's `~/.nix-profile/bin`,
 `/etc/profiles/per-user/<OS username>/bin`, `/nix/var/nix/profiles/default/bin`, `/run/current-system/sw/bin`, then
 `/usr/bin` and `/bin`. Arbitrary pane/daemon PATH entries do not enter that list. Canonical Homebrew/Linuxbrew targets
 must stay in the fixed prefix's bin or the matching gh/git Cellar package; Nix profile links must resolve into the store.

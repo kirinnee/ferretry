@@ -29,9 +29,8 @@ import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
 import { AskPasses } from './features/gh-ask/passes.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
 import { mergeOrderVia } from './features/gh-run/merge-order.ts';
-import { ghLocator } from './lib/gh-locator.ts';
+import { ghMissing } from './features/gh-missing/wire.ts';
 import { programLocator } from './lib/program-locator.ts';
-import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
@@ -176,6 +175,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       // them when an account goes. Neither holds a token.
       const keys: { service?: ProjectKeyService; gpg?: GpgKeyService } = {};
       const passes = new AskPasses();
+      const hostGh = ghMissing(kernel, locatorPorts, asks, projects); // which `gh` runs, and the one item when there is none
       const service = new GitAccountsService(
         book,
         http,
@@ -197,7 +197,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           return [...keysLeft, ...hooksLeft];
         },
         // The `gh` that gets a token is the real one: never a file in the state home, even if the daemon's own PATH names the shim folder.
-        ghLocator(locatorPorts),
+        hostGh.program,
         (id, work) => locks.run(id, work),
         () => ghRulesFrom(kernel.config),
         passes,
@@ -273,7 +273,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         poke: async request => await pulls.current()?.poke(request),
         // Pulls is the one reader of the board's waits; without it a Board that is there is "unknown", never "free".
         mergeOrder: mergeOrderVia({ pulls: () => pulls.current(), board: () => board.current() }),
-        help: args => service.help(args),
+        help: (args, forFerret) => service.help(args, forFerret),
         holdsSecret: async text => await kernel.redaction.read(async scope => scope.text(text) !== text),
         audit: async draft => await needs.gate.audit(draft),
       });
@@ -308,6 +308,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         reconcile();
         backup.changed();
         void closedPushes();
+        void hostGh.projectsMoved();
       };
       return {
         routes: {
@@ -325,6 +326,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
           ...repositoryAndCopyRoutes(repositories, kernel, service, keyService, projects, needs.gate),
           ...ghRoutes(gh, kernel.config),
+          ...hostGh.routes,
           ...gitSshRoutes(ssh),
           ...merge.routes,
           ...mergeConsentRoutes({
@@ -359,7 +361,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             },
             {
               id: 'git-accounts-gh',
-              item: ghShimLaunchParts(shimFolders, folderWantsGithub(folderDeps), () =>
+              item: hostGh.launchParts(shimFolders, folderWantsGithub(folderDeps), () =>
                 closeGhConfig(shimFolder, kernel.log),
               ),
             },
@@ -383,6 +385,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         beforeListen: async () => {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
+          void hostGh.start();
           // Always started; the test hook only watches it.
           // What GitHub last refused is known before the accounts are listed: a recorded sign-out stands, and its notice
           // matches the books. A failure here is said and never stops the keys coming back.

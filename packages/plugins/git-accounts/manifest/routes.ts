@@ -279,6 +279,14 @@ export const GIT_ACCOUNT_ROUTES = [
       none: 'row names and their words (Off, Ask me, On), an etag and sentences about what waits; never a token or a key',
     },
   }),
+  route('GET /v1/git-accounts/gh-program', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    audit: { skip: 'a read of whether one program is on this computer' },
+    guard: { none: 'whether gh is on this computer, and the folder of one that Ferretry does not use' },
+  }),
   route('GET /v1/git-accounts/gh-leaves', {
     minimum: 'operator',
     caller: 'person',

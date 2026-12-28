@@ -12,6 +12,7 @@
  * - `accounts` → `ask:sign-in-approval` (its cards are read from the key by Accounts' own renderer).
  * - `vault` → `ask:input`: the owner of input requests draws the form; where Vault is not installed an input card shows its
  *   words and the answer row only.
+ * - `git-accounts` → `ask:git-accounts`: the press "Install gh" in its one item about a missing `gh`, over the ordinary Done and Snooze.
  * - `mcp` → `ask:overnight-sign-ins`: supplemental rows; Agenda keeps its ordinary Done, Skip and Snooze controls. Within raiser
  *   `mcp` and only there, the raise key chooses the SLOT: a key of the repository-files approval (`mcp.repo-files:`) is drawn in the
  *   `plan` slot, which replaces the generic answer row (its Approve and Reject would approve nothing: the approval is MCP's own
@@ -42,6 +43,7 @@ const RENDERERS: Readonly<Record<string, { readonly key: string; readonly slot: 
   vault: { key: INPUT_RENDERER, slot: 'input' },
   mcp: { key: 'ask:overnight-sign-ins', slot: 'details' },
   loops: { key: 'ask:loops', slot: 'plan' },
+  'git-accounts': { key: 'ask:git-accounts', slot: 'details' },
 };
 
 /** The raise-key prefix of MCP's repository-files approval asks (`mcp.repo-files:<hash>`). */
@@ -52,6 +54,9 @@ const MCP_EVENING_PREFIX = 'mcp.evening:';
 
 /** The raise-key prefix of Accounts' "link a site to a browser identity again" ask (accounts/contract/sign-in-approval-keys.ts `identityRelinkKey`). */
 const ACCOUNTS_RELINK_PREFIX = 'accounts.identity-relink:';
+
+/** The raise key of Git accounts' one item about a missing `gh`; its other asks have no card. */
+const GIT_ACCOUNTS_NO_GH_KEY = 'git-accounts.no-gh';
 
 /** The raise-key prefixes of Loops' own cards (a watch waiting for approval, a stopped loop): only these get a card, every other Loops key keeps the ordinary buttons. */
 const LOOPS_CARD_PREFIXES = ['loops.watch:', 'loops.held:'] as const;
@@ -73,6 +78,7 @@ const slotFor = (
   // Accounts' link-again ask is informational: the list says Open, so its page keeps the ordinary Approve, Reject and Not needed beside the card.
   if (raiser === 'accounts' && raiseKey.startsWith(ACCOUNTS_RELINK_PREFIX)) return 'details';
   if (raiser === 'loops') return LOOPS_CARD_PREFIXES.some(prefix => raiseKey.startsWith(prefix)) ? 'plan' : undefined;
+  if (raiser === 'git-accounts') return raiseKey === GIT_ACCOUNTS_NO_GH_KEY ? slot : undefined;
   if (raiser !== 'mcp') return slot;
   if (raiseKey.startsWith(MCP_REPO_FILES_PREFIX)) return 'plan';
   return raiseKey.startsWith(MCP_EVENING_PREFIX) ? slot : undefined;

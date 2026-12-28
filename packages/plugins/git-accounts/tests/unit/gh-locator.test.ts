@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import { ghLocator } from '../../daemon/lib/gh-locator.ts';
+import { ghLocator, ghSight } from '../../daemon/lib/gh-locator.ts';
 import { testClient } from './run-folder.ts';
 import { userInfo } from 'node:os';
 
@@ -57,6 +57,63 @@ describe('which gh runs with a token', () => {
       expect((await run()).program).toBe('/nix/store/fixed-profile/bin/gh');
     }
   });
+  test('Ferretry’s own Nix folder counts for the daemon of the default home, and for no other', async () => {
+    const own = '/home/synthetic/.local/share/ferretry/nix/now/bin';
+    const at = (home: string | undefined) =>
+      ghLocator({
+        home: () => '/home/synthetic',
+        daemonPath: () => '/usr/bin',
+        which: async (name, options) => (options.directories.includes(own) ? `${own}/${name}` : undefined),
+        stateHomeHolding: async path => (path === '/home/synthetic/.ferretry' ? home : undefined),
+        bindProgram: async named => testClient(`/nix/store/setup/bin/${named.split('/').at(-1)}`),
+      })();
+    expect((await at('/home/synthetic/.ferretry')).program).toBe('/nix/store/setup/bin/gh');
+    await expect(at(undefined)).rejects.toThrow('no gh program was found');
+  });
+
+  test('gh --jq takes a jq of the Nix store once the kernel has bound it, and refuses one it has not', async () => {
+    const formatter = async (bound: boolean, program = '/nix/store/made-up-jq/bin/jq') => {
+      const launch = await ghLocator({
+        home: () => '/home/synthetic',
+        daemonPath: () => '/usr/bin',
+        which: async name => (name === 'gojq' ? undefined : `/home/synthetic/.nix-profile/bin/${name}`),
+        stateHomeHolding: async () => undefined,
+        bindProgram: async named =>
+          named.endsWith('/jq')
+            ? bound
+              ? testClient(program)
+              : undefined
+            : testClient(`/nix/store/made-up/bin/${named.split('/').at(-1)}`),
+      })();
+      return await launch.formatter();
+    };
+    expect((await formatter(true)).program).toBe('/nix/store/made-up-jq/bin/jq');
+    await expect(formatter(false)).rejects.toThrow('Leave --jq out');
+    // A link in the profile that leads out of the store, and a file of another name in it.
+    await expect(formatter(true, '/home/synthetic/bin/jq')).rejects.toThrow('Leave --jq out');
+    await expect(formatter(true, '/nix/store/made-up-jq/bin/other')).rejects.toThrow('Leave --jq out');
+  });
+
+  test('the look names the folder of a gh that is there and not used; what it cannot tell it does not call missing', async () => {
+    const look = (
+      which: () => Promise<string | undefined>,
+      held: (path: string) => string | undefined = () => undefined,
+    ) =>
+      ghSight({
+        home: () => '/home/synthetic',
+        daemonPath: () => '/snap/bin',
+        which,
+        stateHomeHolding: async path => held(path),
+        bindProgram: async program => testClient(program),
+      })();
+    expect(await look(async () => '/usr/bin/gh')).toEqual({ here: true });
+    expect(await look(async () => '/snap/bin/gh')).toEqual({ here: false, elsewhere: '/snap/bin' });
+    expect(await look(async () => undefined)).toEqual({ here: false });
+    // Ferretry's own shim, found by the daemon's PATH, is no gh of this computer.
+    expect(await look(async () => `${HOME}/shims/gh`, inHome)).toEqual({ here: false });
+    expect(await look(async () => Promise.reject(new Error('disk')))).toBeUndefined();
+  });
+
   test('S3: a Nix profile must resolve into the Nix store', async () => {
     const run = ghLocator({
       home: () => '/home/synthetic',

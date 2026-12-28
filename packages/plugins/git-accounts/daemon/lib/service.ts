@@ -73,7 +73,7 @@ export class GitAccountsService {
      */
     private readonly beforeForget: (id: GitAccountId) => Promise<readonly string[]>,
     /** The identity-bound `gh`, its verifier and fixed child PATH (`gh-locator.ts`), or a refusal. */
-    private readonly ghProgram: () => Promise<GhLaunch>,
+    private readonly ghProgram: (forFerret: boolean) => Promise<GhLaunch>,
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
     /** The rules a FERRET's `gh` is judged by, read from the config file in effect at each call (never cached, never from a request). */
     private readonly rules: () => GhRules,
@@ -316,10 +316,10 @@ export class GitAccountsService {
   }
 
   /** Local documentation needs neither an account nor a token. */
-  async help(args: readonly string[]): Promise<GitRunResult> {
+  async help(args: readonly string[], forFerret = false): Promise<GitRunResult> {
     if (ghHelpArgs(args) === undefined)
       throw new ApiError(403, 'Only gh help or --version runs without an account.', GIT_ACCOUNT_CODES.invalidRequest);
-    return this.#run(undefined, { program: 'gh', args, forFerret: false });
+    return this.#run(undefined, { program: 'gh', args, forFerret });
   }
 
   /** A ferret's rules are read now, with the rows a yes opened; the person's own `fy gh` keeps the start values. */
@@ -335,7 +335,7 @@ export class GitAccountsService {
     if (help === undefined)
       checkGhArgs(argv, this.#rulesFor(spec, this.passes.rowsOf(spec.pass, id, spec.args)), spec.forFerret);
     // Which program runs is settled BEFORE the token is read: a `gh` that cannot be trusted never sees one.
-    const launch = await this.ghProgram();
+    const launch = await this.ghProgram(spec.forFerret === true);
     const { program, path, verify } = launch;
     const formatter = filter === undefined ? undefined : await launch.formatter();
     const token = help !== undefined || id === undefined ? undefined : await this.#tokenOf(id);

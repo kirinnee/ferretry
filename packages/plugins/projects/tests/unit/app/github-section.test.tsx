@@ -152,6 +152,18 @@ describe('the GitHub step body', () => {
     await mounted.unmount();
   });
 
+  it('says under a linked account what Git accounts knows of a missing gh, at the moment it is linked and not before', async () => {
+    const provided = { ...card([]), ghMissing: () => <p data-fake-gh="">gh is missing</p> };
+    const { mounted } = await open({ [SET_ACCOUNTS]: { ...ANSWERED, accounts: ['acc_2'] } }, { provided });
+    await listed(mounted);
+    await pick(mounted, 'acc_2');
+    expect(mounted.container.querySelector('[data-fake-gh]')).toBeNull();
+    await press(button(mounted, 'Use this account'));
+    await settled(mounted, c => c.querySelector('[data-github-linked]') !== null, 'the link');
+    expect(mounted.container.querySelector('[data-fake-gh]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
   it('keeps a save in flight when a connection finishes meanwhile, and says the account the daemon saved', async () => {
     let connected = false;
     let release: (answer: unknown) => void = () => undefined;

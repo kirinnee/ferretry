@@ -99,7 +99,7 @@ export interface GhRunnerDeps {
   readonly consent: Pick<MergeConsent, 'decide' | 'dispatch' | 'verify' | 'refusal'>;
   /** The person's yes to a command whose row stands at Ask me. */
   readonly asking: Pick<GhAsk, 'decide' | 'spend' | 'own'>;
-  readonly help: (args: readonly string[]) => Promise<GitRunResult>;
+  readonly help: (args: readonly string[], forFerret: boolean) => Promise<GitRunResult>;
   /** The registered projects; empty when Projects is not there. */
   readonly projects: () => Promise<readonly ProjectInfo[]>;
   /** A ferret's own work folder (real path, as Ferrets resolves it); `undefined` when it cannot be placed. */
@@ -190,7 +190,7 @@ export class GhRunner {
     if (help !== undefined) {
       return this.#limited(caller, 'help', undefined, async () => {
         try {
-          const result = await this.deps.help(help);
+          const result = await this.deps.help(help, caller.ferret !== undefined);
           await this.#record(caller, result.exitCode === 0 ? 'succeeded' : 'failed', {
             command: 'help',
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),

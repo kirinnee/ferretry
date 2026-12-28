@@ -4,7 +4,7 @@ import { BoardPort } from '@ferretry/plugin-board/contract';
 import { LoopsPort } from '@ferretry/plugin-loops/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { definePlugin, panel, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, renderer, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AccountsGitView, GIT_VIEW_KEY, SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { AccessPort } from './contract/others.ts';
@@ -146,6 +146,8 @@ export default definePlugin({
   },
 
   ui: {
+    // The press in the one item "Install gh on …?" (Agenda draws it by the raiser).
+    renderers: [renderer('ask', { source: 'git-accounts' })],
     settings: [
       settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 }),
       settingsTab('github', { icon: 'git-pull-request', group: 'sites', label: 'GitHub', order: 44 }),

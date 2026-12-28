@@ -21,10 +21,11 @@ import {
 import type { CallStanding, PathsPort, SpawnOptions, SpawnResult } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import { GhRunAnswerSchema, GhRunRequestSchema, NO_SECRET_FIELDS, START_RULES } from '../../contract/index.ts';
+import { ProjectAccountsChanged } from '@ferretry/plugin-projects/contract';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
 import { unusedAsking } from '../support/unused-asking.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
@@ -1088,6 +1089,77 @@ describe('G21b tokenless formatting and help', () => {
       expect(world.calls).toHaveLength(0);
     });
   }
+});
+
+describe('a computer without gh', () => {
+  const without = { where: { path: '/usr/bin', executables: [] } };
+
+  test('a linked project asks the person once, and the ferret’s gh says so, --version too', async () => {
+    const asks = new StubAsksV2(new StubAsksV2Store(), 'git-accounts');
+    let ferret = false;
+    const world = await boot({
+      ...without,
+      asks,
+      projects: [linked('/w')],
+      ferretFolders: { f1: '/w' },
+      standing: () => (ferret ? ferretStanding('f1' as never) : ownerStanding()),
+    });
+    const said =
+      'gh is missing on this computer. The person has been asked to install it. Do not install it yourself; use git meanwhile.';
+    ferret = true;
+    expect((await world.gh(['pr', 'list'], '/w')).json()).toEqual({ refused: said });
+    expect((await world.gh(['--version'], '/w')).json()).toEqual({ refused: said });
+    expect(world.calls).toEqual([]);
+    const { rows } = await asks.find({ keyPrefix: 'git-accounts.', state: ['open'], limit: 10 });
+    expect(rows.map(row => row.title)).toEqual([expect.stringMatching(/^Install gh on .+\?$/u)]);
+    ferret = false;
+    expect((await world.gh(['pr', 'list'], '/w')).json()).toEqual({
+      refused: 'gh is missing on this computer. Settings, Computer tools installs it.',
+    });
+    expect((await world.request('GET', '/v1/git-accounts/gh-program')).json()).toEqual({ state: 'missing' });
+  });
+
+  test('linking a project looks for gh at that moment', async () => {
+    const asks = new StubAsksV2(new StubAsksV2Store(), 'git-accounts');
+    const projects = [linked('/w', { accounts: [] })];
+    const world = await boot({ ...without, asks, projects });
+    const open = async () => (await asks.find({ key: 'git-accounts.no-gh', state: ['open'], limit: 10 })).rows;
+    expect(await open()).toEqual([]);
+    projects[0] = linked('/w');
+    world.host.emit(ProjectAccountsChanged, { id: linked('/w').id as never });
+    for (let turn = 0; turn < 50 && (await open()).length === 0; turn += 1)
+      await new Promise(resolve => setImmediate(resolve));
+    expect(await open()).toHaveLength(1);
+  });
+
+  test('git is what is missing: the refusal names git, and no item is raised for gh', async () => {
+    const world = await boot({
+      projects: [linked('/w')],
+      bindProgram: async path => (path.endsWith('/git') ? undefined : testClient(path)),
+    });
+    expect((await world.gh(['pr', 'list'], '/w')).json()).toEqual({
+      refused: expect.stringContaining('git is not in a trusted'),
+    });
+    expect((await world.request('GET', '/v1/git-accounts/gh-program')).json()).toEqual({ state: 'here' });
+  });
+
+  test('a gh Ferretry does not use is named to the app with its folder; a look that fails says unknown', async () => {
+    const seen = async (over: Parameters<typeof boot>[0]) =>
+      (await (await boot(over)).request('GET', '/v1/git-accounts/gh-program')).json();
+    expect(await seen({ where: { path: '/snap/bin', executables: ['/snap/bin/gh'] } })).toEqual({
+      state: 'missing',
+      elsewhere: '/snap/bin',
+    });
+    expect(
+      await seen({
+        where: {
+          held: async () => {
+            throw new Error('fence');
+          },
+        },
+      }),
+    ).toEqual({ state: 'unknown' });
+  });
 });
 
 describe('bounds', () => {

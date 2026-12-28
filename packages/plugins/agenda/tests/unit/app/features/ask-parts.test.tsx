@@ -243,6 +243,16 @@ describe('who draws an ask’s own part', () => {
     expect(askRendererFor({ ...repo, raiser: undefined }, from)).toBeUndefined();
   });
 
+  it('draws the press "Install gh" beside the ordinary buttons of Git accounts’ one item, and nothing in its other asks', () => {
+    const item = { ...full(30), raiser: 'git-accounts', raiseKey: 'git-accounts.no-gh' };
+    expect(askRendererFor(item, from)).toMatchObject({ key: 'ask:git-accounts', slot: 'details' });
+    expect(askFormFor('d1', item, from).planForm).toBeUndefined();
+    const other = { ...item, raiseKey: 'git-accounts.signed-out:github-1:1' };
+    expect(askRendererFor(other, from)).toBeUndefined();
+    // Another plugin's ask with that key is not drawn with this press.
+    expect(askRendererFor({ ...item, raiser: 'agent' }, from)).toBeUndefined();
+  });
+
   it('draws Loops’ card in the plan slot for its watch and stopped-loop items only; every other Loops key keeps the ordinary buttons', () => {
     for (const raiseKey of ['loops.watch:F12:' + 'a'.repeat(64), 'loops.held:F12:g1:3']) {
       const item = { ...full(20), raiser: 'loops', raiseKey };

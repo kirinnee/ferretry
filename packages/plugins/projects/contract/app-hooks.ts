@@ -34,6 +34,8 @@ export interface ProjectsConnectAccount {
   readonly panel: (props: ProjectsConnectAccountProps) => unknown;
   /** The provider confirms its public key record through its own client; Projects has no reverse dependency. */
   readonly projectKeyStatus?: (project: string, accounts: readonly string[]) => Promise<ProjectKeyStatus>;
+  /** Said under a linked account when this computer has no `gh` for its ferrets, with the press that gets it; draws nothing while it has one. */
+  readonly ghMissing?: () => unknown;
 }
 
 export type ProjectKeyStatus =

@@ -21,6 +21,8 @@ export function ghShimLaunchParts(
   folders: () => Promise<GhShimFolders | undefined>,
   needsGithub: (folder: string) => Promise<boolean>,
   closeConfig: () => Promise<string>,
+  /** What a ferret is told when this computer has no `gh` for Ferretry to run; `undefined` while it has one. */
+  missing: () => Promise<string | undefined> = async () => undefined,
 ): LaunchPartSource {
   return {
     required: true,
@@ -33,9 +35,12 @@ export function ghShimLaunchParts(
         if (closed === undefined) throw new LaunchRefusal(GH_SETTINGS_REFUSAL);
         return [{ kind: 'pane-env', plugin: PLUGIN, env: { GH_CONFIG_DIR: closed } }];
       }
+      const gone = (await needsGithub(spec.folder)) ? await missing() : undefined;
       return [
         { kind: 'pane-env', plugin: PLUGIN, env: { GH_CONFIG_DIR: ready.paneConfig }, pathPrepend: [ready.shims] },
         { kind: 'instruction', id: 'git-accounts-gh', text: GH_INSTRUCTION },
+        // Said at the start, so no ferret plans to install it; only where it would use `gh` at all.
+        ...(gone === undefined ? [] : [{ kind: 'instruction' as const, id: 'git-accounts-gh-missing', text: gone }]),
       ];
     },
   };
