@@ -1,5 +1,5 @@
 /**
- * MCP'S REQUEST KIND: how "Sign in again: <server>" joins the one Requests modal Asks owns (owner, 28 Dec 2026: "its login AND perms -- all
+ * MCP'S REQUEST KIND: how "Sign in again: <server>" and "Sign in tonight" join the one Requests modal Asks owns (owner, 28 Dec 2026: "its login AND perms -- all
  * are requests"). A tool server whose sign-in ended or was refused leaves the ferrets without that tool, so the owner is told in the window,
  * not only on a list.
  *
@@ -14,6 +14,7 @@
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import {
   type BackgroundViewProps,
+  DaemonCallError,
   daemonSettingsHref,
   type RequestCard,
   type RequestKind,
@@ -29,9 +30,12 @@ import { Button } from '@ferretry/app/ui';
 export const ASK_LIST_ROUTE = 'GET /v1/agenda/asks';
 export const ASK_ONE_ROUTE = 'GET /v1/agenda/asks/:ask';
 
-/** Who raises the ask, and how its raise key starts (`mcp.sign-in:<server>:<reason>:<sequence>`; the evening ask is a different one). */
+/**
+ * Who raises the asks, and how their raise keys start: `mcp.sign-in:<server>:<reason>:<sequence>` ("Sign in again") and `mcp.evening:<day>` ("Sign in tonight").
+ * The table marks BOTH a Request, so a tap on either goes to the window: both are drawn here, in the same words-and-one-button card.
+ */
 export const SIGN_IN_RAISER = 'mcp';
-export const SIGN_IN_KEY_PREFIX = 'mcp.sign-in:';
+export const SIGN_IN_KEY_PREFIXES: readonly string[] = ['mcp.sign-in:', 'mcp.evening:'];
 
 /** Only the Requests of this machine that are open; rows are read by what they say, never by their words. */
 export const SIGN_IN_LIST_QUERY = { state: 'open', in: 'machine', requests: 'only', limit: '200' } as const;
@@ -76,7 +80,7 @@ export function SignInRequestCard({
       <p className="m-0 min-w-0 break-words text-ui" data-mcp-sign-in-title="">
         {title}
       </p>
-      <p className="m-0 min-w-0 break-words text-cell text-muted" data-mcp-sign-in-why="">
+      <p className="m-0 min-w-0 whitespace-pre-line break-words text-cell text-muted" data-mcp-sign-in-why="">
         {why}
       </p>
       <Button data-mcp-sign-in-open="" onClick={onOpen} type="button">
@@ -85,6 +89,13 @@ export function SignInRequestCard({
     </div>
   );
 }
+
+/** The plugin that serves the Agenda's list does not run on this machine (the client never sent the call). */
+const isPluginPaused = (reason: unknown): boolean =>
+  reason instanceof DaemonCallError && reason.code === 'plugin_paused';
+
+/** The machine answered that this ask is not there (closed and gone meanwhile). */
+const isNoSuchAsk = (reason: unknown): boolean => reason instanceof DaemonCallError && reason.status === 404;
 
 type KindClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
 
@@ -95,20 +106,31 @@ export function mcpSignInKind(client: KindClient, open: () => void): RequestKind
       let page: unknown;
       try {
         page = await client.call(ASK_LIST_ROUTE, { query: SIGN_IN_LIST_QUERY, quiet: true });
-      } catch {
-        // Agenda is off (its list is not served) or the machine would not say: no card, and the machine's own page still lists the row.
-        return [];
+      } catch (reason) {
+        // Agenda is off on this machine (its list is not served): nothing to list, and the machine's own page still draws the row. Any other failure
+        // THROWS: a kind that throws keeps what it last listed, so a hiccup of the line never reads as "all gone" and never opens what was put off.
+        if (isPluginPaused(reason)) return [];
+        throw reason;
       }
-      const read = await Promise.allSettled(
-        mcpRows(page).map(async row => ({
-          row,
-          whole: WholeSchema.parse(await client.call(ASK_ONE_ROUTE, { params: { ask: row.id }, quiet: true })),
-        })),
+      const read = await Promise.all(
+        mcpRows(page).map(async row => {
+          try {
+            return {
+              row,
+              whole: WholeSchema.parse(await client.call(ASK_ONE_ROUTE, { params: { ask: row.id }, quiet: true })),
+            };
+          } catch (reason) {
+            // Only "there is no such ask" drops it (it was closed meanwhile); a read that failed any other way throws, so the window keeps what it had.
+            if (isNoSuchAsk(reason)) return undefined;
+            throw reason;
+          }
+        }),
       );
       return read.flatMap((each): RequestCard[] => {
-        if (each.status !== 'fulfilled') return [];
-        const { row, whole } = each.value;
-        if (whole.state !== 'open' || whole.raiseKey?.startsWith(SIGN_IN_KEY_PREFIX) !== true) return [];
+        if (each === undefined) return [];
+        const { row, whole } = each;
+        if (whole.state !== 'open' || !SIGN_IN_KEY_PREFIXES.some(prefix => whole.raiseKey?.startsWith(prefix) === true))
+          return [];
         return [
           {
             key: row.id,

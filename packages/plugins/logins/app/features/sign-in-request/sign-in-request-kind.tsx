@@ -14,6 +14,7 @@
  */
 import {
   type BackgroundViewProps,
+  DaemonCallError,
   daemonSettingsHref,
   type RequestCard,
   type RequestKind,
@@ -104,6 +105,13 @@ export function LoginRequestCard({
   );
 }
 
+/** The plugin that serves the Agenda's list does not run on this machine (the client never sent the call). */
+const isPluginPaused = (reason: unknown): boolean =>
+  reason instanceof DaemonCallError && reason.code === 'plugin_paused';
+
+/** The machine answered that this ask is not there (closed and gone meanwhile). */
+const isNoSuchAsk = (reason: unknown): boolean => reason instanceof DaemonCallError && reason.status === 404;
+
 type KindClient = Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
 
 /** The kind over one machine's client. `open(login)` goes to Settings › Logins, at that login when one is named. */
@@ -113,18 +121,29 @@ export function loginSignInKind(client: KindClient, open: (login: string | undef
       let page: unknown;
       try {
         page = await client.call(ASK_LIST_ROUTE, { query: SIGN_IN_LIST_QUERY, quiet: true });
-      } catch {
-        return [];
+      } catch (reason) {
+        // Agenda is off on this machine (its list is not served): nothing to list, and the machine's own page still draws the row. Any other failure
+        // THROWS: a kind that throws keeps what it last listed, so a hiccup of the line never reads as "all gone" and never opens what was put off.
+        if (isPluginPaused(reason)) return [];
+        throw reason;
       }
-      const read = await Promise.allSettled(
-        loginRows(page).map(async row => ({
-          row,
-          whole: WholeSchema.parse(await client.call(ASK_ONE_ROUTE, { params: { ask: row.id }, quiet: true })),
-        })),
+      const read = await Promise.all(
+        loginRows(page).map(async row => {
+          try {
+            return {
+              row,
+              whole: WholeSchema.parse(await client.call(ASK_ONE_ROUTE, { params: { ask: row.id }, quiet: true })),
+            };
+          } catch (reason) {
+            // Only "there is no such ask" drops it (it was closed meanwhile); a read that failed any other way throws, so the window keeps what it had.
+            if (isNoSuchAsk(reason)) return undefined;
+            throw reason;
+          }
+        }),
       );
       return read.flatMap((each): RequestCard[] => {
-        if (each.status !== 'fulfilled') return [];
-        const { row, whole } = each.value;
+        if (each === undefined) return [];
+        const { row, whole } = each;
         const card = whole.state === 'open' ? loginCardOf(row, whole.raiseKey) : undefined;
         if (card === undefined) return [];
         return [

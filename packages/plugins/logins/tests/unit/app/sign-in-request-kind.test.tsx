@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
+import { DaemonCallError } from '@ferretry/app';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import {
@@ -29,11 +30,11 @@ const whole = (over: Record<string, unknown> = {}) => ({
 const client = (rows: readonly object[], wholes: Record<string, object>, down = false) => ({
   call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
     if (route === 'GET /v1/agenda/asks') {
-      if (down) throw new Error('plugin paused');
+      if (down) throw new DaemonCallError(0, 'plugin_paused', 'Agenda is off on this daemon.');
       return { rows };
     }
     const found = wholes[init?.params?.ask ?? ''];
-    if (found === undefined) throw new Error('not found');
+    if (found === undefined) throw new DaemonCallError(404, 'not_found', 'no such ask');
     return found;
   },
 });
@@ -106,6 +107,32 @@ describe('login Requests in the window', () => {
       element.props.onOpen();
     }
     expect(calls).toEqual(['claude-4', 'done', undefined, 'done']);
+  });
+
+  it('a hiccup of the line is NOT "nothing is waiting": a failed list throws, so the window keeps what it last listed', async () => {
+    const broke = {
+      call: async (): Promise<unknown> => {
+        throw new DaemonCallError(500, 'internal', 'the list broke');
+      },
+    };
+    await expect(loginSignInKind(broke as never, () => undefined).list()).rejects.toThrow('the list broke');
+  });
+
+  it('one ask that cannot be read throws; only an ask that is no longer there is left out', async () => {
+    const wholes = { A1: whole() };
+    const second = row('A2', 2);
+    const listed = [row('A1', 2), second];
+    const failing = {
+      call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
+        if (route === 'GET /v1/agenda/asks') return { rows: listed };
+        if (init?.params?.ask === 'A1') return wholes.A1;
+        throw new DaemonCallError(500, 'internal', 'the read broke');
+      },
+    };
+    await expect(loginSignInKind(failing as never, () => undefined).list()).rejects.toThrow('the read broke');
+    // A2 is gone (404): left out, A1 still stands.
+    const gone = await loginSignInKind(client(listed, wholes) as never, () => undefined).list();
+    expect(gone.map(card => card.ask)).toEqual(['A1']);
   });
 
   it('lists nothing when Agenda is off', async () => {

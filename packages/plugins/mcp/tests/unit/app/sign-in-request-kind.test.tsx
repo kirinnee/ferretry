@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { RequestCard } from '@ferretry/app';
+import { DaemonCallError } from '@ferretry/app';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { isValidElement, type ReactElement } from 'react';
 import { mcpRows, mcpSignInKind } from '../../../app/features/sign-in-request/sign-in-request-kind.tsx';
@@ -24,11 +25,11 @@ const whole = (over: Record<string, unknown> = {}) => ({
 const client = (rows: readonly object[], wholes: Record<string, object>, down = false) => ({
   call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
     if (route === 'GET /v1/agenda/asks') {
-      if (down) throw new Error('plugin paused');
+      if (down) throw new DaemonCallError(0, 'plugin_paused', 'Agenda is off on this daemon.');
       return { rows };
     }
     const found = wholes[init?.params?.ask ?? ''];
-    if (found === undefined) throw new Error('not found');
+    if (found === undefined) throw new DaemonCallError(404, 'not_found', 'no such ask');
     return found;
   },
 });
@@ -37,7 +38,7 @@ const cards = async (c: ReturnType<typeof client>): Promise<readonly RequestCard
   await mcpSignInKind(c as never, () => undefined).list();
 
 describe('MCP sign-in Requests in the window', () => {
-  it('lists only its own open Request by key; every other row stays on its page', async () => {
+  it('lists its own open Requests by key (sign in again AND sign in tonight, both marked Requests by the table); every other row stays on its page', async () => {
     const list = await cards(
       client(
         [
@@ -45,16 +46,18 @@ describe('MCP sign-in Requests in the window', () => {
           { id: 'A2', raiser: 'mcp', at: AT },
           { id: 'A3', raiser: 'accounts', at: AT },
           { id: 'A4', raiser: 'mcp', at: AT },
+          { id: 'A5', raiser: 'mcp', at: AT },
         ],
         {
           A1: whole(),
-          A2: whole({ raiseKey: 'mcp.evening:2026-12-28' }),
+          A2: whole({ raiseKey: 'mcp.evening:2026-12-28', title: 'Sign in tonight' }),
           A3: whole(),
           A4: whole({ state: 'answered' }),
+          A5: whole({ raiseKey: 'mcp.repo-files:abc' }),
         },
       ),
     );
-    expect(list.map(card => card.ask)).toEqual(['A1']);
+    expect(list.map(card => card.ask)).toEqual(['A1', 'A2']);
     expect(list[0]).toMatchObject({ pending: true, title: 'Sign in again: Linear', version: '3' });
   });
 
@@ -85,6 +88,32 @@ describe('MCP sign-in Requests in the window', () => {
     expect(isValidElement(element)).toBe(true);
     element.props.onOpen();
     expect(calls).toEqual(['open', 'done']);
+  });
+
+  it('a hiccup of the line is NOT "nothing is waiting": a failed list throws, so the window keeps what it last listed', async () => {
+    const broke = {
+      call: async (): Promise<unknown> => {
+        throw new DaemonCallError(500, 'internal', 'the list broke');
+      },
+    };
+    await expect(mcpSignInKind(broke as never, () => undefined).list()).rejects.toThrow('the list broke');
+  });
+
+  it('one ask that cannot be read throws; only an ask that is no longer there is left out', async () => {
+    const wholes = { A1: whole() };
+    const second = { id: 'A2', raiser: 'mcp', at: AT };
+    const listed = [{ id: 'A1', raiser: 'mcp', at: AT }, second];
+    const failing = {
+      call: async (route: string, init?: { params?: { ask?: string } }): Promise<unknown> => {
+        if (route === 'GET /v1/agenda/asks') return { rows: listed };
+        if (init?.params?.ask === 'A1') return wholes.A1;
+        throw new DaemonCallError(500, 'internal', 'the read broke');
+      },
+    };
+    await expect(mcpSignInKind(failing as never, () => undefined).list()).rejects.toThrow('the read broke');
+    // A2 is gone (404): left out, A1 still stands.
+    const gone = await mcpSignInKind(client(listed, wholes) as never, () => undefined).list();
+    expect(gone.map(card => card.ask)).toEqual(['A1']);
   });
 
   it('lists nothing when Agenda is off', async () => {
