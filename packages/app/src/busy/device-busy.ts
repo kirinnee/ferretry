@@ -33,6 +33,12 @@ export function holdDeviceBusy(reason: string): () => void {
 /** Whether something is held now (outside a browser too, for a test or a server render). */
 export const deviceIsBusy = (): boolean => busy;
 
+/** A suite's clean start: whatever another suite of the same process left running holds nothing any more. */
+export const forgetDeviceBusy = (): void => {
+  holds.clear();
+  changed();
+};
+
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);

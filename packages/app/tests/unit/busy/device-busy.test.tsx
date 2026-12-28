@@ -1,7 +1,7 @@
 /** THE DEVICE IS BUSY while a call or a dictation holds it, by count: two holds end one by one. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { deviceIsBusy, holdDeviceBusy, useDeviceBusy } from '../../../src/busy/device-busy.ts';
-import { ensureDom, interact, type Mounted, mount } from '../../../src/testing/index.ts';
+import { ensureDom, forgetDeviceBusy, interact, type Mounted, mount } from '../../../src/testing/index.ts';
 
 ensureDom();
 let view: Mounted | null = null;
@@ -32,6 +32,17 @@ describe('the device busy count', () => {
     first();
     expect(deviceIsBusy()).toBe(true);
     second();
+    expect(deviceIsBusy()).toBe(false);
+  });
+
+  it('starts clean for a suite, and the release of a forgotten hold frees nothing else', () => {
+    const left = holdDeviceBusy('call');
+    forgetDeviceBusy();
+    expect(deviceIsBusy()).toBe(false);
+    const own = holdDeviceBusy('dictation');
+    left();
+    expect(deviceIsBusy()).toBe(true);
+    own();
     expect(deviceIsBusy()).toBe(false);
   });
 
