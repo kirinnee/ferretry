@@ -15,23 +15,40 @@ export interface UnseenLine {
  * compared by its whole source: in doubt the sentence. The patterns are bounded so a hostile text of a million `<!--` is not a quadratic scan.
  */
 const BIG_BLOCK = 100_000;
-const HIDDEN: readonly RegExp[] = [
-  /\]\([^)]{0,1024}\)/gu,
-  /^ {0,3}\[[^\]\n]{1,200}\]:[^\n]{0,1024}$/gmu,
-  /<!--[\s\S]{0,1024}?-->/gu,
-  /<[A-Za-z/][^>]{0,1024}>/gu,
-];
+/** An inline link or picture whose address is PLAIN: no `(`, `)`, `<`, `>`, `\` or space in it, then nothing or a title in double quotes. */
+const LINK = /\]\([^()<>\\\s]{0,1024}(?:\s+"[^"\n]{0,512}")?\)/gu;
+/** A reference link or picture: its label, which names a definition elsewhere. */
+const REFERENCE = /\]\[[^\]\n]{0,200}\]/gu;
+const DEFINITION = /^ {0,3}\[[^\]\n]{1,200}\]:[^\n]{0,1024}$/gmu;
+const COMMENT = /<!--[\s\S]{0,1024}?-->/gu;
+const TAG = /<[A-Za-z/][^>]{0,1024}>/gu;
 const countOf = (text: string, needle: string): number => text.split(needle).length - 1;
+const quotesBalanced = (piece: string): boolean =>
+  (piece.match(/"/gu)?.length ?? 0) % 2 === 0 && (piece.match(/'/gu)?.length ?? 0) % 2 === 0;
 
+/**
+ * The hidden parts of a block, as one string to compare. A piece counts as READ only when it is plain; anything else (an address with a bracket,
+ * `\)` or `<...>` in it, an address of over a thousand characters, a tag with an odd quote, a comment that does not close within a thousand
+ * characters) makes the whole SOURCE the thing compared: in doubt the sentence.
+ */
 export function hiddenOf(source: string): string {
   if (source.length > BIG_BLOCK) return source;
-  const found: string[] = [];
-  for (const pattern of HIDDEN)
-    for (const hit of source.matchAll(pattern)) found.push(hit[0].replace(/\s+/gu, ' ').trim());
-  // A piece the bounded patterns did not take: compare the source itself.
-  const opened = countOf(source, '](') + countOf(source, '<!--');
-  const taken = found.filter(piece => piece.startsWith('](') || piece.startsWith('<!--')).length;
-  if (taken < opened) return source;
+  const links = [...source.matchAll(LINK)].map(hit => hit[0]);
+  const comments = [...source.matchAll(COMMENT)].map(hit => hit[0]);
+  const tags = [...source.matchAll(TAG)].map(hit => hit[0]);
+  const read =
+    links.length === countOf(source, '](') &&
+    comments.length === countOf(source, '<!--') &&
+    tags.length === (source.match(/<[A-Za-z/]/gu)?.length ?? 0) &&
+    tags.every(quotesBalanced);
+  if (!read) return source;
+  const found = [
+    ...links,
+    ...[...source.matchAll(REFERENCE)].map(hit => hit[0]),
+    ...[...source.matchAll(DEFINITION)].map(hit => hit[0]),
+    ...comments,
+    ...tags,
+  ].map(piece => piece.replace(/\s+/gu, ' ').trim());
   return found.sort().join('\u0000');
 }
 
