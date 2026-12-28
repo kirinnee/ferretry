@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   aloneRefusal,
@@ -91,7 +92,7 @@ const post = async (path: string, who: unknown, body: unknown) =>
   await call({ method: 'POST', path, headers: who as never, body: JSON.stringify(body) });
 const item = (ferret: string, extra: Record<string, unknown> = {}) =>
   post('/v1/agendas', agentIn(ferret), {
-    item: {
+    item: itemFile({
       newTopic: 'The gate (topic)',
       title: 'The colour of the gate',
       type: 'choice',
@@ -104,7 +105,7 @@ const item = (ferret: string, extra: Record<string, unknown> = {}) =>
       recommended: 'Green',
       why: 'it hides the dirt',
       ...extra,
-    },
+    }),
   });
 const add = (ferret: string, extra: Record<string, unknown> = {}) =>
   post(`/v1/ferrets/${ferret}/agenda`, agentIn(ferret), {

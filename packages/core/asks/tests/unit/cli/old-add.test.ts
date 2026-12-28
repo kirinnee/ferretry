@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { readConfigText } from '@ferretry/std/yaml';
 import { FILL_IN, namesFile, oldAddRefusal } from '../../../cli/lib/old-add.ts';
@@ -150,13 +151,13 @@ const TYPED: readonly (readonly [name: string, raw: readonly string[], item: Rec
   [
     'a word that only tells',
     ['The badge is blue now', '-k', 'info', '-t', 'Badge'],
-    {
+    itemFile({
       type: 'got-it',
       where: 'The badge is blue now',
       need: 'Press Got it.',
       context: 'not-needed',
       after: 'Nothing more.',
-    },
+    }),
   ],
 ];
 

@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -61,17 +62,18 @@ const PREMISE_SENTENCE =
 const topicBody = (over: Record<string, unknown> = {}) => ({
   topic: { title: 'Fence plans', premise: 'The fence behind the shed.', context: '', tabs: [], ...over },
 });
-const item = (topic: string, title: string, over: Record<string, unknown> = {}) => ({
-  topic,
-  title,
-  type: 'got-it',
-  about: 'Why it matters.',
-  where: 'Where it stands.',
-  need: 'Press Got it.',
-  tabs: 'not-needed',
-  after: 'It will be done.',
-  ...over,
-});
+const item = (topic: string, title: string, over: Record<string, unknown> = {}) =>
+  itemFile({
+    topic,
+    title,
+    type: 'got-it',
+    about: 'Why it matters.',
+    where: 'Where it stands.',
+    need: 'Press Got it.',
+    tabs: 'not-needed',
+    after: 'It will be done.',
+    ...over,
+  });
 const topicOf = async (who: object, title: string, over: Record<string, unknown> = {}): Promise<string> => {
   const made = await send(strict, 'POST', '/v1/topics', who, topicBody({ title, ...over }));
   expect([made.status, made.status === 200 ? '' : textOf(made)]).toEqual([200, '']);

@@ -1,0 +1,111 @@
+/* THE FOLDED PART UNDER AN ITEM (item-below.tsx): Tasks, Links, History, each one quiet line with its number, closed; a press opens it in place. */
+.fy-item-below {
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
+  border-top: 1px solid var(--border, currentColor);
+  font-size: 14px;
+  min-width: 0;
+}
+.fy-item-below__fold {
+  border-bottom: 1px solid var(--border-soft, var(--border, currentColor));
+  min-width: 0;
+}
+.fy-item-below__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--muted, inherit);
+  cursor: pointer;
+}
+.fy-item-below__label {
+  color: var(--fg-soft, inherit);
+  font-weight: 500;
+}
+.fy-item-below__count {
+  font-variant-numeric: tabular-nums;
+}
+/* An arrow at the end that turns when the line is open, so a press is seen to have done something. */
+.fy-item-below__toggle::after {
+  content: '';
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.fy-item-below__toggle[aria-expanded='true']::after {
+  transform: rotate(45deg);
+}
+.fy-item-below__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 12px;
+}
+.fy-item-below__task {
+  min-width: 0;
+}
+
+/* HISTORY: the talk in order of time; the owner's cards as in "Your answer", the ferret's words under its name. */
+.fy-item-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fy-item-talk__entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.fy-item-talk__note {
+  margin: 0;
+  color: var(--muted, inherit);
+}
+.fy-item-talk__ferret {
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--surface-2, transparent);
+}
+.fy-item-talk__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 0 4px;
+  color: var(--muted, inherit);
+  font-size: 12px;
+}
+.fy-item-talk__who {
+  font-weight: 600;
+  color: var(--fg-soft, inherit);
+}
+.fy-item-talk__again,
+.fy-item-talk__chat {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent, inherit);
+  cursor: pointer;
+}
+@media (max-width: 480px) {
+  .fy-item-below {
+    font-size: 15px;
+  }
+}

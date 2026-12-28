@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
@@ -27,7 +28,7 @@ afterAll(async () => await rig.dispose());
 let made = 0;
 const choice = (title: string, need: string) => {
   made += 1;
-  return {
+  return itemFile({
     newTopic: `Gate number ${made}`,
     title,
     type: 'choice',
@@ -41,7 +42,7 @@ const choice = (title: string, need: string) => {
     options: [{ label: 'Green' }, { label: 'Grey' }],
     recommended: 'Green',
     why: 'It fits the hedge.',
-  };
+  });
 };
 const add = async (item: object, who: object = agentIn('need-lead')) =>
   await routes({

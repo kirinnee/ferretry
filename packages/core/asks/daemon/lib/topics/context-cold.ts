@@ -1,12 +1,17 @@
-import { COMMIT_LABEL, type ItemDocument, NOT_NEEDED } from '../../../contract/v2/index.ts';
+import { COMMIT_LABEL, type ItemDocument, needOf, paragraphs } from '../../../contract/v2/index.ts';
 
 /**
- * CAN SOMEBODY WITH NO CLUE READ THIS CONTEXT? (owner point 112). `contextProblem` only sees that a context is missing; this sees that it is
- * POOR, with plain rules and no model call: a program that costs nothing and answers the same way twice. It returns ONE sentence that says what
+ * CAN SOMEBODY WITH NO CLUE READ THIS ITEM? (owner point 112; 2026-12-26: "context should really give the person with NO CLUE what's happening
+ * what's happening here"). The schema only sees that `now` says something before what they do; this sees that it is POOR, with plain rules and no model call: a program that costs nothing and answers the same way twice. It returns ONE sentence that says what
  * is missing, or `undefined` when the item may go. The route sends a poor item back to its ferret ONCE (`SentBack`), then lets it through, so a
  * rule that is wrong costs one more try, never a lost item. What it cannot see: whether the facts are true, or whether the "why now" is a good one.
  */
-type Reading = Pick<ItemDocument, 'type' | 'title' | 'about' | 'need' | 'context' | 'options' | 'urgency' | 'where'>;
+type Reading = Pick<ItemDocument, 'type' | 'title' | 'overview' | 'now' | 'options' | 'urgency'>;
+
+/** What the item says before it says what they do: all of `now` but its last paragraph. */
+const contextOf = (now: string): string => paragraphs(now).slice(0, -1).join('\n\n');
+const askedIn = ({ title, overview, now }: Pick<Reading, 'title' | 'overview' | 'now'>): string =>
+  `${title} ${overview.map(line => line.text).join(' ')} ${needOf(now) ?? ''}`;
 
 /** Words after which a reader who was not there understands nothing: they point at a place only the writer has seen. */
 const POINTS_AWAY =
@@ -123,8 +128,8 @@ const shareOf = (part: Set<string>, whole: Set<string>): number => {
 };
 
 /** Whether this item is never held back: urgent, or about a sign-in or a password. */
-export function neverHeld(item: Pick<Reading, 'urgency' | 'title' | 'need' | 'about'>): boolean {
-  return (item.urgency ?? 0) >= 2 || NEVER_HELD.test(`${item.title} ${item.about} ${item.need}`);
+export function neverHeld(item: Pick<Reading, 'urgency' | 'title' | 'overview' | 'now'>): boolean {
+  return (item.urgency ?? 0) >= 2 || NEVER_HELD.test(askedIn(item));
 }
 
 /**
@@ -149,13 +154,13 @@ function bareReferences(text: string): number {
 }
 
 export function contextTooPoor(item: Reading): string | undefined {
-  const context = item.context;
   if (item.type === 'got-it' || item.options?.some(option => option.label === COMMIT_LABEL)) return undefined;
-  if (context === undefined || context === NOT_NEEDED || neverHeld(item)) return undefined;
+  const context = contextOf(item.now);
+  if (context === '' || neverHeld(item)) return undefined;
   const lines = sentences(context);
   const count = words(context).length;
   const say = (missing: string): string =>
-    `context is too thin for somebody who knows nothing of it: ${missing}. Write it again, or send the same item once more and it goes through (\`fy agenda guide\` shows a good one)`;
+    `now is too thin for somebody who knows nothing of it: ${missing}. Write it again, or send the same item once more and it goes through (\`fy agenda guide\` shows a good one)`;
 
   if (lines.length < 2 || count < 14)
     return say(
@@ -173,7 +178,7 @@ export function contextTooPoor(item: Reading): string | undefined {
     return say(
       `short forms nobody told them (${[...shorts].slice(0, 3).join(', ')}); say what they stand for or leave them out`,
     );
-  const asked = content(`${item.title} ${item.about} ${item.need}`);
+  const asked = content(askedIn(item));
   if (shareOf(content(context), asked) >= 0.75)
     return say('it says again what the question says; write what it is about before the question, and why now');
   if (

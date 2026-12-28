@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
-import { showTaskHere, taskBesideAddress } from '../../../src/shell/panel-reveal.ts';
+import { ownTabOf, showTaskHere, taskBesideAddress } from '../../../src/shell/panel-reveal.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { requestSidePanel } from '../../../src/shell/side-panel-request.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
@@ -81,6 +81,17 @@ describe('a task pressed beside a chat', () => {
     expect([...root.querySelectorAll('[data-phone-chip]')].map(chip => chip.getAttribute('data-phone-chip'))).toEqual([
       'chat',
     ]);
+  });
+
+  test('opens on the tab of it that was asked for, and it is the task’s one tab', async () => {
+    const root = await open();
+    await interact(() => void showTaskHere({ daemon: 'd1', task: 'F12', tab: 'spec' }));
+    await settle();
+    expect(asked(root)).toBe('show-task F12/spec');
+    const panel = { plugin: 'board', id: 'cards-of-ferret' } as Parameters<typeof ownTabOf>[0];
+    expect(ownTabOf(panel, { action: 'show-task', target: 'F12/spec' })).toBe('board.cards-of-ferret:F12');
+    const pulls = { plugin: 'pulls', id: 'project-side' } as Parameters<typeof ownTabOf>[0];
+    expect(ownTabOf(pulls, { action: 'show-pull', target: 'a/b#1' })).toBe('pulls.project-side:a/b#1');
   });
 
   test('is not shown here on a phone, on a page that is no chat, on another machine or without Board', async () => {

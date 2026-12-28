@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 import { findReferences } from '@ferretry/app/references/grammar';
-import { ITEM_WORK_SHOWN } from '@ferretry/core-asks/contract/v2';
+import { ITEM_WORK_SHOWN, itemWords, type OverviewLine } from '@ferretry/core-asks/contract/v2';
 import type { TaskDocument, TaskDocumentNamed } from '../../contract/slots.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
 import type { AgendaRound, AgendaRoundReply } from './agenda-round.ts';
@@ -33,6 +33,11 @@ const TabSchema = z.object({
 
 const PageSchema = z.object({
   type: z.enum(['todo', 'choice', 'form', 'long-form', 'got-it']),
+  overview: z
+    .array(z.object({ label: z.string(), text: z.string() }))
+    .optional()
+    .catch(undefined),
+  // The parts of an item stored before: its words are made of them (`itemWords`).
   need: z.string().optional(),
   basis: z.string().optional(),
   around: z.string().optional(),
@@ -72,13 +77,14 @@ type ItemType = z.infer<typeof PageSchema>['type'];
 /** What the page draws of an item's page. */
 export interface ItemPageView {
   readonly type: ItemType;
-  /** The words of `need`, verbatim; absent when it is left out. */
+  /** The short lines over the tabs, three at most. */
+  readonly overview: readonly OverviewLine[];
+  /** The first tab, whole. */
+  readonly now: string;
+  /** What is needed: the last paragraph of `now`, which the page draws over the answers. Absent on a Got it, which only tells. */
   readonly need?: string | undefined;
-  /** What this is based on and what lies around it: absent when the ferret did not write them. */
-  readonly basis?: string | undefined;
-  readonly around?: string | undefined;
-  /** The ferret's own idea: the owner did not ask for it. */
-  readonly idea?: true | undefined;
+  /** `now` without `need`: what stands above it. */
+  readonly told: string;
   readonly leftOut: ReadonlySet<string>;
   readonly tabs: readonly ItemTab[];
   readonly steps: readonly { readonly id: string; readonly text: string; readonly detail?: string | undefined }[];
@@ -107,6 +113,8 @@ const tabOf = (raw: unknown): ItemTab | undefined => {
   return { kind: 'unknown', id: tab.id, ...(tab.title === undefined ? {} : { title: tab.title }) };
 };
 
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : '');
+
 /** Where one round of a long form keeps what he half-typed: one place a machine, an item and a round. */
 export const itemDraftKey = (daemon: string, id: string, round: number): string => `${daemon}/${id}/item/${round}`;
 
@@ -119,19 +127,29 @@ export const currentRound = (read: Pick<AgendaRound, 'agenda'>): number => read.
  */
 export const itemPageOf = (read: unknown): ItemPageView | undefined => {
   if (typeof read !== 'object' || read === null) return undefined;
-  const raw = (read as { readonly page?: unknown }).page;
+  const { page: raw, agenda } = read as {
+    readonly page?: unknown;
+    readonly agenda?: { readonly premise?: unknown; readonly whereWeAre?: unknown };
+  };
   if (raw === undefined) return undefined;
   const parsed = PageSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   const page = parsed.data;
+  const { overview, now, need } = itemWords({
+    premise: textOf(agenda?.premise),
+    whereWeAre: textOf(agenda?.whereWeAre),
+    page,
+  });
+  // A Got it of today only tells: its last paragraph is a part of the answer. One of before may name a need of its own.
+  const asked = page.type === 'got-it' && page.overview !== undefined ? undefined : need;
   const ticks = page.ticks;
   const steps = new Set((page.steps ?? []).map(step => step.id));
   return {
     type: page.type,
-    need: page.need,
-    basis: page.basis,
-    around: page.around,
-    idea: page.idea,
+    overview,
+    now,
+    need: asked,
+    told: asked !== undefined && now.endsWith(asked) ? now.slice(0, -asked.length).trimEnd() : now,
     leftOut: new Set(page.leftOut),
     tabs: page.tabs.flatMap(tab => tabOf(tab) ?? []),
     steps: page.steps ?? [],
@@ -147,7 +165,7 @@ export const itemPageOf = (read: unknown): ItemPageView | undefined => {
  * WHETHER A PART IS DRAWN, in every place that draws an item: a part named in the page's `leftOut` is not (no heading, no stand-in words
  * the plain version carries for an older app). An agenda with no item page draws every part, as it always did.
  */
-export const partShown = (page: ItemPageView | undefined, part: 'about' | 'where' | 'need' | 'tabs'): boolean =>
+export const partShown = (page: ItemPageView | undefined, part: 'tabs'): boolean =>
   page === undefined || !page.leftOut.has(part);
 
 /** The topic an agenda is on (its `from-topic` tabs are that topic's pages), read from the same body. */
@@ -238,7 +256,7 @@ const tasksNamed = (read: Readonly<Record<string, unknown>>, agenda: Readonly<Re
     agenda.premise,
     agenda.whereWeAre,
     // With a page this holds the text of its tabs.
-    page === undefined ? agenda.context : page.need,
+    page === undefined ? agenda.context : [page.overview, page.need, page.around, page.basis],
     page?.steps,
     page?.sections,
     ...(isRecord(round) ? [round.action, round.after] : []),
