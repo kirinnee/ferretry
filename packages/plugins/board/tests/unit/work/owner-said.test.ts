@@ -14,7 +14,7 @@ type Row = {
   by?: unknown;
   turn?: number;
 };
-const ledger = (rows: readonly Row[]) => {
+const ledger = (rows: readonly Row[], answers: readonly string[] = []) => {
   const sends = rows.map((row, index) => ({
     v: 1,
     sendId: row.sendId ?? `send-${String(index)}`,
@@ -29,6 +29,7 @@ const ledger = (rows: readonly Row[]) => {
         sends: async () => ({ sends }),
         ownerWords: async () => ({ ok: true, value: { v: 1, ferret: 'f1', words } }),
       }) as never,
+    { to: async () => answers },
   );
 };
 const task = (text = 'Show the time first on the small cards'): Task =>
@@ -48,6 +49,24 @@ describe('what the owner wrote about a task', () => {
       { message: 'time', senderKind: 'agent', from: 'h1' },
     ];
     expect(await ledger(both).ownerOn('f1', task())).toEqual([wish]);
+  });
+
+  test('for this task alone: the message it was made from, one that names it, and his answers on an item about it', async () => {
+    const wish = 'On #T20: show the time first on the small cards';
+    const rows = [
+      { message: wish, at: '2026-12-24T10:00:00.000Z' },
+      { message: 'On #T21: make the door wider' },
+      { message: '&F1 goes on #T22' },
+      { message: '&F12 goes on #T23' },
+      { message: '&F1 goes on #T24', senderKind: 'agent', from: 'h1' },
+    ];
+    expect(await ledger(rows, ['Put it on #T25']).ownerFor('f1', task())).toEqual([
+      '&F1 goes on #T22',
+      wish,
+      'Put it on #T25',
+    ]);
+    // Sent while the task was made already: it is the same wish.
+    expect(await ledger([{ message: wish }]).ownerFor('f1', task())).toEqual([wish]);
   });
 
   test('an answer Asks delivered is never his message: its title and its questions are the ferret’s words', async () => {

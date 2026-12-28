@@ -1,6 +1,6 @@
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { type ConversationApi, parseHandoffPointer } from '@ferretry/plugin-conversation/contract';
-import type { Task } from '../../contract/index.ts';
+import { formatTaskRef, type Task } from '../../contract/index.ts';
 import { ownerWordsMatch } from '../lib/board/index.ts';
 import type { OwnerAnswers } from './owner-answers.ts';
 
@@ -92,6 +92,19 @@ export class ConversationLedger {
    * `from`: only what he wrote from then on. Throws when it cannot be read: that is no "he said nothing".
    */
   async ownerOn(ferret: string, task: Task, from?: string): Promise<readonly string[]> {
+    const { later, asked, answered } = await this.read(ferret, task, from);
+    return [...new Set([...[...later, ...asked].map(withoutTitles), ...answered])];
+  }
+
+  /** The same, without what he wrote later about something else: a later message counts when the task was made from it, or when it names the task. */
+  async ownerFor(ferret: string, task: Task): Promise<readonly string[]> {
+    const { later, asked, answered } = await this.read(ferret, task);
+    const names = new RegExp(`${formatTaskRef(task)}(?!\\d)`, 'iu');
+    const its = later.map(withoutTitles).filter(each => names.test(each) || ownerWordsMatch(task.ask.text, [each]));
+    return [...new Set([...its, ...asked.map(withoutTitles), ...answered])];
+  }
+
+  private async read(ferret: string, task: Task, from?: string) {
     const id = FerretIdSchema.parse(ferret);
     const conversation = this.conversation();
     if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
@@ -118,6 +131,6 @@ export class ConversationLedger {
     const asked = (from === undefined ? words : []).filter(
       each => (standsIn(each, his) || !standsIn(each, others)) && ownerWordsMatch(task.ask.text, [each]),
     );
-    return [...new Set([...[...later, ...asked].map(withoutTitles), ...answered])];
+    return { later, asked, answered };
   }
 }

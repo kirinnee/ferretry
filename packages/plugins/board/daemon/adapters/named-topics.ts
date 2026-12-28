@@ -6,8 +6,8 @@ import { allRows } from './asks.ts';
 
 export interface NamedTopicsNeeds {
   readonly asks: Pick<AsksApiV2, 'find' | 'readTopic'>;
-  /** What the OWNER wrote to this ferret about this task, from the stored messages, never from the task's own text. Throws when it cannot be read. */
-  readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
+  /** What the OWNER wrote about THIS task, from the stored messages (`ConversationLedger.ownerFor`), never from the task's own text. Throws when it cannot be read. */
+  readonly ownerFor: (ferret: string, task: Task) => Promise<readonly string[]>;
   /** The projects of the tasks on a topic. */
   readonly projectsOn: (topic: string) => Promise<ReadonlySet<BoardProjectId>>;
   readonly projectOf: (ferret: string) => Promise<BoardProjectId>;
@@ -27,7 +27,7 @@ export class AsksNamedTopics implements NamedTopics {
     );
     const wanted = open.find(row => row.id === topic);
     if (wanted === undefined) return { why: `${topicReference(topic)} is not an open topic you can use` };
-    const messages = await this.needs.ownerOn(ferret, task);
+    const messages = await this.needs.ownerFor(ferret, task);
     const naming = messages.map(message => topicsNamedIn(message, open)).filter(named => named.has(topic));
     if (naming.length === 0) return { why: `the owner's message does not name the topic ${topicReference(topic)}` };
     if (!(await this.isIn(topic, wanted.raiser, task.projectId)))
