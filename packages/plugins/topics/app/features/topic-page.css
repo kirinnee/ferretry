@@ -20,6 +20,16 @@
   flex-direction: column;
   gap: var(--gap-xs);
 }
+/* The title and its small number side by side: the number keeps its place, the title gives way. */
+.fy-topic__headline {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-topic__headline > .fy-topic__title {
+  min-width: 0;
+}
 .fy-topic__title {
   font-size: calc(var(--text-lg) * 1.15);
   line-height: 1.25;

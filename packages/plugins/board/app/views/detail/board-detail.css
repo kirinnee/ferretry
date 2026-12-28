@@ -93,12 +93,10 @@
   line-height: var(--leading-tight);
   overflow-wrap: anywhere;
 }
+/* The small pale number after the title (the shared ItemNumber): a gap before it, and it rides the title's baseline. */
 .fy-board-detail__id {
-  margin-inline-end: var(--gap-xs);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-normal);
+  margin-inline-start: var(--gap-xs);
+  vertical-align: baseline;
 }
 /* The summary: the one line under the title, in the page's ink, a step larger than the sections. */
 .fy-board-detail__summary {

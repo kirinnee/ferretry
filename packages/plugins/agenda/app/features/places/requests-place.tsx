@@ -10,6 +10,7 @@
  */
 
 import { KeyRound, ShieldCheck } from 'lucide-react';
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretOf } from '../../lib/ask-answer.ts';
@@ -17,6 +18,7 @@ import { countLabel, type InboxFilter } from '../../lib/places.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
 import { backAt } from '../../lib/later-times.ts';
+import { ItemNumber } from '../../shell.ts';
 import { menuGesture } from '../agenda/ask-row.tsx';
 import { useRowMenu } from '../agenda/row-menu.tsx';
 import type { RequestsFeed } from './requests-feed.ts';
@@ -54,7 +56,10 @@ export function RequestsPlace({
           {row.type === 'input' ? <KeyRound size={18} /> : <ShieldCheck size={18} />}
         </span>
         <button className="fy-ask-row__open" onClick={() => onRequest(row)} type="button" {...menuGesture(door)}>
-          <span className="fy-ask-row__title">{row.title}</span>
+          <span className="fy-ask-row__head">
+            <span className="fy-ask-row__title">{row.title}</span>
+            <ItemNumber kind="ask" text={askReference(row.id)} />
+          </span>
           <span className="fy-ask-row__meta">
             <span className="fy-ask-row__age" data-request-clock="">
               {quiet(ferretLabel(names, ferretOf(row)), line)}

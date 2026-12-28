@@ -23,7 +23,7 @@ import type { CSSProperties } from 'react';
 import { type BoardSegment, taskSegments, type FerretNames } from '../lib/board-present.ts';
 import type { BoardTaskOf } from '../lib/board-view.ts';
 import { plainPreview } from '../lib/plain-label.ts';
-import { RouteLink } from '@ferretry/app/ui';
+import { ItemNumber, RouteLink } from '@ferretry/app/ui';
 import { BoardIcon } from './board-icons.tsx';
 
 export type BoardDensity = 'page' | 'side';
@@ -105,7 +105,10 @@ export function BoardTask({
         title={preview === '' ? task.title : `${task.title} — ${preview}`}
         to={href}
       >
-        <span className="fy-board-card__title">{task.title}</span>
+        <span className="fy-board-card__head">
+          <span className="fy-board-card__title">{task.title}</span>
+          <ItemNumber kind="task" text={formatTaskRef({ id: task.id })} />
+        </span>
         {task.loopNow === undefined ? null : (
           <span className="fy-board-card__now" data-now="">
             {task.loopNow}

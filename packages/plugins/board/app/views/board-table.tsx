@@ -9,7 +9,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { taskSegments } from '../lib/board-present.ts';
 import type { BoardTaskOf, BoardListRow } from '../lib/board-view.ts';
 import { plainPreview } from '../lib/plain-label.ts';
-import { RouteLink } from '@ferretry/app/ui';
+import { ItemNumber, RouteLink } from '@ferretry/app/ui';
 import { BoardIcon } from './board-icons.tsx';
 import type { BoardTaskEnv } from './board-views.tsx';
 
@@ -88,8 +88,8 @@ function TableRow({ row, env }: RowProps) {
       <div className="fy-board-table__what">
         <div className="fy-board-table__line">
           <RouteLink className="fy-board-table__title" onNavigate={env.onNavigate} to={href}>
-            <span className="fy-board-table__ref">{formatTaskRef({ id: task.id })}</span>{' '}
-            <span className="fy-board-table__title-text">{task.title}</span>
+            <span className="fy-board-table__title-text">{task.title}</span>{' '}
+            <ItemNumber kind="task" text={formatTaskRef({ id: task.id })} />
           </RouteLink>
           {extras.length === 0 ? null : (
             <span className="fy-board-table__extras">

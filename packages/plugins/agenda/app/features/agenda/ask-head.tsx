@@ -5,18 +5,21 @@
 
 import { X } from 'lucide-react';
 import { type ReactNode, useContext, useState } from 'react';
-import { Button } from '../../shell.ts';
+import { Button, ItemNumber, type ItemNumberKind } from '../../shell.ts';
 import { DeckHeadContext } from '../deck/deck-head.ts';
 import { AskSteps } from './ask-steps.tsx';
 
 export function AskHead({
   title,
+  number,
   closeLabel,
   onClose,
   tools,
   whole: shownWhole = false,
 }: {
   readonly title: string;
+  /** The item's number (`^A12`), small and pale after the title; none where the page has no item. */
+  readonly number?: { readonly kind: ItemNumberKind; readonly text: string };
   /** What the X is called to a screen reader: where it goes. */
   readonly closeLabel: string;
   readonly onClose: () => void;
@@ -30,7 +33,7 @@ export function AskHead({
   const whole = pressed ?? shownWhole;
   return (
     <header className="fy-ask-head">
-      <h1 className="fy-ask-page__title">
+      <h1 className="fy-ask-page__title" data-numbered={number === undefined ? undefined : ''}>
         <button
           aria-expanded={whole}
           className="fy-ask-head__title"
@@ -41,6 +44,7 @@ export function AskHead({
         >
           <span className="fy-ask-head__words">{title}</span>
         </button>
+        {number === undefined ? null : <ItemNumber kind={number.kind} text={number.text} />}
       </h1>
       {deck === undefined ? (
         <AskSteps />

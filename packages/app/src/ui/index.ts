@@ -117,6 +117,7 @@ export type { PasteKind } from './paste-judge.ts';
 export * from './install-rows.tsx';
 export * from './install-rows-model.ts';
 export { InTitleBar } from './in-title-bar.tsx';
+export { ItemNumber, type ItemNumberKind } from './item-number.tsx';
 export { SegmentCard, type SegmentCardProps } from './segment-card.tsx';
 export {
   SEGMENTS,

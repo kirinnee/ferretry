@@ -22,6 +22,8 @@ export {
   type PageLineAbout,
   pageLines,
   GroupArrow,
+  ItemNumber,
+  type ItemNumberKind,
   PageGroupList,
   PageTabs,
   pagePanelId,

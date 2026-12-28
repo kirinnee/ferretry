@@ -81,6 +81,16 @@
   line-height: inherit;
   text-align: start;
 }
+/* With its small number the title and the number stand side by side; the title gives way. */
+.fy-ask-page__title[data-numbered] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-ask-page__title[data-numbered] .fy-ask-head__title {
+  width: auto;
+  flex: 1 1 0;
+}
 .fy-ask-head__words {
   display: -webkit-box;
   overflow: hidden;

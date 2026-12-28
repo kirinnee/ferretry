@@ -69,7 +69,7 @@ import {
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
-import { answerEnd, answerTone } from '@ferretry/core-asks/contract/v2';
+import { answerEnd, answerTone, askReference, topicReference } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -1557,7 +1557,18 @@ export function AskPage({
     >
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
       <article className="fy-ask-sheet">
-        <AskHead closeLabel={closeLabel} onClose={onBack} title={title} tools={tools} whole={once.inTitle} />
+        <AskHead
+          closeLabel={closeLabel}
+          number={
+            subject.type === 'topic'
+              ? { kind: 'topic', text: topicReference(subject.id) }
+              : { kind: 'ask', text: askReference(subject.id) }
+          }
+          onClose={onBack}
+          title={title}
+          tools={tools}
+          whole={once.inTitle}
+        />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
           {namesFerret && who !== undefined && !beginsWithName(title, who) ? (

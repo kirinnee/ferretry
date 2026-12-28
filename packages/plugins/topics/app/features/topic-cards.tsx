@@ -8,7 +8,7 @@ import { type TopicCard, topicReference } from '@ferretry/core-asks/contract/v2'
 import { type ReactNode, useState } from 'react';
 import { decisionWords, waitingWords } from '../lib/topic-cards.ts';
 import { changedAgo } from '../lib/topic-model.ts';
-import { TopicMark } from '../shell.ts';
+import { ItemNumber, TopicMark } from '../shell.ts';
 import { type ClosingLine, PlacedLine } from './topic-closing.tsx';
 
 export function TopicCardList({
@@ -54,7 +54,7 @@ export function TopicCardList({
           <span className="fy-topic-card__head">
             <TopicMark size={16} />
             <span className="fy-topic-card__title">{card.title}</span>
-            <span className="fy-topic-card__ref">{topicReference(card.id)}</span>
+            <ItemNumber className="fy-topic-card__ref" kind="topic" text={topicReference(card.id)} />
           </span>
           {card.line === null ? null : (
             <span className="fy-topic-card__line" data-line={card.line.kind}>
