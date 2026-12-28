@@ -361,6 +361,21 @@ const itemAddress = async (title = 'Approve the design: Water the garden'): Prom
   return `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
 };
 
+/** Wide, the list of pages stands at the left of the text, and nothing lies over its search box. */
+const listAtLeft = async (page: Page, what: string): Promise<void> => {
+  const list = page.locator('nav.fy-work-doc__pages');
+  await list.waitFor();
+  const [names, text] = [await list.boundingBox(), await page.locator('.fy-work-doc__main').boundingBox()];
+  expect((names?.x ?? 9_999) + (names?.width ?? 0), `the list is at the left, ${what}`).toBeLessThanOrEqual(
+    text?.x ?? 0,
+  );
+  const free = await list.locator('input').evaluate(box => {
+    const { x, y, width, height } = box.getBoundingClientRect();
+    return box.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+  expect(free, `its search box is free, ${what}`).toBe(true);
+};
+
 test('in its item the answers stay in sight while the pages are read', async () => {
   const itemUrl = await itemAddress();
   for (const { page } of windows) {
@@ -536,6 +551,7 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
   }
   await shot(phone, 'approved-390');
   await shot(desk, 'approved-1280');
+  await listAtLeft(desk, 'approved, on the task');
   const answered = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
     'card' | 'task',
     { history?: { type: string; text?: string }[] } | undefined
@@ -680,6 +696,15 @@ test('an item shows what its task has to read: one item asks for the yes to the 
         .waitFor({ timeout: 60_000 });
       expect(await approve.count(), `Approve stands once on ${name}`).toBe(1);
       if (name === 'From discovery') await pictures('from-discovery');
+      if (name === 'Design' && width > 1000) {
+        // Approved, and read in the item of another task: also deep in the text the list stands where it always does.
+        await listAtLeft(page, 'approved, in an item');
+        await page
+          .getByText('Line 18 of bed 1: it is watered')
+          .evaluate(each => each.scrollIntoView({ block: 'center' }));
+        await listAtLeft(page, 'approved, in an item, scrolled');
+        await pictures('approved-list');
+      }
     }
     // The ferret's own item about the same task: all of it is there to read, the yes is not.
     await page.goto(asks.replace(/[^/]+$/u, made.id));

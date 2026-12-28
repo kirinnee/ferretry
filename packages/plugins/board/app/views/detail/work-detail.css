@@ -385,6 +385,10 @@
   .fy-work-doc[data-pages] .fy-work-doc__actions {
     grid-column: 3;
   }
+  /* Named, or it slips into the empty place of the buttons where nothing waits for a yes. */
+  .fy-work-doc[data-pages] .fy-work-doc__pages {
+    grid-column: 1;
+  }
   .fy-work-doc[data-pages] .fy-work-doc__main {
     grid-column: 2 / -1;
   }
