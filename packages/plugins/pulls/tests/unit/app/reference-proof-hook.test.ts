@@ -7,6 +7,7 @@ import type { AppHookProviders } from '@ferretry/app';
 import app from '../../../app/index.ts';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import type { Thing } from '../../../app/lib/thing.ts';
+import { wordsPressed } from '../../../app/lib/quoted-words.ts';
 import { pullProof } from '../../../app/reference-proof-hooks.ts';
 
 const hooks = (app as unknown as { readonly shell: { readonly hooks: AppHookProviders } }).shell.hooks;
@@ -108,6 +109,17 @@ describe('conversation.reference-proof.pull', () => {
     expect(proof.here?.('octo/demo#7', ZOE, over)).toBe(false);
     expect(proof.here?.('someone/else#7', ZOE, inChat)).toBe(false);
     expect(opened).toHaveLength(3);
+  });
+
+  it('takes the words quoted under it along, also where its whole page opens', async () => {
+    const { proof } = await read(false);
+    const quote = { nodeName: 'BLOCKQUOTE', childNodes: [{ nodeType: 3, textContent: 'return high tide;' }] };
+    const pressed = { closest: () => null, nextElementSibling: quote } as unknown as HTMLElement;
+    const at = { path: 'src/a.ts', line: 10, endLine: 12 };
+    expect(proof.here?.('octo/demo#7:src/a.ts:10-12', ZOE, pressed)).toBe(false);
+    expect(wordsPressed({ owner: 'octo', name: 'demo', number: 7, at })).toBe('return high tide;');
+    proof.here?.('octo/demo#7:src/a.ts:10-12', ZOE);
+    expect(wordsPressed({ owner: 'octo', name: 'demo', number: 7, at })).toBeUndefined();
   });
 
   it('has the address of its whole page, with its place', async () => {

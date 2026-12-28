@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ghLocator } from '../../../daemon/lib/gh-locator.ts';
+import { noOwnGh } from '../../support/no-own-gh.ts';
 import { testClient } from '../../unit/run-folder.ts';
 
 describe('which gh runs with a token', () => {
@@ -26,17 +27,20 @@ describe('which gh runs with a token', () => {
       const bound: string[] = [];
       const namedGh = '/nix/store/synthetic-gh/bin/gh';
       const namedGit = '/nix/store/synthetic-git/bin/git';
-      const launch = await ghLocator({
-        home: () => '/home/synthetic',
-        daemonPath: () => '/pane-untrusted:/nix/store/synthetic-gh/bin:/nix/store/synthetic-git/bin',
-        which: async name => `/home/synthetic/.nix-profile/bin/${name}`,
-        stateHomeHolding: async () => undefined,
-        bindProgram: async program => {
-          bound.push(program);
-          const isGh = program.endsWith('/gh');
-          return { ...testClient(isGh ? gh : git), program: isGh ? namedGh : namedGit };
+      const launch = await ghLocator(
+        {
+          home: () => '/home/synthetic',
+          daemonPath: () => '/pane-untrusted:/nix/store/synthetic-gh/bin:/nix/store/synthetic-git/bin',
+          which: async name => `/home/synthetic/.nix-profile/bin/${name}`,
+          stateHomeHolding: async () => undefined,
+          bindProgram: async program => {
+            bound.push(program);
+            const isGh = program.endsWith('/gh');
+            return { ...testClient(isGh ? gh : git), program: isGh ? namedGh : namedGit };
+          },
         },
-      })();
+        noOwnGh,
+      )();
       // Map the synthetic kernel's canonical store names onto this test's temporary filesystem.
       const childPath = launch.path
         .replace('/nix/store/synthetic-gh/bin', ghBin)

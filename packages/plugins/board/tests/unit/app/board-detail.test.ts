@@ -134,7 +134,7 @@ describe('history', () => {
       [2, 'ferret abc'],
       [1, 'You'],
     ]);
-    expect(rows[2]).toMatchObject({ text: 'opened it in New', detail: null, minor: false, type: 'created', at: AT });
+    expect(rows[2]).toMatchObject({ text: 'opened it in Triage', detail: null, minor: false, type: 'created', at: AT });
   });
 
   it('names a move on the admin token as the token, never as you', () => {

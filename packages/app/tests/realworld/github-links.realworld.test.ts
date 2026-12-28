@@ -36,6 +36,22 @@ const durianStyles = async (page: Page) => {
     document.head.prepend(sheet);
   }, css);
 };
+/** Durian's DIFF stylesheet (the second name, `durian-diff`), made by its own script and laid under `.fy-dh12` as the app's build does (`vite-durian-diff.ts`). */
+const durianDiffStyles = async (page: Page) => {
+  const owner = resolve(import.meta.dir, '../../../plugins/conversation');
+  const root = dirname(Bun.resolveSync('durian-diff/package.json', owner));
+  const script = `import { buildCss } from ${JSON.stringify(join(root, 'scripts/build-css.ts'))}; process.stdout.write(buildCss());`;
+  const css = execFileSync(process.execPath, ['--eval', script], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '' },
+    maxBuffer: 16 * 1024 * 1024,
+  }).replace(/\.dh-doc(?![\w-])/gu, '.fy-dh12 .dh-doc');
+  await page.evaluate(text => {
+    const sheet = document.createElement('style');
+    sheet.textContent = text;
+    document.head.prepend(sheet);
+  }, css);
+};
 const look = (scheme: string) => `github=1&theme=watercolour-${scheme}&style=paint&mode=${scheme}`;
 const CHAT = '/d/ws/ferrets/zoe/chat';
 
@@ -255,44 +271,62 @@ describe('the text of a pull request and of an issue', () => {
         expect(run.errors).toEqual([]);
       }));
 
-    it(`a Markdown file of it is read like its comments, at ${String(width)}, ${scheme}`, () =>
+    it(`a Markdown file of it is drawn by Durian's diff and read like its comments, at ${String(width)}, ${scheme}`, () =>
       scene.open({ width, scheme }, async (page, run) => {
         const asked: string[] = [];
+        const told: string[] = [];
+        page.on('console', message => {
+          if (['warning', 'error'].includes(message.type())) told.push(message.text().slice(0, 300));
+        });
         page.on('request', request => asked.push(request.url()));
         await open(page, run.goto, CHAT, scheme);
         await durianStyles(page);
+        await durianDiffStyles(page);
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
         await page.locator('[data-pull-tab="files"]').first().click();
         const file = page.locator('[data-diff-file="docs/beds.md"]').first();
-        await file.locator('[data-diff-view="rendered"]').click();
-        const sides = file.locator('[data-pull-file-text]');
-        await sides.nth(1).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
-        await sides.nth(0).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
-        for (const side of [sides.nth(0), sides.nth(1)]) {
-          expect(await side.locator('img, iframe, a[data-fy-reference]').count()).toBe(0);
-          // One link leads out; the only others are the headings' own, to a place in this same text.
-          const leads = await side.evaluate(root =>
-            [...root.querySelectorAll('a')].map(link => {
-              const to = link.getAttribute('href') ?? '';
-              return to.startsWith('#') && root.querySelector(`[id="${to.slice(1)}"]`) !== null
-                ? 'its own heading'
-                : to;
-            }),
+        // One bar over every file (`diff-view-bar.tsx`): Code or Rendered.
+        await page.locator('[data-diff-bar]').first().getByText('Rendered', { exact: true }).click();
+        // A file's text is read when the file is near the screen: bring it there.
+        await file.scrollIntoViewIfNeeded();
+        const viewer = file.locator('[data-md-diff="stranger"]');
+        await viewer
+          .locator('.dh-doc')
+          .first()
+          .waitFor({ timeout: 30_000 })
+          .catch(async (error: unknown) => {
+            const said = await file.innerText().catch(() => '');
+            throw new Error(
+              `the viewer did not draw. The file says: ${said.slice(0, 700)} | the page said: ${told.slice(0, 5).join(' // ')}`,
+              { cause: error },
+            );
+          });
+        // The change is SEEN: the word taken out and the words put in are marked, and the viewer does not say there is none.
+        expect(await viewer.locator('.dh-del').first().innerText()).toContain('old');
+        expect(await viewer.locator('.dh-ins').first().innerText()).toContain('hours');
+        expect(await viewer.innerText()).not.toMatch(/no changes/iu);
+        // A stranger's text: nothing is drawn that asks, runs or presses.
+        expect(await viewer.locator('img, iframe, a[data-fy-reference], video, audio, form, input').count()).toBe(0);
+        // The links that lead out are OUR link (it says where it goes); the others are the headings' own, to a place in this same text.
+        const leads = await viewer.evaluate(root =>
+          [...root.querySelectorAll('a')].map(link => {
+            const to = link.getAttribute('href') ?? '';
+            if (to.startsWith('#')) return 'its own heading';
+            return link.hasAttribute('data-gh-link') ? to : `NOT OURS ${to}`;
+          }),
+        );
+        for (const lead of leads)
+          expect(['its own heading', 'https://example.com/pump-book', 'https://example.com/old-pump-book']).toContain(
+            lead,
           );
-          expect(leads).toEqual(['its own heading', 'https://example.com/pump-book']);
-          const said = await side.innerText();
-          for (const words of [
-            '(https://example.com/pump-book)',
-            'the next page',
-            'the plan of the beds',
-            '<!-- the hours are of summer -->',
-            '<script>',
-          ])
-            expect(said).toContain(words);
-        }
+        expect(leads).toContain('https://example.com/pump-book');
+        // The address behind the same words changed: a picture cannot show it, so a line says so.
+        const unseen = viewer.locator('[data-md-diff-unseen]');
+        expect(await unseen.count()).toBe(1);
+        expect(await unseen.innerText()).toContain('Open Code.');
         expect(await page.title()).not.toBe('ran');
         expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
-        await sides.nth(0).scrollIntoViewIfNeeded();
+        await viewer.scrollIntoViewIfNeeded();
         await run.shot(page, `${String(width)}-${scheme}-file`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(run.errors).toEqual([]);

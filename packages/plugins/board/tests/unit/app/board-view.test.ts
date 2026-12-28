@@ -40,7 +40,7 @@ describe('the List', () => {
   it('walks the board in lane order and names each card’s lane', () => {
     const rows = listRows(model(tasks));
     expect(rows.map(row => row.card.task.id)).toEqual(['F4', 'F2', 'F3', 'F1']);
-    expect(rows[0]?.laneName).toBe('New');
+    expect(rows[0]?.laneName).toBe('Triage');
   });
 });
 
@@ -136,7 +136,7 @@ describe('filters', () => {
 
   it('offers each lane name once, in the order first met', () => {
     expect(laneNames(model([boardTask('F1')]))).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',

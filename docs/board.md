@@ -156,7 +156,7 @@ tracking items. An older daemon without the route answers 404; the CLI says to r
 - A **board** is one registered project, or the machine-wide **Unfiled** board for work outside any git repository.
 - A **task** is one piece of work. Its id is `<B|F|I|C><n>`, the prefix set by its kind (bug, feature, infra,
   chore). Ids come from one machine-wide counter and are never reused.
-- A **lane** is a column of a board: nine fixed lanes (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked), each derived from the task's stage and each in one of five categories.
+- A **lane** is a column of a board: nine fixed lanes (Triage, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked), each derived from the task's stage and each in one of five categories.
 - Only the daemon and the CLI write tasks. The types live in `packages/protocol/src/lib/board*.ts`, the rules in
   `packages/daemon/src/lib/board/`.
 
@@ -316,15 +316,15 @@ name or id, wherever the flag is written on the line.
 
 ## Lanes
 
-A board has nine **lanes**, fixed: New, Discovery, Spec, Ready, Doing, Built, Proving, Done and Parked. A task's **stage**
+A board has nine **lanes**, fixed: Triage, Discovery, Spec, Ready, Doing, Built, Proving, Done and Parked. A task's **stage**
 (`work.stage`) is the one fact; its lane is derived from the stage and stored beside it, so a lane page is one indexed
 read ([The `work` block](#the-work-block-a-tasks-stage-and-the-lane-that-follows-it)). Nothing edits a lane on its own.
-Every task is born in New (stage `triage`), whatever its kind: triage's sizing decides the path ([A task nobody triaged](#a-task-nobody-triaged)
+Every task is born in Triage (stage `triage`), whatever its kind: triage's sizing decides the path ([A task nobody triaged](#a-task-nobody-triaged)
 is the one that skips the spec step).
 
 | Category  | Means                                    | Lanes                  |
 | --------- | ---------------------------------------- | ---------------------- |
-| `backlog` | not started, or waiting for a slot       | New, Ready, Parked     |
+| `backlog` | not started, or waiting for a slot       | Triage, Ready, Parked  |
 | `active`  | a ferret is finding out, speccing, doing | Discovery, Spec, Doing |
 | `shipped` | built, merged or released                | Built                  |
 | `verify`  | being proved                             | Proving                |
@@ -339,9 +339,9 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
   true record and the origin `part`. While that task is not at work itself (it waits for its yes, or is a Discovery) the part is a Discovery too: it reads and
   changes nothing. Under a task nobody triaged a helper gets no task at all, silently. A helper never triages.
 - **Never a part:** the owner's own ask, anything under their untriaged ask, and a task that came out of a Discovery, wherever it stands, with what is under it.
-- **A triaged tiny sub-task** waits in New until the task above it is at work, and begins with it. One that is done, or failed after it had begun, is
+- **A triaged tiny sub-task** waits in Triage until the task above it is at work, and begins with it. One that is done, or failed after it had begun, is
   passed by, and the next one above counts. Under one that was **dropped or replaced** nothing begins: drop the piece too, or put it under another task.
-- **A wish that was put off** (parked or stalled before it began) goes back to New with its triage, in the same write.
+- **A wish that was put off** (parked or stalled before it began) goes back to Triage with its triage, in the same write.
 - **Its topic comes with the triage**: `fy task triage F12 … --topic T12` puts a top task that stands on no topic on one of the ferret's own open topics, judged as
   `fy task new --thread` is, never from one topic to another. What the owner said on that topic BEFORE is no word for this task ("just do it", a "Build it"): from
   before, only an item that names the task counts (`putOnTopicAt`). The same holds for a task that `fy topic move` puts on another topic.
@@ -353,17 +353,17 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
 - **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
 
 Whose ask it is is read on **the task and every task above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and
-his ask can be put under an agent's task. While a task stands in New with no triage:
+his ask can be put under an agent's task. While a task stands in Triage with no triage:
 
 - a ferret that **hands it on** (`fy new --task`), **claims** it, or runs a plain `fy new` while its own focus task is itself still
-  in New under such an ask, is refused before anything is written or launched, with one sentence that names the command
+  in Triage under such an ask, is refused before anything is written or launched, with one sentence that names the command
   (`fy task triage <id> --kind … --size … --risk …`; a helper reads "ask your lead to triage it"). A plain `fy new` goes on when the focus task is at work. The plain `fy new` refusal also names the way for other work
   (`fy new --task <other task>`, or `fy task focus <other task>` first). The dependency is judged first, then this hold, so a start
   of his ask that waits on another task is still refused `blocked-by`;
-- the owner's own **Start** (or a New session on it) goes on, and the task **stays in New**: the ferret is TOLD to triage it first
+- the owner's own **Start** (or a New session on it) goes on, and the task **stays in Triage**: the ferret is TOLD to triage it first
   (a message to the ferret on a New session and on `fy start --task`; the first turn of the app's Start).
 
-**It is never silent afterwards.** ONE function (`heldInNew`) answers "is this task itself still in New (stage `triage`), why, and
+**It is never silent afterwards.** ONE function (`heldInNew`) answers "is this task itself still in Triage (stage `triage`), why, and
 who does what"; the first turn of a start, a start, a claim, a merge notice and a done notice all read it, and a task in discovery,
 spec or plans, at work or past it is never told. Never triaged: "triage it" with the command. Triaged but not at work: "it needs its
 spec and a yes". A merge on such a task tells the ferret that holds it, an interactive session too (typed, not only logged). A
@@ -372,7 +372,7 @@ command, then say done again (`fy signal done`)"; a lead reading about its helpe
 `done`" (a helper's task under the owner's ask takes the quick path, so no round judges it; for the owner's own ask the words say: tiny, built then done; otherwise its plan, a yes, and its rounds) (with its PR still open: wait for the merge, a green merge moves it to built, then `done`: a stage move does not look at PRs)
 and is told NOT to run `signal done` (it would end the lead and finish the task it has in focus). The done is not kept, so the
 second act is the one that finishes it. When his ask is triaged, tiny or not, the tasks a helper holds under it start (they stayed in
-New while it was untriaged); one that cannot start (it waits on another task, a file clash is enough) stays in New, its holder is told why
+Triage while it was untriaged); one that cannot start (it waits on another task, a file clash is enough) stays in Triage, its holder is told why
 and that it is started with `fy new --task <id> …` once what it waits for is finished (nothing retries by itself; the owner's Start route starts it too, as a ferret's start does, though no page draws it yet), and
 `heldInNew` answers for it, so its merge and its done are not silent.
 
@@ -503,7 +503,8 @@ The daemon makes a task for the owner's first message to a ferret (its ask has t
 answer, that task goes out of sight at the turn's end: on no board, in no list, in no count, and nobody is reminded of it (`daemon/lib/board/held-ready.ts`).
 
 - **Everything since the task was made is judged**, not the last turn alone: a message in the middle of a turn begins no new one. When what can be read (400
-  events) does not reach back to it, it counts as work.
+  events) does not reach back to it, it counts as work. A conversation that **cannot be read** says nothing: the task is in sight, nothing is written in its story, and
+  the next turn judges it all.
 - **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, plain commands (`ls cat head tail grep rg find wc pwd stat echo cd`, `sed -n '1,80p'`,
   `git status|log|diff|show|ls-files`, `fy … show|ls|all|search`), and the ferret's own item (`fy agenda add|put|…` with its file under `/tmp`, or its
   text on the command: `--file - <<'E'`). Several commands in one text count when EVERY one is on the list. The file may have a name (`f=/tmp/item.yaml`, then `$f`) or stand in the
@@ -520,7 +521,7 @@ unknown that blocks it is refused at its triage with the command that makes it a
 
 - `fy task answer F12 --text "…" --next "make | <title> | <what it changes>"` (`POST /v1/board/tasks/:taskId/answer`): the answer (`work.answer`), the end and ALL next
   tasks in one write (`answer-service.ts`). The same command again makes nothing twice: a title that is there stays as it is.
-- **A next task** is born in New beside the Discovery, never under it, and is triaged by itself. Project, topic, owner, visibility, the ask and whose ask it is come from the
+- **A next task** is born in Triage beside the Discovery, never under it, and is triaged by itself. Project, topic, owner, visibility, the ask and whose ask it is come from the
   Discovery's own record. Its origin names the Discovery, the line "what it changes" and the wish's risk; a triage that says less is refused until `--less-risk "<why>"`.
 - **It ends only from work.** Refused: while its design waits for the yes, while a part of it is open, and when a pull request hangs on it (it changed something, so it takes a
   plan and its yes). On one that is done a better text takes the place of the old one, which stays in the story; after a person's yes the first text stands and the new one is beside it (`answer.later`).
@@ -882,7 +883,25 @@ never the owner on the strength of arriving at loopback: it is governed like any
   the tasks instead of the feature: if it asked for public tasks and none of them declares a visibility, it prints
   that the daemon predates public and private tasks, shows everything, and names `daemon update`.
 
-**On the Board** (Board, List, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
+**A task's own page** says what it is (Discovery, Make, Act or Watch) beside its number. On top stands the ask it is from ("From your ask" when a person
+asked).
+
+**Three ways to read the Board**, remembered per device: **Board** (lanes), **List** (groups by lane, a few facts a line) and **Table**. Tree, Dependencies
+and Archive are visits under More views.
+
+**The Table** (`app/lib/task-table.ts`; the owner, 28 Dec 2026: "<task name> <status> THATS ALL", and later that all the
+tasks an ask converts into "should all be of its own line"). One line for each task that goes on: its name, its type and its status. There is no line for the
+ask and no record of it; each next task of a Discovery is a line of its own.
+
+- **What stands there:** the open tasks. "Needs you" comes first, then Doing, Discovery, Spec, Ready, Triage, Proving, Built, Parked, the newest touched first. A
+  Discovery that ended has left; the status Done shows it, with where the work goes on. A Discovery that is looked at says Doing.
+- **"Needs you":** the daemon's own mark, and nothing else: an open question on the task, or something only the owner can do, waits for them. A task whose proof runs by itself (a watch, a stage run) says Proving.
+- **Asked by me** (how it opens): tasks a person asked for (`askedBy: person`, else `origin: human`) that are no step under another one, private ones too. Whatever
+  needs the owner stands there as well, a ferret's own step included. **All** adds the ferrets' own. It changes what is shown and no right.
+- Whose, type and status are kept per device (`fy-board-table-v1`); a line says how many that need the owner a type or a status leaves out, and a press shows them. They narrow what was read: 50 tasks of a lane at a time, "Show more tasks" reads on, and until
+  all are read a question on a task that is not read yet is not on top.
+
+**On the Board** (Board, List, Table, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
 toggle brings the rest back, each private task under its `humanParent` where it has one. Both on a desktop and on a phone the toggle
 is inside the opened Filters (a panel under the toolbar line, a sheet on a phone), first among the fields; while Show private
 is switched on the number on the closed Filters button counts it (one more), so tasks that stand on the board are never
@@ -1076,11 +1095,11 @@ Every message the Board sends a ferret (an alert, a reminder, a notice that a st
 
 What becomes of a message to a ferret that is **stopped**:
 
-| What it is                                                                                                                                                          | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Words that hand work over (a red CI, a conflict, a PR merged but held, a lead's hand-over, "this task is still in New" to the ferret whose `done` ended its launch) | A ferret that **ended by itself** is started again WITHOUT words, in the Board's name, and the words follow as the Board's. A ferret **the owner or the Warden stopped**, or that **Loops (a round) or Usage (a money limit) stopped** (a limit that a message could lift would be no limit; the owner may overrule it, the Board may not), (or whose cause record is damaged or cannot be read) is never started: the words become **one note on the task**. If the start worked but the words are refused, one note under the same key, and no second start. |
-| A mere word (a refused start, a go-ahead, the failed-task note)                                                                                                     | One note on the task. Nothing is started.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| A reminder, or a turn check (about no single task)                                                                                                                  | Dropped, and said in the log. The next look makes a new one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| What it is                                                                                                                                                             | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Words that hand work over (a red CI, a conflict, a PR merged but held, a lead's hand-over, "this task is still in Triage" to the ferret whose `done` ended its launch) | A ferret that **ended by itself** is started again WITHOUT words, in the Board's name, and the words follow as the Board's. A ferret **the owner or the Warden stopped**, or that **Loops (a round) or Usage (a money limit) stopped** (a limit that a message could lift would be no limit; the owner may overrule it, the Board may not), (or whose cause record is damaged or cannot be read) is never started: the words become **one note on the task**. If the start worked but the words are refused, one note under the same key, and no second start. |
+| A mere word (a refused start, a go-ahead, the failed-task note)                                                                                                        | One note on the task. Nothing is started.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| A reminder, or a turn check (about no single task)                                                                                                                     | Dropped, and said in the log. The next look makes a new one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 **One start per set of words:** words that already reached the ferret once (a start, then the words) and find it ended again, with the task's stage unchanged, are one note on the task and never a second start (done, woken, done, woken would be a circle); the key of the words, which names the task and what it waits for, is what remembers it.
 
@@ -1193,10 +1212,10 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 `feature` and its `F…` id, and a block on any other kind is refused (a bug stored with no block stays valid).
 
 - **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
-  category of the lane it sits in: backlog is New, active and review are Doing, shipped is Built, verify is Proving,
+  category of the lane it sits in: backlog is Triage, active and review are Doing, shipped is Built, verify is Proving,
   closed is Done, and a snooze that has not run out is Parked (the view takes the injected clock: at `until` the task is
   woken and reads as its lane says).
-- **The stage is the one fact; the lane is derived** (`workLaneOf`): triage is New, discovery is Discovery, spec and plans
+- **The stage is the one fact; the lane is derived** (`workLaneOf`): triage is Triage (its stored id is `new`), discovery is Discovery, spec and plans
   are Spec, work is Ready (Doing while a ferret is assigned), built is Built (**Proving only while a live `proof` is on the
   block**: a built task that keeps the ferret that built it stays Built), proven, done, failed, dropped and superseded are
   Done, stalled is Ready, parked is Parked. The row's `lane`, `category` and `stage` columns and the body's `laneId` are
@@ -1252,7 +1271,7 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
 - **Assumptions have two caps, so Discovery always has room.** Triage raises at most 48 (`MAX_TRIAGE_ASSUMPTIONS`); the
   tracked list the block stores holds at most 64 (`MAX_ASSUMPTIONS`: triage's, then Discovery's), leaving 16 after a full
   triage. `trackAssumptions` and `addAssumptions` return a typed refusal when a list would pass 64, never a throw and never a cut.
-- **The app draws the nine lanes** (New, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked). A task stands in the lane
+- **The app draws the nine lanes** (Triage, Discovery, Spec, Ready, Doing, Built, Proving, Done, Parked). A task stands in the lane
   the daemon says (the app never works a lane out of a stage), and the lanes are the same on a laptop (columns, scrolling
   sideways) and a phone (a strip of lane chips with counts, one lane at a time). A task face names a Work task's kind and
   stage after its id, then its badges (`needs you`, `waiting for a slot` for a stalled task, `deadline`, `blocked`, and
@@ -2284,7 +2303,7 @@ The owner can start work on a task that has nobody working on it, from the Warde
 ## Built before the task is at work
 
 The review gate locks `built`. A lead that writes the code by itself and then only says so never comes to that door, and its task stands
-in New for good. So the end of a LEAD's turn is read first by this rule (`daemon/lib/work/built-first.ts`, `built-first-service.ts`).
+in Triage for good. So the end of a LEAD's turn is read first by this rule (`daemon/lib/work/built-first.ts`, `built-first-service.ts`).
 
 - **When.** The turn changed files of the project, and the open `make` task the ferret works on and holds itself is either not at work
   yet with no plan written (`before`), or at work with its plan approved and **no round ever started** (`work`). A plan that was sent and

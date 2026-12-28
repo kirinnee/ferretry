@@ -381,6 +381,8 @@ export class GitAccountsService {
         GH_BROWSER: refuse,
         GH_NO_UPDATE_NOTIFIER: '1',
         GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
+        // No usage numbers to GitHub, and so no process of gh's own that goes on after the run. It wins over DO_NOT_TRACK and gh's config.
+        GH_TELEMETRY: 'false',
         GH_SPINNER_DISABLED: '1',
         GIT_TERMINAL_PROMPT: '0',
         GIT_CONFIG_NOSYSTEM: '1',
