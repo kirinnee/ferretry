@@ -2,6 +2,14 @@ import type { SecretName } from '@ferretry/core-vault/contract';
 import type { LoginView, ProviderPresetCatalog, ProviderQuotaSource } from '../../../contract/index.ts';
 import { isCredentialSafeUrl } from '../shared/environment.ts';
 import { loginHosts } from '../provider-probe/plan.ts';
+import {
+  type KeyRoute,
+  hostOfAddress,
+  keyMayGoTo,
+  loginAddressHosts,
+  makerHostsOf,
+  plainValuesOf,
+} from '../../../contract/maker-address.ts';
 
 /**
  * The secret a login's key is held under, read from THAT LOGIN'S OWN record and never from a caller: the one secret the
@@ -26,24 +34,34 @@ const BUILT_IN_QUOTA_HOSTS: Readonly<Partial<Record<ProviderQuotaSource, readonl
 };
 
 /**
- * The hosts a login's key may be put on, decided from THAT LOGIN'S OWN record and never from a caller — today's keyed Test
- * rule (`provider-probe/plan.ts`): a host the login itself sends to (every plain value of it that is a key-safe URL, and its
- * Codex provider's address), or, for a login made from a BUILT-IN preset, the host that preset pairs with its quota source.
- * A machine's own preset names no host of its own, so it can never widen this.
+ * The hosts a login's key may be put on, decided from THAT LOGIN'S OWN record and never from a caller, by the one rule the Test
+ * keeps too (`keyMayGoTo`): the login's own hosts (its plain values that are a key-safe URL, its Codex provider's address), and for
+ * a BUILT-IN preset the hosts paired with its quota source, each only when EVERY address of the login agrees. A machine's own
+ * preset names no host of its own, so it can never widen this.
  */
 export function spendHostsOf(login: LoginView | undefined, presets: ProviderPresetCatalog): ReadonlySet<string> {
   const environment = login?.store === 'environment' ? login.environment : undefined;
   if (environment === undefined) return new Set();
-  const plain: Record<string, string> = {};
-  for (const variable of environment.variables) if (variable.kind === 'plain') plain[variable.name] = variable.value;
-  const hosts = new Set(loginHosts(plain));
+  const plain = plainValuesOf(environment.variables);
   const codexBase = environment.codexProvider?.baseUrl;
-  if (codexBase !== undefined && !codexBase.includes('$') && isCredentialSafeUrl(codexBase)) {
-    hosts.add(new URL(codexBase).host.toLowerCase());
-  }
-  const builtIn = presets.presets.find(candidate => candidate.id === environment.preset?.id)?.origin === 'built-in';
-  if (builtIn) for (const host of BUILT_IN_QUOTA_HOSTS[environment.quotaSource] ?? []) hosts.add(host);
-  return hosts;
+  const preset = presets.presets.find(candidate => candidate.id === environment.preset?.id);
+  const builtIn = preset?.origin === 'built-in';
+  const ownHosts = new Set(loginHosts(plain));
+  const codexHost =
+    codexBase !== undefined && isCredentialSafeUrl(codexBase) ? hostOfAddress(codexBase, plain) : undefined;
+  if (codexHost !== undefined) ownHosts.add(codexHost);
+  const route: KeyRoute = {
+    builtIn,
+    makerHosts: makerHostsOf(
+      preset?.detect?.hosts ?? [],
+      (preset?.variables ?? []).map(variable => variable.value),
+      plain,
+    ),
+    addresses: loginAddressHosts(environment.variables, codexBase),
+    ownHosts,
+  };
+  const paired = builtIn ? (BUILT_IN_QUOTA_HOSTS[environment.quotaSource] ?? []) : [];
+  return new Set([...ownHosts, ...paired].filter(host => keyMayGoTo(host, route)));
 }
 
 /** The entries of `hostAllowlist` that are both in the login's own allowance and reachable by the CALLER's manifest. */
