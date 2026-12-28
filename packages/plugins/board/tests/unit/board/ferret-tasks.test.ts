@@ -106,7 +106,10 @@ const build = (options: Options = {}) => {
     work: options.work ?? work,
     projectBoards: projectsSource,
     starts: { projectForStart: async ({ cwd }) => options.folders?.[cwd] ?? PROJECT },
-    switches: { isOn: async projectId => !(options.off ?? []).includes(projectId) },
+    switches: {
+      isOn: async projectId => !(options.off ?? []).includes(projectId),
+      takesStarts: async projectId => !(options.off ?? []).includes(projectId),
+    },
     projects: { nameOf: options.nameOf ?? (async projectId => NAMES[projectId] ?? projectId) },
     focus,
     diagnostics: { warn: message => warnings.push(message) },
