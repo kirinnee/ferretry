@@ -54,12 +54,11 @@ const projects = definePlugin({
   provides: { projects: ProjectsPort },
 });
 
-async function boot(store: StubAsksV2Store) {
+async function prepare() {
   root = await mkdtemp(join(tmpdir(), 'fy-tool-acts-'));
   project = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: join(root, 'work', 'ferretry') };
   await mkdir(project.path, { recursive: true });
   ran = join(root, 'ran.log');
-  const home = join(root, 'home');
   const bin = join(root, 'bin');
   const out = join(root, 'store', 'abc-kubectl');
   await mkdir(bin, { recursive: true });
@@ -75,6 +74,12 @@ async function boot(store: StubAsksV2Store) {
     `#!/bin/sh\nif [ "$1" = build ] && [ "$2" = --offline ]; then for selected; do :; done; ln -sfn "$selected" "$4"; echo "$selected"; exit 0; fi\necho ${out}\n`,
   );
   await chmod(join(bin, 'nix'), 0o755);
+}
+
+async function boot(store: StubAsksV2Store, again = false) {
+  if (!again) await prepare();
+  const home = join(root, 'home');
+  const bin = join(root, 'bin');
   const outcome = await bootHost({
     home,
     version: '5.0.0',
@@ -127,6 +132,21 @@ async function call(host: RunningHost, method: string, path: string, caller: 'fe
   } as ApiRequest);
   return { status: response.status, json: response.body === '' ? undefined : (JSON.parse(response.body) as any) };
 }
+
+async function install(host: RunningHost) {
+  const added = await call(host, 'POST', '/v1/tools/installs', 'owner', {
+    project: 'ferretry',
+    as: 'work',
+    package: {
+      manifest: manifest({ name: 'kubectl', bin: 'kubectl', secrets: [], setup: { kind: 'none' } }),
+      skill: skill(),
+    },
+    skipSignIn: true,
+  });
+  expect(added.status, JSON.stringify(added.json)).toBe(200);
+}
+
+const boot2 = async (store: StubAsksV2Store) => await boot(store, true);
 
 const kubectl = async (host: RunningHost, ...argv: string[]) =>
   (await call(host, 'POST', '/v1/tools/run', 'ferret', { tool: 'kubectl', argv, cwd: project.path })).json;
@@ -239,5 +259,66 @@ describe('a ferret runs kubectl on a real host', () => {
     const asked = await openQuestion(store, [question.id]);
     await press(store, asked.id, 'No');
     expect((await fourth).refused).toContain('said no');
+  }, 90_000);
+
+  test('the host is stopped while a question stands and started again: the press is taken, nothing runs by itself, and the next try is right', async () => {
+    const store = new StubAsksV2Store();
+    const host = await boot(store);
+    await install(host);
+    await whenBuilt(host, 'get', 'pods');
+    const waiting = kubectl(host, 'scale', 'deploy/pump', '--replicas=2').catch(() => undefined);
+    const question = await openQuestion(store);
+    await hosts.pop()?.stop();
+    await waiting;
+    const again = await boot2(store);
+    await press(store, question.id, 'Allow once');
+    // The press ran nothing: the command is the ferret's to try again, and the yes is waiting for exactly it.
+    expect(await readFile(ran, 'utf8')).toBe('get pods\n');
+    expect((await whenBuilt(again, 'scale', 'deploy/pump', '--replicas=2')).stdout).toBe(
+      'ran scale deploy/pump --replicas=2\n',
+    );
+    expect(await readFile(ran, 'utf8')).toBe('get pods\nscale deploy/pump --replicas=2\n');
+  }, 90_000);
+
+  test('a file the command names: its lines stand in the question; changed before the press it runs nothing, unchanged it runs', async () => {
+    const store = new StubAsksV2Store();
+    const host = await boot(store);
+    await install(host);
+    await whenBuilt(host, 'get', 'pods');
+    await writeFile(join(project.path, 'app.yaml'), 'kind: ConfigMap\ndata:\n  colour: green\n');
+    const unchanged = kubectl(host, 'apply', '-f', 'app.yaml');
+    const first = await openQuestion(store);
+    const shown = JSON.stringify([first.ask.title, first.ask.why, first.ask.tabs]);
+    expect(first.ask.why).toContain('app.yaml');
+    expect(first.ask.why).toContain('the namespaces stand in the file');
+    expect(shown).toContain('Show all 3 lines of app.yaml');
+    expect(shown).toContain('colour: green');
+    await press(store, first.id, 'Allow once');
+    expect((await unchanged).stdout).toBe('ran apply -f app.yaml\n');
+
+    const changed = kubectl(host, 'apply', '-f', 'app.yaml');
+    const second = await openQuestion(store, [first.id]);
+    await writeFile(join(project.path, 'app.yaml'), 'kind: ConfigMap\ndata:\n  colour: red\n');
+    await press(store, second.id, 'Allow once');
+    expect((await changed).refused).toContain('changed while you were asked');
+    expect(await readFile(ran, 'utf8')).toBe('get pods\napply -f app.yaml\n');
+  }, 90_000);
+
+  test('a Secret in a file: the value stands nowhere in the question, and the yes still runs the real file', async () => {
+    const store = new StubAsksV2Store();
+    const host = await boot(store);
+    await install(host);
+    await whenBuilt(host, 'get', 'pods');
+    const word = `made-up-${Date.now().toString(36)}`;
+    await writeFile(
+      join(project.path, 'key.yaml'),
+      `kind: Secret\nmetadata:\n  name: pump\n  annotations:\n    note: ${word}\n# was ${word}\ndata:\n  token: ${word}\n`,
+    );
+    const run = kubectl(host, 'apply', '-f', 'key.yaml', `--from-literal=password=${word}`);
+    const question = await openQuestion(store);
+    expect(JSON.stringify(store.asks.get(question.id))).not.toContain(word);
+    expect(question.ask.why).toContain('it holds a Secret');
+    await press(store, question.id, 'Allow once');
+    expect((await run).stdout).toContain('apply -f key.yaml');
   }, 90_000);
 });

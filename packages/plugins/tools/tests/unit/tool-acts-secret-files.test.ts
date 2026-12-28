@@ -106,6 +106,12 @@ describe('a command shown on the agenda', () => {
     });
   });
 
+  test('a NAME=VALUE behind -- is hidden when the name says what it holds; a switch -p of logs is not a patch', () => {
+    expect(shown('exec', 'pod', '--', 'env', `DB_PASSWORD=${MADE_UP}`, 'mysql').args.join(' ')).not.toContain(MADE_UP);
+    expect(shown('exec', 'pod', '--', 'env', 'COLOUR=green', 'mysql').changed).toBe(false);
+    expect(shown('logs', '-p', 'my-secret-pod')).toEqual({ args: ['logs', '-p', 'my-secret-pod'], changed: false });
+  });
+
   test('a command with nothing of the kind is as it was', () => {
     expect(shown('scale', 'deploy/pump', '--replicas=2')).toEqual({
       args: ['scale', 'deploy/pump', '--replicas=2'],

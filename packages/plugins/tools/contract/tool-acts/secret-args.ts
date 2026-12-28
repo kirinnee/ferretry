@@ -19,8 +19,9 @@ const afterFirstEquals = (pair: string): string => {
 
 /** The arguments as they may be shown, and whether any was changed. */
 export function shownArgs(args: readonly string[]): { readonly args: string[]; readonly changed: boolean } {
-  const names = /secret/iu.test(args.join(' '));
   const verb = args.filter(arg => !arg.startsWith('-')).slice(0, 2);
+  // `-p` is a patch only for `patch` (for `logs` it is a switch, and the next word is the pod's name).
+  const names = verb[0] === 'patch' && /secret/iu.test(args.join(' '));
   const setsEnv = verb[0] === 'set' && verb[1] === 'env';
   const out: string[] = [];
   let changed = false;
@@ -28,8 +29,15 @@ export function shownArgs(args: readonly string[]): { readonly args: string[]; r
     if (value !== original) changed = true;
     out.push(value);
   };
+  let afterDashes = false;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] as string;
+    if (arg === '--') afterDashes = true;
+    // A word NAME=VALUE of the command that is run inside (`exec pod -- env PASSWORD=abc mysql`) when NAME says what it holds.
+    if (afterDashes && /^[A-Za-z0-9_]*(pass|token|secret|key)[A-Za-z0-9_]*=/iu.test(arg)) {
+      put(afterFirstEquals(arg), arg);
+      continue;
+    }
     const glued = (name: string): string | undefined =>
       arg.startsWith(`${name}=`) ? arg.slice(name.length + 1) : undefined;
     const handle = (name: string, hide: (value: string) => string): boolean => {
