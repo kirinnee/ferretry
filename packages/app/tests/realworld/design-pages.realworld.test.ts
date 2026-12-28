@@ -15,6 +15,7 @@ import { mkdir } from 'node:fs/promises';
 import { deflateSync } from 'node:zlib';
 import type { BrowserContext, Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
+import { LEAD_FERRET } from './bad-network/seed.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(600_000);
@@ -85,7 +86,7 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
       kind: 'picture',
       base64: Buffer.from(bytes).toString('base64'),
     });
-  await call('PUT', at, {
+  const handed = (await call('PUT', at, {
     content: {
       pages: pages.map((text, index) => ({
         id: `bed-${index + 1}`,
@@ -101,7 +102,10 @@ const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): 
         type: 'png',
       })),
     },
-  });
+  })) as { design: { state: string; version: number; pages: unknown[] }; next?: string };
+  say(`handed over: version ${handed.design.version}, ${handed.design.pages.length} pages, ${handed.design.state}`);
+  say(handed.next ?? 'nothing to do next');
+  expect(handed.design.state).toBe('waits');
 };
 
 /** One more window of the owner's, paired with the machine. */
@@ -116,12 +120,21 @@ const paired = async (width: number): Promise<Page> => {
   await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
-  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
-  if (await offer.isVisible())
-    await page
-      .locator('[data-step-quiet]')
-      .first()
-      .evaluate(button => (button as HTMLElement).click());
+  await page
+    .waitForFunction(
+      () => !location.pathname.startsWith('/pair') || document.querySelector('[data-first-passkey-offer]') !== null,
+      null,
+      { timeout: 90_000 },
+    )
+    .catch(async (error: unknown) => {
+      // What stands on the screen, by its headings and alerts only: never the address or the code.
+      say(
+        `pairing is stuck: ${(await page.locator('h1, h2, [role="alert"], [role="status"]').allInnerTexts()).join(' | ')}`,
+      );
+      await shot(page, 'pairing-stuck');
+      throw error;
+    });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
   await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
   windows.push({ context, page });
   return page;
@@ -134,12 +147,14 @@ const shot = async (page: Page, name: string): Promise<void> => {
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 27, relay: true, board: false });
-  task = (
-    (await call('POST', '/v1/board/tasks', {
-      title: 'Water the garden',
-      kind: 'feature',
-    })) as { id: string }
-  ).id;
+  const made = (await call('POST', '/v1/board/tasks', {
+    kind: 'feature',
+    title: 'Water the garden',
+    assignee: LEAD_FERRET,
+    ask: { text: 'How shall the garden be watered?', source: 'owner' },
+  })) as { task?: { id: string }; card?: { id: string } };
+  task = (made.task ?? made.card)?.id ?? '';
+  expect(task).toMatch(/^[A-Z][0-9]+$/u);
   await call('POST', `/v1/board/tasks/${task}/triage`, {
     triage: {
       kind: 'make',
@@ -176,10 +191,23 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await page.goto(taskUrl());
   const tab = page.getByRole('tab', { name: 'Design' });
   await tab.waitFor({ timeout: 90_000 });
+  // A task in Discovery opens on its design by itself: from another tab the press is a real one, and the pages are read anew.
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.locator('[data-doc-page]').waitFor({ state: 'detached' });
   world.resetCounters();
   const pressed = performance.now();
   await tab.click();
-  await page.locator('[data-doc-page="bed-1"] h1, [data-doc-page="bed-1"] h2').first().waitFor({ timeout: 60_000 });
+  await page
+    .locator('[data-doc-page="bed-1"]')
+    .getByText('Line 1 of bed 1: it is watered before sunrise.')
+    .waitFor({ timeout: 60_000 })
+    .catch(async (error: unknown) => {
+      say(`no first page: ${(await page.locator('main').innerText()).slice(0, 600)}`);
+      await shot(page, 'no-first-page');
+      throw error;
+    });
+  // The numbers are said to be over the relay, so it has to carry this window.
+  expect(world.relay?.open().client).toBeGreaterThan(0);
   say(`press to the first page: ${Math.round(performance.now() - pressed)} ms`);
   await shot(page, 'first-390');
   // All of the page stands there as a page, with its link to the next one, and only then the yes takes a press.
@@ -217,17 +245,22 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
   if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
   await phone.goto(`${taskUrl()}?tab=design`);
   const button = (page: Page) => page.getByRole('button', { name: 'Approve version 1' });
-  await Promise.all([button(phone).waitFor({ timeout: 90_000 }), button(desk).waitFor()]);
-  await Promise.all([button(phone).click(), button(desk).click()]);
+  const ready = (page: Page) => button(page).and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+  await Promise.all([ready(phone), ready(desk)]);
+  // Both presses go off at one moment: neither waits for what the other did.
+  await Promise.all([phone, desk].map(page => button(page).evaluate(press => (press as HTMLElement).click())));
   for (const page of [phone, desk]) {
     await page.locator('[data-design="approved"]').waitFor({ timeout: 60_000 });
     expect(await button(page).count()).toBe(0);
   }
   await shot(phone, 'approved-390');
   await shot(desk, 'approved-1280');
-  const answered = (await call('GET', `/v1/board/tasks/${task}`)) as {
-    card: { history: { type: string; text?: string }[] };
-  };
-  const yes = answered.card.history.filter(event => event.text?.includes('approved design version'));
+  const answered = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
+    'card' | 'task',
+    { history?: { type: string; text?: string }[] } | undefined
+  >;
+  const yes = ((answered.card ?? answered.task)?.history ?? []).filter(event =>
+    event.text?.includes('approved design version'),
+  );
   expect(yes).toHaveLength(1);
 });

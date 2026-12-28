@@ -616,18 +616,18 @@ written is not there.
 
 **Under it, one tab for each thing the task has** (`app/lib/task-tabs.ts`), in this order:
 
-| Tab        | What stands in it                                                                                                                                                                        |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Task       | its **Status** ([The task's Status](#the-tasks-status)), **How to test** until there is a result, the **brief**, the review rounds and watch (Loops), the **terms**                      |
-| Design     | only when its Discovery put one out: what was found, then its pages, one version at a time, with the button for the yes to exactly that version. It takes the place of the Discovery tab |
-| Spec       | the spec whole, the button for its yes, what changed since this device last read it, its versions                                                                                        |
-| Plans      | the parts the spec splits the work into (its `## Plans`), and the tasks made from them                                                                                                   |
-| Discovery  | how it ended, what was learned, what is settled and what is open                                                                                                                         |
-| Result     | what the ferret finished with (its `fy signal done`), what was done, **How to test**                                                                                                     |
-| Triage     | what triage decided, and the assumptions                                                                                                                                                 |
-| Related    | the parent, the sub-tasks, dependencies, pull requests and links, questions already answered                                                                                             |
-| History    | everything that happened to it, newest first                                                                                                                                             |
-| All fields | the rest: number, project, type, priority, dates, files                                                                                                                                  |
+| Tab        | What stands in it                                                                                                                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Task       | its **Status** ([The task's Status](#the-tasks-status)), **How to test** until there is a result, the **brief**, the review rounds and watch (Loops), the **terms**                                                      |
+| Design     | only when its Discovery put one out: what was found, then its pages (it opens on the first of them), one version at a time, with the button for the yes to exactly that version. It takes the place of the Discovery tab |
+| Spec       | the spec whole, the button for its yes, what changed since this device last read it, its versions                                                                                                                        |
+| Plans      | the parts the spec splits the work into (its `## Plans`), and the tasks made from them                                                                                                                                   |
+| Discovery  | how it ended, what was learned, what is settled and what is open                                                                                                                                                         |
+| Result     | what the ferret finished with (its `fy signal done`), what was done, **How to test**                                                                                                                                     |
+| Triage     | what triage decided, and the assumptions                                                                                                                                                                                 |
+| Related    | the parent, the sub-tasks, dependencies, pull requests and links, questions already answered                                                                                                                             |
+| History    | everything that happened to it, newest first                                                                                                                                                                             |
+| All fields | the rest: number, project, type, priority, dates, files                                                                                                                                                                  |
 
 It opens on the tab that matters at its stage: Discovery (its Design when it has one), Spec, Plans at work (for work in one piece Task, or Spec while nothing is written in Task), Result once built. A task that moves on
 while it is read never changes the tab under the reader.

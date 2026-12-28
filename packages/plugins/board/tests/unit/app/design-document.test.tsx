@@ -677,12 +677,24 @@ describe('the design on the page of its task', () => {
     return tabsOf(view.container);
   };
 
-  it('stands in the place of Discovery, whose answers are its first page; the title is said once', async () => {
+  it('stands in the place of Discovery and opens on its first page, with what was found before it; the title is said once', async () => {
     const w = world(design(1, { a: 'the pages' }), ['the pages']);
     const { there, open } = await page(w, {});
     expect(open).toBe('design');
     expect(there).not.toContain('discovery');
+    expect(find('.fy-work-doc').dataset.docPage).toBe('a');
+    expect([...document.querySelectorAll<HTMLElement>('nav [data-page]')].map(each => each.dataset.page)).toEqual([
+      FOUND_PAGE,
+      'a',
+    ]);
+    // What was found is no page of the design: the bar counts as the foot does.
+    expect(find('.fy-work-doc__bar').textContent).toContain('1 of 1');
+    await press(find('[data-step="Previous"]'));
     expect(find('.fy-work-doc').dataset.docPage).toBe(FOUND_PAGE);
+    expect(find('.fy-work-doc__bar').textContent).not.toContain(' of ');
+    expect(find('.fy-work-doc__text').textContent).toContain('How it ended');
+    await press(find('[data-step="Next"]'));
+    expect(find('.fy-work-doc').dataset.docPage).toBe('a');
     expect(document.querySelector('.fy-work-doc__title')).toBeNull();
     expect(find('.fy-work-state').textContent).toBe('version 1 waits for your yes');
   });
@@ -696,6 +708,16 @@ describe('the design on the page of its task', () => {
     expect(find('[data-section="spec"] [data-spec-on-older="1"]').textContent).toBe(
       'The spec stands on design version 1. Changed since: Page a.',
     );
+  });
+
+  it('leads Back to the first page of the design, not to what stands before it in the list', async () => {
+    const found = specTask({}, { stage: 'discovery', spec: undefined, discovery: DISCOVERY }) as TaskView;
+    await show(world(design(1, { a: 'a', b: 'b' }), ['a', 'b']), { task: found });
+    expect(find('.fy-work-doc').dataset.docPage).toBe('a');
+    await press(find('nav [data-page="b"]'));
+    expect(find('.fy-work-doc__back').textContent).toContain('Page a');
+    await press(find('.fy-work-doc__back'));
+    expect(find('.fy-work-doc').dataset.docPage).toBe('a');
   });
 
   it('is not there for a task without one, however large: Discovery stands as it did', async () => {

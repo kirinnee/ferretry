@@ -39,6 +39,8 @@ export interface WorkDocumentPage {
   readonly title: string;
   /** Pages with the same group stand together under its name in the list. */
   readonly group?: string;
+  /** Stands beside the document's own pages (what was found, before a design): it is in the list, and "4 of 9" does not count it. */
+  readonly aside?: boolean;
   /** Said beside the page's name in the list. */
   readonly mark?: 'new' | 'changed';
   /** The page's text; absent while it is still being read. */
@@ -77,6 +79,8 @@ export interface WorkDocumentProps {
   readonly pages: readonly WorkDocumentPage[];
   /** The page on show; absent: the first. */
   readonly page?: string;
+  /** The page it opens on, and that Back ends at; not said: the first in the list. */
+  readonly first?: string;
   readonly onPage?: (id: string) => void;
   /** The way back to the page before, for a host whose address does not remember it (`useDocPlace`). */
   readonly before?: DocPlace['before'];
@@ -126,11 +130,14 @@ export function WorkDocument({
   actions,
   headRef,
   note,
+  first,
   children,
 }: WorkDocumentProps): ReactNode {
-  const shown = pages.find(each => each.id === page) ?? pages[0];
+  const start = pages.find(each => each.id === first) ?? pages[0];
+  const shown = pages.find(each => each.id === page) ?? start;
   const ordered = useMemo(() => readingOrder(pages), [pages]);
   const at = ordered.findIndex(each => each.id === shown?.id);
+  const counted = ordered.filter(each => each.aside !== true);
   const several = pages.length > 1;
   const [listed, setListed] = useState(false);
   const [landing, setLanding] = useState<Landing | null>(null);
@@ -147,7 +154,7 @@ export function WorkDocument({
     if (id !== open) onPage?.(id);
   };
   const goBack = (): void => {
-    const id = before?.page ?? pages[0]?.id;
+    const id = before?.page ?? start?.id;
     if (id === undefined) return;
     setLanding({ page: id, top: places.current.get(id) ?? 0 });
     before?.back();
@@ -301,9 +308,11 @@ export function WorkDocument({
                 {shown?.title}
                 {shown?.mark === undefined ? null : <span className="fy-work-doc__mark">{shown.mark}</span>}
               </span>
-              <span className="fy-work-doc__count">
-                {at + 1} of {ordered.length}
-              </span>
+              {shown?.aside === true ? null : (
+                <span className="fy-work-doc__count">
+                  {counted.findIndex(each => each.id === open) + 1} of {counted.length}
+                </span>
+              )}
             </div>
             <nav aria-label="Pages" className="fy-work-doc__pages">
               <PageList onOpen={go} open={open} pages={pages} />
@@ -324,7 +333,7 @@ export function WorkDocument({
           {before === undefined ? null : (
             <button className="fy-work-doc__back" onClick={goBack} type="button">
               <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
-              {(pages.find(each => each.id === before.page) ?? pages[0])?.title}
+              {(pages.find(each => each.id === before.page) ?? start)?.title}
             </button>
           )}
           <div className="fy-work-doc__text" key={open} ref={text} tabIndex={several ? -1 : undefined}>
