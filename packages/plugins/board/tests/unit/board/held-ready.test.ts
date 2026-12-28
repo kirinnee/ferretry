@@ -99,7 +99,7 @@ describe('the task of a first message', () => {
     const triaged = { ...hidden, work: { ...hidden.work, stage: 'work' as const, triage: triage() } };
     expect(shown(hidden, triaged)).toEqual({ ...triaged, visibility: 'public' });
     // What somebody chose stays.
-    const chosen = { ...triaged, visibilitySource: 'person' as const };
+    const chosen = { ...triaged, visibilitySource: 'chosen' as const };
     expect(shown(hidden, chosen)).toBe(chosen);
     expect(shown(undefined, hidden)).toBe(hidden);
     expect(shown(first(), hidden)).toBe(hidden);
