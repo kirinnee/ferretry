@@ -235,11 +235,11 @@ describe('a yes that gives a right', () => {
     }
   });
 
-  test('a no gives nothing: the machine’s own access and a connector still say it', async () => {
-    for (const who of [human, connector]) {
-      expect((await byOlder(who, await mergeQuestion(), 'No')).status).toBe(200);
-      expect((await byNewer(who, await topicQuestion(), 'ask')).status).toBe(200);
-    }
+  test('a no gives nothing: the machine’s own access still says it, and a connector at the older door', async () => {
+    for (const who of [human, connector]) expect((await byOlder(who, await mergeQuestion(), 'No')).status).toBe(200);
+    expect((await byNewer(human, await topicQuestion(), 'ask')).status).toBe(200);
+    // An item of the new form is answered over the MCP server only where a ferret asks for itself (answered-in-app.test.ts).
+    expect((await byNewer(connector, await topicQuestion(), 'ask')).status).toBe(403);
   });
 
   test('is known by the raiser and the key, never by the words: the same question of anyone else is answered as before', async () => {

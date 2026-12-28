@@ -81,6 +81,18 @@ export const isRightQuestion = (question: {
 }): boolean =>
   question.raiser !== undefined && rightOf({ raiser: question.raiser, raiseKey: question.raiseKey }) !== undefined;
 
+/**
+ * Whether an item may be answered in a chat, WITHOUT being opened in the app: only what a ferret asks for itself. What a part of the program asks
+ * (a merge, a GitHub command, a held setting, a Request) and what gives a right is read in its item first. ONE RULE for the ferret's own chat
+ * in the app and for an app that reaches this computer over the MCP server.
+ */
+export const answeredInChat = (ask: {
+  readonly raisedBy: string;
+  readonly raiser?: string | undefined;
+  readonly raiseKey?: string | null | undefined;
+  readonly request?: unknown;
+}): boolean => ask.raisedBy === 'agent' && ask.request === undefined && !isRightQuestion(ask);
+
 /** Whether this answer gives the right the question is about. A question asked back, a dismissal and a no give nothing. */
 function givesRight(question: Asked, answer: Pick<AnswerInput, 'effect' | 'choice'>): boolean {
   const right = rightOf(question);

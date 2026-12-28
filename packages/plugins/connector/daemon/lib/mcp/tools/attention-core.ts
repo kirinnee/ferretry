@@ -6,8 +6,9 @@ import { type AgendaItem, type AgendaKind, type AgendaResponse, agendaWakeAt } f
 import { ANSWER_IN_APP } from '@ferretry/core-asks/contract/v2';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { clip, oneLine } from '../format.ts';
-import { type OpenAgendaItem, ToolFailure } from '../gateway.ts';
+import { type OpenAgendaItem, ToolFailure, type WholeRead, type WholeReply } from '../gateway.ts';
 import { matchName } from '../names.ts';
+import { type MaskedWhole, type WholeAgenda, maskWhole, wholeLine } from '../agenda-whole.ts';
 import { callsignOf, resolveFerret } from './ferrets.ts';
 import type { ToolEnvironment } from './spec.ts';
 
@@ -75,12 +76,34 @@ const shortClean = async (env: ToolEnvironment, text: string, max: number): Prom
 export const itemName = async (env: ToolEnvironment, item: AgendaItem, max: number): Promise<string> =>
   await shortClean(env, item.title ?? item.subject, max);
 
+const revisedWords = (version: number): string =>
+  version > 1 ? ` (revised: say version ${String(version)} when you answer)` : '';
+
+/** An item of the new form as such a line, read whole. One whose answer has a consequence names no version: it is answered by the mark of its whole read. */
+export const wholeAttentionLine = (
+  whole: MaskedWhole,
+  item: AgendaItem,
+  byId: ReadonlyMap<string, FerretSummary>,
+): string =>
+  `^${item.id}${revisedWords(whole.heavy ? 1 : whole.version)} — from ${askerOf(item, byId)} — ${wholeLine(whole)}`;
+
 /** One open item as a line a voice reads: id, who asks, title, the question, its options, and when only the app can answer it. */
 export async function attentionLine(
   env: ToolEnvironment,
   item: AgendaItem,
   byId: ReadonlyMap<string, FerretSummary>,
 ): Promise<string> {
+  let whole: WholeRead;
+  try {
+    whole = await env.gateway.wholeAgenda(item.id);
+  } catch (error) {
+    if (!(error instanceof ToolFailure) || error.refused) throw error;
+    // One item that cannot be read hides no other. What the list holds of it was cut before it came here, so only its title is said.
+    return `^${item.id} — from ${askerOf(item, byId)} — ${await itemName(env, item, 80)} — I could not read this one just now.`;
+  }
+  if (whole === 'in-app')
+    return `^${item.id} — from ${askerOf(item, byId)} — ${await itemName(env, item, 80)} — ${ANSWER_IN_APP}`;
+  if (whole !== undefined) return wholeAttentionLine(await maskWhole(whole, env.clean), item, byId);
   const options = optionsOf(item);
   const choices = options.length === 0 ? '' : ` Options: ${options.join(', ')}.`;
   const appOnly = needsTheApp(item)
@@ -88,9 +111,7 @@ export async function attentionLine(
     : yesGivesRight(item)
       ? ' A yes to this one is taken only in the Ferretry app.'
       : '';
-  const revised =
-    (item.askVersion ?? 1) > 1 ? ` (revised: say version ${String(item.askVersion)} when you answer)` : '';
-  return `^${item.id}${revised} — from ${askerOf(item, byId)} — ${await itemName(env, item, 80)} — ${await shortClean(env, item.why, 240)}${choices}${appOnly}`;
+  return `^${item.id}${revisedWords(item.askVersion ?? 1)} — from ${askerOf(item, byId)} — ${await itemName(env, item, 80)} — ${await shortClean(env, item.why, 240)}${choices}${appOnly}`;
 }
 
 /** "A12", "^A12", "!A12", "a 12", "12" → "A12"; undefined when it is none of those. */
@@ -159,6 +180,18 @@ export function needsTheApp(item: AgendaItem): boolean {
  */
 const yesGivesRight = (item: AgendaItem): boolean => item.kind === 'yesno' && item.raisedBy === 'daemon';
 
+/**
+ * The label a spoken answer means. An exact one (case and spacing folded only) always wins. A looser match never decides between labels that
+ * carry a digit: the name folding collapses doubled characters, so "100" would otherwise pick "10".
+ */
+function pickLabel(labels: readonly string[], answer: string): string | undefined {
+  const plain = (text: string): string => text.trim().replace(/\s+/gu, ' ').toLowerCase();
+  const same = labels.filter(label => plain(label) === plain(answer));
+  if (same.length === 1) return same[0];
+  const result = matchName(answer, labels, label => ({ exact: [label], names: [] }));
+  return result.kind === 'one' && !/\d/u.test(answer) && !/\d/u.test(result.item) ? result.item : undefined;
+}
+
 /** How a spoken answer becomes the response this item's ask accepts — or why it cannot. Pure. */
 export function shapeAnswer(item: AgendaItem, answer: string): AnswerShape {
   if (item.kind === 'input')
@@ -187,16 +220,70 @@ export function shapeAnswer(item: AgendaItem, answer: string): AnswerShape {
     }
     case 'multiple-choice': {
       const labels = ask.options.map(option => option.label);
-      // An exact label (case and spacing folded only) always wins. A looser match never decides between labels that carry a
-      // digit: the name folding collapses doubled characters, so "100" would otherwise pick "10".
-      const plain = (text: string): string => text.trim().replace(/\s+/gu, ' ').toLowerCase();
-      const same = labels.filter(label => plain(label) === plain(answer));
-      if (same.length === 1)
-        return { kind: 'response', response: { kind: 'multiple-choice', choice: same[0] as string } };
-      const result = matchName(answer, labels, label => ({ exact: [label], names: [] }));
-      if (result.kind === 'one' && !/\d/u.test(answer) && !/\d/u.test(result.item))
-        return { kind: 'response', response: { kind: 'multiple-choice', choice: result.item } };
+      const choice = pickLabel(labels, answer);
+      if (choice !== undefined) return { kind: 'response', response: { kind: 'multiple-choice', choice } };
       return { kind: 'refuse', sentence: `Pick one of these: ${labels.join(', ')}.`, refused: false };
+    }
+  }
+}
+
+/** What a person says when they have read a note; what they say when a thing they were asked to do is done. */
+const SEEN = [...YES, 'gotit', 'read', 'readit', 'seen', 'seenit', 'noted', 'understood', 'thanks', 'thankyou', 'fine'];
+const DONE = ['done', 'alldone', 'itsdone', 'didit', 'didthemall', 'finished', 'completed'];
+
+type WholeShape =
+  | {
+      readonly kind: 'reply';
+      readonly reply: WholeReply;
+      /** Which of its options a choice picked: its place among them. */
+      readonly picked?: number;
+    }
+  | { readonly kind: 'refuse'; readonly sentence: string; readonly refused: boolean };
+
+/**
+ * How a spoken answer becomes the reply an item of the new form takes, or why it cannot. A choice is answered BY ITS OPTION, never as a note.
+ * Words that are no press are the owner's own words, and stay words. What only the app answers, and a form, are refused.
+ */
+export function shapeReply(whole: WholeAgenda, answer: string): WholeShape {
+  if (!whole.answeredInChat) return { kind: 'refuse', sentence: ANSWER_IN_APP, refused: true };
+  const { action, page } = whole;
+  const word = bare(answer);
+  const words = { kind: 'reply', reply: { type: 'words', text: answer } } as const;
+  switch (action.type) {
+    case 'choice': {
+      const label = pickLabel(
+        action.options.map(option => option.label),
+        answer,
+      );
+      const option = action.options.find(each => each.label === label);
+      return option === undefined
+        ? {
+            kind: 'refuse',
+            sentence: `Pick one of these: ${action.options.map(each => each.label).join(', ')}.`,
+            refused: false,
+          }
+        : { kind: 'reply', reply: { type: 'choice', choice: option.id }, picked: action.options.indexOf(option) };
+    }
+    case 'got-it':
+      return (page?.type === 'todo' ? DONE : [...SEEN, ...DONE]).includes(word)
+        ? { kind: 'reply', reply: { type: 'got-it' } }
+        : words;
+    case 'later':
+      return words;
+    case 'form': {
+      const [steps] = action.fields;
+      if (page?.type !== 'todo' || steps === undefined)
+        return {
+          kind: 'refuse',
+          sentence: 'That one is a form. Fill it in in the Ferretry app.',
+          refused: true,
+        };
+      return DONE.includes(word)
+        ? {
+            kind: 'reply',
+            reply: { type: 'form', values: { [steps.id]: (steps.options ?? []).map(option => option.label) } },
+          }
+        : words;
     }
   }
 }
