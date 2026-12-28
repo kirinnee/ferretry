@@ -700,6 +700,8 @@ export class FerretTasks {
       outcome = await this.ports.board.signalDone(ferret, message, question !== undefined);
     } catch (error) {
       this.ports.diagnostics.warn(`could not record ${ferret}'s done on its task: ${said(error)}`);
+      // Its line stands in the story already, so nobody asks a second time.
+      if (question !== undefined) await this.ports.outgrown?.say(question);
       return null;
     }
     if (question !== undefined) await this.ports.outgrown?.say(question);

@@ -64,7 +64,8 @@ describe('the words of "Approve the spec"', () => {
     should(whereWeAre).startWith(
       'Work on it has begun already and is not merged: [pull request 2](https://github.com/o/r/pull/2).\n\n',
     );
-    should(taken(words({ pulls: [pull(2)] })).whereWeAre).equal(whereWeAre);
+    // The agenda takes the item with the link in it.
+    should(taken(words({ pulls: [pull(2)] })).context).containEql('What I need from you');
     should(words({ pulls: [1, 2, 3, 4, 5].map(pull) }).whereWeAre).containEql('pull/3) and 2 more.');
     should(words().whereWeAre).not.containEql('begun already');
     should(words({ pulls: [] }).whereWeAre).equal(words().whereWeAre);

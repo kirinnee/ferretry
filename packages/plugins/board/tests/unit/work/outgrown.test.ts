@@ -142,7 +142,7 @@ describe('a tiny task at work that is triaged larger', () => {
       .join('\n');
     const answer = await spec.write(
       F1,
-      { markdown: `${markdown}\n## Fits with the open work\n\n- nothing fits\n` },
+      { markdown: `${markdown}\n## Fits with the open work\n\n- nothing fits: no other task is open here\n` },
       LEAD,
     );
 
@@ -163,6 +163,12 @@ describe('a tiny task at work that is triaged larger', () => {
       'run `fy task triage F1 --kind make --size small --risk low` and write what you do not know into its plan';
     expect((await refusal(work.triage(F1, { triage: unknown }, LEAD))).message).toContain(way);
     expect((await refusal(work.triage(F1, { triage: triage({ kind: 'find-out' }) }, LEAD))).message).toContain(way);
+    // What the ferret said of the risk is not lost on the way, and where a loop is asked the command says it too.
+    const risky = { ...unknown, risk: { level: 'high' as const, tags: ['security' as const] } };
+    const looped = await atWork({ loops: new MemoryLoopDecisions('on') });
+    expect((await refusal(looped.work.triage(F1, { triage: risky }, LEAD))).message).toContain(
+      '--size small --risk high --tag security --loop <yes|no> --loop-why "<one line>"`',
+    );
     expect(task().work.stage).toBe('work');
 
     await work.triage(F1, { triage: triage({ size: 'small' }) }, LEAD);

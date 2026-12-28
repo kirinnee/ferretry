@@ -6,6 +6,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { Task, TaskId, TaskRef, WorkStageRequest } from '../contract/index.ts';
 import { type AlertAbout, type BoardCaller, BoardError } from './lib/board/index.ts';
 import { OutgrownService, type StillTiny } from './lib/work/outgrown-service.ts';
+import { workBegan } from './lib/work/tiny-done.ts';
 import { changeOf } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read: the Board's own line about the question is a note among others. */
@@ -28,7 +29,8 @@ export const outgrownWiring = (needs: OutgrownNeeds) => {
   const count = changeOf(needs.kernel, needs.ferrets, true);
   const service = new OutgrownService({
     get: async id => await needs.store.get(id, { tail: HISTORY }),
-    count: async task => await count(task),
+    // Since its work began: what the same ferret changed for a task before it is not this one's.
+    count: async task => await count(task, workBegan(task)),
     ...{ note: needs.note, loops: needs.loops, warn: needs.warn },
   });
   /** To the task's lead: a helper triages nothing. It starts a ferret that ended with its done, for the answer is its next step. */
