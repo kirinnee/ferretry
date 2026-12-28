@@ -1142,48 +1142,6 @@
   margin-top: 12px;
 }
 
-/* "Said before, 3": one quiet line, closed; a press opens the earlier answers in place. */
-.fy-said-before {
-  font-size: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.fy-said-before__toggle {
-  align-self: flex-start;
-  background: none;
-  border: 0;
-  padding: 4px 0;
-  min-height: 44px;
-  font: inherit;
-  color: var(--muted, inherit);
-  text-decoration: underline;
-  cursor: pointer;
-}
-/* An arrow after the line that turns when the list is open, so a press is seen to have done something. */
-.fy-said-before__toggle::after {
-  content: '';
-  display: inline-block;
-  margin-left: 8px;
-  width: 6px;
-  height: 6px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform 0.15s;
-}
-.fy-said-before__toggle[aria-expanded='true']::after {
-  transform: rotate(45deg);
-}
-.fy-said-before__list > :first-child {
-  scroll-margin-top: 12px;
-}
-.fy-said-before__list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 /* "3 questions below": one quiet line at the foot of the need's card; a press jumps to the questions. */
 .fy-ask-need__below {
   align-self: flex-start;

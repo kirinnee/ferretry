@@ -105,7 +105,8 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    of a topic's page or of a task's document has that thing's mark, and "Open topic" or "Open task" on its first line opens the original beside the chat (a page of its own on a phone), and
    Back brings the item again.
    **An item stored before** opens the same way, and none of its words is lost (`itemWords` in `contract/v2/item-words.ts`, the one function every reader asks): what the owner wanted is
-   the line over the tabs, cut at 90 characters and then whole in Now; Now holds the context, where it stood, what it was based on and what was needed, in that order. Nothing stored
+   the line over the tabs, cut at 90 characters and then whole in Now; Now holds the context, where it stood, what it was based on and what was needed, in that order. A Now of more than
+   14 lines shows ten and **Show all** (`item/now-text.tsx`), so the question is in reach; never where a press under it allows something. Nothing stored
    changes until its ferret writes it again. An item a part of the program raised keeps its own words: what it is about, where it stands, what is needed.
 3. **What I need from you**: the ask, a step larger and stronger than the rest and always whole, directly on the page with no ground or box behind it, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
    one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. What follows the answer stands small under the answers, and is left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **One to three plain answers stand right on the message box** (`dock-answers.tsx`), so nobody scrolls to answer, and the item then says in words
