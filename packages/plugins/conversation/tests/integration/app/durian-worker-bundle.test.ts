@@ -8,6 +8,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { durianBuild } from '../../../app/vite-durian.ts';
+import { durianDiffBuild } from '../../../app/vite-durian-diff.ts';
 import { type BundleSize, measureBundle } from '../../perf/support/bundle-size.ts';
 
 const conversation = resolve(import.meta.dir, '../../..');
@@ -21,7 +22,8 @@ beforeAll(async () => {
   page = await measureBundle({
     root: conversation,
     entry: resolve(conversation, 'app/index.ts'),
-    plugins: [durianBuild.plugin],
+    // Durian's diff is a second name of the same repository: the page reaches it through the lazy viewer.
+    plugins: [durianBuild.plugin, durianDiffBuild.plugin],
     workerPlugins: [durianBuild.plugin, durianBuild.workerPlugin],
   });
 }, 480_000);
