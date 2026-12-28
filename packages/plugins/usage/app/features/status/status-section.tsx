@@ -10,6 +10,7 @@ import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
 import { ActionButton, readAgoWords, RouteLink, type StatusBurnView, StatusMakers } from '@ferretry/app/ui';
 import {
   barsOf,
+  barStarts,
   checkTogetherKind,
   firstRead,
   type LoginBurn,
@@ -59,9 +60,19 @@ export function burnViews(burn: LoginBurn, now: number, zone?: string): Readonly
           : claude
             ? `At this speed the week needs ${String(needed)} ${needed === 1 ? 'Ultra' : 'Ultras'}; you have ${String(Math.round(maker.held * 10) / 10)}.`
             : `At this speed the week needs ${String(needed)} ${needed === 1 ? 'week' : 'weeks'}; you have ${String(maker.held)}.`;
+    // What a press or a hover on a bar says first: its hour or day, in the viewer's own zone.
+    const starts = barStarts(now, zone);
+    const words = (format: Intl.DateTimeFormatOptions) => (at: number) =>
+      new Intl.DateTimeFormat('en-US', { ...format, ...(zone === undefined ? {} : { timeZone: zone }) })
+        .format(at)
+        .replace(/\u202f/gu, ' ');
     views.set(maker.kind, {
       hours,
       days,
+      hourLabels: starts.hours.map(words({ weekday: 'short', hour: 'numeric' })),
+      dayLabels: starts.days.map((at, index) =>
+        index === starts.days.length - 1 ? 'Today' : words({ weekday: 'short', month: 'short', day: 'numeric' })(at),
+      ),
       hourFrom: read.hour,
       dayFrom: read.day,
       unit: claude ? 'one Ultra week' : 'one week',

@@ -290,8 +290,6 @@ export function AskPage({
   const [hint, setHint] = useState<string | null>(null);
   /** The round whose earlier words were brought forward by this page. */
   const brought = useRef<string | undefined>(undefined);
-  /** "Not needed" was pressed on this version: the item is closed by the next press, and a rewrite takes the question away. */
-  const [sureOf, setSureOf] = useState<number | null>(null);
   /** The Later this page sent, for "Back at … · Change · Undo". */
   const [later, setLater] = useState<LaterState | null>(null);
   /** A Later's own refusal or doubt, in words. */
@@ -557,7 +555,9 @@ export function AskPage({
   useEffect(() => {
     if (wasAway.current && !away) {
       const went = wentAlong.current;
-      if (refusal === undefined && went !== undefined) setText(typed => (typed === went ? '' : typed));
+      // Taken back before it was sent: its words are a draft again, and stand in the box.
+      if (runtime.answers.wasUndone(daemon, id)) setText(typed => typed || peekKept(runtime.store, wordsKey));
+      else if (refusal === undefined && went !== undefined) setText(typed => (typed === went ? '' : typed));
       readAgain();
     }
     if (!away) wentAlong.current = undefined;
@@ -895,7 +895,8 @@ export function AskPage({
   const readWhole = shown !== undefined && (!agenda || readyRound !== undefined);
   // Until the item is read whole (a read still running, a read that failed, an agenda whose round is not read) nothing is known of what it asks: the title must
   // never pose as the need of a permission or a merge. The type comes from the subject (the row this device holds), not from the whole read.
-  const asks = readWhole && subject.type !== 'notice' && subject.type !== 'topic';
+  // A notice asks nothing, unless it carries words of what to do ("Sign in again on Settings, then press Got it"): then those words are its ask.
+  const asks = readWhole && subject.type !== 'topic' && (subject.type !== 'notice' || need !== undefined);
   const once = saidOnce(
     title,
     readyRound !== undefined
@@ -977,7 +978,7 @@ export function AskPage({
    */
   const deckLater: LaterAct | null =
     deck === undefined || !open || !takesLater || tabs.state === 'reading' ? null : laterWith;
-  const sure = shown !== undefined && sureOf === shown.version && sendable;
+  /** Not needed closes at this press; the line that says so holds the Undo (`not-needed.ts`). */
   const closeAsNotNeeded = (): void => {
     if (shown === undefined) return;
     const held = heldBack();
@@ -986,7 +987,7 @@ export function AskPage({
       return;
     }
     const said = shown.type === 'input' ? '' : words();
-    void give('not-needed', notNeededBody(shown, said), said, choiceSent('Not needed'));
+    void give('not-needed', notNeededBody(shown, said), said, { sent: 'closed' });
   };
   const copyLink = (): void => {
     // The item's own address: in a deck the page's is the list's.
@@ -1014,9 +1015,7 @@ export function AskPage({
               ? at => deck?.laterAt?.({ id, version: seenVersion }, at)
               : undefined
         }
-        onNotNeeded={
-          putOff && (!agenda || readyRound !== undefined) && sendable ? () => setSureOf(shown.version) : undefined
-        }
+        onNotNeeded={putOff && (!agenda || readyRound !== undefined) && sendable ? closeAsNotNeeded : undefined}
         onOwnTime={() => setOwn(true)}
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
         onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
@@ -1042,7 +1041,6 @@ export function AskPage({
     shown !== undefined &&
     shown.type !== 'topic' &&
     (itemPage !== undefined ||
-      sure ||
       owned ||
       choices.length > 0 ||
       need !== undefined ||
@@ -1076,7 +1074,9 @@ export function AskPage({
     (shown.answer !== undefined || shown.closeReason !== undefined);
   const yours = yoursRound || yoursPlain;
   /** A notice and a Got it ask nothing: they draw no need box, only "For you to know" over the button. */
-  const asksNothingNow = shown !== undefined && (shown.type === 'notice' || itemPage?.type === 'got-it');
+  // A notice that carries words of what to do ("Sign in again on Settings, then press Got it") asks something: its words stand in the need's box and its Got it under the cards.
+  const asksNothingNow =
+    shown !== undefined && ((shown.type === 'notice' && once.need === undefined) || itemPage?.type === 'got-it');
   // A program's words about what it asks stand inside the need's box, so ONLY when that box is drawn: never for a notice or a Got it.
   const factsInside =
     program &&
@@ -1119,15 +1119,6 @@ export function AskPage({
     roundIsOpen(readyRound) &&
     readyRound.action.type === 'choice' &&
     readyRound.action.options.some(option => asksForWords(subject, option.id));
-  /** A notice with words and no message box under it: its Got it stands at the END of its first card ("What this is about"), under the words, never above them. With a box it stays on the box. */
-  const gotItInCard =
-    shown?.type === 'notice' &&
-    open &&
-    asksSomething &&
-    !inDock &&
-    once.about !== undefined &&
-    !factsInside &&
-    !(yours && program);
   const note = (
     <>
       {/* Directly above the box, next to the buttons that were pressed: below it the question would sit under the edge of a phone. */}
@@ -1391,17 +1382,6 @@ export function AskPage({
         asWords={inDock}
         disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
         titled={needTitled}
-        closing={
-          sure
-            ? {
-                close: () => {
-                  setSureOf(null);
-                  closeAsNotNeeded();
-                },
-                keep: () => setSureOf(null),
-              }
-            : undefined
-        }
         confirm={
           match === undefined || heldChange || readyRound === undefined
             ? undefined
@@ -1508,7 +1488,6 @@ export function AskPage({
         )}
       </AskNeed>
     );
-  const needNode = needNodeOf('both');
   /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
   /** A to-do and a long form are answered in their own parts: the need card stands with the top cards, the steps or sections under the last one. */
   const itemAskOf = (part: 'need' | 'answers') =>
@@ -1532,7 +1511,7 @@ export function AskPage({
         runtime={runtime}
       />
     );
-  const answersNode = open && shown !== undefined && asksSomething && !gotItInCard ? needNodeOf('answers') : null;
+  const answersNode = open && shown !== undefined && asksSomething ? needNodeOf('answers') : null;
 
   return (
     // Escape closes the page, unless a field in it has the focus.
@@ -1674,7 +1653,7 @@ export function AskPage({
                     text={once.basis}
                   />
                 ) : null}
-                {gotItInCard ? null : needNodeOf('card')}
+                {needNodeOf('card')}
               </>
             )}
             {(once.about === undefined || factsInside || (yours && program)) &&
@@ -1693,9 +1672,7 @@ export function AskPage({
                     // an option, an answer or the record of what was approved is drawn exactly as written).
                     postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
                     text={once.about}
-                  >
-                    {gotItInCard ? needNode : null}
-                  </AskSection>
+                  />
                 )}
                 {once.basis === undefined || basisFirst ? null : (
                   <AskSection

@@ -294,7 +294,7 @@ describe('the row actions host', () => {
     const root = await mountHost(hostProps(h, { onClose: () => closes.push(true) }));
     await click(root, '[data-ferret-action-item="stop"]');
     expect(h.calls).toEqual([]);
-    await click(root, '[data-menu-confirm-yes]');
+    await click(document, '[data-stop-only]');
     expect(h.calls).toEqual([STOP]);
     expect(pageSays('refused')).toEqual(['Hadi was not stopped: only the owner may stop a ferret']);
     expect(closes).toEqual([true]);
@@ -312,9 +312,14 @@ describe('the row actions host', () => {
     expect(pageSays('answer')).toEqual(['Hadi: Saved for Hadi']);
   });
 
-  for (const [item, route, words] of [
-    ['stop', STOP, 'Hadi was not stopped: the daemon said no'],
-    ['restart', 'POST /v1/ferrets/:ferretId/move', 'Hadi was not restarted: the daemon said no'],
+  for (const [item, route, yes, words] of [
+    ['stop', STOP, '[data-stop-only]', 'Hadi was not stopped: the daemon said no'],
+    [
+      'restart',
+      'POST /v1/ferrets/:ferretId/move',
+      '[data-menu-confirm-yes]',
+      'Hadi was not restarted: the daemon said no',
+    ],
   ] as const)
     it(`a refused ${item} that arrives after the drawer is gone is still said, until it is tried again`, async () => {
       const h = harness();
@@ -322,7 +327,7 @@ describe('the row actions host', () => {
       h.answers.set(route, new Promise((_, reject) => (refuse = reject)));
       const root = await mountHost(hostProps(h));
       await click(root, `[data-ferret-action-item="${item}"]`);
-      await click(root, '[data-menu-confirm-yes]');
+      await click(document, yes);
       await mounted?.unmount();
       mounted = undefined;
       refuse(new Error('the daemon said no'));
@@ -332,7 +337,7 @@ describe('the row actions host', () => {
       h.answers.set(route, ferretA);
       const again = await mountHost(hostProps(h));
       await click(again, `[data-ferret-action-item="${item}"]`);
-      await click(again, '[data-menu-confirm-yes]');
+      await click(document, yes);
       expect(pageSays()).toEqual([]);
     });
 
@@ -341,9 +346,9 @@ describe('the row actions host', () => {
     h.refuse.set(STOP, new DetailedFailure('the daemon said no', 'refused: pane busy'));
     const root = await mountHost(hostProps(h));
     await click(root, '[data-ferret-action-item="stop"]');
-    await click(root, '[data-menu-confirm-yes]');
+    await click(document, '[data-stop-only]');
     expect(pageLines.read()).toMatchObject([
-      { kind: 'refused', name: 'Hadi', says: ': Stop ferret failed: the daemon said no', detail: 'refused: pane busy' },
+      { kind: 'refused', name: 'Hadi', says: ' was not stopped: the daemon said no', detail: 'refused: pane busy' },
     ]);
   });
 
