@@ -10,9 +10,10 @@
 import { usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { formatTaskRef } from '../../contract/index.ts';
 import { useChatTask } from '../hooks/use-chat-task.ts';
+import { useKeptPlace } from '../hooks/use-kept-place.ts';
 import { readChatTasksUrl } from '../lib/board-chat-url.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
@@ -73,6 +74,8 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
     );
     const active = useSyncExternalStore(workspace?.subscribe ?? never, workspace?.active ?? (() => ''));
     const shown = open.find(task => active === `${PANEL}:${task.id}`);
+    const list = useRef<HTMLDivElement>(null);
+    useKeptPlace(list, active === PANEL);
     const told = useCallback(
       (id: string, title: string): void =>
         setOpen(current =>
@@ -88,6 +91,7 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
         <div
           className="contents"
           hidden={shown !== undefined}
+          ref={list}
           style={shown === undefined ? undefined : { display: 'none' }}
         >
           <ChatTasks
