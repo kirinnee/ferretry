@@ -85,6 +85,13 @@ describe('spentWeek (the words)', () => {
     expect(week.days[6]?.words).toBe('Wed Dec 23: at least $1.50');
   });
 
+  it('says the week is still being counted while sessions wait to be counted again: about, never "at least"', () => {
+    const answer = sumByDay([{ day: '2026-12-23', sessions: 3, micros: 1_500_000 }]);
+    const waiting = (countedOldWay: number) => ({ ...answer, scope: { ...answer.scope, countedOldWay } });
+    expect(spentWeek([waiting(2)], DAYS).weekWords).toBe('~$1.50 in 7 days, still being counted');
+    expect(spentWeek([waiting(0)], DAYS).weekWords).toBe('$1.50 in 7 days');
+  });
+
   it('has no figure when today has sessions and none could be priced, and says a partial day is "at least"', () => {
     const unknown = spentWeek([sumByDay([{ day: '2026-12-23', sessions: 3, micros: null }])], DAYS);
     expect(unknown.figure).toBeNull();

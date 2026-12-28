@@ -1,5 +1,31 @@
 import { describe, expect, test } from 'bun:test';
-import { costGapSentence, costOfLoginWords, listPriceWorth, noListPriceGap } from '../../../contract/index.ts';
+import {
+  costFloorReason,
+  costFloorSentence,
+  costGapSentence,
+  costOfLoginWords,
+  listPriceWorth,
+  noListPriceGap,
+  notCountedAgainLine,
+} from '../../../contract/index.ts';
+
+describe('a cost that is "at least"', () => {
+  test('has one reason whichever mark says so, the price first, and none when it is exact', () => {
+    expect(costFloorReason({ costFloor: 'long_prompt', atLeast: true })).toBe('long_prompt');
+    expect(costFloorReason({})).toBeUndefined();
+    expect(costFloorReason({ atLeast: false })).toBeUndefined();
+    const counted = costFloorReason({ atLeast: true });
+    expect(costFloorSentence(counted ?? '')).toBe('Part of it could not be counted exactly: at least this much');
+  });
+});
+
+describe('the line about sessions not counted again yet', () => {
+  test('names how many and that the numbers move, and is gone at 0', () => {
+    expect(notCountedAgainLine(12)).toBe('12 sessions are not counted again yet, so these numbers will still change.');
+    expect(notCountedAgainLine(1)).toBe('1 session is not counted again yet, so these numbers will still change.');
+    expect(notCountedAgainLine(0)).toBeNull();
+  });
+});
 
 describe('costGapSentence', () => {
   test('names the model a price is missing for', () => {

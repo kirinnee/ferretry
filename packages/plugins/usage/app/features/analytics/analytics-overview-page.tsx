@@ -15,7 +15,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { useOptionalRouter } from '@ferretry/app';
 import { Fold, FoldControls, FoldPage, RouteLink, useDataView, useDocumentVisible } from '@ferretry/app/ui';
-import type { LiveCost } from '../../../contract/index.ts';
+import { type LiveCost, notCountedAgainLine } from '../../../contract/index.ts';
 import { type DaemonConnection, daemonFerretPath } from '../../shell.ts';
 import { Segmented } from '../../shell/segmented.tsx';
 import { MetricSplit } from './analytics-cost-rows.tsx';
@@ -35,6 +35,7 @@ import {
   analyticsRangeDays,
   DEFAULT_ANALYTICS_RANGE,
   durationAxisTicks,
+  figureSign,
   formatAxisDuration,
   formatAxisUsd,
   formatCount,
@@ -134,7 +135,7 @@ export const overviewChartPoints = (
       empty: bucket.countedSessions === 0,
       readout: [
         label,
-        formatMetric(metric, total),
+        `${figureSign(bucket.totals, metric)}${formatMetric(metric, total)}`,
         plural(bucket.countedSessions, 'session'),
         ...(unknown > 0 ? [`${unknown} ${UNKNOWN_WORDS[metric]}`] : []),
         ...(bucket.partial ? ['only partly listed'] : []),
@@ -463,17 +464,20 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
       >
         <Figure
           label="Equivalent API cost"
-          value={allUnpriced ? 'No list price' : formatUsd(totals.costMicros)}
+          value={allUnpriced ? 'No list price' : `${figureSign(totals, 'cost')}${formatUsd(totals.costMicros)}`}
           warn={totals.unpriced > 0}
           note={
-            totals.unpriced > 0
-              ? `${totals.unpriced} of ${plural(totals.sessions, 'session')} without a list price, not included`
-              : 'At API rates; not what a plan bills'
+            [
+              ...(totals.unpriced > 0
+                ? [`${totals.unpriced} of ${plural(totals.sessions, 'session')} without a list price, not included`]
+                : []),
+              ...(totals.costFloors > 0 ? [`${plural(totals.costFloors, 'session')} may have cost more`] : []),
+            ].join(' · ') || 'At API rates; not what a plan bills'
           }
         />
         <Figure
           label="Tokens"
-          value={formatTokens(tokens)}
+          value={`${figureSign(totals, 'tokens')}${formatTokens(tokens)}`}
           note={
             [
               ...(input > 0 ? [`${Math.round((100 * totals.tokens.cacheRead) / input)}% of input from cache`] : []),
@@ -483,7 +487,7 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
         />
         <Figure
           label="Turns"
-          value={formatCount(totals.turns)}
+          value={`${figureSign(totals, 'turns')}${formatCount(totals.turns)}`}
           note={totals.sessions > 0 ? `${(totals.turns / totals.sessions).toFixed(1)} per session` : 'No sessions'}
         />
         <Figure
@@ -549,9 +553,16 @@ function OverviewSections({
   const cool = useDataView() === 'cool';
   const buckets = bucketing === 'day' ? overview.days : overviewWeeks(overview.days, overview.rows);
   const points = overviewChartPoints(buckets, metric, bucketing);
+  const recount = notCountedAgainLine(overview.notCountedAgain);
   return (
     <FoldPage page={INSIGHTS_FOLD_PAGE}>
       <Figures overview={overview} />
+
+      {recount === null ? null : (
+        <p className="m-0 text-meta text-muted" data-analytics-recount="">
+          {recount}
+        </p>
+      )}
 
       {overview.partialDays > 0 && (
         <p role="status" className="m-0 text-meta text-warn">
@@ -657,6 +668,12 @@ const ORDER_FORMAT: Readonly<Record<TopSessionOrder, (value: number) => string>>
   tokens: formatTokens,
   duration: formatDuration,
   cost: value => formatUsd(Math.round(value * 1_000_000)),
+};
+
+const ORDER_METRIC: Readonly<Record<TopSessionOrder, OverviewMetric>> = {
+  tokens: 'tokens',
+  duration: 'active',
+  cost: 'cost',
 };
 
 const orderUnknown = (session: OverviewTopSession, order: TopSessionOrder): number =>
@@ -780,7 +797,9 @@ function TopSessionRow({
               : undefined
           }
         >
-          {value === null ? ORDER_UNKNOWN[order] : `${unknown > 0 ? '≥ ' : ''}${ORDER_FORMAT[order](value)}`}
+          {value === null
+            ? ORDER_UNKNOWN[order]
+            : `${figureSign(session.totals, ORDER_METRIC[order]) || (unknown > 0 ? '≥ ' : '')}${ORDER_FORMAT[order](value)}`}
         </span>
         <span className="col-span-2 min-w-0 truncate text-2xs text-muted">{meta.join(' · ')}</span>
       </RouteLink>

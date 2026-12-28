@@ -57,6 +57,7 @@ const readDay = async (read: AnalyticsQueryRead, day: string): Promise<Analytics
         day,
         sessions: total?.sessions ?? listed.results.length,
         unpriced: cost === undefined ? 0 : cost.total - cost.known,
+        ...(counted.scope.countedOldWay === undefined ? {} : { notCountedAgain: counted.scope.countedOldWay }),
       },
     ],
   };

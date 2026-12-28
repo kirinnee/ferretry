@@ -92,9 +92,32 @@ export function costFloorSentence(reason: string, about: CostGapAbout = {}): str
       return `A request may have gone over the long-prompt size of ${model}, where the whole request costs more: at least this much`;
     case 'price_changed':
       return `The price of ${model} changed while this ran, and the lower price is counted: at least this much`;
+    case COUNTED_AT_LEAST:
+      return 'Part of it could not be counted exactly: at least this much';
     default:
       return `${reason.replaceAll('_', ' ')}: at least this much`;
   }
+}
+
+/** The reason a floor carries when the WHOLE count is one (`AnalyticsRawSession.atLeast`), beside the price's own reasons. */
+const COUNTED_AT_LEAST = 'counted_at_least';
+
+/**
+ * Why a row's cost is "at least", whichever of its two marks says so: the price's own (`costFloor`) or the count's (`atLeast`);
+ * `undefined` when it is exact. The ONE place that reads both, so every screen says one thing for both.
+ */
+export const costFloorReason = (row: {
+  readonly costFloor?: string | undefined;
+  readonly atLeast?: boolean | undefined;
+}): string | undefined => row.costFloor ?? (row.atLeast === true ? COUNTED_AT_LEAST : undefined);
+
+/**
+ * The line beside a total that still holds sessions counted by the older rules (`scope.countedOldWay`): how many, and that the
+ * numbers move until they are counted again. `null` at 0, so the line goes away by itself.
+ */
+export function notCountedAgainLine(count: number): string | null {
+  if (count <= 0) return null;
+  return `${String(count)} ${count === 1 ? 'session is' : 'sessions are'} not counted again yet, so these numbers will still change.`;
 }
 
 /**

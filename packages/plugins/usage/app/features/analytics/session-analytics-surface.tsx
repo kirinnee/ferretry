@@ -12,7 +12,12 @@
 // A daemon or session switch remounts the body (it is keyed), so a late answer for the previous session
 // lands in an unmounted instance and is never shown.
 
-import { type AnalyticsRawSession, type AnalyticsResponse, InsightsChanged } from '../../../contract/index.ts';
+import {
+  type AnalyticsRawSession,
+  type AnalyticsResponse,
+  costFloorReason,
+  InsightsChanged,
+} from '../../../contract/index.ts';
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -191,6 +196,10 @@ const readMoney = async (client: UsageClient, ferretId: string) => {
 
 const rawRows = (response: AnalyticsResponse): readonly AnalyticsRawSession[] =>
   response.kind === 'raw' ? response.results : [];
+
+/** The ids of the tree's rows that `mark` holds for. */
+const idsOf = (tree: AnalyticsResponse | undefined, mark: (row: AnalyticsRawSession) => boolean): ReadonlySet<string> =>
+  new Set((tree === undefined ? [] : rawRows(tree)).filter(mark).map(row => row.id));
 
 function SessionCostBody({
   connection,
@@ -405,11 +414,20 @@ function SessionCostBody({
           : sessionMoney(priced, sessionId, {
               ...(final || (cost !== undefined && cost !== priced && usable !== undefined)
                 ? {
-                    own: { micros: usable?.equivalentApiCostUsdMicros ?? null, floor: usable?.costFloor !== undefined },
+                    own:
+                      // Not counted again yet: the cost route's figure is the right one.
+                      usable?.countedOldWay === true
+                        ? { micros: null, floor: false }
+                        : {
+                            micros: usable?.equivalentApiCostUsdMicros ?? null,
+                            floor: usable !== undefined && costFloorReason(usable) !== undefined,
+                          },
                   }
                 : {}),
               previous: lastMicros.current,
               finalRows: below,
+              floorRows: idsOf(tree, row => costFloorReason(row) !== undefined),
+              oldRows: idsOf(tree, row => row.countedOldWay === true),
               unpricedRows,
               treeIncomplete: tree === undefined || (tree.kind === 'raw' && tree.truncated),
             });

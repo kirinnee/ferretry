@@ -242,9 +242,9 @@ describe('the analytics store on disk', () => {
     store.upsert([storedSession(), refusedSession('s2')]);
 
     // Assert
-    should([...store.ingested()]).deepEqual([
-      ['s1', { signature: 'signature-1', hasUsage: true }],
-      ['s2', { signature: 'signature-s2', hasUsage: false }],
+    should([...store.ingested()].map(([id, marker]) => [id, marker.signature, marker.hasUsage])).deepEqual([
+      ['s1', 'signature-1', true],
+      ['s2', 'signature-s2', false],
     ]);
   });
 

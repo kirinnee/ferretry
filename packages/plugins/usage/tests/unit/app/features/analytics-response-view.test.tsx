@@ -11,6 +11,27 @@ import { ownDomAtAppOrigin } from '../support/dom.ts';
 
 beforeEach(ownDomAtAppOrigin);
 
+describe('the line under a query', () => {
+  it('says how many matched sessions are not counted again yet, and nothing at 0 or when not told', () => {
+    const shown = (countedOldWay?: number): number =>
+      render(
+        <RouterProvider>
+          <AnalyticsResponseView
+            response={raw({
+              scope: {
+                allSessions: true,
+                indexed: 2,
+                matched: 1,
+                ...(countedOldWay === undefined ? {} : { countedOldWay }),
+              },
+            })}
+          />
+        </RouterProvider>,
+      ).root.findAllByProps({ 'data-analytics-recount': '' }).length;
+    expect([shown(1), shown(0), shown()]).toEqual([1, 0, 0]);
+  });
+});
+
 const index = {
   schemaVersion: 6,
   sessions: 2,

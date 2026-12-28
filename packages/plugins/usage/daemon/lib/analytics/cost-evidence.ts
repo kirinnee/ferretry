@@ -15,7 +15,7 @@ import {
   normalizeAnalyticsModelIdentity,
 } from '../../../contract/index.ts';
 import { type AnalyticsPricingRate, snapshotAnalyticsUsagePricing } from './pricing.ts';
-import type { AnalyticsStoredSession } from './store.ts';
+import { type AnalyticsStoredSession, isCurrentRulesSignature, isFloorSignature } from './store.ts';
 
 /** Why a session has no cost, or null when it has one. A reason, never a guess: 'unknown' says none survived. */
 export function costGapOf(stored: AnalyticsStoredSession): string | null {
@@ -132,6 +132,10 @@ export function withCostEvidence(
     ...stored.raw,
     ...(floor === null ? {} : { equivalentApiCostUsdMicros: floor.usdMicros, costFloor: floor.reason }),
     costGap: costGapWithReason(costGapOf(stored), stored.raw, noPrice),
+    // A proven total built under the old rules is flagged, so no answer adds it up as right without saying so.
+    ...(stored.usageRefusal === null && !isCurrentRulesSignature(stored.signature) ? { countedOldWay: true } : {}),
+    // A row whose figures are a floor says "at least": its tokens and its known dollars stand, and no total is shown as exact.
+    ...(stored.usageRefusal === null && isFloorSignature(stored.signature) ? { atLeast: true } : {}),
     equivalentApiCostCurrentUsdMicros: currentRateCost(stored.raw, catalog, now),
   };
 }

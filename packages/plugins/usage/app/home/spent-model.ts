@@ -39,7 +39,10 @@ export interface SpentWeek {
   readonly figure: string | null;
   /** True when today's figure is a lower bound. */
   readonly figureAtLeast: boolean;
-  /** "$31.40 in 7 days", "at least $31.40 in 7 days"; `null` when no day could be priced. */
+  /**
+   * "$31.40 in 7 days", "at least $31.40 in 7 days"; `null` when no day could be priced. While sessions of these months are still to
+   * be counted again it says "~$31.40 in 7 days, still being counted": the old numbers in it may be too high.
+   */
   readonly weekWords: string | null;
 }
 
@@ -89,10 +92,12 @@ const wordsOf = (day: string, cost: DayCost): string => {
 export function spentWeek(answers: readonly AnalyticsResponse[], days: readonly string[]): SpentWeek {
   const byDay = new Map<string, AnalyticsAggregateResult>();
   let filling = false;
+  let recounting = false;
   for (const answer of answers) {
     // A raw answer says nothing about a day's cost: reading it as "no session" would draw a false $0.
     if (answer.kind !== 'aggregate') throw new Error('expected a sum by day');
     if (indexFilling(answer.index)) filling = true;
+    if ((answer.scope.countedOldWay ?? 0) > 0) recounting = true;
     for (const row of answer.results) {
       const day = row.labels['day'];
       if (typeof day === 'string') byDay.set(day, row);
@@ -118,6 +123,10 @@ export function spentWeek(answers: readonly AnalyticsResponse[], days: readonly 
       today === undefined || today.kind === 'unpriced' || today.kind === 'unknown' ? null : figureWords(today.usd),
     figureAtLeast: today?.kind === 'atLeast',
     weekWords:
-      known.length === 0 ? null : `${lower ? 'at least ' : ''}${usdWordsCents(total)} in ${String(days.length)} days`,
+      known.length === 0
+        ? null
+        : recounting
+          ? `~${usdWordsCents(total)} in ${String(days.length)} days, still being counted`
+          : `${lower ? 'at least ' : ''}${usdWordsCents(total)} in ${String(days.length)} days`,
   };
 }

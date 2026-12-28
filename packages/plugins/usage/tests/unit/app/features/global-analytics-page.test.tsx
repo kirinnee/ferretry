@@ -295,6 +295,30 @@ describe('AnalyticsOverviewPage', () => {
     expect(text(one)).toContain('1 busy day was only partly listed, so the figures for it are a lower bound.');
   });
 
+  it('says in one quiet line how many sessions are not counted again yet, marks the sums, and both are gone once all are', async () => {
+    const marked = async (rows: Parameters<typeof rawResponse>[0]) => {
+      const renderer = overview(async (_daemon, query) => rawResponse(rows, query), [MACHINES[0]!]);
+      await settle();
+      return renderer;
+    };
+    const mixed = await marked([
+      rawRow({ id: 'old', day: '2026-10-14', countedOldWay: true }),
+      rawRow({ id: 'new', day: '2026-10-14' }),
+    ]);
+    const lines = mixed.root.findAllByProps({ 'data-analytics-recount': '' });
+    expect(lines).toHaveLength(1);
+    expect(text(mixed)).toContain('1 session is not counted again yet, so these numbers will still change.');
+    expect(text(mixed)).toContain('~$2.00');
+    const whole = await marked([
+      rawRow({ id: 'old', day: '2026-10-14' }),
+      rawRow({ id: 'new', day: '2026-10-14', atLeast: true }),
+    ]);
+    expect(whole.root.findAllByProps({ 'data-analytics-recount': '' })).toHaveLength(0);
+    expect(text(whole)).not.toContain('~');
+    expect(text(whole)).toContain('≥ $2.00');
+    expect(text(whole)).toContain('1 session may have cost more');
+  });
+
   it('names a machine that did not answer, and shows the ones that did while a slow one is out', async () => {
     let releaseB: ((response: AnalyticsResponse) => void) | undefined;
     const renderer = overview(async (daemon, query) => {
@@ -384,6 +408,8 @@ describe('overviewChartPoints', () => {
       activeTurns: 0,
       wallMs: 0,
       wallUnknown: 0,
+      notCountedAgain: 0,
+      costFloors: 0,
     };
     const points = overviewChartPoints(
       [

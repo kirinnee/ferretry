@@ -11,6 +11,7 @@ import {
   type AnalyticsRawSession,
   type AnalyticsResponse,
   analyticsRawMetricValue,
+  notCountedAgainLine,
 } from '../../../contract/index.ts';
 import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
@@ -69,9 +70,11 @@ export function AnalyticsResponseView({
 }) {
   const router = useOptionalRouter();
   const metric = response.parsed.metric;
+  const recount = notCountedAgainLine(response.scope.countedOldWay ?? 0);
   const scope = (
     <p className="m-0 text-meta text-muted">
       {response.scope.matched} of {response.scope.indexed} session{response.scope.indexed === 1 ? '' : 's'} matched
+      {recount === null ? null : <span data-analytics-recount="">. {recount}</span>}
     </p>
   );
   if (response.kind === 'aggregate') {

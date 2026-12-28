@@ -18,7 +18,7 @@
  *   so two machines can never merge two sessions, and every session links back to its own machine.
  */
 
-import type { AnalyticsRawSession } from '../../../contract/index.ts';
+import { type AnalyticsRawSession, costFloorReason } from '../../../contract/index.ts';
 import { analyticsAxisTicks } from '@ferretry/app/ui';
 
 /** The windows a reader can pick, in days ending today (UTC). */
@@ -92,6 +92,8 @@ export interface AnalyticsPartialDay {
   readonly sessions: number;
   /** How many of them it could not price. */
   readonly unpriced: number;
+  /** How many of them are not counted again yet by the rules of this build. */
+  readonly notCountedAgain?: number;
 }
 
 /** The machine a row came from: its pairing id, and the name the app shows for it. */
@@ -137,6 +139,10 @@ export interface OverviewRow {
   readonly turns: number | null;
   readonly activeMs: number | null;
   readonly wallMs: number | null;
+  /** Its figures are the older rules' and it is not counted again yet: they may be too high. */
+  readonly notCountedAgain?: true;
+  /** Its cost is "at least" this much. */
+  readonly costIsFloor?: true;
 }
 
 /** The last path segment of a working directory: the project a person would name. */
@@ -182,6 +188,8 @@ export const overviewRow = (row: AnalyticsRawSession, machine: OverviewMachine):
   turns: row.turns,
   activeMs: row.activeDurationMs,
   wallMs: row.durationMs,
+  ...(row.countedOldWay === true ? { notCountedAgain: true } : {}),
+  ...(costFloorReason(row) !== undefined && row.equivalentApiCostUsdMicros !== null ? { costIsFloor: true } : {}),
 });
 
 /** Every figure for a set of sessions, each with the count of sessions it could not include. */
@@ -199,6 +207,10 @@ export interface OverviewTotals {
   readonly activeTurns: number;
   readonly wallMs: number;
   readonly wallUnknown: number;
+  /** Sessions whose figures in these sums are the older rules', to be counted again. */
+  readonly notCountedAgain: number;
+  /** Sessions whose cost in the sum is "at least" that much. */
+  readonly costFloors: number;
 }
 
 /** Groups in first-seen order. (`Map.groupBy` is missing from Safari before 17.4.) */
@@ -229,7 +241,11 @@ export const overviewTotals = (rows: readonly OverviewRow[]): OverviewTotals => 
   let activeTurns = 0;
   let wallMs = 0;
   let wallUnknown = 0;
+  let notCountedAgain = 0;
+  let costFloors = 0;
   for (const row of rows) {
+    if (row.notCountedAgain === true) notCountedAgain += 1;
+    if (row.costIsFloor === true) costFloors += 1;
     if (row.costMicros === null) unpriced += 1;
     else costMicros += row.costMicros;
     if (row.tokens === null) tokensUnknown += 1;
@@ -263,7 +279,18 @@ export const overviewTotals = (rows: readonly OverviewRow[]): OverviewTotals => 
     activeTurns,
     wallMs,
     wallUnknown,
+    notCountedAgain,
+    costFloors,
   };
+};
+
+/**
+ * The sign before a figure that is not final: "~" while a session in it is still to be counted again (the old number may be too
+ * high, so "at least" would be untrue), else "≥ " for a cost that is only a floor. Active time was never counted another way.
+ */
+export const figureSign = (totals: OverviewTotals, metric: OverviewMetric): '' | '~' | '≥ ' => {
+  if (metric !== 'active' && totals.notCountedAgain > 0) return '~';
+  return metric === 'cost' && totals.costFloors > 0 ? '≥ ' : '';
 };
 
 /** One figure of a set of sessions, in display units, and how many sessions it leaves out. */
@@ -322,6 +349,8 @@ export interface AnalyticsOverview {
   readonly totals: OverviewTotals;
   /** Days some machine listed in part. */
   readonly partialDays: number;
+  /** Sessions of the period, listed or not, that are not counted again yet. */
+  readonly notCountedAgain: number;
   readonly rows: readonly OverviewRow[];
   readonly topSessions: readonly OverviewTopSession[];
 }
@@ -363,9 +392,19 @@ export const analyticsOverview = (
     };
   });
 
+  const totals = overviewTotals(inWindow);
+  // A busy day lists only part of its sessions: the daemon's own count of that day says how many more wait.
+  const unlisted = partial.reduce((sum, entry) => {
+    const listed = (byDay.get(entry.day) ?? []).filter(
+      row => row.notCountedAgain === true && (entry.daemonId === undefined || row.daemonId === entry.daemonId),
+    ).length;
+    return window.has(entry.day) ? sum + Math.max(0, (entry.notCountedAgain ?? 0) - listed) : sum;
+  }, 0);
+
   return {
     days: buckets,
-    totals: overviewTotals(inWindow),
+    notCountedAgain: totals.notCountedAgain + unlisted,
+    totals,
     partialDays: buckets.filter(bucket => bucket.partial).length,
     rows: inWindow,
     topSessions: overviewTopSessions(inWindow),
