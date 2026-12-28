@@ -78,6 +78,13 @@ const CatalogLongContextSchema = z.strictObject({
   cacheWrite: UsdPerMillionSchema.optional(),
 });
 
+const CatalogIntroductorySchema = z.strictObject({
+  until: z.string().regex(YYYY_MM_DD, { message: 'write the date as YYYY-MM-DD' }),
+  input: UsdPerMillionSchema,
+  output: UsdPerMillionSchema,
+  cacheRead: UsdPerMillionSchema,
+});
+
 export const CatalogPriceSchema = z
   .strictObject({
     provider: AnalyticsPricingProviderSchema,
@@ -89,6 +96,8 @@ export const CatalogPriceSchema = z
     cacheWrite1h: UsdPerMillionSchema.optional(),
     reasoning: UsdPerMillionSchema.optional(),
     longContext: CatalogLongContextSchema.optional(),
+    /** The lower price that holds until a day (UTC, that day counts); the numbers above apply from the day after. */
+    introductory: CatalogIntroductorySchema.optional(),
     /** The provider's own pricing page, where these numbers were read: https, no credential, no fragment. */
     source: AnalyticsPricingSourceUrlSchema,
     /** When they were read there. */
@@ -169,6 +178,8 @@ const CatalogModelSchema = z
     note: Text.optional(),
     /** What it costs at list price, when the provider publishes one (`CatalogPriceSchema`). */
     price: CatalogPriceSchema.optional(),
+    /** Why it has NO list price, in one sentence a person reads ("runs on your own computer"). Never with a `price`. */
+    noPrice: Text.optional(),
     /** The day the provider retires it, when the provider has announced one. */
     retires: z.string().regex(YYYY_MM_DD, { message: 'write the date as YYYY-MM-DD' }).optional(),
   })
@@ -180,6 +191,14 @@ const CatalogModelSchema = z
         message: `defaultEffort "${model.defaultEffort}" is not one of ${model.id}'s efforts`,
         input: model.defaultEffort,
         path: ['defaultEffort'],
+      });
+    }
+    if (model.price !== undefined && model.noPrice !== undefined) {
+      ctx.issues.push({
+        code: 'custom',
+        message: `${model.id} states a price and "noPrice": say one or the other`,
+        input: model.noPrice,
+        path: ['noPrice'],
       });
     }
     if (model.reasoning === false && model.efforts.length > 0) {

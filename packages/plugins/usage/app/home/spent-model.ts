@@ -15,7 +15,7 @@ import type { AnalyticsAggregateResult, AnalyticsIndexStatus, AnalyticsResponse 
 type DayCost =
   /** The day's cost, exact; `0` when the day had no session. */
   | { readonly kind: 'exact'; readonly usd: number }
-  /** Some sessions had no price: the priced ones cost at least this. */
+  /** Some sessions had no price, or a cost that is only a floor: the day cost at least this. */
   | { readonly kind: 'atLeast'; readonly usd: number }
   /** There were sessions and none could be priced. */
   | { readonly kind: 'unpriced' }
@@ -67,7 +67,11 @@ const indexFilling = (index: AnalyticsIndexStatus): boolean =>
 const costOf = (row: AnalyticsAggregateResult | undefined, filling: boolean): DayCost => {
   if (row === undefined || row.sessions === 0) return filling ? { kind: 'unknown' } : { kind: 'exact', usd: 0 };
   const measure = row.equivalentApiCostUsdMicros;
-  if (measure.value !== null) return { kind: 'exact', usd: measure.value / 1_000_000 };
+  // A day with a session whose cost is only a floor is "at least", never an exact figure.
+  if (measure.value !== null)
+    return row.costFloors === undefined
+      ? { kind: 'exact', usd: measure.value / 1_000_000 }
+      : { kind: 'atLeast', usd: measure.value / 1_000_000 };
   if (measure.knownSum !== undefined && measure.knownSum > 0)
     return { kind: 'atLeast', usd: measure.knownSum / 1_000_000 };
   return { kind: 'unpriced' };

@@ -162,6 +162,21 @@ An aggregate row also carries `costGaps`: the sessions that have no cost, counte
 `costGap`. The reasons are evidence gaps (no transcript, no model name), not missing prices: the catalog
 prices every model the fleet runs. `unknown` means no reason survived.
 
+A model with no list price that its maker said why (a catalog's `noPrice`: "Runs on your own computer") has the gap
+`no_list_price|<model>|<the sentence>`, so the screen says the reason beside "No list price" and the count per reason
+keeps two such models apart.
+
+### A cost that is only a floor
+
+A session is priced once, whole, from its totals, at the price in force the day it began. Two things those totals cannot
+see make the figure too low, so a **finished** session carries `costFloor` and says "at least":
+`long_prompt` (the model has a long-prompt price, and the prompts of the whole session add up to more than its size:
+one request may have gone over it, where the whole request costs more) and `price_changed` (a price of the model
+came into force while the session ran; the LOWEST price in force during the session stands, so the figure is never
+above what it could have cost). The cost is still a number and is in the sum; an aggregate row counts such sessions by
+reason in `costFloors`, and a client prints the group's cost as "≥ $1.22" with the count beside it. A running session
+is priced request by request and never carries one.
+
 ### Two costs: at the time and at today's prices
 
 `cost_usd` is the stored cost: each session priced when it was ingested, with the rate whose validity window
