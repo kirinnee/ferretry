@@ -184,6 +184,20 @@ describe('a quick done is recorded while a dependency or a PR holds it, and fini
     expect(store.cards.get('F2')?.history.at(-1)).toMatchObject({ type: 'staged', to: 'done' });
   });
 
+  it('should finish it just so while the card waits for a slot, and only then end the wait', async () => {
+    const owing = recorded(working());
+    const waiting: Task = { ...owing, work: { ...owing.work, stage: 'stalled', resumeTo: 'work' } };
+    const { store, board } = workWorld([blocker(), waiting]);
+
+    await board.afterWrite({ kind: 'daemon' }, store.cards.get('F1') as Task, [PROJECT]);
+    expect(store.cards.get('F2')).toEqual(waiting);
+
+    store.cards.set('F1', built());
+    await board.afterWrite({ kind: 'daemon' }, built(), [PROJECT]);
+    expect(store.cards.get('F2')?.work).toMatchObject({ stage: 'done' });
+    expect(store.cards.get('F2')?.work.resumeTo).toBeUndefined();
+  });
+
   it('should keep a recorded done while a PR of the card is still open, whatever the dependency does', async () => {
     const owing = withPrs(recorded(working()), pr('open'));
     const { store, board } = workWorld([built(), owing]);
