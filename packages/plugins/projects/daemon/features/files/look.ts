@@ -11,6 +11,9 @@ import { type FolderPins, kernelPins } from './pins.ts';
 /** How long the look at the names of one answer, or at the folders on the way to one file, may take. */
 const LOOK_MS = 5_000;
 
+/** Git's own folder, which no list names: the daemon does not show it either, whoever names it. */
+const inGitFolder = (path: string): boolean => path.split('/').some(part => part.toLowerCase() === '.git');
+
 /** The names one answer wants to show. */
 interface Named {
   readonly paths: readonly string[];
@@ -50,6 +53,7 @@ async function shownIn(pins: FolderPins, budget: SpawnBudget, project: string, n
       pins.home === undefined ? undefined : { root: root.rootReal, home: pins.home };
     const judge = new Judge(pins, device, budget);
     const wanted = named.paths.filter(path => {
+      if (inGitFolder(path)) return false;
       const visibility = visibilityOf(path, base);
       return visibility === 'plain' || (visibility === 'hidden' && named.showHidden);
     });
@@ -76,7 +80,8 @@ async function shownIn(pins: FolderPins, budget: SpawnBudget, project: string, n
     }
     const folders = new Set<string>();
     for (const folder of named.folders)
-      if (visibilityOf(folder, base) !== 'secret' && (await passes(folder))) folders.add(folder);
+      if (!inGitFolder(folder) && visibilityOf(folder, base) !== 'secret' && (await passes(folder)))
+        folders.add(folder);
     return { files: files.slice(0, named.atMost), folders };
   } finally {
     await root.close().catch(() => undefined);
