@@ -51,6 +51,7 @@ const TYPED: readonly (readonly [readonly string[], string])[] = [
   [['topic', 'agenda', 'ls', '--topic', 'A12'], 'fy topic items T12'],
   [['topic', 'agenda', 'ls', '^A12'], 'fy topic items T12'],
   [['topic', 'agenda', 'ls', '--topic', 'T12', '--state', 'open'], 'fy topic items T12 --state open'],
+  [['topic', 'agenda', 'ls', '--before', 'A3', '--topic', 'T12'], 'fy topic items T12 --before A3'],
   [['topic', 'agenda', 'ls', '--topic=#T12'], 'fy topic items T12'],
   [['topic', 'agenda', 'ls', '--json', 'A12'], 'fy topic items T12'],
   [['topic', 'agenda', 'ls'], 'fy topic ls'],
