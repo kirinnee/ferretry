@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { clearForegroundPinScope, setForegroundPinScope } from '../../../src/compose/ferret-scope.ts';
 import { registerComposerQuoteTarget } from '../../../src/compose/quote.ts';
 import { ownMarks } from '../../../src/shared/own-marks.ts';
-import { QuoteSelection, QuoteSource } from '../../../src/shared/quote-selection.tsx';
+import { deliverQuote, QuoteSelection, QuoteSource } from '../../../src/shared/quote-selection.tsx';
 import { forgetPageLines, pageLines } from '../../../src/ui/page-line-store.ts';
 import { interact, mount, must, pressKey } from '../../support/dom.ts';
 
@@ -77,6 +77,38 @@ afterEach(() => {
   boxes = [];
   window.getSelection()?.removeAllRanges();
   forgetPageLines();
+});
+
+describe('a quote with a picture', () => {
+  const picture = new File(['a frame'], 'page.jpg', { type: 'image/jpeg' });
+  it('goes into the box after the words; a box that takes no files, and a copy, have the words alone', async () => {
+    const close = openBox();
+    deliverQuote('Setup guide', { daemon: 'd1', token: '^A12' }, { files: [picture] });
+    expect(draft).toBe('^A12\n> Setup guide\n\n');
+    close();
+    const taken: string[] = [];
+    boxes.push(
+      registerComposerQuoteTarget({
+        ...SCOPE,
+        draft: () => draft,
+        replaceDraft: next => {
+          draft = next;
+          taken.push('words');
+        },
+        addFiles: files => void taken.push(...files.map(file => file.name)),
+      }),
+      () => clearForegroundPinScope(SCOPE),
+    );
+    setForegroundPinScope(SCOPE);
+    deliverQuote('Second', { daemon: 'd1', token: '^A12' }, { files: [picture] });
+    expect(taken).toEqual(['words', 'page.jpg']);
+    for (const end of boxes) end();
+    const write = async (text: string) => void copied.push(text);
+    deliverQuote('Third', { daemon: 'd1', token: '^A12' }, { files: [picture], write });
+    expect(copied).toEqual(['^A12\n> Third']);
+    expect(taken).toHaveLength(2);
+    await frame();
+  });
 });
 
 describe('the Quote button', () => {

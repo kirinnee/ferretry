@@ -76,6 +76,7 @@ describe('the kinds, one owner each', () => {
       'terminal',
       'browser',
       'attachment',
+      'pull',
     ]);
     expect(referenceProofHookName('terminal')).toBe('conversation.reference-proof.terminal');
     expect(referenceProofHookName('browser')).toBe('conversation.reference-proof.browser');
