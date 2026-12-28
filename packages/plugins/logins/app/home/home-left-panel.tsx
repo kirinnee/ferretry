@@ -1,10 +1,11 @@
 /**
  * `home.left:left`: the Status card on a computer's first page: one line for each maker (its week left, its bar and what refills next), no sum.
  * It leads to Status, which has the bars by type of plan and the row for each login. The words and the arithmetic are Logins'
- * `quotaTogether`, the same answer Status draws; the read is the store's (one `GET /v1/logins` shared with the signed-out lines).
+ * `quotaTogether` and `creditsOf`, the same answers Status draws (where the sizes are known the credits ARE the number); the read is the store's (one `GET /v1/logins` shared with the signed-out lines).
  */
 import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
 import { RouteLink, StatusMakersGlance } from '@ferretry/app/ui';
+import { creditsOf, creditViews } from '../../contract/quota-credits.ts';
 import { quotaTogether } from '../../contract/quota-together.ts';
 import { type HomeLogins, type HomeLoginsClient, useHomeLogins } from '../lib/home-logins-store.ts';
 
@@ -55,10 +56,13 @@ export function HomeLeftPanel({
       </HomeCard>
     );
   }
-  const { kinds } = quotaTogether(read.list.logins, now(), viewerZoneName());
+  const zone = viewerZoneName();
+  const { kinds } = quotaTogether(read.list.logins, now(), zone);
+  // The same credits Status draws: Home and Status never say two numbers for one thing.
+  const credits = creditViews(creditsOf(read.list.logins, now(), zone));
   return (
     <HomeCard title="Status" {...link}>
-      <StatusMakersGlance kinds={kinds} {...(to === undefined ? {} : { to })} />
+      <StatusMakersGlance credits={credits} kinds={kinds} {...(to === undefined ? {} : { to })} />
     </HomeCard>
   );
 }
