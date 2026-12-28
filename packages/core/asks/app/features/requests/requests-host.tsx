@@ -552,7 +552,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
             </div>
           )
         }
-        modal={false}
+        modal={card?.own === true}
         onClose={later}
         open={open}
         title={card === undefined ? 'This machine is locked' : card.title}

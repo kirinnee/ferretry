@@ -34,6 +34,8 @@ const ConfigPendingSchema = z.looseObject({
   madeByLine: NonEmpty.optional(),
   /** The person's own save, no ferret's: the Requests window opens at once on the device they pressed on. */
   ownSave: z.boolean().optional(),
+  /** The ferret that made it, by callsign (or short id). */
+  ferretName: NonEmpty.optional(),
   /** The maker whose held files are asked about together with this one (one item, one passkey touch); absent: it stands alone. */
   set: NonEmpty.optional(),
 });

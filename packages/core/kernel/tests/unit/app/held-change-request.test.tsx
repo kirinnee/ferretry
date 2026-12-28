@@ -475,7 +475,7 @@ describe('the kind', () => {
       route === 'GET /v1/config/status' ? status([pending, { ...pending, path: 'limits.yaml' }]) : {},
     );
     const cards = await heldChangeKind(w.client).list();
-    expect(cards.map(each => each.title)).toEqual(['Held change to voice.yaml', 'Held change to limits.yaml']);
+    expect(cards.map(each => each.title)).toEqual(['Allow this change?', 'Allow this change?']);
     expect(cards[0]).toMatchObject({ key: 'config-held:voice.yaml@etag-1', ask: 'A7', pending: true });
     expect(w.calls).toEqual([{ route: 'GET /v1/config/status', init: {} }]);
   });
@@ -520,7 +520,7 @@ describe('the background source', () => {
     expect(view.container.innerHTML).toBe('');
     expect(seen).toHaveLength(1);
     const cards = await seen[0]?.list();
-    expect(cards?.[0]?.title).toBe('Held change to voice.yaml');
+    expect(cards?.[0]?.title).toBe('Allow this change?');
     const drawn = await mount(<>{cards?.[0]?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
     expect(drawn.container.textContent).toContain('raises the limit from 5 to 50');
     await drawn.unmount();

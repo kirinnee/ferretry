@@ -412,6 +412,8 @@ export interface HeldRequests {
     readonly madeByLine: string;
     /** True when the edit is the person's OWN save and no ferret's: the Requests window then opens at once on the device they pressed on. */
     readonly ownSave?: boolean;
+    /** The ferret that made it, by callsign (or its short id): one small line of the window says "Asked by <name>". */
+    readonly ferretName?: string;
     /** The maker whose files are asked about together with this one (one item, one touch); absent: this one stands alone. */
     readonly set?: string;
   };
@@ -984,6 +986,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       const item = set === undefined ? undefined : setTracked.get(set)?.id;
       return {
         ...(author.ferret === undefined && author.withOwnSave === true ? { ownSave: true } : {}),
+        ...(author.ferret === undefined ? {} : { ferretName: callsignOf(author.ferret) ?? shortId(author.ferret) }),
         ...(set === undefined ? {} : { set }),
         ...(item !== undefined ? { ask: item } : entry === undefined ? {} : { ask: entry.id }),
         madeByLine: heldAuthorLine(

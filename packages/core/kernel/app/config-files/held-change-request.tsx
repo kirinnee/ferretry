@@ -38,6 +38,7 @@ import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, confirmHeld, discardHeld, readConfigStatus } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
+import { askedBy, questionOf, titleSaysIt } from './held-change-words.ts';
 import { type AskSetPasskey, heldSetCard, type Mark } from './held-set-request.tsx';
 
 /** What the card did last. */
@@ -53,7 +54,7 @@ export const UNKNOWN_AUTHOR =
 
 /** What the card says when the change moved after it was first shown. */
 export const EDITED_WORDS =
-  'This change was edited since you opened it. Look at it again before you decide: Allow and Refuse stay off until you do.';
+  'This change was edited since you opened it. Look at it again before you decide: Allow and No stay off until you do.';
 
 /** What Refuse drops besides the loosening the card names: the whole waiting version goes, so a save that waits with it goes too. */
 export const REFUSE_ALSO_DROPS =
@@ -137,41 +138,26 @@ export function HeldChangeCard({
     );
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-change={pending.path}>
-      <p className="m-0 break-words text-ui leading-base text-fg">
-        {pending.removal === true ? 'Removing ' : 'This change to '}
-        <strong>{pending.path}</strong> loosens what ferrets and this machine may do. Nothing changes until you allow
-        it. Allow it?
-      </p>
-      <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6">
-        {pending.changes.map(change => (
-          <li key={change} className="break-words text-ui leading-base text-fg">
-            {change}
-          </li>
-        ))}
-      </ul>
+      {askedBy(pending) === undefined ? null : (
+        <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-asked="">
+          {askedBy(pending)}
+        </p>
+      )}
+      {titleSaysIt(pending) ? null : (
+        <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" data-held-change-list="">
+          {pending.changes.map(change => (
+            <li key={change} className="break-words text-ui leading-base text-fg">
+              {change}
+            </li>
+          ))}
+        </ul>
+      )}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
-      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-author="">
-        {pending.madeByLine ?? UNKNOWN_AUTHOR}
-      </p>
       {edited ? (
         <p className="m-0 break-words text-ui leading-base text-err" role="alert" data-held-change-edited="">
           {EDITED_WORDS}
         </p>
       ) : null}
-      {reviewTo === undefined ? null : (
-        <RouteLink
-          to={reviewTo}
-          className="w-fit text-cell text-accent"
-          data-held-change-review=""
-          onNavigate={to => {
-            setLooked(true);
-            onLooked?.(pending.etag);
-            router?.navigate(to);
-          }}
-        >
-          Review {pending.path} in Settings › Files
-        </RouteLink>
-      )}
       {edited && !looked ? (
         <Button
           type="button"
@@ -184,6 +170,48 @@ export function HeldChangeCard({
         >
           I have looked at the change as it is now
         </Button>
+      ) : null}
+      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
+        No also takes back everything else saved in this file since.
+      </p>
+      <details className="min-w-0" data-held-change-details="">
+        <summary className="cursor-pointer text-cell text-fg-muted">Details</summary>
+        <div className="mt-2 flex flex-col gap-2">
+          <p className="m-0 break-words text-cell leading-base text-fg">
+            File: <strong>{pending.path}</strong>
+            {pending.removal === true ? ' (to be removed)' : ''}
+          </p>
+          <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" data-held-change-exact="">
+            {pending.changes.map(change => (
+              <li key={change} className="break-words text-cell leading-base text-fg">
+                {change}
+              </li>
+            ))}
+          </ul>
+          <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-author="">
+            {pending.madeByLine ?? UNKNOWN_AUTHOR}
+          </p>
+          <p className="m-0 break-words text-cell leading-base text-fg-muted">{REFUSE_ALSO_DROPS}</p>
+          {reviewTo === undefined ? null : (
+            <RouteLink
+              to={reviewTo}
+              className="w-fit text-cell text-accent"
+              data-held-change-review=""
+              onNavigate={to => {
+                setLooked(true);
+                onLooked?.(pending.etag);
+                router?.navigate(to);
+              }}
+            >
+              Review {pending.path} in Settings › Files
+            </RouteLink>
+          )}
+        </div>
+      </details>
+      {doing.status === 'failed' ? (
+        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-change-failed="">
+          {doing.sentence}
+        </span>
       ) : null}
       {/* Sticky: on a short screen (a phone with its keyboard open) the buttons stay in sight while the text scrolls under them. */}
       <span
@@ -210,17 +238,9 @@ export function HeldChangeCard({
           disabled={busy || !mayDecide}
           onClick={() => decide('refuse')}
         >
-          {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : 'Refuse'}
+          {doing.status === 'busy' && doing.act === 'refuse' ? 'Saying no…' : 'No'}
         </Button>
       </span>
-      <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-change-refuse-drops="">
-        {REFUSE_ALSO_DROPS}
-      </p>
-      {doing.status === 'failed' ? (
-        <span role="alert" className="min-w-0 break-words text-cell leading-base text-err" data-held-change-failed="">
-          {doing.sentence}
-        </span>
-      ) : null}
     </section>
   );
 }
@@ -360,7 +380,7 @@ export function heldChangeCard(
     version: pending.etag,
     rank: 1,
     raisedAt,
-    title: `Held change to ${pending.path}`,
+    title: questionOf(pending),
     leaveAfterMs: DECIDED_STAYS_MS,
     render: ({ onDone, onRefresh }) => (
       <HeldChangeCard
