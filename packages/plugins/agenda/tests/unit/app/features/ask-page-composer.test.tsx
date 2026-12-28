@@ -315,9 +315,9 @@ describe('the composer under an open ask', () => {
       ...CHOICE,
       options: [
         { label: 'Allow once' },
-        { label: 'For 1 hour', description: 'Also what comes later.' },
-        { label: 'For today', description: 'Until 12:00 AM PST, this computer’s midnight' },
         { label: 'No' },
+        { label: 'For 1 hour', description: 'Also what comes later.' },
+        { label: 'For today', description: 'The same, until midnight.' },
       ],
       raisedBy: 'daemon',
       raiser: 'git-accounts',
@@ -325,18 +325,58 @@ describe('the composer under an open ask', () => {
     const drawn = async (raiseKey: string) => {
       const from = Date.now();
       const { root } = await open({ ...ask, raiseKey } as never);
-      const ends = [from, Date.now()].map(at => `Until ${viewerClock(at + 3_600_000)}. Also what comes later.`);
-      const said = [...root.querySelectorAll<HTMLElement>('[data-answer]')].map(each => each.textContent ?? '');
+      const ends = [from, Date.now()].map(
+        at => `Until ${viewerClock(at + 3_600_000).replace(/ \S+$/u, '')}. Also what comes later.`,
+      );
+      const buttons = [...root.querySelectorAll<HTMLElement>('[data-answer]')];
+      const said = buttons.map(each => each.textContent ?? '');
+      const halves = buttons.filter(each => each.hasAttribute('data-half')).map(each => each.textContent);
       release?.();
       await mounted?.unmount();
       mounted = null;
-      return { ends, said };
+      return { ends, said, halves };
     };
-    const { ends, said } = await drawn('gh-ask:leave:1');
+    const { ends, said, halves } = await drawn('gh-ask:leave:1');
     expect(said).toHaveLength(4);
-    expect(ends.some(end => said[1]?.includes(end))).toBe(true);
-    expect(said[2]).toContain('Until 12:00 AM PST, this computer’s midnight');
-    expect((await drawn('gh-ask:1')).said[1]).toBe('For 1 hourAlso what comes later.');
+    // The plain yes and the no share one line, so that all four are seen at once on a phone.
+    expect(halves).toEqual(['Allow once', 'No']);
+    expect(ends.some(end => said[2]?.includes(end))).toBe(true);
+    expect(said[3]).toBe('For todayThe same, until midnight.');
+    const short = await drawn('gh-ask:1');
+    expect(short.said[2]).toBe('For 1 hourAlso what comes later.');
+    expect(short.halves).toEqual([]);
+  });
+
+  it('tells the end on the clock of the device that reads it, in whatever zone the machine stands, and names no zone', async () => {
+    const machine = process.env.TZ;
+    const options = [
+      { label: 'Allow once' },
+      { label: 'No' },
+      { label: 'For 1 hour', description: 'And later.' },
+      { label: 'For today', description: 'The same.' },
+    ];
+    try {
+      for (const zone of ['America/Los_Angeles', 'Asia/Tokyo']) {
+        process.env.TZ = zone;
+        const from = Date.now();
+        const { root } = await open({
+          ...CHOICE,
+          options,
+          raisedBy: 'daemon',
+          raiser: 'git-accounts',
+          raiseKey: 'gh-ask:leave:1',
+        } as never);
+        const there = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone });
+        const ends = [from, Date.now()].map(at => `For 1 hourUntil ${there.format(at + 3_600_000)}. And later.`);
+        expect(ends).toContain(root.querySelectorAll<HTMLElement>('[data-answer]')[2]?.textContent ?? '');
+        release?.();
+        await mounted?.unmount();
+        mounted = null;
+      }
+    } finally {
+      if (machine === undefined) delete process.env.TZ;
+      else process.env.TZ = machine;
+    }
   });
 
   it('marks a further tab of a program’s question, whose long lines then break instead of running out of sight; a ferret’s own tab is not marked', async () => {
