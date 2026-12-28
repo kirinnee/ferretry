@@ -139,8 +139,8 @@ const KEYED = 'keyed by the request id in the board store (`requests`): the same
 /**
  * Board (§2.3): tasks and lanes for the work you ask for, with each task's progress and its PRs.
  *
- * #1552 (docs/rebuild/inflight.md §2): a task is READ-ONLY STATUS. It never asks and has no answer route, verb or
- * button. Its asks are `task` obligations the Agenda shows (one answer row); answering one moves its tasks.
+ * #1552 (docs/rebuild/inflight.md §2): a task is READ-ONLY STATUS. It never asks the owner and has no route, verb or
+ * button for the OWNER's answer (`…/answer` is what the ferret of a Discovery found). Its asks are `task` obligations the Agenda shows (one answer row); answering one moves its tasks.
  *
  * Ownership calls (skeletons-work):
  *  - Board owns the switch routes of today's `board-projects` mount (`/v1/board/projects/…`): they live in
