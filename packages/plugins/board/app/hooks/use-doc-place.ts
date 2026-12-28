@@ -1,5 +1,6 @@
 /**
- * WHICH PAGE OF A DOCUMENT IS OPEN. On a screen of its own the page stands in the address (`?page=rain`), so a reload, a link and the
+ * WHICH PAGE OF A DOCUMENT IS OPEN. On a screen of its own the page stands in the address (`?tab=design&page=rain`: which tab the document is,
+ * and its page), so a reload, a link and the
  * browser's Back keep it, and the shell puts the scroll back as it does for every page. Beside a chat or inside an item the address names
  * something else: there the page is held here, with the way back that the address would have given (`before`, `back`).
  */
@@ -8,6 +9,9 @@ import { standsOnBackEntry } from '@ferretry/app/ui';
 import { useCallback, useState } from 'react';
 
 const PARAM = 'page';
+const TAB = 'tab';
+/** The tab of a task's page that holds its design. */
+const DESIGN_TAB = 'design';
 
 export interface DocPlace {
   /** The open page; undefined: the document's first. */
@@ -20,6 +24,7 @@ export interface DocPlace {
 /** An address that opens `page` of the document shown at `path` with `search`. */
 const withPage = (path: string, search: string, page: string): string => {
   const query = new URLSearchParams(search);
+  query.set(TAB, DESIGN_TAB);
   query.set(PARAM, page);
   return `${path}?${query.toString()}`;
 };
@@ -50,4 +55,21 @@ export const useDocPlace = (inAddress: boolean): DocPlace => {
   const back = useCallback((): void => setTrail(steps => steps.slice(0, -1)), []);
   if (addressed) return { page: new URLSearchParams(globalThis.location.search).get(PARAM) ?? undefined, open };
   return { page: trail.at(-1), open, ...(trail.length === 0 ? {} : { before: { page: trail.at(-2), back } }) };
+};
+
+/** Whether the address asks for the design of the task whose page it is, and the way out of it when another tab is picked. */
+export const useDesignAsked = (ownPage: boolean): { readonly asked: boolean; readonly leave: () => void } => {
+  const router = useOptionalRouter();
+  const navigate = router?.navigate;
+  const asked = ownPage && router !== null && new URLSearchParams(globalThis.location.search).get(TAB) === DESIGN_TAB;
+  const leave = useCallback((): void => {
+    if (!asked) return;
+    const { pathname, search } = globalThis.location;
+    const query = new URLSearchParams(search);
+    query.delete(TAB);
+    query.delete(PARAM);
+    const rest = query.toString();
+    navigate?.(rest === '' ? pathname : `${pathname}?${rest}`, { replace: true });
+  }, [asked, navigate]);
+  return { asked, leave };
 };

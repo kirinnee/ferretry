@@ -619,6 +619,7 @@ written is not there.
 | Tab        | What stands in it                                                                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Task       | its **Status** ([The task's Status](#the-tasks-status)), **How to test** until there is a result, the **brief**, the review rounds and watch (Loops), the **terms** |
+| Design | only when its Discovery put one out: what was found, then its pages, one version at a time, with the button for the yes to exactly that version. It takes the place of the Discovery tab |
 | Spec       | the spec whole, the button for its yes, what changed since this device last read it, its versions                                                                   |
 | Plans      | the parts the spec splits the work into (its `## Plans`), and the tasks made from them                                                                              |
 | Discovery  | how it ended, what was learned, what is settled and what is open                                                                                                    |
@@ -628,11 +629,20 @@ written is not there.
 | History    | everything that happened to it, newest first                                                                                                                        |
 | All fields | the rest: number, project, type, priority, dates, files                                                                                                             |
 
-It opens on the tab that matters at its stage: Discovery, Spec, Plans at work (Task when the work is one piece), Result once built. A task that moves on
+It opens on the tab that matters at its stage: Discovery (its Design when it has one), Spec, Plans at work (Task when the work is one piece), Result once built. A task that moves on
 while it is read never changes the tab under the reader.
 
-Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
+Design, Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
 ([agenda.md](agenda.md)). They are made from what the task already holds: nothing is stored twice.
+
+**A document of several pages** (a design) shows one page at a time, with Previous and Next. Where the view is narrow, a phone or the column beside a
+chat, a menu button beside the page's name opens the list of pages as a panel from the left; where it is wide the list is a column. The search above the
+list looks through every page and opens the place it found. A link from one page to another ([reference-standard.md](reference-standard.md)) opens it at
+its heading. On the task's own page the open page stands in the address (`?tab=design&page=rain`), so a link, a reload and Back keep it.
+
+**What is new for the reader.** A page counts as read when its end stood on the screen for a second; the computer keeps that, so the phone knows what was
+read at the desk. The list then marks a page that was never read **new** and one that was read with another text **changed**. A changed page has a line
+beside each part that changed, and "What changed since" under it shows before and after. Before the first page is read nothing is marked.
 
 **How to test**: a list is drawn as numbered steps, each with a box the owner ticks as they go (on that screen only — a tick is a reminder, never a
 verdict). Steps keep the number they were written with (a list that starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a
