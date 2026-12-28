@@ -15,6 +15,7 @@ import {
   RouterProvider,
   WithViewPlace,
 } from '@ferretry/app/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { FunctionComponent } from 'react';
 import type { DesignPart, DesignView, TaskView } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -317,6 +318,7 @@ describe('a task’s design', () => {
     const seen: (SpecSeen | null)[] = [];
     const w = world(design(1, { a: page }, { pictures: [bed] }), [page, 'png:bed']);
     // The page of these tests says "load" by itself: here the picture never comes that far.
+    const putBack = rememberOwn(HTMLImageElement.prototype, 'dispatchEvent');
     const event = HTMLImageElement.prototype.dispatchEvent;
     HTMLImageElement.prototype.dispatchEvent = function (each) {
       return each.type === 'load' ? true : event.call(this, each);
@@ -326,7 +328,7 @@ describe('a task’s design', () => {
       await interact(() => find('img').dispatchEvent(new Event('error')));
       await settle();
     } finally {
-      HTMLImageElement.prototype.dispatchEvent = event;
+      putBack();
     }
     await stoodStill();
     expect(find('[data-approve-held]').textContent).toBe(
