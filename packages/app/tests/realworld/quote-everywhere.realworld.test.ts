@@ -72,6 +72,8 @@ describe('quote on every surface', () => {
             expect(await page.locator('[data-composer-reference-words]').allInnerTexts()).toEqual(
               place.token === null ? [] : [place.words, place.words],
             );
+            const tops = await chips.evaluateAll(all => all.map(each => Math.round(each.getBoundingClientRect().top)));
+            expect(new Set(tops).size, 'two chips share a row, on a phone too').toBeLessThanOrEqual(1);
             for (const chip of await chips.all()) {
               const [inner, outer] = [await chip.boundingBox(), await page.locator(BOX).last().boundingBox()];
               expect((inner?.x ?? 0) + (inner?.width ?? 0)).toBeLessThanOrEqual(

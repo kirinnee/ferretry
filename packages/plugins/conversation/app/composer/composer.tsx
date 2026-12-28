@@ -386,9 +386,12 @@ function ComposerReferenceStrip({
             <div className="mono min-w-0 truncate [&_p]:m-0 [&_p]:inline">
               <Markdown text={reference.raw} {...surface} />
             </div>
-            {/* Two quotes of one thing carry the same reference: their first words tell which is which. */}
+            {/* Two quotes of one thing carry the same reference: their first words tell which is which. Short on a phone, so two chips share a row. */}
             {words === '' ? null : (
-              <span className="min-w-[6ch] max-w-[28ch] truncate text-muted" data-composer-reference-words="">
+              <span
+                className="min-w-[6ch] max-w-[12ch] truncate text-muted sm:max-w-[28ch]"
+                data-composer-reference-words=""
+              >
                 {words}
               </span>
             )}
