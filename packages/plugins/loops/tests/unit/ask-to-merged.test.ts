@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { TaskEvent } from '@ferretry/plugin-board/contract';
-import { durationText, sharesOf } from '../../app/features/ask-to-merged/format.ts';
-import { replayLanes } from '../../app/features/ask-to-merged/lanes.ts';
-import { buildView, laneTone, type Facts } from '../../app/features/ask-to-merged/model.ts';
+import { durationText, sharesOf } from '../../../rounds/app/features/ask-to-merged/format.ts';
+import { replayLanes } from '../../../rounds/app/features/ask-to-merged/lanes.ts';
+import { buildView, laneTone, type Facts } from '../../../rounds/app/features/ask-to-merged/model.ts';
 
 const T0 = Date.parse('2026-12-20T09:00:00Z');
 const H = 3_600_000;

@@ -8,7 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { HEAD_A, facts, pr } from '../support/rounds-facts.ts';
 import { CONFIG, review, rig, toReviewing, type Rig } from '../support/rounds-rig.ts';
-import { renderRound } from '../../cli/lib/round-render.ts';
+import { renderRound } from '../../../rounds/cli/lib/round-render.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
 import { readPlacement } from '../../daemon/lib/rounds/placement.ts';

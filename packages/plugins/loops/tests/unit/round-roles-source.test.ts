@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { TaskCourse } from '@ferretry/plugin-board/contract';
 import { UNENDED_ROLES_MAX } from '../../daemon/lib/round-store.ts';
 import { courseSource } from '../../daemon/lib/course-source.ts';
 import { runtimesHere } from '../../daemon/lib/rounds/adapters.ts';
@@ -30,11 +31,8 @@ test('the runtimes of the machine are read with whether each can launch now, and
   );
 });
 
-const course = (
-  roles: readonly unknown[],
-  watched: () => Promise<readonly string[]> = async () => [],
-  run: (task: string) => Promise<unknown> = async () => undefined,
-) => courseSource({ unendedRoles: async () => roles as never }, watched, { get: run as never });
+const course = (roles: readonly unknown[], run: (task: string) => Promise<unknown> = async () => undefined) =>
+  courseSource({ unendedRoles: async () => roles as never }, { get: run as never });
 
 describe('the round roles Loops gives the board', () => {
   test('answers a {task, ferret, project} row for each role ferret in the roster, and only those', async () => {
@@ -81,20 +79,12 @@ describe('the round roles Loops gives the board', () => {
     expect(roundRolesSource({}).started).toBeUndefined();
   });
 
-  test('names the tasks a watch runs on, and lets a failure to read them through', async () => {
-    expect(await course([], async () => ['F7']).open?.()).toEqual(['F7']);
-    const down = course([], async () => {
-      throw new Error('db down');
-    });
-    await expect(down.open?.() as Promise<unknown>).rejects.toThrow('db down');
-  });
-
   test('holds only a task a loop has really taken, and names the way out', async () => {
     const runs = new Map([
       ['F1', { state: 'active', generation: 2 }],
       ['F2', { state: 'stopped' }],
     ]);
-    const held = await course([], undefined, async task => runs.get(task)).holds?.([
+    const held = await course([], async task => runs.get(task)).holds?.([
       { task: 'F1', planVersion: 1 },
       { task: 'F2' },
       { task: 'F3' },
@@ -117,7 +107,6 @@ describe('the round roles Loops gives the board', () => {
           throw new Error('db down');
         },
       },
-      async () => [],
       { get: async () => undefined },
     );
     await expect(source.workers?.(new Set()) as Promise<unknown>).rejects.toThrow('db down');
@@ -125,27 +114,24 @@ describe('the round roles Loops gives the board', () => {
 });
 
 describe('Loops contributes its round roles to the board’s hook', () => {
-  test('the daemon half answers board.course with one source, “loops”', async () => {
+  test('board.course has two sources: the watches’ open tasks from “loops”, a loop’s workers and holds from “rounds”', async () => {
     const w = await world();
-    const [contribution] = w.contribution('board.course') as {
-      id: string;
-      item: { workers: unknown; open(): Promise<unknown> };
-    }[];
-    expect(contribution?.id).toBe('loops');
-    expect(typeof contribution?.item.workers).toBe('function');
-    expect(await contribution?.item.open()).toEqual([]);
+    const [watches, rounds] = w.contribution('board.course') as { id: string; item: TaskCourse }[];
+    expect([watches?.id, Object.keys(watches?.item ?? {})]).toEqual(['loops', ['open']]);
+    expect(await watches?.item.open?.()).toEqual([]);
+    expect([rounds?.id, Object.keys(rounds?.item ?? {}).sort()]).toEqual(['rounds', ['holds', 'workers']]);
     await w.host.stop();
   });
 });
 
 describe('Loops takes the board’s scheduler orders', () => {
-  test('the daemon half answers board.work-dispatch with one taker, “loops”, reading its own run store', async () => {
+  test('the daemon half answers board.work-dispatch with one taker, “rounds”, reading its own run store', async () => {
     const w = await world();
     const [contribution] = w.contribution('board.work-dispatch') as {
       id: string;
       item: { dispatch: (order: unknown) => Promise<unknown> };
     }[];
-    expect(contribution?.id).toBe('loops');
+    expect(contribution?.id).toBe('rounds');
     const order = { action: 'stop', task: 'F1', project: 'P', as: 'helper', kind: 'make', key: 'work:F1:0', why: 'x' };
     expect(await contribution?.item.dispatch(order)).toEqual({ taken: false, why: 'F1 has no active rounds' });
     await w.host.stop();
