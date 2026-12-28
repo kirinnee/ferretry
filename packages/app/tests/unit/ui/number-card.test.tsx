@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { interact, mount } from '@ferretry/app/testing';
+import { interact, mount, registerDom } from '../../support/dom.ts';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { NUMBER_CARD_DELAY_MS, NumberCard } from '../../../src/ui/number-card.tsx';
 
+registerDom();
 let clock: ManualClock;
 beforeEach(() => {
   clock = installManualClock();
