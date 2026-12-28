@@ -20,6 +20,7 @@ import { readPinned } from './pinned.ts';
 import { speakableText } from '../lib/reply/lexicon-extra.ts';
 import { type ReplyLexicon, replyLexicon } from './reply-lexicon.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
+import { restingCpu } from './resting-threads.ts';
 
 const MEMORY_UNIT = 1_048_576;
 
@@ -76,6 +77,7 @@ async function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine:
   const lexicon = words.setting;
   const before = process.memoryUsage().rss;
   const addon: NativeAddon = loadAddon(request.addon);
+  const provider = await restingCpu(request.addon);
   const tts: Handle = track(
     addon.createOfflineTts({
       model: {
@@ -89,7 +91,7 @@ async function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine:
         },
         numThreads: request.threads,
         debug: false,
-        provider: 'cpu',
+        provider,
       },
       maxNumSentences: 1,
     }),
