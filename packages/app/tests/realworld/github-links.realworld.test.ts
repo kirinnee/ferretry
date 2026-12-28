@@ -211,7 +211,7 @@ describe('the text of a pull request and of an issue', () => {
       scene.open({ width, scheme }, async (page, run) => {
         await open(page, run.goto, CHAT, scheme);
         await press(page, `${HOME}/issues/12`, '[data-issue-header]');
-        expect(await page.locator('[data-issue-state]').first().innerText()).toBe('Open');
+        expect(await page.locator('[data-issue-state]').first().textContent()).toBe('Open');
         await page.locator('[data-issue-page] [data-compose-open]').first().click();
         await page.locator('[data-compose-box]').first().fill('The timer stops it since this morning.');
         await run.shot(page, `${String(width)}-${scheme}-comment`);
