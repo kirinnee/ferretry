@@ -45,6 +45,7 @@ describe('the shipped guide equals the doc section', () => {
       'tabs',
       'human',
       'references',
+      'files',
     ])
       expect(section).toContain(`### ${topic}\n`);
     // Every part the app draws is taught (`teaching-examples.test.tsx` draws each example); the two it holds as code are not.
