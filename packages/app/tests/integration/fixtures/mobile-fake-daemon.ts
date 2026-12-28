@@ -719,7 +719,7 @@ const tonightRoutes = (): Record<string, (request: TransportRequest) => unknown>
       CARD_KIND === 'tonight-long'
         ? [
             { label: 'Tonight, while nobody is there and the invented lamps are still off' },
-            { label: 'Monday' },
+            { label: 'Monday', description: 'The invented lamps burn one night longer.' },
             { label: 'Not at all: leave the greenhouse where it stands until the spring' },
           ]
         : [{ label: 'Tonight' }, { label: 'Monday' }],

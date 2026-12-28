@@ -31,6 +31,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fy-chat-answers__details {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
 .fy-chat-answers__ask > svg {
   flex: none;
   color: var(--muted);

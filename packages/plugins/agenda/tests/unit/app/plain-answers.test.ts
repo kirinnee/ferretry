@@ -1,7 +1,7 @@
 /** Which answers may stand on a message box: the one rule of the item's page and of the chat (`lib/plain-answers.ts`). */
 import { describe, expect, it } from 'bun:test';
 import type { AgendaRound } from '../../../app/lib/agenda-round.ts';
-import { allowsSomething, answeredInParts, plainAnswers } from '../../../app/lib/plain-answers.ts';
+import { allowsSomething, answeredInParts, plainAnswers, saysHeavy } from '../../../app/lib/plain-answers.ts';
 
 const round = (over: Record<string, unknown> = {}): AgendaRound =>
   ({
@@ -70,5 +70,28 @@ describe('answers that may stand on a message box', () => {
     expect(answeredInParts(undefined)).toBe(false);
     expect(asked({ round: page('todo'), choices: keys('got-it') })).toBe(false);
     expect(asked({ round: page('got-it'), choices: keys('got-it') })).toBe(true);
+  });
+});
+
+describe('what is written about an answer', () => {
+  it('says that it costs money, deletes something or goes public', () => {
+    for (const detail of [
+      'It costs a little more each month.',
+      'About $5 a day.',
+      '5 € once.',
+      'The old folder is deleted.',
+      'Removes the copy; this cannot be undone.',
+      'The page goes public.',
+      'Everybody sees it at once.',
+      'Published tonight.',
+    ])
+      expect(saysHeavy([undefined, detail]), detail).toBe(true);
+  });
+
+  it('says nothing of the kind', () => {
+    for (const detail of ['The old lamps burn one night longer.', 'Nobody waits for it.', 'Step 5 comes first.', ''])
+      expect(saysHeavy([detail]), detail).toBe(false);
+    expect(saysHeavy([])).toBe(false);
+    expect(saysHeavy([undefined])).toBe(false);
   });
 });

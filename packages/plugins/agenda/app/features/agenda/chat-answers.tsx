@@ -20,7 +20,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { choiceSent, NOT_SURE, refusedLine } from '../../lib/answer-words.ts';
 import { askAnswers } from '../../lib/ask-answer.ts';
 import { plainTitle, recommendedOf } from '../../lib/ask-view.ts';
-import { answeredInChat, plainAnswers } from '../../lib/plain-answers.ts';
+import { answeredInChat, plainAnswers, saysHeavy } from '../../lib/plain-answers.ts';
 import { composerQuoteTarget, daemonFerretScope, usePageCovered } from '../../shell.ts';
 import { roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import type { AskChoice } from './ask-need.tsx';
@@ -137,6 +137,7 @@ function Answers({
     void send().finally(() => onBusy(false));
   };
   const answers = shown === undefined || agenda ? [] : askAnswers(shown);
+  const details = new Map((shown?.options ?? []).map(option => [option.label, option.description]));
   const recommended = recommendedOf(
     shown?.recommendation,
     answers.map(answer => answer.label),
@@ -146,6 +147,7 @@ function Answers({
       ? answers.map(answer => ({
           key: answer.key,
           label: answer.label,
+          detail: details.get(answer.label),
           recommended: answer.label === recommended.label,
           onPress: () => press(() => act(answer.key, answer.body(''), {}, choiceSent(answer.label))),
         }))
@@ -157,6 +159,7 @@ function Answers({
     (away && !sending) ||
     (agenda && (ready === undefined || !roundIsOpen(ready))) ||
     !answeredInChat(shown) ||
+    saysHeavy(choices.map(choice => choice.detail)) ||
     !plainAnswers({
       subject: shown,
       type: shown.type,
@@ -179,6 +182,15 @@ function Answers({
         type="button"
       >
         <span className="fy-chat-answers__title">{title}</span>
+        {/* What an answer means is written in the item only: whoever presses here knows that there is more to read. */}
+        {choices.some(choice => (choice.detail ?? '').trim() !== '') ? (
+          <>
+            {' '}
+            <span className="fy-chat-answers__details" data-chat-answers-details="">
+              Details
+            </span>
+          </>
+        ) : null}
         <ChevronRight aria-hidden="true" size={16} />
         <span className="sr-only">, open it</span>
       </button>

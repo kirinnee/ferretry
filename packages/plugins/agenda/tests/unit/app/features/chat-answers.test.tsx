@@ -226,6 +226,27 @@ describe('the answers on the chat’s box', () => {
     expect(world.sent).toEqual([]);
   });
 
+  it('say "Details" on the question’s line when an answer’s meaning is written in the item, and only then', async () => {
+    const plain = await draw(worldOf([question()]));
+    expect(plain.querySelector('[data-chat-answers-details]')).toBeNull();
+    await mounted?.unmount();
+    const told = question(1, {
+      options: [{ label: 'Tonight' }, { label: 'Monday', description: 'The old lamps burn one day longer.' }],
+    });
+    const root = await draw(worldOf([told]));
+    expect(root.querySelector('[data-chat-answers-open] [data-chat-answers-details]')?.textContent).toBe('Details');
+    expect(root.querySelector('[data-chat-answers-open]')?.textContent, 'its spoken name').toBe(
+      'Tonight or Monday? Details, open it',
+    );
+    await mounted?.unmount();
+    const world = worldOf([question(1, { type: 'agenda', options: undefined })]);
+    world.table.world.daemon.agendas.A1 = roundOf(
+      {},
+      { options: [{ id: 'tonight', label: 'Tonight', detail: 'The invented lamps are off.' }] },
+    );
+    expect((await draw(world)).querySelector('[data-chat-answers-details]')).not.toBeNull();
+  });
+
   it('are not drawn in the box of an opened item', async () => {
     const root = await draw(worldOf([question()]), { item: true });
     expect(strip(root)).toBeNull();
@@ -248,6 +269,10 @@ describe('no answers in the chat', () => {
     ['an answer in words', question(1, { type: 'reply', options: undefined })],
     ['a review whose No needs words', question(1, { type: 'review', options: undefined })],
     ['four choices', question(1, { options: ['a', 'b', 'c', 'd'].map(label => ({ label })) })],
+    [
+      'an answer whose detail says that it deletes something',
+      question(1, { options: [{ label: 'Tonight', description: 'The old folder is deleted.' }, { label: 'Monday' }] }),
+    ],
     ['a form round', question(1, { type: 'agenda' }), roundOf({ action: { type: 'form', fields: [] } })],
     [
       'a round with four choices',
@@ -282,7 +307,12 @@ describe('no answers in the chat', () => {
     world.list(question(1), question(2, { waiting: 'snoozed' }));
     await spin();
     expect(labels(root)).toEqual(['Tonight', 'Monday']);
-    // A second one arrives: the answers go, so nobody answers the wrong one.
+  });
+
+  it('any more when a second item arrives, so nobody answers the wrong one', async () => {
+    const world = worldOf([question(1)]);
+    const root = await draw(world);
+    expect(labels(root)).toEqual(['Tonight', 'Monday']);
     world.list(question(1), question(2));
     await spin();
     expect(strip(root)).toBeNull();

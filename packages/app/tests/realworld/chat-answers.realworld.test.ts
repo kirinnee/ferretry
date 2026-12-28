@@ -88,6 +88,10 @@ describe('the answers on the chat’s message box', () => {
       expect(at.buttons[1]?.top ?? 0).toBeGreaterThan(at.buttons[0]?.bottom ?? 0);
       expect(at.box.bottom).toBeLessThanOrEqual(at.screen.height);
       expect(at.title.top, 'the question is on the screen').toBeGreaterThanOrEqual(0);
+      expect(
+        await page.locator('[data-chat-answers-details]').innerText(),
+        'one of them is explained in the item',
+      ).toBe('Details');
     }));
 
   it('390 px, refused: the buttons are back under the reason, and the words are where they were', () =>
