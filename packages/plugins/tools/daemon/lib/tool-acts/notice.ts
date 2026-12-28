@@ -5,7 +5,7 @@
  * notice, so a computer with eight projects is told once, not eight times, and a project that holds such a tool later is not announced again. A notice the person dismissed is not raised again (its projects
  * are written down as told), and one that is still open is never raised twice (one key per notice).
  */
-import { type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, clipAtWord, NOTICE_TITLE_LENGTH, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { type ProjectToolsFile, TOOL_NOTICES_STATE } from '../../../contract/index.ts';
 
@@ -31,14 +31,18 @@ export function noticeWords(
 ): { readonly title: string; readonly why: string; readonly howToResolve: string } {
   const named = programs.join(', ');
   const shown = projects.slice(0, NAMES_SHOWN).join(', ');
+  const onlyOne = `${named} in ${projects[0] ?? ''}: a ferret now asks first`;
   const where =
     projects.length > NAMES_SHOWN ? `${shown} and ${String(projects.length - NAMES_SHOWN)} more projects` : shown;
   return {
-    title:
-      projects.length === 1
-        ? `${named} in ${where}: a ferret now asks first`
-        : `${named} in ${String(projects.length)} projects: a ferret now asks first`,
-    why: `A ferret now asks you before it changes things, reads passwords or keys, deletes things or runs a word nobody knows with ${named}. Looking at things runs by itself. This applies from now on, in: ${where}.`,
+    title: clipAtWord(
+      projects.length === 1 && onlyOne.length <= NOTICE_TITLE_LENGTH
+        ? onlyOne
+        : `${named} in ${projects.length === 1 ? 'a project' : `${String(projects.length)} projects`}: a ferret now asks first`,
+      NOTICE_TITLE_LENGTH,
+    ),
+    // The first line is the one short sentence a list shows; the rest says the rest.
+    why: `A ferret now asks you before it changes things with ${named}.\nIt also asks before it reads passwords or keys, deletes things or runs a command Ferretry does not know. Looking at things runs by itself. This applies from now on, in: ${where}.`,
     howToResolve: 'Change a rule in Settings › Tools, or press Done to leave it as it is.',
   };
 }
@@ -92,7 +96,7 @@ export class ToolActsNotice {
       await asks.raise(
         {
           kind: 'notice',
-          title: words.title.slice(0, 120),
+          title: words.title,
           why: words.why.slice(0, 600),
           howToResolve: words.howToResolve,
           urgency: 1,

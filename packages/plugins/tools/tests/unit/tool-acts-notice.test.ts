@@ -52,6 +52,16 @@ describe('the one notice of a project', () => {
     expect(told()).toEqual(['p1']);
   });
 
+  test('a title never passes what a notice may say, whatever the project is called', async () => {
+    const long = 'a-project-with-a-name-that-is-forty-chars';
+    const { notice, raised } = rig({ p1: file('kubectl') }, { kubectl: 'kubectl' }, { p1: long });
+    await notice.pass();
+    expect(raised[0]?.title.length).toBeLessThanOrEqual(50);
+    expect(raised[0]?.title).toBe('kubectl in a project: a ferret now asks first');
+    expect(raised[0]?.why).toContain(`in: ${long}.`);
+    expect((raised[0]?.why.split('\n', 1)[0] ?? '').length).toBeLessThanOrEqual(160);
+  });
+
   test('a project with no tool that has rows, or that is gone, is not told', async () => {
     const { notice, raised } = rig({ p1: file('jq'), p2: file('kubectl') }, { jq: undefined, kubectl: 'kubectl' });
     await notice.pass();
