@@ -12,11 +12,21 @@
  */
 
 import { createListedProof, type ReferenceProof, whenFeedReturns } from '@ferretry/app';
+import { deliveredFilename } from '@ferretry/core-mailbox/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { StoredFile } from '../../contract/index.ts';
 import { openFileViewer } from './file-viewer-store.ts';
 import { keyIsWholeId, listStoredFiles, onFilesChanged, storedFileOfKey } from './stored-files.ts';
 import { plainName } from '../../contract/stored-file-names.ts';
+
+/**
+ * What the chip shows: the name the TOKEN wrote (a message may call the same content by another number than the store's first name of
+ * it), without its number; the store's own spelling of it when the token only spelled that name the delivered way.
+ */
+const titleOf = (file: StoredFile, key: string): string => {
+  const written = plainName(key.slice(key.indexOf('/') + 1));
+  return plainName(deliveredFilename(file.filename)) === written ? plainName(file.filename) : written;
+};
 
 export const attachmentProof = (
   client: PluginClient,
@@ -65,7 +75,7 @@ export const attachmentProof = (
       const state = listed.state(key, scope);
       if (state === undefined) return undefined;
       const file = fileOf(scope.ferret, key);
-      return { key, state, ...(file === undefined ? {} : { title: plainName(key.slice(key.indexOf('/') + 1)) }) };
+      return { key, state, ...(file === undefined ? {} : { title: titleOf(file, key) }) };
     },
     open: (key, scope) => {
       const ferret = scope.ferret;
