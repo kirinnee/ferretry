@@ -46,9 +46,18 @@ export function loopbackModel(shellCommand?: string) {
         status: 'completed',
         content: [{ type: 'output_text', text: 'hi', annotations: [] }],
       };
-      const item = shellCommand !== undefined && !body.includes('call-task')
-        ? { type: 'function_call', id: 'fc-task', call_id: 'call-task', name: 'exec_command', arguments: JSON.stringify({ cmd: shellCommand, max_output_tokens: 1000 }) }
-        : body.includes(ASKS_PERMISSION) ? escalation : said;
+      const item =
+        shellCommand !== undefined && !body.includes('call-task')
+          ? {
+              type: 'function_call',
+              id: 'fc-task',
+              call_id: 'call-task',
+              name: 'exec_command',
+              arguments: JSON.stringify({ cmd: shellCommand, max_output_tokens: 1000 }),
+            }
+          : body.includes(ASKS_PERMISSION)
+            ? escalation
+            : said;
       const response = { id: `response-${asked.length}`, object: 'response', created_at: 1, model: 'fake-model' };
       const usage = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };
       const events = [
@@ -139,12 +148,20 @@ export function launchWorld({
     async fetch(request) {
       const known = request.headers.get('authorization') === `Bearer ${SIT_TOKEN}`;
       if (known && new URL(request.url).pathname === '/v1/ferrets/hook-ask') {
-        const body = await request.json() as { event?: string };
+        const body = (await request.json()) as { event?: string };
         taskAsks.push(body);
         if (body.event === 'prompt' && taskHooks !== undefined)
-          return Response.json({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: taskHooks.prompt } });
+          return Response.json({
+            hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: taskHooks.prompt },
+          });
         if (body.event === 'hand-over' && taskHooks?.deny !== undefined)
-          return Response.json({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: taskHooks.deny } });
+          return Response.json({
+            hookSpecificOutput: {
+              hookEventName: 'PreToolUse',
+              permissionDecision: 'deny',
+              permissionDecisionReason: taskHooks.deny,
+            },
+          });
         return new Response('{}');
       }
       const { kind } = (await request.json()) as { kind: string };
@@ -208,7 +225,16 @@ export function launchWorld({
     const made = tmux(
       ...['new-session', '-d', '-s', 'first', '-x', '180', '-y', '50', '-c', work],
       ...['-e', 'FAKE_KEY=x', '-e', 'OTEL_SDK_DISABLED=true', '-e', 'DO_NOT_TRACK=1'],
-      ...['-e', `HOME=${root}`, '-e', `FY_HOME=${join(root, 'fy-home')}`, '-e', `FY_SESSION_TOKEN=${SIT_TOKEN}`, '-e', 'FY_SESSION_ID=first'],
+      ...[
+        '-e',
+        `HOME=${root}`,
+        '-e',
+        `FY_HOME=${join(root, 'fy-home')}`,
+        '-e',
+        `FY_SESSION_TOKEN=${SIT_TOKEN}`,
+        '-e',
+        'FY_SESSION_ID=first',
+      ],
       ...spec.command,
     );
     if (made.exitCode !== 0) throw new Error(made.stderr.toString());
