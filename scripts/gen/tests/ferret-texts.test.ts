@@ -1,7 +1,7 @@
 /**
- * THE WORDS A LEAD FERRET READS, IN EVERY COMBINATION of the plugins agenda, board (tasks), topics and loops: put together by the
- * kernel's own `buildSnapshot` from the REAL manifests and files, as `fyd` does at its boot. Loops needs tasks, so it is only
- * tried with them.
+ * THE WORDS A LEAD FERRET READS, IN EVERY COMBINATION of the plugins agenda, board (tasks), topics, watches (`loops`) and loops (`rounds`): put together by the
+ * kernel's own `buildSnapshot` from the REAL manifests and files, as `fyd` does at its boot. Watches and loops need tasks, so
+ * they are only tried with them.
  * What is held: no text speaks of a plugin that is off, nothing stands twice, and all of it stays short.
  */
 import { describe, expect, test } from 'bun:test';
@@ -27,6 +27,7 @@ const WORK_PARTS = [
   'tasks-agenda',
   'tasks-chat',
   'tasks-topics',
+  'watches',
   'loops',
 ];
 /**
@@ -37,8 +38,10 @@ const WORK_PARTS = [
 const LIMIT = 11_600;
 
 const WITHOUT_TOPICS = [
+  { on: ['agenda', 'board', 'loops', 'rounds'] },
   { on: ['agenda', 'board', 'loops'] },
   { on: ['agenda', 'board'] },
+  { on: ['board', 'loops', 'rounds'] },
   { on: ['board', 'loops'] },
   { on: ['agenda'] },
   { on: ['board'] },
@@ -48,13 +51,15 @@ const COMBINATIONS: readonly { readonly on: readonly string[] }[] = WITHOUT_TOPI
   { on: [...on, 'topics'] },
   { on },
 ]);
-const SWITCHED = ['agenda', 'board', 'loops', 'topics'] as const;
+const SWITCHED = ['agenda', 'board', 'loops', 'rounds', 'topics'] as const;
 
 /** Words that belong to one plugin (a Watch, with its capital, is a type of task: Board's; the watch that runs is Loops'); none may stand in a text while it is off. */
 const WORDS: Readonly<Record<(typeof SWITCHED)[number], RegExp>> = {
   agenda: /\bagenda\b|\b(?:an|the|its|open|one) items?\b|got-it/iu,
   board: /\btasks?\b|&F<n>|\bfy board\b|\btriage\b|\bspec\b/iu,
-  loops: /\b[Ll]oops?\b|\b[Rr]ounds\b|\b[Aa] watch\b|\bwatches\b|\bfy (?:round|watch|loop)\b/u,
+  // The plugin `loops` runs the watches; loops themselves are the plugin `rounds`.
+  loops: /\b[Aa] watch\b|\bwatches\b|\bfy watch\b/u,
+  rounds: /\b[Ll]oops?\b|\b[Rr]ounds\b|\bfy (?:round|loop)\b/u,
   topics: /\btopics?\b|\bnewTopic\b/iu,
 };
 

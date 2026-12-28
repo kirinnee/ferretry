@@ -18,6 +18,7 @@ import {
   type WatchStats,
 } from '../../../contract/index.ts';
 import { LoopsStoreError } from '../store.ts';
+import { heardReason } from './step.ts';
 import { type EndWrite, insertEnd } from './window-end-store.ts';
 
 export interface WatchRecord {
@@ -319,6 +320,41 @@ export class WatchStore {
       task,
     );
     return answer === 'stale' ? 'stale' : 'consumed';
+  }
+
+  /**
+   * Forgets what the lead was told, and nothing else: the newest Log line (when it woke) is marked as heard, and a broken probe counts as
+   * not reported. The spec, the approval, the counter and the place on the grid stay. `stale`: the watch is gone, stopped or another start now.
+   */
+  async heard(
+    caller: string,
+    requestId: string,
+    before: Pick<WatchRecord, 'task' | 'generation'>,
+  ): Promise<'heard' | 'stale'> {
+    const { task, generation } = before;
+    const [last] = await this.recent(task, 1);
+    const answer = await this.stamped(
+      caller,
+      requestId,
+      { op: 'heard', task, generation },
+      [
+        {
+          sql: `UPDATE watches SET broken_reported = 0 WHERE task = ? AND state = 'active' AND generation = ?`,
+          params: [task, generation],
+          expectChanges: 1,
+        },
+        ...(last?.outcome === 'wake'
+          ? [
+              {
+                sql: 'UPDATE checks SET reason = ? WHERE task = ? AND tick_at = ?',
+                params: [heardReason(last.reason), task, epochMs(last.tickAt)],
+              },
+            ]
+          : []),
+      ],
+      task,
+    );
+    return answer === 'stale' ? 'stale' : 'heard';
   }
 
   /** Moves an active watch to `stopped` or `ended` with the counter Part D computed, guarded like {@link record}. */

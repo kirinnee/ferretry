@@ -322,6 +322,8 @@ export interface WorkDeps {
   readonly binary: string;
   /** Whether Loops is off on this machine: then no answer says a word of a loop. Absent: it is on. */
   readonly loopsOff?: (() => Promise<boolean>) | undefined;
+  /** Whether the machine says watches are off (the plugin `loops`); the loops themselves are `rounds`. */
+  readonly watchesOff?: (() => Promise<boolean>) | undefined;
   /** Whether the Agenda is off on this machine: then no answer names an agenda or an item. Absent: it is on. */
   readonly agendaOff?: (() => Promise<boolean>) | undefined;
 }
@@ -368,7 +370,7 @@ export class WorkController {
     const watch =
       response.card.work.kind === 'watch'
         ? watchNext(response.card.id, this.deps.binary, {
-            loops: (await this.deps.loopsOff?.()) === true,
+            watches: (await this.deps.watchesOff?.()) === true,
             agenda: (await this.deps.agendaOff?.()) === true,
           })
         : undefined;

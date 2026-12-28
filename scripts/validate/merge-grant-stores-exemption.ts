@@ -65,9 +65,16 @@ const TESTS: Readonly<Record<string, Readonly<Record<string, Allowed>>>> = {
   },
 };
 
+/**
+ * Loops is ONE thing with two switches: the plugin `loops` holds the rows, the runner and the watches, and the plugin `rounds` is the door to
+ * the loops half (its verbs, its panels, its manifest). A proof over both imports the real other half; a stand-in for it would prove nothing.
+ */
+const LOOPS_AND_ROUNDS: ReadonlySet<string> = new Set(['@ferretry/plugin-loops', '@ferretry/plugin-rounds']);
+
 export function mergeGrantStoresExemption(edge: ImportEdge): boolean {
   const { toPkg } = edge;
   if (edge.fromArea !== 'tests' || toPkg === undefined) return false;
+  if (LOOPS_AND_ROUNDS.has(edge.fromPkg.name) && LOOPS_AND_ROUNDS.has(toPkg.name)) return true;
   const tests = TESTS[edge.fromPkg.name] ?? {};
   const test = Object.keys(tests).find(path => edge.from === resolve(edge.fromPkg.dir, path));
   if (test === undefined) return false;

@@ -7,7 +7,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
  * A NEW home runs Agenda, Board and Topics from its first start: the daemon writes `config/plugins.yaml` (`work: on`) right
- * after `home.json`, and Loops stays off. A real daemon on a home that does not exist yet and the real `fy`, read back from
+ * after `home.json`, and loops (`rounds`) stay off, while watches (`loops`) are on. A real daemon on a home that does not exist yet and the real `fy`, read back from
  * the daemon that answers (`fy plugin list`, `fy daemon status`) and from the file it keeps. A person who turns Board off and
  * restarts finds it still off: the file is written once, by the first start only.
  */
@@ -33,12 +33,13 @@ const stateOf = async (id: string): Promise<string | undefined> => {
 };
 
 describe('a new home on a real daemon', () => {
-  it('runs Agenda, Board and Topics from the first start, and Loops off', async () => {
+  it('runs Agenda, Board and Topics from the first start, watches on and loops off', async () => {
     should(await file()).equal(HOME_PLUGINS_TEXT);
     should(await stateOf('agenda')).equal('on');
     should(await stateOf('board')).equal('on');
     should(await stateOf('topics')).equal('on');
-    should(await stateOf('loops')).equal('off');
+    should(await stateOf('loops')).equal('on');
+    should(await stateOf('rounds')).equal('off');
   });
 
   it('says nothing is waiting for a yes on its first screen, and does not tell the person to turn Work on', async () => {
@@ -49,6 +50,26 @@ describe('a new home on a real daemon', () => {
     const held = await daemon.call('GET', '/v1/config/status');
     should(held.status).equal(200);
     should(held.text).not.match(/held|waiting/iu);
+  });
+
+  it('whoever types `fy plugin on loops` is told that watches are on, and the way to loops; the file is not written', async () => {
+    const typed = await daemon.fy('owner', ['plugin', 'on', 'loops']);
+    expect(typed.code, typed.err).toBe(0);
+    expect(typed.out).toContain('Watches are already on.');
+    expect(typed.out).toContain('For loops: fy plugin on rounds');
+    should(await file()).equal(HOME_PLUGINS_TEXT);
+  });
+
+  it('off refuses: every loop and round route answers as off, and a watch started by a ferret waits for the owner', async () => {
+    for (const [method, path] of [
+      ['GET', '/v1/loops'],
+      ['GET', '/v1/rounds/F1'],
+      ['POST', '/v1/rounds/F1/start'],
+      ['GET', '/v1/loop-settings/machine'],
+    ] as const)
+      expect((await daemon.call(method, path)).status, path).toBe(404);
+    // The watch routes stand: this one says that the task has no watch.
+    expect((await daemon.call('GET', '/v1/watches/F1')).text).toContain('F1 has no watch');
   });
 
   it('keeps what the person chooses: Board turned off and the daemon restarted again stays off', async () => {

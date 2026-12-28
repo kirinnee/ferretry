@@ -182,7 +182,7 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   return transcript;
 }
 
-/** The Loops commands the text names (`round start`, `round show`, `watch start`): they parse and reach a check with Loops on, and say Loops is off with it off. */
+/** The Loops commands the text names (`round start`, `round show`, `watch start`): they parse and reach a check with Loops on, and say Loops is off with it off; `watch start` works either way. */
 export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: string): Promise<string[]> {
   const transcript: string[] = [];
   const fy = async (actor: string, args: string[]) => {
@@ -239,10 +239,10 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
     '--wake',
     'fx-lead',
   ]);
-  for (const ran of [start, show, watch]) {
-    expect(ran.err).not.toMatch(USAGE);
-    if (!loops) expect(ran.err + ran.out).toMatch(/off|not (running|available)|turned off|does not have/iu);
-  }
+  for (const ran of [start, show, watch]) expect(ran.err).not.toMatch(USAGE);
+  for (const ran of [start, show]) if (!loops) expect(ran.err).toContain('Loops is turned off.');
+  // Watches are on by themselves, also with loops off: this one waits for the owner's yes.
+  expect(watch.err + watch.out).not.toMatch(/turned off/iu);
   if (loops) await loopIsNamed(fy, id, scratch);
   return transcript;
 }
