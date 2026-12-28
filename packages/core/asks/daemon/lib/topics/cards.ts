@@ -16,6 +16,7 @@ import {
 import type { Plan } from '../store/queries.ts';
 import { idNumber, waitingOf } from '../store/rows.ts';
 import { TOLD_SQL } from '../../find/plans.ts';
+import { onItemSql } from '../hung/statements.ts';
 import { markOf } from '../../../contract/v2/index.ts';
 import { clipAtWord } from './clip-at-word.ts';
 import type { TopicsContext } from './context.ts';
@@ -60,7 +61,7 @@ const openItems = (now: string): Plan => ({
           (a.raised_by = 'agent' AND NOT EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = a.id)) AS may_rest,
           count(*) AS n, max(o.updated_at) AS changed_at
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
-        WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open'
+        WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open' AND NOT ${onItemSql('a.id')}
         GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), told, COALESCE(a.from_ferret, a.raiser), may_rest`,
   params: [now, now],
 });

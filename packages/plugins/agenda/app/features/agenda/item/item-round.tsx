@@ -16,8 +16,11 @@ import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { itemPageOf, partShown, taskOfItem, tickItem, topicOf } from '../../../lib/item-page.ts';
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
+import type { ActsOnPage } from '../../../hooks/use-item-acts.ts';
+import { actTabName, itemActTab, type ItemAct } from '../../../lib/item-acts.ts';
 import { AskedElsewhere } from './asked-elsewhere.tsx';
-import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps } from './item-parts.tsx';
+import { ActFoot, ActNote, ActSeen, ActTextEnd, ActsTodo, actsLeft } from './item-acts.tsx';
+import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps, TODO_TAB } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
 const REFRESH_MS = 20_000;
@@ -34,6 +37,9 @@ export interface ItemRoundProps {
   readonly overPlan?: ItemPartsProps['overPlan'];
   readonly go?: ItemPartsProps['go'];
   readonly onOpen?: ItemPartsProps['onOpen'];
+  /** What is approved on this item (`use-item-acts.ts`), and the way to one of its tabs. */
+  readonly acts?: ActsOnPage | undefined;
+  readonly onGo?: ((tab: string) => void) | undefined;
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages for the item's answers (`ItemPartsProps.onActions`). */
@@ -160,6 +166,8 @@ function Parts({
   plan,
   onActions,
   onItem,
+  acts,
+  onGo,
   renderTopicTab,
   topicPages,
   topicComing,
@@ -172,6 +180,12 @@ function Parts({
   readonly topicComing?: boolean | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
+  const several = acts?.several === true ? acts : undefined;
+  const left = several === undefined ? 0 : actsLeft(several);
+  const openAct = (act: ItemAct): void => {
+    const tab = itemActTab(read, act);
+    if (tab !== undefined) onGo?.(tab);
+  };
   return (
     <ItemParts
       daemon={runtime.connection.daemonId}
@@ -181,9 +195,46 @@ function Parts({
       onOpen={onOpen}
       overPlan={overPlan}
       plan={plan}
-      renderAsked={(asked, asks) => <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />}
+      renderAct={(tab, seen) => {
+        const act = acts?.each.find(each => each.kind === tab.work && each.thing === tab.task);
+        if (act === undefined || acts === undefined) return null;
+        return (
+          <>
+            <ActSeen act={act} acts={acts} seen={seen} />
+            <ActTextEnd act={act} acts={acts} />
+            {acts.several ? <ActFoot act={act} acts={acts} /> : null}
+          </>
+        );
+      }}
+      workName={tab => {
+        const act = acts?.each.find(each => each.kind === tab.work && each.thing === tab.task);
+        return act === undefined ? undefined : actTabName(act);
+      }}
+      renderAsked={(asked, asks) => {
+        const act = acts?.each.find(each => each.id === asks);
+        // The yes is pressed on this very item: nothing leads elsewhere, and what to look at before it stands here.
+        if (act !== undefined && acts !== undefined) return <ActNote act={act} acts={acts} runtime={runtime} />;
+        return <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />;
+      }}
       task={taskOfItem(read, plan?.plan.task)}
-      todo={todo}
+      todo={
+        several === undefined ? (
+          todo
+        ) : (
+          <>
+            <ActsTodo acts={several} onOpen={openAct} />
+            {todo}
+          </>
+        )
+      }
+      todoLeft={left}
+      underNow={
+        left === 0 ? null : (
+          <button className="fy-ask-need__below" data-acts-to-list="" onClick={() => onGo?.(TODO_TAB)} type="button">
+            {`To do: ${left} to read and approve`} →
+          </button>
+        )
+      }
       illustrations={illustrations}
       read={read}
       renderTopicTab={renderTopicTab}

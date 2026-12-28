@@ -103,6 +103,8 @@ export const AskRowSchema = z.strictObject({
     .optional(),
   /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
   gotIt: z.enum(['first', 'again']).optional(),
+  /** Present only on an item a yes waits on (a spec to approve): how many. They are read and pressed on the item (`hung.ts`), and are no rows of their own. */
+  acts: z.number().int().positive().optional(),
   /** Present (`true`) only on a notice that only tells: nothing to do and nothing to press (`toldFlag`). Absent: an open one waits for a Got it. */
   told: z.literal(true).optional(),
   /** Present only on an open notice: the version of its words, which a look or a press names, so new words are never taken for the old ones. */
