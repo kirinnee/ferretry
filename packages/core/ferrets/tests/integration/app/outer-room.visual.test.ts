@@ -95,7 +95,7 @@ const STUDIO_BEFORE: Readonly<Record<number, Readonly<Record<string, readonly nu
 
 describe('a style keeps the room for its shadows and focus ring inside the boxes that cut', () => {
   for (const width of WIDTHS) {
-    it(`all ${STYLE_IDS.length} styles at ${width}, light and dark: "+ New ferret" and the list are not cut (rest, hover, keyboard)`, () =>
+    it.concurrent(`all ${STYLE_IDS.length} styles at ${width}, light and dark: "+ New ferret" and the list are not cut (rest, hover, keyboard)`, () =>
       scene.open({ width, scheme: 'light' }, async (page, run) => {
         const problems: string[] = [];
         const cuts = new Map<string, string[]>();
@@ -206,7 +206,7 @@ describe('a style keeps the room for its shadows and focus ring inside the boxes
         expect(run.errors).toEqual([]);
       }));
 
-    it(`Studio at ${width}: nothing moved against the train tip, and a nested box gets its own room once`, () =>
+    it.concurrent(`Studio at ${width}: nothing moved against the train tip, and a nested box gets its own room once`, () =>
       scene.open({ width, scheme: 'light' }, async (page, run) => {
         await run.goto(scenePath(width));
         await page.waitForSelector('[data-ferret-new]');
