@@ -20,12 +20,31 @@
   flex-direction: column;
   gap: var(--gap-xs);
 }
+/* The title and its small number side by side: the number keeps its place, the title gives way. */
+.fy-topic__headline {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
+}
+.fy-topic__headline > .fy-topic__title {
+  min-width: 0;
+}
 .fy-topic__title {
   font-size: calc(var(--text-lg) * 1.15);
   line-height: 1.25;
   font-weight: var(--weight-strong);
   margin: 0;
   overflow-wrap: anywhere;
+}
+/* What the topic is for, right under its title: read before anything else, quieter than the title. */
+.fy-topic__goal {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.fy-topic__goalWord {
+  color: var(--muted);
 }
 .fy-topic__meta {
   display: flex;

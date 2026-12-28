@@ -258,7 +258,12 @@ describe('the chart of a trend', () => {
 
     it('reads a bucket nothing could price as unknown, never $0.00', () => {
       const { points } = trendOf([cost('2026-10-12', null, 0, 5), cost('2026-10-13', 2_000_000)], 'avg');
-      expect(points[0]).toMatchObject({ readout: '10-12 · Unpriced', texts: ['Unpriced'], values: [0], flagged: true });
+      expect(points[0]).toMatchObject({
+        readout: '10-12 · No list price',
+        texts: ['No list price'],
+        values: [0],
+        flagged: true,
+      });
       expect(points[0]!.empty).toBe(false);
       expect(points[1]).toMatchObject({ readout: '10-13 · $2.00', flagged: false });
     });
@@ -270,7 +275,7 @@ describe('the chart of a trend', () => {
 
     it('keeps an unknown-but-total-less measure unknown too', () => {
       const { points } = trendOf([cost('2026-10-12', null, 0, 0)]);
-      expect(points[0]).toMatchObject({ readout: '10-12 · Unpriced', flagged: true });
+      expect(points[0]).toMatchObject({ readout: '10-12 · No list price', flagged: true });
     });
 
     it('merges the groups beyond three into an Other that is a lower bound if any part is', () => {
@@ -298,8 +303,8 @@ describe('the chart of a trend', () => {
       expect(points[0]).toMatchObject({ values: [10, 9, 8, 9], flagged: true });
       expect(points[0]!.texts).toEqual(['$10.00', '$9.00', '$8.00', '≥ $9.00']);
       // Nothing in Other could be priced the next day: unknown, not $0.00.
-      expect(points[1]!.texts![3]).toBe('Unpriced');
-      expect(points[1]!.readout).toContain('Other Unpriced');
+      expect(points[1]!.texts![3]).toBe('No list price');
+      expect(points[1]!.readout).toContain('Other No list price');
     });
 
     it('adds complete groups into an exact Other', () => {

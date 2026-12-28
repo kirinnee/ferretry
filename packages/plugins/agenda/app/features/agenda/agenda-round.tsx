@@ -158,7 +158,7 @@ const papersOf = ({ agenda }: AgendaRound): string =>
     })),
   );
 
-/** What an agenda holds to look up, under its answers: where we are, the background, its links and the tasks it is about. */
+/** THE FIRST TAB OF AN ITEM, in the one order: Context, what you wanted, where we are, then what I need from you with its answers; the links and the tasks end it. */
 export function AgendaRoundRest({
   id,
   daemon,
@@ -166,9 +166,15 @@ export function AgendaRoundRest({
   words,
   allows = false,
   names,
+  about = null,
   answers = null,
+  whereWhole = false,
 }: {
-  /** The answers (options, buttons, a form), drawn under the last top card and before the links and tasks. */
+  /** "Where we are" is never folded: the yes to a document rests on it. */
+  readonly whereWhole?: boolean;
+  /** The card of what the owner wanted, drawn by the page. */
+  readonly about?: ReactNode;
+  /** What is needed of him, with its answers (options, buttons, a form): the last thing before the links and tasks. */
   readonly answers?: ReactNode;
   readonly id: string;
   /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
@@ -211,14 +217,14 @@ export function AgendaRoundRest({
         part="where"
         text={words.where}
         // A Got it asks nothing: its "Where we are" is the answer itself, never folded.
-        whole={itemPageOf(round)?.type === 'got-it' || round.action.type === 'got-it'}
+        whole={whereWhole || itemPageOf(round)?.type === 'got-it' || round.action.type === 'got-it'}
       />
     );
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
-      {/* The cards stand in the one order, in every item: Context, then Where we are. */}
       {around}
       {background}
+      {about}
       {where}
       {answers}
       {/* The papers it is about, open and by name: a link is never on an item without being seen. */}

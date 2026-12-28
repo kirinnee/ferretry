@@ -24,6 +24,8 @@ describe('the Agenda instructions', () => {
       '`> <question>`, an empty line, the answer. One quote per question',
       // The example is what a ferret copies: it answers the same way, and in quote marks (a bare `>` is something else in YAML).
       String.raw`where: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
+      // A real ferret put the answer to a plain question on an item alone, and the chat it was asked in stayed without one.
+      'and the answer too if they asked there.',
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',
@@ -51,7 +53,9 @@ describe('the Agenda instructions', () => {
       'your own idea: also `idea: true`.',
       '`basis` (what it rests on): when of use.',
       // The owner, 26 Dec 2026: "context should really give the person with NO CLUE what's happening what's happening here".
-      '`context`, in every item that asks: for somebody who knows NOTHING of it',
+      '`context`, in every item that asks: for somebody who knows NOTHING of it, 2 to 3 short sentences',
+      // More than 90 is refused (`first-tab-words.ts` in Asks): said here, so the first try fits.
+      'with `about` and `context` about 80 words together, more in `tabs`.',
       'what this is, what happened until now, why it comes up now.',
       '`fy agenda guide`',
       'a Got it they have not pressed is not',
@@ -61,7 +65,9 @@ describe('the Agenda instructions', () => {
       'Unclear, and the difference matters: an item that asks.',
       'it never asks ("shall I?")',
       '`--still-true about,need`',
-      '`fy agenda add --file f`',
+      // One command with no temporary file: a ferret copies it as it stands, and nothing in the text is worked out by the shell.
+      "New, in one command:\n  ```text\n  fy agenda add --file - <<'E'\n  type: got-it\n",
+      'after: "Nothing more."\n  E\n  ```\n',
       '`fy agenda put <id> --file f`',
       '`fy agenda done <id> --result "<what came out>"`',
     ])

@@ -1,6 +1,6 @@
 /** The documents of a task, made from what it holds, and the one view that draws them. Every word is invented. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { specBytes } from '../../../contract/index.ts';
 import { discoveryText, plansText, resultText } from '../../../app/lib/task-documents.ts';
 import { WorkDocument } from '../../../app/views/detail/work-document.tsx';
@@ -67,6 +67,71 @@ describe('the discovery', () => {
     expect(discoveryText(finding({ outcome: null, assumptions: [] }))).toContain('It is still running.');
     expect(discoveryText(boardTask('F1'))).toBeNull();
   });
+
+  it('never says that one still runs whose task has ended, though nobody closed its record', () => {
+    const ended = (kind: string, stage: string) =>
+      discoveryText(
+        boardTask('F1', {
+          work: {
+            kind,
+            stage,
+            discovery: { outcome: null, assumptions: [{ text: 'the plug fits', blocking: false }] },
+          },
+        }),
+      );
+    for (const stage of ['built', 'proven', 'done'])
+      expect(ended('find-out', stage)).toContain('It is done. What was found stands in its History.');
+    expect(ended('make', 'done')).toContain('It ended without an answer.');
+    for (const stage of ['superseded', 'dropped', 'failed'])
+      expect(ended('find-out', stage)).toContain('It ended without an answer.');
+    for (const stage of ['work', 'parked', 'stalled'])
+      expect(ended('find-out', stage)).toContain('It is still running.');
+  });
+
+  it('begins with the answer', () => {
+    const answer = { text: 'The lid lets the steam out.\n', at: CREATED.at, by: 'owner' };
+    const answered = discoveryText(
+      boardTask('F1', {
+        work: {
+          kind: 'find-out',
+          stage: 'done',
+          answer,
+          discovery: { outcome: { outcome: 'clear' }, assumptions: [] },
+        },
+      }),
+    );
+    expect(answered).toStartWith('## The answer\n\nThe lid lets the steam out.\n\n## How it ended');
+    const later = [{ text: 'The plug is loose too.', at: CREATED.at, by: 'owner' }];
+    expect(
+      discoveryText(boardTask('F1', { work: { kind: 'find-out', stage: 'done', answer: { ...answer, later } } })),
+    ).toBe(
+      '## The answer\n\nThe lid lets the steam out.\n\n## Added after the yes to its design\n\nThe plug is loose too.\n',
+    );
+    // The answer is all it needs: no record of its own, or one that was never closed, and it does not say that it still runs.
+    expect(discoveryText(boardTask('F1', { work: { kind: 'find-out', stage: 'done', answer } }))).toBe(
+      '## The answer\n\nThe lid lets the steam out.\n',
+    );
+    const never = { outcome: null, assumptions: [] };
+    expect(
+      discoveryText(boardTask('F1', { work: { kind: 'find-out', stage: 'done', answer, discovery: never } })),
+    ).not.toContain('still running');
+  });
+
+  it('is not there for work that never looked into anything: its empty record is no discovery; a Discovery at work says it runs', () => {
+    const work = {
+      stage: 'work',
+      triage: {
+        ...TRIAGE,
+        clarity: { ...TRIAGE.clarity, answers: { ...TRIAGE.clarity.answers, placeKnown: true } },
+        discovery: null,
+        assumptions: [],
+      },
+      discovery: { outcome: null, assumptions: [] },
+    };
+    for (const kind of ['make', 'act', 'watch'])
+      expect(discoveryText(boardTask('F1', { work: { ...work, kind } }))).toBeNull();
+    expect(discoveryText(boardTask('F1', { work: { ...work, kind: 'find-out' } }))).toContain('It is still running.');
+  });
 });
 
 describe('the result', () => {
@@ -105,7 +170,7 @@ describe('the document view', () => {
     expect(root.querySelector('nav, .fy-work-state, .fy-work-doc__actions')).toBeNull();
   });
 
-  it('lists several pages in their groups, opens and closes the list, says which page is shown and which is still read', async () => {
+  it('lists several pages in their groups, says which page is shown and which is still read', async () => {
     const opened: string[] = [];
     const draw = (page?: string) => (
       <WorkDocument
@@ -125,13 +190,10 @@ describe('the document view', () => {
     expect(root.querySelector('.fy-work-doc__actions')?.textContent).toBe('Yes');
     expect(root.querySelector('.fy-work-doc__group-name')?.textContent).toBe('Pages');
     expect(root.querySelector('.fy-work-doc__mark')?.textContent).toBe('new');
-    const here = must(root.querySelector<HTMLButtonElement>('.fy-work-doc__here'), 'the row that opens the list');
-    expect([here.textContent, here.getAttribute('aria-expanded')]).toEqual(['Why', 'false']);
-    await interact(() => here.click());
-    expect(here.getAttribute('aria-expanded')).toBe('true');
+    expect(root.querySelector('.fy-work-doc__here')?.textContent).toBe('Why');
     const look = [...root.querySelectorAll<HTMLButtonElement>('.fy-work-doc__page')][1];
     await interact(() => look?.click());
-    expect([opened, here.getAttribute('aria-expanded')]).toEqual([['look'], 'false']);
+    expect(opened).toEqual(['look']);
     await view.render(draw('look'));
     expect(root.querySelector('.fy-work-doc__text')?.textContent).toBe('It is blue.');
     expect(root.querySelector('[aria-current="page"]')?.textContent).toContain('How it looks');

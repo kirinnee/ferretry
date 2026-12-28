@@ -26,7 +26,8 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scroll-padding-block: 4rem 1rem;
+  /* What is brought into sight stands clear of the head, which a long title and the number on a phone make higher (`use-head-over.ts`). */
+  scroll-padding-block: calc(var(--fy-head-over, 3rem) + 1rem) 1rem;
   background: var(--surface);
   /* The chat's soft edge: where words run under the answers or the message box they fade. At rest the padding below the last word fills it. */
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--flow-3, 12px)), transparent);
@@ -36,7 +37,8 @@
 .fy-ask-head {
   position: sticky;
   top: 0;
-  z-index: 1;
+  /* Over all that sticks in a document of the item (its row of pages, its foot): the X is always free. */
+  z-index: 3;
   display: flex;
   flex: none;
   align-items: center;
@@ -45,7 +47,8 @@
   border-bottom: var(--divider-width) solid var(--divider-color);
   background: inherit;
 }
-.fy-ask-sheet {
+.fy-ask-sheet,
+.fy-ask-foot {
   --ask-inset: max(var(--pad-panel), 1rem);
 }
 /* Whose it is and how it stands: the first small line of the text. */
@@ -55,21 +58,48 @@
   gap: 0 var(--gap-md);
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
-.fy-ask-state:not(:has(*)) {
+.fy-ask-state:not(:has(> .fy-ask-page__meta)) {
   display: none;
 }
 .fy-ask-page__title {
+  display: flex;
   flex: 1 1 0;
   min-width: 0;
+  align-items: baseline;
+  gap: var(--gap-sm);
   margin: 0;
   font-size: calc(var(--text-lg) * 1.1);
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
 /* One line, or two for a longer title, cut at the end of the second; a press shows it whole. */
+/* The heading and the small number side by side (the number is no part of the heading); the title gives way. */
+.fy-ask-head__heading {
+  min-width: 0;
+  flex: 0 1 auto;
+  margin: 0;
+  font: inherit;
+}
+/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so it stands in the small line under the head there. */
+.fy-ask-state > .fy-ask-state__number {
+  display: none;
+}
+@media (max-width: 559.98px) {
+  /* Not over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
+  .fy-ask-sheet:not([data-lasting]) > .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+    display: flex;
+  }
+  .fy-ask-state > .fy-ask-state__number {
+    display: inline-block;
+  }
+  .fy-ask-page__title > :not(.fy-ask-head__heading) {
+    display: none;
+  }
+}
 .fy-ask-head__title {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   min-width: 0;
   min-height: 2.75rem;
   padding: 0;
@@ -310,6 +340,35 @@
 .fy-ask-page__answers[data-listed] {
   flex-direction: column;
 }
+/* The answers at the foot of a design's pages, with what a press did right over them. A box to write in never takes the whole screen from the page. */
+.fy-ask-at-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-ask-at-foot__note {
+  overflow-y: auto;
+  max-height: 40vh;
+}
+.fy-ask-at-foot__note:empty {
+  display: none;
+}
+/* The way back to the note over a spec: one line, never more. While the note is in sight it keeps its room, so no button moves. */
+.fy-ask-need__below.fy-ask-note-line {
+  overflow: hidden;
+  flex: none;
+  max-width: 100%;
+  min-height: var(--control-h);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-ask-note-line[data-note-line='in-sight'] {
+  visibility: hidden;
+}
+/* Clear of the head above and of the answers below when the line leads here. */
+.fy-ask-note-card {
+  scroll-margin-block-end: 9rem;
+}
 /* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
 .kt-btn.fy-ask-choice {
   height: auto;
@@ -329,6 +388,34 @@
   max-width: 100%;
   padding: var(--gap-sm) var(--ask-inset);
   text-align: start;
+}
+/* Two short answers of a list share one line; one that stands alone takes the whole line. */
+.fy-ask-page__answers[data-listed]:has(> [data-half]) {
+  flex-flow: row wrap;
+}
+.fy-ask-page__answers[data-listed] > .fy-ask-choice[data-half] {
+  flex: 1 1 0;
+  justify-content: center;
+  width: auto;
+  text-align: center;
+}
+.fy-ask-page__answers[data-listed] > .fy-ask-choice[data-half] .fy-ask-choice__words {
+  flex: none;
+}
+/* The others of such a list are as low as they can be, a few words stand beside the name: all of them fit on a phone's first screen. */
+.fy-ask-page__answers[data-listed]:has(> [data-half]) > .fy-ask-choice:not([data-half]) {
+  padding-block: var(--gap-xs);
+}
+.fy-ask-page__answers[data-listed]:has(> [data-half]) > .fy-ask-choice:not([data-half]) .fy-ask-choice__words {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: var(--gap-sm);
+}
+/* The command of such a question begins with a short line ("gh pr comment"): Copy stands beside it and needs no line of its own. */
+@media (hover: none), (max-width: 767.98px) {
+  .fy-ask-sheet[data-lasting] .fy-code > pre::before {
+    height: 8px;
+  }
 }
 /* The word a risky yes needs, right above its button. */
 .fy-ask-confirm {
@@ -515,6 +602,37 @@
     padding: 0;
   }
 }
+/* What is asked, in one short line at the buttons, while another tab than the first stands open. */
+.fy-dock-asked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) var(--ask-dock-gutter) 0;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+/* No message box: the line stands alone at the foot, on the edges of the item's words and clear of the screen's own. */
+.fy-ask-foot {
+  --ask-dock-gutter: var(--ask-inset);
+}
+.fy-ask-foot > .fy-dock-asked {
+  padding-block-end: max(var(--gap-md), env(safe-area-inset-bottom, 0px));
+}
+.fy-dock-asked > .fy-ask-need__below {
+  align-self: center;
+  flex: none;
+}
+.fy-ask-need__below:is([data-dock-asked-way], [data-item-to-list]) {
+  min-height: var(--control-h);
+}
+.fy-dock-asked > :first-child {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .fy-dock-note:not(:empty) {
   padding: var(--gap-xs) var(--ask-dock-gutter);
 }
@@ -550,7 +668,8 @@
   .fy-ask-page {
     gap: var(--gap-sm);
   }
-  .fy-ask-sheet {
+  .fy-ask-sheet,
+  .fy-ask-foot {
     --ask-inset: max(var(--pad-panel), 0.875rem);
   }
   /* The question on a line of its own, its two answers side by side under it. */

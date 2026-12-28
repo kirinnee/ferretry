@@ -200,6 +200,52 @@ describe('remote browser transport', () => {
     expect(slot.current()).toBeUndefined();
   });
 
+  it('sends the picture wish only after the daemon has said it understands it, again when it changes, and stops with the stream', () => {
+    // Arrange — a source with one message that changes, and a stream
+    const sockets = socketClient();
+    const daemon = browserDaemon(sockets.client);
+    let current = '{"picture":"automatic","fps":15}';
+    const listeners = new Set<() => void>();
+    const source = {
+      message: () => current,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const socket = remoteBrowserSocketFactory(
+      daemon,
+      daemonSessionScope(daemon, 's1', browserViewerSlot()),
+      undefined,
+      source,
+    );
+    recordEvents(socket);
+
+    // Act / Assert
+    sockets.daemon.open();
+    sockets.daemon.frame('{"viewer":"first"}');
+    expect(sockets.sent).toEqual([]);
+    sockets.daemon.frame('{"pictureWish":1}');
+    expect(sockets.sent).toEqual(['{"picture":"automatic","fps":15}']);
+    sockets.daemon.frame('{"pictureWish":1}');
+    expect(sockets.sent).toHaveLength(1);
+    current = '{"picture":"save","fps":5}';
+    for (const listener of listeners) listener();
+    expect(sockets.sent).toEqual(['{"picture":"automatic","fps":15}', '{"picture":"save","fps":5}']);
+    sockets.daemon.close('gone', 1006);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('sends no wish to a daemon that never says it understands one', () => {
+    const sockets = socketClient();
+    const daemon = browserDaemon(sockets.client);
+    const source = { message: () => '{"picture":"save","fps":5}', subscribe: () => () => undefined };
+    remoteBrowserSocketFactory(daemon, daemonSessionScope(daemon, 's1', browserViewerSlot()), undefined, source);
+    sockets.daemon.open();
+    sockets.daemon.frame('{"viewer":"first"}');
+    expect(sockets.sent).toEqual([]);
+  });
+
   it('hands on the word that a picture stopped, and no other text', () => {
     const sockets = socketClient();
     const daemon = browserDaemon(sockets.client);

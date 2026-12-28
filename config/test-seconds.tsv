@@ -72,6 +72,8 @@ unit	0.0	packages/app/tests/unit/connect/member.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list-unpaired.test.ts
 unit	0.0	packages/app/tests/unit/daemons/daemon-list.test.ts
 unit	0.0	packages/app/tests/unit/daemons/machine-names.test.ts
+unit	0.2	packages/app/tests/unit/diff/block-colour.test.tsx
+unit	0.0	packages/app/tests/unit/diff/diff-hunks.test.ts
 unit	0.0	packages/app/tests/unit/fy-render/html-kit.test.ts
 unit	0.0	packages/app/tests/unit/get-started-page.test.ts
 unit	0.1	packages/app/tests/unit/hooks/bus.test.ts
@@ -590,7 +592,6 @@ unit	0.0	packages/core/ferrets/tests/unit/app-hooks-list-scope.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/ask-owners.test.ts
 unit	0.0	packages/core/ferrets/tests/unit/app/command-bar.test.ts
 unit	0.1	packages/core/ferrets/tests/unit/app/files/address-file.test.tsx
-unit	0.0	packages/core/ferrets/tests/unit/app/files/diff-syntax.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-draft-notice.test.tsx
 unit	0.8	packages/core/ferrets/tests/unit/app/files/file-drafts-device.test.ts
 unit	0.2	packages/core/ferrets/tests/unit/app/files/file-drafts-follow.test.ts
@@ -4663,7 +4664,6 @@ unit	0.0	packages/plugins/proxies/tests/unit/resolver.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/status.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/wire.test.ts
 unit	0.0	packages/plugins/proxies/tests/unit/worker-approvals.test.ts
-unit	0.2	packages/plugins/pulls/tests/unit/app/block-colour.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-check-link.test.tsx
 unit	0.0	packages/plugins/pulls/tests/unit/app/ci-format.test.ts
 unit	0.2	packages/plugins/pulls/tests/unit/app/ci-job-log.test.tsx
@@ -4711,7 +4711,6 @@ unit	0.0	packages/plugins/pulls/tests/unit/content-route.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/contract.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/daemon.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/detail.test.ts
-unit	0.0	packages/plugins/pulls/tests/unit/diff-hunks.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pr-cli.test.ts
 unit	0.0	packages/plugins/pulls/tests/unit/ferret-pull.test.ts
 unit	0.1	packages/plugins/pulls/tests/unit/files-route.test.ts
@@ -6491,12 +6490,12 @@ unit	0.0	packages/std/tests/unit/slice-clock.test.ts
 unit	0.1	packages/std/tests/unit/yaml-text-depth.test.ts
 unit	0.4	packages/std/tests/unit/yaml-text.test.ts
 int	1.3	packages/app/tests/integration/bad-network-shaper.test.ts
-int	3.4	packages/app/tests/integration/command-bar-parity.visual.test.ts
+int	2.8	packages/app/tests/integration/command-bar-parity.visual.test.ts
 int	0.0	packages/app/tests/integration/durian-bundle.test.ts
 int	3.6	packages/app/tests/integration/durian-worker-dev.test.ts
 int	2.1	packages/app/tests/integration/early-arrival/early-arrival.test.ts
 int	2.0	packages/app/tests/integration/ferret-asks.visual.test.ts
-int	6.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
+int	5.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	1.1	packages/app/tests/integration/home-hooks-app.visual.test.ts
 int	8.9	packages/app/tests/integration/loading-in-place.visual.test.ts
@@ -6509,7 +6508,7 @@ int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
 int	13.2	packages/app/tests/integration/phone-list-scroll.visual.test.ts
-int	6.9	packages/app/tests/integration/plugin-frame.security.test.ts
+int	5.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
 int	1.1	packages/app/tests/integration/public-testing-entry.test.ts
@@ -6518,7 +6517,7 @@ int	0.5	packages/app/tests/integration/real-registry/device-refused-page.test.ts
 int	0.8	packages/app/tests/integration/real-registry/ferret-page-opens.test.tsx
 int	0.2	packages/app/tests/integration/real-registry/locked-keeps-held.test.tsx
 int	16.2	packages/app/tests/integration/real-registry/paired-device-opens.test.ts
-int	11.7	packages/app/tests/integration/release-reload.test.ts
+int	8.5	packages/app/tests/integration/release-reload.test.ts
 int	0.5	packages/app/tests/integration/retry-press.visual.test.ts
 int	0.2	packages/app/tests/integration/select-box.visual.test.ts
 int	7.2	packages/app/tests/integration/settings-forms.visual.test.ts
@@ -6591,7 +6590,7 @@ int	0.0	packages/core/asks/tests/integration/daemon/topics-closed-at.test.ts
 int	0.0	packages/core/asks/tests/integration/daemon/topics-previous-routes.test.ts
 int	0.1	packages/core/ferrets/tests/integration/acp-harnesses.test.ts
 int	0.5	packages/core/ferrets/tests/integration/app/list-compact.visual.test.ts
-int	15.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
+int	11.5	packages/core/ferrets/tests/integration/app/outer-room.visual.test.ts
 int	1.0	packages/core/ferrets/tests/integration/app/start-here.visual.test.ts
 int	0.2	packages/core/ferrets/tests/integration/cli/events-stream-daemon.test.ts
 int	0.0	packages/core/ferrets/tests/integration/cli/history/history-claim-verb.test.ts
@@ -7255,7 +7254,7 @@ int	4.9	packages/plugins/browsers/tests/integration/worker/agent-browser-stealth
 int	1.6	packages/plugins/browsers/tests/integration/worker/agent-browser-webrtc-proxy.test.ts
 int	1.2	packages/plugins/browsers/tests/integration/worker/agent-browser-window.test.ts
 int	12.7	packages/plugins/browsers/tests/integration/worker/captcha-solver-chrome.test.ts
-int	15.9	packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts
+int	10.0	packages/plugins/browsers/tests/integration/worker/capture-context-chrome.test.ts
 int	1.1	packages/plugins/browsers/tests/integration/worker/capture-frame-time-chrome.test.ts
 int	18.0	packages/plugins/browsers/tests/integration/worker/capture-secrets-chrome.test.ts
 int	3.2	packages/plugins/browsers/tests/integration/worker/client.test.ts
@@ -7397,20 +7396,20 @@ int	0.0	packages/plugins/connector/tests/integration/real-daemon-app.test.ts
 int	1.4	packages/plugins/connector/tests/integration/real-daemon.test.ts
 int	3.4	packages/plugins/conversation/tests/integration/app/chat-history.visual.test.ts
 int	2.4	packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts
-int	1.0	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
+int	3.8	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
-int	6.9	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
+int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	27.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	26.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts
 int	5.5	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts
-int	15.3	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
+int	14.0	packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/new-ferret-continue.visual.test.ts
 int	0.3	packages/plugins/conversation/tests/integration/app/question-drawer.visual.test.ts
 int	1.2	packages/plugins/conversation/tests/integration/app/send-handover.visual.test.ts
@@ -7476,7 +7475,7 @@ int	11.1	packages/plugins/conversation/tests/integration/daemon/tail-delivery-h1
 int	0.2	packages/plugins/copilot/tests/integration/routed-readers.test.ts
 int	0.5	packages/plugins/copilot/tests/integration/session-store.test.ts
 int	0.1	packages/plugins/copilot/tests/integration/tail-file.test.ts
-int	8.2	packages/plugins/devices/tests/integration/app/phone-tab.visual.test.ts
+int	5.5	packages/plugins/devices/tests/integration/app/phone-tab.visual.test.ts
 int	0.1	packages/plugins/devices/tests/integration/phone-link.test.ts
 int	0.0	packages/plugins/devices/tests/integration/worker-phones-emulator.test.ts
 int	5.0	packages/plugins/devices/tests/integration/worker-phones.test.ts
@@ -7611,7 +7610,7 @@ int	1.6	packages/plugins/mcp/tests/integration/wrapper-restart.test.ts
 int	4.6	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test.ts
 int	0.0	packages/plugins/onboarding/tests/integration/onboarding-host.test.ts
 int	0.1	packages/plugins/opencode/tests/integration/session-store.test.ts
-int	4.3	packages/plugins/packs/tests/integration/app/pack-messages.visual.test.ts
+int	3.8	packages/plugins/packs/tests/integration/app/pack-messages.visual.test.ts
 int	9.1	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/adapters.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/guide-config.test.ts

@@ -1,12 +1,13 @@
 /**
  * The board's database, opened on first use. A daemon half is built synchronously ("async set-up belongs in a job"),
- * and booting must read no card, so the worker is started by the first call that needs it, once. A failed open (a
- * damaged file included) answers a typed failure to the call that asked and is tried again by the next one: nothing
- * is wiped, and nothing waits on a worker that never started.
+ * and booting must read no card, so the worker is started by the first call that needs it, once. An open that fails is
+ * tried again within the call that asked, and then by the next one: a call whose open failed never reached the file, so
+ * nothing is done twice. A DAMAGED file answers at once and is not tried in a loop. Nothing is wiped, and nothing waits on
+ * a worker that never started.
  */
-import type { Clock, WorkersPort } from '@ferretry/kernel/contract';
+import type { Clock, StateFileDef, WorkersPort } from '@ferretry/kernel/contract';
 import { type DbResult, type WorkerDb, openWorkerDb, StoreDamagedError } from '@ferretry/kernel/worker-db';
-import { err } from '@ferretry/std';
+import { err, milliseconds } from '@ferretry/std';
 import { BoardDbFile } from '../../../contract/board-db.ts';
 
 /** The worker program, a module of this package: a compiled binary embeds it and resolves it by its file stem. */
@@ -20,36 +21,64 @@ export interface LazyBoardDb extends BoardDb {
   close(): Promise<void>;
 }
 
-/** How long a failed open is answered again without trying the file again. */
-const RETRY_OPEN_MS = 5_000;
+/** How long a damaged file is answered again without trying it again (a new worker each time). */
+const DAMAGED_AGAIN_MS = 5_000;
+/** How long any other failure is answered again once a call's tries are over: one that stays must not cost each call three workers. */
+const FAILED_AGAIN_MS = 1_000;
+/** The waits before an open that failed is tried again within one call: a busy computer needs a moment, not a refusal. */
+const OPEN_AGAIN_MS = [100, 400] as const;
+/** No new try after this long: the call answers. */
+const OPEN_CALL_MS = 2_000;
 
 export function lazyBoardDb(ports: {
   readonly workers: WorkersPort;
   readonly clock: Pick<Clock, 'nowMs' | 'after' | 'sleep'>;
+  /** Another database of the board, opened the same way; absent: the board's own. */
+  readonly file?: { readonly url: URL; readonly def: StateFileDef };
 }): LazyBoardDb {
   let opening: Promise<WorkerDb> | undefined;
-  let failed: { readonly at: number; readonly result: DbResult<never> } | undefined;
+  let refused: { readonly at: number; readonly forMs: number; readonly result: DbResult<never> } | undefined;
+  const opened = async (): Promise<WorkerDb> => {
+    const began = ports.clock.nowMs();
+    for (let tried = 0; ; tried += 1) {
+      try {
+        return await openWorkerDb({
+          workers: ports.workers,
+          url: ports.file?.url ?? BOARD_DB_WORKER_URL,
+          def: ports.file?.def ?? BoardDbFile,
+          clock: ports.clock,
+        });
+      } catch (error) {
+        const wait = OPEN_AGAIN_MS[tried];
+        const over = wait === undefined || ports.clock.nowMs() - began + wait > OPEN_CALL_MS;
+        if (over || error instanceof StoreDamagedError) throw error;
+        await ports.clock.sleep(milliseconds(wait));
+      }
+    }
+  };
   const open = async (): Promise<DbResult<WorkerDb>> => {
-    // A failed open is remembered for a few seconds, so a damaged file is not re-opened (a new worker) on every call.
-    if (failed !== undefined && ports.clock.nowMs() - failed.at < RETRY_OPEN_MS) return failed.result;
-    opening ??= openWorkerDb({
-      workers: ports.workers,
-      url: BOARD_DB_WORKER_URL,
-      def: BoardDbFile,
-      clock: ports.clock,
-    });
+    if (refused !== undefined) {
+      const age = ports.clock.nowMs() - refused.at;
+      // Under zero: the computer's clock was set back, and the failure is over rather than kept for as long as that step.
+      if (age >= 0 && age < refused.forMs) return refused.result;
+    }
+    // Every call that comes while an open runs waits for that one.
+    const mine = opening ?? opened();
+    opening = mine;
     try {
-      const value = await opening;
-      failed = undefined;
+      const value = await mine;
+      refused = undefined;
       return { ok: true, value };
     } catch (error) {
-      opening = undefined;
+      // Only the open that failed: another call may have begun the next one already.
+      if (opening === mine) opening = undefined;
+      const damaged = error instanceof StoreDamagedError;
       const result = err(
-        error instanceof StoreDamagedError
+        damaged
           ? ({ kind: 'damaged', damage: error.damage } as const)
           : ({ kind: 'failed', message: error instanceof Error ? error.message : String(error) } as const),
       );
-      failed = { at: ports.clock.nowMs(), result };
+      refused = { at: ports.clock.nowMs(), forMs: damaged ? DAMAGED_AGAIN_MS : FAILED_AGAIN_MS, result };
       return result;
     }
   };

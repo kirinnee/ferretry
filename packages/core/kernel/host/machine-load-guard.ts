@@ -1,6 +1,20 @@
-import type { Log, LoopPort, MachineHold, MachinePressure, MachineStrain } from '../contract/ports.ts';
+import type {
+  DiskSpace,
+  Log,
+  LogFields,
+  LoopPort,
+  MachineHold,
+  MachinePressure,
+  MachineStrain,
+} from '../contract/ports.ts';
 import { MachineLoadGuard } from './lib/machine-load-guard.ts';
 import { MachineDiskReading } from './disk-pressure.ts';
+
+/** The decision as log fields, which are flat: the numbers of a full disk get names of their own. */
+const pressureFields = ({ disk, ...hold }: MachineHold): LogFields => ({
+  ...hold,
+  ...(disk === undefined ? {} : { diskFreeBytes: disk.freeBytes, diskWantBytes: disk.wantBytes }),
+});
 
 /** Sample at most once a second; fast loop ticks contribute their worst lag to that sample. */
 export function armMachineLoadGuard(
@@ -8,7 +22,7 @@ export function armMachineLoadGuard(
   pressure: (() => MachinePressure) | undefined,
   monotonicMs: () => number,
   log: Pick<Log, 'info'>,
-  readDisk?: () => Promise<number | undefined>,
+  readDisk?: () => Promise<DiskSpace | undefined>,
 ): {
   readonly view: () => MachineHold;
   readonly strain: () => MachineStrain;
@@ -39,7 +53,7 @@ export function armMachineLoadGuard(
     }
     const after = guard.sample(now, lagMs, reading, disk?.sample());
     if (before.reason !== after.reason || before.shedOptional !== after.shedOptional)
-      log.info('kernel.machine_pressure', { ...after });
+      log.info('kernel.machine_pressure', pressureFields(after));
     const withheld = guard.cpuOnlyWithheld();
     if (withheld !== beforeWithheld) log.info('kernel.cpu_only_withheld', { reason: withheld ?? 'none' });
     lastAt = now;

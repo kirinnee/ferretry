@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TriageRecord } from '../../../contract/index.ts';
-import { as, boot, makeTask } from './harness.ts';
+import { as, boot, makeTask, triagedBefore } from './harness.ts';
 
 const clear: TriageRecord = {
   kind: 'make',
@@ -47,14 +47,16 @@ describe('recorded Work holds participate in both cycle writers (round 7)', () =
         : kind === 'scoping'
           ? { ...partly, clarity: { ...partly.clarity, goalUnclear: true }, discovery: ['scoping'] }
           : partly;
-    const routed = await post(parent.id, '/triage', { triage: record });
-    expect(routed.status).toBe(200);
-    const child =
-      kind === 'fan-out'
-        ? await makeTask(host, { parent: { id: parent.id } })
-        : routed.json<{ made: { id: string }[] }>().made[0]!;
+    const triagedNow = async (): Promise<{ id: string }> => {
+      const routed = await post(parent.id, '/triage', { triage: record });
+      expect(routed.status).toBe(200);
+      return routed.json<{ made: { id: string }[] }>().made[0]!;
+    };
+    const child = kind === 'mitigation' ? await triagedNow() : await makeTask(host, { parent: { id: parent.id } });
+    if (kind === 'scoping')
+      await triagedBefore(store, parent.id, record as TriageRecord, { stage: 'triage', scoping: child.id });
     if (kind === 'fan-out') {
-      expect((await post(parent.id, '/stage', { stage: 'discovery' })).status).toBe(200);
+      await triagedBefore(store, parent.id, partly);
       expect(
         (
           await post(parent.id, '/stage', {
@@ -84,8 +86,7 @@ describe('recorded Work holds participate in both cycle writers (round 7)', () =
     } else {
       const grandchild = await makeTask(host, { parent: { id: child.id } });
       const kindOfChild = kind === 'mitigation' ? 'act' : kind === 'scoping' ? 'find-out' : 'make';
-      expect((await post(child.id, '/triage', { triage: { ...partly, kind: kindOfChild } })).status).toBe(200);
-      expect((await post(child.id, '/stage', { stage: 'discovery' })).status).toBe(200);
+      await triagedBefore(store, child.id, { ...partly, kind: kindOfChild });
       expect(
         (await post(grandchild.id, '', { action: 'depend', task: { id: parent.id }, until: 'done-after' })).status,
       ).toBe(200);
@@ -102,13 +103,12 @@ describe('recorded Work holds participate in both cycle writers (round 7)', () =
   });
 
   test.each(['overridden', 'freed'] as const)('fan-out accepts a reverse wait the owner %s (round 6)', async how => {
-    const { host } = await boot();
+    const { host, store } = await boot();
     const parent = await makeTask(host);
     const child = await makeTask(host, { parent: { id: parent.id } });
     const post = (id: string, suffix: string, body: unknown) =>
       host.request('POST', `/v1/board/tasks/${id}${suffix}`, { body: body as never, headers: as('owner') });
-    expect((await post(parent.id, '/triage', { triage: partly })).status).toBe(200);
-    expect((await post(parent.id, '/stage', { stage: 'discovery' })).status).toBe(200);
+    await triagedBefore(store, parent.id, partly);
     expect(
       (
         await post(child.id, '', {

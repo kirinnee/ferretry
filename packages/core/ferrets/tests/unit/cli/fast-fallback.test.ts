@@ -11,7 +11,7 @@ for (const json of [false, true]) {
     const { io, presenter } = capturedPresenter();
     const api = new RecordingApi({ get: sessionView() });
     api.resume = async () => ({ id: 'wren', notice });
-    await new ResumeSessionController(api, presenter).execute('wren', { json });
+    await new ResumeSessionController(api, presenter, 'fy').execute('wren', { json });
     expect(io.err.join('\n')).toContain(notice);
     if (json) expect(() => JSON.parse(io.out.join('\n'))).not.toThrow();
   });

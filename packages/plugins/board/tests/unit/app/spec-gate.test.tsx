@@ -169,6 +169,49 @@ describe('only the agenda that IS the spec’s yes gets the control', () => {
   });
 });
 
+describe('the row that is the yes to a design', () => {
+  const DESIGN = 'GET /v1/board/tasks/:taskId/design';
+  const designOf = (over: Record<string, unknown> = {}) => ({
+    design: {
+      task: 'F1',
+      version: 3,
+      at: '2026-08-01T10:00:00.000Z',
+      state: 'waits',
+      approver: 'owner',
+      canApprove: true,
+      reasons: [],
+      reads: [],
+      agenda: 'A5',
+      newest: 3,
+      inForce: null,
+      pages: [{ id: 'rain', title: 'Rain', sha: 'a'.repeat(64), bytes: 1 }],
+      pictures: [],
+      ...over,
+    },
+  });
+  const noSpec = stateOf({ state: 'none', version: null, canApprove: false, agenda: undefined });
+
+  it('names the version and leads to the tab Design, with no Approve', async () => {
+    const scene = await draw({ [SPEC]: noSpec, [DESIGN]: designOf() });
+    expect(scene.root.querySelector('[data-spec-gate="F1"]')?.textContent).toContain('Design version 3 of &F1');
+    expect(way(scene.root)?.textContent).toBe('Read the design');
+    expect(way(scene.root)?.getAttribute('href')).toContain('/task/F1?tab=design');
+    expect(scene.root.querySelector('button')).toBeNull();
+    expect(scene.claims.at(-1)).toEqual([SPEC_APPROVE]);
+  });
+
+  it('draws nothing for another agenda, a design that does not wait, or a yes that is not this caller’s', async () => {
+    for (const over of [{ agenda: 'A6' }, { state: 'approved' }, { canApprove: false }]) {
+      const scene = await draw({ [SPEC]: noSpec, [DESIGN]: designOf(over) });
+      expect(scene.calls.map(call => call.route)).toEqual([SPEC, DESIGN]);
+      expect(scene.root.querySelector('[data-spec-gate]')).toBeNull();
+      expect(scene.claims.flat()).toEqual([]);
+      await view?.unmount();
+      view = null;
+    }
+  });
+});
+
 describe('what the slot hands the panel', () => {
   it('is checked at the edge: a panel with no row’s props draws nothing', () => {
     expect(

@@ -10,6 +10,11 @@
  * | `claims`           | file-claimed (cleared by file-released)          | `card_links` `file` rows, `state_at` |
  * | `released`         | undepended, or unblocked with `waives`           | `card_links` `undepended` rows       |
  * | `claimWaits`       | a SHIP wait the daemon wrote, no override        | `card_links` `depends` rows, `state` |
+ * | `askedAt`          | the Board's line {@link askedAtNote}             | `card_links` `asked-at` row, `state_at` |
+ * | `topicAt`          | its {@link putOnNote} or {@link movedOnNote}     | `card_links` `topic-at` row, `state_at` |
+ *
+ * A fact new since a release stands in `card_links`, never in the body: {@link CardFactsSchema} is strict, so the program before would refuse the
+ * whole task, and it reads only the kinds of rows it knows.
  *
  * Pure: no clock, no database. A leaf beside the schemas, so the store, the actions and the test builders share one fold.
  */
@@ -21,6 +26,15 @@ import { isShipWait } from './work-blocks.ts';
 /** The `card_links.state` of a `depends` row the daemon wrote when a claim queued the card. */
 export const CLAIM_WAIT_STATE = 'claim';
 
+const ASKED_AT = 'the work was asked for at ';
+/** The Board's line in the story that says from when on the owner's words are about this work, and not about the question before it. */
+export const askedAtNote = (at: string): string => `${ASKED_AT}${at}`;
+const PUT_ON = 'put on the topic ';
+/** The Board's line in the story of a task that was put on a topic at its triage. `topic`: as people read it (`#T12`). */
+export const putOnNote = (topic: string): string => `${PUT_ON}${topic} at its triage`;
+/** The same line for a task that was moved there from another topic. */
+export const movedOnNote = (topic: string): string => `${PUT_ON}${topic} by a move`;
+
 export const CardFactsSchema = z.strictObject({
   /** Whether the card's last refile to Unfiled was a person's or a ferret's: it stays where it was put. */
   unfiledOnPurpose: z.boolean().default(false),
@@ -30,6 +44,10 @@ export const CardFactsSchema = z.strictObject({
   released: z.array(CardRefSchema).default([]),
   /** The dependencies the daemon wrote when a claim landed: the live clash order stands in for them. */
   claimWaits: z.array(CardRefSchema).default([]),
+  /** From when on what the owner writes to the ferret is about this work; absent: from the start. */
+  askedAt: BoardInstantSchema.optional(),
+  /** When it was put on its topic, by its triage or by a move; absent: it was made there. */
+  topicAt: BoardInstantSchema.optional(),
 });
 export type CardFacts = z.infer<typeof CardFactsSchema>;
 
@@ -92,6 +110,15 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
             released: withRef(facts.released, event.on),
             claimWaits: without(facts.claimWaits, event.on),
           };
+    case 'note': {
+      // Only the Board's own line sets a moment: a ferret's note with the same words is a note.
+      if (event.actor.kind !== 'daemon') return facts;
+      if (event.text.startsWith(PUT_ON)) return { ...facts, topicAt: event.at };
+      const asked = event.text.startsWith(ASKED_AT)
+        ? BoardInstantSchema.safeParse(event.text.slice(ASKED_AT.length))
+        : undefined;
+      return asked?.success === true ? { ...facts, askedAt: asked.data } : facts;
+    }
     default:
       return facts;
   }

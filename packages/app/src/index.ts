@@ -424,6 +424,7 @@ export { askWhenListening, besideWay, chatAddress, useOpenBeside } from './refer
 export {
   AddressesShown,
   AddressesStay,
+  useAddressesStay,
   type LinkPlace,
   LinkPlaceProvider,
   type OwnPage,
@@ -488,6 +489,13 @@ export {
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
 export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export {
+  type HeadingRequest,
+  findHeading,
+  headingWords,
+  scrollToUpperThird,
+  useHeadingLanding,
+} from './prose/heading-landing.ts';
 export { type ChangeBlock, type ChangeSegment, changeSegments } from './prose/change-segments.ts';
 export { ChangesSince } from './prose/changes-since.tsx';
 export { type ChangeReads, changeReads, type DocumentVersions } from './prose/document-versions.ts';
@@ -513,6 +521,7 @@ export {
   useHighlight,
 } from './prose/highlight.ts';
 export {
+  type PageLink,
   type ReferenceFences,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
@@ -565,6 +574,7 @@ export { absoluteTime, relativeTime, statusLabel } from './shared/time-labels.ts
 export {
   viewerClock,
   type ViewerClock,
+  viewerHour,
   viewerizeUtcStamps,
   viewerTime,
   viewerZoneLabel,

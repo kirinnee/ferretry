@@ -14,16 +14,18 @@ export async function splitLarge(
   ferrets: Pick<FerretsApi, 'turns'>,
   ferret: string,
   ids: readonly string[],
+  /** The name each of `ids` goes by in this message (same order); `''` or absent: its stored name. */
+  names?: readonly string[],
 ): Promise<{
   readonly delivered: readonly DeliveredAttachment[];
-  /** The large ones by id, so the caller can put every file back in the order the person gave. */
-  readonly byId: ReadonlyMap<string, DeliveredAttachment>;
+  /** The large ones by their PLACE in `ids` (a file may stand twice, under two names), so the caller can put every file back in the order given. */
+  readonly largeAt: ReadonlyMap<number, DeliveredAttachment>;
   readonly rest: readonly string[];
 }> {
   const delivered: DeliveredAttachment[] = [];
-  const byId = new Map<string, DeliveredAttachment>();
+  const largeAt = new Map<number, DeliveredAttachment>();
   const rest: string[] = [];
-  for (const id of ids) {
+  for (const [at, id] of ids.entries()) {
     const found = await source.lookup(ferret, id).catch(() => undefined);
     if (found?.large !== true) {
       rest.push(id);
@@ -36,11 +38,17 @@ export async function splitLarge(
         'invalid',
         'an attached file could not be handed to the agent: it is not on this computer any more',
       );
-    const file = { path, mime: found.mime };
+    // A large file lies once, under its first name, and is never copied: when this message calls it by another number, its line says so.
+    const called = names?.[at] ?? '';
+    const named =
+      called !== '' && deliveredFilename(called) !== deliveredFilename(found.filename)
+        ? deliveredFilename(called)
+        : undefined;
+    const file = { path, mime: found.mime, ...(named === undefined ? {} : { named }) };
     delivered.push(file);
-    byId.set(id, file);
+    largeAt.set(at, file);
   }
-  return { delivered, byId, rest };
+  return { delivered, largeAt, rest };
 }
 
 /**
@@ -49,12 +57,16 @@ export async function splitLarge(
  */
 export function inTheOrderGiven(
   wanted: readonly string[],
-  big: Pick<Awaited<ReturnType<typeof splitLarge>>, 'byId' | 'rest'>,
+  big: Pick<Awaited<ReturnType<typeof splitLarge>>, 'largeAt' | 'rest'>,
   written: readonly DeliveredAttachment[],
 ): readonly DeliveredAttachment[] {
-  const copies = new Map(big.rest.map((id, at) => [id, written[at]] as const));
-  return wanted.flatMap(id => {
-    const file = big.byId.get(id) ?? copies.get(id);
+  // By place, not by id: the same file may stand twice (under two names), and `written` has one copy for each of them, in order.
+  let next = 0;
+  return wanted.flatMap((_id, at) => {
+    const large = big.largeAt.get(at);
+    if (large !== undefined) return [large];
+    const file = written[next];
+    next += 1;
     return file === undefined ? [] : [file];
   });
 }
@@ -100,29 +112,33 @@ export async function deliverNamed(input: {
   readonly words: string;
   readonly attached: readonly string[];
   readonly list: () => Promise<readonly Listed[]>;
-  readonly deliver: (ids: readonly string[]) => Promise<readonly DeliveredAttachment[]>;
+  readonly deliver: (ids: readonly string[], names?: readonly string[]) => Promise<readonly DeliveredAttachment[]>;
 }): Promise<readonly DeliveredAttachment[]> {
   const tokens = namedTokens(input.words);
   if (tokens.length === 0) return [];
   const listed = await input.list().catch(() => [] as readonly Listed[]);
   const taken = new Set(input.attached);
   const named: string[] = [];
+  // The name each file goes by is the one the token wrote (cleaned when it is written), so "[Picture 4]" and its file agree.
+  const namedNames: string[] = [];
   for (const [digits, name] of tokens) {
     if (named.length >= NAMED_FILES_MOST) break;
     const file = fileOfToken(listed, digits, name);
     if (file === undefined || taken.has(file.id)) continue;
     taken.add(file.id);
     named.push(file.id);
+    namedNames.push(name);
   }
   if (named.length === 0) return [];
-  const together = await input.deliver(named).then(
+  const together = await input.deliver(named, namedNames).then(
     files => files,
     () => undefined,
   );
   if (together !== undefined) return together;
   // One file that cannot be handed over (a large one gone from the disk) must not take the others with it.
   const each: DeliveredAttachment[] = [];
-  for (const id of named) each.push(...(await input.deliver([id]).catch(() => [])));
+  for (const [at, id] of named.entries())
+    each.push(...(await input.deliver([id], [namedNames[at] as string]).catch(() => [])));
   return each;
 }
 
@@ -132,11 +148,13 @@ export async function deliverNamed(input: {
  */
 export async function withNamedFiles(input: {
   readonly attached: readonly string[];
+  /** The name each of `attached` goes by in this message (same order); `''` or absent: its stored name. */
+  readonly attachedNames?: readonly string[];
   readonly words?: string;
   readonly list: () => Promise<readonly Listed[]>;
-  readonly deliver: (ids: readonly string[]) => Promise<readonly DeliveredAttachment[]>;
+  readonly deliver: (ids: readonly string[], names?: readonly string[]) => Promise<readonly DeliveredAttachment[]>;
 }): Promise<readonly DeliveredAttachment[]> {
-  const delivered = await input.deliver(input.attached);
+  const delivered = await input.deliver(input.attached, input.attachedNames);
   if (input.words === undefined) return delivered;
   return [...delivered, ...(await deliverNamed({ ...input, words: input.words }))];
 }

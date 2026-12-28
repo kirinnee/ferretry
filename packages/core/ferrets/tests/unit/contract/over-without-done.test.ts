@@ -49,8 +49,19 @@ describe('the question and its key', () => {
     const text = overQuestionText('fy');
     should(text).startWith('Your turn is over and nothing of yours is running.');
     should(text).containEql('`fy signal done "<result>"`');
-    should(text).containEql('`fy signal waiting`');
+    should(text).containEql('`fy signal waiting --on "<what>" --until <how long, like 45m>`');
     should(text).endWith('Otherwise go on.');
+  });
+
+  it('should send a helper that needs its lead to its last words, never to a wait or to help, which stops it', () => {
+    const text = overQuestionText('fy');
+    should(text).containEql(
+      'Need an answer or a decision from your lead: write it here as your last words and end your turn without a signal, your lead gets them.',
+    );
+    should(text).endWith(
+      'Waiting for something that comes by itself: `fy signal waiting --on "<what>" --until <how long, like 45m>`. Otherwise go on.',
+    );
+    should(text).not.containEql('signal help');
   });
 
   it('should name one question by ferret, launch and the claim’s own time', () => {

@@ -6,6 +6,7 @@ import {
   maskReplyHeaders,
   maskText,
   sanitizeBody,
+  windowOverlap,
 } from '../../../contract/echo-mask.ts';
 
 const FAKE = 'FAKE-MCP-TOKEN-0123456789';
@@ -260,5 +261,25 @@ describe('the edges of the check: what it keeps, what it refuses, and what it ne
       'mcp-session-id': '[x]',
       'retry-after': '30',
     });
+  });
+});
+
+describe('windowOverlap', () => {
+  test('is many times the longest thing that was sent, and never small', () => {
+    expect(windowOverlap(echoMask(['short', 'a'.repeat(1000)], '[x]'))).toBe(16_000);
+    expect(windowOverlap(around)).toBe(4096);
+    expect(windowOverlap(echoMask([], '[x]'))).toBe(4096);
+  });
+
+  test('covers the longest spelling the check reads, twice coded', () => {
+    for (const spell of [
+      (letter: string) => `&#x${letter.charCodeAt(0).toString(16).padStart(4, '0')};`,
+      (letter: string) => `\\u{${letter.charCodeAt(0).toString(16).padStart(4, '0')}}`,
+      (letter: string) => `%25${letter.charCodeAt(0).toString(16)}`,
+    ]) {
+      const spelled = [...FAKE].map(spell).join('');
+      expect(maskText(spelled, around)).toBe('[x]');
+      expect(Buffer.from(spelled).toString('base64').length).toBeLessThan(16 * FAKE.length);
+    }
   });
 });

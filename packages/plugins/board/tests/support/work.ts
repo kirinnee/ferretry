@@ -20,7 +20,8 @@ import {
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
-import { WorkService } from '../../daemon/lib/work/stage-service.ts';
+import { AnswerService } from '../../daemon/lib/work/answer-service.ts';
+import { type WorkPorts, WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
 import type { MemoryLoopDecisions } from './loop-decisions.ts';
 import { MemoryReviewMarks } from './review-marks.ts';
@@ -43,6 +44,10 @@ export const TOPIC = { ferret: 'lead', id: 'A7' } as const;
 export const workWorld = (
   tasks: readonly Task[] = [],
   options: {
+    /** The open topics of the ferret that calls (`--topic`); absent: none can be named. */
+    readonly threads?: WorkPorts['threads'];
+    /** The untriaged tasks of ferrets are parts of a triaged one (`asParts`), so they may begin. */
+    readonly parts?: true;
     readonly helpers?: HelperDirectory;
     readonly moving?: BoardServiceDependencies['moving'];
     /** The archived boards (name of an archived project's board, else `undefined`): the board and Work both ask it. */
@@ -87,9 +92,12 @@ export const workWorld = (
     readonly course?: Pick<CourseRead, 'hold'>;
     /** Loops is switched off, so no rounds can run; absent: it is live. */
     readonly loopsOff?: true;
+    /** What the design of a task holds back (`design-world.ts`); absent: no designs. */
+    readonly designGo?: WorkPorts['designGo'];
+    readonly designUnsettled?: SpecEffects['designUnsettled'];
   } = {},
 ) => {
-  const store = new MemoryBoardStore(tasks);
+  const store = options.parts === true ? MemoryBoardStore.ofParts(tasks) : new MemoryBoardStore(tasks);
   const ports = world({ store });
   const board = new BoardService({
     ...ports,
@@ -121,7 +129,9 @@ export const workWorld = (
       waitingNotes.push({ task, text });
     },
     warn: (message: string) => void warned.push(message),
+    ...(options.designGo === undefined ? {} : { designGo: options.designGo }),
     ...(options.beside === undefined ? {} : { beside: options.beside }),
+    ...(options.threads === undefined ? {} : { threads: options.threads }),
     ...(options.loops === undefined
       ? {}
       : {
@@ -238,6 +248,7 @@ export const workWorld = (
         }
       : {}),
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
+    ...(options.designUnsettled === undefined ? {} : { designUnsettled: options.designUnsettled }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(
@@ -251,11 +262,17 @@ export const workWorld = (
       arrived: (id, caller) => spec.arrived(id, caller),
     },
   );
+  /** What a ferret was told when its tiny task turned out not to be tiny. */
+  const notTiny: string[] = [];
+  const answers = new AnswerService(workPorts, board, work, async (_task, sentence) => void notTiny.push(sentence));
   return {
     store,
     ports,
+    workPorts,
     board,
     work,
+    answers,
+    notTiny,
     prove,
     rounds,
     spec,

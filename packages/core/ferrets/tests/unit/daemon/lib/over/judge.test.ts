@@ -19,6 +19,7 @@ const quiet: OverFacts = {
   helper: true,
   idleSinceMs: 90_000,
   declared: false,
+  openWait: false,
   screen: 'clear',
   pending: 'none',
   lastHandedAtMs: undefined,
@@ -65,6 +66,36 @@ describe('when a helper is asked whether its turn is over without done', () => {
 
   it('should never ask a helper that declared a wait or long work', () => {
     should(mayAsk(facts({ declared: true }))).equal(false);
+  });
+
+  it('should be over, unasked, when it waits for nothing it named, and only while nothing of its own goes on', () => {
+    const open = (change: Partial<OverFacts> = {}) => decideOver(facts({ openWait: true, ...change }));
+    const over = { do: 'over', asked: false, sinceMs: 85_000 } as const;
+    should(open()).eql(over);
+    const nothing = { do: 'nothing', asked: false } as const;
+    for (const change of [
+      { leased: false },
+      { helper: false },
+      { declared: true },
+      { idleSinceMs: 96_000 },
+      { screen: 'busy' as const },
+      { pending: 'some' as const },
+      { helpers: 'some' as const },
+      // A job of its own, or one nobody can rule out: that is what it waits for.
+      { background: 'some' as const },
+      { background: 'unknown' as const },
+      { ends: [] },
+      { beganAtMs: 86_000 },
+      { lastHandedAtMs: 86_000 },
+    ])
+      should(open(change)).eql(nothing);
+    // A question that was refused was never put; one of older work is spent; the Warden's does not hold the word back.
+    should(open({ asked: { over: { atMs: 80_000, refusedAtMs: 81_000 } } })).eql(over);
+    should(open({ lastWorkAtMs: 82_000, asked: { over: { atMs: 80_000, deliveredAtMs: 81_000 } } })).eql(over);
+    should(open({ asked: { warden: { atMs: 95_000 } } })).eql(over);
+    // One that is still out is answered first.
+    should(open({ asked: { over: { atMs: 91_000 } } })).eql({ do: 'resend', asked: true });
+    should(open({ asked: { over: { atMs: 91_000, deliveredAtMs: 92_000 } } })).eql({ do: 'nothing', asked: true });
   });
 
   it('should never ask while its screen shows a question, a dialog, a draft or a usage limit, or cannot be read', () => {

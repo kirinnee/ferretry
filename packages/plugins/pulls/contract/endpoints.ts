@@ -101,7 +101,7 @@ export const PullEndpoints = endpoints({
   page: endpoint('GET /v1/pulls/:project/:repo/:number', { response: PullPageAnswerSchema, names }),
   threads: endpoint('GET /v1/pulls/:project/:repo/:number/threads', { response: ReviewThreadsAnswerSchema, names }),
   files: endpoint('GET /v1/pulls/:project/:repo/:number/files', { response: PullFilesAnswerSchema, names }),
-  /** `?side=base|head&path=<file>`: one Markdown file of the PR at its base or head commit. */
+  /** `?side=base|head&path=<file>`: one Markdown file or picture of the PR at its base or head commit. */
   content: endpoint('GET /v1/pulls/:project/:repo/:number/content', { response: PullContentAnswerSchema, names }),
   /** `?branch=<name>` (repeat it): the latest PR of each branch, any state. */
   branches: endpoint('GET /v1/pulls/:project/:repo/branches', { response: BranchPullsAnswerSchema, names }),

@@ -14,8 +14,11 @@ const QUESTION = 'Your turn is over and nothing of yours is running';
 /** How long the command runs that a helper told `BG_GO` leaves behind: well over the 5 s after which an idle helper is asked. */
 export const BACKGROUND_SECONDS = 20;
 
-/** What a helper does when the question reaches it: answer in words, say done, or answer only once the test lets it. */
-export type Mode = 'plain' | 'done' | 'hold';
+/** What a helper does when the question reaches it: answer in words, say done, answer only once the test lets it, or ask its lead. `waits`
+ *  and `tells` act in the FIRST turn: declare a wait that names nothing, or write to `lead` without knowing its name. */
+export type Mode = 'plain' | 'done' | 'hold' | 'asks' | 'waits' | 'tells';
+/** The last words of a helper that needs its lead. */
+export const NEEDS_LEAD = 'Which colour does the gate get, green or blue?';
 export type { Reply };
 
 /** One request of a ferret to the model: whose it is (the tag in its first prompt), what kind, and the newest message. */
@@ -49,7 +52,7 @@ export class ScriptedModel {
   /** `messages`: what the ferret was told, oldest first. `called`: a tool call was already made in this turn. */
   async answer(messages: readonly string[], called: boolean): Promise<Reply> {
     const prompt = await this.#promptOf(messages);
-    const tag = /(LEAD|HELPER-\d)-GO/u.exec(prompt)?.[1] ?? '?';
+    const tag = /(LEAD-\d|LEAD|HELPER-\d)-GO/u.exec(prompt)?.[1] ?? '?';
     const latest = messages.at(-1) ?? '';
     const asked = latest.includes(QUESTION);
     // A request that follows a tool call of the same turn is that turn going on, not a new question or a new message.
@@ -69,6 +72,9 @@ export class ScriptedModel {
     await Bun.sleep(1_000);
     if (kind === 'question' && mode === 'hold') await this.#held.promise;
     if (kind === 'question' && mode === 'done') return { run: 'fy signal done "x"' };
+    if (kind === 'question' && mode === 'asks') return { say: NEEDS_LEAD };
+    if (kind === 'first' && mode === 'waits') return { run: 'fy signal waiting' };
+    if (kind === 'first' && mode === 'tells') return { run: 'fy send lead "GO_ON says the helper" --kind blocker' };
     if (kind === 'first' && prompt.includes('BG_GO'))
       return { run: `sleep ${String(BACKGROUND_SECONDS)}`, background: true };
     return { say: `answer ${String(n)} of ${tag}` };

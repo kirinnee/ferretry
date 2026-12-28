@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { nodeHostFacts, undeclaredHostFacts } from '../../../host/adapters/host-facts.ts';
-import { diskFreeFraction } from '../../../host/disk-pressure.ts';
+import { readDiskSpace } from '../../../host/disk-pressure.ts';
 const folders: string[] = [];
 afterEach(async () => {
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
@@ -18,7 +18,7 @@ test('one paired disk snapshot and the existing free-byte reader use the HostFac
   expect(total).toBeGreaterThan(0);
   expect(free).toBeGreaterThanOrEqual(0);
   expect(free!).toBeLessThanOrEqual(total!);
-  expect(await diskFreeFraction(facts, folder)).toBeGreaterThanOrEqual(0);
+  expect((await readDiskSpace(facts, folder))?.freeBytes).toBeGreaterThanOrEqual(0);
   expect(await facts.diskSpace(`${folder}/missing`)).toBeUndefined();
   await expect(facts.diskSpace('relative')).rejects.toThrow('absolute');
   await symlink('loop', `${folder}/loop`);

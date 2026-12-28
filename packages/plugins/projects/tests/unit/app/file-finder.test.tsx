@@ -101,7 +101,7 @@ describe('FileFinder', () => {
     const banner = must(mounted.container.querySelector('[data-finder-banner]'), 'the banner');
     expect(banner.getAttribute('data-finder-banner')).toBe('cap');
     const text = banner.textContent ?? '';
-    expect(text).toContain('Showing 50,000 of more than 50,000 files — the rest were not looked at.');
+    expect(text).toContain('Showing 100,000 of more than 100,000 files — the rest were not looked at.');
     expect(text).toContain('Most files: data/ (31,200), packages/ (12,400), docs/ (3,100).');
     expect(text).toContain('Skipped: 3 nested worktrees, 41 secret-looking names.');
     expect(text).toContain('Tip: add big generated folders to .gitignore.');
@@ -129,18 +129,32 @@ describe('FileFinder', () => {
     await mounted.unmount();
   });
 
+  it('says why a large project is cut short while the program that lists it is not running', async () => {
+    const mounted = await mount(
+      finder(scripted({ [FILES]: () => ({ ...answerFor(CAPPED, undefined, 50), reduced: true }) })),
+    );
+    await until(mounted, c => c.querySelector('[data-finder-banner]') !== null, 'the banner');
+
+    const text = mounted.container.querySelector('[data-finder-banner]')?.textContent ?? '';
+    expect(text).toContain('The part of Ferretry that lists large projects is not running, so this list is short.');
+    expect(text).toContain('Your chats are not affected.');
+    expect(text).not.toContain('.gitignore');
+    await mounted.unmount();
+  });
+
   it('says how many matches are not on screen', async () => {
     const mounted = await mount(
       finder(
         scripted({
-          [FILES]: () => ({ ...answerFor(summaryOf(), undefined, 50), total: 1_312 }),
+          [FILES]: () => ({ ...answerFor(summaryOf(), undefined, 50), total: 1_312, more: true }),
         }),
       ),
     );
     await until(mounted, c => c.querySelector('[data-finder-count]') !== null, 'the count');
 
-    expect(mounted.container.querySelector('[data-finder-count]')?.textContent).toContain(
-      'Showing 7 of 1,312 matches.',
+    // The whole line, so that it says each thing once.
+    expect(mounted.container.querySelector('[data-finder-count]')?.textContent).toBe(
+      'Showing 7 of about 1,312 files. Type more to narrow them.',
     );
     await mounted.unmount();
   });

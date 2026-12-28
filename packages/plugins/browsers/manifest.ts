@@ -759,6 +759,8 @@ export default definePlugin({
       panel('ferrets.list-row-mark', { id: 'page-opened', order: 30 }),
       // Settings › This device › Open links in (S-0519): where a tap on an external link opens.
       panel('device.settings', { id: 'open-links-in', order: 25 }),
+      // Settings › This device › Picture in Browser: Automatic, Sharp or Save data, for how the browser tab is drawn on this device.
+      panel('device.settings', { id: 'browser-picture', order: 26 }),
     ],
     settings: [settingsTab('browser', { icon: 'globe', group: 'tools', label: 'Browser', order: 55 })],
     renderers: [renderer('reference', { prefix: '%browser' })],
