@@ -16,6 +16,7 @@ import {
   type RaiseInput,
 } from '@ferretry/core-asks/contract/v2';
 import type { FerretChangedPayload } from '@ferretry/core-ferrets/contract';
+import type { AuditActor } from '@ferretry/core-gate/contract';
 import {
   askedRows,
   ASKING_ROWS,
@@ -94,7 +95,7 @@ export interface GhAskDeps {
   readonly paired: (by: string) => Promise<boolean>;
   readonly midnight: (ms: number) => number;
   /** A line of the security log: a yes that lasts was given or taken back. */
-  readonly log: (what: 'given' | 'taken-back', standing: Standing, by: string) => Promise<void>;
+  readonly log: (what: 'given' | 'taken-back', standing: Standing, actor: AuditActor) => Promise<void>;
   readonly nowMs: () => number;
   readonly waitMs: number;
 }
@@ -226,7 +227,10 @@ export class GhAsk {
       return entry === undefined ? all : all.map(each => (each === entry ? { ...each, logged: true } : each));
     });
     const standing = entry === undefined ? undefined : await this.#stands(ferret, entry);
-    if (standing !== undefined) await this.deps.log('given', standing, standing.by).catch(() => undefined);
+    if (standing !== undefined)
+      await this.deps
+        .log('given', standing, { kind: 'device', deviceId: standing.by.slice('device:'.length) })
+        .catch(() => undefined);
   }
 
   /** The rows as they stand now: one that is no longer at Ask me ends every yes that lasts for it, also when it comes back. */
@@ -271,12 +275,56 @@ export class GhAsk {
     if (ask === undefined) return 'Use: gh ask (your open questions), or gh ask back <number>.\n';
     const entry = entries.find(each => each.ask === ask);
     if (entry === undefined) return `^${ask} is no question of yours about a gh command.\n`;
-    const standing = await this.#stands(ferret, entry);
-    await this.#log(ferret, ask);
-    await this.#close(ask, 'withdrawn');
-    await this.deps.book.change(ferret, all => all.filter(each => each.ask !== ask));
-    if (standing !== undefined) await this.deps.log('taken-back', standing, ferret).catch(() => undefined);
+    await this.#remove(ferret, entry, { kind: 'host' });
     return `^${ask} is taken back.\n`;
+  }
+
+  /** Takes one question or yes of a ferret away: it counts for the next command at once, and for the one that is about to be sent. */
+  async #remove(ferret: string, entry: Entry, actor: AuditActor): Promise<Standing | undefined> {
+    const standing = await this.#stands(ferret, entry);
+    await this.#log(ferret, entry.ask);
+    await this.#close(entry.ask, 'withdrawn');
+    await this.deps.book.change(ferret, all => all.filter(each => each.ask !== entry.ask));
+    if (standing !== undefined) await this.deps.log('taken-back', standing, actor).catch(() => undefined);
+    return standing;
+  }
+
+  /** Every yes that lasts and stands now, of all ferrets, the one that ends first before the others. */
+  async standings(): Promise<readonly (Standing & { readonly name?: string })[]> {
+    const found: (Standing & { readonly name?: string })[] = [];
+    for (const [ferret, entry] of await this.#lasting()) {
+      const standing = await this.#stands(ferret, entry);
+      if (standing === undefined) continue;
+      const name = await this.deps.nameOf(ferret).catch(() => undefined);
+      found.push({ ...standing, ...(name === undefined ? {} : { name }) });
+    }
+    return found.sort((one, other) => one.until - other.until);
+  }
+
+  /** The person takes one back: the ferret is told, so that it does not wonder why it is asked again. */
+  async takeBack(ask: string, actor: AuditActor): Promise<void> {
+    for (const [ferret, entry] of await this.#lasting()) {
+      if (entry.ask !== ask) continue;
+      // An open question is answered on its page, not here.
+      if ((await this.#stands(ferret, entry)) === undefined) return;
+      const standing = await this.#remove(ferret, entry, actor);
+      if (standing === undefined) return;
+      const text = `The person took back what they allowed (^${ask}): what you do in ${what(standing)} is asked for again.`;
+      await this.deps.asks()?.tell?.(ferret, text, `gh-ask-back-${ask}`);
+    }
+  }
+
+  /** The entries with the long buttons and whose they are. A file says nobody's name; the question knows its ferret, and the file's own name proves it. */
+  async #lasting(): Promise<readonly (readonly [string, Entry])[]> {
+    const asks = this.deps.asks();
+    const found: [string, Entry][] = [];
+    for (const file of await this.deps.book.files())
+      for (const entry of await this.deps.book.read(file)) {
+        if (entry.leave === undefined) continue;
+        const about = (await asks?.show(entry.ask as AskId))?.about;
+        if (about?.kind === 'ferret' && hashOf(about.ref) === file) found.push([about.ref, entry]);
+      }
+    return found;
   }
 
   /** What Ferrets says of a ferret. One that is replaced (a restart, another login) goes on, and so do its questions. */
@@ -322,8 +370,16 @@ export class GhAsk {
     if (row?.state === 'open') await asks?.close(row.id, { reason }, { requestId: `gh-ask-${reason}:${row.id}` });
   }
 
+  /** What stands under a long button: right whenever it is pressed, for a question can wait for hours. */
+  #until(label: string): string | undefined {
+    if (label === FOR_HOUR) return 'Until one hour after you press';
+    return label === FOR_TODAY
+      ? `Until ${zonedWords(this.deps.midnight(this.deps.nowMs()), zoneHere()).replace(/^\w+ /u, '')}, this computer’s midnight`
+      : undefined;
+  }
+
   #when({ until }: Standing): string {
-    return zonedWords(until, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    return zonedWords(until, zoneHere());
   }
 
   #read(command: AskedCommand): ReadRepository {
@@ -421,7 +477,10 @@ export class GhAsk {
       title: clipAtWord(`${who} wants to ${plan.deed}`, TITLE_CHARS),
       why: inside ? whole : `${facts}\n- **The command is long. It stands whole under “${TAB}”.**`,
       ...(inside ? {} : { tabs: [{ name: TAB, body: text }] }),
-      options: ['Allow once', ...long, 'No'].map(label => ({ label })),
+      options: ['Allow once', ...long, 'No'].map(label => {
+        const description = this.#until(label);
+        return description === undefined ? { label } : { label, description };
+      }),
       urgency: 2,
       about: { kind: 'ferret', ref: command.ferret },
       raisedBy: 'daemon',
@@ -432,6 +491,8 @@ export class GhAsk {
 
 /** What the tabs of one item hold together at most (Asks' own bound), with room for its bookkeeping. */
 const MAX_TEXT = 190_000;
+
+const zoneHere = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** What a yes that lasts is for. */
 const what = ({ leave }: Standing): string => `“${GH_ROWS[leave.row].name}” in ${leave.repo}`;

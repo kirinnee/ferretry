@@ -151,7 +151,11 @@ export default definePlugin({
       settingsTab('github', { icon: 'git-pull-request', group: 'sites', label: 'GitHub', order: 44 }),
     ],
     // A computer's first page: an account GitHub no longer accepts (with Agenda on, Agenda draws its notice).
-    panels: [panel('home.needs', { id: 'signed-out', order: 22 })],
+    panels: [
+      panel('home.needs', { id: 'signed-out', order: 22 }),
+      // Conversation's slot by its name: what this ferret may do on GitHub without asking right now, with "Take back".
+      panel('conversation.above-composer', { id: 'gh-leaves', order: 36 }),
+    ],
   },
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
   // Accounts shows each connected account's public facts beside the saved sign-ins (W4-5, `accounts.git-view`): read-only.

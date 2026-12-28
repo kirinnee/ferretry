@@ -4,9 +4,12 @@
  */
 import type { RaiseInput } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { deviceStanding, ferretStanding } from '@ferretry/core-gate/contract/testing';
+import type { CallContext } from '@ferretry/kernel/contract';
 import { fixedClock, MemoryStateFolder } from '@ferretry/kernel/testing';
 import {
   GhAsksState,
+  type GhLeaveLine,
   type GhRules,
   type GhRunAnswer,
   type GitRunSpec,
@@ -26,6 +29,13 @@ export const ACCOUNT = 'github-4242';
 const PROJECT = '00000000-0000-4000-8000-000000000001';
 export const MAIN = 'a'.repeat(40);
 export const NEXT = 'b'.repeat(40);
+const as = (ferret: string | undefined, ask = ''): CallContext =>
+  ({
+    ...(ferret === undefined ? deviceStanding('phone') : ferretStanding(ferret as never)),
+    params: new Map([['ask', ask]]),
+  }) as unknown as CallContext;
+const said = ({ body }: { readonly body: unknown }): GhLeaveLine[] =>
+  (JSON.parse(String(body)) as { leaves: GhLeaveLine[] }).leaves;
 /** What the stub agenda's own clock starts at. */
 const AGENDA_START = '2026-12-08T12:00:00.000Z';
 /** As the app sends it: with the version of the words it was given to. */
@@ -123,7 +133,7 @@ export function world(acts: RowSettings = {}) {
   });
   const api = async (_account: unknown, call: { path: string }) => {
     if (w.status !== undefined) return { status: w.status, body: {}, headers: {} };
-    const body = w.github[call.path];
+    const body = await w.github[call.path];
     return body === undefined ? { status: 404, body: {}, headers: {} } : { status: 200, body, headers: {} };
   };
   /** The daemon's half: built again on the same disk and agenda, it is a restart. */
@@ -192,7 +202,7 @@ export function world(acts: RowSettings = {}) {
       holdsSecret: async text => text.includes(w.secret),
       audit: async draft => void audits.push(draft as never),
     });
-    return { runner, asking: wired.asking };
+    return { runner, asking: wired.asking, routes: wired.routes };
   };
   let moved = (): void => undefined;
   let half = build();
@@ -253,6 +263,10 @@ export function world(acts: RowSettings = {}) {
       moved();
       for (let turn = 0; turn < 20; turn += 1) await new Promise(next => setImmediate(next));
     },
+    /** The page's own calls, as a paired device unless a ferret makes them. */
+    leaves: async (ferret?: string) => said(await half.routes['GET /v1/git-accounts/gh-leaves'](as(ferret))),
+    takeBack: async (ask: string, ferret?: string) =>
+      said(await half.routes['DELETE /v1/git-accounts/gh-leaves/:ask'](as(ferret, ask))),
     ended: async (ferret: string) => await half.asking.ended(ferret),
     restart: async () => {
       half = build();

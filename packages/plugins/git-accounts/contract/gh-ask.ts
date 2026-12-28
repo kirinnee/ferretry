@@ -54,6 +54,25 @@ const GhLeaveSchema = z.strictObject({
 });
 export type GhLeave = z.infer<typeof GhLeaveSchema>;
 
+/** The number of a question, as the agenda writes it. */
+export const AskNumberSchema = z.string().regex(/^A[1-9][0-9]*$/u);
+
+/** What the person allowed for a while and still stands, for the page: whose, what, where and until when. Never a command. */
+export const GhLeavesSchema = z.strictObject({
+  leaves: z.array(
+    z.strictObject({
+      ask: AskNumberSchema,
+      ferret: z.string().min(1).max(160),
+      /** Its callsign, while Ferrets knows it. */
+      name: z.string().max(160).optional(),
+      row: z.enum(ASKING_ROWS),
+      repo: z.string().max(200),
+      until: z.iso.datetime(),
+    }),
+  ),
+});
+export type GhLeaveLine = z.infer<typeof GhLeavesSchema>['leaves'][number];
+
 const GhAsksSchema = z.strictObject({
   format: z.literal(2),
   asks: z
@@ -63,7 +82,7 @@ const GhAsksSchema = z.strictObject({
         act: Hash,
         /** Exactly what was shown and a yes lets through: the final command and what GitHub had then. */
         identity: Hash,
-        ask: z.string().regex(/^A[1-9][0-9]*$/u),
+        ask: AskNumberSchema,
         at: z.number().int().nonnegative(),
         used: z.boolean(),
         /** The question has the long buttons. It only says where to look: whether a leave stands is read from the person's answer. */

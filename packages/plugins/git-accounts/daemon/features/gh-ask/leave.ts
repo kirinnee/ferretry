@@ -3,24 +3,24 @@
  * or until midnight. The leave is the person's answer itself, read from the agenda at every command: what is on disk only says which question
  * to look at, so a file somebody writes opens nothing.
  */
-import { GH_QUESTION_KEY } from '@ferretry/core-asks/contract/v2';
+import { GH_FOR_HOUR, GH_HOUR_MS, GH_LEAVE_QUESTION_KEY, GH_QUESTION_KEY } from '@ferretry/core-asks/contract/v2';
 import { ASKING_ROWS, GH_ROWS, type GhLeave, type GhRow } from '../../../contract/index.ts';
 import { hashOf } from './book.ts';
 import { Reader, type ReadRepository, take } from './reader.ts';
 
-export const FOR_HOUR = 'For 1 hour';
+/** Its words and its length are the agenda's too: the page says the end on the button. */
+export const FOR_HOUR = GH_FOR_HOUR;
 export const FOR_TODAY = 'For today';
-const HOUR_MS = 3_600_000;
 
 /**
  * THE CLOSED LIST. A command that is not here is asked every time, so a new one is closed until somebody adds it; with one of the flags
- * behind it, it is asked every time too: an approval counts as the person's own, a deleted branch is gone, another base is another change.
+ * behind it, it is asked every time too: a review that approves or asks for changes counts as the person's own, a deleted branch is gone, another base is another change.
  */
 const LEAVABLE: Readonly<Record<string, readonly string[]>> = {
   'pr create': [],
   'pr edit': ['--base'],
   'pr comment': [],
-  'pr review': ['--approve'],
+  'pr review': ['--approve', '--request-changes'],
   'pr close': ['--delete-branch'],
   'pr reopen': [],
   'pr ready': [],
@@ -42,7 +42,7 @@ const LEAVABLE: Readonly<Record<string, readonly string[]>> = {
   'api -X': [],
 };
 const EVERY_TIME: Readonly<Partial<Record<GhRow, string>>> = {
-  work: ' Approving, another base, deleting a branch and running again are asked each time.',
+  work: ' Approving, asking for changes, another base, deleting a branch and running again are asked each time.',
 };
 
 /** What a long yes to this command would open; `undefined`: it is asked every time. Who can see the repository is read now. */
@@ -65,7 +65,7 @@ export async function leaveFor(
 
 /** What a question that can give this leave has right after `gh-ask:`. The agenda keeps it with the question, where no ferret writes. */
 export const leaveMark = (ferret: string, { project, account, repo, seenBy, row }: GhLeave): string =>
-  `leave:${hashOf(['gh-leave', ferret, project, account, repo, seenBy, row])}:`;
+  `${GH_LEAVE_QUESTION_KEY.slice(GH_QUESTION_KEY.length)}${hashOf(['gh-leave', ferret, project, account, repo, seenBy, row])}:`;
 export const leaveKey = (ferret: string, leave: GhLeave): string => `${GH_QUESTION_KEY}${leaveMark(ferret, leave)}`;
 
 /** The next midnight on this computer's clock. */
@@ -73,11 +73,11 @@ export const midnightAfter = (ms: number): number => new Date(ms).setHours(24, 0
 
 /** When a yes given at `at` with this button ends; `undefined`: it is no long yes. */
 export const endOf = (choice: string | undefined, at: number, midnight: (ms: number) => number): number | undefined =>
-  choice === FOR_HOUR ? at + HOUR_MS : choice === FOR_TODAY ? midnight(at) : undefined;
+  choice === FOR_HOUR ? at + GH_HOUR_MS : choice === FOR_TODAY ? midnight(at) : undefined;
 
 /** The long buttons. In the last hour of the day "today" would be the shorter one, so it is not offered. */
 export const longButtons = (now: number, midnight: (ms: number) => number): readonly string[] =>
-  midnight(now) - now > HOUR_MS ? [FOR_HOUR, FOR_TODAY] : [FOR_HOUR];
+  midnight(now) - now > GH_HOUR_MS ? [FOR_HOUR, FOR_TODAY] : [FOR_HOUR];
 
 /** What the long buttons open, in the daemon's own words. */
 export const leaveLines = (leave: GhLeave, buttons: readonly string[], repo: string): readonly string[] => [

@@ -26,6 +26,11 @@ export const MERGE_QUESTION_KEY = 'merge-press:';
 export const GH_QUESTION_KEY = 'gh-ask:';
 /** The same for a command that nobody can take back: something is deleted, or everybody sees it at once. */
 export const GH_FINAL_QUESTION_KEY = `${GH_QUESTION_KEY}final:`;
+/** The same for a command whose yes can last a while. */
+export const GH_LEAVE_QUESTION_KEY = `${GH_QUESTION_KEY}leave:`;
+/** The button of such a question whose yes lasts one hour from the press. */
+export const GH_FOR_HOUR = 'For 1 hour';
+export const GH_HOUR_MS = 3_600_000;
 
 const RIGHT_QUESTIONS: readonly RightQuestion[] = [
   { raiser: 'git-accounts', key: MERGE_QUESTION_KEY, no: ['No', 'no'] },
@@ -75,6 +80,16 @@ export function answerTone(
   const right = rightOf({ raiser: question.raiser ?? '', raiseKey: question.raiseKey });
   if (right?.final === undefined || question.raiseKey?.startsWith(right.final) !== true) return undefined;
   return right.no.includes(choice) ? 'calm' : 'danger';
+}
+
+/** When this answer would end if it were pressed `now`, for a yes that lasts from the press; `undefined`: nothing to say. */
+export function answerEnd(
+  question: { readonly raiser?: string | undefined; readonly raiseKey?: string | undefined },
+  choice: string,
+  now: number,
+): number | undefined {
+  const lasts = question.raiser === 'git-accounts' && question.raiseKey?.startsWith(GH_LEAVE_QUESTION_KEY) === true;
+  return lasts && choice === GH_FOR_HOUR ? now + GH_HOUR_MS : undefined;
 }
 
 /** Refuses an answer that would give a right and is no device's. Asked before anything of the answer is stored, whichever door it came by. */

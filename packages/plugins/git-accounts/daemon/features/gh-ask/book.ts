@@ -22,7 +22,11 @@ export class AskBook {
   ) {}
 
   async of(ferret: string): Promise<readonly Entry[]> {
-    const read = await this.state.read(GhAsksState, hashOf(ferret)).catch(() => undefined);
+    return await this.read(hashOf(ferret));
+  }
+
+  async read(file: string): Promise<readonly Entry[]> {
+    const read = await this.state.read(GhAsksState, file).catch(() => undefined);
     return read?.ok === true ? (read.value?.asks ?? []) : [];
   }
 

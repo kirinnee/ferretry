@@ -3835,12 +3835,14 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
 - **"For 1 hour" and "For today"** stand beside `Allow once` where a later command can do little harm. They let the shown command through, and until
   they end also what the same ferret does later in the same row, project, account and repository. "Today" ends at the next midnight on that computer's clock
   (not offered in the last hour before it). Only the commands of a closed list have them (`LEAVABLE`, `gh-ask/leave.ts`): the everyday ones, without
-  `pr review --approve`, `pr close --delete-branch`, `pr edit --base` and `run rerun`; a command of two rows at Ask me is asked too. In a
+  `pr review --approve` and `--request-changes`, `pr close --delete-branch`, `pr edit --base` and `run rerun`; a command of two rows at Ask me is asked too. In a
   repository everybody can see, the question says that everybody reads what is written before the person does.
 - **The leave is the person's answer, never the file.** At every command, and again right before the send, the agenda is asked: is this question about this
   ferret, does its raise key hold this row, repository, account, project and visibility, did a device that is still paired press a long button, and is
   now between that press and its end. All refusals run as before, and what is sent is the daemon's own plan of the command.
-- **What ends a leave early:** its ferret ends or gives it back (`gh ask back A12`), the device that gave it is removed, who can see the repository changes,
+- **What stands allowed is shown** in Settings › ‹machine› › GitHub, above the rows, and above the message box of that ferret's chat: the row, the repository, until when, and
+  "Take back" (`GET` and `DELETE /v1/git-accounts/gh-leaves`, `fleet.use`, a person's; it only takes away, so it asks for no passkey). The ferret is told.
+- **What ends a leave early:** "Take back", its ferret ends or gives it back (`gh ask back A12`), the device that gave it is removed, who can see the repository changes,
   or its row leaves Ask me: that ends it for good, also when the row comes back. The security log has a line when it is given, when it is taken back and for each
   command sent under it. **GAP:** a row turned Off and back in the file while the daemon does not run is not seen.
 - **GAP:** a workflow starts on a branch or tag, never on a commit, so a push in the moment between the last read and GitHub's start is not seen.

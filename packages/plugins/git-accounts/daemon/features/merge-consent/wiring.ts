@@ -3,7 +3,7 @@
  * the kernel and the other plugins. It lives here and not in `daemon/index.ts`, which a feature does not grow: index.ts calls
  * `mergeWiring` once and spreads what it returns.
  */
-import { type AsksApiV2, isDevice } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { type AuditDraft, auditKind, type GateApi } from '@ferretry/core-gate/contract';
 import type { Clock, KernelPorts, StatePort } from '@ferretry/kernel/contract';
@@ -30,6 +30,7 @@ import { EndedGrants, type Lineage } from './grants.ts';
 import { AskBook } from '../gh-ask/book.ts';
 import { GH_QUESTION, GhAsk } from '../gh-ask/ask.ts';
 import { midnightAfter } from '../gh-ask/leave.ts';
+import { ghLeaveRoutes } from '../gh-ask/leave-routes.ts';
 import type { AskPasses } from '../gh-ask/passes.ts';
 import { OwnerQuestions } from '../owner-question/owner-question.ts';
 import { MERGE_QUESTION, MergeConsent } from './resolver.ts';
@@ -114,10 +115,10 @@ export function mergeWiring(ports: MergeWiringPorts) {
     nameOf,
     paired: async by => (await ports.devices())?.some(({ id }) => `device:${id}` === by) === true,
     midnight: midnightAfter,
-    log: async (what, { ask, ferret, leave, choice }, by) =>
+    log: async (what, { ask, ferret, leave, choice }, actor) =>
       await ports.audit({
         event: auditKind(what === 'given' ? GIT_ACCOUNT_AUDIT.leaveGiven : GIT_ACCOUNT_AUDIT.leaveTakenBack),
-        actor: isDevice(by) ? { kind: 'device', deviceId: by.slice('device:'.length) } : { kind: 'host' },
+        actor,
         subject: leave.account,
         outcome: 'succeeded',
         detail: { ferret: ferret.slice(0, 160), row: leave.row, repo: leave.repo, consentRef: ask, choice },
@@ -162,10 +163,13 @@ export function mergeWiring(ports: MergeWiringPorts) {
   return {
     consent,
     asking,
-    routes: mergeGrantRoutes({
-      grants: new EndedGrants(ports.state),
-      resolve: async reference => (await ports.ferrets()?.resolve(reference)) ?? { kind: 'unknown' },
-      topicsLive,
-    }),
+    routes: {
+      ...ghLeaveRoutes(asking),
+      ...mergeGrantRoutes({
+        grants: new EndedGrants(ports.state),
+        resolve: async reference => (await ports.ferrets()?.resolve(reference)) ?? { kind: 'unknown' },
+        topicsLive,
+      }),
+    },
   };
 }

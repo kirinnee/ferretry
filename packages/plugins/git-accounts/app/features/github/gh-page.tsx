@@ -6,8 +6,8 @@
  * it stood at when the person began; what loosens waits for the passkey, and the page says so instead of drawing the new word as
  * if it were in force.
  *
- * Honest about what is not built yet: until the question exists "Ask me" refuses the ferret with a sentence, and the page says so
- * in one line at the top. Merge has its own gate and no choice here yet.
+ * Honest about what is not built yet: a row without a question refuses the ferret at "Ask me", and the page says so at the top. What
+ * stands allowed for a while comes first, with "Take back". Merge has its own gate and no choice here yet.
  */
 import { useAction, useRead } from '@ferretry/app';
 import { ConfirmToSee, isStepUpRefusal, Loading, SegmentedChoice } from '@ferretry/app/ui';
@@ -31,6 +31,7 @@ import {
 } from '../../../contract/index.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
+import { Leaves } from '../leaves/leaves.tsx';
 
 const GH_ACTS_FILE = 'git-accounts.yaml';
 
@@ -194,9 +195,10 @@ export function GhPage({ client }: GhPageProps) {
       data-testid="gh-acts"
     >
       <p className="m-0 text-cell leading-base text-muted">
-        Off, Ask me or On for each thing a ferret can do on GitHub. Making it looser asks for your passkey. Ask me: for
-        releases, workflows, variables and deleting, the ferret’s command comes to you as one question, and Allow once
-        lets that one command through; for the other rows the ferret is refused and told to ask you.
+        Off, Ask me or On for each thing a ferret can do on GitHub. Making it looser asks for your passkey. Ask me: the
+        ferret’s command comes to you as one question, and Allow once lets that one command through. Everyday commands
+        can also be allowed for an hour or for today. What has no question yet is refused, and the ferret is told to ask
+        you.
       </p>
       <p className="m-0 text-cell leading-base text-muted" data-testid="gh-acts-scope">
         These settings are for Ferretry’s own <span className="mono">gh</span>. A <span className="mono">gh</span> that
@@ -242,6 +244,7 @@ export function GhPage({ client }: GhPageProps) {
           {note}
         </p>
       )}
+      <Leaves client={client} />
       {GH_GROUPS.map(group => (
         <div key={group.id} data-gh-group={group.id}>
           <h4 className="m-0 text-cell font-semibold uppercase tracking-wide text-muted">{group.title}</h4>

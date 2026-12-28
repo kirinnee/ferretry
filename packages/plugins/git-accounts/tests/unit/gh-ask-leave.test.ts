@@ -99,7 +99,9 @@ describe('what a yes that lasts lets through', () => {
     expect(labels(w)).toEqual(['Allow once', 'For 1 hour', 'For today', 'No']);
     const input = w.raised.at(-1);
     expect(input?.why).toContain('later in “Pull requests, issues and CI” in `acme/app`, without asking.');
-    expect(input?.why).toContain('Approving, another base, deleting a branch and running again are asked each time.');
+    expect(input?.why).toContain(
+      'Approving, asking for changes, another base, deleting a branch and running again are asked each time.',
+    );
     expect(input?.why).toContain('**Everybody can read what it writes at once, before you do.**');
     checkNoticeWords(input as never);
     const own = everyday();
@@ -114,6 +116,7 @@ describe('what is asked every time', () => {
   const each: readonly (readonly string[])[] = [
     ['pr', 'review', '41', '--approve'],
     ['pr', 'review', '41', '-a', '--body', 'Good'],
+    ['pr', 'review', '41', '-r', '--body', 'No'],
     ['pr', 'close', '41', '--delete-branch'],
     ['pr', 'close', '41', '-d'],
     ['pr', 'edit', '41', '--base', 'next'],
@@ -275,6 +278,102 @@ describe('what ends it', () => {
     const sent = w.sent.length;
     expect(await w.gh(PIN)).toEqual({ refused: expect.any(String) });
     expect(w.sent).toHaveLength(sent);
+  });
+});
+
+describe('what the page shows, and Take back', () => {
+  test('every yes that stands, whose, where and until when, the one that ends first at the top; nothing else', async () => {
+    const { w, ask } = await allowed(PIN, TODAY);
+    const pressed = w.clock.nowMs();
+    await w.gh(COMMENT, 'birch');
+    const second = w.last()?.id as string;
+    expect(await w.leaves()).toHaveLength(1);
+    await w.press(second, HOUR);
+    const lines = await w.leaves();
+    expect(lines).toEqual([
+      { ask: second, ferret: 'birch', name: 'birch', row: 'work', repo: 'acme/app', until: expect.any(String) },
+      {
+        ask,
+        ferret: 'willow',
+        name: 'willow',
+        row: 'label',
+        repo: 'acme/app',
+        until: new Date(midnightAfter(pressed)).toISOString(),
+      },
+    ]);
+    await w.clock.advance(61 * MIN);
+    expect((await w.leaves()).map(line => line.ask)).toEqual([ask]);
+  });
+
+  test('Take back counts for the next command at once; the ferret is told and the log names the device', async () => {
+    const { w, ask } = await allowed();
+    expect(await w.takeBack(ask)).toEqual([]);
+    expect(w.told.at(-1)).toEqual({
+      ferret: 'willow',
+      text: `The person took back what they allowed (^${ask}): what you do in “Labels, pin and lock” in acme/app is asked for again.`,
+    });
+    expect(w.log.at(-1)).toMatchObject({
+      event: 'git-account.gh.leave-taken-back',
+      actor: { kind: 'device', deviceId: 'phone' },
+      detail: { consentRef: ask },
+    });
+    const [told, logged] = [w.told.length, w.log.length];
+    // The same press again, and one on a question that is open or not there, change nothing.
+    expect(await w.takeBack(ask)).toEqual([]);
+    await asksAnew(w);
+    const open = w.last()?.id;
+    expect(await w.takeBack(open ?? '')).toEqual([]);
+    expect(await w.takeBack('A999')).toEqual([]);
+    expect(w.open()).toEqual([open as never]);
+    expect([w.told.length, w.log.length]).toEqual([told, logged]);
+  });
+
+  test('it counts for a command that is about to be sent', async () => {
+    const { w, ask } = await allowed();
+    const sent = w.sent.length;
+    const issue = w.github['/repos/acme/app/issues/12'];
+    let reads = 0;
+    let back: Promise<unknown> | undefined;
+    Object.defineProperty(w.github, '/repos/acme/app/issues/12', {
+      get: () => {
+        // The second read is the plan right before the send.
+        if (++reads !== 2) return issue;
+        back = w.takeBack(ask);
+        return back.then(() => issue);
+      },
+    });
+    const answer = await w.gh(['issue', 'unpin', '12']);
+    await back;
+    expect(answer).toEqual({ refused: expect.stringContaining('is over, or it was taken back') });
+    expect(w.sent).toHaveLength(sent);
+  });
+
+  test('a ferret reads no list and takes nothing of another back', async () => {
+    const { w, ask } = await allowed();
+    await expect(w.leaves('birch')).rejects.toThrow('Only the person');
+    await expect(w.takeBack(ask, 'birch')).rejects.toThrow('Only the person');
+    expect(await w.gh(['ask', 'back', ask], 'birch')).toMatchObject({
+      stdout: `^${ask} is no question of yours about a gh command.\n`,
+    });
+    expect(await w.gh(['issue', 'unpin', '12'])).toEqual(SENT);
+  });
+
+  test('a file under another name shows nothing', async () => {
+    const { w } = await allowed();
+    const read = await w.state.read(GhAsksState, hashOf('willow'));
+    if (read.ok && read.value !== undefined) await w.state.write(GhAsksState, read.value, hashOf('birch'));
+    expect((await w.leaves()).map(line => line.ferret)).toEqual(['willow']);
+  });
+
+  test('what stands under the long buttons is right whenever they are pressed', async () => {
+    const w = everyday();
+    await w.gh(PIN);
+    expect(w.raised.at(-1)?.options).toEqual([
+      { label: 'Allow once' },
+      { label: 'For 1 hour', description: 'Until one hour after you press' },
+      { label: 'For today', description: expect.stringMatching(/^Until 12:00 AM \S+, this computer’s midnight$/u) },
+      { label: 'No' },
+    ]);
   });
 });
 

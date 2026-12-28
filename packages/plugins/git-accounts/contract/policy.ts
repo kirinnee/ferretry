@@ -79,6 +79,11 @@ export const GIT_ACCOUNT_GUARD = {
   none: 'a user code, a verification address, a login and key titles; never a token, a device code or key material',
 } as const satisfies GuardDeclaration;
 
+/** What stands allowed for a while. */
+export const GIT_ACCOUNT_LEAVE_GUARD = {
+  none: 'a ferret id and callsign, a row, a repository name, a time and a question number; never a command or a token',
+} as const satisfies GuardDeclaration;
+
 /** Ferretry's `gh` answers a child's masked output and a sentence; never a token, an environment or a config file. */
 export const GIT_ACCOUNT_GH_GUARD = {
   none: "a gh child's own output with the account's token replaced; a refusal sentence; never a token or an environment",

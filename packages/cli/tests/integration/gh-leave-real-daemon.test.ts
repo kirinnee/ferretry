@@ -58,23 +58,39 @@ const open = async (): Promise<string[]> => {
   const { items } = await read<{ items: { id: string }[] }>(AGENDA);
   return items.filter(item => JSON.stringify(item).includes('wants to write an issue')).map(item => item.id);
 };
-/** Runs a command that must be asked for, and presses `For 1 hour` on its question as the app does. */
-const allowedForAnHour = async (title: string): Promise<string> => {
+/** Runs a command that must be asked for: its question, and the call that waits for the answer. */
+const asked = async (title: string): Promise<{ id: string; running: ReturnType<typeof write> }> => {
   const before = await open();
   const running = write(title);
+  // One nobody answers is cut off with the daemon at the end.
+  running.catch(() => undefined);
   let fresh: string[] = [];
   for (const until = Date.now() + 15_000; fresh.length === 0 && Date.now() < until; await Bun.sleep(100))
     fresh = (await open()).filter(id => !before.includes(id));
   expect(fresh).toHaveLength(1);
-  const [id = ''] = fresh;
+  return { id: fresh[0] ?? '', running };
+};
+/** The same, and `For 1 hour` pressed on it as the app does. */
+const allowedForAnHour = async (title: string): Promise<string> => {
+  const { id, running } = await asked(title);
   const response = { kind: 'multiple-choice', choice: 'For 1 hour' };
   const press = await app.call(daemon, 'POST', AGENDA, { action: 'resolve', id, response, askVersion: 1 });
   expect(press.status, press.text).toBe(200);
-  // A call that had stopped waiting is run again, as its sentence says.
   const first = await running;
+  // A call that had stopped waiting is run again, as its sentence says.
   const answer = first.refused?.includes('Still waiting') === true ? await write(title) : first;
   expect(sent(answer), answer.refused).toBe(true);
   return id;
+};
+/** What stands allowed, as the app reads it, or after its press on "Take back". */
+const allowed = async (takeBack?: string): Promise<string[]> => {
+  const path = '/v1/git-accounts/gh-leaves';
+  const answer =
+    takeBack === undefined
+      ? await app.call(daemon, 'GET', path)
+      : await app.call(daemon, 'DELETE', `${path}/${takeBack}`);
+  expect(answer.status, answer.text).toBe(200);
+  return (JSON.parse(answer.text) as { leaves: { ask: string }[] }).leaves.map(({ ask }) => ask);
 };
 const log = async () => {
   type Line = { event: string; actor: object; detail?: Record<string, unknown> };
@@ -83,11 +99,11 @@ const log = async () => {
 };
 
 describe('a yes that lasts', () => {
-  it('lets the next command through; a row turned off and on again, and a removed device, end it', async () => {
+  it('lets the next command through; Take back, a row turned off and on again, and a removed device end it', async () => {
     await row('ask');
     const first = await allowedForAnHour('Count the apples');
     expect(sent(await write('Count the pears'))).toBe(true);
-    expect(await open()).not.toContain(first);
+    expect(await allowed()).toEqual([first]);
     expect(await log()).toMatchObject([
       {
         event: 'git-account.gh.leave-given',
@@ -96,16 +112,21 @@ describe('a yes that lasts', () => {
       },
     ]);
 
+    expect(await allowed(first)).toEqual([]);
+    const second = await allowedForAnHour('Count the cherries');
+    expect(await allowed()).toEqual([second]);
+
     await row('off');
     expect((await write('Count the plums')).refused).toContain('Pull requests, issues and CI');
     await row('ask');
-    expect(await allowedForAnHour('Count the plums')).not.toBe(first);
+    const third = await allowedForAnHour('Count the plums');
+    expect(new Set([first, second, third]).size).toBe(3);
     expect(sent(await write('Count the nuts'))).toBe(true);
 
     const { devices } = await read<{ devices: { id: string }[] }>('/v1/pair/devices');
     expect(devices).toHaveLength(1);
     const removed = await daemon.call('DELETE', `/v1/pair/devices/${String(devices[0]?.id)}`);
     expect(removed.status, removed.text).toBeLessThan(300);
-    expect((await write('Count the seeds')).refused).toContain('Still waiting');
+    await asked('Count the seeds');
   });
 });

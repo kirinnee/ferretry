@@ -75,7 +75,8 @@ describe('the page', () => {
   it('says what Ask me means now, and that it is for Ferretry’s own gh', async () => {
     const root = await open(world());
     expect(root.textContent).toContain('comes to you as one question');
-    expect(root.textContent).toContain('the ferret is refused and told to ask you');
+    expect(root.textContent).toContain('Everyday commands can also be allowed for an hour or for today');
+    expect(root.textContent).toContain('What has no question yet is refused, and the ferret is told to ask you');
     expect(root.textContent).not.toContain('no question reaches you yet');
     expect(root.textContent).toContain('is not stopped by them');
     expect(root.textContent).toContain('Making it looser asks for your passkey');
