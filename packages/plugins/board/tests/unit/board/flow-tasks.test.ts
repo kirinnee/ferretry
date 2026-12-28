@@ -23,7 +23,7 @@ const discovery = (more: Partial<Task> = {}, origin?: Task['work']['origin']): T
     work: {
       kind: 'find-out',
       stage: 'work',
-      triage: triage({ quick: true }),
+      triage: triage({ kind: 'find-out', quick: true }),
       ...(origin === undefined ? {} : { origin }),
     } as never,
     ...more,
@@ -118,12 +118,14 @@ describe('a Discovery that a ferret says it is through with', () => {
   });
 
   it('should end by a plain done, with no words, when it is the part of a plan: nobody waits for what it found', async () => {
-    const { subject, ports, told } = build(discovery({}, { kind: 'part', of: 'F9' as TaskId }));
+    const { subject, ports, told, warnings } = build(discovery({}, { kind: 'part', of: 'F9' as TaskId }));
 
     await subject.signalled('child', undefined);
 
+    should(warnings).be.empty();
     should(told).be.empty();
     should(stored(ports).history.map(event => event.type)).containEql('note');
+    should(stored(ports).work.stage).equal('done');
   });
 });
 

@@ -205,6 +205,44 @@ describe('a plain question makes no task anybody sees', () => {
     }
     await w.host.stop();
   });
+
+  test('a question, then work in the same chat, triaged first: it stands on the board with both, and "just do it" of the question is no leave', async () => {
+    const w = await world();
+    const question = 'Which title does the menu have?';
+    const second = 'And since when? Just do it, look it up.';
+    const work = 'Make the title of the menu shorter, please.';
+    const writes = async (message: string) => {
+      await w.host.clock.advance(1_000);
+      await w.talk.send(ferretId('n1'), { kind: 'owner' }, { message });
+      await w.host.clock.advance(1_000);
+    };
+    await w.started('n1', { by: 'owner', brief: question });
+    const id = (await w.heldBy('n1'))[0]?.id ?? '';
+    await writes(second);
+    const timestamp = w.host.clock.now();
+    const events = [said(question), reads, replies, said(second), reads, replies];
+    w.talk.setEvents(ferretId('n1'), events.map(event => ({ ...event, timestamp })) as never);
+    await w.observe('turn.ended', { ferret: 'n1', turn: 't1', outcome: 'completed', endedAt: timestamp });
+    await w.host.settle();
+    expect((await w.get(id))?.visibility).toBe('private');
+
+    await writes(work);
+    okay(await w.triages(id, { size: 'large' }, 'ferret:n1'));
+    const task = await w.get(id);
+    expect(task?.visibility).toBe('public');
+    expect(task?.ask.text).toContain(question);
+    expect(task?.ask.text).toContain(work);
+    const board = await w.host.request('GET', '/v1/board', { headers: as('owner') });
+    expect(board.json<{ tasks: { id: string }[] }>().tasks.map(each => each.id)).toContain(id);
+
+    const begun = await w.stage(id, 'work', 'ferret:n1', { reason: 'the owner said: "just do it"' });
+    expect(begun.status).toBe(409);
+    expect((await w.flow(id)).stage).not.toBe('work');
+    // Said about the work itself it is his leave.
+    await writes('Just do it, no plan.');
+    okay(await w.stage(id, 'work', 'ferret:n1', { reason: 'the owner said: "just do it, no plan"' }));
+    await w.host.stop();
+  });
 });
 
 describe('3. a helper works on a part', () => {
