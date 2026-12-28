@@ -61,6 +61,8 @@ export interface MachinePack {
   readJob(jobId: string): Promise<CleanUpJobRead>;
   accept(request: PackRoutingAcceptRequest): Promise<RoutingWrite>;
   undo(): Promise<RoutingWrite>;
+  /** Reads the machine's pack settings again: what a page does once the file that waited is answered, here or elsewhere. */
+  refresh?(): Promise<void>;
 }
 
 export function useMachinePack(client: PacksClient, configFiles: ConfigFiles): MachinePack {
@@ -156,5 +158,5 @@ export function useMachinePack(client: PacksClient, configFiles: ConfigFiles): M
   );
   const undo = useCallback(async () => await routingWrite(async () => await api.undo()), [api, routingWrite]);
 
-  return { read, saveConfig, savePrompt, cleanUp, readJob, accept, undo };
+  return { read, saveConfig, savePrompt, cleanUp, readJob, accept, undo, refresh };
 }

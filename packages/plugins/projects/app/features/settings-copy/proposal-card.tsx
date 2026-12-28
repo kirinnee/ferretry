@@ -5,7 +5,8 @@
  * the owner presses Apply, and Apply is the ordinary config-file write: a rule that widens what ferrets may do is held for
  * the owner's confirm as ever, and the card says so. Discard drops the proposal and touches nothing.
  */
-import { Button } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { Button, WaitsForYourOk } from '@ferretry/app/ui';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { SettingsProposal } from '../../../contract/index.ts';
@@ -142,6 +143,12 @@ export function ProposalCard({ client, projectId, onApplied }: ProposalCardProps
               </li>
             ))}
           </ul>
+        ) : null}
+        {act.phase === 'done' && act.results.some(result => result.outcome === 'held') ? (
+          <>
+            <WaitsForYourOk daemon={daemonOfClient(client)} file={`projects/${projectId}.yaml`} />
+            <WaitsForYourOk daemon={daemonOfClient(client)} file={`loop-projects/${projectId}.yaml`} />
+          </>
         ) : null}
       </section>
     );

@@ -85,13 +85,15 @@ export interface WardenDialogRulesViewProps {
   readonly message?: string | undefined;
   /** The machine this card is about: the one Decide line stands while it holds `warden.yaml`. */
   readonly daemon?: string | undefined;
+  /** `warden.yaml` waits no longer (allowed, refused or taken back, here or elsewhere): the rules are read again. */
+  readonly onAnswered?: (() => void) | undefined;
   readonly busy: boolean;
   readonly onLearn: (ferret: string) => void;
   readonly onConfirm: (ferret: string) => void;
 }
 
 export function WardenDialogRulesView(props: WardenDialogRulesViewProps) {
-  const { view, proposal, message, daemon, busy, onLearn, onConfirm } = props;
+  const { view, proposal, message, daemon, onAnswered, busy, onLearn, onConfirm } = props;
   const [ferret, setFerret] = useState('');
   const waiting = view.pending.filter(each => each.ferret !== proposal?.ferret);
   return (
@@ -133,7 +135,7 @@ export function WardenDialogRulesView(props: WardenDialogRulesViewProps) {
           {message}
         </p>
       )}
-      <WaitsForYourOk daemon={daemon} file="warden.yaml" />
+      <WaitsForYourOk daemon={daemon} file="warden.yaml" onAnswered={onAnswered} />
       <div className="mt-3 flex flex-col gap-2">
         {proposal !== undefined && <Proposal proposal={proposal} busy={busy} onConfirm={onConfirm} />}
         {waiting.map(each => (
@@ -203,6 +205,9 @@ export function WardenDialogRules({ connection }: { readonly connection: DaemonC
       proposal={proposal}
       message={message}
       daemon={connection.daemonId}
+      onAnswered={() => {
+        if (client !== undefined) void client.dialogRules().then(setView, () => undefined);
+      }}
       busy={busy}
       onLearn={ferret => void act(made => made.learnDialog({ ferret }))}
       onConfirm={ferret => void act(made => made.learnDialog({ ferret, confirm: true }))}

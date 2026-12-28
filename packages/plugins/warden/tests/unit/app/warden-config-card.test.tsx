@@ -1185,7 +1185,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     const unknown = await open(quiet({ pending: async () => null }));
     for (const renderer of [failing, unknown]) {
       expect(json(renderer)).not.toContain(LINE);
-      expect(json(renderer)).not.toContain('waits for your OK');
+      expect(json(renderer)).not.toContain('A change to these settings waits');
       run(() => renderer.unmount());
     }
   });

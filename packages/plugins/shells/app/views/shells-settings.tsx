@@ -339,9 +339,10 @@ function ShellsTab({
           {note.text}
         </p>
       )}
-      {note?.held === undefined ? null : (
-        <WaitsForYourOk daemon={daemonOfClient(live)} file={`shells/${note.held.name}.yaml`} />
-      )}
+      {/* One line per shell whose file the machine holds: it stands whatever the page's own note says, and after a reload. */}
+      {list?.map(shell => (
+        <WaitsForYourOk key={shell.name} daemon={daemonOfClient(live)} file={`shells/${shell.name}.yaml`} />
+      ))}
     </section>
   );
 }
