@@ -339,6 +339,11 @@ describe('nobody is asked', () => {
     [['pr', 'create', '--head', 'bench', '--title', 'B'], 'Give the title with --title and the text with --body.'],
     [['pr', 'create', '--head', 'bench', '--body', 'b'], 'Give the title with --title and the text with --body.'],
     [['issue', 'create', '--title', 'B'], 'Give the title with --title and the text with --body.'],
+    [['pr', 'create', '--head', 'bench', '--title', ' ', '--body', 'b'], 'Give the title with --title'],
+    [['pr', 'create', '--head', 'bench', '--title', 'B', '--body', 'b', '--dry-run'], '--dry-run makes nothing'],
+    [['pr', 'create', '--head', 'bench', '--recover', 'x'], '--recover works only at a terminal'],
+    [['issue', 'create', '--title', 'B', '--body', 'b', '--recover', 'x'], '--recover works only at a terminal'],
+    [['pr', 'edit', '41', '--title', ''], 'A title cannot be empty.'],
     [['pr', 'edit', '41'], 'Say what to change'],
     [['issue', 'edit', '12', '-R', 'acme/app'], 'Say what to change'],
     [['label', 'edit', 'bug'], 'Say what to change: --color'],
@@ -372,6 +377,30 @@ describe('nobody is asked', () => {
       expect(w.store.asks.size).toBe(what === 'pr' ? 0 : 1);
       expect(await w.gh([what, 'unlock', number])).toEqual({ refused: expect.stringContaining('Still waiting') });
     }
+  });
+
+  test('a merged pull request is not closed, opened again or marked as ready; a closed one is not marked as ready', async () => {
+    const PULL = '/repos/acme/app/pulls/41';
+    for (const how of [{ merged: true }, { merged_at: '2026-01-02T03:04:05Z' }])
+      for (const verb of ['close', 'reopen', 'ready']) {
+        const w = everyday();
+        w.github[PULL] = { ...(w.github[PULL] as object), state: 'closed', ...how };
+        expect(await w.gh(['pr', verb, '41']), verb).toEqual({
+          refused: expect.stringContaining(verb === 'ready' ? 'is not open' : 'is merged already'),
+        });
+        expect(w.store.asks.size).toBe(0);
+      }
+    const w = everyday();
+    w.github[PULL] = { ...(w.github[PULL] as object), state: 'closed', merged: false, merged_at: null };
+    expect(await w.gh(['pr', 'ready', '41'])).toEqual({ refused: expect.stringContaining('is not open') });
+    expect(await w.gh(['pr', 'reopen', '41'])).toEqual({ refused: expect.stringContaining('Still waiting') });
+  });
+
+  test('a new issue may have no text', async () => {
+    const w = everyday();
+    expect(await w.gh(['issue', 'create', '--title', 'B', '--body', ''])).toEqual({
+      refused: expect.stringContaining('Still waiting'),
+    });
   });
 
   test('a pull request GitHub gives without its commit is not read', async () => {

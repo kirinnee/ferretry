@@ -71,8 +71,15 @@ const given =
   async (command, github) =>
     enough(command) ? await make(command, github) : refuse(sentence);
 const filled = (command: Taken, flag: string): boolean => (command.value(flag) ?? '').trim() !== '';
-const titled = (command: Taken): boolean =>
-  command.value('--title') !== undefined && command.value('--body') !== undefined;
+/** What a new issue or pull request must bring; its text may be empty, its title not. */
+function needsWords(command: Taken): void {
+  if (command.value('--recover') !== undefined) refuse('--recover works only at a terminal. Leave it out.');
+  if (command.has('--dry-run')) refuse('--dry-run makes nothing, so there is nothing to ask. Leave it out.');
+  if (!filled(command, '--title') || command.value('--body') === undefined)
+    refuse('Give the title with --title and the text with --body.');
+}
+/** GitHub opens, closes or marks as ready no pull request that is merged. */
+const merged = (now: Json): boolean => now['merged'] === true || text(now['merged_at']) !== '';
 const changes = (command: Taken): boolean =>
   command.argv.slice(2).some(arg => arg.startsWith('-') && !/^(?:-R|--repo)(?:=|$)/u.test(arg));
 const NO_CHANGE = 'Say what to change, for example with --title.';
@@ -97,6 +104,8 @@ const simple =
 const edit =
   (read: (command: Taken, github: Reader) => Promise<Thing>): Make =>
   async (command, github) => {
+    if (command.value('--title') !== undefined && !filled(command, '--title'))
+      return refuse('A title cannot be empty.');
     const it = await read(command, github);
     const names = (key: string, field: string): readonly unknown[] => many(it.now[key]).map(each => json(each)[field]);
     return {
@@ -167,7 +176,7 @@ const run =
 
 export const EVERYDAY: Readonly<Record<string, Make>> = {
   'pr create': async (command, github) => {
-    if (!titled(command)) return refuse('Give the title with --title and the text with --body.');
+    needsWords(command);
     const { branch, seenBy } = await github.repository();
     const head = command.value('--head') ?? refuse('Name the branch with --head.');
     if (head.includes(':')) return refuse('The person can be asked only for a branch of this repository.');
@@ -204,6 +213,7 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
   },
   'pr close': async (command, github) => {
     const it = await pull(command, github);
+    if (merged(it.now)) return refuse(`This ${it.name} is merged already.`);
     const { said, seenBy } = await wordsGoOut(command, github);
     return {
       deed: `close ${it.name}`,
@@ -217,9 +227,14 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
       seen: [...it.seen, seenBy, command.has('--delete-branch') ? [it.branch, it.head] : null],
     };
   },
-  'pr reopen': simple(pull, 'open again'),
+  'pr reopen': async (command, github) => {
+    const it = await pull(command, github);
+    if (merged(it.now)) return refuse(`This ${it.name} is merged already.`);
+    return await simple(pull, 'open again')(command, github);
+  },
   'pr ready': async (command, github) => {
     const it = await pull(command, github);
+    if (text(it.now['state']) !== 'open') return refuse(`This ${it.name} is not open.`);
     return {
       deed: command.has('--undo') ? `make ${it.name} a draft` : `mark ${it.name} as ready`,
       facts: [it.line, at(it.head)],
@@ -229,7 +244,7 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
   'pr lock': lock(pull),
   'pr unlock': simple(pull, 'unlock'),
   'issue create': async (command, github) => {
-    if (!titled(command)) return refuse('Give the title with --title and the text with --body.');
+    needsWords(command);
     const { seenBy } = await github.repository();
     return { deed: 'write an issue', first: `Seen by ${seenBy}, at once.`, facts: [], seen: [seenBy] };
   },
