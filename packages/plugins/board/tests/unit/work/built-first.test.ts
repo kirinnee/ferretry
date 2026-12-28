@@ -34,7 +34,7 @@ const FACTS = { roundStart: 'fy round start F7 --folder /work/badge --builder on
 describe('which task is a case', () => {
   test.each<[string, Partial<WorkBlock>, 'before' | 'work' | undefined]>([
     ['nobody triaged it', { stage: 'triage' }, 'before'],
-    ['triaged, still in New', { stage: 'triage', triage: triage() }, 'before'],
+    ['triaged, still in Triage', { stage: 'triage', triage: triage() }, 'before'],
     ['in discovery', { stage: 'discovery', triage: triage() }, 'before'],
     ['its plan is not written', { stage: 'spec', triage: triage() }, 'before'],
     ['at work after his yes', { stage: 'work', triage: triage(), spec: APPROVED_SPEC }, 'work'],

@@ -234,7 +234,7 @@ describe('the replay against what the Board stores', () => {
     const run = boardRun(OWNER_ASK);
     run.tick(H);
     await run.world.work.quickStart(ID, { kind: 'ferret', ferret: 'mara' });
-    // Nothing moved: no event, still in New, and nobody holds it.
+    // Nothing moved: no event, still in Triage, and nobody holds it.
     expect(run.stored().history.map(event => event.type)).toEqual(['created']);
     expect((await run.world.board.card(ID)).card.lane).toBe('new');
     expect(run.stored().assignee).toBeNull();

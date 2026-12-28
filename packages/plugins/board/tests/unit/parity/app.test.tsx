@@ -401,7 +401,7 @@ describe('the board page and its views', () => {
 
   it('S-0124 KanbanView: the default view is lanes of cards', async () => {
     const root = await drawBoard();
-    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('New');
+    expect(root.querySelector('.fy-board-lane__name')?.textContent).toBe('Triage');
   });
 
   it('S-0266 BoardList: ?view=list draws the List, one line a task, grouped by stage', async () => {

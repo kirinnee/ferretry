@@ -450,7 +450,7 @@ describe('renderCard', () => {
     // Assert
     should(lines).containEql('Children — 2 children, 1 active');
     should(lines).containEql('  &F11  Child F11  (Doing, active)');
-    should(lines).containEql('  &F12  Child F12  (New, active)');
+    should(lines).containEql('  &F12  Child F12  (Triage, active)');
   });
 
   it('should say children are not on this board when the roll-up counts some that were not fetched', () => {
@@ -556,7 +556,7 @@ describe('renderCard', () => {
 
     // Assert
     should(lines).containEql('History');
-    should(lines).containEql(`    1  ${AT}  denisha  created in New`);
+    should(lines).containEql(`    1  ${AT}  denisha  created in Triage`);
     should(lines).containEql(`    2  ${AT}  owner  note: started`);
     should(lines).containEql(`    3  ${AT}  owner  note: from chat`);
     should(lines).containEql(`    4  ${AT}  daemon  blocked: vendor`);

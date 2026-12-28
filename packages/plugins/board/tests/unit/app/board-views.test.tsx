@@ -50,7 +50,7 @@ describe('S-0124 KanbanView', () => {
     );
     const root = view.container;
     expect([...root.querySelectorAll('.fy-board-lane__name')].map(node => node.textContent)).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',

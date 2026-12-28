@@ -68,7 +68,7 @@ describe('a Work board', () => {
   it('draws the nine fixed lanes in board order, empty ones too', () => {
     const model = mergeBoardAt([data([laned('F1', 'doing')])], NO_BOARD_FILTERS);
     expect(model.groups[0]?.lanes.map(lane => lane.name)).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',
@@ -113,7 +113,7 @@ describe('a Work board', () => {
       'backlog',
     ]);
     expect(phoneLanes(model.groups[0] as never, true).map(lane => lane.name)).toEqual([
-      'New',
+      'Triage',
       'Discovery',
       'Spec',
       'Ready',

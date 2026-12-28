@@ -352,7 +352,7 @@ describe('the owner’s own ask is triaged before a helper claims it (real daemo
 });
 
 /**
- * The notice for a task still in New, followed WORD BY WORD with the REAL `fy` (a separate process) against the real daemon halves in
+ * The notice for a task still in Triage, followed WORD BY WORD with the REAL `fy` (a separate process) against the real daemon halves in
  * this host: the ferret that said done itself, and its lead reading about its helper. (The owner's own Start is the route test in
  * `unit/parity/jobs.test.ts`: it needs a launch this host cannot make.) The process talks to a loopback forwarder that hands every
  * request to the host as the caller its token names.
@@ -481,7 +481,7 @@ const heardBy = async (ferret: string, about: string): Promise<string[]> => {
   return [];
 };
 
-describe('the notice for a task still in New, followed with the real fy', () => {
+describe('the notice for a task still in Triage, followed with the real fy', () => {
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'fy-real-notice-'));
     world = await setup();
@@ -515,7 +515,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     await fy('lead', 'task', 'focus', `&${task.id}`);
 
     const first = await fy('lead', 'signal', 'done', 'shipped it');
-    const heard = (await heardBy('lead', `&${task.id} is still in New`)).join('\n');
+    const heard = (await heardBy('lead', `&${task.id} is still in Triage`)).join('\n');
     console.log(`lead heard:\n${heard}`);
     expect(first.code).toBe(0);
     expect(heard).toContain(`fy task triage ${task.id} --kind`);
@@ -546,7 +546,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     const child = made.json<{ task: { id: string } }>().task;
     await fy('helper', 'task', 'focus', `&${child.id}`);
     await fy('helper', 'signal', 'done', 'shipped it');
-    const heard = (await heardBy('lead', `&${child.id} is still in New`)).join('\n');
+    const heard = (await heardBy('lead', `&${child.id} is still in Triage`)).join('\n');
     console.log(`lead heard about the helper:\n${heard}`);
     expect(heard).toContain(`fy task stage ${child.id} built`);
     expect(heard).toContain(`fy task stage ${child.id} done`);
@@ -566,7 +566,7 @@ describe('the notice for a task still in New, followed with the real fy', () => 
 /**
  * The Board's words to an ENDED lead, over the REAL Ferrets plugin and the real cause reader (the cause lines are planted in the
  * ferret's own `causes.jsonl`; nothing is faked between the Board and the record): a lead the owner or the Warden stopped, whose
- * record is damaged, or that a round or a money limit stopped, is never started by the Board's "still in New" words; they become
+ * record is damaged, or that a round or a money limit stopped, is never started by the Board's "still in Triage" words; they become
  * one note on the task. One that ended by itself is tried (this host has no launch, so the note then says the start failed).
  */
 describe('the Board’s words to an ended lead, through the real cause record', () => {
@@ -647,7 +647,9 @@ describe('the Board’s words to an ended lead, through the real cause record', 
           for (const each of Object.values(value)) walk(each);
         };
         walk(JSON.parse(listed.body as string));
-        note = found.find(text => text.startsWith('Not delivered:') && text.includes(`&${child.id} is still in New`));
+        note = found.find(
+          text => text.startsWith('Not delivered:') && text.includes(`&${child.id} is still in Triage`),
+        );
         if (note === undefined) await Bun.sleep(100);
       }
 
