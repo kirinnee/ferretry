@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Clock, StateFileDef, WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
 import { bunWorkers, state, workersFor } from '@ferretry/kernel/host';
-import type { Mutation } from '@ferretry/kernel/worker-db';
+import type { DbFailure, Mutation } from '@ferretry/kernel/worker-db';
 import { BoardDbFile } from '../../../contract/board-db.ts';
 import type { TaskId } from '../../../contract/index.ts';
 import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
 import { type LazyBoardDb, lazyBoardDb, SILENT_WRITE_MS } from '../../../daemon/adapters/store/lazy-db.ts';
-import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
+import { refusalOf, SqliteTaskStore, writeRefusalOf } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { BOARD_UNAVAILABLE_MESSAGE } from '../../../daemon/lib/board/errors.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask, MACHINE } from '../../support/board.ts';
@@ -161,6 +161,22 @@ describe('a write whose answer never came', () => {
 });
 
 describe('what a person reads of it', () => {
+  test('a write that was refused keeps its own sentence: only the one without an answer is not sure', () => {
+    const refusals: readonly DbFailure[] = [
+      { kind: 'busy' },
+      { kind: 'caller-full', caller: 'ferret:f1', rows: 1, bytes: 1 },
+      { kind: 'upgrading' },
+      { kind: 'failed', message: 'database is locked' },
+      { kind: 'stale', statement: 0, expected: 1, changes: 0 },
+    ];
+    for (const refusal of refusals) {
+      expect(writeRefusalOf(refusal).message).toBe(refusalOf(refusal).message);
+      expect(writeRefusalOf(refusal).message).not.toBe(BOARD_UNSURE_MESSAGE);
+    }
+    expect(writeRefusalOf({ kind: 'timeout' }).message).toBe(BOARD_UNSURE_MESSAGE);
+    expect(refusalOf({ kind: 'timeout' }).message).toBe(BOARD_UNAVAILABLE_MESSAGE);
+  });
+
   test('a new task whose answer is lost stands there once, and is told as made', async () => {
     const world = rig();
     expect(await create(world.store)).toBe('F1');

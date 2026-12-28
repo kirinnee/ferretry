@@ -1,5 +1,6 @@
 /** A save that takes long: the button cannot be pressed twice, and after two seconds it says that it is still at it. Every name is invented. */
 import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { MACHINE_READ_DEADLINE_MS } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { boardErr, type BoardResult } from '../../../contract/index.ts';
 import { BOARD_UNSURE_MESSAGE } from '../../../contract/unsure.ts';
@@ -8,6 +9,7 @@ import { STILL_SAVING, STILL_SAVING_MS } from '../../../app/hooks/use-still-savi
 import type { BoardWriteError } from '../../../app/lib/board-client.ts';
 import { CommentBox } from '../../../app/views/detail/comment-thread.tsx';
 import { ApproveSpec } from '../../../app/views/detail/work-sections.tsx';
+import { SILENT_WRITE_MS } from '../../../daemon/adapters/store/lazy-db.ts';
 
 ensureDom();
 let view: Mounted | null = null;
@@ -18,6 +20,11 @@ afterEach(async () => {
 const pass = async (ms: number): Promise<void> => await interact(async () => void jest.advanceTimersByTime(ms));
 
 describe('a save that takes long', () => {
+  it('is told how it ended before the app gives the machine up', () => {
+    // The daemon's own time, and the first try of a write that comes when that time is just over.
+    expect(SILENT_WRITE_MS + 2_000).toBeLessThan(MACHINE_READ_DEADLINE_MS);
+  });
+
   it('the yes says so after two seconds, takes one press, and then what the machine said', async () => {
     jest.useFakeTimers();
     try {
