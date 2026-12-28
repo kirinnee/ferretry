@@ -1,0 +1,43 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'bun:test';
+import { defineState } from '@ferretry/kernel/contract';
+import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { PRICING_STATE, PricingFileSchema } from '../../contract/index.ts';
+import { StatePricingConfiguration } from '../../daemon/adapters/pricing/pricing-state.ts';
+
+/** The rate catalog as the release BEFORE this one declared it: format 1, no step. Same file, same name, same schema reader. */
+const PRICING_STATE_BEFORE = defineState({
+  name: 'pricing',
+  path: 'pricing.json',
+  store: 'json',
+  format: 1,
+  schema: PricingFileSchema,
+});
+
+test('a person who steps back by hand: the older release says the file is from a newer Ferretry, prices nothing from nothing, and the owner’s own price stays in the file', async () => {
+  const folder = new MemoryStateFolder();
+  folder.plant(PRICING_STATE, readFileSync(new URL('../fixtures/upgrade/pricing.v1.json', import.meta.url), 'utf8'));
+  // This release reads the format 1 file once: it is now format 2 on disk, the owner's price whole.
+  const now = await new StatePricingConfiguration(folder.port([PRICING_STATE])).readPricing();
+  expect(now.kind).toBe('read');
+  const onDisk = folder.raw(PRICING_STATE) ?? '';
+  expect(JSON.parse(onDisk).format).toBe(2);
+  expect(onDisk).toContain('my-claude');
+
+  // The older release's own reader (format 1): no error page, no empty catalog (which would read as free), no write.
+  const before = new StatePricingConfiguration(folder.port([PRICING_STATE_BEFORE]));
+  const back = await before.readPricing();
+  expect(back.kind).toBe('unavailable');
+  if (back.kind !== 'unavailable') return;
+  expect(back.message).toContain('state/usage/pricing.json was written by a newer Ferretry (format 2)');
+  expect(back.message).toContain('Update Ferretry to read it.');
+  const wrote = await before.writePricing({
+    catalog: [],
+    expectedCatalogFingerprint: 'x',
+  } as never);
+  expect(wrote.kind).toBe('unavailable');
+  // Nothing was changed: the file is byte for byte what it was, so going forward again reads the owner's price whole.
+  expect(folder.raw(PRICING_STATE)).toBe(onDisk);
+  const again = await new StatePricingConfiguration(folder.port([PRICING_STATE])).readPricing();
+  expect(again.kind === 'read' && again.configuration.catalog.map(rate => rate.modelId)).toEqual(['my-claude']);
+});
