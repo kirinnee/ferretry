@@ -5,7 +5,7 @@
  * - from the press to the first page on screen, and until the last page can be searched: the two numbers are printed;
  * - the search finds the word that stands only on the last page;
  * - two windows press Approve on one version: one yes counts, the other window says how it stands;
- * - a page read to its end on the phone is no longer new on the other window.
+ * - a page read to its end on the phone counts as read on the other window.
  *
  * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
  */
@@ -221,6 +221,19 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await page.getByRole('button', { name: 'Approve version 1' }).and(page.locator(':enabled')).waitFor();
   expect(await page.locator('[data-shown-whole]').getAttribute('data-shown-whole')).toBe('page');
   expect(await page.locator('[data-doc-page="bed-1"] a.fy-page-link', { hasText: 'bed 2' }).count()).toBe(1);
+  // In the middle of the page: how much was read, the next page and the yes are still in sight.
+  const foot = page.locator('[data-foot] .fy-work-doc__actions');
+  await page
+    .locator('[data-doc-page="bed-1"]')
+    .getByText('Line 9 of bed 1: it is watered before sunrise.')
+    .evaluate(line => line.scrollIntoView({ block: 'center' }));
+  for (const name of ['You have read 0 of 40 pages.', 'Next page: Bed 2', 'Approve version 1']) {
+    const box = await foot.getByRole('button', { name }).boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0), `${name} is in sight`).toBeLessThanOrEqual(
+      page.viewportSize()?.height ?? 0,
+    );
+  }
+  await shot(page, 'middle-390');
   await page.getByRole('button', { name: 'All pages' }).click();
   await page.locator('[role="dialog"] input').fill('lantern');
   await page.locator('[role="dialog"] .fy-doc-hit').first().waitFor({ timeout: 120_000 });
@@ -230,7 +243,7 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await shot(page, 'found-390');
 });
 
-test('what was read on the phone is no longer new on the computer', async () => {
+test('what was read on the phone is read on the computer', async () => {
   const phone = windows[0]?.page;
   if (phone === undefined) throw new Error('no phone');
   await phone.locator('[data-doc-page="bed-40"]').getByText('Only this bed has a lantern.').scrollIntoViewIfNeeded();
@@ -242,8 +255,9 @@ test('what was read on the phone is no longer new on the computer', async () => 
   await desk.goto(`${taskUrl()}?tab=design`);
   const list = desk.locator('nav.fy-work-doc__pages');
   await list.getByRole('button', { name: /^Bed 40/u }).waitFor({ timeout: 90_000 });
-  expect(await list.getByRole('button', { name: /^Bed 40/u }).innerText()).not.toContain('new');
-  expect(await list.getByRole('button', { name: /^Bed 39/u }).innerText()).toContain('new');
+  // Nothing of a first version is called new; the count says how much of it was read.
+  expect(await list.innerText()).not.toContain('new');
+  await desk.getByRole('button', { name: 'You have read 1 of 40 pages.' }).waitFor();
   await shot(desk, 'list-1280');
 });
 
