@@ -89,12 +89,12 @@ const stage = async (): Promise<string> =>
   ((await ran(daemon, LEAD.id, ['task', 'show', task, '--json'])).json as { task: { work: { stage: string } } }).task
     .work.stage;
 /** The merge question, once it is there; what the command answered when it ended without one. */
-const question = async (merging: Promise<RanFy>): Promise<string> => {
+const question = async (merging: Promise<RanFy>): Promise<{ id: string; askVersion: number }> => {
   for (const end = Date.now() + 15_000; Date.now() < end; await Bun.sleep(100)) {
     const answer = await daemon.call('GET', `/v1/ferrets/${LEAD.id}/agenda`);
-    const { items } = JSON.parse(answer.text) as { items: { id: string }[] };
+    const { items } = JSON.parse(answer.text) as { items: { id: string; askVersion: number }[] };
     const found = items.find(item => JSON.stringify(item).includes('wants to merge'));
-    if (found !== undefined) return found.id;
+    if (found !== undefined) return found;
   }
   const said = await Promise.race([merging, Bun.sleep(5_000)]);
   throw new Error(`nobody was asked: ${JSON.stringify(said)} not planned: ${github.unknown.join(', ')}`);
@@ -129,9 +129,10 @@ it('from a branch to a merged pull request, with the owner’s one Yes', async (
   await recordThePass(daemon, task, github.sha('sort-apples') ?? '');
   const before = github.sha('main');
   const merging = daemon.fy(LEAD.id, ['gh', '--', 'pr', 'merge', '12', '--squash'], checkoutOf(daemon));
-  const asked = await question(merging);
+  const { id, askVersion } = await question(merging);
   expect(github.sha('main')).toBe(before);
-  const yes = { action: 'resolve', id: asked, response: { kind: 'multiple-choice', choice: 'Yes' } };
+  // As the app answers: with the version it was shown.
+  const yes = { action: 'resolve', id, askVersion, response: { kind: 'multiple-choice', choice: 'Yes' } };
   expect((await app.call(daemon, 'POST', `/v1/ferrets/${LEAD.id}/agenda`, yes)).status).toBe(200);
   // A call that had stopped waiting is run again, as its sentence says.
   const merged = await merging;
