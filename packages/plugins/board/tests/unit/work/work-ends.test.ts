@@ -1,6 +1,6 @@
 /** BUILT GOES ON TO DONE BY ITSELF: only where everything is merged into its branch, somebody looked, and nothing is left to prove; else it stays. */
 import { describe, expect, it } from 'bun:test';
-import { type PrLink, type Task, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
+import { type PrLink, type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
 import type { ReviewStanding } from '../../../daemon/lib/work/review-gate.ts';
 import { ended, WorkEnds, type WorkEndsPorts } from '../../../daemon/lib/work/work-ends.ts';
 import { NOW } from '../../support/board.ts';
@@ -78,7 +78,7 @@ const world = (
     get: async () => state.task,
     standing: async () => is,
     waiting: async () => [],
-    asksOwner: async () => false,
+    asked: async () => new Set(),
     write: async (_id, next) => {
       state.task = next(state.task) ?? state.task;
     },
@@ -165,6 +165,24 @@ describe('it stays at built', () => {
     expect(never.stage()).toBe('built');
   });
 
+  it('by the pull requests of the plan that stands: one of an older plan neither ends the task nor holds it', async () => {
+    const second = { spec: workSpecOf({ version: 2, markdown: PLAN }) };
+    const old = world(built({ work: second, prs: [pr({ specVersion: 1 })] }));
+    await old.ends.tick();
+    expect(old.stage()).toBe('built');
+    const left = pr({
+      number: 2,
+      url: 'https://github.com/o/r/pull/2',
+      state: 'open',
+      mergedAt: null,
+      mergeSha: null,
+      specVersion: 1,
+    });
+    const now = world(built({ work: second, prs: [left, pr({ specVersion: 2 })] }));
+    await now.ends.tick();
+    expect(now.stage()).toBe('done');
+  });
+
   it('and is read again only once it changed', async () => {
     let reads = 0;
     const w = world(built({ plan: `${PLAN}\n\n## Proven check\n\nWatch it` }), {
@@ -183,12 +201,39 @@ describe('it stays at built', () => {
 
   it('while an item about it wants an answer, and goes on once it has one', async () => {
     let open = true;
-    const w = world(built(), { asksOwner: async () => open });
+    const w = world(built(), { asked: async () => new Set(open ? [built().id] : []) });
     await w.ends.tick();
     expect(w.stage()).toBe('built');
     open = false;
     await w.ends.tick();
     expect(w.stage()).toBe('done');
+  });
+
+  it('and the open questions are read once for all of them, and never where none gets that far', async () => {
+    let reads = 0;
+    const asked = async () => {
+      reads += 1;
+      return new Set<TaskId>();
+    };
+    const ids = Array.from({ length: 300 }, (_, at) => `F${String(1000 + at)}` as TaskId);
+    const many = new Map(ids.map(id => [id, built({ task: { id } })]));
+    const written: string[] = [];
+    const ports = { tasks: async () => [...many.values()], get: async (id: TaskId) => many.get(id), asked };
+    await world(built(), { ...ports, write: async id => void written.push(id) }).ends.tick();
+    expect([reads, written.length]).toEqual([1, 300]);
+    await world(built({ prs: [] }), { asked }).ends.tick();
+    expect(reads).toBe(1);
+  });
+
+  it('every one of them, where the open questions cannot be read', async () => {
+    const w = world(built(), {
+      asked: async () => {
+        throw new Error('locked');
+      },
+    });
+    await w.ends.tick();
+    expect(w.stage()).toBe('built');
+    expect(w.said[0]).toContain('locked');
   });
 
   it('while it waits on another task', async () => {

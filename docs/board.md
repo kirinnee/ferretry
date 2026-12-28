@@ -1434,8 +1434,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     told. A restart in the seconds between the merge being kept and that word loses the word, not the merge: the ferret hears it when it says it is done.
   - **Built to Done** (`work/work-ends.ts`): on the Board's clock, where every pull request is merged into that branch, the plan names no `Proven check`, and
     its rounds passed or none were asked for. It stays at Built with nothing merged, with checks that were red at the merge, for the four (sign-in,
-    money, deleting, going live), while something it waits on is open, while an item about it on the agenda wants an answer (a notice that asks nothing holds
-    nothing), where a person put it there, and after a step back from Done. The move closes and answers no item, and asks GitHub nothing.
+    money, deleting, going live), while something it waits on is open, while an open question on the agenda names it (the same read as "Needs you";
+    also one put on Later or written back on; a notice that asks nothing holds nothing, and a read that fails holds), where a person put it there, and after a step back from Done. The move closes and answers no item, and asks GitHub nothing. Only the pull requests of the plan that stands count: one of an older plan that is still open holds nothing, so a forgotten one is seen only under Links on the task.
 - **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
   (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` is "merged green" and two readers agree on it (the rule is `asksMergedGreen`
   in `github-moves.ts`; the automatic move is a convenience, the safe default is a human move). The first reader is the **CommonMark tree**

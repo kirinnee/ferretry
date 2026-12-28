@@ -3,11 +3,11 @@
  * of Done, a plain notice does not, and the move closes and answers nothing.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, markOf } from '@ferretry/core-asks/contract/v2';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
 import { type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
-import { asksOwnerAbout } from '../../../daemon/job-result-wiring.ts';
+import { askedAbout } from '../../../daemon/job-result-wiring.ts';
 import { WorkEnds } from '../../../daemon/lib/work/work-ends.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -68,6 +68,16 @@ const world = (id: string) => {
   const view = new Proxy(rig.service().view('board'), {
     get: (target, name) => {
       if (name === 'readAgenda') return (item: never) => topics.readAgenda(item, { existing: false });
+      // As Asks hands it to a plugin: each open question with the task it names, and none for a thing that only tells.
+      if (name === 'openTaskLinks')
+        return async (after: never, limit: number) => {
+          const page = await rig.service().openTaskLinks(after, limit);
+          const links = page.rows.flatMap(({ id, from, task, waiting, told }) => {
+            const mark = markOf({ waiting, raisedByHelper: false, told });
+            return mark === null ? [] : [{ ask: `A${String(id)}`, from: from ?? undefined, task, mark }];
+          });
+          return { links, next: page.next };
+        };
       const member = Reflect.get(target, name) as unknown;
       return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
     },
@@ -122,7 +132,7 @@ const world = (id: string) => {
     get: async () => state.task,
     standing: async () => ({ kind: 'no-loop' }),
     waiting: async () => [],
-    asksOwner: asksOwnerAbout(view),
+    asked: askedAbout(view),
     write: async (_id: TaskId, next) => {
       state.task = next(state.task) ?? state.task;
     },
