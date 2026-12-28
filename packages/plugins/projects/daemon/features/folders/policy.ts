@@ -45,6 +45,11 @@ export interface FolderPolicy {
    * asks this and skips it.
    */
   readonly childLook: (real: string) => Promise<ChildLook>;
+  /**
+   * `childLook` for a reader that already holds the folder open: the same judgment of the place, with the names read by
+   * `names` (asked only when the place itself is accepted, never for the anchor) instead of by path from the disk.
+   */
+  readonly heldLook: (real: string, names: () => Promise<boolean | 'partial'>) => Promise<ChildLook>;
   /** `verdict`, but a place outside the home is `outside` and the outside-home gate is never asked: what a folder is MADE in. */
   readonly confined: FolderVerdict;
   /** Whether a real path is at or under where any private folder REALLY is, or is in another user's home. */
@@ -161,7 +166,9 @@ export async function folderPolicy(
   );
   const verdict: FolderVerdict = async real => (await look(real)).verdict;
   const childLook = memo(real => judge(real, async segments => (segments.length > 0 ? await signInAt(real) : false)));
+  const heldLook: FolderPolicy['heldLook'] = (real, names) =>
+    judge(real, async segments => (segments.length > 0 ? await names() : false));
   const child: FolderVerdict = async real => (await childLook(real)).verdict;
   const confined: FolderVerdict = async real => (belowHome(real, home) === undefined ? 'outside' : verdict(real));
-  return { verdict, look, child, childLook, confined, isPrivateReal, isSkippedReal, enterOutside };
+  return { verdict, look, child, childLook, heldLook, confined, isPrivateReal, isSkippedReal, enterOutside };
 }
