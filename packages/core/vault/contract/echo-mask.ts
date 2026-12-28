@@ -63,6 +63,19 @@ export function echoMask(sent: readonly string[], mask: string): EchoMask {
   return { sent: out, mask };
 }
 
+/** At least this much, and this many letters for each one of the credential: the longest spelling of a letter the decoders read, twice over. */
+const MIN_OVERLAP = 4096;
+const OVERLAP_PER_CHAR = 16;
+
+/**
+ * For whoever checks a long text in WINDOWS (`maskText` answers for one string and gives up on a long one): how far two windows must
+ * overlap, so that a credential on the edge of one, in a form the check can read, lies whole in the next. KNOWN LIMIT: a form can be longer
+ * than that (a numeric entity or \u{...} escape takes any number of leading zeros), so a deliberately inflated encoding of the user's own
+ * token, longer than the overlap and straddling a window edge, is not found.
+ */
+export const windowOverlap = (around: EchoMask): number =>
+  Math.max(MIN_OVERLAP, OVERLAP_PER_CHAR * Math.max(0, ...around.sent.map(sent => sent.literal.length)));
+
 // ---- the decoders: each answers the forms a string can ALSO be read as (possibly none) ----
 
 const NAMED: Readonly<Record<string, string>> = {
