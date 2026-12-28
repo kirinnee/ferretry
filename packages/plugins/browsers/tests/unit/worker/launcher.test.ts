@@ -594,3 +594,33 @@ describe('the agent browser’s clipboard, by where its window is drawn', () => 
     await browser.close();
   });
 });
+
+describe('the picture that stopped, through the launched browser', () => {
+  test('hands the word that the picture stopped on to the one who asked for the picture', async () => {
+    // Arrange: a launched browser, and a worker that answers the start of a cast
+    const w = world({ modes: { mode: async () => 'headless', display: DISPLAY } });
+    const browser = await w.launcher.launch(VIEWPORT);
+    const worker = w.workers[0];
+    const stopped: string[] = [];
+
+    // Act: the cast is asked for with the fourth argument, as the page service does
+    const started = browser.startScreencast(
+      'pg-1',
+      VIEWPORT,
+      () => undefined,
+      () => void stopped.push('pg-1'),
+    );
+    for (let n = 0; n < 50 && !(worker?.written.join('') ?? '').includes('startScreencast'); n += 1)
+      await Promise.resolve();
+    for (const line of (worker?.written.join('') ?? '').split('\n').filter(each => each.includes('startScreencast')))
+      worker?.say(JSON.stringify({ id: (JSON.parse(line) as { id: number }).id, ok: true, result: {} }));
+    await started;
+    // The worker gives up on the page's picture
+    worker?.say(JSON.stringify({ type: 'screencast-stopped', pageId: 'pg-1' }));
+    for (let n = 0; n < 50 && stopped.length === 0; n += 1) await Promise.resolve();
+
+    // Assert
+    expect(stopped).toEqual(['pg-1']);
+    await browser.close();
+  });
+});

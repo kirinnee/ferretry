@@ -581,8 +581,8 @@ class LeasedBrowser implements BrowserAutomation {
   closePage: BrowserAutomation['closePage'] = pageId => this.worker.closePage(pageId);
   resize: BrowserAutomation['resize'] = (pageId, viewport) => this.worker.resize(pageId, viewport);
   lifecycle: BrowserAutomation['lifecycle'] = (pageId, request) => this.worker.lifecycle(pageId, request);
-  startScreencast: BrowserAutomation['startScreencast'] = (pageId, viewport, listener) =>
-    this.worker.startScreencast(pageId, viewport, listener);
+  startScreencast: BrowserAutomation['startScreencast'] = (pageId, viewport, listener, stopped) =>
+    this.worker.startScreencast(pageId, viewport, listener, stopped);
   stopScreencast: BrowserAutomation['stopScreencast'] = (pageId, listener) =>
     this.worker.stopScreencast(pageId, listener);
   setScreencastPace: NonNullable<BrowserAutomation['setScreencastPace']> = (pageId, listener, castMs) =>

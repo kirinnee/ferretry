@@ -158,6 +158,36 @@ describe('the frame acknowledgement pace', () => {
   });
 });
 
+describe('what the clock and a still page do to the pace', () => {
+  it('counts no more than one pace as the time Chrome took, so a page that stood still for a minute does not leave the next pictures unheld', () => {
+    const r = rig(200);
+    r.pacer.arrived(1);
+    r.advance(60_000);
+    r.pacer.arrived(2);
+    r.advance(0);
+    expect(r.acked.map(each => each.sessionId)).toEqual([1, 2]);
+    // the next picture arrives 20 ms later: the measure is (200 + 20) / 2 = 110, the gap 90, so it is HELD (with a measure of a minute it would go at once)
+    r.advance(20);
+    r.pacer.arrived(3);
+    r.pacer.arrived(4);
+    expect(r.acked.map(each => each.sessionId)).toEqual([1, 2]);
+    r.advance(200);
+    expect(r.acked.map(each => each.sessionId)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('never waits longer than the gap itself when the clock was set back', () => {
+    const r = rig(200);
+    r.pacer.arrived(1);
+    r.pacer.arrived(2);
+    // the clock is set back ten seconds: the due time is then ten seconds off, and the wait is cut to one gap
+    r.clock.now -= 10_000;
+    r.pacer.changed();
+    expect(r.timers.size).toBe(1);
+    const due = [...r.timers.values()][0]?.due ?? 0;
+    expect(due - r.clock.now).toBeLessThanOrEqual(200);
+  });
+});
+
 describe('the pace a request names', () => {
   it('is a number from 0 to a second, and nothing else is a pace', () => {
     expect([castMsParam(0), castMsParam(33.5), castMsParam(MAX_CAST_MS)]).toEqual([0, 33.5, 1_000]);

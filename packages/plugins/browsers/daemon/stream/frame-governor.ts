@@ -236,10 +236,13 @@ export class BrowserFrameGovernor<TFrame> {
       return;
     }
     const expectedSession = this.activeSession;
-    this.timer = this.clock.schedule(() => {
-      this.timer = undefined;
-      if (expectedSession !== this.activeSession) return;
-      this.flush();
-    }, dueAt - now);
+    this.timer = this.clock.schedule(
+      () => {
+        this.timer = undefined;
+        if (expectedSession !== this.activeSession) return;
+        this.flush();
+      },
+      Math.min(dueAt - now, this.minIntervalMs),
+    );
   }
 }

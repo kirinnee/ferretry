@@ -49,7 +49,9 @@ export class AckPacer {
     if (this.ended) return;
     // Only a frame that came after an acknowledgement with nothing waiting says how long Chrome takes to deliver one.
     if (this.lastAckAt !== undefined && this.waiting.length === 0) {
-      const taken = Math.max(0, this.ports.now() - this.lastAckAt);
+      // Never more than one pace: a page that stood still for a minute took a minute to send its next picture, which says nothing about Chrome's own
+      // time and would leave the next ten pictures unheld.
+      const taken = Math.min(Math.max(0, this.ports.now() - this.lastAckAt), Math.max(0, this.ports.castMs()));
       this.latency = this.latency === 0 ? taken : this.latency * (1 - LATENCY_WEIGHT) + taken * LATENCY_WEIGHT;
     }
     this.waiting.push(sessionId);
@@ -80,7 +82,8 @@ export class AckPacer {
     if (this.timer !== undefined) return;
     while (this.waiting.length > 0 && !this.ended) {
       const gap = Math.max(0, this.ports.castMs() - this.latency);
-      const wait = this.lastAckAt === undefined ? 0 : this.lastAckAt + gap - this.ports.now();
+      // Never longer than the gap itself: a computer whose clock was set back would otherwise hold every acknowledgement for the whole step.
+      const wait = this.lastAckAt === undefined ? 0 : Math.min(this.lastAckAt + gap - this.ports.now(), gap);
       if (wait > 0) {
         this.timer = this.ports.timers.set(() => {
           this.timer = undefined;
