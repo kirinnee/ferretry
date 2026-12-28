@@ -130,6 +130,11 @@ export function retentionRule(file: Pick<RetentionYaml, 'kinds'> | undefined, ki
   };
 }
 
+/** Whether the file sets a `deleteAfter` that this kind does not follow yet: the runner says so once. */
+export function deleteAfterAsleep(file: Pick<RetentionYaml, 'kinds'> | undefined, kind: string): boolean {
+  return BY_HAND_ONLY.has(kind) && ruleOf(file, kind).deleteAfter !== 'off';
+}
+
 /**
  * What an edit loosens: destruction. `deleteAfter` going from off (or from nothing) to a time, or to a shorter one, would
  * delete data the old file kept, so it waits for the owner. Everything else only hides or keeps more.
