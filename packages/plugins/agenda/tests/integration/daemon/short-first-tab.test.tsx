@@ -88,7 +88,7 @@ const world = async () => {
 
 /** The page of the item, drawn from what the daemon answered. */
 const draw = async (read: Read, over: Parameters<typeof full>[1] = {}): Promise<HTMLElement> => {
-  const machine = askWorld();
+  console.log(`DUMP ${JSON.stringify(read)}`); const machine = askWorld();
   const n = Number(read.id.slice(1));
   machine.daemon.asks[read.id] = full(n, { type: 'agenda', title: 'The map of the garden', ...over });
   machine.daemon.agendas[read.id] = read;
