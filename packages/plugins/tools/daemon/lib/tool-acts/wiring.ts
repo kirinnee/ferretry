@@ -71,12 +71,17 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
     if (wrapped?.real !== real)
       wrapped = {
         real,
-        api: {
-          ...real,
-          registerSource: (source: AskSourceV2): void => {
-            held = source;
+        // A view, not a copy: a spread would drop the methods of an API that is a class, and a method of one must run on the object itself.
+        api: new Proxy(real, {
+          get: (target, name) => {
+            if (name === 'registerSource')
+              return (source: AskSourceV2): void => {
+                held = source;
+              };
+            const member: unknown = Reflect.get(target, name, target);
+            return typeof member === 'function' ? member.bind(target) : member;
           },
-        },
+        }),
       };
     return wrapped.api;
   };

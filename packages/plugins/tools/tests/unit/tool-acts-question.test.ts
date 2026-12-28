@@ -115,7 +115,7 @@ describe('the words of the question', () => {
       for (const [at, file] of files.entries()) {
         // The file's own name stays at the end of its tab, whatever is cut from the middle of the path.
         expect(names[at + 1]?.startsWith(`${String(at + 1)}. `)).toBe(true);
-        expect(names[at + 1]).toContain(file.name.slice(-12));
+        expect(names[at + 1]).toContain(file.name.split('/').pop() ?? file.name);
       }
       for (const named of raise.why.matchAll(/under the tab “([^”]+)”/gu)) expect(names).toContain(named[1] ?? '');
     }
