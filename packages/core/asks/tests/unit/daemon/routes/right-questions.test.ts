@@ -322,6 +322,45 @@ describe('a question for a right keeps its words', () => {
     await untouched(topic, 'board');
   });
 
+  /** An item as the chat card has it: in the list of its ferret, open or closed, and read alone. */
+  const shown = async (id: string): Promise<{ id: string; askVersion?: number }[]> => {
+    const read = async (path: string) =>
+      jsonBody(await older({ method: 'GET', path, headers: device() as never, body: '' }));
+    const list = (await read(`/v1/ferrets/${FERRET}/agenda`)) as {
+      items: { id: string }[];
+      resolved: { id: string }[];
+    };
+    const alone = (await read(`/v1/ferrets/${FERRET}/agenda/${id}`)) as { id: string };
+    return [...[...list.items, ...list.resolved].filter(item => item.id === id), alone];
+  };
+  /** A page of before: it names a version only when the item came with one. */
+  const byOldPage = async (id: string, item: { askVersion?: number } | undefined) =>
+    await byOlder(device(), id, 'Yes', item?.askVersion ?? null);
+
+  test('it is sent with its version from the first one on, open and closed, so a page of before is heard at the first press', async () => {
+    const merge = await mergeQuestion();
+    const seen = await shown(merge);
+    expect(seen.map(item => item.askVersion)).toEqual([1, 1]);
+    expect((await byOldPage(merge, seen[0])).status).toBe(200);
+    // The answer is the item's next version.
+    expect((await shown(merge)).map(item => item.askVersion)).toEqual([2, 2]);
+
+    // What such a page read before the words changed is still no yes to the new ones; what it reads then is.
+    const changed = await mergeQuestion();
+    const [before] = await shown(changed);
+    await plain['its document'](changed, 'git-accounts');
+    expect((await byOldPage(changed, before)).status).toBe(409);
+    await untouched(changed, 'git-accounts');
+    expect((await byOldPage(changed, (await shown(changed))[0])).status).toBe(200);
+  });
+
+  test('every other item still leaves its first version out', async () => {
+    const other = await mergeQuestion('git-accounts', 'other:');
+    for (const item of await shown(other)) expect(item).not.toHaveProperty('askVersion');
+    await plain['its document'](other, 'host');
+    expect((await shown(other)).map(item => item.askVersion)).toEqual([2, 2]);
+  });
+
   test('a no gives nothing, so it needs no version; nor does a yes to any other question', async () => {
     expect((await byOlder(device(), await mergeQuestion(), 'No', null)).status).toBe(200);
     expect((await byOlder(device(), await mergeQuestion('git-accounts', 'other:'), 'Yes', null)).status).toBe(200);
