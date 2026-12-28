@@ -34,6 +34,8 @@ export interface ProjectsConnectAccount {
   readonly panel: (props: ProjectsConnectAccountProps) => unknown;
   /** The provider confirms its public key record through its own client; Projects has no reverse dependency. */
   readonly projectKeyStatus?: (project: string, accounts: readonly string[]) => Promise<ProjectKeyStatus>;
+  /** Drawn under a linked account while Ferretry fetches the `gh` its ferrets need, and when that did not work; nothing once it is here. */
+  readonly ghProgram?: () => unknown;
 }
 
 export type ProjectKeyStatus =

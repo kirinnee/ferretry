@@ -1,5 +1,6 @@
 import type { FencedPath, KernelPorts, RootHandle, RootOpenedBytes } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
+import { oneFileOfZip } from './pinned-zip.ts';
 
 /** One release archive a plugin pins: the exact address, its size in bytes and its SHA-256 (hex). */
 export interface PinnedArchive {
@@ -8,6 +9,10 @@ export interface PinnedArchive {
   readonly sha256: string;
   /** The download IS the program, not an archive: nothing is unpacked, everything else is the same road. */
   readonly bare?: true;
+  /** The archive is a `.zip` (GitHub's `gh` for a Mac): the one member is taken out in the daemon, no `tar` runs. */
+  readonly zip?: true;
+  /** The SHA-256 (hex) of the program itself, where the plugin pins it too: the unpacked file is judged by it before anything may run it. */
+  readonly programSha256?: string;
   /**
    * The only hosts ONE redirect may land on, each compared whole. A release page that hands every download to a file host of its own
    * (GitHub) needs it; without it any redirect is refused. The size and the SHA-256 decide in the end, wherever the bytes came from.
@@ -266,6 +271,9 @@ async function moveMember(root: FileRoot, held: RootOpenedBytes, to: FencedPath,
 
 type InstallOptions = Parameters<typeof installPinnedArchive>[1];
 
+/** The file name of an archive's member, without its folders. */
+const nameOf = (member: string): string => member.slice(member.lastIndexOf('/') + 1);
+
 /**
  * The unpack that keeps the program OUT of the daemon's memory (400 MB for Claude Code; read back through `tar`'s stdout and
  * collected it made the daemon reach 5 GB): `tar` itself writes the one member, from the verified bytes on its stdin, into a new
@@ -280,6 +288,8 @@ async function installThroughDisk(
   options: InstallOptions,
   archive: Uint8Array,
   size: number,
+  /** The program itself, when no `tar` is needed to get it. */
+  whole: Uint8Array | undefined,
 ): Promise<PinnedArchiveOutcome> {
   const { label, member, candidate, pin } = options;
   const refused = { installed: false, sentence: `The ${label} release could not be unpacked.` } as const;
@@ -295,8 +305,8 @@ async function installThroughDisk(
   running.add(stage);
   try {
     await root.makeDirectory(unpackedAt, { mode: 0o700 });
-    const file = `${unpackedAt}/${member}` as FencedPath;
-    if (pin.bare === true) await root.writeBytes(file, archive, { mode: 0o600, exclusive: true });
+    const file = `${unpackedAt}/${whole === undefined ? member : nameOf(member)}` as FencedPath;
+    if (whole !== undefined) await root.writeBytes(file, whole, { mode: 0o600, exclusive: true });
     else {
       const unpacked = await kernel.spawn.runBytes(
         'tar',
@@ -317,9 +327,10 @@ async function installThroughDisk(
     const sha256 = await held?.sha256?.();
     if (held === undefined || sha256 === undefined || (await held.stat()).size !== size) return refused;
     // A bare program's own sum is the pin's: the file on the disk is judged by it before anything may run it.
-    if (pin.bare === true && sha256 !== pin.sha256) return refused;
+    const expected = pin.bare === true ? pin.sha256 : pin.programSha256;
+    if (expected !== undefined && sha256 !== expected) return refused;
     if (candidate !== undefined) {
-      const checked = `${stage}/checked/${member.slice(member.lastIndexOf('/') + 1)}` as FencedPath;
+      const checked = `${stage}/checked/${nameOf(member)}` as FencedPath;
       await moveMember(root, held, checked, sha256);
       const accepted = await candidate.accept(checked).catch(() => false);
       if (!accepted) return { installed: false, sentence: candidate.refusal };
@@ -337,7 +348,7 @@ async function installThroughDisk(
 }
 
 /**
- * The one way a plugin installs a program from a pinned release archive (`.tar.gz`, or the program itself where the pin says
+ * The one way a plugin installs a program from a pinned release archive (`.tar.gz`, a `.zip` where the pin says `zip`, or the program itself where it says
  * `bare`: then no `tar` runs and the verified bytes are written as that one file, not executable yet): download from exactly the pinned URL,
  * check size and SHA-256 BEFORE anything is written, then the system `tar` reads those VERIFIED bytes on its stdin and writes the
  * one named `member` into a new private folder of the plugin's own `downloads` root ({@link installThroughDisk}). The archive is
@@ -377,12 +388,19 @@ export async function installPinnedArchive(
   const { label } = options;
   try {
     const archive = await downloadVerified(kernel, label, options.pin, options.idleMs, options.onBytes);
-    const bare = options.pin.bare === true;
-    const size = bare ? archive.byteLength : await oneRegularFile(kernel, archive, options.member);
+    // Nothing to unpack with `tar`: the download is the program, or a zip, whose one member is taken out here.
+    const untarred = options.pin.bare === true || options.pin.zip === true;
+    const whole =
+      options.pin.zip === true
+        ? await oneFileOfZip(archive, options.member, MAX_MEMBER_BYTES)
+        : untarred
+          ? archive
+          : undefined;
+    const size = untarred ? whole?.byteLength : await oneRegularFile(kernel, archive, options.member);
     if (size === undefined) return { installed: false, sentence: `The ${label} release could not be unpacked.` };
     const root = kernel.roots.root('downloads');
-    if (takesFiles(root)) return await installThroughDisk(kernel, root, options, archive, size);
-    const program = bare ? archive : await unpackToMemory(kernel, archive, options.member);
+    if (takesFiles(root)) return await installThroughDisk(kernel, root, options, archive, size, whole);
+    const program = whole ?? (await unpackToMemory(kernel, archive, options.member));
     if (program === undefined) return { installed: false, sentence: `The ${label} release could not be unpacked.` };
     const { candidate } = options;
     if (candidate !== undefined) {
