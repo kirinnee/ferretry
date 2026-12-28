@@ -272,6 +272,22 @@ describe("TmuxRunner first turn at a pane still exec'ing its launch wrappers", (
     expect(pane.server.submitted).toEqual(['Reply with the single word OK.']);
   });
 
+  it('should not take choom for the harness when the very first look falls on it', async () => {
+    // Arrange
+    const world = tmuxWorld();
+    const started = await world.runner.start(claudeSpec(world.spec));
+    if (!started.ok) throw new Error('the fixture pane did not start');
+    const pane = world.paneOf(started.value.handle);
+    pane.launching.push('choom', 'env');
+
+    // Act
+    const delivered = await world.runner.deliver(started.value.handle, { text: 'Reply with the single word OK.' });
+
+    // Assert
+    expect(delivered).toBeDefined();
+    expect(pane.server.submitted).toEqual(['Reply with the single word OK.']);
+  });
+
   it('should type a Codex first turn once its wrappers and its script interpreter have given way to the harness', async () => {
     // Arrange — measured on a real limited launch: tmux → systemd-run → bash (the installed script) → codex.
     const world = tmuxWorld();
