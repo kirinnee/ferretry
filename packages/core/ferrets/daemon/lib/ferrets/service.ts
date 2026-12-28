@@ -955,12 +955,37 @@ export class FerretsService
         result = failed('failed', DETACHED_LAUNCH_FAILED);
       }
       // A start that did not go on leaves a `starting` record with no pane: settle it as a detached start's failure is.
-      if (!result.ok) await this.finishDetached(id, Promise.resolve(result));
+      if (!result.ok) {
+        // Its words stand only in the waiting request, which goes below: a start refused before its own first write keeps them here.
+        if (queued !== undefined)
+          await this.serial.run(
+            id,
+            async () => await this.keepWaitingWords(id, requestOf(queued), queued.notInWardenTree),
+          );
+        await this.finishDetached(id, Promise.resolve(result));
+      }
       return { left, result };
     } finally {
       this.queuedDecisions.delete(id);
       await line.finish(id);
     }
+  }
+
+  /**
+   * The words of a start that waited and will not run now: written where a start writes them (the assigned task, its files, the stamp), so
+   * a Resume still sends them, once. Only for a ferret that is still waiting to begin: one its launch reached has them there already, and
+   * one somebody stopped was given up. Files that cannot be taken any more leave the words alone. It never changes how the start ends.
+   */
+  private async keepWaitingWords(id: FerretId, request: StartRequest, notInWardenTree?: true): Promise<void> {
+    const record = this.registry.get(id);
+    if (record?.state !== 'starting' || record.handle !== undefined) return;
+    const alone = { prompt: request.prompt, files: [] };
+    const { prompt, files } = await this.openingFor(id, request.prompt, request.options?.initialAttachments).then(
+      opening => (opening.ok ? opening.value : alone),
+      () => alone,
+    );
+    // The start has failed already: words that cannot be written change nothing about that, and its page then promises nothing.
+    await this.sessionStep(record, 'start', prompt, undefined, files, notInWardenTree).catch(() => undefined);
   }
 
   bindRemote(bind: (seat: MachineSeat) => BoundRemote): void {
@@ -1616,6 +1641,7 @@ export class FerretsService
     } catch {
       this.queuedDecisions.delete(record.id);
       await line.finish(record.id);
+      await this.keepWaitingWords(record.id, request, admission.notInWardenTree);
       await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed', explained: QUEUE_UNAVAILABLE }).catch(
         () => undefined,
       );
