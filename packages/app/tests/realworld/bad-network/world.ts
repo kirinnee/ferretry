@@ -94,7 +94,8 @@ export interface World {
   pairTarget(): Promise<{ readonly url: string; readonly fragment: string; readonly code: string }>;
   /** A fresh phone-shaped context. */
   phone(): Promise<{ readonly context: BrowserContext; readonly page: Page }>;
-  adminCall(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }>;
+  /** `ferret`: said by that ferret at the machine, not by the owner. */
+  adminCall(method: string, path: string, body?: unknown, ferret?: string): Promise<{ status: number; text: string }>;
   stop(): Promise<void>;
 }
 

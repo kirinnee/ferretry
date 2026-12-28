@@ -1,0 +1,84 @@
+/**
+ * THE COMMENTS OF A TASK'S DESIGN ON THIS SCREEN. Read again whenever the task moves (an answer of its ferret moves it) and after each thing the
+ * owner does; the last answer stays while it is read. `null`: this machine keeps no comments, and nothing about them is drawn. What could not be
+ * done is a sentence, and the words that were written are never lost for it (they stay in the box that wrote them).
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DesignComment, TaskView } from '../../contract/index.ts';
+import type { CommentAct, CommentDone } from '../lib/board-client.ts';
+import type { DaemonBoardStore } from '../lib/board-store.ts';
+import type { DaemonConnection } from '../lib/machine.ts';
+
+export interface DesignComments {
+  readonly comments: readonly DesignComment[] | null;
+  /** Said once for the last thing that was refused, or that nobody could be told yet. */
+  readonly said: string | null;
+  readonly busy: boolean;
+  readonly act: (act: CommentAct) => Promise<CommentOutcome>;
+}
+
+/**
+ * What became of it. `other`: something else waited there than this window showed, so nothing was changed; the comment is shown as it is now.
+ * `failed`: it could not be done, and `said` holds the sentence.
+ */
+export type CommentOutcome =
+  | { readonly kind: 'done' }
+  | { readonly kind: 'failed' }
+  | { readonly kind: 'other'; readonly why: string; readonly comment: DesignComment | null };
+
+export const useDesignComments = (
+  store: DaemonBoardStore,
+  machine: DaemonConnection,
+  task: Pick<TaskView, 'id' | 'history' | 'lastTouchedAt'>,
+): DesignComments => {
+  const [comments, setComments] = useState<readonly DesignComment[] | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** Only the newest question is answered on screen. */
+  const asked = useRef(0);
+  const read = useCallback(async (): Promise<void> => {
+    asked.current += 1;
+    const mine = asked.current;
+    try {
+      const answer = await store.designComments(machine, task.id);
+      if (mine === asked.current) setComments(answer);
+    } catch (reason) {
+      if (mine === asked.current)
+        setSaid(`The comments could not be read: ${reason instanceof Error ? reason.message : String(reason)}`);
+    }
+  }, [store, machine, task.id]);
+  const stamp = `${task.history.length}:${task.lastTouchedAt ?? ''}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` is what moves when the task does
+  useEffect(() => {
+    void read();
+    return () => {
+      asked.current += 1;
+    };
+  }, [read, stamp]);
+  const act = useCallback(
+    async (wanted: CommentAct): Promise<CommentOutcome> => {
+      setBusy(true);
+      setSaid(null);
+      const answer = await store.commentDesign(machine, task.id, wanted);
+      setBusy(false);
+      if (!answer.ok) {
+        setSaid(answer.error.message);
+        return { kind: 'failed' };
+      }
+      const done = answer.value;
+      // What the machine holds now is on the screen before anybody is told: the reader sees both texts, or what became of the other one.
+      await read();
+      if (done.kind === 'comment' && done.refused !== undefined) {
+        // The box that wrote the words says it beside them; a press that has no box says it at the foot.
+        if (wanted.kind !== 'write') setSaid(done.refused);
+        return { kind: 'other', why: done.refused, comment: done.comment };
+      }
+      setSaid(sentWords(done));
+      return { kind: 'done' };
+    },
+    [store, machine, task.id, read],
+  );
+  return { comments, said, busy, act };
+};
+
+const sentWords = (done: CommentDone): string | null => (done.kind === 'sent' ? (done.next ?? null) : null);

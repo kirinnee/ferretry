@@ -22,6 +22,7 @@ import {
   letterForLetter,
   type TaskView,
 } from '../../contract/index.ts';
+import { useDesignComments } from '../hooks/use-design-comments.ts';
 import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
 import { useStill } from '../hooks/use-still.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
@@ -34,6 +35,7 @@ import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
 import { OlderDesign } from './detail/older-design.tsx';
 import { PagesComing, PagesMissing, PicturesBroken, ReadCount } from './detail/read-count.tsx';
+import { useCommentLayer } from './detail/use-comment-layer.tsx';
 import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
@@ -277,10 +279,15 @@ function DesignReading({
   // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
   // design itself could be read just now.
   const known = unsure === null;
+  const comments = useDesignComments(store, machine, task);
+  const layer = useCommentLayer(
+    comments,
+    design.pages.find(page => page.id === open),
+  );
   // A second tap meant for "Next page" or "Try again" never says the yes, here or in an item, whose buttons move when a short page follows a long
   // one or the last picture makes the page longer: it takes a press only once this view has stood still for a moment.
   const still = useStill(
-    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)} ${String(stands)}`,
+    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)} ${String(stands)} ${String(layer.foot === null)}`,
     APPROVE_SETTLE_MS,
   );
   const whole = known && stands && still && missing.length === 0 && coming === 0;
@@ -345,12 +352,14 @@ function DesignReading({
   giveBack.current = onActions;
   const hostPlace = useCallback((place: HTMLElement | null): void => giveBack.current?.(place), []);
   // The yes, or what holds it, stays in sight while this view's reader reads. Where a later version counts, the line that says so stays there instead.
-  const foot = hosts || (mine && now.version === version && (button !== null || counted || unsure !== null));
+  const foot =
+    hosts ||
+    (mine && now.version === version && (button !== null || counted || unsure !== null || layer.foot !== null));
   return (
     <div className="fy-item-work" data-design={design.state} data-foot={foot ? '' : undefined} data-task={task.id}>
       <WorkDocument
         actions={
-          button === null && !counted && unsure === null && !hosts
+          button === null && !counted && unsure === null && !hosts && layer.foot === null
             ? undefined
             : (go, next) => (
                 <div className="fy-work-doc__yes">
@@ -364,6 +373,7 @@ function DesignReading({
                       </button>
                     </p>
                   )}
+                  {layer.foot}
                   {!foot || all.length < 2 ? null : (
                     // Its place stays on the last page: the yes never moves to where this was just pressed.
                     <button
@@ -388,12 +398,14 @@ function DesignReading({
               )
         }
         before={place.before}
+        beside={layer.beside}
         foot={foot}
         footAlways={hosts}
         headRef={line}
         note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}
         first={first}
+        over={layer.over}
         page={place.page}
         onEnd={onEnd}
         onShown={setLooked}
@@ -405,6 +417,7 @@ function DesignReading({
         task={task.id}
         terms={task.terms}
         title={title}
+        tools={layer.tools}
         version={version}
       >
         {changes === null || open === undefined ? null : (
