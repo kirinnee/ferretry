@@ -141,7 +141,7 @@ describe('the question of a waiting merge', () => {
     // The checks still run: what a Yes does then stands beside it, and goes when they are through.
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-running'));
     expect(facts()?.firstElementChild?.textContent).toContain(
-      'Yes does not wait for the checks: it merges now, unless GitHub requires them.',
+      'Yes merges now, without waiting for the checks, unless GitHub requires them.',
     );
     await interact(() => drawn.at(-1)?.onStands(false, true, 'checks-failed'));
     expect(facts()?.firstElementChild?.textContent).toContain('unless GitHub requires the failed check.');

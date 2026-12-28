@@ -24,7 +24,7 @@ const PULL_LINE = /^- Pull request: ([^\s/]+\/[^\s#]+)#([1-9][0-9]{0,8})$/mu;
  * requires (`--admin`); `gh-runner.ts` refuses both.
  */
 const YES_AND_CHECKS: ReadonlyMap<string, string> = new Map([
-  ['checks-running', 'Yes does not wait for the checks: it merges now, unless GitHub requires them.'],
+  ['checks-running', 'Yes merges now, without waiting for the checks, unless GitHub requires them.'],
   ['checks-failed', 'Yes merges now all the same, unless GitHub requires the failed check.'],
 ]);
 
