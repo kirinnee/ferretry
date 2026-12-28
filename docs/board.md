@@ -1476,6 +1476,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
   nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
   A lead approves only what the model gives the lead; a helper never approves.
+- **The template's remarks are not the plan.** What a template says to its writer under a heading (`<!-- … -->`) is taken out when a plan is
+  handed in, before the version is made (`withoutTemplateRemarks`): only a line that is the template's own, letter for letter. Every other
+  remark stays, and the reader sees it, because what is approved is shown whole.
 - **Once per topic, and not before the second plan.** "Ask me every time" is the default and needs no question, so the first plan of a topic comes
   to the owner as that one yes alone, and starting work asks nothing. After the owner's yes to a SECOND plan that needed him (another task
   of the topic whose plan the owner already said yes to exists: a new version of the same task's plan is no second plan, and a finished or
