@@ -10,6 +10,7 @@ import {
   MAX_TEXT,
   type IssueDetail,
   type IssueLabel,
+  type IssueState,
   type IssueSummary,
   type RepoRef,
 } from '../../../contract/index.ts';
@@ -25,6 +26,7 @@ const RawIssue = z.looseObject({
   title: z.string(),
   user: Login.nullish(),
   state: z.string(),
+  state_reason: z.string().nullish(),
   labels: z.array(z.unknown()).default([]),
   assignees: z.array(z.unknown()).default([]),
   comments: z.number().int().nonnegative().default(0),
@@ -92,10 +94,26 @@ export function mapSummary(raw: unknown, repo: RepoRef, cards: ReadonlyMap<strin
   };
 }
 
-/** One issue with its body (the body as written, bounded). */
+/** GitHub's state and its reason as one word; a state it has not named before is not guessed at. */
+function stateOf(state: unknown, reason: unknown): IssueState | undefined {
+  if (state === 'open') return 'open';
+  if (state !== 'closed') return undefined;
+  return reason === 'not_planned' ? 'not-planned' : reason === 'duplicate' ? 'duplicate' : 'closed';
+}
+
+/** One issue with its body (the body as written, bounded) and whether it is still open. */
 export function mapDetail(raw: unknown, repo: RepoRef, cards: ReadonlyMap<string, string>): IssueDetail | undefined {
   const summary = mapSummary(raw, repo, cards);
   if (summary === undefined) return undefined;
-  const body = (raw as { body?: unknown }).body;
-  return { ...summary, body: typeof body === 'string' ? clip(body, MAX_TEXT) : '' };
+  const {
+    body,
+    state: named,
+    state_reason: reason,
+  } = raw as { body?: unknown; state?: unknown; state_reason?: unknown };
+  const state = stateOf(named, reason);
+  return {
+    ...summary,
+    ...(state === undefined ? {} : { state }),
+    body: typeof body === 'string' ? clip(body, MAX_TEXT) : '',
+  };
 }

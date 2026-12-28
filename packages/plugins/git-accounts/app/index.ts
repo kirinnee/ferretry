@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import manifest from '../manifest.ts';
 import { ConnectPanel } from './features/connect/connect-panel.tsx';
 import { createSignedOutPanel } from './features/home/signed-out-panel.tsx';
+import { createLeavesPanel } from './features/leaves/leaves.tsx';
 import { accountsTab, githubTab } from './surfaces.tsx';
 import { projectKeyStatus } from './lib/project-key-status.ts';
 
@@ -24,7 +25,7 @@ export default provideToShell(
   implementApp(manifest, {
     build: ({ client }) => ({
       settings: { accounts: accountsTab(client), github: githubTab(client) },
-      panels: { 'signed-out': createSignedOutPanel(client) },
+      panels: { 'signed-out': createSignedOutPanel(client), 'gh-leaves': createLeavesPanel(client) },
     }),
   }),
   {

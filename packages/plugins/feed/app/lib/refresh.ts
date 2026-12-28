@@ -1,5 +1,5 @@
 /**
- * What the Updates & models panel does and says, apart from drawing it: pressing Refresh, and the words for the last read.
+ * What the Model list panel does and says, apart from drawing it: pressing Refresh, and the words for the last read.
  * Pure over a client, so a test hands in its own.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';

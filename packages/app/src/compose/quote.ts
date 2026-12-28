@@ -234,6 +234,11 @@ export interface ComposerQuoteTarget extends DaemonFerretScope {
    * `note` is a short line the box shows beside the draft until the person edits it (who put those words there).
    */
   readonly replaceDraft: (next: string, options?: ReplaceDraftOptions) => void;
+  /**
+   * Puts files into the box the way a paste does: as tiles the person can take out, under the box's own limits, sent by nobody but the
+   * person. Absent: this box takes no files.
+   */
+  readonly addFiles?: (files: readonly File[]) => void;
 }
 
 const targets = new Map<string, ComposerQuoteTarget>();
