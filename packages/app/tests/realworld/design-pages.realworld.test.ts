@@ -5,7 +5,8 @@
  * - from the press to the first page on screen, and until the last page can be searched: the two numbers are printed;
  * - the search finds the word that stands only on the last page;
  * - two windows press Approve on one version: one yes counts, the other window says how it stands;
- * - a page read to its end on the phone counts as read on the other window.
+ * - a page read to its end on the phone counts as read on the other window;
+ * - in its agenda item the answers stand once, at the foot of the pages, in sight while they are read.
  *
  * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
  */
@@ -340,6 +341,69 @@ test('what was read on the phone is read on the computer', async () => {
   expect(await list.innerText()).not.toContain('new');
   await desk.getByRole('button', { name: 'You have read 1 of 40 pages.' }).waitFor();
   await shot(desk, 'list-1280');
+});
+
+test('in its item the answers stay in sight while the pages are read', async () => {
+  type Row = { id?: string; title?: string; state?: string };
+  const rowsIn = (value: unknown): readonly Row[] =>
+    typeof value !== 'object' || value === null ? [] : [value as Row, ...Object.values(value).flatMap(rowsIn)];
+  const item = async (): Promise<string | undefined> =>
+    rowsIn(await call('GET', '/v1/agenda/asks')).find(
+      row => row.title === 'Approve the design: Water the garden' && row.state === 'open',
+    )?.id;
+  for (let wait = 0; wait < 40 && (await item()) === undefined; wait += 1) await sleep(500);
+  const id = (await item()) ?? '';
+  expect(id).toMatch(/^A[0-9]+$/u);
+  const itemUrl = `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${LEAD_FERRET}/${id}`;
+  for (const { page } of windows) {
+    const width = page.viewportSize()?.width ?? 0;
+    await page.goto(itemUrl);
+    // A machine nobody set up offers its setup once, on every page but a task's.
+    const skip = page.getByRole('button', { name: 'Skip for now' });
+    const answers = page.locator('[data-ask-at-foot]');
+    await skip.or(answers).first().waitFor({ timeout: 90_000 });
+    if (await skip.isVisible()) {
+      await skip.click();
+      await skip.waitFor({ state: 'detached' });
+      // The machine is told of the skip: only then does it offer no setup on the next page.
+      await sleep(3_000);
+      await page.goto(itemUrl);
+    }
+    await answers.waitFor({ timeout: 90_000 }).catch(async (error: unknown) => {
+      await shot(page, `no-item-${width}`);
+      throw error;
+    });
+    const approve = page.locator('[data-answer="approve"]');
+    expect(await approve.count(), 'Approve stands once').toBe(1);
+    await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    /** Nothing lies over it: what is at its middle is the button itself. */
+    const free = async (what: string): Promise<void> => {
+      const box = await approve.boundingBox();
+      expect((box?.y ?? 9_999) + (box?.height ?? 0), `Approve is in sight at ${width}, ${what}`).toBeLessThanOrEqual(
+        page.viewportSize()?.height ?? 0,
+      );
+      expect(
+        await approve.evaluate(button => {
+          const { x, y, width: wide, height } = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(x + wide / 2, y + height / 2));
+        }),
+        `nothing lies over Approve at ${width}, ${what}`,
+      ).toBe(true);
+    };
+    for (const line of [6, 18, 30]) {
+      await page
+        .locator('[data-doc-page="bed-1"]')
+        .getByText(`Line ${line} of bed 1: it is watered before sunrise.`)
+        .evaluate(each => each.scrollIntoView({ block: 'center' }));
+      await free(`line ${line}`);
+      if (line === 18) await shot(page, `item-${width}`);
+    }
+    // What a press asks for stands over the answers, and they stay in sight with it.
+    await page.locator('[data-answer="change"]').click();
+    await page.locator('[data-ask-at-foot] textarea').waitFor();
+    await free('with words to write');
+    await shot(page, `item-change-${width}`);
+  }
 });
 
 test('Approve in two windows at once: one yes counts, and both say that it is approved', async () => {
