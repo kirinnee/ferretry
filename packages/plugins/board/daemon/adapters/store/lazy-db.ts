@@ -119,6 +119,18 @@ export function lazyBoardDb(ports: {
     if (answer.ok || NOT_MADE.has(answer.error.kind)) silentSince = undefined;
     return answer;
   };
+  /** When a try last ran out: a silence that nobody asked about for longer than the wait is over, not carried on (a lid closed for hours). */
+  let lastRanOutAt: number | undefined;
+  /** Whether a read is the one that asks the thread again during this silence. */
+  let prober = false;
+  /** A try ran out (or found the queue full): the shared wait begins at the first of them, and begins anew when the last one is older than itself. */
+  const silenceBegins = (began: number): void => {
+    const now = ports.clock.nowMs();
+    if (silentSince !== undefined && (lastRanOutAt === undefined || now - lastRanOutAt > SILENT_WRITE_MS))
+      silentSince = undefined;
+    silentSince = Math.min(silentSince ?? began, began);
+    lastRanOutAt = now;
+  };
   /** How much of the shared wait is left for a call that began at `began`. */
   const silentLeft = (began: number): number => {
     const now = ports.clock.nowMs();
@@ -126,10 +138,14 @@ export function lazyBoardDb(ports: {
     if (silentSince !== undefined && silentSince > now) silentSince = now;
     return (silentSince ?? began) + SILENT_WRITE_MS - now;
   };
+  /** An answer that says the thread did not answer in time, or had no place left for the call: neither says that anything was done. */
+  const unanswered = (failure: DbFailure): boolean => failure.kind === 'timeout' || failure.kind === 'busy';
   /**
    * A read that got no answer is asked again for the same wait a write has, so the reads that stand before a save (the task, the comments) do not give
    * up after 2 s while the write behind them would have waited 15 s: a save refused at once with "cannot be read" was one of these. A read changes
-   * nothing, so asking again is always safe.
+   * nothing, so asking again is always safe. A call that waited out its time keeps its place in the thread's queue until the thread answers, and a
+   * full queue refuses every call, a save too: so during a silence ONE read asks again, and the others wait to be told the thread is back. A call
+   * that found the queue full was never sent, and is asked again like one that ran out.
    */
   const asked = async <T>(
     run: (options: CallOptions | undefined) => Promise<DbResult<T>>,
@@ -137,19 +153,34 @@ export function lazyBoardDb(ports: {
   ): Promise<DbResult<T>> => {
     const began = ports.clock.nowMs();
     const first = heard(await run(options));
-    if (first.ok || first.error.kind !== 'timeout') return first;
-    silentSince = Math.min(silentSince ?? began, began);
-    for (;;) {
-      const left = silentLeft(began);
-      if (left <= WRITE_AGAIN_MS) return first;
-      await ports.clock.sleep(milliseconds(WRITE_AGAIN_MS));
-      const again = heard(
-        await run({
-          ...options,
-          deadlineMs: Math.min(options?.deadlineMs ?? DB_LIMITS.deadlineMs, left - WRITE_AGAIN_MS),
-        }),
-      );
-      if (again.ok || again.error.kind !== 'timeout') return again;
+    if (first.ok || !unanswered(first.error)) return first;
+    silenceBegins(began);
+    let unsure = first.error.kind === 'timeout';
+    let probing = false;
+    try {
+      for (;;) {
+        const left = silentLeft(began);
+        if (left <= WRITE_AGAIN_MS) return unsure ? err({ kind: 'timeout' } as const) : first;
+        await ports.clock.sleep(milliseconds(WRITE_AGAIN_MS));
+        if (silentSince !== undefined && !probing) {
+          if (prober) continue;
+          prober = true;
+          probing = true;
+        }
+        const again = heard(
+          await run({
+            ...options,
+            deadlineMs: Math.min(options?.deadlineMs ?? DB_LIMITS.deadlineMs, left - WRITE_AGAIN_MS),
+          }),
+        );
+        if (again.ok || !unanswered(again.error)) return again;
+        if (again.error.kind === 'timeout') {
+          unsure = true;
+          lastRanOutAt = ports.clock.nowMs();
+        }
+      }
+    } finally {
+      if (probing) prober = false;
     }
   };
   /**
@@ -157,7 +188,8 @@ export function lazyBoardDb(ports: {
    * file's own transaction, so it is made once. Found there WITH THIS WRITE'S OWN RESULT after our try without an answer, it is ours and told as made.
    * Any other is told as found, a first try's too: two writes of the board that moved from one version have the same id, and the other one may have
    * been made late by a thread that was stuck. (An answer found there names no statements: the design store then takes no loose file away, and
-   * retention counts none moved; both do it at their next pass.) Still open when the time is over: `timeout`, which says that nobody knows.
+   * retention counts none moved; both do it at their next pass.) Still open when the time is over: `timeout`, which says that nobody knows. A try that
+   * found the queue full was never sent: it is asked again, and the answer is `busy` (surely not made) only when no try ran out.
    */
   const written = async (mutation: Mutation, options?: CallOptions): Promise<DbResult<MutationAnswer>> => {
     const once = async (within?: number): Promise<DbResult<MutationAnswer>> => {
@@ -169,11 +201,12 @@ export function lazyBoardDb(ports: {
     };
     const began = ports.clock.nowMs();
     const first = await once();
-    if (first.ok || first.error.kind !== 'timeout') return first;
-    silentSince = Math.min(silentSince ?? began, began);
+    if (first.ok || !unanswered(first.error)) return first;
+    silenceBegins(began);
+    let unsure = first.error.kind === 'timeout';
     for (;;) {
       const left = silentLeft(began);
-      if (left <= WRITE_AGAIN_MS) return first;
+      if (left <= WRITE_AGAIN_MS) return unsure ? err({ kind: 'timeout' } as const) : first;
       await ports.clock.sleep(milliseconds(WRITE_AGAIN_MS));
       const again = await once(Math.min(DB_LIMITS.deadlineMs, left - WRITE_AGAIN_MS));
       if (again.ok)
@@ -181,6 +214,10 @@ export function lazyBoardDb(ports: {
           ? { ok: true, value: { ...again.value, replayed: false } }
           : again;
       if (NOT_MADE.has(again.error.kind)) return again;
+      if (again.error.kind === 'timeout') {
+        unsure = true;
+        lastRanOutAt = ports.clock.nowMs();
+      }
     }
   };
   return {

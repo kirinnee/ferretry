@@ -65,7 +65,7 @@ export const useDesignComments = (
       const answer = await store.commentDesign(machine, task.id, wanted);
       setBusy(false);
       if (!answer.ok) {
-        const why = refusalWords(answer.error);
+        const why = refusalWords(answer.error, wanted.kind);
         setSaid(why);
         return { kind: 'failed', why };
       }
@@ -86,12 +86,17 @@ export const useDesignComments = (
 };
 
 /**
- * What is said when the machine did not take a comment. A write that got no answer is "not sure" and says so (it may be saved). One the machine
- * refused (it could not be reached, its store was busy) was not made: the person is told that nothing was saved and that the words are kept in their box.
+ * What is said when the machine did not take a comment. A write that got no answer is "not sure" and says so (it may be saved). For a new comment, a
+ * write-back and a take-away, which are ONE write after reads, a refusal means nothing was written: the person is told that nothing was saved and that
+ * the words are kept in their box. A settle and a send do something before the step that can fail (the comment is settled before its line is written on
+ * the task; the ferret is told before the comment is marked sent), so after a refusal nobody can say that nothing was done: they keep the machine's
+ * word that it is not sure.
  */
-export const refusalWords = (error: BoardWriteError): string =>
-  error.message === BOARD_UNSURE_MESSAGE || error.status !== 503
-    ? error.message
+export const refusalWords = (error: BoardWriteError, act: CommentAct['kind'] = 'say'): string => {
+  if (error.message === BOARD_UNSURE_MESSAGE || error.status !== 503) return error.message;
+  return act === 'settle' || act === 'send'
+    ? 'It is not sure whether this was done. Look before you press again.'
     : `Nothing was saved, and your words are kept here: ${error.message}`;
+};
 
 const sentWords = (done: CommentDone): string | null => (done.kind === 'sent' ? (done.next ?? null) : null);
