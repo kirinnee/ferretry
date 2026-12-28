@@ -147,6 +147,7 @@ export default definePlugin({
         capability: cap('fleet', 'use'),
         noStore: true,
         audit: { skip: 'a launch file asks before it starts; it writes what the configuration already says' },
+        naturallyIdempotent: 'it writes what the configuration says; asked again, a home that stands is left as it is',
         guard: { none: 'one word, or a sentence that names a runtime and a login; no pane text' },
       }),
       route('POST /v1/runtimes/proposals', {

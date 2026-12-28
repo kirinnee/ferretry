@@ -149,8 +149,9 @@ describe('a gateway of a profile that is not used', () => {
       Array.from({ length: 80 }, (_one, at) => row(`${'long-'.repeat(12)}${String(at)}`, at === 0 ? LEFT : ADDRESS)),
     );
     const [open] = (await asks.find({ state: ['open'] })).rows;
-    expect(open?.title).toBe('The gateways of 80 profiles are not used');
-    const lines = (await asks.show(open?.id ?? ''))?.context?.split('\n') ?? [];
+    if (open === undefined) throw new Error('no notice');
+    expect(open.title).toBe('The gateways of 80 profiles are not used');
+    const lines = (await asks.show(open.id))?.context?.split('\n') ?? [];
     expect(lines.at(-1)).toBe('…');
     for (const line of lines.slice(0, -1)) expect(line).toEndWith('.');
     // Put right: it goes, and a second look finds nothing to close.
