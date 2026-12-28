@@ -1,0 +1,218 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { ReactNode } from 'react';
+import { PENDING_PROSE_ATTRIBUTE } from '../../../src/prose/pending-prose.ts';
+import { holdsAll, type LiveOnPage, plainOf, ShownWhole, signsOf } from '../../../src/prose/shown-whole.tsx';
+import { interact, type Mounted, mount } from '../../support/dom.ts';
+
+/** WHAT IS APPROVED IS SHOWN WHOLE, looked at on the page itself. Made-up words. */
+
+let view: Mounted | null = null;
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+});
+
+const look = async (written: string, page: ReactNode, live?: LiveOnPage) => {
+  const said: boolean[] = [];
+  const tree = (text: string, drawn: ReactNode) => (
+    <ShownWhole
+      onShown={whole => said.push(whole)}
+      plain={`plain ${text}`}
+      written={text}
+      {...(live === undefined ? {} : { live })}
+    >
+      {drawn}
+    </ShownWhole>
+  );
+  const mounted = await mount(tree(written, page));
+  view = mounted;
+  const box = () => mounted.container.querySelector('[data-shown-whole]') as HTMLElement;
+  return {
+    said,
+    box,
+    as: () => box().dataset.shownWhole,
+    again: (text: string, drawn: ReactNode) => mounted.render(tree(text, drawn)),
+  };
+};
+
+describe('the signs a page must show', () => {
+  it('are those of the text, without the marks a page draws as a shape', () => {
+    for (const [written, signs] of [
+      ['# The shed', 'Theshed'],
+      ['> - 1. **Paint** `moss_*green`', 'Paintmoss_*green'],
+      ['a \\*b\\* &lt;i> &amp;amp; <https://a.example/x_y>', 'a*b*<i>&amp;https://a.example/x_y'],
+      ['| a | b \\| c |', 'ab|c'],
+      ['|---|:-:|', ''],
+      ['---', ''],
+      ['``a`b`` `c', 'a`b`c'],
+      ['~~~ts\n# a \\*\n~~\n~~~\n# b', '#a\\*~~b'],
+      ['```a`b', '```a`b'],
+      ['#nohead -', '#nohead-'],
+    ] as const)
+      expect(signsOf(written).replaceAll(/\s/gu, '')).toBe(signs);
+  });
+
+  it('must all stand there, in their order', () => {
+    expect(holdsAll('a b\nc', 'a - b, c!')).toBe(true);
+    expect(holdsAll('a b c', 'a c b')).toBe(false);
+    expect(holdsAll('aa', 'a')).toBe(false);
+  });
+});
+
+it('a text written for the page is read back by its letters', () => {
+  const page = [
+    '> - 1. **Paint** `moss_*green` |',
+    '---',
+    'a \\*b &lt;i> &amp;amp; <https://a.example/x_y>',
+    '~~~ts',
+    '# a \\*',
+    '~~~',
+  ];
+  expect(plainOf(page.join('\n'))).toBe(
+    ['> - 1. **Paint** `moss_*green` |', '---', 'a *b <i> &amp; https://a.example/x_y', '~~~ts', '# a \\*', '~~~'].join(
+      '\n',
+    ),
+  );
+});
+
+describe('a text with a yes beside it, looked at where it stands', () => {
+  it('is whole when every sign stands there', async () => {
+    const { said, as, box } = await look('# Dig\n\nthe *bed*', <p>Dig the *bed* twice</p>);
+    expect(as()).toBe('page');
+    expect(box().textContent).toBe('Dig the *bed* twice');
+    expect(said).toEqual([true]);
+  });
+
+  it('is not looked at while it is still being read, and the yes waits', async () => {
+    const { said, as, box, again } = await look('the bed', <p {...{ [PENDING_PROSE_ATTRIBUTE]: '' }}>the</p>);
+    expect(said).toEqual([false]);
+    expect(as()).toBe('page');
+    await again('the bed', <p>the bed</p>);
+    await interact(() => Promise.resolve());
+    expect(said).toEqual([false, true]);
+    expect(box().textContent).toBe('the bed');
+  });
+
+  it('stands there as plain code when a sign is missing, and that is whole; another text is tried as a page again', async () => {
+    const { said, as, box, again } = await look('the bed and the peas', <p>the bed</p>);
+    expect(as()).toBe('code');
+    expect(box().querySelector('pre')?.textContent).toBe('plain the bed and the peas');
+    expect(said).toEqual([false, true]);
+    await again('the leek', <p>the leek</p>);
+    expect(as()).toBe('page');
+    expect(said.at(-1)).toBe(true);
+  });
+
+  it('reads the plain text back from the page’s when none is given', async () => {
+    view = await mount(<ShownWhole written="the &lt;b>">the</ShownWhole>);
+    expect(view.container.querySelector('pre')?.textContent).toBe('the <b>');
+  });
+
+  it('is looked at again when a word of it goes', async () => {
+    const { as, box, said } = await look('the bed', <p>the bed</p>);
+    await interact(() => {
+      (box().querySelector('p') as HTMLElement).firstChild!.nodeValue = 'the';
+    });
+    await interact(() => Promise.resolve());
+    expect(as()).toBe('code');
+    expect(said).toEqual([true, false, true]);
+  });
+
+  it('shows where every link leads, and draws no picture nobody named', async () => {
+    const page = (address: string, words: string) => <a href={address}>{words}</a>;
+    for (const [address, words] of [
+      ['https://a.example/x', 'https://a.example/x'],
+      ['https://a.example/%C3%A4', 'https://a.example/ä'],
+      ['http://www.a.example', 'www.a.example'],
+      ['mailto:me@a.example', 'me@a.example'],
+      ['#dig', 'x'],
+      ['https://a.example/%', 'https://a.example/%'],
+    ] as const) {
+      expect((await look('x', <p>x {page(address, words)}</p>)).as()).toBe('page');
+      await view?.unmount();
+    }
+    expect((await look('x', <p>{page('https://b.example', 'x')}</p>)).as()).toBe('code');
+    await view?.unmount();
+    expect(
+      (
+        await look(
+          'x',
+          <p>
+            x <img alt="" src="https://b.example/i.png" />
+          </p>,
+        )
+      ).as(),
+    ).toBe('code');
+    await view?.unmount();
+    const live: LiveOnPage = { link: address => address === '/rain', picture: address => address === '/bed.png' };
+    const named = (
+      <p>
+        {page('/rain', 'x')}
+        <img alt="" src="/bed.png" />
+      </p>
+    );
+    expect((await look('x', named, live)).as()).toBe('page');
+    await view?.unmount();
+    // A reference of ours keeps its words, which are signs of the text.
+    expect(
+      (
+        await look(
+          '&amp;F1',
+          <a data-fy-reference="task:F1" href="/t/F1">
+            {'&F1'}
+          </a>,
+        )
+      ).as(),
+    ).toBe('page');
+  });
+
+  it('counts no word that is out of sight, none of a button, and leaves out the meaning of a term', async () => {
+    expect(
+      (
+        await look(
+          'the peas',
+          <p>
+            the <span hidden>peas</span>
+          </p>,
+        )
+      ).as(),
+    ).toBe('code');
+    await view?.unmount();
+    expect(
+      (
+        await look(
+          'the peas',
+          <p>
+            the <button type="button">peas</button>
+          </p>,
+        )
+      ).as(),
+    ).toBe('code');
+    await view?.unmount();
+    const term = (
+      <p>
+        the{' '}
+        <span data-fy-term="peas">
+          <button type="button">peas</button>
+          <span data-card-term-tip="peas">
+            <a href="https://b.example">more</a>
+          </span>
+        </span>
+      </p>
+    );
+    expect((await look('the peas', term)).as()).toBe('page');
+  });
+
+  it('says nothing of a page that is itself out of sight', async () => {
+    const said: boolean[] = [];
+    view = await mount(
+      <div hidden>
+        <ShownWhole onShown={whole => said.push(whole)} plain="x" written="the peas">
+          the
+        </ShownWhole>
+      </div>,
+    );
+    expect(said).toEqual([false]);
+    expect(view.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
+  });
+});

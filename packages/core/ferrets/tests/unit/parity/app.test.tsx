@@ -226,10 +226,13 @@ describe('the Actions panel in the ferret menu', () => {
       { id: 'restart', label: 'Restart CLI' },
       { id: 'stop', label: 'Stop ferret…' },
     ]);
-    // A destructive row asks inside the menu, and the menu stays open (no modal).
+    // A row that interrupts asks inside the menu, and the menu stays open. Stop asks in a window of its own (owner, 27 Dec 2026).
+    await click(menu, '[data-ferret-action-item="restart"]');
+    expect(menu.querySelector('[data-menu-confirm="restart"]')).not.toBeNull();
     await click(menu, '[data-ferret-action-item="stop"]');
-    expect(menu.textContent).toContain('Stop Hadi?');
-    expect(menu.querySelector('[data-menu-confirm-yes]')?.textContent).toBe('Stop ferret');
+    const asks = must(document.querySelector<HTMLElement>('[role="dialog"]'), 'the stop window');
+    expect(asks.textContent).toContain('Stop Hadi?');
+    expect(asks.querySelector('[data-stop-only]')?.textContent).toBe('Stop ferret');
   });
 });
 

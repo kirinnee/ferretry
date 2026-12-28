@@ -49,6 +49,26 @@ describe('what the page says', () => {
     expect(drawn()).toEqual([]);
   });
 
+  it('holds one button that leaves the line where it is, and leaves by its own time', async () => {
+    clock = installManualClock();
+    let pressed = 0;
+    mounted = await mount(<PageLines />);
+    await interact(() =>
+      pageLines.say(
+        { daemon: 'dm1', act: 'close' },
+        { kind: 'answer', says: 'Closed.', leavesAfterMs: 500, press: { label: 'Undo', run: () => (pressed += 1) } },
+      ),
+    );
+    const undo = must(region().querySelector<HTMLElement>('[data-page-line-press]'), 'the button');
+    expect(undo.textContent).toBe('Undo');
+    await interact(() => undo.click());
+    expect(pressed).toBe(1);
+    await interact(() => clock?.advance(499));
+    expect(drawn()).toEqual(['Closed.']);
+    await interact(() => clock?.advance(1));
+    expect(drawn()).toEqual([]);
+  });
+
   it('has one line for one act on one ferret, the newest on top', async () => {
     mounted = await mount(<PageLines />);
     await interact(() => {
