@@ -27,7 +27,7 @@ export function HeldDecideLine({
     >
       <p className="m-0 min-w-0 flex-1 text-cell leading-base text-muted">
         {words}
-        {onDecide === undefined ? '. It is in Requests.' : ''}
+        {onDecide === undefined ? '. It is not in Requests yet.' : ''}
       </p>
       {onDecide === undefined ? null : (
         <Button className="min-h-[44px]" data-held-decide-button="" disabled={busy} onClick={onDecide} type="button">
