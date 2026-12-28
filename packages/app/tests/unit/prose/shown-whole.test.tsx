@@ -104,8 +104,14 @@ describe('a text with a yes beside it, looked at where it stands', () => {
   });
 
   it('reads the plain text back from the page’s when none is given', async () => {
-    view = await mount(<ShownWhole written="the &lt;b>">the</ShownWhole>);
+    view = await mount(<ShownWhole written={'the &lt;b>'}>the</ShownWhole>);
     expect(view.container.querySelector('pre')?.textContent).toBe('the <b>');
+  });
+
+  it('is not whole while a sign of it is one that nobody sees: the code says it by its number', async () => {
+    const { as, box } = await look('1\uFE01 bed', <p>{'1\uFE01 bed'}</p>);
+    expect(as()).toBe('code');
+    expect(box().querySelector('pre')?.textContent).toBe('plain 1<U+FE01> bed');
   });
 
   it('is looked at again when a word of it goes', async () => {

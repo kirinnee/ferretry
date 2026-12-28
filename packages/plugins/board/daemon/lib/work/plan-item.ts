@@ -7,10 +7,10 @@
  */
 
 import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
+import { everySignSeen } from '@ferretry/std';
 import {
   type ApprovalReason,
   asWritten,
-  everySignSeen,
   longerThanAny,
   newDecisionsIn,
   type OpenedCode,

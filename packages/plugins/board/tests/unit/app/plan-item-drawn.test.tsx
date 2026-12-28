@@ -88,9 +88,7 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
       now={Date.parse('2026-08-01T10:00:00.000Z')}
       onClose={() => undefined}
       onNavigate={() => undefined}
-      phone
       projectName={id => id}
-      siblings={[]}
       store={store}
       taskId="F1"
     />,
@@ -104,8 +102,20 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     expect(yes()?.textContent).toContain('Approve version 2');
     expect(drawn.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
     expect(yes()?.disabled).toBe(false);
+    // While the text is still being read again the button takes no press.
+    const words = drawn.container.querySelector('[data-shown-whole] p');
+    await interact(() => words?.setAttribute('data-fy-hm-pending', ''));
+    await interact(() => flush());
+    expect(yes()?.disabled).toBe(true);
+    await interact(() => words?.removeAttribute('data-fy-hm-pending'));
+    await interact(() => flush());
+    expect(yes()?.disabled).toBe(false);
+    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
+      expect(read()).toContain(each);
+    expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
+    expect(drawn.container.querySelector('table')).not.toBeNull();
     // A sign that goes from the page takes the page with it: the whole text stands there as plain code, and THAT is what the yes is for.
-    await interact(() => drawn.container.querySelector('[data-shown-whole] h1')?.remove());
+    await interact(() => drawn.container.querySelector('[data-shown-whole] :is(h1, h2, h3, h4)')?.remove());
     await settleUntil(
       () => drawn.container.querySelector('[data-shown-whole="code"]') !== null,
       'the code stands',
@@ -113,10 +123,6 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     );
     expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(markdown);
     expect(yes()?.disabled).toBe(false);
-    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
-      expect(read()).toContain(each);
-    expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
-    expect(drawn.container.querySelector('table')).not.toBeNull();
     await drawn.unmount();
     view = null;
   }
@@ -141,9 +147,7 @@ it('should hold the yes to a plan whose text is not on this read', async () => {
       now={Date.parse('2026-08-01T10:00:00.000Z')}
       onClose={() => undefined}
       onNavigate={() => undefined}
-      phone
       projectName={id => id}
-      siblings={[]}
       store={store}
       taskId="F1"
     />,
