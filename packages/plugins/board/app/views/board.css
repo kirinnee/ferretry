@@ -1743,16 +1743,12 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
-/* The spec gate on a Decisions row (`agenda.decision-action`): the version it waits on, then the button of the task page. */
+/* The spec gate on a Decisions row (`agenda.decision-action`): the version it waits on, then the way to that plan. */
 .fy-board-spec-gate {
   display: flex;
   flex-direction: column;
   gap: var(--gap-xs);
   min-width: 0;
-}
-/* On the row the button spans the width the agenda's own answers do (the task page's stays at its own width). */
-.fy-board-spec-gate .fy-work-approve {
-  align-items: stretch;
 }
 
 /* The spec and the cards of an item (`agenda.item-work`): one column, the sections of the spec with a tag where they changed. */
@@ -1785,6 +1781,15 @@
   align-items: center;
   gap: var(--gap-xs) var(--gap-sm);
   color: inherit;
+}
+/* One line stays at the foot. Where the yes does (`work-detail.css`), a draft that is newer is said after the text. */
+.fy-item-work[data-foot] {
+  container-type: inline-size;
+}
+@container (max-width: 639.98px) {
+  .fy-item-work[data-foot] .fy-item-work__newer {
+    position: static;
+  }
 }
 .fy-item-work__approve-wait {
   min-height: 44px;

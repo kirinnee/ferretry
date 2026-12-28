@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, pressKey, settleUntil } from '@ferretry/app/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { foldCrumbs } from '../../../app/features/folder-explorer/folder-bar.tsx';
 import { FolderPicker } from '../../../app/features/folder-explorer/folder-picker.tsx';
 import { WhereFolder } from '../../../app/views/new-ferret-where-folder.tsx';
@@ -798,7 +799,7 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
-  it('another name of the open broad folder goes on with the first press', async () => {
+  it('another name of the open broad folder warns on the first press too (nothing was shown before it), then goes on', async () => {
     const chosen: string[] = [];
     const mounted = await open(
       [],
@@ -813,6 +814,17 @@ describe('FolderExplorer bar', () => {
     await toText(mounted);
     await type(mounted, '/links/home');
     await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen).toEqual([]);
+    expect(mounted.container.querySelector('[data-explorer-broad]')).not.toBeNull();
+    const realNow = Date.now;
+    Date.now = () => realNow() + 1_000;
+    try {
+      await press(button(mounted, 'Use this folder'));
+    } finally {
+      Date.now = realNow;
+    }
     await settle();
     await settle();
     expect(chosen).toEqual(['/home/k']);
@@ -937,19 +949,53 @@ describe('FolderExplorer bar', () => {
 describe('FolderExplorer: the broad-root warning (F6061 U4)', () => {
   const broadListing = (call: Call) => ({ ...listingFor(call), broad: true as const });
 
-  it('warns when the open folder is a broad root, with the one shared sentence, and not for an ordinary folder', async () => {
+  it('warns when a broad root is CHOSEN (not on arrival), with the one shared sentence, and not for an ordinary folder', async () => {
     explorerViewPreference.write('auto');
-    const mounted = await open([], {
-      [LIST]: (call: Call) => ((call.query?.path ?? '/home/k') === '/home/k' ? broadListing(call) : listingFor(call)),
-    });
+    const chosen: string[] = [];
+    const mounted = await open(
+      [],
+      {
+        [LIST]: (call: Call) => ((call.query?.path ?? '/home/k') === '/home/k' ? broadListing(call) : listingFor(call)),
+      },
+      path => chosen.push(path),
+    );
+    // The window opens on the home folder, where everybody starts: no amber warning before anything was chosen.
+    expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen, 'the first press only warns').toEqual([]);
     expect(must(mounted.container.querySelector('[data-explorer-broad]'), 'the warning').textContent).toContain(
       BROAD_ROOT_WARNING,
     );
-    expect(mounted.container.querySelector('[data-explorer-broad]')?.getAttribute('role')).toBe('status');
+    expect(mounted.container.querySelector('[data-explorer-broad]')?.getAttribute('role')).toBe('alert');
     await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
     await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work opened');
     expect(mounted.container.querySelector('[data-explorer-broad]')).toBeNull();
     await mounted.unmount();
+  });
+
+  it('asks the warning INTO VIEW when it comes (the list may be scrolled far below it); the press goes on only after that', async () => {
+    explorerViewPreference.write('auto');
+    const asked: string[] = [];
+    const putBack = rememberOwn(HTMLElement.prototype, 'scrollIntoView');
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      asked.push(this.getAttribute('data-explorer-broad') === null ? 'other' : 'warning');
+    };
+    try {
+      const chosen: string[] = [];
+      const mounted = await open([], { [LIST]: broadListing }, path => chosen.push(path));
+      expect(asked).toEqual([]);
+      await press(button(mounted, 'Use this folder'));
+      await settle();
+      await settle();
+      expect(asked, 'the warning was asked into view').toEqual(['warning']);
+      expect(mounted.container.querySelector('[data-explorer-broad]')?.getAttribute('role')).toBe('alert');
+      expect(chosen).toEqual([]);
+      await mounted.unmount();
+    } finally {
+      putBack();
+    }
   });
 
   it('says nothing when the caller is not registering the folder (warnBroad off)', async () => {

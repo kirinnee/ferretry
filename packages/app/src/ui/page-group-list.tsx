@@ -7,6 +7,7 @@
 import type { GroupableTab, TabGroup } from '@ferretry/core-asks/contract/v2';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isTopEscapeLayer, pushEscapeLayer } from './hooks/use-dialog-focus.ts';
+import { scrollerOf } from './lib/scroller-of.ts';
 
 type Group<T extends GroupableTab> = Extract<TabGroup<T>, { readonly kind: 'group' }>;
 
@@ -30,13 +31,8 @@ const MAX_HEIGHT = 352;
 const MIN_HEIGHT = 88;
 
 /** The foot of the nearest ancestor that scrolls (the page the tab is on); the window's foot when none does. */
-function scrollerBottom(from: HTMLElement): number {
-  for (let node = from.parentElement; node !== null; node = node.parentElement) {
-    const { overflowY } = getComputedStyle(node);
-    if (overflowY === 'auto' || overflowY === 'scroll') return node.getBoundingClientRect().bottom;
-  }
-  return window.innerHeight;
-}
+const scrollerBottom = (from: HTMLElement): number =>
+  scrollerOf(from)?.getBoundingClientRect().bottom ?? window.innerHeight;
 
 export function PageGroupList<T extends GroupableTab>({
   group,

@@ -58,7 +58,7 @@ export function DockAnswers({ choices, pressed, disabled }: DockAnswersProps) {
           data-answer={choice.key}
           data-recommended={choice.recommended === true ? '' : undefined}
           data-tone={choice.tone}
-          disabled={disabled}
+          disabled={disabled || choice.held === true}
           key={choice.key}
           onClick={choice.onPress}
           type="button"

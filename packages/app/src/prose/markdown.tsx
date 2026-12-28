@@ -65,6 +65,8 @@ import {
   type AgentReferenceResolver,
   type CodeReference,
   findReferences,
+  type PullReference,
+  type PullReferenceResolver,
   parseReferenceHref,
   REFERENCE_ARCHIVED_ATTRIBUTE,
   REFERENCE_ORIGIN_ATTRIBUTE,
@@ -86,9 +88,11 @@ import { TopicMark } from '../references/topic-mark.tsx';
 import { useScreenHref } from '../router/screen-href.ts';
 import { trustedHighlight } from '../security/trusted-types.ts';
 import { type ReferenceAnswers, useReferenceAnswers } from '../references/reference-demand.ts';
+import { useReferenceSurface } from '../references/reference-surface.tsx';
 import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-share.ts';
 import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
+import { useAddressesStay } from '../links/own-pages.tsx';
 import { TextLink } from '../ui/external-link.tsx';
 import { fenceLanguage, useHighlight } from './highlight.ts';
 import { CodeCopy } from './code-copy.tsx';
@@ -198,6 +202,8 @@ export interface MarkdownProps {
   readonly skillReferenceResolver?: SkillReferenceResolver;
   /** Proves `+project` against the machine's project list, aliases included. Without it, prose. */
   readonly projectReferenceResolver?: ProjectReferenceResolver;
+  /** Proves `%pull:owner/repo#7` against the repositories of the project the text stands in. */
+  readonly pullReferenceResolver?: PullReferenceResolver;
   /** Session filesystem context. Without it, code-shaped text stays plain. */
   readonly resolveFilePaths?: FilePathResolver;
   readonly onTaskOpen?: (id: string, opener?: HTMLElement | null) => void;
@@ -211,6 +217,9 @@ export interface MarkdownProps {
   /** Where a proved `#topic` points as an ordinary address: its ferret's chat with the topic open beside it. */
   readonly topicHref?: (id: string) => string | undefined;
   readonly onTopicOpen?: (id: string, opener?: HTMLElement | null) => void;
+  /** Where a proved `%pull:` points as an ordinary address: the page of the pull request, at the file and lines it names. */
+  readonly pullHref?: (reference: PullReference) => string | undefined;
+  readonly onPullOpen?: (reference: PullReference, opener?: HTMLElement | null) => void;
   /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
   readonly projectHref?: (handle: string) => string | undefined;
   /** Opens a proved project; the handle is the project's CURRENT one (the live index is asked for its address when the link is drawn and again when it is followed). */
@@ -286,10 +295,34 @@ const renderCodeNodes = (rendering: MarkdownRendering, nodes: readonly CodeNode[
     );
   });
 
+/** A modified or non-primary press asks the browser for a new tab: it is never taken. */
+const browserKeeps = (event: MouseEvent<HTMLAnchorElement>): boolean =>
+  event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
 function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'a'>) {
   const { trustedResolvers, hasOpener, destination, referenceClick } = useMarkdownRendering();
+  const { pageLink } = useReferenceSurface();
   const parsed = parseReferenceHref(href);
   if (parsed === null) {
+    // A page of the document this text is a page of: only that document can say so.
+    const page = href === undefined || href.startsWith('#') ? null : (pageLink?.(href) ?? null);
+    if (page !== null)
+      return (
+        <a
+          {...rest}
+          className="fy-page-link"
+          href={page.href}
+          onClick={event => {
+            onClick?.(event);
+            if (browserKeeps(event)) return;
+            event.preventDefault();
+            page.open();
+          }}
+          title={rest.title ?? page.title}
+        >
+          {children}
+        </a>
+      );
     return (
       <TextLink href={href} onClick={onClick} {...rest}>
         {children}
@@ -457,6 +490,9 @@ export const Markdown = memo(function Markdown({
   onTopicOpen,
   projectHref,
   onProjectOpen,
+  pullReferenceResolver,
+  pullHref,
+  onPullOpen,
   onCodeReferenceOpen,
   onAgendaOpen,
   onSurfaceOpen,
@@ -466,6 +502,7 @@ export const Markdown = memo(function Markdown({
 }: MarkdownProps) {
   // Moves only when an answer to one of THIS text's tokens does, so the proofs below are read again for it alone.
   useReferenceAnswers(referenceAnswers, text);
+  const asWritten = useAddressesStay();
   const screenHref = useScreenHref();
   const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
     screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
@@ -509,6 +546,7 @@ export const Markdown = memo(function Markdown({
     surface: surfaceReferenceResolver,
     skill: skillReferenceResolver,
     project: projectReferenceResolver,
+    pull: pullReferenceResolver,
   };
   // Re-proving a rendered link asks whether its CANONICAL path is still one we
   // resolved, not whether the authored candidate maps to it again.
@@ -545,8 +583,10 @@ export const Markdown = memo(function Markdown({
         onTopicOpen?.(target.id, opener);
         break;
       case 'loop':
+        // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
+        break;
       case 'pull':
-        // No opener until the Loops screens (L4), and Pulls, lend one: a proved one is not yet a click target.
+        onPullOpen?.(target, opener);
         break;
       case 'project':
         onProjectOpen?.(target.handle, opener);
@@ -576,8 +616,9 @@ export const Markdown = memo(function Markdown({
       case 'topic':
         return onTopicOpen !== undefined;
       case 'loop':
-      case 'pull':
         return false;
+      case 'pull':
+        return onPullOpen !== undefined;
       case 'project':
         return onProjectOpen !== undefined;
       case 'surface':
@@ -598,7 +639,9 @@ export const Markdown = memo(function Markdown({
             ? (topicHref?.(target.id) ?? referenceHref(target))
             : target.kind === 'project'
               ? (projectHref?.(target.handle) ?? referenceHref(target))
-              : referenceHref(target);
+              : target.kind === 'pull'
+                ? (pullHref?.(target) ?? referenceHref(target))
+                : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A
@@ -609,15 +652,7 @@ export const Markdown = memo(function Markdown({
     (target: ResolvedReference, chain?: (event: MouseEvent<HTMLAnchorElement>) => void) =>
     (event: MouseEvent<HTMLAnchorElement>): void => {
       chain?.(event);
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      )
-        return;
+      if (browserKeeps(event)) return;
       event.preventDefault();
       openReference(target, event.currentTarget);
     };
@@ -638,7 +673,11 @@ export const Markdown = memo(function Markdown({
           // remarkTableLabels stamps each body cell with its column header as
           // `data-label`, which the mobile stacked-card layout prints. It must run
           // after remark-gfm has produced the table nodes.
-          remarkPlugins={[remarkGfm, remarkTableLabels, [remarkReferences, { resolvers: transformResolvers }]]}
+          remarkPlugins={[
+            remarkGfm,
+            remarkTableLabels,
+            [remarkReferences, { resolvers: transformResolvers, asWritten }],
+          ]}
         >
           {text}
         </ReactMarkdown>

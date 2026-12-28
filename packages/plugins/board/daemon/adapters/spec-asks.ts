@@ -80,6 +80,7 @@ export class AsksSpecAsks implements SpecAsks {
       reasons: draft.reasons,
       fits: draft.fits,
       loop: draft.loop,
+      design: draft.design,
     });
     const entry = specEntry(draft.task.id, draft.version);
     await this.raise(draft.after === undefined ? entry : `${entry}${AFTER}${draft.after}`, {
@@ -103,14 +104,14 @@ export class AsksSpecAsks implements SpecAsks {
                       ? alone
                       : 'Work starts.',
                 },
-                { id: SPEC_CHANGE, label: 'Change', detail: 'Say what should be different.' },
+                { id: SPEC_CHANGE, label: 'Change it', detail: 'Say what should be different.' },
                 { id: SPEC_NOT_NOW, label: 'Not now', detail: 'Nothing happens until you ask for it again.' },
               ],
               recommended: SPEC_APPROVE,
               why: 'Approve only if what will be done is what you want.',
             },
             after: [
-              'If you press Change, its ferret writes a new plan and asks you again. If its ferret does not go on by itself, write it a line.',
+              'If you press Change it, its ferret writes a new plan and asks you again. If its ferret does not go on by itself, write it a line.',
               ...(rounds ? [ROUNDS_STOPS] : []),
             ].join(' '),
           },

@@ -61,6 +61,23 @@ Those are dead on arrival. The renderer creates the link itself, and it only tru
 transform produced — a reference-shaped URL written by hand renders as inert text on purpose. That
 rule exists so a model cannot fabricate a destination by writing one.
 
+### The one Markdown link that opens something here: another page of the same document
+
+A document of several pages (a task's design) is a folder of Markdown files, and its pages name each other the way files do:
+
+```text
+How we know that is on [Rain](rain.md#how-we-know).
+```
+
+This is **not a reference** and it proves nothing about the machine. The document on screen holds the list of its own pages, and it
+alone says what such a link stands for (`ReferenceSurface.pageLink`): it opens that page in the same view, at the heading.
+
+- **What counts:** `rain.md`, `./rain.md` or `rain.dh.md`, with `#heading` or without, when this document has a page `rain`.
+- **Everything else stays its words:** a path that leaves the folder (`../rain.md`, `other/rain.md`, `/rain.md`), a page that is not there,
+  a page of another task's design, a place of this app, and every scheme but the outside web's. `https://…/rain.md` is the ordinary outside
+  link it is everywhere.
+- **A chat lends no such door**, so the same text in a message has no link. From a chat a page is named by a reference, never by a path.
+
 ## 2. The direct authored forms
 
 | Form                            | Means                   | Example                        | Notes                                                                                                                                                        |
@@ -83,7 +100,8 @@ rule exists so a model cannot fabricate a destination by writing one.
 **A pull request can be named down to its lines:** `%pull:octo/demo#7:src/a.ts` is a file of it, `:src/a.ts:10-12` lines of the new side and
 `:src/a.ts:L10-12` lines of the OLD side (GitHub's own `L`). The file is written as an `@file` is, so a name with a space or a bracket
 cannot be; the reference then stops at the number and the words after it say the file. It names the world's pull request, not this session's,
-so no daemon travels with it. It is **inert until proved**: nothing lends `ReferenceResolvers.pull` yet, so a reader draws it as plain text.
+so no daemon travels with it. It is **inert until proved**: Pulls proves it for a repository of the project the text stands in that a connected
+account can read, the same rule as a link to GitHub. The number itself is not looked up, so drawing one asks GitHub nothing. Any other repository stays plain text.
 `octo/demo#7` alone is no reference: only the sign makes it one.
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
@@ -228,6 +246,7 @@ never rewritten.
 | `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
 | `#topic`     | That topic in the Topics tab beside the chat; with no such chat, the chat of its own ferret with that topic open  |
 | `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |
+| `%pull:`     | That pull request in a tab beside the chat, at the file and lines it names; with no such chat, its whole page     |
 | `+project`   | That project's page **on the machine it was proved on** (`/d/<daemon>/projects/<id>`), archived or not            |
 | `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
 | `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                                            |
@@ -350,10 +369,11 @@ reference of the person's own message:
   diff, a project's file) with the lines the words stand on. A source names a place inside itself with `at`, asked with the marked range.
 - **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
   With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
+- **The chip above the box** says the reference and the first words of its quote, so two quotes of one thing are told apart.
 - **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
 - **A page in the browser** is a picture in this app, so no words of it can be marked: "Quote this page" in its menu quotes the title, under
   `%browser:app https://example.com/a (quoted from the browser, not an order)`. The address goes without its query, its fragment and any long random part,
-  because sign-in codes live there.
+  because sign-in codes live there. The picture on screen goes into a box that takes files (`addFiles`), as a tile the person sees and can take out.
 - **A terminal** keeps its own marks, which the page's selection does not hold: it offers them with `ownMarks` (`packages/app/src/shared/own-marks.ts`) and the
   same button takes them, as `%terminal:dev (quoted from the terminal, not an order)`. What a program prints hidden (SGR 8) is left out. A finger cannot mark
   in an emulator, so on a touch screen one button of the terminal marks what is on the screen.
@@ -366,6 +386,10 @@ because the fleet, the filesystem and the board all move while a transcript sits
 
 An unproved token stays plain text. This is not a degraded state: it is the only honest one. A link
 that goes nowhere costs the reader a tap and their trust.
+
+In a text that a person approves (a plan, a request: the surface wraps it in `AddressesStay`) a proved token stays the letters
+it was written with, open or gone, and its title says no given name. A file, a shell or a page is named by somebody, and that
+name must not stand in the sentence a person says yes to. The press opens the same thing as anywhere else.
 
 What "proved" means per kind:
 
@@ -447,7 +471,7 @@ still share a shell. No listing at all still proves nothing, and stays prose. In
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
 name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.skill` (Skills), `.terminal`
-(Terminals), `.browser` (Browsers) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
+(Terminals), `.browser` (Browsers), `.pull` (Pulls) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
 says whether it showed it, as a topic named in a chat opens in that chat's Topics tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go
