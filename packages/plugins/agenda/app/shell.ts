@@ -196,3 +196,4 @@ export { daemonHomeHref, daemonSettingsHref } from '@ferretry/app';
 
 /** The one way a browser-storage key is named. */
 export { localKey } from '@ferretry/app';
+export { useDeviceBusy } from '@ferretry/app';

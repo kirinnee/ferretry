@@ -21,6 +21,9 @@ import { createPortal } from 'react-dom';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
 import { ChatAnswers } from '../features/agenda/chat-answers.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
+import { useFirstItem } from '../hooks/use-first-item.ts';
+import { useAgendaLinks } from '../lib/agenda-links.ts';
+import { firstItem } from '../lib/first-item.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
@@ -29,7 +32,7 @@ import { chipCount, needsBadge, spokenPart } from '../lib/chip-count.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { groupAsks } from '../lib/group-asks.ts';
 import { onlyWaiting } from '../lib/plain-answers.ts';
-import { useHarnessPromptCards } from '../shell.ts';
+import { useDeviceBusy, useHarnessPromptCards } from '../shell.ts';
 
 /** A place this chat's foot keeps (`data-dock-place`), if it has it; found again whenever the foot changes. */
 function useDockPlace(anchor: RefObject<HTMLElement | null>, name: 'agenda' | 'chat-answers'): HTMLElement | null {
@@ -53,7 +56,15 @@ function useDockPlace(anchor: RefObject<HTMLElement | null>, name: 'agenda' | 'c
   return place;
 }
 
-function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; readonly ferret: string }) {
+function AgendaLine({
+  runtime,
+  ferret,
+  inItem,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly ferret: string;
+  readonly inItem: boolean;
+}) {
   const daemon = runtime.connection.daemonId;
   const { open: openAgenda } = useAgendaOverlay();
   const [open, setOpen] = useState(false);
@@ -88,6 +99,22 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   useEffect(() => {
     if (!drawn) setOpen(false);
   }, [drawn]);
+  // THE FERRET'S PAGE OPENS ITS FIRST ITEM (`hooks/use-first-item.ts`): once per opening, while something needs the person, from the machine's own list
+  // and over an address that names nothing else; never inside an item's own box. `list.next` is set once the list was read.
+  const links = useAgendaLinks();
+  const busy = useDeviceBusy();
+  useFirstItem({
+    ferret: `${daemon}/${ferret}`,
+    settled: list.next !== undefined && !list.held && !list.failed,
+    item: firstItem(groups),
+    bare: () =>
+      window.location.pathname === links.chat(daemon, ferret) &&
+      window.location.search === '' &&
+      window.location.hash === '',
+    busy,
+    off: inItem,
+    open: row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true }),
+  });
   const cut = typeof list.next === 'string';
   const count = chipCount(groups, cut);
   const lead = count.shown[0];
@@ -212,9 +239,12 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
 }
 
 export function createAgendaLinePanel(runtime: AgendaRuntime) {
-  return function AgendaLinePanel({ subject }: PanelProps) {
+  return function AgendaLinePanel(props: PanelProps) {
+    const { subject } = props;
     if (subject === undefined || subject === '') return null;
+    // The panel is also drawn in an item's own box (with the item): nothing opens by itself there.
+    const inItem = (props as { readonly item?: string }).item !== undefined;
     // A list left open belongs to that ferret: another chat starts closed.
-    return <AgendaLine key={subject} ferret={subject} runtime={runtime} />;
+    return <AgendaLine inItem={inItem} key={subject} ferret={subject} runtime={runtime} />;
   };
 }

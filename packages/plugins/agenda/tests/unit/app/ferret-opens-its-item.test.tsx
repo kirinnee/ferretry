@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { holdDeviceBusy } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import type { ReactNode } from 'react';
-import { forgetOpenedByItself, openedByItself } from '../../../app/lib/first-item.ts';
+import { type ReactNode, useState } from 'react';
+import { useSeenPage } from '../../../app/hooks/use-seen-notices.ts';
+import { forgetOpenedByItself, markOpenedByItself, openedByItself } from '../../../app/lib/first-item.ts';
+import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { daemonHomeHref } from '../../../app/shell.ts';
 import { createAgendaLinePanel } from '../../../app/views/agenda-line-panel.tsx';
-import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { askWorld, full, page, row } from '../../support/app/ask-world.ts';
 import { AGENDA_SCREENS, goTo, here, Shell, spin, tableOf } from '../../support/app/agenda-mount.tsx';
 
 ensureDom();
@@ -164,5 +166,68 @@ describe('opening a ferret', () => {
     const { world } = await draw([mine(1, { type: 'notice', noticeAs: 'counts' })]);
     const posted = world.daemon.asked.filter(each => each.route.startsWith('POST'));
     expect(posted).toEqual([]);
+  });
+
+  it('does not open the item of one ferret over the next one the person went to while its list was coming', async () => {
+    const world = askWorld({ '': page([mine(1)]) });
+    world.daemon.hang = true;
+    const table = tableOf(world, DAEMON);
+    table.modes['ferret-1'] = true;
+    table.modes['ferret-2'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    let goToFerret: (ferret: string) => void = () => undefined;
+    const Chat = () => {
+      const [ferret, set] = useState('ferret-1');
+      goToFerret = set;
+      return (
+        <Shell screens={AGENDA_SCREENS}>
+          <Foot>
+            <Panel {...props(ferret)} />
+          </Foot>
+        </Shell>
+      );
+    };
+    mounted = await mount(<Chat />);
+    await interact(() => goToFerret('ferret-2'));
+    world.daemon.hang = false;
+    world.changed();
+    await spin();
+    expect(here(), 'ferret-1 has an item; the page of ferret-2 shows its chat').toBe(CHAT);
+  });
+
+  it('opens the thing a press on a notice names, never the first item: an address that names an item is not the bare page', async () => {
+    goTo(`${CHAT}/ferret-1/A2`);
+    await draw([mine(1), mine(2)]);
+    expect(here(), 'A2 was named; A1 does not replace it').toBe(`${CHAT}/ferret-1/A2`);
+  });
+});
+
+/** One notice's own page, which marks it seen once it is left. */
+const NoticePage = ({ runtime, id }: { readonly runtime: AgendaRuntime; readonly id: number }) => {
+  useSeenPage(runtime, full(id, { type: 'notice', told: true, state: 'open', version: 1 } as never));
+  return null;
+};
+
+describe('a Got it that opened by itself', () => {
+  const seenPosts = (world: ReturnType<typeof askWorld>) =>
+    world.daemon.asked.filter(each => each.route === 'POST /v1/agenda/notices');
+
+  it('is not seen by the opening alone, and is an ordinary item when it is opened by a press afterwards', async () => {
+    const world = askWorld({ '': page([]) });
+    const table = tableOf(world, DAEMON);
+    markOpenedByItself('A1');
+    mounted = await mount(<NoticePage id={1} runtime={table.runtime} />);
+    await spin();
+    await mounted.unmount();
+    mounted = null;
+    await spin();
+    expect(seenPosts(world), 'left without a word, nothing was seen').toEqual([]);
+    expect(openedByItself('A1'), 'it is an ordinary item once its page is closed').toBe(false);
+    mounted = await mount(<NoticePage id={1} runtime={table.runtime} />);
+    await spin();
+    await mounted.unmount();
+    mounted = null;
+    await spin();
+    expect(seenPosts(world), 'opened by a press, it is seen when the page is left').toHaveLength(1);
   });
 });
