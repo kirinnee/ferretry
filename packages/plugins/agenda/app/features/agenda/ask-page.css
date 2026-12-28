@@ -55,7 +55,7 @@
   gap: 0 var(--gap-md);
   padding: var(--gap-sm) var(--ask-inset) 0;
 }
-.fy-ask-state:not(:has(*)) {
+.fy-ask-state:not(:has(> .fy-ask-page__meta)) {
   display: none;
 }
 .fy-ask-page__title {
@@ -77,8 +77,17 @@
   margin: 0;
   font: inherit;
 }
-/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so the number is left out of the HEAD there (the item's number stands in its list rows). */
+/* On a phone the head's line is dear: a title of two lines must not become three for the number's 50 px, so it stands in the small line under the head there. */
+.fy-ask-state > .fy-ask-state__number {
+  display: none;
+}
 @media (max-width: 559.98px) {
+  .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+    display: flex;
+  }
+  .fy-ask-state > .fy-ask-state__number {
+    display: inline-block;
+  }
   .fy-ask-page__title > :not(.fy-ask-head__heading) {
     display: none;
   }

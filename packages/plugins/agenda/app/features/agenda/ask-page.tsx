@@ -3,7 +3,7 @@
  *
  * One column, always in this order (`ask-view.ts` decides the words, this file only places them):
  *
- *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who, when or its number
+ *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who or when; its number stands beside the topic, on a phone under it
  *   about   one short part (its first lines, with "More"), so the need stands in the first screen
  *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it, all the same size, my pick marked (Skip, Later and Not needed are the clock and "…" on top)
  *   look up where we are · background (closed when long) · links · tasks, then the ferret's further tabs. The first two have no heading on screen: where they stand says what they are
@@ -96,6 +96,7 @@ import {
   composerQuoteTarget,
   daemonFerretScope,
   AddressesStay,
+  ItemNumber,
   PageStripPlace,
   PanelSlot,
   LinkPlaceProvider,
@@ -1651,6 +1652,10 @@ export function AskPage({
           atFoot,
         );
 
+  const number =
+    subject.type === 'topic'
+      ? ({ kind: 'topic', text: topicReference(subject.id) } as const)
+      : ({ kind: 'ask', text: askReference(subject.id), facts: askNumberFacts(subject) } as const);
   return (
     // Escape closes the page, unless a field in it has the focus.
     <section
@@ -1666,11 +1671,7 @@ export function AskPage({
       <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
         <AskHead
           closeLabel={closeLabel}
-          number={
-            subject.type === 'topic'
-              ? { kind: 'topic', text: topicReference(subject.id) }
-              : { kind: 'ask', text: askReference(subject.id), facts: askNumberFacts(subject) }
-          }
+          number={number}
           onClose={onBack}
           title={title}
           tools={tools}
@@ -1678,6 +1679,8 @@ export function AskPage({
         />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
+          {/* On a phone the number stands here, where it takes no room from the title. */}
+          <ItemNumber className="fy-ask-state__number" kind={number.kind} text={number.text} />
           {namesFerret && who !== undefined && !beginsWithName(title, who) ? (
             <p className="fy-ask-page__meta" data-ask-ferret="">
               {who}

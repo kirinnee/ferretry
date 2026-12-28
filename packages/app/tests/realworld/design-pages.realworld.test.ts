@@ -629,7 +629,12 @@ test('an item shows what its task has to read: one item asks for the yes to the 
       ['Plans', 'lay the hoses'],
     ] as const) {
       await tab(name).click();
-      await page.locator('[data-item-looked-up]').getByText(words).first().waitFor({ timeout: 60_000 });
+      await page
+        .locator('[data-item-looked-up]')
+        .getByText(words)
+        .filter({ visible: true })
+        .first()
+        .waitFor({ timeout: 60_000 });
       expect(await approve.count(), `Approve stands once on ${name}`).toBe(1);
       if (name === 'From discovery') await pictures('from-discovery');
     }

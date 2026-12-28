@@ -340,11 +340,12 @@ describe('the plan in its item', () => {
     };
     const round = roundOf(COPY);
     const agenda = { ...round.agenda, whereWeAre: warning };
-    for (const options of [
+    const three: readonly Parameters<typeof open>[0][] = [
       { place: true, documents: [{ kind: 'spec', name: 'Spec' }] },
       { panel: false },
       { key: 'board.design:F12:v2', tabs: [] },
-    ] as const) {
+    ];
+    for (const options of three) {
       const { root } = await open({ ...options, round: { agenda } });
       expect(root.querySelector('[data-item-pane="item:overview"]')?.hasAttribute('hidden')).toBe(true);
       expect(seen(root)).toContain('Before you say yes:');
