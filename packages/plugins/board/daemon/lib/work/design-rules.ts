@@ -14,6 +14,9 @@ import type { DesignRow } from './design-ports.ts';
 import { withoutQuick } from './stage-rules.ts';
 import { isPhase, rank, standsAt } from './step-back.ts';
 
+/** How the spec names the design's pages. No command stands beside it: a shell cuts one at the "&". */
+export const namePages = (id: Task['id']): string => `Name in it the pages it stands on, like &${id}/<page>.`;
+
 /** `design:<task id>:v<version>`: the entry of the owner's yes to one version (the raise key is `board.<entry>`). */
 export const designEntry = (id: Task['id'], version: number): string => `design:${id}:v${String(version)}`;
 export const parseDesignEntry = (entry: string): { readonly id: Task['id']; readonly version: number } | undefined => {

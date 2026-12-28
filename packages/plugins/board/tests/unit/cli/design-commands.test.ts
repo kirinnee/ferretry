@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { DesignPart, DesignPartRequest, DesignView, DesignWriteRequest } from '../../../contract/index.ts';
 import {
+  ClientDesignGateway,
   DesignController,
   type DesignDisk,
   type DesignFlags,
@@ -195,4 +197,42 @@ test.each([
 });
 test('a task has to be named', async () => {
   await expect(world().run({}, '')).rejects.toThrow('name the task');
+});
+
+test('the gateway asks each route for the task that is named, and reads its answer', async () => {
+  const calls: [string, unknown][] = [];
+  const answers: Readonly<Record<string, unknown>> = {
+    'GET /v1/board/tasks/:taskId/design': { design: view() },
+    'GET /v1/board/tasks/:taskId/design/parts/:sha': { kind: 'page', text: '# A' },
+    'POST /v1/board/tasks/:taskId/design/missing': { missing: [] },
+    'PUT /v1/board/tasks/:taskId/design/parts/:sha': {},
+    'PUT /v1/board/tasks/:taskId/design': { design: view(), next: 'on' },
+    'POST /v1/board/tasks/:taskId/design/withdraw': { design: view() },
+  };
+  const client = {
+    call: async (route: string, init: unknown) => {
+      calls.push([route, init]);
+      return answers[route];
+    },
+  } as unknown as PluginClient;
+  const gateway = new ClientDesignGateway(client);
+  const sha = shaOf('# A');
+  const content = { pages: [{ id: 'a', title: 'A', sha, bytes: 3 }], pictures: [] };
+  expect((await gateway.view('C12')).design?.version).toBe(2);
+  await gateway.view('C12', 1);
+  expect(await gateway.part('C12', sha)).toEqual({ kind: 'page', text: '# A' });
+  expect(await gateway.missing('C12', [sha])).toEqual({ missing: [] });
+  await gateway.send('C12', sha, { kind: 'page', text: '# A' });
+  expect((await gateway.hand('C12', { content })).next).toBe('on');
+  expect((await gateway.withdraw('C12', { reason: 'x' })).design.version).toBe(2);
+  const params = { taskId: 'C12' };
+  expect(calls.map(([route, init]) => [route.split(' ')[0], init])).toEqual([
+    ['GET', { params }],
+    ['GET', { params, query: { version: '1' } }],
+    ['GET', { params: { ...params, sha } }],
+    ['POST', { params, body: { shas: [sha] } }],
+    ['PUT', { params: { ...params, sha }, body: { kind: 'page', text: '# A' } }],
+    ['PUT', { params, body: { content } }],
+    ['POST', { params, body: { reason: 'x' } }],
+  ]);
 });
