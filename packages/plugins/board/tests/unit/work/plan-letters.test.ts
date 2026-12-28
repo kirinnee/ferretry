@@ -13,7 +13,7 @@ describe('a text that is approved, letter for letter', () => {
       '- **Paint** it twice',
       '  - with `moss_green`',
       '1. first',
-      '> said *',
+      '> said * twice',
       '',
       '| wall | coats |',
       '|:-----|------:|',
@@ -27,18 +27,18 @@ describe('a text that is approved, letter for letter', () => {
   });
 
   it('writes out what a page would leave out', () => {
-    expect(letterForLetter('<!-- the peas too -->')).toBe('\\<!-- the peas too -->');
+    expect(letterForLetter('<!-- the peas too -->')).toBe('&lt;!-- the peas too -->');
     expect(letterForLetter('[//]: # (the peas too)')).toBe('\\[//]: # (the peas too)');
-    expect(letterForLetter('[words](http://garden.example/leek)')).toBe('\\[words](http://garden.example/leek)');
+    expect(letterForLetter('[words](http://garden.example/leek)')).toBe('\\[words](<http://garden.example/leek>)');
     expect(letterForLetter(lines(':::llm', 'the peas too', ':::'))).toBe(lines('\\:::llm', 'the peas too', '\\:::'));
     expect(letterForLetter('- ::: is said')).toBe('- ::: is said');
     expect(letterForLetter('C:\\*')).toBe('C:\\\\\\*');
   });
 
   it('shows a character that takes no room by its number, and leaves scripts and emoji that need one alone', () => {
-    expect(letterForLetter('two\u200Bwords \u202Eback')).toBe('two\\<U+200B>words \\<U+202E>back');
+    expect(letterForLetter('two\u200Bwords \u202Eback')).toBe('two&lt;U+200B>words &lt;U+202E>back');
     expect(letterForLetter(lines('```', 'a\u{E0061}', '```'))).toBe(lines('```', 'a<U+E0061>', '```'));
-    expect(letterForLetter('a\u200Db \uFE0F')).toBe('a\\<U+200D>b \\<U+FE0F>');
+    expect(letterForLetter('a\u200Db \uFE0F')).toBe('a&lt;U+200D>b &lt;U+FE0F>');
     for (const kept of ['👨‍👩‍👧 ❤️ 1️⃣ 👍🏽', 'क्‍ष', 'می‌خواهم']) expect(letterForLetter(kept)).toBe(kept);
   });
 
@@ -58,12 +58,61 @@ describe('a text that is approved, letter for letter', () => {
     expect(letterForLetter(lines('> a', '> :-', '> 1 | 2'))).toBe(lines('> a', '> :-', '> 1 \\| 2'));
   });
 
+  it('gives an address its end, so it takes nothing behind it along', () => {
+    for (const [written, page] of [
+      ['See https://a.example/`a [w](https://b.example)`', 'See <https://a.example/>`a [w](https://b.example)`'],
+      [
+        'https://a.example/a<b title="`">[w](https://b.example)`',
+        '<https://a.example/a>&lt;b title="`">[w](https://b.example)`',
+      ],
+      ['https://a.example`<b>![b](https://b.example)`', '<https://a.example>`<b>![b](https://b.example)`'],
+      ['https://a.example/a<https://b.example>', '<https://a.example/a>&lt;<https://b.example>>'],
+      ['https://a.example/a&amp; or a&#39;', '<https://a.example/a>&amp;amp; or a&amp;#39;'],
+      ['(ftp://a.example/x_y).', '(<ftp://a.example/x_y>).'],
+      ['https://a.example/(x)?a=1&b=2, and', '<https://a.example/(x)?a=1&b=2>, and'],
+      ['| https://a.example | b |', '| <https://a.example> | b |'],
+      ['www.a.example and https:// and `https://a.example`', 'www\\.a.example and https:// and `https://a.example`'],
+    ] as const)
+      expect(letterForLetter(written)).toBe(page);
+  });
+
+  it('keeps a code span only where every reader sees one', () => {
+    // A row of a table is cut at its pipes first; three marks at the front of a line open a block for one of the readers.
+    expect(letterForLetter('| `x | [w](https://b.example) ` |')).toBe('| \\`x | \\[w](<https://b.example>) \\` |');
+    expect(letterForLetter('- ```a``` b')).toBe('- \\`\\`\\`a\\`\\`\\` b');
+    expect(letterForLetter('so ```a``` *`b`*')).toBe('so ```a``` \\*`b`\\*');
+  });
+
+  it('writes the number a list was given, and the signs that end or make a heading', () => {
+    expect(letterForLetter(lines('1. a', '1. b', '2. c', '   - x', '   1. y', '3. d', '', 'so', '7. e'))).toBe(
+      lines('1. a', '1\\. b', '2. c', '   - x', '   1. y', '3. d', '', 'so', '7. e'),
+    );
+    expect(letterForLetter(lines('# The shed ##', '- # x #', '# C#', 'so', '==='))).toBe(
+      lines('# The shed \\##', '- # x \\#', '# C#', 'so', '\\==='),
+    );
+  });
+
+  it('draws lines that stand far in as the code they are, and never by chance', () => {
+    expect(letterForLetter(lines('so', '', '    a <b>', '', '      ~~~', 'then'))).toBe(
+      lines('so', '', '~~~~', 'a <b>', '', '  ~~~', '~~~~', 'then'),
+    );
+    expect(letterForLetter('\ta_*')).toBe(lines('~~~', 'a_*', '~~~'));
+    expect(letterForLetter(lines('so', '      a', '-      b', '> \tc', '- d', '', '    e'))).toBe(
+      lines('so', '   a', '- b', '> c', '- d', '', '    e'),
+    );
+    expect(letterForLetter(lines('-', '', '\t<b>'))).toBe(lines('-', '', '~~~', '<b>', '~~~'));
+  });
+
   it('makes every code block plain code: a word that is no language stands above it', () => {
     for (const word of ['mermaid', 'fy-render', 'terminal', 'filetree', 'tierlist', 'chart', 'ts and the peas too'])
       expect(letterForLetter(lines(`\`\`\`${word}`, '%% the peas too', '```'))).toBe(
         lines(word, '```', '%% the peas too', '```'),
       );
     expect(letterForLetter(lines('~~~ Diff', '-a', '~~~'))).toBe(lines('~~~Diff', '-a', '~~~'));
+    // Under a table the word is a row of it.
+    expect(letterForLetter(lines('a | b', '-|-', '```x|y|z', '```'))).toBe(
+      lines('a | b', '-|-', 'x|y\\|z', '```', '```'),
+    );
     // Not a block: the words behind its marks hold one.
     expect(letterForLetter('```a`b')).toBe('\\`\\`\\`a\\`b');
   });
@@ -87,13 +136,14 @@ describe('a text that is approved, letter for letter', () => {
       picture: (address: string) => address === 'bed.png',
     };
     expect(letterForLetter('**See** [the *rain*](rain.md#how) or [out](https://garden.example)', live)).toBe(
-      '**See** [the \\*rain\\*](rain.md#how) or \\[out](https://garden.example)',
+      '**See** [the \\*rain\\*](rain.md#how) or \\[out](<https://garden.example>)',
     );
-    expect(asked).toEqual(['rain.md#how', 'https://garden.example']);
+    // An address outside is not even asked about.
+    expect(asked).toEqual(['rain.md#how']);
     expect(letterForLetter('[Rain](rain.md "the peas too") `[Rain](rain.md)`', live)).toBe(
       '\\[Rain](rain.md "the peas too") `[Rain](rain.md)`',
     );
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(1);
     // A picture's words stand beside it: they are drawn only where it is not.
     expect(letterForLetter('![two beds](bed.png) ![](bed.png) ![x](other.png)', live)).toBe(
       '![two beds](bed.png) two beds ![](bed.png) !\\[x](other.png)',

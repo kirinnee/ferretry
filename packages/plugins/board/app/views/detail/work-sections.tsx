@@ -80,8 +80,11 @@ export function ApproveSpec({
   onApprove,
   onRefusal,
   note,
+  waits = false,
 }: {
   readonly version: number;
+  /** The text the yes is for does not stand on the page whole, or not yet: the button is there and takes no press. */
+  readonly waits?: boolean;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
@@ -112,7 +115,7 @@ export function ApproveSpec({
   };
   return (
     <div className="fy-work-approve">
-      <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">
+      <button className="kt-btn" data-variant="primary" disabled={state.pending || waits} onClick={press} type="button">
         <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
       </button>
       {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
@@ -140,6 +143,7 @@ function SpecSection({
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
 }) {
   const loopsOn = usePluginOffered(useViewPlace()?.daemon, 'loops');
+  const [whole, setWhole] = useState(false);
   return (
     <DetailSection count={view.versions.length} id="spec" title="Spec">
       <p className="fy-work-state" data-state={view.state}>
@@ -172,6 +176,7 @@ function SpecSection({
           note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
           onApprove={onApprove}
           version={view.version}
+          waits={view.markdown === null || !whole}
         />
       ) : null}
       {view.markdown === null ? (
@@ -180,6 +185,7 @@ function SpecSection({
         <div className="fy-board-detail__prose">
           <ApprovedProse
             docKey={`task:${task.id}:spec:${String(view.version)}`}
+            onShown={setWhole}
             terms={task.terms}
             text={view.markdown}
           />

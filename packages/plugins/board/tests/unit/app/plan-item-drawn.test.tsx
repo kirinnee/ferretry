@@ -1,6 +1,7 @@
 /** "APPROVE THE PLAN" AS IT IS DRAWN: Markdown neither eats nor hides a character of the plan, on the first screen and in the tab. Names are invented. */
 
 import { afterEach, expect, it } from 'bun:test';
+import type { FunctionComponent } from 'react';
 import { ensureDom, interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -66,7 +67,9 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     fakeEnvironment(),
   );
   const names = ferretNamer(new Map());
-  const Item = itemWork({ store } as unknown as BoardRuntime, () => names);
+  const Item = itemWork({ store } as unknown as BoardRuntime, () => names) as FunctionComponent<
+    Record<string, unknown>
+  >;
   for (const page of [
     <Item item="A1" key="item" kind="spec" stamp="s1" subject="A1" task="F1" />,
     <BoardDetail
@@ -88,12 +91,59 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await interact(() => flush());
     const read = () => (drawn.container.textContent ?? '').replaceAll(/\s+/gu, ' ');
     await settleUntil(() => read().includes('and the kale'), 'the plan is drawn', interact);
-    expect(read()).toContain('Approve version 2');
+    const yes = () => drawn.container.querySelector<HTMLButtonElement>('.fy-work-approve button');
+    expect(yes()?.textContent).toContain('Approve version 2');
+    expect(drawn.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
+    expect(yes()?.disabled).toBe(false);
+    // A sign that goes from the page takes the page with it: the whole text stands there as plain code, and THAT is what the yes is for.
+    await interact(() => drawn.container.querySelector('[data-shown-whole] h1')?.remove());
+    await settleUntil(
+      () => drawn.container.querySelector('[data-shown-whole="code"]') !== null,
+      'the code stands',
+      interact,
+    );
+    expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(markdown);
+    expect(yes()?.disabled).toBe(false);
     for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
       expect(read()).toContain(each);
     expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
     expect(drawn.container.querySelector('table')).not.toBeNull();
     await drawn.unmount();
+    view = null;
+  }
+});
+
+it('should hold the yes to a plan whose text is not on this read', async () => {
+  const names = ferretNamer(new Map());
+  const task = specTask({}, { spec: { version: 2, bytes: 10 } });
+  const store = new DaemonBoardStore(
+    fakePort({ card: async () => ({ card: task }), specState: async () => specState() as never }),
+    fakeEnvironment(),
+  );
+  const Item = itemWork({ store } as unknown as BoardRuntime, () => names) as FunctionComponent<
+    Record<string, unknown>
+  >;
+  for (const page of [
+    <Item item="A1" key="item" kind="spec" stamp="s1" subject="A1" task="F1" />,
+    <BoardDetail
+      key="task"
+      machine={{ connection: laptop, name: 'Laptop' }}
+      names={names}
+      now={Date.parse('2026-08-01T10:00:00.000Z')}
+      onClose={() => undefined}
+      onNavigate={() => undefined}
+      phone
+      projectName={id => id}
+      siblings={[]}
+      store={store}
+      taskId="F1"
+    />,
+  ]) {
+    view = await mount(page);
+    await interact(() => flush());
+    expect(view.container.textContent).toContain('The text of version 2 is not on this read.');
+    expect(view.container.querySelector<HTMLButtonElement>('.fy-work-approve button')?.disabled).toBe(true);
+    await view.unmount();
     view = null;
   }
 });

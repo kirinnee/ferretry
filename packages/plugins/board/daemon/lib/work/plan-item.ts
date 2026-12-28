@@ -10,6 +10,8 @@ import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/con
 import {
   type ApprovalReason,
   asWritten,
+  everySignSeen,
+  longerThanAny,
   newDecisionsIn,
   type OpenedCode,
   type RiskTag,
@@ -52,7 +54,7 @@ const GOAL_LENGTH = 140;
 const DECISIONS_SHOWN = 3;
 /** Room kept in every tab for the program's own lines and a code block closed and opened again. */
 const TAB_ROOM = MAX_ITEM_TAB_BODY - 500;
-const LINE_ROOM = TAB_ROOM / 2;
+const LINE_ROOM = Math.floor(TAB_ROOM / 5) - 100;
 /** All pages together: an item keeps its tabs a second time as plain text, and that text has a limit of its own. */
 const PAGES_ROOM = 56_000;
 
@@ -145,14 +147,14 @@ const whatWillBeDone = (markdown: string): string => {
 };
 
 const LINE_END = /\r\n|\r|\n/u;
-/** A line longer than a page may hold, cut before it is written, so no sign of its own is parted from what it stands for. */
+/** The longest line, cut before it is written: a sign written out is five at most (`&amp;`), so the line still fits a page and no sign is parted from what it stands for. */
 const cutLines = (text: string): string =>
-  text
+  everySignSeen(text)
     .split(LINE_END)
     .flatMap(line => {
       const pieces = [];
       for (let rest = line; ; ) {
-        const piece = clipText(rest, LINE_ROOM / 2);
+        const piece = clipText(rest, LINE_ROOM);
         pieces.push(piece);
         rest = rest.slice(piece.length);
         if (rest === '') return pieces;
@@ -176,14 +178,9 @@ const pagesOf = (written: readonly WrittenLine[]): readonly string[] => {
     size = open === undefined ? 0 : open.line.length + 1;
   };
   for (const { text, opens, closes } of written) {
-    let rest = text;
-    do {
-      const piece = clipText(rest, LINE_ROOM);
-      if (size > 0 && size + piece.length + 1 > TAB_ROOM) turn();
-      lines.push(piece);
-      size += piece.length + 1;
-      rest = rest.slice(piece.length);
-    } while (rest !== '');
+    if (size > 0 && size + text.length + 1 > TAB_ROOM) turn();
+    lines.push(text);
+    size += text.length + 1;
     if (closes === true) open = undefined;
     else if (opens !== undefined) open = opens;
   }
@@ -193,8 +190,7 @@ const pagesOf = (written: readonly WrittenLine[]): readonly string[] => {
 
 /** The whole text as one code block, whose mark is longer than any the text holds. */
 const asCode = (text: string): string => {
-  const longest = [...text.matchAll(/~+/gu)].reduce((most, run) => Math.max(most, run[0].length), 2);
-  const mark = '~'.repeat(longest + 1);
+  const mark = longerThanAny(text);
   return `${mark}\n${text}\n${mark}`;
 };
 
