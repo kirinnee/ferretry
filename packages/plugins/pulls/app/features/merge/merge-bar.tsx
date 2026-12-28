@@ -102,7 +102,7 @@ export function MergeBar({
         : undefined;
   return (
     <section
-      className="kt-panel grid gap-sm p-panel"
+      className="kt-panel grid w-full max-w-4xl gap-sm p-panel"
       aria-label="Merge"
       data-merge-bar=""
       data-merge-phase={phase.status}

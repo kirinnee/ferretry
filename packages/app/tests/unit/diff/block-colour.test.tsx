@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { highlightToHtml } from '@ferretry/app';
-import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
-import type { PullFile } from '../../../contract/index.ts';
-import { DiffFile } from '../../../app/features/diff/diff-file.tsx';
-import { parsePatch } from '../../../contract/diff-hunks.ts';
-import { colourOf, highlightBlock, hunkColour, splitHighlighted } from '../../../app/features/diff/block-colour.ts';
-import { SplitHunk, UnifiedHunk } from '../../../app/features/diff/diff-rows.tsx';
+import { colourOf, highlightBlock, hunkColour, splitHighlighted } from '../../../src/diff/block-colour.ts';
+import { parsePatch } from '../../../src/diff/diff-hunks.ts';
+import { DiffLines } from '../../../src/diff/diff-lines.tsx';
+import { SplitHunk, UnifiedHunk } from '../../../src/diff/diff-rows.tsx';
+import { highlightToHtml } from '../../../src/prose/highlight.ts';
+import { interact, mount, must, settleUntil } from '../../../src/testing/index.ts';
 
 const PATCH = [
   '@@ -1,4 +1,5 @@',
@@ -110,15 +109,15 @@ describe('the drawn rows', () => {
 
 describe('"Show more" keeps what is already coloured', () => {
   /** One added hunk: a comment of `count` lines, `width` characters each, then code. */
-  const longComment = (count: number, width: number): PullFile => {
+  const longComment = (count: number, width: number): { readonly path: string; readonly patch: string } => {
     const body = Array.from({ length: count }, (_, index) => `+ line ${String(index)} ${'x'.repeat(width)}`);
     const patch = [`@@ -0,0 +1,${String(count + 2)} @@`, '+/*', ...body, '+*/'].join('\n');
-    return { path: 'src/a.ts', status: 'added', additions: count + 2, deletions: 0, patch } as PullFile;
+    return { path: 'src/a.ts', patch };
   };
-  const drawn = async (file: PullFile) => {
-    const mounted = await mount(
-      <DiffFile anchor="a" file={file} onViewed={() => undefined} split={false} viewed={false} />,
-    );
+  const drawn = async ({ path, patch }: { readonly path: string; readonly patch: string }) => {
+    const lang = path.endsWith('.kt') ? 'kotlin' : 'typescript';
+    const { hunks } = parsePatch(patch);
+    const mounted = await mount(<DiffLines hunks={hunks} lang={lang} path={path} split={false} wrap />);
     const second = () => mounted.container.querySelectorAll('[data-diff-line]')[2]?.innerHTML ?? '';
     return { mounted, second };
   };
