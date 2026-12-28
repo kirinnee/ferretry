@@ -51,10 +51,12 @@ describe('what changed on an item, in the words of the page', () => {
       expect(all).not.toContain(machine);
   });
 
-  it('shows Based on alone when only it changed, under the names of the page', () => {
+  it('shows Now alone when only what an item of before rested on changed: that stands in Now, the other parts are not shown again', () => {
     const a = doc(choice(OPTS, 'south-quay'), {}, { basis: 'old', around: 'same' });
     const b = doc(choice(OPTS, 'south-quay'), {}, { basis: 'new', around: 'same' });
-    expect(itemChanges(a, b)).toEqual([{ key: 'basis', label: 'Based on', before: 'old', after: 'new' }]);
+    expect(itemChanges(a, b)).toEqual([
+      { key: 'now', label: 'Now', before: 'same\n\nHere\n\nBased on: old', after: 'same\n\nHere\n\nBased on: new' },
+    ]);
   });
 
   it('draws a form as its questions and choices, with no ids or types', () => {
@@ -77,9 +79,18 @@ describe('what changed on an item, in the words of the page', () => {
 
   it('shows a part that only one version has as new or removed', () => {
     const a = doc(choice(OPTS, 'south-quay'), {}, {});
-    const b = doc(choice(OPTS, 'south-quay'), {}, { basis: 'fresh' });
-    expect(itemChanges(a, b)).toEqual([{ key: 'basis', label: 'Based on', after: 'fresh' }]);
-    expect(itemChanges(b, a)).toEqual([{ key: 'basis', label: 'Based on', before: 'fresh' }]);
+    const b = doc(choice(OPTS, 'south-quay'), {}, { tabs: [{ id: 'notes', title: 'Notes', body: 'Fresh.' }] });
+    expect(itemChanges(a, b)).toEqual([{ key: 'tab:notes', label: 'Tab: Notes', after: 'Fresh.' }]);
+    expect(itemChanges(b, a)).toEqual([{ key: 'tab:notes', label: 'Tab: Notes', before: 'Fresh.' }]);
+  });
+
+  it('names the lines over the tabs "Over the tabs" and shows them when only they changed', () => {
+    const line = (text: string) => ({ overview: [{ label: 'Wanted', text }], now: 'Here' });
+    const a = doc(choice(OPTS, 'south-quay'), { whereWeAre: 'Here' }, line('A bench'));
+    const b = doc(choice(OPTS, 'south-quay'), { whereWeAre: 'Here' }, line('Two benches'));
+    expect(itemChanges(a, b)).toEqual([
+      { key: 'overview', label: 'Over the tabs', before: '**Wanted** A bench', after: '**Wanted** Two benches' },
+    ]);
   });
 });
 

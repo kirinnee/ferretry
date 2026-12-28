@@ -52,11 +52,23 @@ describe('itemPageOf', () => {
     expect([...(page?.done ?? [])]).toEqual(['water']);
   });
 
-  it('reads what the item is based on, what is around it and that it is the ferret’s own idea; an older item has none', () => {
-    const page = itemPageOf(read({ ...todo, basis: 'Dry soil.', around: 'Rain on Monday.', idea: true }));
-    expect([page?.basis, page?.around, page?.idea]).toEqual(['Dry soil.', 'Rain on Monday.', true]);
-    const older = itemPageOf(read(todo));
-    expect([older?.basis, older?.around, older?.idea]).toEqual([undefined, undefined, undefined]);
+  it('puts what an item of before rested on into its words, and loses none: around first, Based on after where we are, the idea in the line', () => {
+    const stored = (page: unknown) => ({
+      ...read(page),
+      agenda: { premise: 'Water the ferns', whereWeAre: 'The soil is dry.', rounds: [{}] },
+    });
+    const page = itemPageOf(
+      stored({ ...todo, leftOut: [], basis: 'Dry soil.', around: 'Rain on Monday.', idea: true }),
+    );
+    expect(page?.overview).toEqual([{ label: 'My idea', text: 'Water the ferns' }]);
+    const now = page?.now ?? '';
+    expect(now.indexOf('Rain on Monday.')).toBeGreaterThanOrEqual(0);
+    expect(now.indexOf('Rain on Monday.')).toBeLessThan(now.indexOf('The soil is dry.'));
+    expect(now.indexOf('The soil is dry.')).toBeLessThan(now.indexOf('Based on: Dry soil.'));
+    // An item of before with none of them says none of them.
+    const older = itemPageOf(stored({ ...todo, leftOut: [] }));
+    expect(older?.overview).toEqual([{ label: 'You wanted', text: 'Water the ferns' }]);
+    expect(older?.now).not.toContain('Based on');
   });
 
   it('ignores a key it does not know (an older page, a newer daemon) instead of refusing the page', () => {
