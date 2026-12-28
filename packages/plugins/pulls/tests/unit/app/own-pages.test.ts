@@ -3,6 +3,7 @@ import type { LinkPlace } from '@ferretry/app';
 import { ownPagesFor } from '../../../app/lib/own-pages.ts';
 import { FRESH_MS, ProjectRepos, RETRY_MS, repoKey } from '../../../app/lib/project-repos.ts';
 import type { PullsClient } from '../../../app/lib/client.ts';
+import { PULLS_OWN_PAGES_HOOK, PULLS_PROVIDED_APP_HOOKS } from '../../../contract/index.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const FERRET: LinkPlace = { ferret: 'f1' };
@@ -48,6 +49,15 @@ function daemonOf(first: unknown) {
 const stops: (() => void)[] = [];
 afterEach(() => {
   for (const stop of stops.splice(0)) stop();
+});
+
+describe('the action Pulls gives the app’s links', () => {
+  it('has the shape its contract says, and nothing else passes', () => {
+    const fits = PULLS_PROVIDED_APP_HOOKS[PULLS_OWN_PAGES_HOOK];
+    const client: PullsClient = { call: (async () => ({})) as PullsClient['call'] };
+    expect(fits(ownPagesFor({ client, daemon: 'studio' }))).toBe(true);
+    for (const other of [undefined, null, () => undefined, { claims: () => true }]) expect(fits(other)).toBe(false);
+  });
 });
 
 describe('where a link to GitHub leads', () => {

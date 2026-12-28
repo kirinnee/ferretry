@@ -1,8 +1,10 @@
-/* What a link led to: a comment, lines of a diff, a job. */
+/* What a link led to: a comment, a comment on a line, a job. A soft fill; the quiet words on it take the full ink, or they are too faint there. */
 [data-gh-here] {
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--accent-soft);
+  --muted: var(--fg);
 }
-/* A comment of a thread has no room of its own before its words: the mark stands outside them. */
+/* A comment of a thread has no room of its own around its words. */
 [data-thread-comment][data-gh-here] {
-  box-shadow: -8px 0 0 -4px var(--accent);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
