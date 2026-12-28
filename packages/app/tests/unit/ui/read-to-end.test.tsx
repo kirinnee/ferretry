@@ -91,4 +91,30 @@ describe('a text that is allowed only after its end was in sight', () => {
     expect(box.textContent).not.toContain('**');
     await view.unmount();
   });
+
+  it('is not read any more when the content grows after it was said read (a part that loads late)', async () => {
+    const heard: boolean[] = [];
+    const view = await mount(
+      <ReadToEnd text="loads later" onRead={isRead => heard.push(isRead)}>
+        <span data-part="">short for a moment</span>
+      </ReadToEnd>,
+    );
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    // Everything fits: read at once.
+    measure(box, { client: 120, scroll: 120, top: 0 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    // The long text grows in: the box keeps its size, the content is longer, the person is at the top.
+    measure(box, { client: 120, scroll: 2000, top: 0 });
+    await interact(() => {
+      box.appendChild(document.createElement('p'));
+    });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(false);
+    // Read to the new end: read again.
+    measure(box, { client: 120, scroll: 2000, top: 1880 });
+    await interact(() => box.dispatchEvent(new Event('scroll')));
+    expect(heard.at(-1)).toBe(true);
+    await view.unmount();
+  });
 });
