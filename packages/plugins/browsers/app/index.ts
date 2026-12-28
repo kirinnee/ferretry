@@ -31,6 +31,7 @@ export default provideToShell(
         panels: {
           // Drawn from `shell.deviceSettings` (no daemon), never from a machine's half.
           'open-links-in': () => null,
+          'browser-picture': () => null,
           // `ferrets.list-row-mark`: the row of the ferret whose page opened where the owner was not looking.
           'page-opened': ({ subject }) =>
             subject === undefined ? null : createElement(PageOpenedMark, { daemon: daemon.daemonId, ferret: subject }),

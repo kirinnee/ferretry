@@ -8,7 +8,7 @@
  */
 import { z } from 'zod';
 
-export const PICTURE_MODES = ['automatic', 'sharp', 'smooth', 'save'] as const;
+const PICTURE_MODES = ['automatic', 'sharp', 'smooth', 'save'] as const;
 export type PictureMode = (typeof PICTURE_MODES)[number];
 
 export const isPictureMode = (value: unknown): value is PictureMode =>

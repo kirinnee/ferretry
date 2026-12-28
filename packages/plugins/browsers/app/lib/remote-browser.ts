@@ -180,6 +180,7 @@ export type RemoteBrowserSocketFactory = (
   daemon: BrowserDaemon,
   scope: BrowserSessionScope,
   options?: { readonly confirm?: true },
+  wish?: PictureWishSource,
 ) => RemoteBrowserSocket;
 
 /**

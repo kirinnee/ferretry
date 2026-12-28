@@ -10,6 +10,11 @@ import {
 } from '../../../daemon/stream/picture-pace.ts';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
+/** The number of a message that is a wish, and nothing for any other. */
+const fpsOf = (text: string): number | undefined => {
+  const wish = pictureWishOfMessage(bytes(text));
+  return typeof wish === 'object' ? wish.fps : undefined;
+};
 
 describe('pictureWishOfMessage', () => {
   it('reads a mode and the pictures a second', () => {
@@ -17,11 +22,11 @@ describe('pictureWishOfMessage', () => {
     expect(pictureWishOfMessage(bytes('{"picture":"save","fps":5}'))).toEqual({ mode: 'save', fps: 5 });
   });
   it('bounds the number from 5 to 30, and takes 15 when none or an odd one is given', () => {
-    expect(pictureWishOfMessage(bytes('{"picture":"smooth","fps":120}'))?.fps).toBe(MAX_PICTURES_A_SECOND);
-    expect(pictureWishOfMessage(bytes('{"picture":"save","fps":1}'))?.fps).toBe(MIN_PICTURES_A_SECOND);
-    expect(pictureWishOfMessage(bytes('{"picture":"automatic"}'))?.fps).toBe(15);
-    expect(pictureWishOfMessage(bytes('{"picture":"sharp","fps":"fast"}'))?.fps).toBe(15);
-    expect(pictureWishOfMessage(bytes('{"picture":"sharp","fps":12.6}'))?.fps).toBe(13);
+    expect(fpsOf('{"picture":"smooth","fps":120}')).toBe(MAX_PICTURES_A_SECOND);
+    expect(fpsOf('{"picture":"save","fps":1}')).toBe(MIN_PICTURES_A_SECOND);
+    expect(fpsOf('{"picture":"automatic"}')).toBe(15);
+    expect(fpsOf('{"picture":"sharp","fps":"fast"}')).toBe(15);
+    expect(fpsOf('{"picture":"sharp","fps":12.6}')).toBe(13);
   });
   it('is not a wish when it names no known mode, is not JSON, is null or is long (every input is longer)', () => {
     expect(pictureWishOfMessage(bytes('{"fps":30}'))).toBeUndefined();
