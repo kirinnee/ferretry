@@ -366,12 +366,8 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  * `SessionStart`) keeps the print group first and adds the report group after it, so the order of the text a ferret reads is unchanged.
  */
 export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
-  const added: Hooks = askable
-    ? {
-        ...CLAUDE_SIGNAL_HOOKS,
-        PreToolUse: [...CLAUDE_CALL_RECORD_HOOKS.PreToolUse, ...CLAUDE_SIGNAL_HOOKS.PreToolUse],
-      }
-    : CLAUDE_SIGNAL_HOOKS;
+  const recorded = askable ? CLAUDE_CALL_RECORD_HOOKS.PreToolUse : [];
+  const added: Hooks = { ...CLAUDE_SIGNAL_HOOKS, PreToolUse: [...recorded, ...CLAUDE_SIGNAL_HOOKS.PreToolUse] };
   const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
   return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));
 }
