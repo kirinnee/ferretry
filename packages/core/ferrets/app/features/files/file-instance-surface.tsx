@@ -21,7 +21,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { formatCodeReference, useViewPlace } from '@ferretry/app';
+import { formatCodeReference, scrollToUpperThird, useHeadingLanding, useViewPlace } from '@ferretry/app';
 import { useDocumentVisible, useInputModality } from '@ferretry/app/ui';
 import { callFailure } from '../../lib/client.ts';
 import { useFerret } from '../../lib/ferret-read.ts';
@@ -30,10 +30,9 @@ import { editOffer, GRANT_WORDS, updatedWords } from './file-edit-model.ts';
 import { type DiscardAsk, EditActions, EditBody, EditButton, FollowNotes, useDraft } from './file-edit-panel.tsx';
 import { fsApi } from './files-api.ts';
 import { baseName, isMarkdownPath, parseUnifiedDiff, renderableDiffLines } from './files-model.ts';
-import { useHeadingLanding } from './heading-landing.ts';
 import { ReloadAction, StaleNotice } from './files-reload.tsx';
 import { useFsResource } from './files-resource.ts';
-import { type FileView, type OpenFileTab, scrollFileLineIntoView } from './files-tab-model.ts';
+import type { FileView, OpenFileTab } from './files-tab-model.ts';
 import { FileDraftOffer } from './file-draft-notice.tsx';
 import { FileQuote } from './file-quote.tsx';
 import { DiffBody, Failed, FileBody, Loading, Note } from './files-views.tsx';
@@ -150,10 +149,10 @@ export const useFileInstanceSurface = ({
     const target = targetLineRef.current;
     if (!pane || !target) return;
     landedOn.current = { path: tab.path, selection: tab.selection };
-    scrollFileLineIntoView(pane, target);
+    scrollToUpperThird(pane, target);
   }, [tab?.path, tab?.selection, file.data]);
 
-  // A link to a heading of a Markdown file lands on it once the document is drawn (`heading-landing.ts`).
+  // A link to a heading of a Markdown file lands on it once the document is drawn (the app's `heading-landing.ts`).
   useHeadingLanding({
     paneRef,
     request: tab?.heading,

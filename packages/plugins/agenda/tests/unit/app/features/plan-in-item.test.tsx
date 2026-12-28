@@ -323,10 +323,18 @@ describe('the plan in its item', () => {
   });
 
   it('a design with no copy and no view cannot be approved unread, and says so', async () => {
-    const { root, yes, change } = await open({ key: 'board.design:F12:v2', tabs: [], says: null });
+    const { root, yes, change } = await open({ key: 'board.design:F12:v2', tabs: [], panel: false });
     expect(yes()?.disabled).toBe(true);
     expect(change()?.disabled).toBe(false);
     expect(root.querySelector('[data-plan-unseen]')?.textContent).toContain('The design can’t be shown here');
+    await mounted?.unmount();
+    // A view that is there and could not read it stays: it reads again itself, and the yes waits for it.
+    const late = await open({ key: 'board.design:F12:v2', tabs: [], says: null });
+    expect(late.root.querySelector('[data-board-view]')).not.toBeNull();
+    expect(late.root.querySelector('[data-plan-unseen]')).toBeNull();
+    expect(late.yes()?.disabled).toBe(true);
+    await late.tell({ task: 'F12', version: 2, newest: 2, canApprove: true, whole: true });
+    expect(late.yes()?.disabled).toBe(false);
   });
 
   it('a design is asked of the Board by its own kind, in the first tab', async () => {
