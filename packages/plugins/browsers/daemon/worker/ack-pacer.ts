@@ -81,9 +81,10 @@ export class AckPacer {
   private drain(): void {
     if (this.timer !== undefined) return;
     while (this.waiting.length > 0 && !this.ended) {
+      // A clock set back leaves the last acknowledgement ahead of now: it counts from now, so what waits goes after one gap, not after the whole step.
+      if (this.lastAckAt !== undefined && this.ports.now() < this.lastAckAt) this.lastAckAt = this.ports.now();
       const gap = Math.max(0, this.ports.castMs() - this.latency);
-      // Never longer than the gap itself: a computer whose clock was set back would otherwise hold every acknowledgement for the whole step.
-      const wait = this.lastAckAt === undefined ? 0 : Math.min(this.lastAckAt + gap - this.ports.now(), gap);
+      const wait = this.lastAckAt === undefined ? 0 : this.lastAckAt + gap - this.ports.now();
       if (wait > 0) {
         this.timer = this.ports.timers.set(() => {
           this.timer = undefined;
