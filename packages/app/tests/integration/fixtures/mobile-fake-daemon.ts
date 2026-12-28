@@ -835,7 +835,8 @@ const GH_WHILE = {
   title: 'Willow wants to comment on pull request 41',
   raisedBy: 'daemon',
   raiser: 'git-accounts',
-  raiseKey: 'gh-ask:leave:1',
+  // Of a computer whose day ends at 8:00 AM UTC: read in another zone, today's words are at their longest.
+  raiseKey: 'gh-ask:leave:ab12:d480:1',
   urgency: 2,
   howToResolve: undefined,
   why: '**Seen by everybody, at once.**\n\n- Pull request 41: `A bench by the pond`, `open`\n- In `acme/app`, as `@octo`\n\n```\ngh pr comment\n  -R acme/app 41\n  --body "The bench is painted. The build is green again."\n```',

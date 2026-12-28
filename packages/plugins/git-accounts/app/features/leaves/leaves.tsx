@@ -5,7 +5,7 @@
  * It is read when it opens and after the machine's asks changed (a yes is one), and a line goes by itself when its time is over. A read that fails
  * draws nothing and claims nothing: the question and the security log stay the record.
  */
-import { cn, useAction, useRead, viewerClock } from '@ferretry/app';
+import { cn, useAction, useRead, viewerClock, viewerHour } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/kernel/manifest';
@@ -18,9 +18,6 @@ import type { GitAccountsClient } from '../../shell.tsx';
 const AGAIN_MS = 5_000;
 
 type LeavesClient = GitAccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
-
-/** The viewer's own clock without its zone: the line has no room for it, and the time is hours away at the most. */
-const hourOf = (until: string): string => viewerClock(Date.parse(until)).replace(/ \S+$/u, '');
 
 export interface LeavesProps {
   readonly client: LeavesClient;
@@ -106,7 +103,7 @@ export function Leaves({ client, ferret }: LeavesProps) {
                 <span className="max-sm:hidden">{line.repo.replace(/[^/]*$/u, '')}</span>
                 {line.repo.replace(/^.*\//u, '')}
               </span>
-              <span className="shrink-0 whitespace-pre"> until {hourOf(line.until)}</span>
+              <span className="shrink-0 whitespace-pre"> until {viewerHour(line.until)}</span>
             </p>
           )}
           <Button
