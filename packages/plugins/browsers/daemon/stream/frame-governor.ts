@@ -1,3 +1,4 @@
+import { zzc } from './zzc.ts';
 import type {
   FrameAcknowledgement,
   FrameClock,
@@ -78,6 +79,7 @@ export class BrowserFrameGovernor<TFrame> {
       // The window is full, so the OLDEST acknowledgement is released: the frame it belonged to was replaced by a newer one long ago, and the
       // newest frame is the page as it is now. Refusing the new frame and starting over (as this once did) threw away the very picture a page
       // that then stood still would never send again. The window stays at its ceiling and nothing is retained without an acknowledgement.
+      zzc('GOVERNOR window full: oldest acknowledgement released');
       const oldest = this.heldAcknowledgements.shift();
       if (oldest !== undefined && oldest.session === session) this.acknowledge(oldest);
     }
@@ -201,6 +203,7 @@ export class BrowserFrameGovernor<TFrame> {
     // A `false` write means THIS frame was accepted and the NEXT must wait, so the frame is released
     // before writing: retaining it here would paint the same pixels twice.
     this.pending = undefined;
+    zzc('GOVERNOR write');
     const accepted = this.sink.write(record.frame) !== false;
     this.lastOutputAt = now;
     // A sink that cannot report recovery gets pure interval pacing; believing its backpressure with
