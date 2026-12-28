@@ -45,9 +45,10 @@ describe('UsageApi.spentToday over the real index', () => {
     const everything = await api.spentToday({ tz: 'UTC' });
 
     // The catalog is empty, so no session is priced: each one is counted as unpriced, and none as free.
-    expect(project).toEqual({ micros: 0, unpriced: 2 });
-    expect(sibling).toEqual({ micros: 0, unpriced: 1 });
-    expect(everything).toEqual({ micros: 0, unpriced: 3 });
+    const named = (...ids: string[]) => ids.map(session => ({ session }));
+    expect(project).toEqual({ micros: 0, unpriced: 2, noPrice: named('a', 'b') });
+    expect(sibling).toEqual({ micros: 0, unpriced: 1, noPrice: named('c') });
+    expect(everything).toEqual({ micros: 0, unpriced: 3, noPrice: named('a', 'b', 'c') });
     await h.stop();
   });
 

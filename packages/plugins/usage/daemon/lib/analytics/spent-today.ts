@@ -10,7 +10,9 @@
  */
 import {
   type AnalyticsRawSession,
+  costFloorReason,
   SPENT_TODAY_MAX_FOLDERS,
+  SPENT_TODAY_MAX_NAMED,
   type SpentToday,
   type SpentTodayRequest,
 } from '../../../contract/index.ts';
@@ -32,14 +34,40 @@ export const isUnderFolder = (cwd: string, folder: string): boolean => {
 
 const unknown = (why: string): SpentToday => ({ unknown: why });
 
+/** What one session adds to the day: its known cost and the most it can be. `highest: null`: nobody can say. */
+interface Cost {
+  readonly known: number;
+  readonly highest: number | null;
+}
+
+/**
+ * NOTHING IS FREE HERE, also not a ferret that seems never to have been asked anything: its missing conversation cannot be told from one that
+ * could not be read, and the count of prompts sees none that was typed straight into its terminal.
+ *
+ * No bound stands for a row that may LACK TOKENS (`lacksTokens`; one counted by the old rules, whose reader stopped at a size), nor for one
+ * that ran on a model with no price beside others: what is not there cannot be priced at its dearest.
+ */
+const costOf = (row: AnalyticsRawSession, highestOf: (row: AnalyticsRawSession) => number | null): Cost => {
+  const cost = row.equivalentApiCostUsdMicros;
+  const known = Math.round(cost ?? 0);
+  if (cost !== null && costFloorReason(row) === undefined && row.countedOldWay !== true)
+    return { known, highest: known };
+  if (row.lacksTokens === true || row.countedOldWay === true) return { known, highest: null };
+  if (row.atLeast === true && row.unpricedModel !== undefined) return { known, highest: null };
+  const highest = highestOf(row);
+  return { known, highest: highest === null ? null : Math.max(known, highest) };
+};
+
 /**
  * The day's cost of the sessions in `request.folders` (every session when it is absent). `now` is the instant the day is
  * read at; a session's day is the zone's calendar day of its creation (the day it was stored with when it has none).
+ * `highestOf` is the most a session can have cost (`highest-cost.ts`), `null` when nobody can say.
  */
 export const spentToday = (
   rows: readonly AnalyticsRawSession[],
   request: SpentTodayRequest,
   now: string,
+  highestOf: (row: AnalyticsRawSession) => number | null = () => null,
 ): SpentToday => {
   if (!isTimeZone(request.tz)) return unknown(`${JSON.stringify(request.tz)} is not an IANA time zone`);
   const today = zonedDay(now, request.tz);
@@ -52,15 +80,26 @@ export const spentToday = (
   const relative = roots?.find(root => root.segments === null);
   if (relative !== undefined) return unknown(`${JSON.stringify(relative.folder)} is not an absolute folder`);
   let micros = 0;
-  let unpriced = 0;
+  let highestMicros = 0;
+  let uncertain = 0;
+  const noPrice: { session: string; model?: string }[] = [];
   for (const row of rows) {
     if ((row.createdAt === null ? row.day : zonedDay(row.createdAt, request.tz)) !== today) continue;
     if (roots !== undefined) {
       const below = row.cwd === null ? null : segmentsOf(row.cwd);
       if (below === null || !roots.some(root => startsWith(below, root.segments ?? []))) continue;
     }
-    if (row.equivalentApiCostUsdMicros === null) unpriced += 1;
-    else micros += Math.round(row.equivalentApiCostUsdMicros);
+    const { known, highest } = costOf(row, highestOf);
+    micros += known;
+    highestMicros += highest ?? known;
+    const model = row.unpricedModel ?? row.pricingModel ?? row.model;
+    if (highest === null) noPrice.push({ session: row.id, ...(model === null ? {} : { model }) });
+    else if (highest > known) uncertain += 1;
   }
-  return { micros, unpriced };
+  return {
+    micros,
+    unpriced: noPrice.length,
+    ...(noPrice.length === 0 ? {} : { noPrice: noPrice.slice(0, SPENT_TODAY_MAX_NAMED) }),
+    ...(uncertain === 0 ? {} : { highestMicros, uncertain }),
+  };
 };

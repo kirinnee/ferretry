@@ -11,6 +11,9 @@ import { z } from 'zod';
 /** The most folders one question names: a bound on the work one read does, past which the answer is `unknown`. */
 export const SPENT_TODAY_MAX_FOLDERS = 64;
 
+/** The most sessions without a price one answer names (`unpriced` counts them all). */
+export const SPENT_TODAY_MAX_NAMED = 10;
+
 export interface SpentTodayRequest {
   /** The folders whose sessions count. Absent: every session on the machine. Present and empty: `unknown` (nothing was asked about). */
   readonly folders?: readonly string[];
@@ -22,10 +25,25 @@ export interface SpentTodayRequest {
  * The answer: whole USD micros, or WHY it cannot be said. `unknown` is never zero: a day nobody could price, a zone that is
  * no zone, a folder that is no absolute path or more folders than a read may take are all `unknown`, and a caller that
  * reads `unknown` must not treat the day as free.
- * `unpriced` counts the matched sessions with no cost: `micros` is then a lower bound.
+ * `micros` is what is KNOWN to be spent, so it is a lower bound while either of these stands:
+ * - `unpriced` counts the matched sessions whose cost nobody can bound: a model of theirs has no price, or some of their use could not be read.
+ *   `noPrice` names the first of them. One that seems never to have been asked anything is counted too: nothing tells it from one that could not be read.
+ * - `uncertain` counts the ones known only as "at least" whose HIGHEST possible cost can be stated; `highestMicros` is the day with each
+ *   of them at that highest cost. Both are absent when every known cost is exact (`micros` is then the whole of it).
  */
 export const SpentTodaySchema = z.union([
-  z.object({ micros: z.number().int().nonnegative(), unpriced: z.number().int().nonnegative() }).strict(),
+  z
+    .object({
+      micros: z.number().int().nonnegative(),
+      unpriced: z.number().int().nonnegative(),
+      noPrice: z
+        .array(z.object({ session: z.string().min(1), model: z.string().min(1).optional() }).strict())
+        .max(SPENT_TODAY_MAX_NAMED)
+        .optional(),
+      highestMicros: z.number().int().nonnegative().optional(),
+      uncertain: z.number().int().positive().optional(),
+    })
+    .strict(),
   z.object({ unknown: z.string().min(1) }).strict(),
 ]);
 export type SpentToday = z.infer<typeof SpentTodaySchema>;

@@ -107,6 +107,8 @@ export default implementDaemon(manifest, {
     const workOn = workOnFor(workModes, ctx.needs.ferrets);
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
+    /** The zone the owner's day is read in: what was spent today, and what the owner said for today. */
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const world = assemble({
       kernel,
       asks: ctx.needs.asks,
@@ -124,6 +126,7 @@ export default implementDaemon(manifest, {
       workOn,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
+      zone,
       // Rounds are in use while Loops contributes its live round ferrets through `board.round-roles` (the same question as the gate of a skipped review asks): only then is a make spec refused for what the rounds cannot read.
       rounds: {
         inUse: () => ctx.hooks.contributions(RoundRoles).length > 0,
@@ -191,7 +194,8 @@ export default implementDaemon(manifest, {
         usage: () => ctx.uses.usage.current(),
         projects: () => ctx.uses.projects.current(),
         course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
-        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        zone,
+        dayLimit: world.dayLimit,
       },
       {
         ferrets: ctx.needs.ferrets,

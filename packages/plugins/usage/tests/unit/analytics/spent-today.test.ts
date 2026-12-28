@@ -7,7 +7,9 @@ import should from 'should';
 import {
   type AnalyticsRawSession,
   SPENT_TODAY_MAX_FOLDERS,
+  SPENT_TODAY_MAX_NAMED,
   type SpentToday,
+  SpentTodaySchema,
   type SpentTodayRequest,
 } from '../../../contract/index.ts';
 import { isUnderFolder, segmentsOf, spentToday } from '../../../daemon/lib/analytics/spent-today.ts';
@@ -117,7 +119,71 @@ describe('what was spent today in some folders', () => {
 
   it('should say how many matched sessions have no cost, and add the rest as a lower bound', () => {
     const rows = [session('a', '/w', 12.4), session('b', '/w', null), session('c', '/elsewhere', null)];
-    should(ask(rows, { folders: ['/w'] })).eql({ micros: 12, unpriced: 1 });
+    should(ask(rows, { folders: ['/w'] })).eql({
+      micros: 12,
+      unpriced: 1,
+      noPrice: [{ session: 'b', model: 'claude-opus-5' }],
+    });
+  });
+
+  /** The day with one exact ferret of 100 beside `over`; the most a ferret can have cost is `highest`. */
+  const beside = (over: Partial<AnalyticsRawSession>, highest: number | null = 70): SpentToday =>
+    spentToday([session('exact', '/w', 100), { ...session('odd', '/w', 40), ...over }], { tz: ZONE }, NOW, row =>
+      row.id === 'odd' ? highest : 1_000_000,
+    );
+
+  it('should count a cost that is only "at least" at the most it can be, beside what is known', () => {
+    const counted = { micros: 140, unpriced: 0, highestMicros: 170, uncertain: 1 };
+    should(beside({ atLeast: true })).eql(counted);
+    should(beside({ costFloor: 'long_prompt' })).eql(counted);
+    should(beside({ costFloor: 'price_changed' })).eql(counted);
+    // No cost at all, but its tokens and the price of its model are known.
+    should(beside({ equivalentApiCostUsdMicros: null })).eql({ ...counted, micros: 100 });
+  });
+
+  it('should take an exact row as it is, also one that keeps the price it was counted at', () => {
+    should(beside({})).eql({ micros: 140, unpriced: 0 });
+    should(beside({ keepsOldPrice: true })).eql({ micros: 140, unpriced: 0 });
+    should(beside({ atLeast: true }, 40)).eql({ micros: 140, unpriced: 0 });
+  });
+
+  it('should bound no ferret that may lack requests: the tokens it has at the dearest price are not the most it cost', () => {
+    const asked = { micros: 140, unpriced: 1, noPrice: [{ session: 'odd', model: 'claude-opus-5' }] };
+    should(beside({ atLeast: true, lacksTokens: true })).eql(asked);
+    // The count of the old rules stopped at a size.
+    should(beside({ countedOldWay: true })).eql(asked);
+  });
+
+  it('should name a ferret nobody can price: no bound, or a model with no price beside others', () => {
+    const named = (model: string) => ({ micros: 140, unpriced: 1, noPrice: [{ session: 'odd', model }] });
+    should(beside({ atLeast: true, unpricedModel: 'invented-1' })).eql(named('invented-1'));
+    should(beside({ atLeast: true, pricingModel: null, model: 'invented-2' }, null)).eql(named('invented-2'));
+    should(beside({ atLeast: true, pricingModel: null, model: null }, null)).eql({
+      ...named(''),
+      noPrice: [{ session: 'odd' }],
+    });
+  });
+
+  it('should never take a ferret with no figures as free, whatever the reason and however few prompts were counted', () => {
+    // A prompt typed straight into the terminal is not counted, so "0 prompts" says nothing about what it cost.
+    const silent = { equivalentApiCostUsdMicros: null, tokens: null, timeToFirstOutputMs: null };
+    for (const costGap of [
+      'transcript_unreadable',
+      'transcript_unresolved',
+      'no_usage_evidence',
+      'ambiguous_token_accounting',
+    ])
+      for (const turns of [0, 1, null])
+        should((beside({ ...silent, costGap, turns }, null) as { unpriced: number }).unpriced).equal(1);
+  });
+
+  it('should name at most the bound and count them all', () => {
+    const rows = Array.from({ length: SPENT_TODAY_MAX_NAMED + 3 }, (_, n) => session(`n${n}`, '/w', null));
+    const answer = SpentTodaySchema.parse(ask(rows));
+    should('unpriced' in answer && [answer.unpriced, answer.noPrice?.length]).eql([
+      SPENT_TODAY_MAX_NAMED + 3,
+      SPENT_TODAY_MAX_NAMED,
+    ]);
   });
 });
 
