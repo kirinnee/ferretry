@@ -15,16 +15,12 @@ import {
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
 } from '../../../contract/index.ts';
-import { ACCOUNT_DEFAULTS_FILE, claimLooseningProof } from './config-judge.ts';
+import { ACCOUNT_DEFAULTS_FILE, claimLooseningProof, NEVER_ON_THE_MINUTE_FILES } from './config-judge.ts';
 
 /** The file whose own capability is `warden`; browser edits additionally ask Browser configure below. */
 const WARDEN_FILE = 'warden.yaml';
 
-/**
- * The files that hold an always-ask thing (who may do what, which devices, the security settings): a confirm of one never rides the minute
- * (owner order, point 170). `gate.yaml` is that file; `harness-ferretry.yaml` and the rest ride.
- */
-export const NEVER_ON_THE_MINUTE_FILES: ReadonlySet<string> = new Set(['gate.yaml', 'accounts.yaml']);
+export { NEVER_ON_THE_MINUTE_FILES };
 
 const FLEET_USE = { capability: CAPABILITIES.fleet, axis: 'use' } as const;
 

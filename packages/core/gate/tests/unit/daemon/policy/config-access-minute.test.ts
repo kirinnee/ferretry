@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { CallStanding } from '@ferretry/kernel/contract';
 import { config } from '@ferretry/kernel/host';
 import { STEP_UP_ACTS, stepUpRidesMinute } from '../../../../contract/index.ts';
+import { coverAct } from '../../../../contract/claimed-standings.ts';
+import { judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
 import { judgeConfigAccess, NEVER_ON_THE_MINUTE_FILES } from '../../../../daemon/lib/policy/config-access.ts';
 
 /**
@@ -58,6 +60,24 @@ describe('which config confirms may ride the minute', () => {
       expect(claims.every(claim => claim.minute !== true)).toBe(true);
       expect(claims.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('a write inside an act opened for something else', () => {
+  const write = (path: string): 'apply' | 'hold' => {
+    const claim = () => false;
+    const standing = {
+      governance: { governed: true, decide: () => ({ allowed: true, steppedUp: false }) },
+      claimFreshStepUp: claim,
+    } as unknown as CallStanding;
+    coverAct(claim); // an import or a Warden press has opened its act and its proof covers each loosening written inside it
+    return judgeLooseningWrite({ path, actor: 'owner-viewer', standing } as never);
+  };
+
+  test('covers an ordinary file, and never gate.yaml or accounts.yaml (point 170)', () => {
+    expect(write('harness-ferretry.yaml')).toBe('apply');
+    expect(write('gate.yaml')).toBe('hold');
+    expect(write('accounts.yaml')).toBe('hold');
   });
 });
 

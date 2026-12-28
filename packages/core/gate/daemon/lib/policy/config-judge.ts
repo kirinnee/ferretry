@@ -13,6 +13,13 @@ const WARDEN_FILE = 'warden.yaml';
 export const ACCOUNT_DEFAULTS_FILE = 'accounts.yaml';
 
 /**
+ * The files that hold an always-ask thing (who may do what, which devices, the security settings, how strong a yes for a sign-in must
+ * be): neither the minute of a passkey nor an act opened for something else covers a confirm or a write of one (owner order, point 170).
+ * The kernel's `ALONE_FILES` (confirmed alone, never by a list) is the same two names, and a row holds them equal.
+ */
+export const NEVER_ON_THE_MINUTE_FILES: ReadonlySet<string> = new Set(['gate.yaml', 'accounts.yaml']);
+
+/**
  * The proofs a loosening already spent, keyed by the standing AND its claim function: a second loosening on the same
  * call holds, whichever object (the standing, or a `{ ...standing }` copy sharing its one claim) carries it.
  */
@@ -121,7 +128,8 @@ function judgeConfirmingCaller(input: ConfigWriteJudgement, secretAdd: boolean):
   if (!configure.allowed) return 'hold';
   if (!governance.decide({ capability: CAPABILITIES.fleet, axis: 'use' }).allowed) return 'hold';
   if (!governance.governed) return 'apply';
-  if (!claimLooseningProof(standing)) return 'hold';
+  // A write of a file that always asks takes no cover from an act opened for something else (an import, the Warden's one press).
+  if (!claimLooseningProof(standing, false, !NEVER_ON_THE_MINUTE_FILES.has(input.path))) return 'hold';
   // The add is judged against the LIVE standing. A `fleet.configure` route spends the step-up at admission (`G97`):
   // under `stepUpOnActions` with a step-up window of 0 that removes it, so the live decision finds none and the add is
   // held above; with any longer window the step-up still covers this act, the add applies, and this spend (`G79`)
