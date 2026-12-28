@@ -67,6 +67,8 @@ const cpu = (a: ReturnType<typeof sample>, b: ReturnType<typeof sample>, seconds
 /** One viewer as the daemon builds it: the real stream over the real client, with its own listener and its own pace. */
 async function viewer(pageId: string, name: string, wish?: string) {
   let pictures = 0;
+  const timeline: string[] = [];
+  const born = Date.now();
   let lastBytes = 0;
   let lastAt = 0;
   let assembly = EMPTY_BROWSER_STREAM_ASSEMBLY;
@@ -79,6 +81,7 @@ async function viewer(pageId: string, name: string, wish?: string) {
         pictures += step.envelopes.length;
         if (step.envelopes.length > 0) {
           lastBytes = step.envelopes.at(-1)?.byteLength ?? 0;
+          timeline.push(`${String(Date.now() - born)}:${String(lastBytes)}`);
           lastAt = Date.now();
         }
       }
@@ -100,7 +103,12 @@ async function viewer(pageId: string, name: string, wish?: string) {
   };
   const stream = await BrowserViewerStream.connect(host, 'session', downstream, clock);
   if (wish !== undefined) stream.fromClient(wish);
-  return { pictures: () => pictures, last: () => ({ bytes: lastBytes, at: lastAt }), stop: () => stream.close() };
+  return {
+    pictures: () => pictures,
+    last: () => ({ bytes: lastBytes, at: lastAt }),
+    timeline: () => timeline,
+    stop: () => stream.close(),
+  };
 }
 
 async function keyWaits(pageId: string, count: number): Promise<{ medianMs: number; maxMs: number }> {
@@ -212,6 +220,7 @@ describe('follow measure', () => {
       report(`last change ${name}`, {
         finalPictureBytes: last.bytes,
         finalIsThePlainPage: last.bytes < 20_000,
+        tail: watcher.timeline().slice(-14).join(' '),
         lastPictureSecondsAfterTheChange: +((last.at - opened - 3_000) / 1000).toFixed(2),
       });
       watcher.stop();
