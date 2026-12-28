@@ -16,6 +16,7 @@ const entries = (half: CatalogHalf): readonly ModelCatalogEntryView[] =>
     default: model.default,
     ...(model.note === undefined ? {} : { note: model.note }),
     ...(model.price === undefined ? {} : { price: { input: model.price.input, output: model.price.output } }),
+    ...(model.noPrice === undefined ? {} : { noPrice: model.noPrice }),
     ...(model.retires === undefined ? {} : { retires: model.retires }),
   }));
 

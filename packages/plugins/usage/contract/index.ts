@@ -6,6 +6,7 @@
 export * from './analytics.ts';
 export * from './analytics-merge.ts';
 export * from './analytics-model-identity.ts';
+export * from './cost-gap-words.ts';
 export * from './analytics-pricing.ts';
 export * from './analytics-pricing-api.ts';
 export * from './analytics-query.ts';

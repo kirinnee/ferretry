@@ -220,6 +220,7 @@ function aggregate(
       ]),
     ) as { readonly [K in AnalyticsMeasureKey]: AnalyticsMeasure };
     const costGaps = costGapCounts(group.rows);
+    const costFloors = costFloorCounts(group.rows);
     return {
       labels: group.labels,
       sessions,
@@ -230,8 +231,19 @@ function aggregate(
       },
       ...measures,
       ...(costGaps === undefined ? {} : { costGaps }),
+      ...(costFloors === undefined ? {} : { costFloors }),
     };
   });
+}
+
+/** Why each session whose cost is only a floor says so, counted per reason; undefined when every cost is exact. */
+function costFloorCounts(rows: readonly AnalyticsRawSession[]): Record<string, number> | undefined {
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    if (row.costFloor === undefined || row.equivalentApiCostUsdMicros === null) continue;
+    counts[row.costFloor] = (counts[row.costFloor] ?? 0) + 1;
+  }
+  return Object.keys(counts).length === 0 ? undefined : counts;
 }
 
 /** Why each session without a cost has none, counted per reason; undefined when every session priced. */

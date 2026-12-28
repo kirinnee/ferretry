@@ -74,6 +74,17 @@ describe('spentWeek (the words)', () => {
     expect(week.weekWords).toBe('at least $2.00 in 7 days');
   });
 
+  it('says a day holding a session whose cost is only a floor is "at least", even when every session is priced', () => {
+    const answer = sumByDay([{ day: '2026-12-23', sessions: 3, micros: 1_500_000 }]);
+    if (answer.kind !== 'aggregate') throw new Error('aggregate expected');
+    const week = spentWeek(
+      [{ ...answer, results: answer.results.map(one => ({ ...one, costFloors: { long_prompt: 1 } })) }],
+      DAYS,
+    );
+    expect(week).toMatchObject({ figure: '$1.50', figureAtLeast: true });
+    expect(week.days[6]?.words).toBe('Wed Dec 23: at least $1.50');
+  });
+
   it('has no figure when today has sessions and none could be priced, and says a partial day is "at least"', () => {
     const unknown = spentWeek([sumByDay([{ day: '2026-12-23', sessions: 3, micros: null }])], DAYS);
     expect(unknown.figure).toBeNull();

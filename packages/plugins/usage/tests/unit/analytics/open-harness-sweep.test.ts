@@ -12,10 +12,10 @@ describe('the halves analytics prices', () => {
     expect([...PRICED_HALVES] as string[]).toEqual(
       Object.keys(ModelPriceCatalogSchema.shape).filter(key => key !== 'id'),
     );
-    expect([...PRICED_HALVES] as string[]).toEqual(['claude', 'codex']);
+    expect([...PRICED_HALVES] as string[]).toEqual(['claude', 'codex', 'gemini', 'copilot', 'kiro', 'opencode']);
   });
 
-  test('both shipped halves are still priced', () => {
+  test('every shipped half is priced', () => {
     // Arrange
     const price = {
       provider: 'openai',

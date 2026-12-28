@@ -265,10 +265,10 @@ describe('a figure that is not there is said, never printed as $0', () => {
       sessions: [{ id: 'lead', status: 'read', windows: { '1h': none, '24h': none, '7d': none }, total: none }],
     };
     const lines = statusSpendLines(unpriced, 'lead').join('\n');
-    expect(lines).toContain('1h unpriced (5)');
-    expect(lines).toContain('run so far unpriced (5)');
+    expect(lines).toContain('1h no list price (5)');
+    expect(lines).toContain('run so far no list price (5)');
     expect(lines).not.toContain('~$0');
-    expect(lines).toContain('unpriced (n): n calls ran and none had a price');
+    expect(lines).toContain('no list price (n): n calls ran and none had a price');
   });
 
   test('marks the pack as a floor, and gives the coverage sentence, while a helper is not read', () => {

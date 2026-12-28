@@ -1446,6 +1446,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/antigravity/usage",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/archived-sessions",
       "minimum": "operator",
       "caller": "any",
