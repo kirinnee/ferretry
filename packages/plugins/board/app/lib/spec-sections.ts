@@ -15,7 +15,7 @@
  * the text of the CURRENT version only, so the older text is whatever the reader last read (see `item-work-read.ts`).
  */
 
-import { headingLine } from './heading-line.ts';
+import { headingLine } from '../../contract/index.ts';
 
 export interface SpecSection {
   /** The heading's words (`''` for the opening section). */
