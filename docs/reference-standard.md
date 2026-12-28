@@ -61,6 +61,23 @@ Those are dead on arrival. The renderer creates the link itself, and it only tru
 transform produced — a reference-shaped URL written by hand renders as inert text on purpose. That
 rule exists so a model cannot fabricate a destination by writing one.
 
+### The one Markdown link that opens something here: another page of the same document
+
+A document of several pages (a task's design) is a folder of Markdown files, and its pages name each other the way files do:
+
+```text
+How we know that is on [Rain](rain.md#how-we-know).
+```
+
+This is **not a reference** and it proves nothing about the machine. The document on screen holds the list of its own pages, and it
+alone says what such a link stands for (`ReferenceSurface.pageLink`): it opens that page in the same view, at the heading.
+
+- **What counts:** `rain.md`, `./rain.md` or `rain.dh.md`, with `#heading` or without, when this document has a page `rain`.
+- **Everything else stays its words:** a path that leaves the folder (`../rain.md`, `other/rain.md`, `/rain.md`), a page that is not there,
+  a page of another task's design, a place of this app, and every scheme but the outside web's. `https://…/rain.md` is the ordinary outside
+  link it is everywhere.
+- **A chat lends no such door**, so the same text in a message has no link. From a chat a page is named by a reference, never by a path.
+
 ## 2. The direct authored forms
 
 | Form                            | Means                   | Example                        | Notes                                                                                                                                                        |

@@ -34,6 +34,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   [`${P}plugins/browsers/daemon/chrome-question/service.ts`]: {
     tests: [`${P}plugins/browsers/tests/unit/chrome-question/service.test.ts`],
   },
+  [`${P}plugins/board/daemon/adapters/design-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/board/design-asks.test.ts`],
+  },
   [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
     tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
   },
@@ -209,6 +212,10 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/board/daemon/lib/work/built-first-service.ts`]: {
     to: `${P}plugins/board/daemon/built-first-wiring.ts`,
     reason: 'hands the case to its items port; the words are made in built-first-wiring.ts',
+  },
+  [`${P}plugins/board/daemon/lib/work/design-service.ts`]: {
+    to: `${P}plugins/board/daemon/adapters/design-asks.ts`,
+    reason: 'hands the version to its items port; the words are made for design-asks.ts by design-item.ts',
   },
   [`${P}plugins/board/daemon/lib/work/job-result-service.ts`]: {
     to: `${P}plugins/board/daemon/job-result-wiring.ts`,
