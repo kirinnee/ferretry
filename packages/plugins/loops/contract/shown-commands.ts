@@ -6,7 +6,7 @@
  */
 export const SHOWN_COMMANDS = {
   watchStart: (task: string) =>
-    `fy watch start ${task} --probe command --target "<command>" --every 600 --rule exit-nonzero --wake <name>`,
+    `fy watch start ${task} --probe command --target "<command>" --every 600 --rule exit-nonzero`,
   watchShow: (task: string) => `fy watch show ${task}`,
   watchApprove: (task: string, digest = '<digest>') => `fy watch approve ${task} --digest ${digest}`,
   watchStop: (task: string) => `fy watch stop ${task}`,
