@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type Authority, LinkPlaceProvider } from '@ferretry/app';
 import {
+  ensureDom,
   installManualClock,
   interact,
   type ManualClock,
@@ -69,7 +70,8 @@ async function open(
     authority?: Authority;
   } = {},
 ) {
-  // Nothing can be watched, so every card is near the screen.
+  // Nothing can be watched, so every card is near the screen. The page is made first: it brings a watcher of its own.
+  ensureDom();
   putBack = rememberOwn(globalThis, 'IntersectionObserver');
   Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: undefined });
   clock = installManualClock();
