@@ -171,6 +171,10 @@ export function createMemoryHostFs(clock: () => number = () => 0): MemoryHostFs 
       for (const key of [...files.keys()]) if (key.startsWith(prefix)) files.delete(key);
       for (const key of [...directories.keys()]) if (key.startsWith(prefix)) directories.delete(key);
     },
+    async removeFile(path) {
+      if (!files.has(path) && isDirectory(path)) throw new Error('not a file');
+      files.delete(path);
+    },
     async rename(from, to) {
       const prefix = `${from}/`;
       for (const [key, entry] of [...files]) {

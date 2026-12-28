@@ -27,6 +27,12 @@ interface ScreencastPorts {
   readonly send: (value: Record<string, unknown>) => void;
 }
 
+/**
+ * How much older than the newest a picture's stamp may be and still be one that was overtaken inside Chrome. A bigger step back is the computer's
+ * clock being set back, and starts a new line instead: dropping everything after it would freeze the picture for good.
+ */
+const OVERTAKEN_STAMP_S = 2;
+
 /** Chrome/session plumbing; all scheduling and held-frame decisions belong to one SharpSettle per cast. */
 export class Screencasts {
   private readonly casts = new Map<string, Cast>();
@@ -127,12 +133,21 @@ export class Screencasts {
       withheld: () => this.rearm.withheld(page, id, epoch ?? 0),
       timers: this.ports.timers,
     });
+    /** The newest stamp Chrome put on a picture of this cast (seconds, set before the picture is made into a jpeg). */
+    let newestStamp: number | undefined;
     const listener = (event: CaptureFrameEvent) => {
       if (!alive()) return;
       // Acknowledged once, on receipt: no Chrome ID survives in a held event or reaches a viewer.
       if (typeof event.sessionId === 'number')
         void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
       if (typeof event.data !== 'string') return;
+      // Chrome makes several jpegs at once and hands each over when IT is done, so a small picture taken later can arrive before a big one
+      // taken earlier. The older one is then not the page any more: it is acknowledged (above) and dropped, never taken for a new change.
+      const stamp = event.metadata?.timestamp;
+      if (typeof stamp === 'number' && Number.isFinite(stamp)) {
+        if (newestStamp !== undefined && stamp < newestStamp && newestStamp - stamp < OVERTAKEN_STAMP_S) return;
+        newestStamp = stamp;
+      }
       const hash = createHash('sha256').update(event.data).digest('hex');
       // The guarded path retains only a hash and metadata. Its native pixels can never be sent or retained by the scheduler.
       frames.arrived(

@@ -30,6 +30,28 @@ describe('MetricSplit', () => {
     expect(renderer.root.findByProps({ 'data-split-row': 'astra' }).props.title).toBe('1 of 1 session unpriced');
   });
 
+  it('carries the sign of its sessions: "at least" for a floor, "~" for an older count, also in "other N"', () => {
+    const signed = [
+      { key: 'exact', value: 9, unknown: 0, sessions: 1, sign: '' as const },
+      { key: 'floor', value: 5.2, unknown: 0, sessions: 1, sign: '≥ ' as const },
+      { key: 'old', value: 3, unknown: 1, sessions: 2, sign: '~' as const },
+    ];
+    const amounts = (limit?: number) =>
+      render(
+        <MetricSplit
+          label="s"
+          rows={signed}
+          format={formatDollars}
+          unknownWord="u"
+          {...(limit === undefined ? {} : { limit })}
+        />,
+      )
+        .root.findAll(node => node.props['data-split-amount'] !== undefined && node.type === 'span')
+        .map(node => node.children.join(''));
+    expect(amounts()).toEqual(['$9.00', '≥ $5.20', '~$3.00']);
+    expect(amounts(2)).toEqual(['$9.00', '~$8.20']);
+  });
+
   it('folds the tail into "other N" and says when there is nothing', () => {
     const renderer = render(
       <MetricSplit label="s" rows={rows} format={formatDollars} unknownWord="unpriced" limit={3} />,

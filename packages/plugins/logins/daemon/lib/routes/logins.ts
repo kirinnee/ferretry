@@ -85,7 +85,7 @@ export function loginRoutes(
           const body = await parseBody(call.request, LoginTestRequestSchema);
           return await subsystem.test(
             loginId(call.params),
-            { allowInference: body.allowInference === true },
+            { allowInference: body.allowInference === true, half: body.half },
             call.governance,
           );
         },

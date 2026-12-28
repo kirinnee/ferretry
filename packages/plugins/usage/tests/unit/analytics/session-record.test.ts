@@ -126,7 +126,7 @@ describe('deriveAnalyticsSessionRecord', () => {
       firstOutputAt: null,
       turns: -1,
       contextEndPercent: 101,
-      usage: { ...finished.usage!, outputTokens: null },
+      usage: { ...finished.usage!, outputTokens: null, pricingModel: null },
     };
 
     // Act
@@ -212,5 +212,65 @@ describe('active time against wall time', () => {
     should(under.raw.activeDurationMs).equal(45_000);
     should(unbounded.raw.durationMs).be.null();
     should(unbounded.raw.activeDurationMs).equal(90_000);
+  });
+
+  it('should keep the model a priced fold names when the fold already priced the requests itself', () => {
+    // Arrange: the fold's own dollars stand, so no second price from the summed tokens is made, yet the model it ran on is kept.
+    const priced: FinishedAnalyticsSession = {
+      ...finished,
+      usage: { ...finished.usage!, costUsdMicros: 1_234 },
+    };
+
+    // Act
+    const actual = deriveAnalyticsSessionRecord(priced, catalog);
+
+    // Assert
+    should(actual.pricing).be.null();
+    should(actual.raw.pricingModel).equal('transcript-model');
+    should(actual.raw.equivalentApiCostUsdMicros).equal(1_234);
+  });
+
+  it('should keep which model has no price beside the known dollars, and the finer reason of the token counts', () => {
+    const unpriced = { model: 'Mystery-1', reason: 'unknown_pricing_model' } as const;
+    // Some requests priced: the dollars stand and the missing model is named beside them.
+    const some = deriveAnalyticsSessionRecord(
+      { ...finished, usage: { ...finished.usage!, pricingModel: null, costUsdMicros: 1_234, unpriced } },
+      catalog,
+    );
+    should(some.raw.equivalentApiCostUsdMicros).equal(1_234);
+    should(some.raw.pricingModel).be.null();
+    should(some.pricing).match({
+      kind: 'unpriced',
+      reason: 'unknown_pricing_model',
+      identity: { modelId: 'mystery-1' },
+    });
+    // Two models and neither priced: no longer "the transcript names no model".
+    const none = deriveAnalyticsSessionRecord(
+      { ...finished, usage: { ...finished.usage!, pricingModel: null, costUsdMicros: null, unpriced } },
+      catalog,
+    );
+    should(none.raw.equivalentApiCostUsdMicros).be.null();
+    should(none.pricing).match({ kind: 'unpriced', reason: 'unknown_pricing_model' });
+    // One model whose price was not in force that day: the token counts know that, the fold does not.
+    const early = deriveAnalyticsSessionRecord(
+      {
+        ...finished,
+        createdAt: '2001-01-01T00:00:00.000Z',
+        usage: { ...finished.usage!, costUsdMicros: null, unpriced: { ...unpriced, model: 'transcript-model' } },
+      },
+      catalog,
+    );
+    should(early.pricing).match({ kind: 'unpriced', reason: 'pricing_outside_validity_window' });
+  });
+
+  it('should list a ferret that was started without naming a model under the one its conversation names', () => {
+    const unnamed = { ...finished, selectedModel: null };
+    should(deriveAnalyticsSessionRecord(unnamed, catalog).raw.model).equal('transcript-model');
+    should(
+      deriveAnalyticsSessionRecord({ ...unnamed, usage: { ...finished.usage!, costUsdMicros: 1_234 } }, catalog).raw
+        .model,
+    ).equal('transcript-model');
+    // Neither names one: unknown stays unknown.
+    should(deriveAnalyticsSessionRecord({ ...unnamed, usage: null }, catalog).raw.model).be.null();
   });
 });

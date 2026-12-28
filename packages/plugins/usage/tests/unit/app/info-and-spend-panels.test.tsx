@@ -283,6 +283,20 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
     }
   });
 
+  it('usage#0 says "at least" with one sentence when the ended session itself could not be counted exactly', async () => {
+    const view = await panel(
+      [rawRow({ id: 'f1', equivalentApiCostUsdMicros: 2_000_000, atLeast: true })],
+      feedOf({ billing: 'key' }),
+    );
+    try {
+      const shown = text(view.container);
+      expect(shown).toContain('at least $2.00');
+      expect(shown).toContain('Part of it could not be counted exactly: at least this much');
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('usage#0 says the maker reason a model has no list price, after the plain words', async () => {
     const view = await panel(
       [

@@ -38,6 +38,13 @@ const MAKERS_WITHOUT_OPENCODE_KEY: ReadonlySet<string> = new Set([
   'openrouter',
   'qwen',
   'mistral-codex',
+  'baseten',
+  'fireworks',
+  'novita',
+  'synthetic',
+  'together',
+  'deepinfra',
+  'friendli',
 ]);
 
 /**
