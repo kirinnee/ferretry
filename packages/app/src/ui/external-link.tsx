@@ -16,9 +16,11 @@
  */
 
 import type { AnchorHTMLAttributes, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
+import { useLinkLabel } from '../links/link-label.ts';
+import { type OwnPage, useAddressesStay, useOwnPage, useOwnPagePress } from '../links/own-pages.tsx';
 
 /** One click, as the handler reads it. */
 interface LinkClick {
@@ -102,7 +104,56 @@ export type ExternalLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'h
 };
 
 /** An external link: a real anchor that opens in a new tab. */
-export function ExternalLink({ href, onClick, download, children, title, ...rest }: ExternalLinkProps) {
+export function ExternalLink(props: ExternalLinkProps) {
+  return <OutsideAnchor {...props} />;
+}
+
+/**
+ * A link in somebody's words (a chat, an item, a topic, a task, a pull request): the external link, except that a plain press on an
+ * address Ferretry has a page of its own for opens that page (`links/own-pages.tsx`). A control that says it goes outside ("Open on
+ * GitHub") is an `ExternalLink`, never this.
+ */
+export function TextLink(props: ExternalLinkProps) {
+  const page = useOwnPage(props.download === undefined ? props.href : undefined);
+  const [first] = useState(page !== undefined);
+  return page === undefined ? <OutsideAnchor {...props} /> : <OwnPageAnchor {...props} first={first} page={page} />;
+}
+
+function OwnPageAnchor({
+  page,
+  first,
+  href,
+  onClick,
+  title,
+  children,
+  ...rest
+}: ExternalLinkProps & { readonly page: OwnPage; readonly first: boolean }) {
+  const press = useOwnPagePress(page);
+  const stays = useAddressesStay();
+  const { label, ref } = useLinkLabel(stays ? undefined : page.label, href, first);
+  const name = stays || page.title === undefined ? page.name : `${page.name}: ${page.title}`;
+  const where = `${name}. Opens here; with Ctrl or Cmd at its own address`;
+  return (
+    <a
+      {...rest}
+      aria-description={where}
+      data-own-page=""
+      href={href}
+      ref={ref}
+      onClick={event => {
+        onClick?.(event);
+        press(event);
+      }}
+      rel="noopener noreferrer"
+      target="_blank"
+      title={title ?? where}
+    >
+      {stays ? children : (label ?? children)}
+    </a>
+  );
+}
+
+function OutsideAnchor({ href, onClick, download, children, title, ...rest }: ExternalLinkProps) {
   const links = useLinkBehaviour();
   const machine = useViewPlace()?.machine;
   // Where the tap will open, said before it happens, for THIS machine — only when Browsers provides the behaviour: a

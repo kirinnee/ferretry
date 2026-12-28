@@ -96,8 +96,12 @@ export interface PanelRevealEvent {
   readonly action?: 'show-page' | 'show-topic';
 }
 
-/** What a workspace is asked: an announcement, or a task pressed anywhere beside it (whichever ferret's chat is on screen takes that one). */
-type PanelAsk = PanelRevealEvent | (Omit<PanelRevealEvent, 'ferret' | 'action'> & { readonly action: 'show-task' });
+/** What a workspace is asked: an announcement, or a task, a pull request, a CI run or an issue pressed anywhere beside it (whichever ferret's chat is on screen takes that one). */
+type PanelAsk = PanelRevealEvent | PressedAsk;
+type PressedAsk = Omit<PanelRevealEvent, 'ferret' | 'action'> & { readonly action: (typeof PRESSED)[number] };
+/** The things a person presses anywhere beside a chat, each a tab of its own there and a page of its own where no chat is on screen. */
+const PRESSED = ['show-task', 'show-pull'] as const;
+const isPressed = (event: PanelAsk): event is PressedAsk => PRESSED.some(action => action === event.action);
 
 /** The workspaces on screen. A sink answers whether it took the announcement. */
 const sinks = new Set<(event: PanelAsk) => boolean>();
@@ -146,8 +150,15 @@ const TASKS_PANEL = { plugin: 'board', id: 'cards-of-ferret' } as const;
 export const showTaskHere = (at: { readonly daemon: string; readonly task: string }): boolean =>
   offered({ daemon: at.daemon, panel: panelKey(TASKS_PANEL), page: at.task, action: 'show-task' });
 
+/** The panel a pull request, a CI run and an issue open in, each as a tab of its own: the project beside the chat (PRs & CI's). */
+const PROJECT_PANEL = { plugin: 'pulls', id: 'project-side' } as const;
+
+/** The person pressed a pull request, a CI run or an issue: the same as {@link showTaskHere}. `target` is the panel's own name for it. */
+export const showPullHere = (at: { readonly daemon: string; readonly target: string }): boolean =>
+  offered({ daemon: at.daemon, panel: panelKey(PROJECT_PANEL), page: at.target, action: 'show-pull' });
+
 /** A task's page of its own. */
-export const taskPageAddress = (daemon: string, task: string): string =>
+const taskPageAddress = (daemon: string, task: string): string =>
   `${daemonHomeHref(daemon)}/task/${encodeURIComponent(task)}`;
 
 /** Where a task is, for a wide page that is not a chat (the Board): the chat of its ferret with the task open beside it. */
@@ -229,8 +240,8 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
     const sink = (event: PanelAsk): boolean => {
       if (event.daemon !== daemon) return false;
       const panel = panels.find(candidate => panelKey(candidate) === event.panel);
-      if (event.action === 'show-task') {
-        // A phone has no column beside the chat: a task is a page of its own there.
+      if (isPressed(event)) {
+        // A phone has no column beside the chat: the thing is a page of its own there.
         if (panel === undefined || phone) return false;
         onShow(panel, { action: event.action, target: event.page });
         return true;

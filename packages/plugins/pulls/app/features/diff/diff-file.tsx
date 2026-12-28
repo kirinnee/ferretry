@@ -1,7 +1,7 @@
 import { ExternalLink } from '@ferretry/app/ui';
 import { Fragment, useMemo, useState } from 'react';
 import { isMarkdownPath, type PullFile } from '../../../contract/index.ts';
-import { type DiffHunk, parsePatch, takeLines } from '../../../contract/diff-hunks.ts';
+import { type DiffHunk, type DiffSide, findLine, parsePatch, takeLines } from '../../../contract/diff-hunks.ts';
 import { type HunkColour, hunkColour } from './block-colour.ts';
 import { safeGithubUrl } from '../threads/place.ts';
 import { type LineExtras, SplitHunk, UnifiedHunk } from './diff-rows.tsx';
@@ -16,6 +16,13 @@ const LARGE_PATCH_CHARS = 120_000;
 
 /** How many diff lines a file draws at first, and (doubling) at each "Show more": a long diff costs what is on screen. */
 export const FIRST_LINES = 200;
+
+/** A line of a file that somebody is on their way to. */
+export interface Reach {
+  readonly path: string;
+  readonly side: DiffSide;
+  readonly line: number | undefined;
+}
 
 const STATUS_WORD: Readonly<Record<PullFile['status'], string>> = {
   added: 'Added',
@@ -59,7 +66,9 @@ function DiffBody({
   patch,
   split,
   extras,
+  reach,
 }: {
+  readonly reach: Reach | undefined;
   readonly path: string;
   readonly url: string | undefined;
   readonly patch: string;
@@ -68,7 +77,13 @@ function DiffBody({
 }) {
   const parsed = useMemo(() => parsePatch(patch), [patch]);
   const [budget, setBudget] = useState(FIRST_LINES);
-  const visible = useMemo(() => takeLines(parsed.hunks, budget), [parsed, budget]);
+  // The window reaches the line a link led to, however far down it is.
+  const needed = useMemo(() => {
+    const at = reach?.line === undefined ? undefined : findLine(parsed, reach.side, reach.line);
+    if (at === undefined) return 0;
+    return parsed.hunks.slice(0, at.hunk).reduce((sum, hunk) => sum + hunk.lines.length, 0) + at.index + 1;
+  }, [parsed, reach]);
+  const visible = useMemo(() => takeLines(parsed.hunks, Math.max(budget, needed)), [parsed, budget, needed]);
   const lang = langFromPath(path);
   const highlight = useHighlight(lang);
   // Colour is worked out for a hunk WHOLE and kept while the window grows: "Show more" only draws more rows. Cutting the
@@ -115,7 +130,7 @@ function DiffBody({
           {visible.hidden.toLocaleString('en-US')} more lines in this file.{' '}
           <button
             className="bg-transparent p-0 text-accent hover:underline"
-            onClick={() => setBudget(value => value * 2)}
+            onClick={() => setBudget(value => Math.max(value, needed) * 2)}
             type="button"
           >
             Show more
@@ -174,7 +189,10 @@ export function DiffFile({
   onViewed,
   extras,
   contentOf,
+  reach,
 }: {
+  /** A line of THIS file to reach: the file is shown open and as a diff, whatever was folded. */
+  readonly reach?: Reach | undefined;
   readonly file: PullFile;
   /** The card's element id, so the tree can scroll to it: unique per file in the list, whatever the paths look like. */
   readonly anchor: string;
@@ -191,6 +209,15 @@ export function DiffFile({
   const large = (file.patch?.length ?? 0) > LARGE_PATCH_CHARS;
   const [open, setOpen] = useState(!viewed);
   const [showLarge, setShowLarge] = useState(false);
+  const [reached, setReached] = useState<Reach | undefined>(undefined);
+  if (reach !== reached) {
+    setReached(reach);
+    if (reach !== undefined) {
+      setOpen(true);
+      setView('raw');
+      setShowLarge(true);
+    }
+  }
   // On a phone the path takes the header's first row and its numbers and tick the second, the same in every card.
   const wide = useWide();
   const title = file.previousPath === undefined ? file.path : `${file.previousPath} → ${file.path}`;
@@ -256,7 +283,7 @@ export function DiffFile({
           </button>
         </p>
       ) : (
-        <DiffBody extras={extras} patch={file.patch} path={file.path} split={split} url={file.url} />
+        <DiffBody reach={reach} extras={extras} patch={file.patch} path={file.path} split={split} url={file.url} />
       )}
     </section>
   );

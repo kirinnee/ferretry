@@ -1,0 +1,141 @@
+/**
+ * A LINK TO GITHUB IN A FERRET'S WORDS OPENS OUR OWN PAGE. The real app, the fake machine whose project is on GitHub
+ * (`fixtures/github-links-daemon.ts`, made-up words), Paint.
+ *
+ * Asserted at 1280: a pull request, a comment of it, a comment on a line, a CI job and an issue pressed in the chat each stand in a tab beside
+ * it, at the place the link names, while the chat stays; a repository that is not the project's stays a link to GitHub, and so does any press
+ * with Ctrl. A link that is only an address reads as its pull request's number and title, one that somebody named keeps its name. At 390: the page is the whole screen, and its Back leads to the chat again. In an item, a topic and a task the same link is one.
+ */
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import type { Page } from 'playwright-core';
+import { settled, visualScene } from '../support/browser/index.ts';
+
+setDefaultTimeout(180_000);
+
+const scene = visualScene({
+  entry: new URL('../integration/fixtures/d7-scene.tsx', import.meta.url).pathname,
+  shots: 'GITHUB_LINKS',
+});
+const HOME = 'https://github.com/octo-fake/garden';
+const look = (scheme: string) => `github=1&theme=watercolour-${scheme}&style=paint&mode=${scheme}`;
+const CHAT = '/d/ws/ferrets/zoe/chat';
+
+const open = async (page: Page, goto: (path: string) => Promise<void>, path: string, scheme: string) => {
+  await goto(`${path}?${look(scheme)}`);
+  await page.waitForSelector(`a[data-own-page][href^="${HOME}"]`, { timeout: 30_000 });
+  await settled(page, { within: 30_000 }).catch(() => undefined);
+};
+/** Presses the link and waits for what it leads to, in view. */
+const press = async (page: Page, href: string, lands: string) => {
+  await page.locator(`a[data-own-page][href="${href}"]`).first().click();
+  const place = page.locator(lands).first();
+  await place.waitFor({ timeout: 20_000 });
+  await page.waitForTimeout(400);
+  const seen = await place.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return box.height > 0 && box.bottom > 0 && box.top < window.innerHeight;
+  });
+  expect(seen, `${lands} is in view`).toBe(true);
+  // However far down the link led, the way back is in view, and nothing of the page shows above it.
+  const back = await page
+    .locator('[data-pull-back]:visible')
+    .first()
+    .evaluate(button => {
+      let bar: Element = button;
+      while (getComputedStyle(bar).position !== 'sticky' && bar.parentElement !== null) bar = bar.parentElement;
+      let scroller: Element | null = bar.parentElement;
+      while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight + 1) scroller = scroller.parentElement;
+      const box = bar.getBoundingClientRect();
+      const own = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(own.left + own.width / 2, own.top + own.height / 2);
+      const top = scroller === null ? box.top : scroller.getBoundingClientRect().top + scroller.clientTop;
+      return {
+        seen: hit !== null && button.contains(hit),
+        above: scroller !== null && scroller.scrollTop > 0 ? Math.round(box.top - top) : 0,
+      };
+    });
+  expect(back, `the way back from ${lands}`).toEqual({ seen: true, above: 0 });
+};
+const tabs = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab => (tab.textContent ?? '').trim()),
+  );
+
+const PLACES: readonly (readonly [string, string, string, string])[] = [
+  ['pull', `${HOME}/pull/42`, '[data-pull-header]', '#42'],
+  ['comment', `${HOME}/pull/42#issuecomment-18`, '[data-gh-here][data-gh-at="issuecomment-18"]', '#42'],
+  ['line', `${HOME}/pull/42#discussion_r7`, '[data-gh-here][data-gh-at="discussion_r7"]', '#42'],
+  ['job', `${HOME}/actions/runs/1002/job/5`, '[data-gh-here][data-ci-job="5"]', 'Garden checks'],
+  ['issue', `${HOME}/issues/12`, '[data-issue-header]', 'Issue #12'],
+];
+
+/** The words of the first link to `href`, as a person reads them. */
+const words = async (page: Page, href: string): Promise<string> =>
+  (await page.locator(`a[data-own-page][href="${href}"]`).first().innerText()).replace(/\s+/gu, ' ').trim();
+
+describe('links to GitHub in the chat', () => {
+  for (const scheme of ['dark', 'light'] as const) {
+    it(`each opens its own tab beside the chat at 1280, ${scheme}`, () =>
+      scene.open({ width: 1280, scheme }, async (page, run) => {
+        await open(page, run.goto, CHAT, scheme);
+        await page.waitForSelector('a[data-own-page] [data-link-label="pull"] [data-link-ci="failing"]', {
+          timeout: 20_000,
+        });
+        expect(await words(page, `${HOME}/pull/42`)).toStartWith('#42 Water the beds by a timer');
+        expect(await words(page, `${HOME}/issues/12`)).toBe('the leaking hose');
+        await run.shot(page, `1280-${scheme}-chat`);
+        for (const [name, href, lands, tab] of PLACES) {
+          await press(page, href, lands);
+          expect((await tabs(page)).join('|'), name).toContain(tab);
+          expect(await page.evaluate(() => location.pathname)).toBe(CHAT);
+          await run.shot(page, `1280-${scheme}-${name}`);
+        }
+        expect(run.errors).toEqual([]);
+      }));
+
+    it(`each is a whole page with a way back at 390, ${scheme}`, () =>
+      scene.open({ width: 390, scheme }, async (page, run) => {
+        await open(page, run.goto, CHAT, scheme);
+        await run.shot(page, `390-${scheme}-chat`);
+        for (const [name, href, lands] of PLACES) {
+          await press(page, href, lands);
+          expect(await page.evaluate(() => location.pathname), name).toContain('/pulls/');
+          await run.shot(page, `390-${scheme}-${name}`);
+          await page.locator('[data-pull-back="link"]').click();
+          await page.waitForSelector(`a[data-own-page][href="${HOME}/pull/42"]`, { timeout: 20_000 });
+          expect(await page.evaluate(() => location.pathname), name).toBe(CHAT);
+        }
+        expect(run.errors).toEqual([]);
+      }));
+  }
+
+  it('another repository, and a press with Ctrl, go to GitHub', () =>
+    scene.open({ width: 1280, scheme: 'dark' }, async (page, run) => {
+      await open(page, run.goto, CHAT, 'dark');
+      const other = page.locator('a[href="https://github.com/someone-fake/other/pull/3"]').first();
+      expect(await other.getAttribute('data-own-page')).toBeNull();
+      const before = (await tabs(page)).join('|');
+      const [opened] = await Promise.all([
+        page.context().waitForEvent('page'),
+        page
+          .locator(`a[data-own-page][href="${HOME}/pull/42"]`)
+          .first()
+          .click({ modifiers: ['Control'] }),
+      ]);
+      await opened.close();
+      expect((await tabs(page)).join('|')).toBe(before);
+      expect(await page.locator('[data-pull-header]').count()).toBe(0);
+    }));
+});
+
+describe('the same link in an item, a topic and a task', () => {
+  for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40', '/d/ws/task/F12'])
+    it(`${path} opens our page, and Back leads there again`, () =>
+      scene.open({ width: 390, scheme: 'dark' }, async (page, run) => {
+        await open(page, run.goto, path, 'dark');
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        await page.locator('[data-pull-back="link"]').click();
+        await page.waitForSelector(`a[data-own-page][href="${HOME}/pull/42"]`, { timeout: 20_000 });
+        expect(await page.evaluate(() => location.pathname)).toBe(path);
+      }));
+});

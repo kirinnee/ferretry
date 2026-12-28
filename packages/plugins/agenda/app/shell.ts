@@ -58,6 +58,7 @@ export {
   PanelSlot,
   WorkProse,
   type ReferenceSurface,
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
