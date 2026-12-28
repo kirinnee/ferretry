@@ -564,7 +564,7 @@ export class WorkService {
 
   /**
    * A ferret started work on a part of a triaged task (docs/board.md "Everything goes through triage"): the Board writes the smallest true
-   * triage record and moves the task to work with no spec step. `null` for every other task (nothing is written): one nobody triaged stays in New.
+   * triage record and moves the task to work with no spec step. `null` for every other task (nothing is written): one nobody triaged stays in Triage.
    */
   async quickStart(id: TaskId, caller: BoardCaller): Promise<Task | null> {
     let queued = false;
@@ -850,7 +850,7 @@ export class WorkService {
     await onHisWord?.(next.task);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
     if (undone !== undefined) await this.tellWaiting(next.task, request.reason);
-    // What waited in New under it begins with it.
+    // What waited in Triage under it begins with it.
     if (next.task.work.stage === 'work' && standsAt(standing) !== 'work') await this.startHeldUnder(next.task);
     const asked = ferret && next.task.work.stage === 'spec' ? await this.plans?.arrived(id, caller) : undefined;
     if (asked === undefined) return next.response;
@@ -1100,7 +1100,7 @@ export class WorkService {
   }
 
   /**
-   * A task was just triaged: the tasks a helper already holds under it, which stayed in New while it was untriaged (also from before the update),
+   * A task was just triaged: the tasks a helper already holds under it, which stayed in Triage while it was untriaged (also from before the update),
    * are its parts and start now. Best effort: the triage is already written.
    */
   private async startHeldUnder(top: Task): Promise<void> {

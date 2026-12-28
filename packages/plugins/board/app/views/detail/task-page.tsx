@@ -1,5 +1,5 @@
 /**
- * ONE TASK, DRAWN: a short top that is always there (title, stage, who, then the premise, the context and the ask as small cards, each only
+ * ONE TASK, DRAWN: a short top that is always there (title, stage, who, then the ask, the premise and the context as small cards, each only
  * when there is one, and a question that waits for the reader), and under it one tab for each thing the task has (`lib/task-tabs.ts` says which
  * and which is open first). Spec, plans, discovery and result are documents, drawn whole (`work-document.tsx`).
  *
@@ -9,7 +9,13 @@ import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
-import { discoveriesOf, formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import {
+  discoveriesOf,
+  formatTaskRef,
+  kindWord,
+  type TaskView,
+  writtenProgressParts,
+} from '../../../contract/index.ts';
 import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
@@ -17,7 +23,9 @@ import { useDesignAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
+import { taskAsker } from '../../lib/board-human.ts';
 import { runningOn } from '../../lib/board-model.ts';
+import { WORK_KIND_HINT } from '../../lib/board-work-lanes.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { DaemonId } from '../../lib/machine.ts';
 import { agendaAskPath, ferretPath, taskPagePath } from '../../lib/paths.ts';
@@ -96,7 +104,10 @@ function TaskHead({
             facts={taskNumberFacts(task)}
             kind="task"
             text={formatTaskRef({ id: task.id })}
-          />
+          />{' '}
+          <span className="fy-board-detail__kind" data-kind={task.work.kind} title={WORK_KIND_HINT[task.work.kind]}>
+            {kindWord(task.work.kind)}
+          </span>
         </h2>
         <div className="fy-board-detail__tools">
           <button
@@ -199,6 +210,7 @@ export function TaskPage({
     [task, children],
   );
   const from = discoveriesOf(task.work);
+  const mine = taskAsker(task) === 'person';
   const next = task.work.next ?? NO_ORDER;
   const nextTasks = (
     <NextTasks ids={next} machine={machine.connection} now={now} onNavigate={onNavigate} store={store} />
@@ -384,6 +396,24 @@ export function TaskPage({
             </SegmentCard>
           </div>
         )}
+        <div data-section="ask">
+          <SegmentCard
+            label={mine ? 'From your ask' : 'Ask'}
+            note={
+              <AskOrigin
+                mine={mine}
+                names={names}
+                now={now}
+                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
+                task={task}
+              />
+            }
+            short
+            segment="wanted"
+          >
+            <AskSection names={names} renderProse={draw} task={task} />
+          </SegmentCard>
+        </div>
         {written(task.premise) ? (
           <div data-section="premise">
             <SegmentCard label="Premise" short segment="based">
@@ -398,23 +428,6 @@ export function TaskPage({
             </SegmentCard>
           </div>
         ) : null}
-        <div data-section="ask">
-          <SegmentCard
-            label="Ask"
-            note={
-              <AskOrigin
-                names={names}
-                now={now}
-                onOpenSession={sessionId => onNavigate(ferretPath(daemonId, sessionId))}
-                task={task}
-              />
-            }
-            short
-            segment="wanted"
-          >
-            <AskSection names={names} renderProse={draw} task={task} />
-          </SegmentCard>
-        </div>
       </div>
       <PageTabs
         base={base}

@@ -114,7 +114,7 @@ describe('2. nothing else is refused', () => {
     await w.host.stop();
   });
 
-  test('a ferret starts on it by the owner’s Start: it is not stopped, it holds the task in New and reads the command', async () => {
+  test('a ferret starts on it by the owner’s Start: it is not stopped, it holds the task in Triage and reads the command', async () => {
     const w = await world();
     const id = await w.wish('Garden water', 'Why is the water late?');
     for (const by of ['board', 'owner']) expect(await w.admits({ by, card: id })).toEqual({ allow: true });
@@ -304,7 +304,7 @@ describe('3. a helper works on a part', () => {
     await w.host.stop();
   });
 
-  test('a task a helper held in New goes to work as a part when its lead’s task is triaged', async () => {
+  test('a task a helper held in Triage goes to work as a part when its lead’s task is triaged', async () => {
     const w = await world();
     const id = await w.wish('Gate paint', 'Paint the gate green');
     const held = await w.own('Buy the paint', 'Buy the paint', { parent: { id }, assignee: 'h1' });

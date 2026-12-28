@@ -107,6 +107,8 @@ describe('a card shows no owner buttons', () => {
       await flush();
       // The page really drew this card (not a loading or missing state) before it is checked for buttons.
       expect(view.container.querySelector('.fy-board-detail__title')?.textContent).toContain(`Card in ${card.laneId}`);
+      // What it is stands beside its number.
+      expect(view.container.querySelector('.fy-board-detail__title .fy-board-detail__kind')?.textContent).toBe('Make');
       expect(ownerButtons(view.container)).toEqual([]);
       await view.unmount();
       view = null;
