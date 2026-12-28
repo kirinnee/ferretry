@@ -68,7 +68,7 @@ describe('the words of "Approve the spec"', () => {
     should(item.context).equal('Say whether this is what you want. The whole spec is in the tab Spec.');
     should(item.tabs.map(tab => [tab.id, tab.title])).eql([['plan', 'Spec']]);
     should(itemWordFaults({ premise: item.premise, where: item.whereWeAre, context: item.context })).eql([]);
-    should(JSON.stringify([item.premise, item.whereWeAre, item.context])).not.match(/spec|version|moves on/iu);
+    should(JSON.stringify([item.premise, item.whereWeAre, item.context])).not.match(/version|moves on/iu);
   });
 
   it('should list five of twelve goals and say how many more there are', () => {
@@ -232,7 +232,7 @@ describe('the words of "Approve the spec"', () => {
       loop: 'Loop: no. A mistake here is easy to see and to undo.',
     });
 
-    should(whereWeAre).startWith('It joins “Seed boxes”.\n\nThe plan says this will be done:');
+    should(whereWeAre).startWith('It joins “Seed boxes”.\n\nThe spec says this will be done:');
     should(whereWeAre).containEql(
       '- the list prints on one page\n\nLoop: no. A mistake here is easy to see and to undo.',
     );

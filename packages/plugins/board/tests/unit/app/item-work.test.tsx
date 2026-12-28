@@ -69,7 +69,7 @@ interface World {
   refuse: { current: boolean };
 }
 
-const world = (tasks: TaskView[], fail: Set<string> = new Set()): World => {
+const world = (tasks: TaskView[], fail: Set<string> = new Set(), designed?: string): World => {
   const byId = new Map(tasks.map(task => [task.id, task] as const));
   const approvals: World['approvals'] = [];
   const state: World['state'] = { current: specState() };
@@ -82,6 +82,7 @@ const world = (tasks: TaskView[], fail: Set<string> = new Set()): World => {
       const found = byId.get(id);
       return found === undefined ? null : { card: found };
     },
+    designOf: async (_daemon, id) => (id === designed ? ({ task: id, version: 1 } as never) : null),
     specState: async () => (state.current === null ? null : (state.current as never)),
     approveSpec: async (_daemon, id, version) => {
       approvals.push({ id, version });
@@ -509,6 +510,32 @@ describe('the other documents of a task', () => {
     await view?.unmount();
     // A task that is gone, or one this device may not see.
     expect((await told([])).heard).toEqual([null]);
+  });
+
+  it('tells of the Discovery a task came from, whose answer and design are read there and never copied', async () => {
+    const pot = specTask(
+      { id: 'F2' },
+      { stage: 'spec', spec: { version: 1, bytes: 5, markdown: 'A pot' }, origin: { kind: 'discovery', of: 'F1' } },
+    );
+    const heard: unknown[] = [];
+    const onDocuments = (has: unknown) => heard.push(has);
+    await show(world([kettle, pot]), { task: 'F2', kind: 'documents', onDocuments });
+    const found = { kind: 'discovery', name: 'From discovery', task: 'F1' };
+    const spec = { kind: 'spec', name: 'Spec' };
+    expect(heard).toEqual([[found, spec]]);
+    await view?.unmount();
+    // A design that was made there stands here too.
+    heard.length = 0;
+    await show(world([kettle, pot], new Set(), 'F1'), { task: 'F2', kind: 'documents', onDocuments });
+    expect(heard).toEqual([[found, { kind: 'design', name: 'Design', task: 'F1' }, spec]]);
+    await view?.unmount();
+    // The Discovery is gone: its tab stays and says so.
+    heard.length = 0;
+    await show(world([pot]), { task: 'F2', kind: 'documents', onDocuments });
+    expect(heard).toEqual([[found, spec]]);
+    await view?.unmount();
+    const gone = await show(world([pot]), { task: 'F1', kind: 'discovery' });
+    expect(gone.textContent).toContain('&F1 is not on this machine');
   });
 
   it('is one sentence where the task has no such document', async () => {

@@ -2,6 +2,7 @@
  * A SPEC OR A DESIGN THAT WAITS FOR THE YES, shown in an item that does not ask for it: it is for reading there, and one line leads to the item that
  * asks. So there is one place for the yes, and never two answers.
  */
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import { useEffect, useState } from 'react';
 import type { AskRow } from '../../../../contract/index.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
@@ -40,10 +41,10 @@ export function AskedElsewhere({
     <p className="fy-item__line" data-asked-elsewhere={row?.id ?? ''} role="status">
       {row === undefined
         ? `Version ${String(plan.version)} waits for your yes on the page of &${plan.task}.`
-        : `Version ${String(plan.version)} waits for your yes in !${row.id}.`}{' '}
+        : `Version ${String(plan.version)} waits for your yes in ${askReference(row.id)}.`}{' '}
       {row === undefined || onOpen === undefined ? null : (
         <Button data-open-asking="" onClick={() => onOpen(row)} size="sm" type="button" variant="secondary">
-          {`Open !${row.id}`}
+          {`Open ${askReference(row.id)}`}
         </Button>
       )}
     </p>

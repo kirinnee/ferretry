@@ -131,6 +131,8 @@ export type TaskDocument = (typeof TASK_DOCUMENTS)[number];
 export interface TaskDocumentNamed {
   readonly kind: TaskDocument;
   readonly name: string;
+  /** The task it is read from, where that is another one: a task that came from a Discovery shows what was found and designed there. */
+  readonly task?: string;
 }
 
 /** What an item's `from-work` tab hands the panels in {@link AGENDA_ITEM_WORK_SLOT}, besides the shell's `subject` (the item's ask id). */

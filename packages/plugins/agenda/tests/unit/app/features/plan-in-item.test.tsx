@@ -558,7 +558,7 @@ describe('the documents of the task an item is about', () => {
   it('are only read in an item that does not ask for the yes: one line says which does, and opens it', async () => {
     const { root, went, tell } = await open({ over: OWN, documents: [ALL[2]], tabs: [], asking: true });
     expect(root.querySelector('[data-asked-elsewhere]')?.textContent).toContain(
-      'Version 4 waits for your yes in !A10.',
+      'Version 4 waits for your yes in ^A10.',
     );
     await click(root, '[data-open-asking]');
     expect(went.map(each => String(each.id))).toEqual(['A10']);
@@ -568,6 +568,17 @@ describe('the documents of the task an item is about', () => {
     const put = await open({ over: OWN, documents: [ALL[2]], tabs: [] });
     expect(put.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('on the page of &F12');
     expect(put.root.querySelector('[data-open-asking]')).toBeNull();
+  });
+
+  it('are read from the Discovery the task came from, where they are its', async () => {
+    const theirs = [{ ...ALL[0], task: 'F3' }, { ...ALL[1], task: 'F3' }, ALL[2]];
+    const { root, tabs, given } = await open({ documents: theirs, tabs: COPY });
+    expect(tabs()).toEqual(['From discovery', 'Design', '> Spec']);
+    await click(root, '[data-item-tab="work:F3:design"]');
+    await settle();
+    // To read, not to approve: the yes of this item is for the spec.
+    expect(given.at(-1)).toMatchObject({ kind: 'design', task: 'F3', approve: 'host' });
+    expect(given.at(-1)?.onActions).toBeUndefined();
   });
 
   it('are those of the one task the item names; with several none stands by itself', async () => {
