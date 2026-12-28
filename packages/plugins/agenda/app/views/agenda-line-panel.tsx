@@ -112,6 +112,9 @@ function AgendaLine({
       window.location.search === '' &&
       window.location.hash === '',
     busy,
+    stillHere: () =>
+      window.location.pathname === links.chat(daemon, ferret) ||
+      window.location.pathname.includes(`/agenda/${encodeURIComponent(ferret)}/`),
     off: inItem,
     open: row => openAgenda({ daemon, ferret: boardOf(row), ask: row.id, alone: true }),
   });

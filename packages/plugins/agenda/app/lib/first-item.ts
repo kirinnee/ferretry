@@ -68,14 +68,21 @@ export const arriving = (ferret: string): boolean => {
   leaving.delete(ferret);
   return spoken.has(ferret);
 };
-export const leavingFor = (ferret: string): void => {
-  leaving.set(
-    ferret,
-    setTimeout(() => {
-      leaving.delete(ferret);
-      spoken.delete(ferret);
-    }, LEAVING_MS),
-  );
+/**
+ * The ferret's page went. It is only LEFT when its address is no longer anywhere of this ferret (`stillHere`): an item that stands over the chat
+ * for ten seconds, with the chat's page taken down under it, is still this opening, and Back to the chat must stay the chat. While it is here the
+ * question is asked again after each moment.
+ */
+export const leavingFor = (ferret: string, stillHere: () => boolean = () => false): void => {
+  const check = (): void => {
+    leaving.delete(ferret);
+    if (stillHere()) {
+      leaving.set(ferret, setTimeout(check, LEAVING_MS));
+      return;
+    }
+    spoken.delete(ferret);
+  };
+  leaving.set(ferret, setTimeout(check, LEAVING_MS));
 };
 /** For a test's own clean-up: nobody has had a word, nobody is leaving. */
 export const resetSpoken = (): void => {

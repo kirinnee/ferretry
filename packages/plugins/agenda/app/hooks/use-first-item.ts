@@ -33,6 +33,8 @@ export function useFirstItem(options: {
   readonly bare: () => boolean;
   /** A call or a dictation runs. */
   readonly busy: boolean;
+  /** The address is still somewhere of this ferret (its page, or one of its items over it), asked when its page has gone. */
+  readonly stillHere: () => boolean;
   /** This panel stands where nothing may open by itself (an item's own box). */
   readonly off?: boolean;
   readonly open: (row: AskRow) => void;
@@ -76,7 +78,7 @@ export function useFirstItem(options: {
     const seen = (): void => decide();
     document.addEventListener('visibilitychange', seen);
     return () => {
-      leavingFor(latest.current.ferret);
+      leavingFor(latest.current.ferret, latest.current.stillHere);
       for (const name of ACTS) document.removeEventListener(name, act, { capture: true });
       document.removeEventListener('visibilitychange', seen);
     };

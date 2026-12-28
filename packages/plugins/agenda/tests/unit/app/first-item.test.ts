@@ -114,4 +114,18 @@ describe('the opening of a ferret', () => {
     expect(arriving('m/f'), 'left for longer: a fresh opening').toBe(false);
     resetSpoken();
   });
+
+  test('is still the same opening ten seconds on, while an item of the ferret stands on the screen and its chat page is down', async () => {
+    resetSpoken();
+    let here = true;
+    markSpoken('m/g');
+    leavingFor('m/g', () => here);
+    await new Promise(resolve => setTimeout(resolve, LEAVING_MS * 2 + 200));
+    expect(arriving('m/g'), 'the item still stands: the chat comes back as the chat').toBe(true);
+    here = false;
+    leavingFor('m/g', () => here);
+    await new Promise(resolve => setTimeout(resolve, LEAVING_MS + 100));
+    expect(arriving('m/g'), 'gone elsewhere: forgotten').toBe(false);
+    resetSpoken();
+  });
 });
