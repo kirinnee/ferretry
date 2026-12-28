@@ -594,6 +594,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     serial,
     ferrets,
     projects: needs.projects,
+    ...{ names, tell: tellFerret },
     log: kernel.log,
   });
 
