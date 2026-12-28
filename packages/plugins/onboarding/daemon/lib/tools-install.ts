@@ -351,7 +351,17 @@ export class ToolsInstaller {
     const rootRun = runnable.filter(id => !carried.includes(id) && !loads.includes(id));
     const runNix = runnable.filter(id => carried.includes(id));
     const manager = view.manager;
-    const plan = { manager, rootRun, runNix, loads, needsInstall: needsInstall && canRoot, privilege, usePassword };
+    // ONE press does it all, in the daemon, page open or closed: the root run (Nix and the system's programs) with the one password, then
+    // the programs as the person (no root, no second question), then what Ferretry loads itself.
+    const plan = {
+      manager,
+      rootRun,
+      runNix,
+      loads,
+      needsInstall: needsInstall && canRoot,
+      privilege,
+      usePassword,
+    };
     void this.go(job, plan, by, password).catch(() => {
       // Whatever the press could not finish is said, never left "waiting" or "installing" behind a finished job.
       if (job.nix?.state === 'installing' || job.nix?.state === 'waiting')
