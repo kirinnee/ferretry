@@ -54,7 +54,10 @@ describe('the watch card of ask:loops', () => {
     expect((more as HTMLDetailsElement).open).toBe(false);
     const labels = (at: ParentNode | null) => [...(at?.querySelectorAll('dt') ?? [])].map(each => each.textContent);
     expect(labels(root.querySelector('dl'))).toEqual(['How often', 'Speaks when', 'Until', 'Messages']);
-    expect(labels(more)).toEqual(['Folder', 'Time limit', 'Started', 'Woken (name written by the ferret)', 'Lead']);
+    expect(labels(more)).toEqual(['Time limit', 'Started', 'Woken (name written by the ferret)', 'Lead']);
+    expect(root.querySelector('[data-watch-target] + [data-watch-folder]')?.textContent).toBe(
+      'In folder: /work/pine-ridge',
+    );
   });
 
   test('the lead is named only when somebody else is woken, and an item without the task’s title says "this watch"', async () => {
@@ -79,6 +82,10 @@ describe('the watch card of ask:loops', () => {
       const { client } = fakeClient({ [WATCH]: () => ({ ...row, spec }) });
       const root = await draw(client);
       said.push(root.querySelector('[data-look-first]')?.textContent ?? '');
+      // A command or a file is looked for in a folder, so it stands open under it; an address needs none.
+      const inSight = kind === 'command' || kind === 'file';
+      expect(root.querySelector('[data-watch-folder]') !== null).toBe(inSight);
+      expect(root.querySelector('[data-watch-more]')?.textContent?.includes('Folder')).toBe(!inSight);
       expect(root.textContent).toContain('At most 10 a day.');
       expect(root.querySelector('[data-ask-reject]')?.textContent).toBe('Not needed');
       await mounted?.unmount();
