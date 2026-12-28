@@ -115,5 +115,10 @@ describe('the badge on the button', () => {
     line.world.changed();
     await spin();
     expect(line.badge()?.textContent).toBe('1');
+    line.world.daemon.pages[''] = page([]);
+    line.world.changed();
+    await spin();
+    await spin();
+    expect(line.key(), 'the last one answered elsewhere: no button, no badge').toBeNull();
   });
 });
