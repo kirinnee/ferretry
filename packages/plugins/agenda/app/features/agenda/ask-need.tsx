@@ -295,17 +295,16 @@ export function AskNeed({
       {note}
     </>
   );
+  // A line over nothing is not drawn: "For you to know" stands only where there are words under it.
   const know =
-    asksNothing && choices.length > 0 ? (
+    asksNothing && choices.length > 0 && knowWords !== undefined ? (
       <>
         <p className="fy-ask-need__know" data-ask-know="">
           For you to know
         </p>
-        {knowWords === undefined ? null : (
-          <div className="fy-ask-need__know-words" data-ask-know-words="">
-            {knowWords}
-          </div>
-        )}
+        <div className="fy-ask-need__know-words" data-ask-know-words="">
+          {knowWords}
+        </div>
       </>
     ) : null;
   const sectionProps = {
