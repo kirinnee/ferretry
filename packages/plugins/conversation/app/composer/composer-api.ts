@@ -100,22 +100,12 @@ export function composerApi(
     async send(ferretId, input, requestId) {
       const key = failedSendKey(ferretId, input);
       const logical = requireValue(requestId ?? failed.recall(key) ?? newRequestId(), 'request id');
-      const post = async (body: SendRequest) =>
-        await client.call('POST /v1/ferrets/:ferretId/send', {
+      try {
+        const answer = await client.call('POST /v1/ferrets/:ferretId/send', {
           params: { ferretId: requireValue(ferretId, 'ferretId') },
-          body,
+          body: { ...input, sendId: logical } satisfies SendRequest,
           // The daemon refuses a send without it (`missing_request_id`) and one whose body names another id.
           headers: { 'x-fy-request-id': logical },
-        });
-      try {
-        const answer = await post({ ...input, sendId: logical }).catch(async (error: unknown) => {
-          // A machine one version older refuses a field it does not know (the names of the files, `attachmentNames`) with the whole send: it
-          // is sent once more without it, under the same request id (that machine hands the files over under their stored names).
-          const refused =
-            error !== null && typeof error === 'object' && (error as { readonly status?: unknown }).status === 400;
-          if (!refused || input.attachmentNames === undefined) throw error;
-          const { attachmentNames: _names, ...plain } = input;
-          return await post({ ...plain, sendId: logical });
         });
         failed.forget(key);
         return SendResultSchema.parse(answer);
