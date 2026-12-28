@@ -94,8 +94,10 @@ export const useDesignComments = (
  */
 export const refusalWords = (error: BoardWriteError, act: CommentAct['kind'] = 'say'): string => {
   if (error.message === BOARD_UNSURE_MESSAGE || error.status !== 503) return error.message;
-  return act === 'settle' || act === 'send'
-    ? 'It is not sure whether this was done. Look before you press again.'
+  if (act === 'settle' || act === 'send') return 'It is not sure whether this was done. Look before you press again.';
+  // A take-away has no box: nothing of the person's is kept anywhere to be told about.
+  return act === 'drop'
+    ? `Nothing was saved: ${error.message}`
     : `Nothing was saved, and your words are kept here: ${error.message}`;
 };
 

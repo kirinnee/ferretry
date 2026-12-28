@@ -233,6 +233,18 @@ describe('comments on a design', () => {
     expect(sent).toContain('not sure whether this was done');
   });
 
+  it('say only that nothing was saved when taking words away is refused: there is no box to keep them in', async () => {
+    const w = world([comment(1)]);
+    await show(w);
+    await press(must(button('Write back', thread(1)), 'write back'));
+    await write('Waiting.');
+    await press(must(button('Write back', find('.fy-doc-comment__box')), 'say it'));
+    w.refuse = true;
+    await press(must(button('Take away', thread(1)), 'take away'));
+    const said = find('[data-comments-said]').textContent ?? '';
+    expect(said).toBe('Nothing was saved: the store is full');
+  });
+
   it('say that it is not sure when a save got no answer, and never that nothing was saved', async () => {
     const w = world([]);
     w.refuse = 'unsure';
