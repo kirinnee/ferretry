@@ -96,6 +96,14 @@ export const endsWithin = (spec: WatchSpec, nowMs: number, days: number): boolea
   return Number.isFinite(until) && until > nowMs && until <= nowMs + days * 24 * 60 * 60 * 1000;
 };
 
+/**
+ * Whether the KIND of check may start without a yes at all. A `github` probe reads with the person's own login, and a command that names `gh` would meet
+ * the person's own GitHub client (a ferret's `gh` is Ferretry's, with its own question); both ask the owner once. Lexical on purpose and only a first line:
+ * the check also runs with a closed GitHub configuration, so a `gh` hidden from this test finds no login.
+ */
+export const mayStartAlone = (spec: WatchSpec): boolean =>
+  spec.probe.kind !== 'github' && !(spec.probe.kind === 'command' && /(^|[^\w.-])gh(?![\w-])/u.test(spec.probe.target));
+
 /** Who is asking, as the route knows it: the server-derived caller and what the owner's grants say about them. */
 export interface Asker {
   readonly caller: LoopCaller;

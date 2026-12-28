@@ -54,9 +54,10 @@ export interface TimerDeps {
   readonly leadStanding: (lead: FerretId) => Promise<LeadStanding>;
   /**
    * Whether the lead's SESSION lives (not whether it is in a turn): a watch it started alone is for the ferret that waits, so a ferret a person stopped, or
-   * that ended, ends it and is never woken (a wake would start it again, and cost money). `unknown`: the records cannot be read now.
+   * that ended ends it and is never woken (a wake would start it again, and cost money). Only an end somebody CHOSE ends it (stopped, completed, clean exit):
+   * a crash, a computer that went down or a login that ended is `waiting` (no check, no wake, the watch stays). `unknown`: the records cannot be read now.
    */
-  readonly leadAlive: (lead: FerretId) => Promise<'alive' | 'ended' | 'unknown'>;
+  readonly leadAlive: (lead: FerretId) => Promise<'alive' | 'ended' | 'waiting' | 'unknown'>;
   /** The lead's own mode NOW: `free` runs any command unasked with no sandbox. Read before every check of a watch it started alone. */
   readonly leadMode: (lead: FerretId) => Promise<'free' | 'ask'>;
   /**
@@ -397,12 +398,20 @@ export class WatchTimer {
    */
   private async stillAlone(row: WatchRecord): Promise<boolean> {
     const alive = await this.deps.leadAlive(row.lead as FerretId);
-    if (alive === 'unknown') return false;
+    if (alive === 'unknown' || alive === 'waiting') return false;
     if (alive === 'ended') {
       const now = this.deps.clock.now();
       const stopped = stopWatch(row.stats, now);
       this.deps.warn('a watch ended with its ferret', { task: row.task });
-      await this.deps.store.finish(row.task, row, 'stopped', stopped, undefined);
+      // The Board is told it was STOPPED (nothing proved, nobody messaged): its task does not stand as proving with no watch behind it.
+      const facts = endFacts(row.spec, now, stopped, true);
+      await this.deps.store.finish(
+        row.task,
+        row,
+        'stopped',
+        stopped,
+        facts === undefined ? undefined : { facts, lead: row.lead, notify: false, at: now },
+      );
       return false;
     }
     const folder = this.deps.folderOf(row.lead as FerretId);

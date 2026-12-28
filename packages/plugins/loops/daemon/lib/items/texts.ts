@@ -109,10 +109,12 @@ export const aloneItemContext = (facts: {
   [
     `It runs: ${plainWords(facts.command)}`,
     `How often: every ${String(facts.everySec)} seconds.`,
-    facts.until === undefined ? 'Until: stopped.' : `Until: ${facts.until}.`,
+    facts.until === undefined
+      ? 'Until: stopped.'
+      : `Until: ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(facts.until))} Pacific.`,
   ].join('\n');
-/** Why the quiet line closes: the watch ended with its ferret. */
-export const aloneEndedWithFerretWords = (): string => 'The watch ended with its ferret.';
+/** Why the quiet line closes: the watch is over (stopped, ended, or no longer on its own). */
+export const aloneOverWords = (): string => 'The watch is over.';
 
 export const watchClosedWords = (task: string, how: 'approved' | 'withdrawn' | 'superseded', alone = false): string =>
   how === 'approved' && alone

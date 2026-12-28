@@ -25,7 +25,8 @@ import {
   windowState,
 } from '../../../contract/index.ts';
 import { callerKey, type LoopCaller } from '../caller.ts';
-import { type Asker, approvalHolds, bindingDigest, endsWithin, mayApprove } from './approval.ts';
+import { BARRED } from '../../../contract/watch-wire.ts';
+import { type Asker, approvalHolds, bindingDigest, endsWithin, mayApprove, mayStartAlone } from './approval.ts';
 import type { WatchSpec } from '../../../contract/index.ts';
 import type { GithubReader } from './probes.ts';
 import { endFacts } from './window-end.ts';
@@ -99,13 +100,15 @@ export class WatchService {
     const startedAt = this.deps.clock.nowMs();
     // This start's generation is the one the store will give it (the row is never deleted, so the counter only goes up). If another
     // start slips in between, the stored approval simply does not match the stored generation and the watch waits for the owner.
-    const generation = ((await this.deps.store.get(task))?.generation ?? 0) + 1;
+    const earlier = await this.deps.store.get(task);
+    const generation = (earlier?.generation ?? 0) + 1;
     const folder = this.deps.folderOf(lead.id);
     const approving = folder !== undefined && mayApprove(asker, spec).allowed;
     // No person said yes, but the ferret may start this one for itself: ONLY under the rules of {@link alone}, and it is the same approval (the same
     // binding digest), so a spawn still goes through `approvedWatch` and nowhere else.
     const aloneAllowed =
       !approving &&
+      earlier?.approvedBy !== BARRED &&
       folder !== undefined &&
       caller.kind === 'ferret' &&
       caller.ferret === lead.id &&
@@ -134,6 +137,7 @@ export class WatchService {
    */
   private async alone(lead: FerretId, task: string, spec: WatchSpec): Promise<boolean> {
     if (!(await this.deps.taskIsOwnedBy(task, lead).catch(() => false))) return false;
+    if (!mayStartAlone(spec)) return false;
     if (!endsWithin(spec, this.deps.clock.nowMs(), SELF_START_DAYS)) return false;
     if ((await this.deps.store.countSelf(lead)) >= SELF_START_LIMIT) return false;
     return (await this.deps.leadMode(lead).catch(() => 'ask' as const)) === 'free';
@@ -145,7 +149,14 @@ export class WatchService {
    */
   async startAlone(task: string): Promise<boolean> {
     const row = await this.deps.store.get(task);
-    if (row === undefined || row.state !== 'active' || row.approvedDigest !== null || row.creator !== row.lead)
+    // `approvedBy` is empty only for a watch nobody has turned away: a yes that was taken back, or a stop or a refused question by a person, bars it for good.
+    if (
+      row === undefined ||
+      row.state !== 'active' ||
+      row.approvedDigest !== null ||
+      row.approvedBy !== null ||
+      row.creator !== row.lead
+    )
       return false;
     const folder = this.deps.folderOf(row.lead as FerretId);
     if (folder === undefined) return false;
@@ -167,8 +178,18 @@ export class WatchService {
       )) === 'stale'
     )
       return false;
+    // True only when the row, read again, STANDS approved by this call.
+    const now = await this.deps.store.get(task);
+    if (now?.approvedDigest !== digest || now.approvedBy !== 'self') return false;
     this.deps.changed?.(task);
     return true;
+  }
+
+  /** A person turned the question of this waiting watch away: a start without a yes is closed to it until a person says yes. */
+  async turnedAway(task: string): Promise<void> {
+    const row = await this.deps.store.get(task);
+    if (row?.state === 'active' && row.approvedDigest === null && row.approvedBy === null)
+      await this.deps.store.bar(task, row.generation);
   }
 
   async approve(asker: Asker, requestId: string, task: string, request: WatchApproveRequest): Promise<WatchRow> {
@@ -215,6 +236,8 @@ export class WatchService {
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: who !== row.lead, at: now };
       const done = await this.deps.store.finish(task, row, 'stopped', stopped, end);
       this.deps.abort(task);
+      // A PERSON's stop is the last word: the ferret's next start of this task asks once (a stop by the ferret itself marks nothing).
+      if (done === 'done' && caller.kind === 'owner') await this.deps.store.bar(task, row.generation);
       if (done === 'done') break;
     }
     this.deps.changed?.(task);

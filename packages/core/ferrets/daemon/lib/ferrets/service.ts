@@ -910,6 +910,20 @@ export class FerretsService
     return this.ports.wholeRoster?.() ?? true;
   }
 
+  /** See `FerretsApi.launchDrift`: the harness's own comparison, bounded by the same deadline as the other harness reads. */
+  async launchDrift(ferret: FerretId): Promise<'current' | 'drifted' | 'unknown'> {
+    const record = await this.get(ferret);
+    const ask = record === undefined ? undefined : this.ports.harness(record.harness)?.launchSettings;
+    const harness = record === undefined ? undefined : this.ports.harness(record.harness);
+    if (ask === undefined || harness === undefined) return 'unknown';
+    const said = await this.withinDeadline(
+      (async () => await ask.call(harness, ferret))().catch(() => undefined),
+      undefined,
+      RUNNER_UNAVAILABLE_DEADLINE_MS,
+    );
+    return said?.kind === 'current' ? 'current' : said?.kind === 'drifted' ? 'drifted' : 'unknown';
+  }
+
   /** The start line this service waits starts in (`StartLine`); bound once at registration. */
   bindStartLine(line: StartLine): void {
     this.line = line;

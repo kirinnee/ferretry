@@ -162,6 +162,13 @@ export interface ReadsApi {
    */
   rosterComplete?(): Promise<boolean>;
   /**
+   * Additive (Loops' watches that start without a yes): whether the settings the ferret's process was LAUNCHED under (its permission mode among them)
+   * are the ones its harness would launch it under now. `current`: they are; `drifted`: the process still runs on older ones; `unknown`: the
+   * harness cannot say, is late, is off or throws. Bounded and never throws; names no value. A reader that gives a ferret more than it may do on its
+   * own treats everything but `current` as "ask".
+   */
+  launchDrift?(ferret: FerretId): Promise<'current' | 'drifted' | 'unknown'>;
+  /**
    * The past conversations each provided harness holds, as read-only trees (additive, the conversation index): one entry per
    * harness that answered (its `sources` empty when it holds none now), in no particular order. A harness that fails is left
    * out. Reads nothing itself.

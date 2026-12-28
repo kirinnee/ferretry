@@ -142,6 +142,8 @@ export const MAX_WATCHES = 200;
  */
 export const SELF_START_DAYS = 30;
 export const SELF_START_LIMIT = 5;
+/** The mark a watch row carries when a start without a yes is closed to it: its self-given yes was taken back, or a person stopped it or turned its question away. Only a person's yes lifts it. */
+export const BARRED = 'barred';
 
 /**
  * `config/watch.yaml`: the two numbers of the probe runner. Both are tightened by going DOWN (more wakes about a broken

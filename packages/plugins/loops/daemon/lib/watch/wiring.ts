@@ -69,7 +69,7 @@ export const topicClosedOf = async (
 export function buildWatches(input: {
   readonly kernel: KernelPorts;
   readonly db: WorkerDb;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'resolve' | 'rosterComplete' | 'launchDrift'>;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as Board's `board.task-work-started`). */
@@ -128,15 +128,20 @@ export function buildWatches(input: {
     const record = await ferrets.get(lead);
     if (runtimes === undefined || record === undefined || record.runtime === undefined) return 'ask';
     const view = (await runtimes.catalog()).find(each => each.name === record.runtime || each.id === record.runtime);
-    return view?.fixedLayer?.agentPermissions === 'skip' ? 'free' : 'ask';
+    if (view?.fixedLayer?.agentPermissions !== 'skip') return 'ask';
+    // The mode of the ferret that RUNS, not only the setting of this minute: a process keeps what it was launched with until its restart. Not known = ask.
+    return (await ferrets.launchDrift?.(lead)) === 'current' ? 'free' : 'ask';
   };
   /** Whether the lead's SESSION lives: any state but `stopped` (starting, working or idle all wait for a wake). */
-  const leadAlive = async (lead: FerretId): Promise<'alive' | 'ended' | 'unknown'> => {
+  const leadAlive = async (lead: FerretId): Promise<'alive' | 'ended' | 'waiting' | 'unknown'> => {
     try {
       const complete = (await ferrets.rosterComplete?.()) === true;
       const record = await ferrets.get(lead);
       if (record === undefined) return complete ? 'ended' : 'unknown';
-      return record.state === 'stopped' ? 'ended' : 'alive';
+      if (record.state !== 'stopped') return 'alive';
+      // Somebody chose these ends; a crash, a restart of the computer or a login that ended is brought back, so the watch waits for it.
+      const kind = record.cause?.kind;
+      return kind === 'stopped' || kind === 'completed' || kind === 'clean_exit' ? 'ended' : 'waiting';
     } catch {
       return 'unknown';
     }

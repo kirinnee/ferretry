@@ -32,7 +32,7 @@ import {
   watchAskKey,
 } from '../../../contract/index.ts';
 import {
-  aloneEndedWithFerretWords,
+  aloneOverWords,
   aloneItemContext,
   aloneItemTitle,
   aloneItemWhy,
@@ -101,6 +101,8 @@ export interface ItemsDeps {
     startedAlone(): Promise<readonly WatchFacts[]>;
     /** A waiting watch starts by itself when the rules of a start without a yes hold: `true` when it did. */
     startAlone(task: string): Promise<boolean>;
+    /** A person dismissed the question of this waiting watch: a start without a yes stays closed to it. */
+    turnedAway(task: string): Promise<void>;
   };
   readonly runs: {
     /** The tripped runs, newest first (bounded). */
@@ -318,7 +320,10 @@ export class OwnerItems {
   private async refused(asks: ItemsAsks, watch: WatchFacts): Promise<boolean> {
     for (let time = 1; time <= MAX_ASKED; time += 1) {
       const known = await this.known(asks, watchAskKey(watch.task, watch.digest, time));
-      if (known === 'dismissed') return true;
+      if (known === 'dismissed') {
+        await this.deps.watches.turnedAway(watch.task);
+        return true;
+      }
       if (known === 'none') return false;
     }
     return false;
@@ -359,7 +364,7 @@ export class OwnerItems {
         await this.close(
           asks,
           row,
-          { reason: 'withdrawn', note: now?.state === 'stopped' ? aloneEndedWithFerretWords() : undefined },
+          { reason: 'withdrawn', note: now?.state === 'stopped' ? aloneOverWords() : undefined },
           'closed-watch',
         );
       });
