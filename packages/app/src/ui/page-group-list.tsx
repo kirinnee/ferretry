@@ -5,14 +5,19 @@
  * in itself.
  */
 import type { GroupableTab, TabGroup } from '@ferretry/core-asks/contract/v2';
-import { groupMembers } from '@ferretry/core-asks/contract/v2';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type Group<T extends GroupableTab> = Extract<TabGroup<T>, { readonly kind: 'group' }>;
 
-/** What a page of the group is called in the list: its own page by the group's name, the others by the part after the slash. */
-const nameIn = <T extends GroupableTab>(group: Group<T>, tab: T): string =>
-  group.own?.id === tab.id ? group.name : (group.pages.find(page => page.tab.id === tab.id)?.name ?? tab.title);
+/**
+ * The rows of the list: the group's own page first, by the group's name, then the pages below by the part after the slash.
+ * Read from the group itself: a VALUE taken from the Asks contract here would load that whole contract with every shared UI part
+ * (the dev server does not cut it down, and a browser cannot load it).
+ */
+const rowsOf = <T extends GroupableTab>(group: Group<T>): readonly { readonly id: string; readonly name: string }[] => [
+  ...(group.own === undefined ? [] : [{ id: group.own.id, name: group.name }]),
+  ...group.pages.map(page => ({ id: page.tab.id, name: page.name })),
+];
 
 /** Where the list stands: its left edge, and either its top (under the tab) or its bottom (above it), and the height it may take. */
 type Place =
@@ -121,20 +126,20 @@ export function PageGroupList<T extends GroupableTab>({
         role="menu"
         style={place}
       >
-        {groupMembers(group).map(tab => (
+        {rowsOf(group).map(row => (
           <button
-            aria-current={tab.id === openId ? 'true' : undefined}
+            aria-current={row.id === openId ? 'true' : undefined}
             className="kt-page-group__row"
-            data-pagelist-page={tab.id}
-            key={tab.id}
-            onClick={() => onChoose(tab.id)}
+            data-pagelist-page={row.id}
+            key={row.id}
+            onClick={() => onChoose(row.id)}
             role="menuitem"
             type="button"
           >
             <span aria-hidden="true" className="kt-page-group__tick">
-              {tab.id === openId ? '✓' : ''}
+              {row.id === openId ? '✓' : ''}
             </span>
-            <span className="kt-page-group__name">{nameIn(group, tab)}</span>
+            <span className="kt-page-group__name">{row.name}</span>
           </button>
         ))}
       </div>
