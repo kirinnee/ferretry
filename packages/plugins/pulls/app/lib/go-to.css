@@ -1,0 +1,8 @@
+/* What a link led to: a comment, lines of a diff, a job. */
+[data-gh-here] {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+/* A comment of a thread has no room of its own before its words: the mark stands outside them. */
+[data-thread-comment][data-gh-here] {
+  box-shadow: -8px 0 0 -4px var(--accent);
+}
