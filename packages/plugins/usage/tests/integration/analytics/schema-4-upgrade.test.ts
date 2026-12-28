@@ -289,7 +289,7 @@ describe('the analytics index a schema-4 daemon left behind', () => {
   });
 
   for (const available of [true, false]) {
-    it(`should replace a carried Claude Code row whole by a successful re-fold, tokens and dollars of one reading, with rates ${available ? 'present' : 'missing'}`, async () => {
+    it(`should ${available ? 'replace' : 'keep'} a carried Claude Code row whole, tokens and dollars of one reading, with rates ${available ? 'present' : 'missing'}`, async () => {
       const evidence = [{ ...SPEND[0]!, cacheReadTokens: 400 }];
       const file = await seedSchema4(evidence, { input: 1000, tokens: 1500 });
       const old = openDatabase(file);
@@ -298,14 +298,21 @@ describe('the analytics index a schema-4 daemon left behind', () => {
       old.close();
 
       const upgraded = ingestionOver(openDatabase(file), evidence, available ? RATES : []);
-      should((await upgraded.service.ingest()).ingested).equal(1);
+      const pass = await upgraded.service.ingest();
       const [row] = upgraded.store.rows();
+      if (!available) {
+        // With no price list the new reading has no dollars: what the row says stands nowhere else, so the row stays whole, never the
+        // carried dollars beside new tokens, and is marked until a price sends it to be read again.
+        should(pass).match({ ingested: 0, keptProven: 1 });
+        should(row).deepEqual(before);
+        should(upgraded.service.read().rows[0]).match({ countedOldWay: true, keepsOldPrice: true });
+        return;
+      }
+      should(pass.ingested).equal(1);
       should(row?.raw.inputTokens).equal(1000);
       should(row?.raw.tokens).equal(1900);
-      // A re-read that succeeds is one reading: its tokens AND its dollars, never the carried dollars beside new tokens. With no price
-      // list the dollars are unknown (null), never the old ones passed off as this reading's.
-      if (available) should(row?.raw.equivalentApiCostUsdMicros).not.equal(47100);
-      else should(row?.raw.equivalentApiCostUsdMicros).equal(null);
+      // A re-read that succeeds is one reading: its tokens AND its dollars, never the carried dollars beside new tokens.
+      should(row?.raw.equivalentApiCostUsdMicros).not.equal(47100);
       should(row?.pricing).not.deepEqual(before.pricing);
       should(row?.signature.startsWith(CARRIED_SIGNATURE_PREFIX)).be.false();
     });

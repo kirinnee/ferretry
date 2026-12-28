@@ -31,7 +31,7 @@ describe('the closed line of an Insights section', () => {
   });
 
   it('says "at least" for a cost that is only a floor, whichever mark says so, and "~" while an older count is in the sum', () => {
-    const words = (over: Parameters<typeof rawRow>[0]): string =>
+    const words = (over: Partial<Parameters<typeof rawRow>[0]>): string =>
       overTimeSummary(
         analyticsOverview(
           ['2026-12-21'],
