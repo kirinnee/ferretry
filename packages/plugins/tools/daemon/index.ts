@@ -201,6 +201,7 @@ export default implementDaemon(manifest, {
     );
     acts = guard.check;
     needs.asks.registerSource(guard.source);
+    guard.attach();
     return {
       routes: toolRoutes(
         service,

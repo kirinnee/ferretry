@@ -152,7 +152,7 @@ export async function runToolCommand(
       timeout: milliseconds(timeout),
       maxBytes: MAX_RUN_OUTPUT_BYTES,
       allowTruncated: true,
-      ...(typeof command.cwd === 'string' ? { cwd: command.cwd } : {}),
+      ...(command.cwd === undefined ? {} : { cwd: command.cwd }),
     });
   } catch {
     // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again.

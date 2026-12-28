@@ -10,7 +10,7 @@ import { type CheckedRun, type FileFact, ToolActsCheck } from './check.ts';
 import { GrantStore } from './grant-store.ts';
 
 export interface ToolActsWiringPorts {
-  readonly kernel: Pick<KernelPorts, 'state' | 'clock' | 'roots'>;
+  readonly kernel: Pick<KernelPorts, 'state' | 'clock' | 'roots' | 'redaction'>;
   readonly asks: () => AsksApiV2 | undefined;
   readonly installs: () => ReadonlyMap<string, ProjectToolsFile>;
   readonly runCommand: (command: ToolCommand) => Promise<ToolCommandResult>;
@@ -31,7 +31,8 @@ const WHERE = 'jsonpath={.clusters[0].cluster.server}{"\\t"}{.contexts[0].contex
 
 /** The folder a relative name stands in, `undefined` when it is not inside the ferret's own work folder. */
 const insideFolder = (folder: string, cwd: string | undefined, name: string): string | undefined => {
-  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(name) || name === '-') return undefined;
+  // An address, standard input and any `..` (a link in front of it would open another folder than the text says) are not read.
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(name) || name === '-' || name.split('/').includes('..')) return undefined;
   const parts: string[] = [];
   for (const part of (name.startsWith('/') ? name : `${cwd ?? folder}/${name}`).split('/')) {
     if (part === '' || part === '.') continue;
@@ -51,16 +52,22 @@ const insideFolder = (folder: string, cwd: string | undefined, name: string): st
 export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other: AskSourceV2) {
   const nowMs = (): number => kernel.clock.nowMs();
   let held: AskSourceV2 | undefined;
+  // ONE object per agenda: the questions note which agenda they are attached to, so a new object each time would scan it again at every ask.
+  let wrapped: { readonly real: AsksApiV2; readonly api: AsksApiV2 } | undefined;
   const asks = (): AsksApiV2 | undefined => {
     const real = ports.asks();
-    return real === undefined
-      ? undefined
-      : {
+    if (real === undefined) return undefined;
+    if (wrapped?.real !== real)
+      wrapped = {
+        real,
+        api: {
           ...real,
           registerSource: (source: AskSourceV2): void => {
             held = source;
           },
-        };
+        },
+      };
+    return wrapped.api;
   };
   const questions = new OwnerQuestions(
     {
@@ -89,6 +96,8 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
     },
     nowMs,
     waitMs: WAIT_MS,
+    mask: async text =>
+      await kernel.redaction.read(scope => (scope.textAsync === undefined ? scope.text(text) : scope.textAsync(text))),
   });
   const files = async (run: CheckedRun, names: readonly string[]): Promise<readonly FileFact[]> => {
     const folder = (await ports.ferrets.workFolder(run.ferret as FerretId))?.folder;
@@ -112,6 +121,7 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
   };
   const check = new ToolActsCheck({
     settings: run => ports.installs().get(run.project)?.tools[run.tool]?.installs[run.install]?.acts,
+    present: run => ports.installs().get(run.project)?.tools[run.tool]?.installs[run.install] !== undefined,
     kubectlWhere: async run => {
       const read = await ports.runCommand({
         project: run.project,
@@ -134,8 +144,16 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
     nowMs,
     newId: () => crypto.randomUUID(),
   });
+  // A question open before a restart is answered by a press that must find its check: attach as soon as the agenda is there.
+  const attach = (left = 60): void => {
+    void questions.attach().then(joined => {
+      if (!joined && left > 0) kernel.clock.after(milliseconds(1_000), () => attach(left - 1));
+    });
+  };
   return {
     check,
+    /** Joins the questions to the agenda (the deadline timers and the open questions found again), as soon as it stands. */
+    attach: () => attach(),
     /** The one answer check of the plugin: an answer to a question of ours goes to the questions, any other to the one it had. */
     source: {
       apply: async answer => {

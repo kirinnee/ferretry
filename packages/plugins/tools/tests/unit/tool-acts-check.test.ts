@@ -19,6 +19,10 @@ function world(
     /** What the person does while the question stands: the rows they set meanwhile. */
     meanwhile?: RowSettings;
     fileBound?: boolean;
+    /** The text of the file the second time it is read (after the answer). */
+    fileLater?: string;
+    /** The install was taken off while the question stood. */
+    gone?: boolean;
   } = {},
 ) {
   let current = options.settings;
@@ -27,7 +31,11 @@ function world(
   let ids = 0;
   const check = new ToolActsCheck({
     settings: () => current,
-    files: async (_run, names) => names.map(name => ({ name, bound: options.fileBound ?? true, text: 'x' })),
+    present: () => !(options.gone === true && asked.length > 0),
+    files: async (_run, names) => {
+      const text = asked.length > 0 && options.fileLater !== undefined ? options.fileLater : 'x';
+      return names.map(name => ({ name, bound: options.fileBound ?? true, text }));
+    },
     kubectlWhere: async () =>
       options.where === 'unreadable'
         ? undefined
@@ -149,5 +157,22 @@ describe('the check of a ferret’s command of a tool with a login', () => {
     const folder = world({ fileBound: false });
     await folder.check.check(folder.run('kubectl', 'apply', '-k', 'dir'));
     expect(folder.asked[0]?.files).toEqual([{ name: 'dir', bound: false, text: 'x' }]);
+  });
+
+  test('a file that changed while the person was asked is another question: nothing runs', async () => {
+    const w = world({ answer: { yes: 'once' }, fileLater: 'y' });
+    const no = await w.check.check(w.run('kubectl', 'apply', '-f', 'a.yaml'));
+    expect(no).toContain('changed while you were asked');
+  });
+
+  test('an install taken off while the person was asked runs nothing', async () => {
+    const w = world({ answer: { yes: 'once' }, gone: true });
+    expect(await w.check.check(w.run('kubectl', 'scale', 'deploy/pump'))).toContain('taken off');
+  });
+
+  test('a command with a file still hands the cluster’s address to the question, with no namespace', async () => {
+    const w = world({ answer: { yes: 'once' } });
+    await w.check.check(w.run('kubectl', 'apply', '-f', 'a.yaml'));
+    expect(w.asked[0]).toMatchObject({ target: undefined, cluster: 'https://prod.example' });
   });
 });

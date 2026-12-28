@@ -9,6 +9,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { longerChoices, longerOf, TOOL_NO, TOOL_ONCE } from '../../../contract/tool-acts/choices.ts';
 import { raiseOf } from '../../../contract/tool-acts/question-text.ts';
+import { shownFile } from '../../../contract/tool-acts/secret-files.ts';
 import type { ToolAnswer, ToolQuestion } from './check.ts';
 import { hashOf, type ToolAskBook } from './ask-book.ts';
 
@@ -37,6 +38,8 @@ export interface ToolAskDeps {
   readonly midnight: (ms: number) => number;
   readonly nowMs: () => number;
   readonly waitMs: number;
+  /** The Vault's mask for a text: every secret value it holds is replaced. A throw means nothing may be shown. */
+  readonly mask: (text: string) => Promise<string>;
 }
 
 /**
@@ -53,23 +56,61 @@ export class ToolAsk {
         ? longerChoices(run.program, question.kind, question.target)
         : undefined;
     const kind: QuestionKind = { ...TOOL_KIND, yes: [TOOL_ONCE, ...(choices ?? []).map(choice => choice.label)] };
-    const act = hashOf(['tool-act', run.project, run.tool, run.install, run.ferret, run.program, run.args]);
+    // Where it runs counts: the same words in another folder are another command.
+    const act = hashOf([
+      'tool-act',
+      run.project,
+      run.tool,
+      run.install,
+      run.ferret,
+      run.program,
+      run.args,
+      run.cwd ?? null,
+    ]);
     const identity = hashOf([
       act,
       question.target ?? null,
+      question.cluster ?? null,
       question.files.map(file => [file.name, file.bound ? hashOf(file.text ?? '') : null]),
     ]);
     const once = choices === undefined;
+    // What is stored on the agenda is masked first: a secret that stands in the command or in a file is never written there.
+    let shown: { args: readonly string[]; files: ToolQuestion['files']; masked: boolean };
+    try {
+      const args = await Promise.all(run.args.map(arg => this.deps.mask(arg)));
+      // A Secret in a file is shown with its values hidden (or not at all); the yes is bound to the real text, hashed above.
+      const cleaned = question.files.map(file => {
+        if (!file.bound || file.text === undefined) return { file, changed: false };
+        const result = shownFile(file.text);
+        return 'hidden' in result
+          ? { file: { name: file.name, bound: false }, changed: true }
+          : { file: { ...file, text: result.text }, changed: result.changed };
+      });
+      const files = await Promise.all(
+        cleaned.map(async ({ file }) =>
+          file.text === undefined ? file : { ...file, text: await this.deps.mask(file.text) },
+        ),
+      );
+      const masked =
+        args.some((arg, at) => arg !== run.args[at]) ||
+        cleaned.some(({ changed }) => changed) ||
+        files.some((file, at) => file.text !== cleaned[at]?.file.text);
+      shown = { args, files, masked };
+    } catch {
+      return { no: 'The command could not be shown to the person safely, so nothing was asked and nothing was run.' };
+    }
     const raise = raiseOf({
       program: run.program,
-      args: run.args,
+      args: shown.args,
       project: run.project,
       install: run.install,
       ferretName: await this.deps.nameOf(run.ferret).catch(() => undefined),
       kind: question.kind,
       words: question.words,
       target: question.target,
-      files: question.files,
+      files: shown.files,
+      cluster: question.cluster,
+      masked: shown.masked,
       longer: choices,
     });
     const asked: OwnerQuestion = {
