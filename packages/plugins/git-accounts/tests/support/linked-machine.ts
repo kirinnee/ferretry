@@ -1,6 +1,6 @@
 /** A real `fyd` on a fresh home with one project, and the acts of these journeys: link it, look at `gh`, run `gh` as `fy gh` does. */
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { type FreshDaemonOptions, startFreshDaemon } from '../../../runtimes/tests/support/fresh-daemon.ts';
 import type { GhProgram } from '../../contract/index.ts';
 
@@ -16,7 +16,9 @@ export const COMPUTER_HAS_GH = [
 ].some(path => existsSync(path));
 
 /** The daemon of these options sees no `gh` of the computer, wherever the test runs. */
-export const NO_GH_HERE: FreshDaemonOptions = { preloads: [join(import.meta.dir, 'no-gh-here-preload.ts')] };
+export const NO_GH_HERE: FreshDaemonOptions = {
+  preloads: [fileURLToPath(import.meta.resolve('./no-gh-here-preload.ts'))],
+};
 
 export async function linkedMachine(options: FreshDaemonOptions = {}) {
   const daemon = await startFreshDaemon({ withoutClaude: true, ...options });
