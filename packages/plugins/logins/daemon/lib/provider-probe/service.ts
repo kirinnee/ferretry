@@ -127,6 +127,8 @@ export interface ProviderProbeSubject {
   readonly id: string;
   readonly credential: Credential;
   readonly preset: ProviderPreset | undefined;
+  /** Set when `credential` is one tool's part alone (`half-alone.ts`): what it lists is not the login's list. */
+  readonly part?: true;
   /** The login's sign-in has ended (the health level): a list read must not put its key on a request. */
   readonly ended?: boolean;
 }
@@ -167,7 +169,8 @@ export class ProviderProbeService {
     const plan = planProviderProbe(subject.preset, subject.credential);
     if ('reason' in plan) return result(plan.code, 'nothing', plan.reason);
     if (plan.spends === 'one-token' && !consent.allowInference) return result('consent_required', 'nothing');
-    const record = asksModelList(plan) ? this.parts.modelListRecorder?.(subject.id) : undefined;
+    const record =
+      asksModelList(plan) && subject.part === undefined ? this.parts.modelListRecorder?.(subject.id) : undefined;
     let outcome = await this.parts.probe.probe(plan);
     for (let asked = 1; asked < REFUSAL_ASKS && refusedInBody(plan, outcome); asked += 1) {
       await this.parts.clock.pause(REFUSAL_PAUSE_MS);

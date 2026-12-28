@@ -212,7 +212,7 @@ describe('which half rests', () => {
     };
     expect(resting(bedrock)).toEqual([]);
     // A switch that is off, or one that names no cloud: Claude Code would ask Anthropic.
-    for (const off of ['', '0', 'false'])
+    for (const off of ['', '0', 'false', 'enabled'])
       expect(resting({ ...bedrock, claude: { env: { CLAUDE_CODE_USE_BEDROCK: off } } }), off).toEqual(['claude']);
     expect(resting({ ...bedrock, claude: { env: { CLAUDE_CODE_USE_GATEWAY: '1' } } })).toEqual(['claude']);
     const gateway = { ANTHROPIC_BEDROCK_BASE_URL: GATEWAY, CLAUDE_CODE_USE_BEDROCK: '1' };

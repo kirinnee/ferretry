@@ -7,9 +7,12 @@ setDefaultTimeout(240_000);
 /**
  * A login of one maker for two tools, and then another address typed for ONE of them. The other tool's running ferret is not touched; a
  * restart of it is refused with one sentence BEFORE its terminal is let go; no wrapper keeps the key; the login file stays as written.
- * Real daemon, real start of a stand-in `claude`; invented key and addresses.
+ * Then the press that sets the tool up with a key of its own: the ferret that waited starts again by itself, with that key and no other.
+ * Real daemon, real start of a stand-in `claude`; invented keys and addresses.
  */
 const KEY = 'DEEPSEEK_API_KEY';
+const OWN_KEY = 'DEEPSEEK_API_KEY_2';
+const TAKEN_KEY = 'DEEPSEEK_API_KEY_3';
 const SENTENCE =
   "Claude Code uses DeepSeek's own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own.";
 const FILE = 'logins/ds.yaml';
@@ -83,4 +86,56 @@ it('refuses the restart of a running ferret with one sentence and leaves it runn
   expect(await idle()).toBe('idle');
   expect(await withKey()).toEqual([]);
   expect(await text()).toBe(moved);
+});
+
+it('set up with a key of its own in one write, the waiting ferret starts again by itself, and only that key is in its wrapper', async () => {
+  const before = await text();
+  const change = { kind: 'login.half', id: 'ds', half: 'claude' };
+  const login = (await ok('GET', '/v1/logins')).logins.find((one: { id: string }) => one.id === 'ds');
+  expect(login.environment.resting).toMatchObject([{ half: 'claude', keys: [KEY], place: 'api.deepseek.com' }]);
+
+  // The daemon refuses what would only rest again, whoever asks, and the file stays.
+  const own = { address: 'https://api.deepseek.com/anthropic', keys: [KEY] };
+  for (const choice of [{ secret: KEY }, own]) {
+    const refused = await daemon.call('POST', '/v1/logins/changes', { ...change, choice });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.text).toContain(SENTENCE);
+  }
+  const save = async (secret: string, key: string) => {
+    const staged = await ok('POST', '/v1/logins/changes', { ...change, choice: { secret, fresh: true } });
+    expect(staged.consequences.join(' ')).toContain(`Claude Code will send ${secret} to api.deepseek.com.`);
+    return await daemon.call('POST', `/v1/logins/changes/${staged.id as string}/apply`, { key });
+  };
+  const names = async (): Promise<string[]> =>
+    (await ok('GET', '/v1/secrets')).secrets.map((secret: { name: string }) => secret.name);
+  // A name that is taken: the older key stays, no login names it.
+  await ok('POST', '/v1/secrets', { name: TAKEN_KEY, value: 'an-older-made-up-key', onlyNew: true });
+  const taken = await save(TAKEN_KEY, 'made-up-key-of-its-own');
+  expect(taken.status).toBe(409);
+  expect(taken.text).toContain('in the secret store already');
+  expect(await text()).toBe(before);
+
+  const [ferret] = (await ok('GET', '/v1/ferrets')) as { id: string }[];
+  const id = ferret?.id as string;
+  const restart = await ok('POST', '/v1/restarts', { scope: 'ids', ids: [id] });
+  expect(restart.queued).toMatchObject([{ id, reason: 'blocked' }]);
+  const launched = (await ok('GET', `/v1/ferrets/${id}`)).launchCount as number;
+
+  const saved = await save(OWN_KEY, 'made-up-key-of-its-own');
+  expect(saved.json).toEqual({ outcome: 'applied' });
+  expect(saved.text).not.toContain('made-up-key-of-its-own');
+  expect((await names()).toSorted()).toEqual([KEY, OWN_KEY, TAKEN_KEY].toSorted());
+
+  expect(
+    await t.eventually(
+      async () => (await ok('GET', `/v1/ferrets/${id}`)).launchCount as number,
+      count => count > launched,
+    ),
+  ).toBe(launched + 1);
+  expect(await text()).toContain('gateway.example.test');
+  expect(await text()).toContain(OWN_KEY);
+  expect((await t.holding(OWN_KEY)).filter(file => file.startsWith('fleet/'))).not.toEqual([]);
+  const after = (await ok('GET', '/v1/logins')).logins.find((one: { id: string }) => one.id === 'ds');
+  expect(after.environment.resting).toBeUndefined();
+  expect(after.environment.missingSecrets).toEqual([]);
 });

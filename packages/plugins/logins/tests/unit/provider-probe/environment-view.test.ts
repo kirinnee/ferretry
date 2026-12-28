@@ -60,7 +60,15 @@ describe('credentialEnvironmentView', () => {
       );
     const moved = LoginEnvironmentSchema.parse(at('https://gateway.example.com'));
     should(moved.resting).deepEqual([
-      "Codex uses DeepSeek's own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own.",
+      {
+        half: 'codex',
+        tool: 'Codex',
+        maker: 'DeepSeek',
+        keys: ['DEEPSEEK_API_KEY'],
+        place: 'api.deepseek.com',
+        sentence:
+          "Codex uses DeepSeek's own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own.",
+      },
     ]);
     should(at('https://api.deepseek.com/anthropic')).not.have.property('resting');
   });

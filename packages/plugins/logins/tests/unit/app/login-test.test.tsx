@@ -149,7 +149,14 @@ describe('LoginEnvironmentSection', () => {
           variables: [],
           quotaSource: 'transcript-pricing',
           missingSecrets: ['A_KEY', 'B_KEY'],
-          resting: ['Codex gets no key.', 'GitHub Copilot gets no key.'],
+          resting: (['codex', 'copilot'] as const).map(half => ({
+            half,
+            tool: half,
+            maker: 'DeepSeek',
+            sentence: half === 'codex' ? 'Codex gets no key.' : 'GitHub Copilot gets no key.',
+            keys: ['A_KEY' as never],
+            place: 'api.deepseek.com',
+          })),
           codexProvider: { id: 'ollama', name: 'ollama' },
           test: { available: false, reason: 'No preset.' },
         }}

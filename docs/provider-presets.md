@@ -193,6 +193,14 @@ opencode: # what OpenCode is given
   name: at a maker only one that begins with a tool's word (`ANTHROPIC_`, `OPENAI_`, `COPILOT_`) or the maker's own (`DEEPSEEK_`) does, so
   a `DATABASE_URL` or a `JIRA_BASE_URL` beside the key, for the commands a ferret runs, changes nothing; the Test and the quota ask the
   same function (`holdsAddress`).
+- **Set up a tool that gets no key** (`login.half`, `contract/half-setup.ts`): the login's page has one button for each such tool, with two choices
+  and none chosen: the same key at an address typed there, or a key of its own at the maker. The sentence beside Save names the key and the
+  host. The daemon writes the tool's part whole, address and key together, and judges the result by the rule above: the maker's own address
+  with the shared key, or a key that already goes elsewhere, is refused with the same sentence. A pasted key goes with the apply alone; it is
+  stored before the login is written, under the name of the key that tool shares with a number behind it (`DEEPSEEK_API_KEY_2`; a name the store
+  holds is refused), and taken away again when the login was surely not written. Where that is not sure, or the change waits for the owner, the key
+  stays and the answer says so: no login ever names a key that is not there. After the save the Test asks that tool's address with that tool's key (`half` on the Test route), and asks first where a
+  Test costs a token.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.
