@@ -11,6 +11,8 @@ import { type PullsClient, pullsApi } from './client.ts';
 
 /** One answer serves every link of the same place this long. */
 export const FRESH_MS = 5 * 60_000;
+/** A read that failed is tried again this long after it, at the next link drawn. */
+export const RETRY_MS = 30_000;
 
 type Repo = Pick<RepoRef, 'owner' | 'name'>;
 export interface PlaceRepos {
@@ -57,8 +59,11 @@ async function ofFerret(client: PullsClient, ferret: string): Promise<PlaceRepos
 
 interface Entry {
   answer?: PlaceRepos | undefined;
-  readAt?: number;
+  /** When it is read again at the next asking; absent: at once. */
+  freshUntil?: number;
   reading: boolean;
+  /** A project changed while it was being read: that answer may be the old one. */
+  again?: boolean;
   /** Moves with every new answer, so what was made of the last one is made again. */
   version: number;
   readonly listeners: Set<() => void>;
@@ -95,8 +100,9 @@ export class ProjectRepos {
     entry.listeners.add(listener);
     this.#stop ??= this.client.subscribe?.(ProjectChanged, () => {
       for (const [key, each] of this.#places) {
-        delete each.readAt;
-        if (each.listeners.size > 0)
+        delete each.freshUntil;
+        if (each.reading) each.again = true;
+        else if (each.listeners.size > 0)
           this.#read(key.startsWith('f:') ? { ferret: key.slice(2) } : { project: key.slice(2) });
       }
     });
@@ -111,19 +117,23 @@ export class ProjectRepos {
 
   #read(place: LinkPlace): void {
     const entry = this.#entry(place);
-    if (entry.reading || (entry.readAt !== undefined && this.now() - entry.readAt < FRESH_MS)) return;
+    if (entry.reading || (entry.freshUntil !== undefined && this.now() < entry.freshUntil)) return;
     entry.reading = true;
-    const settle = (answer: PlaceRepos | undefined): void => {
+    const settle = (answer: PlaceRepos | undefined, fresh = FRESH_MS): void => {
       entry.reading = false;
-      entry.readAt = this.now();
+      entry.freshUntil = this.now() + fresh;
       entry.answer = answer;
       entry.version += 1;
       for (const listener of [...entry.listeners]) listener();
+      if (entry.again !== true) return;
+      delete entry.again;
+      delete entry.freshUntil;
+      this.#read(place);
     };
     void ('ferret' in place ? ofFerret(this.client, place.ferret) : ofProject(this.client, place.project)).then(
-      settle,
+      answer => settle(answer),
       // Not read (offline, refused): a good answer stands, and with none a link stays GitHub's. The next link drawn after a while asks again.
-      () => settle(entry.answer),
+      () => settle(entry.answer, RETRY_MS),
     );
   }
 }
