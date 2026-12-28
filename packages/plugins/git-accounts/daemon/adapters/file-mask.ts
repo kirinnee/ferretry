@@ -1,10 +1,10 @@
 /**
  * THE ANSWER THAT IS A FILE, with the bearer taken out. GitHub sends a file as one long base64 string, and the Vault check of ONE string
- * (`maskJson`) gives up on a long one, so a long file was never passed on. Here the same check reads the string in WINDOWS that overlap by
- * many times the longest credential, as `log-mask.ts` does for a log, and it reads it twice:
+ * (`maskJson`) gives up on a long one, so a long file was never passed on. That check still comes first, and what it finds is found. Then:
  *
- *   - as GitHub sent it, so whatever the check finds in the whole string it finds in a window of it;
- *   - as the file really is, decoded, which is what a person will read (a credential folded over two lines is whole here).
+ *   - the file as it really is, decoded, is read too: it is what a person will read (a credential folded over two lines is whole here);
+ *   - where the check gave up on the whole string, it reads the string as GitHub sent it in WINDOWS that overlap by many times the longest
+ *     credential, as `log-mask.ts` does for a log. The decoded file is always read so.
  *
  * A find in either, or a window the check gives up on, replaces the WHOLE content: nothing is let through unchecked. Every other field of
  * the answer, and every answer that is not such a file, is checked as before. When only the TIME runs out the answer is refused instead (it
@@ -68,6 +68,15 @@ function fileText(answer: unknown): { readonly content: string; readonly text: s
   }
 }
 
+/** The answer checked in one piece, or undefined when the check gave up on it. */
+function maskWhole(text: string, around: EchoMask): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(maskJson(text, around)) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
 /** One JSON answer, parsed and checked. Throws as `maskJson` does: not JSON, or too much to check. */
 export async function maskAnswer(
   text: string,
@@ -77,7 +86,10 @@ export async function maskAnswer(
   const answer: unknown = JSON.parse(text);
   const file = fileText(answer);
   if (file === undefined) return JSON.parse(maskJson(text, around));
-  const rest = JSON.parse(maskJson(JSON.stringify({ ...(answer as object), content: '' }), around)) as object;
-  const held = (await mayHold(file.content, around, limits)) || (await mayHold(file.text, around, limits));
+  const whole = maskWhole(text, around);
+  const rest =
+    whole ?? (JSON.parse(maskJson(JSON.stringify({ ...(answer as object), content: '' }), around)) as object);
+  const found = whole === undefined ? await mayHold(file.content, around, limits) : whole.content !== file.content;
+  const held = found || (await mayHold(file.text, around, limits));
   return { ...rest, content: held ? around.mask : file.content };
 }

@@ -38,7 +38,7 @@ const fileOf = async (text: string): Promise<unknown> =>
   );
 /** Project instructions of about 100,000 characters that say nothing about merging. */
 const LONG = Array.from(
-  { length: 1500 },
+  { length: 1700 },
   (_, at) =>
     `- Rule ${String(at)}: water bed ${String((at * 7919) % 1000)} at ${String(at % 24)}:00 and write it down.`,
 ).join('\n');
@@ -335,7 +335,7 @@ describe('a lead merges only on a topic grant or the owner’s yes, and a helper
     expect(await w.consent.status(PROJECT, [{ repo: 'acme/app', account: ACCOUNT as never }])).toMatchObject({
       setting: 'ask',
       repos: [
-        { standing: { kind: 'claude-md', path: 'CLAUDE.md', line: 1501, text: '- Ferrets may merge pull requests.' } },
+        { standing: { kind: 'claude-md', path: 'CLAUDE.md', line: 1701, text: '- Ferrets may merge pull requests.' } },
       ],
     });
     expect(await w.consent.decide(target())).toMatchObject({

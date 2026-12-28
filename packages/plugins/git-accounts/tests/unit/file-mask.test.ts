@@ -83,7 +83,28 @@ describe('a file of GitHub', () => {
         expect(await mayHold(sent(hiding(` ${TOKEN} `, place + shift).slice(0, 40_000)), around)).toBe(true);
   });
 
-  test('is not passed on when the token is in the base64 as it was sent, or in any other field', async () => {
+  test('is not passed on when only the base64 as it was sent spells the token, in a short file and in a long one', async () => {
+    // Plain words whose base64 IS the credential: the file itself never holds it, in no form.
+    const words = 'water the beds at six, then rest';
+    const spelled = Buffer.from(`${words}!`).toString('base64');
+    const own = echoMask([spelled], R);
+    for (const before of [LONG.slice(0, 300), LONG.slice(0, 99_999)]) {
+      const text = `${before}${words}!${LONG.slice(0, 300)}`;
+      expect(before.length % 3).toBe(0);
+      expect(await mayHold(text, own)).toBe(false);
+      expect(await maskAnswer(answer(text), own)).toMatchObject({ content: R });
+      expect(await maskAnswer(answer(text), around)).toMatchObject({ content: sent(text) });
+    }
+  });
+
+  test('is not passed on when today’s check of one string finds the token, however long its spelling is', async () => {
+    const blanks = '&#32;'.repeat(4000);
+    const spread = `a ${TOKEN.slice(0, 15)}${blanks}${TOKEN.slice(15)} b`;
+    expect(maskJson(answer(spread), around)).toContain(R);
+    expect(await contentOf(answer(spread))).toBe(R);
+  });
+
+  test('is not passed on when the token is in a content that is no strict base64, or in any other field', async () => {
     const letters = 'FAKEtokenOFlettersANDdigits0123456789abc'; // could be base64 itself
     const own = echoMask([letters], R);
     const body = JSON.stringify({
