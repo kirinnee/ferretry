@@ -178,6 +178,57 @@ describe('the folder for things thrown away', () => {
     should(await bash(`rm ${scratch}/one.log`)).equal('delete-outside');
   });
 
+  it('asks for a folder of its own when something of another was moved into it, until that is out again', async () => {
+    others('guest.log', 'g1.log', 'g2.log');
+    const bash = session();
+    should(await bash(`mkdir ${scratch}/tidy && echo a > ${scratch}/tidy/own.log`)).equal('goes');
+    should(await bash(`mv ${scratch}/guest.log ${scratch}/tidy/`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/tidy`)).equal('delete-outside');
+    should(await bash(`rm ${scratch}/tidy/guest.log`)).equal('delete-outside');
+    should(await bash(`rm ${scratch}/tidy/own.log`)).equal('goes');
+    should(await bash(`mv ${scratch}/tidy/guest.log ${scratch}/guest.log`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/tidy`)).equal('goes');
+    should(await bash(`mkdir ${scratch}/box && mv ${scratch}/g1.log ${scratch}/box && rm -rf ${scratch}/box`)).equal(
+      'delete-outside',
+    );
+    should(await bash(`mkdir ${scratch}/all`)).equal('goes');
+    should(await bash(`mv ${scratch}/g*.log ${scratch}/all`)).equal('goes');
+    should(await bash(`rm ${scratch}/all/g2.log`)).equal('delete-outside');
+    should(await bash(`rm -rf ${scratch}/all/*`)).equal('delete-outside');
+    should(await bash(`echo a > ${scratch}/all/own.txt && rm ${scratch}/all/*.txt`)).equal('goes');
+  });
+
+  it('asks for work git has not kept that was moved into a folder of its own, and not for what git has', async () => {
+    const place = join(home, 'tidying');
+    git(home, 'init', '-q', '-b', 'main', place);
+    for (const name of ['a.ts', 'b.ts', 'c.ts']) writeFileSync(join(place, name), 'x');
+    git(place, 'add', '-A');
+    git(place, 'commit', '-q', '-m', 'one');
+    writeFileSync(join(place, 'b.ts'), 'changed');
+    writeFileSync(join(place, 'notes.md'), 'x');
+    const look = lookIn(place);
+    const bash = async (command: string): Promise<string> => {
+      const said = await look({ name: 'bash', kind: 'execute', input: { command } });
+      if ('goes' in said) execFileSync('bash', ['-c', command], { cwd: place, stdio: 'ignore' });
+      return 'asks' in said ? said.asks : 'goes';
+    };
+    should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep')).equal('lose-work');
+    should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep/*')).equal('lose-work');
+    should(await bash('mkdir keep && mv notes.md keep/ && rm -rf keep/**/*.md')).equal('lose-work');
+    should(await bash('mkdir d')).equal('goes');
+    should(await bash('echo x > own.txt && mv own.txt d && mv a.ts d/')).equal('goes');
+    should(await bash('rm -rf d')).equal('goes');
+    writeFileSync(join(place, 'c.ts'), 'changed');
+    should(await bash('mkdir f && git mv c.ts f/')).equal('goes');
+    should(await bash('rm -rf f')).equal('lose-work');
+    should(await bash('mkdir e')).equal('goes');
+    should(await bash('mv b.ts e/b.ts')).equal('goes');
+    should(await bash('rm -rf e')).equal('lose-work');
+    should(await bash('rm -rf e/*')).equal('lose-work');
+    should(await bash('rm -rf e/?.ts')).equal('lose-work');
+    should(await bash('echo x > e/own.txt && rm e/*.txt')).equal('goes');
+  });
+
   it('lets go what is not there, and a pattern only when all it stands for is its own', async () => {
     others('b-theirs');
     const bash = session();
