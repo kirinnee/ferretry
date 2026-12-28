@@ -287,6 +287,24 @@ describe('AnalyticsIngestionService.ingest', () => {
     should(row?.raw.equivalentApiCostUsdMicros).equal(105_000);
   });
 
+  it('should read the reasons models have no price once a pass and say them on an unpriced row, and none when that read fails', async () => {
+    // Arrange: a model the catalog does not price, and its maker reason.
+    const reasons = new Map([['mystery-model', 'Runs on your own computer.']]);
+    const run = async (noPriceReasons: () => Promise<ReadonlyMap<string, string>>) => {
+      const test = harness(
+        [candidate({ id: 's1' })],
+        async () => readEvidence([usageEvent('mystery-model', 1_000, 500)]),
+        { noPriceReasons },
+      );
+      await test.service.ingest();
+      return test.service.read().rows[0]?.costGap;
+    };
+
+    // Act / Assert
+    should(await run(async () => reasons)).equal('no_list_price|mystery-model|Runs on your own computer.');
+    should(await run(async () => Promise.reject(new Error('logins is down')))).equal('unknown_pricing_model');
+  });
+
   it('should leave a genuinely mixed-model session unpriced with the catalog in hand', async () => {
     // Aliases make one model addressable twice; they do not make two models one.
     const test = harness([candidate({ id: 's1' })], async () =>

@@ -137,6 +137,29 @@ describe('a catalog file', () => {
     ).match(/drop "reasoning: false"/);
   });
 
+  it('should refuse a model that states a price and also says it has none', () => {
+    should(
+      problemOf({
+        claude: {
+          models: [
+            model('a', {
+              default: true,
+              price: {
+                provider: 'openai',
+                input: 1,
+                output: 2,
+                cacheRead: 0.1,
+                source: 'https://p.example.test/x',
+                verified: '2026-12-26',
+              },
+              noPrice: 'free to use',
+            }),
+          ],
+        },
+      }),
+    ).match(/states a price and "noPrice"/);
+  });
+
   it('should refuse an id a pane could not take as one word', () => {
     should(
       ModelCatalogFileSchema.safeParse({ claude: { models: [model('a b', { default: true })] } }).success,

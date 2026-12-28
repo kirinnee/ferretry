@@ -53,7 +53,7 @@ describe('analytics result table', () => {
       'unpriced',
     ]);
     expect(sortAnalyticsRows(rows, 'group', 'asc').map(row => row.group)[0]).toBe('claude-opus');
-    expect(formatEquivalentCost(rows[1]?.cost)).toBe('Unpriced');
+    expect(formatEquivalentCost(rows[1]?.cost)).toBe('No list price');
     expect(formatTokenMeasure(rows[1]?.total)).toBe('5,000,000');
   });
 
@@ -61,7 +61,7 @@ describe('analytics result table', () => {
     expect(formatUsdMicros(2_500_000n)).toBe('$2.50');
     expect(formatUsdMicros(-1n)).toBe('-$0.000001');
     expect(formatTokenMeasure(undefined)).toBe('—');
-    expect(formatEquivalentCost(undefined)).toBe('Unpriced');
+    expect(formatEquivalentCost(undefined)).toBe('No list price');
     expect(coverageNote(measure(null, 2, 5))).toBe('2/5');
     expect(coverageNote(measure(2, 2, 2))).toBeUndefined();
     const total = analyticsTotalRow([
@@ -86,7 +86,7 @@ describe('analytics result table', () => {
     expect(
       root.findAllByType('button').some(button => button.props['aria-label'] === 'Equivalent API cost: sort ascending'),
     ).toBe(true);
-    expect(JSON.stringify(renderer.toJSON())).toContain('Unpriced');
+    expect(JSON.stringify(renderer.toJSON())).toContain('No list price');
     expect(JSON.stringify(renderer.toJSON())).not.toContain('model=');
     const groupHeader = root
       .findAllByType('button')

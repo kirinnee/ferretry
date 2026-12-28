@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "catalog": [
+    {
+      "pricingKey": "own-my-claude",
+      "modelId": "my-claude",
+      "aliases": ["claude-opus-5.5"],
+      "provider": "anthropic",
+      "currency": "USD",
+      "rates": {
+        "input": 1000000,
+        "output": 2000000,
+        "cachedInput": 100000,
+        "cacheWrite": null,
+        "cacheWrite5m": 1,
+        "cacheWrite1h": 1,
+        "reasoning": 2000000,
+        "image": null,
+        "tool": null
+      },
+      "source": { "kind": "manual" },
+      "validFrom": "2026-01-01T00:00:00.000Z",
+      "validThrough": null,
+      "verifiedAt": "2026-12-01T00:00:00.000Z",
+      "lastSyncedAt": null
+    }
+  ],
+  "sources": []
+}
