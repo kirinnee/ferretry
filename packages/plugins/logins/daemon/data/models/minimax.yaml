@@ -54,7 +54,8 @@ claude:
       reasoning: true
       default: true
     - id: MiniMax-M2.7
-      label: MiniMax M2.7 (retires 2026-11-18)
+      noPrice: "It is not on MiniMax's price page."
+      label: MiniMax M2.7
       tier: balanced
       context: 200000
 codex:

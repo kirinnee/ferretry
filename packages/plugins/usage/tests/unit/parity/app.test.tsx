@@ -117,7 +117,7 @@ describe('usage parity · the app half', () => {
     const response = rawResponse([rawRow({ id: 'session-one', equivalentApiCostUsdMicros: null })]);
     const view = await mount(<AnalyticsResponseView response={response} />);
     expect(view.container.textContent).toContain('session-one');
-    expect(view.container.textContent).toContain('Unpriced');
+    expect(view.container.textContent).toContain('No list price');
     expect(view.container.textContent).not.toContain('$0.00');
     await view.unmount();
   });

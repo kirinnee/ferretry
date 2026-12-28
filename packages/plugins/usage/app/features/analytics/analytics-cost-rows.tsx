@@ -20,7 +20,7 @@ export function UnpricedChip({ count, className }: { readonly count: number; rea
       title={`${count} session${count === 1 ? '' : 's'} could not be priced, so the amount leaves ${count === 1 ? 'it' : 'them'} out`}
       data-unpriced={count}
     >
-      {count} unpriced
+      {count} without a list price
     </Badge>
   );
 }
@@ -77,7 +77,7 @@ export function CostSplit({ shares, unpriced = 0, limit, label }: CostSplitProps
           className="grid grid-cols-[minmax(0,9rem)_minmax(2rem,1fr)_auto] items-center gap-sm text-cell"
           data-cost-row="unpriced"
         >
-          <span className="truncate text-warn">unpriced</span>
+          <span className="truncate text-warn">no list price</span>
           <span aria-hidden="true" className="h-2 rounded-full border border-dashed border-warn-border" />
           <span className="mono text-right tabular-nums text-muted">
             {`${unpriced} ${unpriced === 1 ? 'session' : 'sess.'}`}
