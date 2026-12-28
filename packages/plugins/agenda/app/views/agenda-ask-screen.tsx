@@ -6,14 +6,17 @@
 
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef } from 'react';
+import { AskStepsContext } from '../features/agenda/ask-steps.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
+import { useItemSteps } from '../hooks/use-item-steps.ts';
 import { useNextItem } from '../hooks/use-next-item.ts';
 import { useRequestWay } from '../hooks/use-request-way.ts';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { chatOpenedFrom, searchForNext, useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
+import type { AskRow } from '../../contract/index.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { AskIdSchema, askReference } from '@ferretry/core-asks/contract/v2';
 import { placeFromSearch, placeHref } from '../lib/places.ts';
@@ -47,14 +50,23 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
       [stepBack, previousPath, closeOverlay, links, chat],
     );
     const next = useNextItem(runtime, ask.success ? ask.data : '', chat ?? ferret);
-    // Asked for at the press, before the answered item leaves the list; the address is replaced, so Back is the way out and not the last item.
+    /** Another item in place of this one: the address is replaced, so Back is the way out and not the last item. */
+    const goTo = useCallback(
+      (row: AskRow) =>
+        navigate(`${links.ask(daemon, boardOf(row), row.id)}${searchForNext(search, ferret)}`, { replace: true }),
+      [navigate, links, search, ferret],
+    );
+    // Opened over a chat or another page, not from the Inbox: the list is this ferret's own.
+    const ofFerret = chat ?? (closeOverlay !== undefined && previousPath !== links.agenda(daemon) ? ferret : undefined);
+    const steps = useItemSteps(runtime, ask.success ? ask.data : '', ofFerret, goTo);
+    // Asked for at the press, before the answered item leaves the list.
     const onAnswering = useCallback(() => {
       const row = next();
       return () => {
         if (row === undefined) back();
-        else navigate(`${links.ask(daemon, boardOf(row), row.id)}${searchForNext(search, ferret)}`, { replace: true });
+        else goTo(row);
       };
-    }, [next, back, navigate, links, search, ferret]);
+    }, [next, back, goTo]);
     const ofRequest = useRequestWay(daemon);
     // Told on the ask's machine (the owner opened it): its buzz comes down on every device.
     // biome-ignore lint/correctness/useExhaustiveDependencies: told once per ask opened
@@ -74,26 +86,28 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
         {itemOpened.host}
         {/* One page per ask: what was pressed or typed on one never stands on the next. */}
         <QuoteSource daemon={daemon} token={askReference(ask.data)}>
-          <AskPage
-            ask={ask.data}
-            closeLabel={
-              closeOverlay !== undefined
-                ? previousPath === links.agenda(daemon)
-                  ? 'Back to the agenda'
-                  : 'Close'
-                : chat !== undefined
-                  ? 'Back to the chat'
-                  : 'Back to the agenda'
-            }
-            key={ask.data}
-            ofRequest={ofRequest}
-            onAnswering={onAnswering}
-            onTopic={topic =>
-              navigate(topicAddress({ daemon, ferret: topic.from, topic: topic.id }), { replace: true })
-            }
-            onBack={back}
-            runtime={runtime}
-          />
+          <AskStepsContext.Provider value={steps}>
+            <AskPage
+              ask={ask.data}
+              closeLabel={
+                closeOverlay !== undefined
+                  ? previousPath === links.agenda(daemon)
+                    ? 'Back to the agenda'
+                    : 'Close'
+                  : chat !== undefined
+                    ? 'Back to the chat'
+                    : 'Back to the agenda'
+              }
+              key={ask.data}
+              ofRequest={ofRequest}
+              onAnswering={onAnswering}
+              onTopic={topic =>
+                navigate(topicAddress({ daemon, ferret: topic.from, topic: topic.id }), { replace: true })
+              }
+              onBack={back}
+              runtime={runtime}
+            />
+          </AskStepsContext.Provider>
         </QuoteSource>
       </AgendaClientContext.Provider>
     );

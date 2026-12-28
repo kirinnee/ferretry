@@ -1346,6 +1346,8 @@ export class AsksService {
         kind: 'deliver',
         payload: JSON.stringify({
           ferret: row.from_ferret,
+          // "No answer is needed" is nothing to do: it waits for a ferret that is stopped and never starts it.
+          ...(answer.effect === 'dismiss' ? { hold: true } : {}),
           text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps, choiceLabel),
         }),
       },

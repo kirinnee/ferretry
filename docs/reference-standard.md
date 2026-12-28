@@ -225,7 +225,7 @@ never rewritten.
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
 | `:agent`     | That agent's session, **on the daemon the reference was proved against**                                          |
 | `@file`      | A file tab in the session workspace, scrolled to the referenced line or range                                     |
-| `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too                             |
+| `&task`      | That task as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/task/<id>`) |
 | `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
 | `#topic`     | That topic in the Topics tab beside the chat; with no such chat, the chat of its own ferret with that topic open  |
 | `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |

@@ -20,6 +20,7 @@
 @import './action-row.css';
 @import './page-tabs.css';
 @import './code-copy.css';
+@import './segment-card.css';
 
 /* ---- scroll-fade: soft top/bottom edge fades on the transcript ----------- */
 .scroll-fade-y {

@@ -32,6 +32,7 @@ export {
   useRouter,
   useScreenHref,
   useSlotHasUsablePanels,
+  useVisitState,
   useWorkspaceInstances,
   WorkProse,
 } from '@ferretry/app';

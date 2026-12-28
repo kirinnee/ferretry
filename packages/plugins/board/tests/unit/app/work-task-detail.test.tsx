@@ -10,11 +10,14 @@ import {
 } from '@ferretry/app';
 import {
   ensureDom,
+  forgetPageLines,
   interact,
   type Mounted,
   mount,
   must,
+  pageSays,
   QuoteSelection,
+  settleUntil,
   ShellContext,
   WithViewPlace,
 } from '@ferretry/app/testing';
@@ -188,12 +191,15 @@ describe('words marked in a task are quoted with its reference', () => {
       });
       const quote = must(document.querySelector<HTMLButtonElement>('[data-quote-button="box"]'), 'the Quote button');
       await interact(async () => quote.click());
+      // The page says where the quote went one frame later: waited for, and cleared, or the next test file reads it.
+      await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
       expect(draft).toContain('kept');
       expect(draft).toContain('&F1\n> Upgrade the cache.');
     } finally {
       clearForegroundPinScope(scope);
       dispose();
       await button.unmount();
+      forgetPageLines();
     }
   });
 });

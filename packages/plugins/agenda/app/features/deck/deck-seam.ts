@@ -36,6 +36,8 @@ export interface AskDeckSeam {
   readonly onSent: (id: string, sent?: Sent) => void;
   /** The machine refused it: the card stays, with the page's own words, and the lock opens. */
   readonly onRefused: (id: string) => void;
+  /** The owner took the answer back before it was sent (Not needed, Undo): the card comes again. */
+  readonly onUndone?: ((id: string) => void) | undefined;
   /** Nobody knows whether it arrived: the card stays and says so, and the lock opens. */
   readonly onUnknown: (id: string) => void;
 }
