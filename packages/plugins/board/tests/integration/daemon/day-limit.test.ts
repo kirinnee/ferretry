@@ -169,7 +169,10 @@ describe('a day limit and a ferret with no known price', () => {
     const [item] = w.items();
     expect(item?.title).toBe('1 ferret has no known price: go on today?');
     expect(item?.why).toContain('1 ferret has no known price, so the limit cannot be checked.');
-    expect(item?.context).toBe('- Amber, on the model invented-1');
+    expect(item?.context?.split('\n')).toEqual([
+      '- Amber, on the model invented-1',
+      '- A model with no price brings this question back on each day it runs. You can set its price under Settings › Model pricing.',
+    ]);
     expect(w.started()).toBe(0);
   });
 
