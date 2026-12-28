@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client';
 import {
   ProjectInfoSchema,
   PROJECTS_BOARD_HOOK,
+  PROJECTS_OVERVIEW_PARTS_HOOK,
   PROJECTS_INSIGHTS_HOOK,
   PROJECTS_ISSUES_HOOK,
   PROJECTS_NEEDS_ASKS_HOOK,
@@ -29,6 +30,8 @@ import { ProjectDetailPage } from '../../../../app/views/project-detail.tsx';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const needs = params.get('needs') ?? 'both';
+const prCount = Number(params.get('prs') ?? '0');
+const ferretCount = Number(params.get('ferrets') ?? '2');
 const plugins = params.get('plugins') ?? 'all';
 
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -53,6 +56,14 @@ const client = {
     if (route === 'GET /v1/projects') return [PROJECT] as Answer;
     if (route === 'GET /v1/ferrets')
       return [
+        ...Array.from({ length: Math.max(0, ferretCount - 2) }, (_, index) => ({
+          id: `x${index}`,
+          name: `ferret-${index + 3}`,
+          harness: 'claude',
+          folder: '/fake/lantern',
+          state: 'working',
+          stateAt: '2026-08-06T10:00:00.000Z',
+        })),
         {
           id: 'f1',
           name: 'hayden',
@@ -115,6 +126,29 @@ const failed = {
 };
 
 const provided: Record<string, unknown> = {
+  ...(prCount === 0
+    ? {}
+    : {
+        [PROJECTS_OVERVIEW_PARTS_HOOK]: {
+          repositories: () => null,
+          latest: () => null,
+          openPulls: () => (
+            <section aria-label="Open PRs" className="kt-panel grid gap-sm p-panel">
+              <h2 className="m-0 text-title font-semibold text-fg">Open PRs</h2>
+              <ul className="m-0 grid list-none gap-xs p-0">
+                {Array.from({ length: prCount }, (_, index) => 100 + index).map(number => (
+                  <li
+                    className="flex min-h-[44px] items-center rounded-panel border border-border-strong bg-surface-2 px-panel text-ui"
+                    key={number}
+                  >
+                    #{number} Make the sync worker retry with a backoff
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ),
+        },
+      }),
   ...(plugins === 'all'
     ? {
         [PROJECTS_BOARD_HOOK]: rows('Board'),

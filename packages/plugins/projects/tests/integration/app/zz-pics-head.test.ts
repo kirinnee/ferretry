@@ -51,17 +51,17 @@ afterAll(async () => {
 });
 
 const SHOTS = [
-  { name: 'overview-no-pulls', query: 'tab=overview&plugins=none' },
-  { name: 'overview-all', query: 'tab=overview' },
+  { name: 'eight-prs-three-ferrets', query: 'tab=overview&prs=8&ferrets=3' },
+  { name: 'one-pr-nine-ferrets', query: 'tab=overview&prs=1&ferrets=9' },
 ];
 describe('pictures', () => {
   it('takes them', async () => {
     const origin = server?.url.origin ?? '';
     for (const [width, height] of [
-      [390, 900],
-      [1280, 800],
+      [1280, 900],
+      [1024, 900],
     ] as const) {
-      for (const mode of ['light'] as const) {
+      for (const mode of ['light', 'dark'] as const) {
         const context = await browser.newContext({
           viewport: { width, height },
           colorScheme: mode,
