@@ -1264,3 +1264,139 @@ describe('optionalGapsLine (the closing page)', () => {
     expect(optionalGapsLine(hostViewOf([tmuxGone]))).toBeUndefined();
   });
 });
+
+describe('ToolsList: Nix is its own first step (first run), the box stays in Settings', () => {
+  const folder = { nix: '/nix', programs: '/home/sam/.local/share/ferretry/nix/0954f7ee2f6b/profile' };
+  const look = (more: object = {}) => ({
+    there: false,
+    ours: false,
+    fits: true,
+    prelude: ['a line as root'],
+    end: [],
+    install: { version: '2.36.1', sizeMb: 400 },
+    way: 'nix',
+    folder,
+    ...more,
+  });
+  const viaNix = (id: ToolId, need: ToolRow['need'] = 'recommended'): ToolRow =>
+    tool({
+      id,
+      need,
+      from: { nix: 'nix', system: 'apt' },
+      nixGet: { command: `one ${id} nix`, from: [`${id} from Nix`], root: false },
+    });
+  const nixView = (tools: readonly ToolRow[], more: object = {}): ToolsView =>
+    ToolsViewSchema.parse({
+      platform: 'linux',
+      manager: 'apt',
+      tools,
+      prelude: PRELUDE,
+      end: END,
+      nix: look(),
+      ...more,
+    });
+  type Call = { ids: readonly ToolId[]; password: string | undefined; way: unknown; step: unknown };
+  const standIn = () => {
+    const calls: Call[] = [];
+    const install = async (ids: readonly ToolId[], password?: string, way?: unknown, step?: unknown) => {
+      calls.push({ ids, password, way, step });
+      return job(
+        'running',
+        ids.map(id => ({ id, state: 'waiting' }) as never),
+      );
+    };
+    return { calls, install };
+  };
+
+  it('the frame says what Nix is, the button is "Install Nix", the facts and the Then line stand on the page, and there is no tick box to go without it', async () => {
+    const harness = stepHarness();
+    const { calls, install } = standIn();
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () => nixView([viaNix('tmux', 'required'), viaNix('git')])}
+        install={install}
+      />,
+    );
+    const said = harness.calls.findLast(call => call.kind === 'say');
+    expect(said?.kind === 'say' ? said.words?.title : '').toBe('Ferretry needs Nix');
+    expect(lastAct(harness.calls)?.label).toBe('Install Nix');
+    const facts = view.container.querySelector('[data-tools-nix-facts]')?.textContent ?? '';
+    expect(facts).toContain('/nix, for the whole computer');
+    expect(facts).toContain('About 400 MB with the programs');
+    expect(facts).toContain(folder.programs);
+    expect(view.container.querySelector('[data-tools-nix-then]')?.textContent).toBe('Then it installs tmux and git.');
+    expect(text()).not.toContain('Install tools with Nix');
+    expect(calls).toEqual([]);
+    await interact(() => lastAct(harness.calls)?.onClick());
+    await wait(60);
+    expect(calls).toEqual([{ ids: ['tmux', 'git'], password: undefined, way: 'nix', step: 'nix' }]);
+  });
+
+  it('when that first press is over and Nix is there, the programs follow by themselves: no password, no step', async () => {
+    const harness = stepHarness();
+    const { calls, install } = standIn();
+    let pressed = false;
+    const read = async (): Promise<ToolsView> =>
+      pressed
+        ? nixView([viaNix('tmux', 'required'), viaNix('git')], {
+            nix: look({ there: true, prelude: [] }),
+            job: job('finished', [{ id: 'tmux', state: 'waiting' }]),
+          })
+        : nixView([viaNix('tmux', 'required'), viaNix('git')]);
+    view = await mount(<ToolsList step={harness.host} read={read} install={install} pollMs={100} />);
+    await interact(() => lastAct(harness.calls)?.onClick());
+    pressed = true;
+    await wait(1_500);
+    expect(calls.map(call => [call.ids, call.step])).toEqual([
+      [['tmux', 'git'], 'nix'],
+      [['tmux', 'git'], undefined],
+    ]);
+    expect(calls[1]?.password).toBeUndefined();
+  });
+
+  it('where Nix is there already the page says so with its folder, the press is the ordinary one', async () => {
+    const harness = stepHarness();
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () =>
+          nixView([viaNix('tmux', 'required')], { nix: look({ there: true, prelude: [], version: '2.30.0' }) })
+        }
+        install={standIn().install}
+      />,
+    );
+    expect(view.container.querySelector('[data-tools-nix-there]')?.textContent).toBe(
+      'Nix 2.30.0 is already on this computer, in /nix. Your Nix settings stay as they are.',
+    );
+    expect(view.container.querySelector('[data-tools-nix-step]')).toBeNull();
+    expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
+  });
+
+  it('Settings (no frame) keeps its box and has no Nix page', async () => {
+    view = await mount(
+      <ToolsList read={async () => nixView([viaNix('tmux', 'required'), viaNix('git')])} install={standIn().install} />,
+    );
+    await wait(60);
+    expect(text()).toContain('Install tools with Nix');
+    expect(view.container.querySelector('[data-tools-nix-step]')).toBeNull();
+  });
+
+  it('"Where it goes" says the folder of a program Nix gets and the system’s folders for the rest, behind one press', async () => {
+    const harness = stepHarness();
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () =>
+          nixView([viaNix('tmux', 'required'), tool({ id: 'git', from: { nix: 'nix', system: 'apt' } })], {
+            nix: look({ there: true, prelude: [] }),
+          })
+        }
+        install={standIn().install}
+      />,
+    );
+    const where = view.container.querySelector('[data-tools-where]');
+    expect(where?.tagName).toBe('DETAILS');
+    expect(where?.textContent).toContain(`tmux: Ferretry’s own folder: ${folder.programs}`);
+  });
+});
