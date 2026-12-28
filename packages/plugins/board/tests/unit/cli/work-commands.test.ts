@@ -160,8 +160,9 @@ describe('WorkController.triage', () => {
     for (const over of kept) should(await said({ triage: triage(over) })).equal(plan + next);
     // Whatever the kind, the plan comes first, with the template of that kind; only a make task is offered the tiny way out.
     const planOf = (kind: string): string => plan.replace('--template make', `--template ${kind}`);
-    for (const kind of ['act', 'find-out', 'watch'])
+    for (const kind of ['act', 'find-out'])
       should(await said({ kind, triage: triage() })).equal(planOf(kind) + next);
+    should(await said({ kind: 'watch', triage: triage() })).startWith(`${planOf('watch')}${next}\nStart it with \`fy watch start F7 `);
     // Another next step has its own rules.
     should(await said({ triage: triage() }, {}, { route: 'discovery' })).startWith('&F7 triaged — next: discovery');
   });
