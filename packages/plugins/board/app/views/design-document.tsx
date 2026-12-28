@@ -20,6 +20,7 @@ import {
   formatTaskRef,
   type TaskView,
 } from '../../contract/index.ts';
+import { useDesignComments } from '../hooks/use-design-comments.ts';
 import { useDesign, useDesignPages } from '../hooks/use-design.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
 import { usePageReads } from '../hooks/use-page-reads.ts';
@@ -28,6 +29,7 @@ import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
+import { useCommentLayer } from './detail/use-comment-layer.tsx';
 import { WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
@@ -267,6 +269,11 @@ function DesignReading({
     onRefused();
     return answer;
   };
+  const comments = useDesignComments(store, machine, task);
+  const layer = useCommentLayer(
+    comments,
+    design.pages.find(page => page.id === open),
+  );
   const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
   const mine = approve === 'here';
   const button =
@@ -286,16 +293,19 @@ function DesignReading({
     <div className="fy-item-work" data-design={design.state} data-task={task.id}>
       <WorkDocument
         actions={
-          button === null && count === null ? undefined : (
+          button === null && count === null && layer.foot === null ? undefined : (
             <div className="fy-work-doc__yes">
               {count}
+              {layer.foot}
               {button}
             </div>
           )
         }
         before={place.before}
+        beside={layer.beside}
         headRef={line}
         onPage={place.open}
+        over={layer.over}
         page={place.page}
         onEnd={onEnd}
         pageHref={href}
@@ -305,6 +315,7 @@ function DesignReading({
         task={task.id}
         terms={task.terms}
         title={title}
+        tools={layer.tools}
         version={version}
       >
         {changes === null || open === undefined ? null : (
