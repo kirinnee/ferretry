@@ -97,7 +97,12 @@ async function viewer(pageId: string, name: string, wish?: string) {
       return { viewerId: name, detach: () => void client.stopScreencast(pageId, onFrame) };
     },
     pictureMode: (_session, _viewer, castMs) => {
-      if (listener !== undefined) client.setScreencastPace(pageId, listener as never, castMs);
+      if (listener !== undefined)
+        (client as unknown as { setScreencastPace?: (...a: unknown[]) => void }).setScreencastPace?.(
+          pageId,
+          listener as never,
+          castMs,
+        );
     },
     dispatchHumanInput: async () => undefined,
   };
