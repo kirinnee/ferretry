@@ -186,7 +186,7 @@ const leadTask = (): Task =>
   });
 
 /** The tasks as a lead hands them to its helpers: those a ferret made and nobody triaged stand under {@link LEAD_TASK}, so they may begin. */
-export const asParts = (tasks: readonly Task[]): Task[] =>
+const asParts = (tasks: readonly Task[]): Task[] =>
   tasks.map(task =>
     task.parent === null &&
     task.ask.source !== 'owner' &&
