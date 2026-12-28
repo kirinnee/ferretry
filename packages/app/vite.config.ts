@@ -24,7 +24,7 @@ import { prefetchViewChunks } from './scripts/prefetch-view-chunks.ts';
 import { entityDecoderTrustedTypes, leafletTrustedTypes } from './scripts/trusted-types-plugins.ts';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '../plugins/connections/contract/hosted-directory.ts';
 import { durianBuild } from '../plugins/conversation/app/vite-durian.ts';
-import { durianDiffBuild } from '../plugins/conversation/app/vite-durian-diff.ts';
+import { durianDiffBuild } from './scripts/vite-durian-diff.ts';
 import { voiceBuild } from '../plugins/voice/app/vite-voice.ts';
 
 /** The release version this app is built from (`release.json`, §10.6), stamped into the HTML. */
@@ -104,7 +104,7 @@ export default defineConfig({
     // Durian Hypermedia's source build, its stylesheet and one chart.js / dompurify (plugins/conversation/app/vite-durian.ts).
     durianBuild.plugin,
     durianBuild.devWorkerUrlPlugin,
-    // Durian's diff viewer, under its own name and version (plugins/conversation/app/vite-durian-diff.ts).
+    // Durian's diff viewer, under its own name and version (scripts/vite-durian-diff.ts).
     durianDiffBuild.plugin,
     leafletTrustedTypes,
     entityDecoderTrustedTypes,

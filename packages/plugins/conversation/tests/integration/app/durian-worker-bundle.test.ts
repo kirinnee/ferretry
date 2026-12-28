@@ -8,10 +8,14 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { durianBuild } from '../../../app/vite-durian.ts';
-import { durianDiffBuild } from '../../../app/vite-durian-diff.ts';
 import { type BundleSize, measureBundle } from '../../perf/support/bundle-size.ts';
 
 const conversation = resolve(import.meta.dir, '../../..');
+/** The diff viewer's package (`durian-diff/*`) is not under test here: it is an external module of the page build. */
+const diffPackageLeftOut = {
+  name: 'diff-package-left-out',
+  resolveId: (source: string) => (source.startsWith('durian-diff/') ? { id: source, external: true } : null),
+};
 const entry = resolve(conversation, 'app/hypermedia/durian-worker.ts');
 
 let worker: BundleSize;
@@ -22,8 +26,8 @@ beforeAll(async () => {
   page = await measureBundle({
     root: conversation,
     entry: resolve(conversation, 'app/index.ts'),
-    // Durian's diff is a second name of the same repository: the page reaches it through the lazy viewer.
-    plugins: [durianBuild.plugin, durianDiffBuild.plugin],
+    // Durian's diff viewer is a lazy chunk the shell's own build makes (`packages/app/scripts/vite-durian-diff.ts`); here its package is left out: only the parser's place is measured.
+    plugins: [durianBuild.plugin, diffPackageLeftOut],
     workerPlugins: [durianBuild.plugin, durianBuild.workerPlugin],
   });
 }, 480_000);

@@ -38,7 +38,7 @@ const STYLES = `${PACKAGE}/styles.css`;
 const STYLES_ID = `\0${STYLES}`;
 /** The class of the box the viewer draws inside: every rule of the sheet is prefixed with it. */
 const DIFF_SCOPE = 'fy-dh12';
-const NO_PARTS = fileURLToPath(new URL('./hypermedia/durian-diff-shims/no-parts.ts', import.meta.url));
+const NO_PARTS = fileURLToPath(new URL('./durian-diff-shims/no-parts.ts', import.meta.url));
 
 interface Installed {
   readonly root: string;
@@ -49,7 +49,7 @@ interface Installed {
 let installed: Installed | undefined;
 function installedPackage(): Installed {
   if (installed !== undefined) return installed;
-  const owner = fileURLToPath(new URL('../package.json', import.meta.url));
+  const owner = fileURLToPath(new URL('../../plugins/conversation/package.json', import.meta.url));
   const root = dirname(createRequire(owner).resolve(`${PACKAGE}/package.json`));
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Pick<
     Installed,
