@@ -43,7 +43,7 @@ import type {
 } from '../../../contract/index.ts';
 import { MERGE_ASK_MINUTES, MergeRequestsState } from '../../../contract/index.ts';
 import {
-  oneLine,
+  ownerOneLine,
   OwnerQuestions,
   type QuestionBook,
   type QuestionKind,
@@ -498,7 +498,7 @@ const LINE_CHARS = 160;
 function mergeWhy(prTitle: string, where: string): string {
   const tail = ` in ${where}. Yes lets only this one merge through.`;
   const room = LINE_CHARS - tail.length - 2;
-  const quoted = room >= 12 ? `“${clipAtWord(oneLine(prTitle, 300), Math.min(70, room))}”` : '';
+  const quoted = room >= 12 ? `“${clipAtWord(ownerOneLine(prTitle, 300), Math.min(70, room))}”` : '';
   const line = `${quoted}${tail}`.trim();
   return line.length <= LINE_CHARS ? line : clipAtWord(line, LINE_CHARS);
 }
@@ -512,7 +512,7 @@ function askOf(target: MergeTarget, where: string, who: string): RaiseInput {
       mergeWhy(target.title, where),
       `- Pull request: ${where}`,
       `- Ferret: \`${target.ferret}\``,
-      `- Title: “${oneLine(target.title, 300)}”`,
+      `- Title: “${ownerOneLine(target.title, 300)}”`,
       `- Commit: \`${target.headSha}\``,
     ].join('\n'),
     recommendation: 'Check the pull request first.',
