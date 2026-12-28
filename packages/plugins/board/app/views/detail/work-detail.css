@@ -31,7 +31,27 @@
 .fy-work-doc .fy-work-doc__next {
   display: none;
 }
-/* The foot of a narrow view: how much was read, the next page and the yes stay in sight while the page is read. */
+/* The foot: how much was read, the next page and the yes stay in sight while the page is read. In a narrow view, and at every width where they are
+   the item's own answers, which stand nowhere else. */
+.fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+  position: sticky;
+  z-index: 2;
+  bottom: calc(var(--fy-doc-under, 0px) * -1);
+  padding-block: var(--gap-sm);
+  border-top: var(--divider-width) solid var(--divider-color);
+  background: var(--bg);
+}
+.fy-work-doc[data-foot='always'] .fy-work-doc__yes {
+  flex: 1 1 100%;
+}
+/* A link the keyboard goes to is not left behind the foot. */
+.fy-work-doc[data-foot='always'] .fy-work-doc__text :is(a, button) {
+  scroll-margin-block: 4rem 9rem;
+}
+.fy-work-doc__host {
+  min-width: 0;
+  flex: 1 1 100%;
+}
 @container (max-width: 639.98px) {
   .fy-work-doc[data-foot] .fy-work-doc__actions {
     position: sticky;
@@ -59,7 +79,9 @@
   .fy-work-doc[data-foot] .fy-work-doc__next {
     display: inline-flex;
   }
-  .fy-work-doc[data-foot] .fy-work-doc__yes .kt-btn {
+  /* Not the host's own buttons: they keep the look they have in the item. */
+  .fy-work-doc[data-foot] .fy-work-doc__yes > .kt-btn,
+  .fy-work-doc[data-foot] .fy-work-doc__yes > :not(.fy-work-doc__host) .kt-btn {
     justify-content: center;
     white-space: nowrap;
   }
@@ -363,6 +385,17 @@
     grid-column: 3;
   }
   .fy-work-doc[data-pages] .fy-work-doc__main {
+    grid-column: 2 / -1;
+  }
+  /* A foot that stays in sight stands under the text, not beside the version: nothing else may slip into that place. */
+  .fy-work-doc[data-foot='always'] .fy-work-doc__head {
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-foot='always'] .fy-work-doc__actions {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+  .fy-work-doc[data-pages][data-foot='always'] .fy-work-doc__actions {
     grid-column: 2 / -1;
   }
   .fy-work-doc__bar {

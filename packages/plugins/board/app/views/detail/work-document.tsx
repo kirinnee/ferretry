@@ -103,6 +103,8 @@ export interface WorkDocumentProps {
   readonly actions?: ReactNode | ((open: (page: string) => void, next: WorkDocumentPage | undefined) => ReactNode);
   /** Where the view is narrow, the host's buttons stay in sight at the foot while the page is read. */
   readonly foot?: boolean;
+  /** They stay in sight where the view is wide too: the host has no other place where its reader would find them. */
+  readonly footAlways?: boolean;
   /** The version line, for a host that moves the focus to it. */
   readonly headRef?: Ref<HTMLParagraphElement>;
   /** Drawn between the head and the text. */
@@ -141,6 +143,7 @@ export function WorkDocument({
   terms,
   actions,
   foot = false,
+  footAlways = false,
   headRef,
   note,
   first,
@@ -300,7 +303,7 @@ export function WorkDocument({
       data-doc-page={shown?.id}
       data-doc-task={task}
       data-doc-version={version ?? undefined}
-      data-foot={foot ? '' : undefined}
+      data-foot={foot ? (footAlways ? 'always' : '') : undefined}
       data-pages={several ? '' : undefined}
       ref={frame}
     >
