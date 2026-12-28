@@ -76,7 +76,7 @@ describe('the argv a ferret execs on Linux', () => {
     should(ran).have.length(3);
     should(ran[0]?.slice(0, 5)).deepEqual(['systemctl', '--user', 'set-property', '--runtime', 'ferretry_fleet.slice']);
     should(ran[0]).containEql('CPUWeight=50');
-    should(actual.slice(0, 8)).deepEqual([
+    should(actual.slice(0, 9)).deepEqual([
       'systemd-run',
       '--user',
       '--scope',
@@ -84,6 +84,7 @@ describe('the argv a ferret execs on Linux', () => {
       '--collect',
       '--unit=ferretry-agent-s1-a1b2c3d4.scope',
       '--slice=ferretry_fleet-s1.slice',
+      '--property=OOMPolicy=continue',
       '--',
     ]);
     should(actual.slice(-8)).deepEqual(['--', 'ionice', '-c2', '-n7', '--', 'claude', '--model', 'x'].slice(-8));

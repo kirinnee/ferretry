@@ -1,5 +1,8 @@
 import { END_ORDER } from '@ferretry/std';
 import { expect, test } from 'bun:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { bunSpawn } from '../../../host/adapters/process.ts';
 import { childEndsBefore, daemonEndsLast, type EndOrderHost } from '../../../host/adapters/end-order.ts';
 
@@ -65,5 +68,22 @@ test.skipIf(process.platform !== 'linux')(
     expect(ran.stdout.trim().split('\n')).toEqual(['800', '800']);
     const child = spawn.start('sh', ['-c', NUMBER]);
     expect((await new Response(child.stdout).text()).trim()).toBe('800');
+  },
+);
+
+test.skipIf(process.platform !== 'linux')(
+  'tmux keeps the number it was born with: the server that holds every ferret must not be ended before them',
+  async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'fy-end-order-'));
+    try {
+      const tmux = join(folder, 'tmux');
+      await writeFile(tmux, `#!/bin/sh\n${NUMBER}\n`, { mode: 0o755 });
+      const mine = (await readFile(SELF, 'utf8')).trim();
+      expect((await spawn.run(tmux, [])).stdout.trim()).toBe(mine);
+      const child = spawn.start(tmux, []);
+      expect((await new Response(child.stdout).text()).trim()).toBe(mine);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   },
 );
