@@ -535,7 +535,8 @@ Until 28 Dec 2026 the daemon made a task for the owner's first message to a ferr
 answer, that task goes out of sight at the turn's end: on no board, in no list, in no count, and nobody is reminded of it (`daemon/lib/board/held-ready.ts`).
 
 - **Everything since the task was made is judged**, not the last turn alone: a message in the middle of a turn begins no new one. When what can be read (400
-  events) does not reach back to it, it counts as work.
+  events) does not reach back to it, it counts as work. A conversation that **cannot be read** says nothing: the task is in sight, nothing is written in its story, and
+  the next turn judges it all.
 - **Only read** is a closed list (`reading-turn.ts`): the read and search tools, the web, plain commands (`ls cat head tail grep rg find wc pwd stat echo cd`, `sed -n '1,80p'`,
   `git status|log|diff|show|ls-files`, `fy … show|ls|all|search`), and the ferret's own item (`fy agenda add|put|…` with its file under `/tmp`, or its
   text on the command: `--file - <<'E'`). Several commands in one text count when EVERY one is on the list. The file may have a name (`f=/tmp/item.yaml`, then `$f`) or stand in the

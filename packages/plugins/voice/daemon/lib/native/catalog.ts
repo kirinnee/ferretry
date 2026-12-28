@@ -69,9 +69,16 @@ export function nativeTargetFor(platform: string, arch: string): NativeTarget | 
 /** The most threads an engine takes, however many cores there are: the measured knee (`docs/design/voice-modes.md`). */
 export const NATIVE_MAX_THREADS = 4;
 
-/** The threads a native engine decodes with: four, and never more than the cores less one, so the daemon keeps a core. */
-export function nativeThreads(cores: number): number {
-  return Math.max(1, Math.min(NATIVE_MAX_THREADS, Math.floor(cores) - 1));
+/**
+ * The threads the native speech engine decodes with: four at most, and never more than the processors less one, so the daemon keeps one.
+ * ON INTEL AND AMD (`x64`) HALF THE PROCESSORS, because two of them are mostly one core: a third thread on two cores made a decode
+ * slower and cost more than half as much work again (measured on four chips, `docs/voice/host.md`, "Threads that rest"). Where each
+ * processor is a core after all, that is one thread fewer from four to six processors and about a tenth of a second on a decode.
+ */
+export function nativeThreads(processors: number, arch: string): number {
+  const count = Math.floor(processors);
+  const cores = arch === 'x64' ? Math.ceil(count / 2) : count;
+  return Math.max(1, Math.min(NATIVE_MAX_THREADS, cores, count - 1));
 }
 
 /** What the native engine needs from the machine: its pinned files (if any) and how many threads it may take. */

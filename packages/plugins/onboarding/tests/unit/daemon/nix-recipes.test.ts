@@ -24,15 +24,15 @@ const at = (text: string, needle: string): number => {
 };
 
 describe('which tools Nix carries', () => {
-  test('tmux, git (the small build), the sign-in window, fonts, gh and jq; never Chrome', () => {
+  test('tmux, git (the small build), the sign-in window, fonts and jq; never Chrome, never gh (Ferretry brings its own)', () => {
     expect(nixIdsOf(['chrome', 'jq', 'tmux', 'git', 'x11', 'fonts', 'gh'])).toEqual([
       'tmux',
       'git',
       'x11',
       'fonts',
-      'gh',
       'jq',
     ]);
+    expect(nixCarries('gh')).toBe(false);
     expect(nixCarries('chrome')).toBe(false);
     expect(nixCarries('cloudflared')).toBe(false);
   });
@@ -43,7 +43,7 @@ describe('which tools Nix carries', () => {
     expect(fromOf('chrome', 'dnf')).toEqual({ nix: 'google', system: 'google' });
     expect(fromOf('chrome', 'none')).toEqual({ nix: 'nix' });
     expect(fromOf('fonts', 'none')).toEqual({ nix: 'nix' });
-    expect(fromOf('gh', 'brew')).toEqual({ nix: 'nix', system: 'brew' });
+    expect(fromOf('jq', 'brew')).toEqual({ nix: 'nix', system: 'brew' });
   });
 });
 

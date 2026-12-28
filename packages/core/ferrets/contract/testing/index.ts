@@ -97,6 +97,9 @@ import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
 import type { AgentJob } from '../move.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
 
+/** An archive as GitHub's release job packs one for a Mac: what a pinned program's own rows unpack. */
+export { zipOf } from './zip-of.ts';
+
 /** 2026-11-07T12:00:00Z. */
 export const T0: Instant = instantFromEpochMs(1_794_052_800_000);
 export const ferretId = (id: string): FerretId => id as FerretId;

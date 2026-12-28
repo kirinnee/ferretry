@@ -16,6 +16,7 @@ import {
 import type { PullsClient } from './lib/client.ts';
 import { pageOfThing } from './lib/open-thing.ts';
 import { projectReposOf, repoKey } from './lib/project-repos.ts';
+import { notePressed, quotedUnder } from './lib/quoted-words.ts';
 import type { PullThing } from './lib/thing.ts';
 
 /** The place a reference names, as a page's address spells it. */
@@ -71,6 +72,8 @@ export const pullProof = (
     prove: (key, scope) => (thingOf(key, scope) === undefined ? undefined : { key, state: 'open' }),
     here: (key, scope, opener) => {
       const thing = thingOf(key, scope);
+      // Asked first at every press, also where the whole page opens: the words quoted under it go along to either.
+      if (thing !== undefined) notePressed(thing, quotedUnder(opener));
       // Words in a page laid over the chat: the tab under it would open out of sight.
       return thing !== undefined && !opener?.closest('[data-overlay-screen]') && page(daemon, thing).here();
     },

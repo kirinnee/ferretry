@@ -132,7 +132,7 @@ export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
 
 /**
  * The rows of the ONE list, in the page's order: every tool that is here (it says "Installed", no tick) and every missing one Ferretry can
- * get (a tick). `extras` picks the extras (gh, jq), which stand in one closed line apart; a missing tool only a terminal line can get is
+ * get (a tick). `extras` picks the extras (jq), which stand in one closed line apart; a missing tool only a terminal line can get is
  * not in it (it has its own line below).
  */
 export const listedRows = (
