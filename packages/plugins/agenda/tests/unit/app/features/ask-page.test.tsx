@@ -8,7 +8,12 @@ import { holdRequestOnScreen, isRequestOnScreen } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext, WithAppHooks } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import {
+  INPUT_LIST_SUBJECT,
+  INPUT_LIST_WHY,
+  NOTICE_ONLY_TO_READ,
+  NOTICE_READ_THEN_GOT_IT,
+} from '@ferretry/core-asks/contract/v2';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ReferenceSurfaceProvider } from '../../../../app/shell.ts';
@@ -979,6 +984,36 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-need-card] [data-got-it]'), 'no button inside a card').toBeNull();
     expect(root.querySelector('[data-ask-part="about"] [data-got-it]'), 'no button inside a card').toBeNull();
     expect(root.querySelectorAll('[data-got-it]')).toHaveLength(1);
+  });
+
+  describe('a notice: every word stands exactly once', () => {
+    const asks: readonly (readonly [string, string | undefined])[] = [
+      ['with words of what to do', 'Sign in again on Settings, then press Got it.'],
+      ['that only tells (no words)', undefined],
+      ['that only tells (the stock line)', NOTICE_ONLY_TO_READ],
+      ['that only tells (the stock Got it line)', NOTICE_READ_THEN_GOT_IT],
+    ];
+    for (const raisedBy of ['agent', 'daemon'] as const)
+      for (const [name, howToResolve] of asks)
+        it(`raised by ${raisedBy === 'agent' ? 'a ferret' : 'a program'}, ${name}`, async () => {
+          const world = askWorld();
+          world.daemon.asks.A5 = full(5, {
+            type: 'notice',
+            raisedBy,
+            why: 'The garden gate was painted green.',
+            howToResolve,
+          });
+          const root = await open(tableOf(world), 'A5');
+          const text = root.textContent ?? '';
+          const times = (words: string): number => text.split(words).length - 1;
+          expect(times('The garden gate was painted green.'), 'what happened').toBe(1);
+          if (howToResolve !== undefined)
+            expect(times(howToResolve), 'what to do: its own words once, the stock lines not at all').toBe(
+              howToResolve === NOTICE_ONLY_TO_READ || howToResolve === NOTICE_READ_THEN_GOT_IT ? 0 : 1,
+            );
+          expect(root.querySelectorAll('[data-got-it]'), 'one Got it').toHaveLength(1);
+          expect(root.querySelector('[data-ask-part] [data-got-it]'), 'never inside a box').toBeNull();
+        });
   });
 
   it('says nothing of what follows when nothing does', async () => {
