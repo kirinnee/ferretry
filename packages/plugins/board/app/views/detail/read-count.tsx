@@ -2,7 +2,7 @@
  * WHAT STANDS BESIDE THE YES ON A DESIGN: how many of its pages were read, and which were not, each a press away; or the pages that could not be
  * read, which hold the yes. A page nobody opened never holds it: it is said, by name, and that is all.
  */
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 
 export interface NamedPage {
   readonly id: string;
@@ -63,6 +63,23 @@ export function ReadCount({
       ) : null}
     </div>
   );
+}
+
+/** How long pages may be on their way before a held yes says so. */
+export const COMING_MS = 1_500;
+
+/** Pages are still on their way, and the yes waits for them: said only when it takes longer than a moment. */
+export function PagesComing(): ReactNode {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), COMING_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return late ? (
+    <p className="fy-board-detail__quiet" data-pages-coming="" role="status">
+      Some pages are still loading. You can approve once they are here.
+    </p>
+  ) : null;
 }
 
 /** The pages nobody can open now. They hold the yes. */

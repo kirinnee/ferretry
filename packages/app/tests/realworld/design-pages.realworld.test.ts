@@ -134,7 +134,12 @@ const shot = async (page: Page, name: string): Promise<void> => {
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
   world = await startWorld({ seed: 27, relay: true, board: false });
-  task = ((await call('POST', '/v1/board/tasks', { title: 'How shall the garden be watered?' })) as { id: string }).id;
+  task = (
+    (await call('POST', '/v1/board/tasks', {
+      title: 'Water the garden',
+      kind: 'feature',
+    })) as { id: string }
+  ).id;
   await call('POST', `/v1/board/tasks/${task}/triage`, {
     triage: {
       kind: 'make',
