@@ -268,6 +268,27 @@ export const GIT_ACCOUNT_ROUTES = [
     },
     guard: GIT_ACCOUNT_GUARD,
   }),
+  route('GET /v1/git-accounts/gh-acts', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.actsRead,
+    noStore: true,
+    audit: { skip: 'a read of the rows: their words and an etag; no value of the file and no secret' },
+    guard: {
+      none: 'row names and their words (Off, Ask me, On), an etag and sentences about what waits; never a token or a key',
+    },
+  }),
+  route('PATCH /v1/git-accounts/gh-acts', {
+    minimum: 'operator',
+    naturallyIdempotent:
+      'it sets the named row to the word given, so the same press again leaves it as it is; a repeat that carries `from` is answered 409 the second time',
+    // A person's: a ferret and a warden are refused `owner_only` before the body is read, and the writer holds what loosens.
+    caller: 'person',
+    capability: GIT_ACCOUNT_CAPS.acts,
+    noStore: true,
+    audit: audit('fleet.configured'),
+    guard: { none: 'row names and their words, an etag and sentences about what waits; never a token or a key' },
+  }),
   route('POST /v1/git-accounts/gh/run', {
     minimum: 'operator',
     // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route

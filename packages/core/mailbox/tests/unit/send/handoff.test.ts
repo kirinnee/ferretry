@@ -1,5 +1,13 @@
 import { describe, it } from 'bun:test';
-import { assignedTaskDocument, messageWithAttachments } from '../../../contract/index.ts';
+import {
+  assignedTaskDocument,
+  messageWithAttachments,
+  OPENING_ATTACHMENTS_HEADING,
+  OPENING_ATTACHMENTS_LEAD_HEAD,
+  OPENING_ATTACHMENTS_LEAD_TAIL,
+  openingFileLine,
+  parseMessageAttachments,
+} from '../../../contract/index.ts';
 import should from 'should';
 import { handoffFolders, handoffReadArguments, handoffView } from '../../../contract/index.ts';
 
@@ -84,5 +92,47 @@ describe('reading what an agent was sent', () => {
 
   it('should add nothing for Codex, whose sandbox already reads anywhere', () => {
     should(handoffReadArguments('codex', folders)).deepEqual([]);
+  });
+});
+
+describe('the section a start with files appends to its opening message', () => {
+  const stored = {
+    filename: 'garden.jpg',
+    mime: 'image/jpeg',
+    bytes: 2048,
+    file: '/state/sessions/s1/attachments/garden.jpg',
+  };
+  const section = (lines: readonly string[]): string =>
+    [
+      '',
+      OPENING_ATTACHMENTS_HEADING,
+      '',
+      `${OPENING_ATTACHMENTS_LEAD_HEAD}one file${OPENING_ATTACHMENTS_LEAD_TAIL}`,
+      '',
+      ...lines,
+      '',
+    ].join('\n');
+
+  it("should give the person's words and the file it names, so the first message shows the picture and not the folder", () => {
+    const document = assignedTaskDocument(`Count the red flowers\n${section([openingFileLine(stored)])}`);
+
+    should(parseMessageAttachments(document.replace('# Assigned task\n\n', ''))).deepEqual({
+      message: 'Count the red flowers',
+      files: [{ path: stored.file, mime: 'image/jpeg' }],
+    });
+    should(handoffView('turn-001', document, { reminder: 'x', attachments: [] })).deepEqual({
+      name: 'turn-001',
+      message: 'Count the red flowers',
+      attachments: [{ filename: 'garden.jpg', mime: 'image/jpeg' }],
+    });
+  });
+
+  it('should skip a file’s extracted-text line, and leave a text whole when a line has no written shape', () => {
+    const lines = [openingFileLine(stored), '  - extracted text: /state/x.txt (10 characters)'];
+    should(parseMessageAttachments(`Words\n${section(lines)}`).files).deepEqual([
+      { path: stored.file, mime: 'image/jpeg' },
+    ]);
+    const odd = `Words\n${section([openingFileLine(stored), 'and some other words'])}`;
+    should(parseMessageAttachments(odd)).deepEqual({ message: odd, files: [] });
   });
 });

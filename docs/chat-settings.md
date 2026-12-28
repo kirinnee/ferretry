@@ -107,7 +107,7 @@ A step exists because a ferret does not know the value on the person's device, a
 
 The reader (`packages/plugins/conversation/app/chat/fy-commands.ts`) finds `fy` commands inside a shell call and hands out only
 words it could read exactly. It refuses a word the shell would expand (`$X`, `$(…)`), so a box never shows a value
-nobody can see in the command. It reads `fy setting set` and `fy show`; another plugin's box uses the same field.
+nobody can see in the command. It reads `fy setting set` and `fy show`; another plugin's box uses the same field. `voice.speed` counts for replies the device reads itself; the computer's own voice has its own line, Settings › Voice › Voice mode › Computer's voice (`replyVoice.speed` in `voice.yaml`).
 
 ## Declared gaps
 
@@ -115,6 +115,5 @@ nobody can see in the command. It reads `fy setting set` and `fy show`; another 
   the box may not import another plugin's views. The box says the change in words.
 - A box for the layout pressed at one width and drawn at another reads the setting at the width it was pressed at
   (`readAt`), so it still says "kept" and Undo puts back the key it wrote, whatever the width is now.
-- The computer's own voice has no speed setting yet, so `voice.speed` says that it counts for replies the device reads itself.
 - Only settings of this device can be asked for, and each waits for the press; a setting that a ferret may change by itself
   needs its own words here and in the ferret's instruction. Settings of the computer are files ([config-files.md](config-files.md)).
