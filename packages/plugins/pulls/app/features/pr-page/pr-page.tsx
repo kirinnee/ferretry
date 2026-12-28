@@ -128,7 +128,13 @@ function Body({
 }) {
   const goingTo = placeKey(at, asked);
   const [root, setRoot] = useState<HTMLElement | null>(null);
-  const going = useGoTo(root, within => (at === undefined ? [] : findPlace(within, at)), goingTo);
+  const going = useGoTo(
+    root,
+    within => (at === undefined ? [] : findPlace(within, at)),
+    goingTo,
+    true,
+    at !== undefined && 'path' in at ? 'moment' : 'marked',
+  );
   const { pull } = page;
   const enqueueSend = useEnqueueSend(daemon);
   // Beside a chat the merge bar (method, branches, the amber sentences) is behind a press on Merge: its rule is the same bar.

@@ -74,7 +74,7 @@ export interface StatusApartView {
   readonly quarters: readonly number[];
   readonly hours: readonly number[];
   readonly days: readonly number[];
-  /** A used amount in words: "40 % of one week". */
+  /** A used amount in words: "40% of one week". */
   readonly words: (percent: number) => string;
 }
 
@@ -91,13 +91,13 @@ export interface StatusBurnView {
   readonly days: readonly number[];
   /** What one credit is: "1 credit = a week of Pro". */
   readonly unit: string;
-  /** A used amount in words, made by the owner of the unit ("0.5 credits, 6 %"): never finer than what was read. */
+  /** A used amount in words, made by the owner of the unit ("0.5 credits, 6%"): never finer than what was read. */
   readonly words: (credits: number) => string;
   /** Whether a login of known size is counted: the bars in credits are drawn only then (the page never guesses it from the numbers). */
   readonly sized: boolean;
   /** The logins whose size is not known, drawn by themselves in percent of one week and never weighed into the credits; absent where there are none. */
   readonly apart?: StatusApartView;
-  /** "At this speed a week needs 14 credits; you have 80." Absent where it cannot be said. */
+  /** "In the last 7 full days you used 14 credits; you have 80 a week." Absent where it cannot be said. */
   readonly line?: string;
   /** The words of each bar, oldest first ("Sat 3:15 PM", "Sat 3 PM", "Today"): what a press, a hover or an arrow key says first. */
   readonly quarterLabels: readonly string[];
@@ -117,7 +117,7 @@ export interface StatusCreditsView {
   readonly percent?: number;
   /** "Tue 9:00 AM: 78% becomes 90%": the next refresh, by credits. */
   readonly becomes?: string;
-  /** "Tue 9:00 AM +7.0 (9 %)", in order of time. */
+  /** "Tue 9:00 AM +7.0 (9%)", in order of time. */
   readonly back: readonly string[];
   readonly unit: string;
   /** "Size not known for cal, dan: counted apart": it stands once on the page. */
@@ -147,7 +147,8 @@ function Bars({
   readonly to: string;
 }) {
   const total = values.reduce((sum, value, index) => (index < firstRead ? sum : sum + value), 0);
-  const tallest = Math.max(...values, 1);
+  // Each row is drawn against its OWN tallest bar: a day under one credit must not draw every bar at the minimum.
+  const tallest = Math.max(...values) > 0 ? Math.max(...values) : 1;
   // The bar a press, a hover or an arrow key is on: its words and its number are said under the bars (and are its title).
   const [picked, setPicked] = useState<number | undefined>(undefined);
   const last = values.length - 1;

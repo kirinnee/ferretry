@@ -1,6 +1,5 @@
 /**
- * `fyd` — the daemon entry (§8: at most 150 lines, names no subsystem; `host-files`). Everything a plugin adds comes
- * from the generated registry; everything IO from the kernel's adapters.
+ * `fyd` — the daemon entry (§8: at most 150 lines, names no subsystem; `host-files`): plugins from the registry, IO from adapters.
  */
 import { clearYamlLogSwitches } from '@ferretry/std/yaml';
 import { chmod, rm, writeFile } from 'node:fs/promises';
@@ -8,6 +7,7 @@ import { homedir } from 'node:os';
 import pkg from '../package.json' with { type: 'json' };
 import { childEnvironments } from './adapters/process.ts';
 import { closeCoreDumpsAtStart, readCoreDumpState } from './adapters/core-dumps.ts';
+import { daemonEndsLast } from './adapters/end-order.ts';
 import { answerArguments, EXIT_USAGE } from './arguments.ts';
 import { type GeneratedRegistry, pluginBuildFacts } from './generated-registry.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
@@ -66,8 +66,7 @@ async function main(): Promise<number> {
   if (tryExit !== undefined) return tryExit;
   const home = resolved.settings.home.value;
   if (answer.kind === 'check') {
-    // The registry is read here, and to find which plugin owns the home's port file, so the plugins' preflights, selftests
-    // and workers can be asked, and only AFTER the home and address verdict is printed: a module that fails costs a line.
+    // The registry is read here, for the port file's owner and the plugins' own checks, only AFTER the home and address verdict.
     return await runCheck({
       home,
       host: resolved.settings.host.value,
@@ -78,6 +77,7 @@ async function main(): Promise<number> {
       loadImplementations,
     });
   }
+  daemonEndsLast(); // out of memory, the computer ends a ferret first (docs/ferret-limits.md)
   // §9.3: nothing is written before the home is decided (a v4 home has a `logs/fyd.log`): dropped until `onHomeOpened`.
   const writer = fileLogWriter(`${home}/logs/fyd.log`);
   drainOnExit(writer, `${home}/logs/fyd.log`); // every exit path (refused boot, failed stop, crash) keeps its last lines

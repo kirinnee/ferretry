@@ -258,6 +258,10 @@ never rewritten.
 
 **The line travels the whole way.** A proved `@file:40` or `@file:40-60` is handed to `ferrets.file-open` as `open(ferretId, path, { line, endLine? })` (`openReferencedFile`, one opener for the chat and an agenda item), through the open request to the Files tab's `selectionFromReference`, which marks the lines and scrolls them into view (a Markdown file shows its numbered source while lines are selected; the clear-line button is the way back to the formatted view). The third argument is optional both ways: an older provider ignores it and opens the file at the top, an older caller sends none. `?file=<path>&line=<n>&endLine=<m>` in an address does the same. A file that is being edited keeps its editor and its text: the lines are remembered and marked when the edit ends.
 
+**The lines of a `%pull:` too.** A press opens the pull request's Files, unfolds the file, draws it as far as the lines, brings them to the middle and marks them for a few seconds; what comes in
+later above them does not push them away, and a person who scrolls is left alone. An unchanged line named by its old number is found under its new one. Lines, or a file, that the change does not
+hold any more are said in words at that file (or over the files), at once.
+
 The `^attention` reference kind keeps its name in the grammar and in the proof table below; it points at the
 agenda (renamed in a later release).
 
@@ -369,7 +373,7 @@ reference of the person's own message:
   somebody else); the token is written by the kind's own formatter, never by hand. The innermost surface that holds ALL the marked words is the
   source: a topic's page inside an agenda item quotes as `#T7`. Words that leave every surface offer nothing.
 - **Today:** the chat (no reference: the words go back to the ferret that has them), an agenda item `^A12`, a topic `#T12`, a task `&F12`, a pull request
-  `%pull:octo/demo#7`, with the file and lines when the words are marked in its changes, and a file `@src/a.ts:12-18` (the ferret's Files, its
+  `%pull:octo/demo#7`, with the file and lines when the words are marked in its changes (over a removed line and its new one: the new lines; removed lines alone: the old side's), and a file `@src/a.ts:12-18` (the ferret's Files, its
   diff, a project's file) with the lines the words stand on. A source names a place inside itself with `at`, asked with the marked range.
 - **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
   With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
