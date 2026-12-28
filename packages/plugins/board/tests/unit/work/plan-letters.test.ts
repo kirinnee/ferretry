@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'bun:test';
+import { letterForLetter } from '../../../contract/index.ts';
+
+/** WHAT IS APPROVED IS SHOWN WHOLE: a text still reads as a page, and nothing of it is left out. Made-up words. */
+
+const lines = (...each: string[]): string => each.join('\n');
+
+describe('a text that is approved, letter for letter', () => {
+  it('keeps headings, lists, quotes, bold, code and an ordinary table as they are', () => {
+    const page = lines(
+      '# The shed',
+      '',
+      '- **Paint** it twice',
+      '  - with `moss_green`',
+      '1. first',
+      '> said * twice',
+      '',
+      '| wall | coats |',
+      '|:-----|------:|',
+      '| north | 2 |',
+      '',
+      '```ts',
+      'const [a] = <b>;',
+      '```',
+    );
+    expect(letterForLetter(page)).toBe(page);
+  });
+
+  it('writes out what a page would leave out', () => {
+    expect(letterForLetter('<!-- the peas too -->')).toBe('&lt;!-- the peas too -->');
+    expect(letterForLetter('[//]: # (the peas too)')).toBe('\\[//]: # (the peas too)');
+    expect(letterForLetter('[words](http://garden.example/leek)')).toBe('\\[words](<http://garden.example/leek>)');
+    expect(letterForLetter(lines(':::llm', 'the peas too', ':::'))).toBe(lines('\\:::llm', 'the peas too', '\\:::'));
+    expect(letterForLetter('- ::: is said')).toBe('- ::: is said');
+    expect(letterForLetter('C:\\*')).toBe('C:\\\\\\*');
+  });
+
+  it('shows a character that takes no room by its number, and leaves scripts and emoji that need one alone', () => {
+    expect(letterForLetter('two\u200Bwords \u202Eback')).toBe('two&lt;U+200B>words &lt;U+202E>back');
+    expect(letterForLetter(lines('```', 'a\u{E0061}', '```'))).toBe(lines('```', 'a<U+E0061>', '```'));
+    expect(letterForLetter('a\u200Db \uFE0F')).toBe('a&lt;U+200D>b &lt;U+FE0F>');
+    expect(letterForLetter('1\uFE01 水\uFE03\u200D 🙂\uFE05')).toBe(
+      '1&lt;U+FE01> 水&lt;U+FE03>&lt;U+200D> 🙂&lt;U+FE05>',
+    );
+    for (const kept of ['👨‍👩‍👧 ❤️ 1️⃣ 👍🏽', 'क्‍ष', 'می‌خواهم']) expect(letterForLetter(kept)).toBe(kept);
+  });
+
+  it('puts what a row holds beyond its table’s columns into the last cell', () => {
+    const table = ['| a | b |', '|---|---|'];
+    expect(letterForLetter(lines(...table, '| 1 | 2 | 3 | 4 |', '| 1 \\| x | 2 |'))).toBe(
+      lines(...table, '| 1 | 2 \\| 3 \\| 4 |', '| 1 \\\\\\| x | 2 |'),
+    );
+    // The fewest columns any line named count, so a wider line in between frees no cell.
+    expect(letterForLetter(lines(...table, '| - | - | - |', '1 | 2 | 3'))).toBe(
+      lines(...table, '| - | - \\| - |', '1 | 2 \\| 3'),
+    );
+    // Only dashes under a line with a pipe: a table of one column for one reader, so an empty line stands between, whatever is before the pipe.
+    expect(letterForLetter(lines('|Steps', '---', 'Paint | and dig'))).toBe(
+      lines('|Steps', '', '---', 'Paint | and dig'),
+    );
+    expect(letterForLetter(lines('\\|', '---', '| c | d |', '|---|---|', '| e | f | g |'))).toBe(
+      lines('\\\\\\|', '', '---', '| c | d |', '|---|---|', '| e | f \\| g |'),
+    );
+    // An empty line ends the table; a line between texts is no table.
+    expect(letterForLetter(lines(...table, '', '1 | 2 | 3', '---', '1 | 2 | 3'))).toBe(
+      lines(...table, '', '1 | 2 | 3', '', '---', '1 | 2 | 3'),
+    );
+    expect(letterForLetter(lines('> a', '> :-', '> 1 | 2'))).toBe(lines('> a', '> :-', '> 1 \\| 2'));
+  });
+
+  it('gives an address its end, so it takes nothing behind it along', () => {
+    for (const [written, page] of [
+      ['See https://a.example/`a [w](https://b.example)`', 'See <https://a.example/>`a [w](https://b.example)`'],
+      [
+        'https://a.example/a<b title="`">[w](https://b.example)`',
+        '<https://a.example/a>&lt;b title="`">[w](https://b.example)`',
+      ],
+      ['https://a.example`<b>![b](https://b.example)`', '<https://a.example>`<b>![b](https://b.example)`'],
+      ['https://a.example/a<https://b.example>', '<https://a.example/a>&lt;<https://b.example>>'],
+      ['https://a.example/a&amp; or a&#39;', '<https://a.example/a>&amp;amp; or a&amp;#39;'],
+      ['(ftp://a.example/x_y).', '(<ftp://a.example/x_y>).'],
+      ['https://a.example/(x)?a=1&b=2, and', '<https://a.example/(x)?a=1&b=2>, and'],
+      ['| https://a.example | b |', '| <https://a.example> | b |'],
+      ['www.a.example and https:// and `https://a.example`', 'www\\.a.example and https:// and `https://a.example`'],
+    ] as const)
+      expect(letterForLetter(written)).toBe(page);
+  });
+
+  it('keeps a code span only where every reader sees one', () => {
+    // A row of a table is cut at its pipes first; three marks at the front of a line open a block for one of the readers.
+    expect(letterForLetter('| `x | [w](https://b.example) ` |')).toBe('| \\`x | \\[w](<https://b.example>) \\` |');
+    expect(letterForLetter('- ```a``` b')).toBe('- \\`\\`\\`a\\`\\`\\` b');
+    expect(letterForLetter('so ```a``` *`b`*')).toBe('so ```a``` \\*`b`\\*');
+  });
+
+  it('writes the number a list was given, and the signs that end or make a heading', () => {
+    expect(letterForLetter(lines('1. a', '1. b', '2. c', '   - x', '   1. y', '3. d', '', 'so', '7. e'))).toBe(
+      lines('1. a', '1\\. b', '2. c', '   - x', '   1. y', '3. d', '', 'so', '7. e'),
+    );
+    expect(letterForLetter(lines('# The shed ##', '- # x #', '# C#', 'so', '==='))).toBe(
+      lines('# The shed \\##', '- # x \\#', '# C#', 'so', '\\==='),
+    );
+  });
+
+  it('draws lines that stand far in as the code they are, and never by chance', () => {
+    expect(letterForLetter(lines('so', '', '    a <b>', '', '      ~~~', 'then'))).toBe(
+      lines('so', '', '~~~~', 'a <b>', '', '  ~~~', '~~~~', 'then'),
+    );
+    expect(letterForLetter('\ta_*')).toBe(lines('~~~', 'a_*', '~~~'));
+    expect(letterForLetter(lines('so', '      a', '-      b', '> \tc', '- d', '', '    e'))).toBe(
+      lines('so', '   a', '- b', '> c', '- d', '', '  e'),
+    );
+    expect(letterForLetter(lines('1. a', '', '\t\t<b>', '', '\t- c'))).toBe(
+      lines('1. a', '', '   &lt;b>', '', '   - c'),
+    );
+    // The line under the list's last one ends it for one of the readers only: what follows is code for neither.
+    expect(letterForLetter(lines('1. a', '---', '', '    <b>'))).toBe(lines('1. a', '---', '', '~~~', '<b>', '~~~'));
+    expect(letterForLetter(lines('- a', '    - b', '      - c', '    - d', '- e'))).toBe(
+      lines('- a', '  - b', '    - c', '  - d', '- e'),
+    );
+    expect(letterForLetter(lines('-', '', '\t<b>'))).toBe(lines('-', '', '~~~', '<b>', '~~~'));
+    expect(letterForLetter(lines('a | b', '-|-', '-', '    <b>'))).toBe(lines('a | b', '-|-', '', '-', '  &lt;b>'));
+    expect(letterForLetter(lines('```>      <b>', '```'))).toBe(lines('> &lt;b>', '```', '```'));
+  });
+
+  it('makes every code block plain code: a word that is no language stands above it', () => {
+    for (const word of ['mermaid', 'fy-render', 'terminal', 'filetree', 'tierlist', 'chart', 'ts and the peas too'])
+      expect(letterForLetter(lines(`\`\`\`${word}`, '%% the peas too', '```'))).toBe(
+        lines(word, '```', '%% the peas too', '```'),
+      );
+    expect(letterForLetter(lines('~~~ Diff', '-a', '~~~'))).toBe(lines('~~~Diff', '-a', '~~~'));
+    // Under a table the word is a row of it.
+    expect(letterForLetter(lines('a | b', '-|-', '```x|y|z', '```'))).toBe(
+      lines('a | b', '-|-', 'x|y\\|z', '```', '```'),
+    );
+    // Not a block: the words behind its marks hold one.
+    expect(letterForLetter('```a`b')).toBe('\\`\\`\\`a\\`b');
+  });
+
+  it('starts a code block at the edge, so nothing around it ends it before its own last line', () => {
+    expect(
+      letterForLetter(lines('- dig', '', '  ```sh', '  spade', '    deep', '[//]: # (in it)', '     ````', '[x]: y')),
+    ).toBe(lines('- dig', '', '```sh', 'spade', '  deep', '[//]: # (in it)', '```', '\\[x]: y'));
+    // A shorter mark, another mark or words behind it end nothing.
+    const inner = lines('````', '```', '~~~~', '```` x', '[x]: y');
+    expect(letterForLetter(inner)).toBe(inner);
+  });
+
+  it('keeps a link or a picture alive only where the caller knows its whole address', () => {
+    const asked: string[] = [];
+    const live = {
+      link: (address: string) => {
+        asked.push(address);
+        return address.startsWith('rain.md');
+      },
+      picture: (address: string) => address === 'bed.png',
+    };
+    expect(letterForLetter('**See** [the *rain*](rain.md#how) or [out](https://garden.example)', live)).toBe(
+      '**See** [the \\*rain\\*](rain.md#how) or \\[out](<https://garden.example>)',
+    );
+    // An address outside is not even asked about.
+    expect(asked).toEqual(['rain.md#how']);
+    expect(letterForLetter('[Rain](rain.md "the peas too") `[Rain](rain.md)`', live)).toBe(
+      '\\[Rain](rain.md "the peas too") `[Rain](rain.md)`',
+    );
+    expect(asked).toHaveLength(1);
+    // A picture's words stand beside it: they are drawn only where it is not.
+    expect(letterForLetter('![two beds](bed.png) ![](bed.png) ![x](other.png)', live)).toBe(
+      '![two beds](bed.png) two beds ![](bed.png) !\\[x](other.png)',
+    );
+    expect(letterForLetter('[Rain](rain.md) ![two beds](bed.png)')).toBe('\\[Rain](rain.md) !\\[two beds](bed.png)');
+  });
+});

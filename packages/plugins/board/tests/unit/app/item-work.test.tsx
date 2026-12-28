@@ -6,6 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { PENDING_PROSE_ATTRIBUTE } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, type ReactElement } from 'react';
@@ -154,6 +155,35 @@ describe('the spec tab', () => {
       interact,
     );
     expect(w.approvals).toEqual([{ id: 'F1', version: 2 }]);
+  });
+
+  it('takes no press while the text does not stand on the page whole, and takes it once it does', async () => {
+    const w = world([withSpec(2, V2)]);
+    const root = await show(w, { task: 'F1', kind: 'spec' });
+    expect(approve(root)?.disabled).toBe(false);
+    // The text is being read again: what stands there is a stand-in.
+    const reading = document.createElement('span');
+    reading.setAttribute(PENDING_PROSE_ATTRIBUTE, '');
+    await interact(() => root.querySelector('[data-shown-whole]')?.append(reading));
+    await settleUntil(
+      () => approve(root)?.disabled === true,
+      () => 'the button still takes a press',
+      interact,
+    );
+    await interact(() => approve(root)?.click());
+    expect(w.approvals).toEqual([]);
+    await interact(() => reading.remove());
+    await settleUntil(
+      () => approve(root)?.disabled === false,
+      () => 'the button never took a press again',
+      interact,
+    );
+    await interact(() => approve(root)?.click());
+    await settleUntil(
+      () => w.approvals.length === 1,
+      () => 'no press',
+      interact,
+    );
   });
 
   it('says beside Approve, for a make task only, the real stops of rounds and nothing about money (as the task page and the agenda ask do)', async () => {
@@ -338,22 +368,22 @@ describe('the spec tab', () => {
     const seen: unknown[] = [];
     const w = world([withSpec(2, V2)]);
     const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onSpec: (at: unknown) => seen.push(at) });
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 2, canApprove: true, whole: true });
     w.tasks.set('F1', withSpec(3, V3));
     w.state.current = specState({ version: 3 });
     await changed(w, 'F1');
     // The text the reader has is still version 2, which the board has left: nothing can be approved until version 3 is read.
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 2, newest: 3, canApprove: false, whole: true });
     jest.useFakeTimers();
     try {
       await interact(() => root.querySelector<HTMLButtonElement>('[data-newer] button')?.click());
       await interact(() => flush());
       // A moment after the text changed under the reader a press is still not taken, here as in the panel's own button.
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false });
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: false, whole: true });
       await interact(async () => {
         jest.advanceTimersByTime(APPROVE_SETTLE_MS);
       });
-      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true });
+      expect(seen.at(-1)).toEqual({ task: 'F1', version: 3, newest: 3, canApprove: true, whole: true });
     } finally {
       jest.useRealTimers();
     }
@@ -366,6 +396,18 @@ describe('the spec tab', () => {
       expect(seen).toEqual([null]);
       await view?.unmount();
     }
+  });
+
+  it('says nothing to its host of a version whose text is not on the read: that one was not shown', async () => {
+    const seen: unknown[] = [];
+    const root = await show(world([withSpec(2, '')]), {
+      task: 'F1',
+      kind: 'spec',
+      approve: 'host',
+      onSpec: (at: unknown) => seen.push(at),
+    });
+    expect(root.textContent).toContain('The text of version 2 is not on this read.');
+    expect(seen).toEqual([]);
   });
 
   it('says a task with no spec has none, in one sentence', async () => {

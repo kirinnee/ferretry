@@ -85,8 +85,11 @@ export function ApproveSpec({
   onApprove,
   onRefusal,
   note,
+  waits = false,
 }: {
   readonly version: number;
+  /** The text the yes is for does not stand on the page whole, or not yet: the button is there and takes no press. */
+  readonly waits?: boolean;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
@@ -117,7 +120,7 @@ export function ApproveSpec({
   };
   return (
     <div className="fy-work-approve">
-      <button className="kt-btn" data-variant="primary" disabled={state.pending} onClick={press} type="button">
+      <button className="kt-btn" data-variant="primary" disabled={state.pending || waits} onClick={press} type="button">
         <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
       </button>
       {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
