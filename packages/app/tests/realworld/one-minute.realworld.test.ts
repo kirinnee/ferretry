@@ -211,35 +211,45 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         }, target.fragment);
         await pageSettled(page);
         await page.getByRole('button', { name: 'Connect', exact: true }).click();
-        const first = page.locator('[data-first-passkey-add], [data-step-up-first-passkey]').first();
+        const first = page.locator('[data-first-passkey-add]').first();
         await first.waitFor({ timeout: 60_000 });
-        await page.evaluate(() => {
-          (window as unknown as { minuteWalkDocument: boolean }).minuteWalkDocument = true;
-        });
         await picture('first-passkey-offer');
         await first.click();
-        await page
-          .locator('[data-passkey-unlock], [data-step-up-confirm], [data-first-passkey-failure]')
-          .first()
-          .waitFor({ timeout: 20_000 });
-        const unlock = page.locator('[data-passkey-unlock], [data-step-up-confirm]').first();
-        if (await unlock.isVisible()) {
-          await picture('first-unlock-prompt');
-          await unlock.click();
-        }
+        await page.locator('[data-passkey-unlock]').waitFor({ timeout: 20_000 });
+        if ((await count()) !== 0) throw new Error('registration unexpectedly signed an assertion');
+        // Continue opens another document. Register here, but give the ONE unlock only after the last navigation,
+        // otherwise the minute would belong to the closed pairing page instead of the page doing the walk.
         const next = page.getByRole('button', { name: 'Continue', exact: true }).first();
         await next.waitFor({ timeout: 20_000 });
         await next.click();
         await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
-        await page.waitForFunction(() => document.querySelector('[data-step-up-confirm]') === null, null, {
-          timeout: 30_000,
+        await page.goto(`${fixtureOrigin}/d/${world.daemonId}/settings/access/security`);
+        await pageSettled(page);
+        await page.evaluate(() => {
+          (window as unknown as { minuteWalkDocument: boolean }).minuteWalkDocument = true;
         });
+        const end = Date.now() + 20_000;
+        let asked = false;
+        while (!asked && Date.now() < end) {
+          try {
+            await startPageCall(page, world.daemonId, 'gate', 'GET /v1/grants', { quiet: false });
+            asked = true;
+          } catch {
+            await page.waitForTimeout(100);
+          }
+        }
+        if (!asked) throw new Error('the final page never acquired its own client');
+        const unlock = page.locator('[data-step-up-confirm]').last();
+        await unlock.waitFor({ timeout: 30_000 });
+        await picture('first-unlock-prompt');
+        await unlock.click();
+        await pageCallResult(page);
         const total = await count();
         if (total !== 1) throw new Error(`first registration/unlock produced ${total} assertions`);
         const sameDocument = await page.evaluate(
           () => (window as unknown as { minuteWalkDocument?: boolean }).minuteWalkDocument === true,
         );
-        if (!sameDocument) throw new Error('Continue opened another document after the unlock');
+        if (!sameDocument) throw new Error('the document changed during the unlock');
         ready = true;
         started = Date.now();
         lastPasskeyAt = started;
