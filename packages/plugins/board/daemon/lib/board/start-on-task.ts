@@ -107,7 +107,7 @@ export interface StartOnTaskPorts {
   /** Keeps what a start came to, under the key its click carried. */
   remember(key: string, result: TaskStartResponse): void;
   /**
-   * One word to the lead that a task nobody had begun was started past it, so that two do not do the same work. Never rejects: the
+   * One word to the lead that a task with no plan yet was started past it, so that two do not do the same work. Never rejects: the
    * ferret runs by then.
    */
   tellLead?(lead: string, ferret: string, task: TaskView): Promise<void>;
@@ -145,18 +145,22 @@ function closed(task: TaskView): boolean {
 const section = (heading: string, text: string): readonly string[] =>
   text.trim() === '' ? [] : ['', `${heading}:`, text.trim()];
 
-/** Nobody is on the task, it stands at Triage or at its spec, and no word of a plan is written. */
-const isNotBegun = ({ assignee, work }: TaskView): boolean =>
-  assignee === null && work.spec === undefined && (work.stage === 'triage' || work.stage === 'spec');
+/** The task stands at Triage or at its spec, and no word of a plan is written. */
+const hasNoPlan = ({ work }: TaskView): boolean =>
+  work.spec === undefined && (work.stage === 'triage' || work.stage === 'spec');
+
+/** …and no ferret was ever put on it. */
+const isNotBegun = (task: TaskView): boolean => task.assignee === null && hasNoPlan(task);
 
 /**
  * The live ferret that holds the task: its assignee; else its owner, unless the task is unclaimed in the backlog
  * (nobody's work yet, so a lead being alive does not hold every task it has not handed out); else any live ferret
- * whose focus it is. NOBODY holds a task that is not begun: every write of a ferret puts the task into its focus, a triage and a
- * note too, so the focus says there only who looked at it last.
+ * whose focus it is. NOBODY holds a task with no plan that no live ferret is assigned to (one that never launched, or ended
+ * before a word of a plan, is on nothing): every write of a ferret puts the task into its focus, a triage and a note too, so the focus
+ * says there only who looked at it last.
  */
 function heldBy(task: TaskView, live: ReadonlyMap<string, TaskId | null>): string | undefined {
-  if (isNotBegun(task)) return undefined;
+  if (hasNoPlan(task) && (task.assignee === null || !live.has(task.assignee))) return undefined;
   if (task.assignee !== null) {
     if (live.has(task.assignee)) return task.assignee;
   } else if (live.has(task.owner)) {
@@ -315,7 +319,7 @@ export async function startOnTask(
     }
     const result = { card: task.id, ferret, started: true };
     if (kept !== undefined) ports.remember(kept, result);
-    if (isNotBegun(task) && live.has(task.owner)) await ports.tellLead?.(task.owner, ferret, task);
+    if (hasNoPlan(task) && live.has(task.owner)) await ports.tellLead?.(task.owner, ferret, task);
     return result;
   });
 }
