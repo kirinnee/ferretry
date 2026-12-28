@@ -61,18 +61,27 @@ const world = (environment: Record<string, string> = { FY_SESSION_ID: 'f1' }) =>
 };
 
 describe('fy agenda item verbs', () => {
-  it('a command another plugin tells a ferret to run (the board off-board hint) is read by the real agenda add: its flags are real and it carries the brief the verb requires', async () => {
-    const words = [...TRACK_ASK_COMMAND.matchAll(/"([^"]*)"|(\S+)/gu)].map(word => word[1] ?? word[2] ?? '');
+  it('a command another plugin tells a ferret to run (the board off-board hint) is read by the real agenda add, as the whole item it carries', async () => {
+    const [first, ...rest] = TRACK_ASK_COMMAND.split('\n');
+    should(first).equal("fy agenda add --file - <<'E'");
+    should(rest.at(-1)).equal('E');
+    const item = rest.slice(0, -1).join('\n');
+    // Pasted unread it is refused by its first gap: the owner never reads a hole.
+    const unread = world();
+    unread.world.host.readText = async () => item;
+    should(await runFy(['agenda', 'add', '--file', '-'], unread.world)).equal(1);
+    should(unread.io.stderr()).containEql('write where first: "FILL IN:" still stands there');
+    should(unread.transport.sent.filter(request => request.method === 'POST')).deepEqual([]);
     const { world: w, io, transport } = world();
-    should(words.slice(0, 3)).eql(['fy', 'agenda', 'add']);
-    await runFy(words.slice(1), w);
-    // It may still ask for a title, but never for a flag it does not know or for the premise and context it already carries.
-    should(io.stderr()).not.match(/unknown option|--premise|--context/u);
-    should(transport.sent.map(request => request.path)).not.containEql('/v1/agenda/open');
+    w.host.readText = async () => item.replaceAll('FILL IN: ', '');
+    await runFy(['agenda', 'add', '--file', '-'], w);
+    // Nothing of it is refused on the way: it is sent as an item (what this stand-in answers does not count).
+    should(io.stderr()).not.match(/unknown option|does not parse|is not|missing/u);
+    should(transport.sent.map(request => `${request.method} ${request.path}`)).containEql('POST /v1/agendas');
   });
 
-  it('agenda add raises the ask on this ferret’s board instead of printing the grouped agenda', async () => {
-    const { world: w, io, transport, posted } = world();
+  it('agenda add with the flags it had before writes nothing and answers with the whole new command', async () => {
+    const { world: w, io, transport } = world();
     const code = await runFy(
       [
         'agenda',
@@ -82,16 +91,16 @@ describe('fy agenda item verbs', () => {
         'Pick a colour',
         '--premise',
         'The badge is plain',
-        '--context',
+        '-c',
         'It ships Friday',
       ],
       w,
     );
-    should(io.stderr()).equal('');
-    should(code).equal(0);
-    should(posted()).have.length(1);
-    should(posted()[0]).containEql({ action: 'add', subject: 'Which colour?' });
-    should(transport.sent.map(request => request.path)).not.containEql('/v1/agenda/open');
+    should(code).equal(2);
+    should(io.stderr()).containEql('title: "Pick a colour"');
+    should(io.stderr()).containEql('need: "Which colour?"');
+    should(io.stderr()).containEql('context: "The badge is plain. It ships Friday."');
+    should(transport.sent.filter(request => request.method === 'POST')).deepEqual([]);
   });
 
   it('agenda done closes the item, and answers with the flags v4 had', async () => {

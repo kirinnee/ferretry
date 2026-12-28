@@ -23,7 +23,6 @@ nobody's turn. The summary is the whole notification; `--body` is the longer rea
 - A notice only moves the **Inbox badge**. It clears when the owner reads it.
 - `--ping` ALSO buzzes the phone, once. It is for the rare notice that cannot wait for the Inbox.
 - Progress and finishing are never notices. A ferret that is only waiting, or has just finished, tells nobody.
-- `fy attention notify` is the same command under its old name (deprecated, like the rest of `fy attention`).
 - A notice's summary cannot be exactly `agenda`: `fy notify agenda` is the mode switch below.
 
 A lead is told this rule only while the Agenda plugin is off (`packages/core/asks/instructions/notify.md`, quoted verbatim). With the agenda on no notice is
@@ -507,9 +506,9 @@ with the binary's name for `fy`:
 
 ```text
 Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (`fy search`): none fits→open, else closest. `ls`, `show <id>` read them.
-Open: `fy agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (`--term X=meaning`); short points, answer first, no headings. Kinds: choice=ONE question+2–3 `-o "Label: why"`, `--recommend`; reply=open or several asks (one `-q` each); form=several structured answers (`--field`); todo=`--step`s; info=Got it; permission=Approve/Deny. `--blocking`=stuck, `--will-block`=later, `--by <time>`.
-Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `answer <id> "…"` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `patch <id> --file f` (stale→show). Merge: `done <from> --reason "merged into ^A<to>"`, `patch <to> --file`. Owner's words VERBATIM in tab `Conversation`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark `done` when nothing's left.
-Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.
+Open: `fy agenda add --file f`, the whole item as one file (`fy agenda guide` shows one). Title ≤40, ask ≤80. Read cold: no ids/paths/jargon; short points, answer first, no headings.
+Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `put` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `put <id> --file f` (stale→show). Merge: `done <from> --reason "merged into ^A<to>"`, `put <to> --file f`. Owner's words VERBATIM in tab `Conversation`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark `done` when nothing's left.
+Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `got-it`.
 ```
 
 - **The switch** is the session's own recorded setting, `config.agenda` (`sessionAgendaEnabled`, absent

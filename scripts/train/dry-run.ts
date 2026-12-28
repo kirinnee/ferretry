@@ -16,7 +16,7 @@ export function dryRun(real: Ports): Ports {
     state: { load: real.state.load.bind(real.state), hold: real.state.hold.bind(real.state), save: async () => {} },
     fy: {
       send: async (lead, kind, message) => (say(`fy send ${lead} --kind ${kind} "${message}"`), true),
-      agenda: async input => say(`fy agenda add "${input.title}": ${input.ask}`),
+      agenda: async input => say(`agenda item "${input.title}": ${input.ask}`),
       boardStatus: async (task, line) => say(`fy task ${task} status → ${line}`),
       boardLink: async (task, url) => say(`fy task link ${task} --pr ${url}`),
     },

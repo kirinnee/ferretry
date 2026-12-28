@@ -1,7 +1,7 @@
 /**
  * The two objects' verbs (Work wiring E7a): `fy topic new|show|put|ls` and `fy topic agenda new|show|put|ls|answer` (also `fy agenda doc …`, same verbs, their home when Topics is off). A topic and an
  * agenda are written WHOLE, from a file, with the etag the last read printed; there is no verb that appends to either. They speak
- * `/v1/topics…` and `/v1/agendas…`, which are Asks' own routes. (The v4 `fy agenda add|patch|…` verbs keep their own routes.)
+ * `/v1/topics…` and `/v1/agendas…`, which are Asks' own routes. (The other `fy agenda` verbs speak the per-ferret routes; `add` and `put` write an item here too.)
  */
 import { manifestFragment, verb } from '@ferretry/kernel/manifest';
 import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
