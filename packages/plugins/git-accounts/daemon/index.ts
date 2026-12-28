@@ -407,7 +407,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           });
           overrides.booted?.(booting);
         },
-        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
+        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents, consent) },
       };
     },
   });

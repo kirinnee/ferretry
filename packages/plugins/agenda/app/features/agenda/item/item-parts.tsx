@@ -55,6 +55,7 @@ import {
 } from '../../../shell.ts';
 import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
+import { useMergeCardsHere } from '../merge-cards-here.tsx';
 import { PlanFirst, PlanPages } from '../plan-pages.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
@@ -429,6 +430,7 @@ export function ItemParts({
 }: ItemPartsProps) {
   const page = itemPageOf(read);
   const base = useId();
+  const cards = useMergeCardsHere();
   /** The tab a press opened, in this very item: the next one opens where it begins. */
   const [opened, setOpened] = useState({ item: read.id, id: '' });
   const shown = opened.item === read.id ? opened.id : '';
@@ -673,6 +675,7 @@ export function ItemParts({
             docKey={`agenda:${read.id}:tab:${tab.id}`}
             text={tab.body}
             {...(illustrations ? { illustrations } : {})}
+            {...cards}
           />
         ) : tab.kind === 'unknown' ? (
           <p className="fy-item__line" data-item-unknown="" role="status">
