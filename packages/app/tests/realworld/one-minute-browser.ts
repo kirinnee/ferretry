@@ -23,7 +23,7 @@ export async function startPageCall(page: Page, daemon: string, plugin: string, 
       let runtime: Runtime | undefined;
       for (let visited = 0; todo.length > 0 && visited < 20_000; visited += 1) {
         const fiber = todo.pop();
-        if (fiber === undefined) break;
+        if (fiber == null) continue;
         if (fiber.memoizedProps?.runtime !== undefined) {
           runtime = fiber.memoizedProps.runtime;
           break;
@@ -34,18 +34,18 @@ export async function startPageCall(page: Page, daemon: string, plugin: string, 
       const client = runtime?.passkeyClient(daemon, plugin);
       if (client === undefined) throw new Error('the app has no client for this package');
       const state = window as unknown as { minuteWalk: { done: boolean; value?: unknown; error?: string } };
-      state.minuteWalk = { done: false };
+      const pending: { done: boolean; value?: unknown; error?: string } = { done: false };
+      state.minuteWalk = pending;
       void client.call(route, init).then(
         value => {
-          state.minuteWalk = { done: true, value };
+          pending.value = value;
+          pending.done = true;
         },
         (error: unknown) => {
           const reason = error as { status?: number; code?: string; message?: string };
           // No response body: pairing replies contain a code; file replies may contain machine paths.
-          state.minuteWalk = {
-            done: true,
-            error: `${reason.status ?? ''} ${reason.code ?? ''} ${reason.message ?? 'call failed'}`,
-          };
+          pending.error = `${reason.status ?? ''} ${reason.code ?? ''} ${reason.message ?? 'call failed'}`;
+          pending.done = true;
         },
       );
     },

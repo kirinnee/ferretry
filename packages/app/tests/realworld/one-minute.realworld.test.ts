@@ -8,8 +8,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { CDPSession, Page } from 'playwright-core';
-import { HOSTED_APP_ORIGIN, TRY_INSTANCE } from '@ferretry/kernel/contract';
-import { sharedChromium, pageSettled } from '../support/browser/index.ts';
+import { ACCEPTED_HOSTED_APP_ORIGINS, TRY_INSTANCE } from '@ferretry/kernel/contract';
+import { pageSettled } from '../support/browser/index.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 import { pageCallDone, pageCallResult, startPageCall } from './one-minute-browser.ts';
 
@@ -44,19 +44,27 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
   let cdp: CDPSession | undefined;
   let authenticatorId = '';
   let assertions = 0;
+  const registrationCounters = new Map<string, number>();
   let started = Date.now();
   let lastPasskeyAt = 0;
   let ready = false;
   let setupFailure = '';
+  let fixtureOrigin = '';
   const count = async (): Promise<number> => {
     if (cdp === undefined) return 0;
     const result = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
-    return result.credentials.reduce((sum, credential) => sum + credential.signCount, 0);
+    // Chrome starts a newly CREATED credential at 1. Creation is not an assertion: subtract its creation counter,
+    // then cross-check every later counter movement against credentialAsserted events.
+    return result.credentials.reduce((sum, credential) => {
+      const initial = registrationCounters.get(credential.credentialId);
+      if (initial === undefined) throw new Error('a credential appeared without its creation event');
+      return sum + credential.signCount - initial;
+    }, 0);
   };
   const picture = async (name: string): Promise<void> => {
     if (page === undefined) return;
     for (const width of [390, 1280]) {
-      await page.setViewportSize({ width, height: 1000 });
+      await page.setViewportSize({ width, height: name === 'security' ? 1800 : 1000 });
       const file = `${name}-${width}.jpg`;
       await page.screenshot({ path: join(output, file), type: 'jpeg', quality: 78, scale: 'css' });
       pictures.push(file);
@@ -74,7 +82,10 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
       possible = false;
       detail = reason instanceof Error ? reason.message : String(reason);
       // Ephemeral paths are omitted from the durable findings.
-      detail = detail.replace(/\/(?:home|tmp|nix)\/[^\s)]+/gu, '[temporary path]').slice(0, 220);
+      detail = detail
+        .replace(/\/(?:home|tmp|nix)\/[^\s)]+/gu, '[temporary path]')
+        .replaceAll('\n', ' ')
+        .slice(0, 220);
     }
     const after = await count();
     const delta = after - before;
@@ -154,30 +165,20 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         // world.ts explicitly disables the master unlock for ordinary CI. Restore production security BEFORE pairing.
         const security = await world.adminCall('PATCH', '/v1/security', { unlockOnOpen: true, stepUpWindowMinutes: 1 });
         if (security.status !== 200) throw new Error(`restoring required unlock answered ${security.status}`);
+        await world.adminCall('PUT', '/v1/config/file', { path: 'host.yaml', text: 'name: Test computer\n' });
         for (const path of projectPaths) {
           const saved = await world.adminCall('PUT', '/v1/config/file', { path, text: 'consent:\n  merge: ask\n' });
           if (saved.status !== 200) throw new Error(`seeding a project file answered ${saved.status}`);
         }
-        const context = await (await sharedChromium()).newContext({
-          viewport: { width: 390, height: 1000 },
-          deviceScaleFactor: 1,
-          serviceWorkers: 'block',
-        });
-        // Serve this rig's signed build under the build's accepted HTTPS origin; every byte comes from loopback.
-        await context.route(`${HOSTED_APP_ORIGIN}/**`, async route => {
-          const url = new URL(route.request().url());
-          const response = await fetch(`${world!.siteOrigin}${url.pathname}${url.search}`, {
-            headers: { 'accept-encoding': 'identity' },
-          });
-          await route.fulfill({
-            status: response.status,
-            headers: Object.fromEntries(response.headers),
-            body: Buffer.from(await response.arrayBuffer()),
-          });
-        });
-        page = await context.newPage();
+        const phone = await world.phone();
+        const context = phone.context;
+        // The rig's throwaway app origin is a fixture input, restored below. The real service still verifies origin,
+        // RP id, UV, challenge, signature and counter; no test-build switch or passkey verifier is replaced.
+        fixtureOrigin = world.siteOrigin.replace('127.0.0.1', 'localhost');
+        (ACCEPTED_HOSTED_APP_ORIGINS as string[]).push(fixtureOrigin);
+        page = phone.page;
         cdp = await context.newCDPSession(page);
-        await cdp.send('WebAuthn.enable', { enableUI: true });
+        await cdp.send('WebAuthn.enable');
         ({ authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
           options: {
             protocol: 'ctap2',
@@ -191,16 +192,32 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         cdp.on('WebAuthn.credentialAsserted', () => {
           assertions += 1;
         });
+        cdp.on('WebAuthn.credentialAdded', ({ credential }) => {
+          registrationCounters.set(credential.credentialId, credential.signCount);
+        });
         const target = await world.pairTarget();
-        await page.goto(`${HOSTED_APP_ORIGIN}/pair`);
+        await page.goto(`${fixtureOrigin}/pair`);
         await page.evaluate(fragment => {
           window.location.hash = fragment;
         }, target.fragment);
         await pageSettled(page);
         await page.getByRole('button', { name: 'Connect', exact: true }).click();
-        await page.locator('[data-first-passkey-add]').first().waitFor({ timeout: 60_000 });
+        const first = page.locator('[data-first-passkey-add], [data-step-up-first-passkey]').first();
+        await first.waitFor({ timeout: 60_000 });
         await picture('first-passkey-offer');
-        await page.locator('[data-first-passkey-add]').first().click();
+        await first.click();
+        await page
+          .locator('[data-passkey-unlock], [data-step-up-confirm], [data-first-passkey-failure]')
+          .first()
+          .waitFor({ timeout: 20_000 });
+        const unlock = page.locator('[data-passkey-unlock], [data-step-up-confirm]').first();
+        if (await unlock.isVisible()) {
+          await picture('first-unlock-prompt');
+          await unlock.click();
+        }
+        const next = page.getByRole('button', { name: 'Continue', exact: true }).first();
+        await next.waitFor({ timeout: 20_000 });
+        await next.click();
         await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
         await page.waitForFunction(() => document.querySelector('[data-step-up-confirm]') === null, null, {
           timeout: 30_000,
@@ -210,8 +227,23 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         ready = true;
         started = Date.now();
         lastPasskeyAt = started;
-        return 'required passkeys; registration plus unlock; signed app on accepted origin; service worker blocked for local routing';
+        return `required passkeys; createdCounter=${[...registrationCounters.values()].join(',')} unlockAssertions=${total}; signed app and worker on loopback`;
       } catch (reason) {
+        await picture('setup-failed').catch(() => undefined);
+        if (page !== undefined)
+          console.log(
+            `WALK SETUP PAGE ${(await page.locator('body').innerText()).replaceAll('\n', ' ').slice(0, 350)}`,
+          );
+        if (cdp !== undefined)
+          console.log(
+            `WALK SETUP credentials=${(await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length}`,
+          );
+        if (world !== undefined)
+          for (const entry of world
+            .routeEntries()
+            .filter(row => /passkey|unlock/u.test(row.route))
+            .slice(-12))
+            console.log(`WALK SETUP ROUTE ${entry.route} ${entry.status}`);
         setupFailure = reason instanceof Error ? reason.message : String(reason);
         throw reason;
       }
@@ -272,8 +304,9 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         await held(projectPaths[3]!, 'consent:\n  merge: always\n'),
       ];
       const gate = await readConfig('gate.yaml');
-      const gateText = gate.text.replace(/unlockValidityHours: 9/u, 'unlockValidityHours: 10');
-      if (gateText === gate.text) throw new Error('gate YAML did not contain the saved validity');
+      const validity = /unlockValidityHours: (\d+)/u.exec(gate.text);
+      if (validity === null) throw new Error('gate YAML did not contain unlock validity');
+      const gateText = gate.text.replace(validity[0], `unlockValidityHours: ${Number(validity[1]) + 1}`);
       items.push(await held('gate.yaml', gateText));
       const result = await call<{ count: number; results: { path: string; outcome: string }[] }>(
         'kernel',
@@ -313,8 +346,9 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
           findings,
           pictures,
           assertions,
+          registrationSignCounts: [...registrationCounters.values()],
           scope:
-            'Real Chrome, real source daemon and signed app; virtual authenticator; accepted HTTPS origin routed to loopback; service worker blocked; no product guards replaced.',
+            'Real Chrome, real source daemon and signed app/worker; virtual authenticator; fixture loopback origin in the allowed-origin list; no passkey guards replaced.',
         },
         null,
         2,
@@ -325,7 +359,12 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
       .close()
       .catch(() => undefined);
     await world?.stop().catch(() => undefined);
+    const index = (ACCEPTED_HOSTED_APP_ORIGINS as string[]).indexOf(fixtureOrigin);
+    if (index !== -1) (ACCEPTED_HOSTED_APP_ORIGINS as string[]).splice(index, 1);
   }
   expect(findings).toHaveLength(7);
-  expect(findings.filter(row => row.verdict !== 'PASS')).toEqual([]);
+  expect(
+    findings.every(row => row.verdict === 'PASS'),
+    'see WALK VERDICT SHEET and findings.json',
+  ).toBe(true);
 });
