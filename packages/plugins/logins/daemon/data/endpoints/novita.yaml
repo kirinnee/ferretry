@@ -1,0 +1,36 @@
+# Novita AI for Claude Code (its Anthropic-compatible endpoint) and, on the same key, OpenCode.
+label: Novita
+summary: Open models with one Novita key.
+docs: https://docs.novita.ai/guides/claude-code
+verified: '2026-12-26'
+catalog: novita
+unverified:
+  - "No Codex: Novita's model list marks a Responses route but no page gives its address."
+  - "Novita's own page writes its OpenAI-compatible address as https://api.novita.ai/openai/v1; models.dev (OpenCode) writes https://api.novita.ai/openai. Both answered the same way when read without a key (the model list byte for byte, and a chat request refused for the key on both), so they are one place: OpenCode is offered."
+  - 'No real Claude Code or OpenCode run was made against Novita when this was written.'
+claude:
+  env:
+    ANTHROPIC_BASE_URL:
+      value: https://api.novita.ai/anthropic
+    ANTHROPIC_AUTH_TOKEN:
+      secretName: NOVITA_API_KEY
+    ANTHROPIC_SMALL_FAST_MODEL:
+      value: deepseek/deepseek-v4.1-flash-1214
+      required: false
+      description: the small model, set so no request falls back to a model of another maker
+opencode:
+  docs: https://opencode.ai/docs/providers/
+  env:
+    NOVITA_API_KEY:
+      secretName: NOVITA_API_KEY
+test:
+  kind: request
+  url: https://api.novita.ai/openapi/v1/billing/balance/detail
+  keyVariable: ANTHROPIC_AUTH_TOKEN
+  note: Reads your account balance. Spends nothing.
+quota:
+  source: transcript-pricing
+  note: Novita reports a balance but this build does not read it yet; cost is counted from the transcript where the model has a price.
+detect:
+  hosts: [api.novita.ai]
+  variables: [NOVITA_*]
