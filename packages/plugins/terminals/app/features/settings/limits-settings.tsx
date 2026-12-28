@@ -25,9 +25,10 @@ export const limitsBadge = (view: LimitsPanelView): { readonly text: string; rea
 
 /** The sentence under the badge: only what is true of this computer now. */
 const topLine = (view: LimitsPanelView): string => {
-  if (!view.switchedOn) return 'Limits are switched off: ferrets may take all of this computer.';
+  if (!view.switchedOn)
+    return 'Limits are switched off: ferrets may take all of this computer. If its memory fills up, Ferretry may not answer until some is free again.';
   return view.noMemoryLimit === undefined
-    ? 'Ferrets are kept below what you can really spend, so this machine’s daemon stays quick to answer even when the ferrets are busy.'
+    ? 'Ferrets are kept below what you can really spend, so this machine’s daemon stays quick to answer even when the ferrets are busy. A guard against accidents, not a lock.'
     : 'Limits are on, but this computer cannot keep them.';
 };
 

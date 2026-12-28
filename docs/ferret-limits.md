@@ -133,7 +133,8 @@ is ever moved; any other foreign group is left where it is. A pane in tmux's sco
 ALONE, so a child that ended meanwhile cannot make the manager refuse it. The pane's start time is read at the first look and
 every later read must match, so a reused number is never moved. Once the pane stands in its new scope the answer is always
 "moved": the processes under it that are still in the old group are attached afterwards (`AttachProcessesToUnit`, which systemd
-grants only on a scope that says `Delegate=yes`, so the new one does; a refused call is tried once per child) and what cannot follow is one line in the daemon log, never a stray. The pane is looked at again after the call, for up to 10 s because the manager does the move as a job: an accepted call proves
+grants only on a scope that says `Delegate=yes`, so the new one does; a refused call is tried once per child) and what cannot follow is
+one line in the daemon log and, for as long as it runs, a warning in Ferret limits and `fy daemon status`, never a stray. The pane is looked at again after the call, for up to 10 s because the manager does the move as a job: an accepted call proves
 nothing, only the cgroup file does. A stop then reads the
 NEW scope. A pane that is still not in its scope is said in the daemon log and as a warning on the `tmux-scope` doctor row, naming
 the ferret (a ferret that does not run any more is left out: only a later start clears it); a pane that ended meanwhile is not said; a place that cannot be read is "not known", never "ok". Nothing is killed
@@ -585,6 +586,12 @@ nixpkgs-built Claude, `nix develop` shells, a subagent or ACP agent, the Codex T
 
 ## Declared gaps
 
+- **A guard against accidents, not a lock.** A ferret's programs run as the same user, and that user owns every group below their own manager: a
+  program may write its group's limit and the slice's above it (measured on systemd 255, with and without `Delegate=yes`). A lock would need another
+  user or root.
+- **With limits switched off, nothing keeps the daemon quick.** While the memory is full it may not answer until some is free: every program that
+  asks for memory, the daemon too, first searches the whole computer for a free page. Memory reserved for the daemon (`MemoryMin=`) did not shorten
+  that, not even set by root up to `user.slice` (one run each on Intel and ARM, 2026-12-28).
 - A kill is attributed to a ferret from the kernel's counters on the fleet slice and its scopes; when several
   ferrets' scopes vanish in the same 30 s the one with the most memory at the last look is named. What was
   using the memory is the biggest process at the last look near the limit, not at the instant of the kill.

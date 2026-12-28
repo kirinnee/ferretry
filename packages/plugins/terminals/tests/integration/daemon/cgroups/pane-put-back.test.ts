@@ -20,6 +20,7 @@ const manager =
   process.platform === 'linux' &&
   Bun.spawnSync(['systemctl', '--user', 'show-environment'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
 const id = randomBytes(4).toString('hex');
+const slice = `fytestpane${id}.slice`;
 const pids: number[] = [];
 
 afterEach(() => {
@@ -30,6 +31,7 @@ afterEach(() => {
       // Ended by itself.
     }
   }
+  if (manager) Bun.spawnSync(['systemctl', '--user', 'stop', slice], { stdout: 'ignore', stderr: 'ignore' });
 });
 
 const groupOf = async (pid: number): Promise<string> =>
@@ -81,18 +83,40 @@ describe('putting a pane back into its ferret’s group', () => {
       pause: async ms => await Bun.sleep(ms),
     });
     const own = `fytest-pane-${id}.scope`;
+    // The ferret's slice with a limit, as the daemon sets it, gone again after the test.
+    const made = Bun.spawnSync(
+      [
+        'busctl',
+        '--user',
+        'call',
+        'org.freedesktop.systemd1',
+        '/org/freedesktop/systemd1',
+        'org.freedesktop.systemd1.Manager',
+      ].concat(['StartTransientUnit', 'ssa(sv)a(sa(sv))', slice, 'fail', '1', 'MemoryMax', 't', '314572800', '0']),
+      { stdout: 'ignore', stderr: 'pipe' },
+    );
+    should(made.stderr.toString()).equal('');
 
     // Act
     const outcome = await guard.check({
       ferret: 'made-up',
       pid: pane,
       scope: `fytest-first-${id}.scope`,
-      slice: `fytest-pane-${id}.slice`,
+      slice,
       scopeFor: () => own,
     });
 
     // Assert: nothing was left behind, and the kernel says the same of each of the three.
     should(outcome).deepEqual({ kind: 'moved', scope: own });
     should(await Promise.all([pane, ...started].map(groupOf))).deepEqual([own, own, own]);
+    // And the limit each of them stands under is the ferret's.
+    for (const pid of [pane, ...started]) {
+      const path = (await readFile(`/proc/${String(pid)}/cgroup`, 'utf8')).trim().slice('0::'.length);
+      should(path.split('/').at(-2)).equal(slice);
+      should((await readFile(`/sys/fs/cgroup${path}/../memory.max`, 'utf8')).trim()).equal('314572800');
+    }
+    console.info(
+      `moved for real: the pane and ${String(started.length)} children stand under ${slice}, limit 314572800`,
+    );
   }, 60_000);
 });

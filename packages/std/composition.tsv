@@ -1,2 +1,0 @@
-kind	path	limit	expires	reason
-oversize	src/index.ts	29	2027-01-31	hot (8 of the last 80 merges): the package's one list of exports, one line per file and nothing else; a feature is its own file already; limit = the real count 29

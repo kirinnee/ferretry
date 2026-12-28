@@ -84,7 +84,15 @@ describe('S-0137 Settings › Ferret limits', () => {
     const shown = await mount(<LimitsSurface api={apiOf(view({ switchedOn: false, enforcement: 'none' }))} />);
     await settled(shown.container, '[data-testid="limits-card"]');
     expect(shown.container.textContent).toContain('Limits are switched off: ferrets may take all of this computer.');
+    expect(shown.container.textContent).toContain('Ferretry may not answer until some is free again.');
     expect(shown.container.textContent).not.toContain('Ferrets are kept below');
+    await shown.unmount();
+  });
+
+  it('S-0137 says the limit is a guard, not a lock, where it is in force', async () => {
+    const shown = await mount(<LimitsSurface api={apiOf(view({}))} />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    expect(shown.container.textContent).toContain('A guard against accidents, not a lock.');
     await shown.unmount();
   });
 
