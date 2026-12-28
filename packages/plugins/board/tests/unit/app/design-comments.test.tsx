@@ -48,16 +48,22 @@ const comment = (number: number, over: Partial<DesignComment> = {}): DesignComme
   ...over,
 });
 
+const RAIN = 'Rain is **asked** for first.';
+const TWO: DesignView = {
+  ...DESIGN,
+  pages: [...DESIGN.pages, { id: 'rain', title: 'Rain', sha: 'b'.repeat(64), bytes: RAIN.length }],
+};
+
 /** A machine that keeps comments as the contract says. */
-const world = (start: readonly DesignComment[] | null) => {
+const world = (start: readonly DesignComment[] | null, design = DESIGN) => {
   const own = { comments: start, acts: [] as CommentAct[], refuse: false, next: undefined as string | undefined };
   const swap = (number: number, change: (one: DesignComment) => DesignComment | null): void => {
     own.comments = (own.comments ?? []).flatMap(one => (one.number === number ? (change(one) ?? []) : one));
   };
   const store = new DaemonBoardStore(
     fakePort({
-      designOf: async () => DESIGN,
-      designPart: async () => ({ kind: 'page', text: TEXT }),
+      designOf: async () => design,
+      designPart: async (_daemon, _id, sha) => ({ kind: 'page', text: sha === SHA ? TEXT : RAIN }),
       designComments: async () => own.comments,
       commentDesign: async (_daemon, _id, act) => {
         own.acts.push(act);
@@ -170,6 +176,17 @@ describe('comments on a design', () => {
     ]);
     // The number stands over the text and is no word of it.
     expect(all('[data-comment-mark]')).toEqual(['7']);
+  });
+
+  it('are on the marked words of the page that is open now, not of the one before', async () => {
+    const w = world([], TWO);
+    await show(w);
+    await press(find('[data-step="Next"]'));
+    const range = document.createRange();
+    range.selectNodeContents(must(find('.fy-work-doc__text').querySelector('strong'), 'the bold word'));
+    window.getSelection()?.addRange(range);
+    await press(find('[data-comment-add]'));
+    expect(find('.fy-doc-comment__quote').textContent).toBe('asked');
   });
 
   it('keep the words in their box when the machine refuses them, and say why', async () => {
