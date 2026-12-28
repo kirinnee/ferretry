@@ -42,7 +42,7 @@ describe('the Board instruction', () => {
     for (const word of [
       'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
       'Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
-      'The status moves by itself.',
+      'A task moves by itself.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
