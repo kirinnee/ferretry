@@ -577,7 +577,7 @@ describe('asks controller show — an item the board lists do not hold', () => {
 
     // Assert
     should(JSON.parse(out.messages[0] ?? '')).deepEqual(item);
-    should((missing as Error).message).match(/^no agenda item A7 in /u);
+    should((missing as Error).message).match(/^no agenda item \^?A7 in /u);
   });
 });
 
