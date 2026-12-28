@@ -1,0 +1,149 @@
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { type AskSourceV2, OwnerQuestions, TOOL_QUESTION_KEY } from '@ferretry/core-asks/contract/v2';
+import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import type { ProjectToolsFile } from '../../../contract/install.ts';
+import type { ToolCommand, ToolCommandResult } from '../../../contract/run.ts';
+import { TOOL_KIND, ToolAsk } from './ask.ts';
+import { ToolAskBook } from './ask-book.ts';
+import { type CheckedRun, type FileFact, ToolActsCheck } from './check.ts';
+import { GrantStore } from './grant-store.ts';
+
+export interface ToolActsWiringPorts {
+  readonly kernel: Pick<KernelPorts, 'state' | 'clock' | 'roots'>;
+  readonly asks: () => AsksApiV2 | undefined;
+  readonly installs: () => ReadonlyMap<string, ProjectToolsFile>;
+  readonly runCommand: (command: ToolCommand) => Promise<ToolCommandResult>;
+  /** Tools' own view of Ferrets: where a ferret works, and what it is called. */
+  readonly ferrets: {
+    readonly workFolder: (ferret: FerretId) => Promise<{ readonly folder: string } | undefined>;
+    readonly get: (ferret: FerretId) => Promise<{ readonly name?: string | undefined } | undefined>;
+  };
+}
+
+/** A file named in a command is shown whole up to this size; more is "not shown", and its yes is for once only. */
+const FILE_BYTES = 64 * 1024;
+/** How many files are shown whole in one question (the rest stand as "not shown"). */
+const FILES_SHOWN = 3;
+/** How long a command waits on the person's answer before it says "still waiting" (the ferret runs it again). */
+const WAIT_MS = 90_000;
+const WHERE = 'jsonpath={.clusters[0].cluster.server}{"\\t"}{.contexts[0].context.namespace}';
+
+/** The folder a relative name stands in, `undefined` when it is not inside the ferret's own work folder. */
+const insideFolder = (folder: string, cwd: string | undefined, name: string): string | undefined => {
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(name) || name === '-') return undefined;
+  const parts: string[] = [];
+  for (const part of (name.startsWith('/') ? name : `${cwd ?? folder}/${name}`).split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  const path = `/${parts.join('/')}`;
+  return path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : undefined;
+};
+
+/**
+ * THE CHECK of a ferret's command, wired: the settings of the install, where it acts (read with the install's OWN login by a run no ferret
+ * asked for, `quiet`), the files it names (read from the ferret's own work folder), the yes that lasts, and the question on the agenda.
+ * Asks takes ONE answer check per plugin and Tools already has one, so the questions' check is held here and handed the answers of its own
+ * questions by the one source the plugin registers (`source`).
+ */
+export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other: AskSourceV2) {
+  const nowMs = (): number => kernel.clock.nowMs();
+  let held: AskSourceV2 | undefined;
+  const asks = (): AsksApiV2 | undefined => {
+    const real = ports.asks();
+    return real === undefined
+      ? undefined
+      : {
+          ...real,
+          registerSource: (source: AskSourceV2): void => {
+            held = source;
+          },
+        };
+  };
+  const questions = new OwnerQuestions(
+    {
+      asks,
+      nowMs,
+      sleep: ms => new Promise<void>(done => kernel.clock.after(milliseconds(ms), done)),
+      after: (ms, fn) => void kernel.clock.after(milliseconds(ms), fn),
+    },
+    [TOOL_KIND],
+  );
+  const closeAsk = async (ask: string): Promise<void> => {
+    const api = ports.asks();
+    const row = await api?.show(ask as never);
+    if (row?.state === 'open')
+      await api?.close(row.id, { reason: 'superseded' }, { requestId: `tool-ask-superseded:${row.id}` });
+  };
+  const asking = new ToolAsk({
+    questions,
+    book: new ToolAskBook(kernel.state, nowMs, closeAsk),
+    asks: ports.asks,
+    nameOf: async ferret => (await ports.ferrets.get(ferret as FerretId))?.name,
+    midnight: ms => {
+      const day = new Date(ms);
+      day.setHours(24, 0, 0, 0);
+      return day.getTime();
+    },
+    nowMs,
+    waitMs: WAIT_MS,
+  });
+  const files = async (run: CheckedRun, names: readonly string[]): Promise<readonly FileFact[]> => {
+    const folder = (await ports.ferrets.workFolder(run.ferret as FerretId))?.folder;
+    const out: FileFact[] = [];
+    for (const name of names) {
+      const relative = folder === undefined ? undefined : insideFolder(folder, run.cwd, name);
+      if (relative === undefined || out.filter(file => file.bound).length >= FILES_SHOWN || folder === undefined) {
+        out.push({ name, bound: false });
+        continue;
+      }
+      try {
+        const at = kernel.roots.root('work', { ferret: run.ferret as FerretId }).resolve(relative);
+        if (!at.ok) throw new Error('outside');
+        const text = await kernel.roots.readText(at.value, FILE_BYTES);
+        out.push({ name, bound: true, text, size: text.length });
+      } catch {
+        out.push({ name, bound: false });
+      }
+    }
+    return out;
+  };
+  const check = new ToolActsCheck({
+    settings: run => ports.installs().get(run.project)?.tools[run.tool]?.installs[run.install]?.acts,
+    kubectlWhere: async run => {
+      const read = await ports.runCommand({
+        project: run.project,
+        tool: run.tool,
+        install: run.install,
+        argv: ['kubectl', 'config', 'view', '--minify', '-o', WHERE],
+        quiet: true,
+        timeoutMs: 15_000,
+      });
+      if (!read.ran || read.exitCode !== 0) return undefined;
+      const [cluster, namespace] = read.stdout.trim().split('\t');
+      return cluster === undefined || cluster === '' ? undefined : { cluster, ...(namespace ? { namespace } : {}) };
+    },
+    grants: (() => {
+      const store = new GrantStore(kernel.state, nowMs);
+      return { take: call => store.take(call), add: grant => store.add(grant) };
+    })(),
+    files,
+    ask: question => asking.ask(question),
+    nowMs,
+    newId: () => crypto.randomUUID(),
+  });
+  return {
+    check,
+    /** The one answer check of the plugin: an answer to a question of ours goes to the questions, any other to the one it had. */
+    source: {
+      apply: async answer => {
+        const row = await ports.asks()?.show(answer.ask);
+        if (row?.raiseKey?.startsWith(TOOL_QUESTION_KEY) === true && held !== undefined)
+          return await held.apply(answer);
+        return await other.apply(answer);
+      },
+    } satisfies AskSourceV2,
+  };
+}

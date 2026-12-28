@@ -16,13 +16,18 @@ function world(
     settings?: RowSettings;
     answer?: ToolAnswer;
     where?: { cluster: string; namespace?: string } | 'unreadable';
+    /** What the person does while the question stands: the rows they set meanwhile. */
+    meanwhile?: RowSettings;
+    fileBound?: boolean;
   } = {},
 ) {
+  let current = options.settings;
   const grants: Grant[] = [];
   const asked: ToolQuestion[] = [];
   let ids = 0;
   const check = new ToolActsCheck({
-    settings: () => options.settings,
+    settings: () => current,
+    files: async (_run, names) => names.map(name => ({ name, bound: options.fileBound ?? true, text: 'x' })),
     kubectlWhere: async () =>
       options.where === 'unreadable'
         ? undefined
@@ -42,6 +47,7 @@ function world(
     },
     ask: async question => {
       asked.push(question);
+      if (options.meanwhile !== undefined) current = options.meanwhile;
       return options.answer ?? { no: 'the person said no' };
     },
     nowMs: () => NOW,
@@ -125,5 +131,23 @@ describe('the check of a ferret’s command of a tool with a login', () => {
     const staging = world({ answer: { no: 'no' }, where: { cluster: 'https://staging.example', namespace: 'garden' } });
     staging.grants.push(...w.grants);
     expect(await staging.check.check(staging.run('kubectl', 'scale', 'deploy/pump'))).toBe('no');
+  });
+
+  test('the rows are looked at again after the answer: a row turned Off while the question stood wins over the yes', async () => {
+    const off: RowSettings = { change: 'off' };
+    const w = world({ answer: { yes: 'once' }, meanwhile: off });
+    expect(await w.check.check(w.run('kubectl', 'scale', 'deploy/pump'))).toBeString();
+    expect(w.asked).toHaveLength(1);
+  });
+
+  test('a file the command names is read, shown to the question, and a yes for it is once only', async () => {
+    const w = world({ answer: { yes: 'longer', scope: 'project', longer: { times: 5 } } });
+    expect(await w.check.check(w.run('kubectl', 'apply', '-f', 'a.yaml'))).toBeUndefined();
+    expect(w.asked[0]?.files).toEqual([{ name: 'a.yaml', bound: true, text: 'x' }]);
+    expect(w.asked[0]?.longer).toBe(false);
+    expect(w.grants).toEqual([]);
+    const folder = world({ fileBound: false });
+    await folder.check.check(folder.run('kubectl', 'apply', '-k', 'dir'));
+    expect(folder.asked[0]?.files).toEqual([{ name: 'dir', bound: false, text: 'x' }]);
   });
 });

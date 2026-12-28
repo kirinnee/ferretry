@@ -105,6 +105,7 @@ export async function runToolCommand(
       ferret: command.ferret,
       program: program ?? '',
       args,
+      ...(typeof command.cwd === 'string' ? { cwd: command.cwd } : {}),
     });
     if (no !== undefined) return refused(`${label}: ${no}`.slice(0, 900));
   }
@@ -151,7 +152,7 @@ export async function runToolCommand(
       timeout: milliseconds(timeout),
       maxBytes: MAX_RUN_OUTPUT_BYTES,
       allowTruncated: true,
-      ...(command.cwd === undefined ? {} : { cwd: command.cwd }),
+      ...(typeof command.cwd === 'string' ? { cwd: command.cwd } : {}),
     });
   } catch {
     // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again.

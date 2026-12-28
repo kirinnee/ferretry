@@ -4,6 +4,7 @@
  * installed per project and as often as wanted. Running a tool and watching its expiry are 4b and 4c.
  */
 import type { Word } from '@ferretry/kernel/contract';
+import { z } from 'zod';
 import { defineConfig, definePort, defineState } from '@ferretry/kernel/contract';
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { PROJECT_FILE_NAME, type ProjectToolsFile, ProjectToolsFileSchema } from './install.ts';
@@ -98,3 +99,31 @@ export const TOOL_INSTALLS_CONFIG: ConfigDef = defineConfig({
   ],
   credentialRecords: true,
 }) as ConfigDef;
+
+const AskHash = z.string().regex(/^[0-9a-f]{64}$/u);
+
+/** `state/tools/tool-asks.json`: which question of the agenda belongs to which command of a tool with a login, and whether its yes was used. Hashes and the question's number only, never a command. A file that cannot be read is no question: the person is asked anew. */
+export const TOOL_ASKS_STATE = defineState({
+  name: 'tool-asks',
+  path: 'tool-asks.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({
+    format: z.literal(1),
+    asks: z
+      .array(
+        z.strictObject({
+          /** The command as the ferret gave it, and who and where. */
+          act: AskHash,
+          /** Exactly what was shown and a yes lets through: the command, where it acts and what its files held. */
+          identity: AskHash,
+          ask: z.string().regex(/^A[1-9][0-9]*$/u),
+          at: z.number().int().nonnegative(),
+          used: z.boolean(),
+        }),
+      )
+      .max(200),
+  }),
+  maxBytes: 128 * 1024,
+  onDamaged: { narrower: 'reads as no question: a yes given before counts for nothing and the person is asked anew' },
+});

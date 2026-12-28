@@ -12,6 +12,20 @@ export interface CheckedRun {
   readonly ferret: string;
   readonly program: string;
   readonly args: readonly string[];
+  /** Where the command runs: a file it names is read from here. */
+  readonly cwd?: string;
+}
+
+/**
+ * One file a command names (`-f`, `-k`), as it is now. `bound`: its whole text was read, it is shown whole, and a yes counts for exactly
+ * this text (it is read again at the next run, so another text is another question). Not bound (a folder, `-k`, an address, `-`, a file too
+ * large or unreadable): its content is not shown, and the yes is for once only.
+ */
+export interface FileFact {
+  readonly name: string;
+  readonly bound: boolean;
+  readonly text?: string;
+  readonly size?: number;
 }
 
 /** What a question is about: the command whole, what it does, where, and whether a yes that lasts is offered. */
@@ -21,7 +35,7 @@ export interface ToolQuestion {
   readonly kinds: readonly ActKind[];
   readonly words: string;
   readonly target: string | undefined;
-  readonly files: readonly string[];
+  readonly files: readonly FileFact[];
   readonly longer: boolean;
 }
 
@@ -42,6 +56,8 @@ export interface ToolActsPorts {
     readonly take: (call: ToolCall) => Promise<Grant | undefined>;
     readonly add: (grant: Grant) => Promise<boolean>;
   };
+  /** What the files the command names hold, read now: a file the person can be shown whole and a yes can be bound to, or one they cannot. */
+  readonly files: (run: CheckedRun, names: readonly string[]) => Promise<readonly FileFact[]>;
   readonly ask: (question: ToolQuestion) => Promise<ToolAnswer>;
   readonly nowMs: () => number;
   readonly newId: () => string;
@@ -77,21 +93,30 @@ export class ToolActsCheck {
     if ('refuse' in settled) return settled.refuse;
     if ('run' in settled) return undefined;
     const { kind } = settled.ask;
-    if (settled.ask.longer && target !== undefined) {
+    if (settled.ask.longer && target !== undefined && verdict.files.length === 0) {
       const used = await this.ports.grants.take({ ...who, kind, target });
       if (used !== undefined) return undefined;
     }
+    const files = await this.ports
+      .files(run, verdict.files)
+      .catch(() => verdict.files.map(name => ({ name, bound: false })));
     const answer = await this.ports.ask({
       run,
       kind,
       kinds: settled.ask.kinds,
       words: settled.ask.words,
       target,
-      files: verdict.files,
-      longer: settled.ask.longer,
+      files,
+      // A long yes is for a command, and a file is another content each time: where files stand, the yes is once, bound to this very content.
+      longer: settled.ask.longer && verdict.files.length === 0,
     });
     if ('no' in answer) return answer.no;
-    if (answer.yes === 'once' || target === undefined || !settled.ask.longer) return undefined;
+    // The question can stand for minutes: the rows are looked at AGAIN after the answer, and a newer word of the person (Off, or the install taken
+    // off) is what counts. The first no, to the yes that was just given.
+    const again = outcomeOf(verdict, this.ports.settings(run), who, target, [], this.ports.nowMs());
+    if ('refuse' in again) return again.refuse;
+    if (answer.yes === 'once' || target === undefined || !settled.ask.longer || verdict.files.length > 0)
+      return undefined;
     const grant = grantOf(
       this.ports.newId(),
       { ...who, kind, target },
