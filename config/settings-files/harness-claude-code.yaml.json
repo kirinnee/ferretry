@@ -1,0 +1,39 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "binary": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "channels": {
+        "type": "boolean"
+      },
+      "dangerousRmWaiver": {
+        "default": false,
+        "type": "boolean"
+      },
+      "hostHistory": {
+        "default": true,
+        "type": "boolean"
+      },
+      "permissionMode": {
+        "default": "skip",
+        "enum": ["auto", "skip"],
+        "type": "string"
+      },
+      "searchPaths": {
+        "default": [],
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "harness-claude-code.yaml",
+  "x-kind": "file"
+}

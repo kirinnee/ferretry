@@ -1,0 +1,1405 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "claude": {
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "format": "uri",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "default": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "defaultEffort": {
+                  "pattern": "^[a-z]{2,12}$",
+                  "type": "string"
+                },
+                "efforts": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[a-z]{2,12}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}$",
+                  "type": "string"
+                },
+                "label": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "noPrice": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "note": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ownContext": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "price": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheRead": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite1h": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite5m": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "input": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "introductory": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "until": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["until", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "longContext": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "above": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "cacheWrite": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": ["above", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "output": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "provider": {
+                      "enum": [
+                        "openai",
+                        "anthropic",
+                        "deepseek",
+                        "moonshot",
+                        "zai",
+                        "minimax",
+                        "alibaba",
+                        "google",
+                        "mistral",
+                        "xai"
+                      ],
+                      "type": "string"
+                    },
+                    "reasoning": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "source": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "verified": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["provider", "input", "output", "cacheRead", "source", "verified"],
+                  "type": "object"
+                },
+                "reasoning": {
+                  "type": "boolean"
+                },
+                "retires": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "suffix": {
+                  "pattern": "^\\[[a-z0-9]{1,8}\\]$",
+                  "type": "string"
+                },
+                "tier": {
+                  "enum": ["best", "balanced", "fast"],
+                  "type": "string"
+                }
+              },
+              "required": ["id", "label", "tier"],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "tiers": {
+            "additionalProperties": false,
+            "properties": {
+              "haiku": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "opus": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "sonnet": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "subagent": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": ["models"],
+        "type": "object"
+      },
+      "codex": {
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "format": "uri",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "default": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "defaultEffort": {
+                  "pattern": "^[a-z]{2,12}$",
+                  "type": "string"
+                },
+                "efforts": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[a-z]{2,12}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}$",
+                  "type": "string"
+                },
+                "label": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "noPrice": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "note": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ownContext": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "price": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheRead": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite1h": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite5m": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "input": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "introductory": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "until": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["until", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "longContext": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "above": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "cacheWrite": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": ["above", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "output": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "provider": {
+                      "enum": [
+                        "openai",
+                        "anthropic",
+                        "deepseek",
+                        "moonshot",
+                        "zai",
+                        "minimax",
+                        "alibaba",
+                        "google",
+                        "mistral",
+                        "xai"
+                      ],
+                      "type": "string"
+                    },
+                    "reasoning": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "source": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "verified": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["provider", "input", "output", "cacheRead", "source", "verified"],
+                  "type": "object"
+                },
+                "reasoning": {
+                  "type": "boolean"
+                },
+                "retires": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "suffix": {
+                  "pattern": "^\\[[a-z0-9]{1,8}\\]$",
+                  "type": "string"
+                },
+                "tier": {
+                  "enum": ["best", "balanced", "fast"],
+                  "type": "string"
+                }
+              },
+              "required": ["id", "label", "tier"],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "tiers": {
+            "additionalProperties": false,
+            "properties": {
+              "haiku": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "opus": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "sonnet": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "subagent": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": ["models"],
+        "type": "object"
+      },
+      "copilot": {
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "format": "uri",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "default": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "defaultEffort": {
+                  "pattern": "^[a-z]{2,12}$",
+                  "type": "string"
+                },
+                "efforts": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[a-z]{2,12}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}$",
+                  "type": "string"
+                },
+                "label": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "noPrice": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "note": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ownContext": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "price": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheRead": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite1h": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite5m": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "input": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "introductory": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "until": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["until", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "longContext": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "above": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "cacheWrite": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": ["above", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "output": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "provider": {
+                      "enum": [
+                        "openai",
+                        "anthropic",
+                        "deepseek",
+                        "moonshot",
+                        "zai",
+                        "minimax",
+                        "alibaba",
+                        "google",
+                        "mistral",
+                        "xai"
+                      ],
+                      "type": "string"
+                    },
+                    "reasoning": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "source": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "verified": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["provider", "input", "output", "cacheRead", "source", "verified"],
+                  "type": "object"
+                },
+                "reasoning": {
+                  "type": "boolean"
+                },
+                "retires": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "suffix": {
+                  "pattern": "^\\[[a-z0-9]{1,8}\\]$",
+                  "type": "string"
+                },
+                "tier": {
+                  "enum": ["best", "balanced", "fast"],
+                  "type": "string"
+                }
+              },
+              "required": ["id", "label", "tier"],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "tiers": {
+            "additionalProperties": false,
+            "properties": {
+              "haiku": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "opus": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "sonnet": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "subagent": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": ["models"],
+        "type": "object"
+      },
+      "customIds": {
+        "default": false,
+        "type": "boolean"
+      },
+      "detect": {
+        "enum": ["ollama"],
+        "type": "string"
+      },
+      "docs": {
+        "format": "uri",
+        "type": "string"
+      },
+      "gemini": {
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "format": "uri",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "default": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "defaultEffort": {
+                  "pattern": "^[a-z]{2,12}$",
+                  "type": "string"
+                },
+                "efforts": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[a-z]{2,12}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}$",
+                  "type": "string"
+                },
+                "label": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "noPrice": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "note": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ownContext": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "price": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheRead": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite1h": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite5m": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "input": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "introductory": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "until": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["until", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "longContext": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "above": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "cacheWrite": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": ["above", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "output": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "provider": {
+                      "enum": [
+                        "openai",
+                        "anthropic",
+                        "deepseek",
+                        "moonshot",
+                        "zai",
+                        "minimax",
+                        "alibaba",
+                        "google",
+                        "mistral",
+                        "xai"
+                      ],
+                      "type": "string"
+                    },
+                    "reasoning": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "source": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "verified": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["provider", "input", "output", "cacheRead", "source", "verified"],
+                  "type": "object"
+                },
+                "reasoning": {
+                  "type": "boolean"
+                },
+                "retires": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "suffix": {
+                  "pattern": "^\\[[a-z0-9]{1,8}\\]$",
+                  "type": "string"
+                },
+                "tier": {
+                  "enum": ["best", "balanced", "fast"],
+                  "type": "string"
+                }
+              },
+              "required": ["id", "label", "tier"],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "tiers": {
+            "additionalProperties": false,
+            "properties": {
+              "haiku": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "opus": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "sonnet": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "subagent": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": ["models"],
+        "type": "object"
+      },
+      "kiro": {
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "format": "uri",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "default": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "defaultEffort": {
+                  "pattern": "^[a-z]{2,12}$",
+                  "type": "string"
+                },
+                "efforts": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[a-z]{2,12}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}$",
+                  "type": "string"
+                },
+                "label": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "noPrice": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "note": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ownContext": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "price": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheRead": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite1h": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite5m": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "input": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "introductory": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "until": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["until", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "longContext": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "above": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "cacheWrite": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": ["above", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "output": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "provider": {
+                      "enum": [
+                        "openai",
+                        "anthropic",
+                        "deepseek",
+                        "moonshot",
+                        "zai",
+                        "minimax",
+                        "alibaba",
+                        "google",
+                        "mistral",
+                        "xai"
+                      ],
+                      "type": "string"
+                    },
+                    "reasoning": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "source": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "verified": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["provider", "input", "output", "cacheRead", "source", "verified"],
+                  "type": "object"
+                },
+                "reasoning": {
+                  "type": "boolean"
+                },
+                "retires": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "suffix": {
+                  "pattern": "^\\[[a-z0-9]{1,8}\\]$",
+                  "type": "string"
+                },
+                "tier": {
+                  "enum": ["best", "balanced", "fast"],
+                  "type": "string"
+                }
+              },
+              "required": ["id", "label", "tier"],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "tiers": {
+            "additionalProperties": false,
+            "properties": {
+              "haiku": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "opus": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "sonnet": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "subagent": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": ["models"],
+        "type": "object"
+      },
+      "label": {
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string"
+      },
+      "opencode": {
+        "additionalProperties": false,
+        "properties": {
+          "docs": {
+            "format": "uri",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "default": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "defaultEffort": {
+                  "pattern": "^[a-z]{2,12}$",
+                  "type": "string"
+                },
+                "efforts": {
+                  "default": [],
+                  "items": {
+                    "pattern": "^[a-z]{2,12}$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}$",
+                  "type": "string"
+                },
+                "label": {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "noPrice": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "note": {
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ownContext": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000000,
+                  "type": "integer"
+                },
+                "price": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cacheRead": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite1h": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "cacheWrite5m": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "input": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "introductory": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "until": {
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["until", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "longContext": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "above": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "cacheRead": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "cacheWrite": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "input": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "output": {
+                          "maximum": 10000,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "required": ["above", "input", "output", "cacheRead"],
+                      "type": "object"
+                    },
+                    "output": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "provider": {
+                      "enum": [
+                        "openai",
+                        "anthropic",
+                        "deepseek",
+                        "moonshot",
+                        "zai",
+                        "minimax",
+                        "alibaba",
+                        "google",
+                        "mistral",
+                        "xai"
+                      ],
+                      "type": "string"
+                    },
+                    "reasoning": {
+                      "maximum": 10000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "source": {
+                      "format": "uri",
+                      "type": "string"
+                    },
+                    "verified": {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["provider", "input", "output", "cacheRead", "source", "verified"],
+                  "type": "object"
+                },
+                "reasoning": {
+                  "type": "boolean"
+                },
+                "retires": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                "suffix": {
+                  "pattern": "^\\[[a-z0-9]{1,8}\\]$",
+                  "type": "string"
+                },
+                "tier": {
+                  "enum": ["best", "balanced", "fast"],
+                  "type": "string"
+                }
+              },
+              "required": ["id", "label", "tier"],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "tiers": {
+            "additionalProperties": false,
+            "properties": {
+              "haiku": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "opus": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "sonnet": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              },
+              "subagent": {
+                "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\\[[a-z0-9]{1,8}\\])?$",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": ["models"],
+        "type": "object"
+      },
+      "unverified": {
+        "default": [],
+        "items": {
+          "maxLength": 600,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "verified": {
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "type": "string"
+      }
+    },
+    "required": ["label", "docs", "verified"],
+    "type": "object"
+  },
+  "x-id": "models",
+  "x-kind": "collection",
+  "x-name": "^[a-z0-9][a-z0-9-]*$"
+}

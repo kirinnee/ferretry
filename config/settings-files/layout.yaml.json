@@ -1,0 +1,198 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "layout": {
+        "default": "default",
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "type": "string"
+      },
+      "overrides": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "composer.tools": {
+            "items": {
+              "maxLength": 80,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "density": {
+            "enum": ["compact", "comfortable"],
+            "type": "string"
+          },
+          "nav": {
+            "additionalProperties": false,
+            "properties": {
+              "hidden": {
+                "items": {
+                  "maxLength": 80,
+                  "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                  "type": "string"
+                },
+                "maxItems": 24,
+                "type": "array"
+              },
+              "items": {
+                "items": {
+                  "maxLength": 80,
+                  "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                  "type": "string"
+                },
+                "maxItems": 24,
+                "type": "array"
+              },
+              "labels": {
+                "enum": ["icons", "words"],
+                "type": "string"
+              },
+              "side": {
+                "enum": ["left", "bottom"],
+                "type": "string"
+              },
+              "style": {
+                "enum": ["rail", "list", "dock"],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "panels": {
+            "additionalProperties": {
+              "items": {
+                "maxLength": 80,
+                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                "type": "string"
+              },
+              "maxItems": 24,
+              "type": "array"
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "phone": {
+            "additionalProperties": false,
+            "properties": {
+              "density": {
+                "enum": ["compact", "comfortable"],
+                "type": "string"
+              },
+              "nav": {
+                "additionalProperties": false,
+                "properties": {
+                  "hidden": {
+                    "items": {
+                      "maxLength": 80,
+                      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 24,
+                    "type": "array"
+                  },
+                  "items": {
+                    "items": {
+                      "maxLength": 80,
+                      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                      "type": "string"
+                    },
+                    "maxItems": 24,
+                    "type": "array"
+                  },
+                  "labels": {
+                    "enum": ["icons", "words"],
+                    "type": "string"
+                  },
+                  "side": {
+                    "enum": ["left", "bottom"],
+                    "type": "string"
+                  },
+                  "style": {
+                    "enum": ["rail", "list", "dock"],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "side": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "enum": ["left", "right"],
+                    "type": "string"
+                  },
+                  "holds": {
+                    "maxLength": 80,
+                    "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                    "type": "string"
+                  },
+                  "show": {
+                    "enum": ["never", "wide-only", "always"],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "top": {
+                "items": {
+                  "maxLength": 80,
+                  "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "side": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "enum": ["left", "right"],
+                "type": "string"
+              },
+              "holds": {
+                "maxLength": 80,
+                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                "type": "string"
+              },
+              "show": {
+                "enum": ["never", "wide-only", "always"],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "top": {
+            "items": {
+              "maxLength": 80,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "theme": {
+        "default": "default",
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "layout.yaml",
+  "x-kind": "file"
+}

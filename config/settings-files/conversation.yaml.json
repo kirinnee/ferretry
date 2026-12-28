@@ -1,0 +1,19 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "keepInSync": {
+        "default": true,
+        "type": "boolean"
+      },
+      "mcpApps": {
+        "description": "Ignored. Screen approval is per MCP server.",
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "conversation.yaml",
+  "x-kind": "file"
+}

@@ -1,0 +1,76 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "channel": {
+        "enum": ["default", "typed", "protocol"],
+        "type": "string"
+      },
+      "clonedFromKey": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "compactAt": {
+        "anyOf": [
+          {
+            "const": "auto",
+            "type": "string"
+          },
+          {
+            "maximum": 9007199254740991,
+            "minimum": 100000,
+            "type": "integer"
+          }
+        ]
+      },
+      "disabled": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "until": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "harness": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "label": {
+        "maxLength": 60,
+        "minLength": 1,
+        "type": "string"
+      },
+      "login": {
+        "maxLength": 64,
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "type": "string"
+      },
+      "namedByOwner": {
+        "const": true,
+        "type": "boolean"
+      },
+      "profile": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "shell": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": ["login", "profile"],
+    "type": "object"
+  },
+  "x-id": "runtimes",
+  "x-kind": "collection",
+  "x-name": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+}

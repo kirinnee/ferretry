@@ -1,0 +1,25 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "permissions": {
+        "default": "default",
+        "enum": ["default", "ask", "allow-once"],
+        "type": "string"
+      },
+      "resumeCutTurn": {
+        "default": "auto",
+        "enum": ["auto", "always", "never"],
+        "type": "string"
+      },
+      "showApps": {
+        "default": true,
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "harness-ferretry.yaml",
+  "x-kind": "file"
+}
