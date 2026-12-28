@@ -107,7 +107,7 @@ export function connectFor(ports: ConnectPorts): Connect {
     linkMode: fresh.linkMode.linkMode,
     medianRttMs: fresh.linkMode.medianRttMs,
     subscribe: fresh.linkMode.subscribe,
-    carrierKind: () => fresh.stats.read().carrier,
+    carrierKind: daemonId => fresh.stats.read(daemonId).carrier,
   };
   built.set(ports, { connect: fresh, withdrawLinkMode: publishLinkMode(published) });
   connect = fresh;

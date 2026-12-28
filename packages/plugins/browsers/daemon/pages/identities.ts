@@ -133,6 +133,17 @@ export class IdentityBrowsers implements BrowserSubsystem {
     };
   }
 
+  setViewerPace(sessionId: string, viewer: ViewerRef, castMs: number): void {
+    const screen = this.screens.get(viewer.id);
+    if (screen === undefined || screen.sessionId !== sessionId || screen.caller !== viewer.caller) return;
+    screen.castMs = castMs;
+    this.serviceOf(screen.identity).setViewerPace(
+      sessionId,
+      { id: screen.attached.viewerId, caller: screen.caller },
+      castMs,
+    );
+  }
+
   async dispatchHumanInput(
     sessionId: string,
     input: BrowserInputEvent,
@@ -450,6 +461,12 @@ export class IdentityBrowsers implements BrowserSubsystem {
       screen.attached = next;
       screen.identity = identity;
       previous.detach();
+      if (screen.castMs !== undefined)
+        this.serviceOf(identity).setViewerPace(
+          screen.sessionId,
+          { id: next.viewerId, caller: screen.caller },
+          screen.castMs,
+        );
     });
     screen.moving = move.catch(() => undefined);
     await move;
@@ -496,5 +513,7 @@ interface Screen {
   readonly onTerminal: (signal: ViewerTerminalSignal) => void;
   readonly onPictureStopped: ((pageId: string) => void) | undefined;
   readonly caller: string;
+  /** The time between pictures the screen wishes its page's cast to keep: kept here too, so a screen that moves to another identity's Chrome brings it. */
+  castMs?: number | undefined;
   moving: Promise<void>;
 }

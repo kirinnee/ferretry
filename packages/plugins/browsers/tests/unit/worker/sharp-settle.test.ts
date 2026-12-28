@@ -18,7 +18,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function rig(guarded = false, scale = 2) {
+function rig(guarded = false, scale = 2, spacing = 0) {
   let alive = true;
   const clock = { now: 1000 };
   const shots: ReturnType<typeof deferred>[] = [];
@@ -32,6 +32,7 @@ function rig(guarded = false, scale = 2) {
     alive: () => alive,
     guarded: () => guarded,
     scale: () => scale,
+    spacing: () => spacing,
     native: () => {
       const d = deferred();
       natives.push(d);
@@ -139,6 +140,22 @@ describe('one cast frame state machine', () => {
     expect(r.sends.map(each => each.pixels)).toEqual(['A', 'B', 'sharp B']);
     expect(r.shots).toHaveLength(2);
     expect(r.timers.size).toBe(0);
+  });
+
+  it('waits two frames of the pace before it sharpens a page that moves slowly, never less than the quiet it always waited', async () => {
+    // Arrange: frames 200 ms apart (a viewer that saves data), and 20 ms apart in the ordinary rig
+    const slow = rig(false, 2, 200);
+    await slow.native('A');
+    await slow.native('B');
+    // Act + Assert: not after 150 ms, which would be between two frames of a page that is still moving
+    expect(() => slow.fire(SHARP_SETTLE_MS)).toThrow();
+    slow.fire(400);
+    await slow.shot('sharp B');
+    expect(slow.shots).toHaveLength(1);
+    const quick = rig(false, 2, 20);
+    await quick.native('A');
+    quick.fire(SHARP_SETTLE_MS);
+    expect(quick.shots).toHaveLength(1);
   });
 
   it('reconciles A -> sharp B -> A even when the held native A equals the previous A', async () => {

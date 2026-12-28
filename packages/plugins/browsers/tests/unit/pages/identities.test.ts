@@ -533,4 +533,54 @@ describe('identity browsers — one Chrome per identity behind the one surface',
     attachment.detach();
     should(tabsOf('work').casts.get(work.id)?.size ?? 0).equal(0);
   });
+
+  it('should tell the page a screen shows how often it wishes pictures, carry the wish to the page it moves to, and hear nobody else', async () => {
+    // Arrange — two pages in two identities, the screen starts on the agent's
+    const { pages, tabsOf } = world();
+    const work = await pages.openPage('s1', 'work', { identity: 'work' });
+    const home = await pages.openPage('s1', 'home', { identity: 'agent' });
+    const attachment = await pages.attachViewer(
+      's1',
+      () => undefined,
+      () => undefined,
+      'admin',
+    );
+    const viewer = { id: attachment.viewerId, caller: 'admin' };
+
+    // Act — its wish; another caller's; another session's; a screen nobody holds
+    pages.setViewerPace('s1', viewer, 34);
+    pages.setViewerPace('s1', { ...viewer, caller: 'other' }, 200);
+    pages.setViewerPace('s2', viewer, 200);
+    pages.setViewerPace('s1', { id: 'nobody', caller: 'admin' }, 200);
+
+    // Assert — only the page it is on heard it, once
+    should(tabsOf('agent').paces).deepEqual([{ pageId: home.id, castMs: 34 }]);
+
+    // Act — it moves to the other identity's Chrome
+    await pages.act('s1', { action: 'activate-page', pageId: work.id }, { viewer });
+
+    // Assert — the page it moved to hears the same wish
+    should(tabsOf('work').paces).deepEqual([{ pageId: work.id, castMs: 34 }]);
+    attachment.detach();
+  });
+
+  it('should hear no wish from a screen whose Chrome is gone', async () => {
+    // Arrange
+    const { pages, tabsOf } = world();
+    const home = await pages.openPage('s1', 'home', { identity: 'agent' });
+    const attachment = await pages.attachViewer(
+      's1',
+      () => undefined,
+      () => undefined,
+      'admin',
+    );
+
+    // Act
+    await pages.closeIdentity('agent');
+    pages.setViewerPace('s1', { id: attachment.viewerId, caller: 'admin' }, 34);
+
+    // Assert
+    should(tabsOf('agent').paces).deepEqual([]);
+    should(home.id).be.a.String();
+  });
 });

@@ -544,3 +544,27 @@ sentence and **never falls back to this one** (that would make a second copy of 
   and the sign-in window does not open for a remote identity.
 - **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the
   next launch refuses naming the machine.
+
+## Picture in Browser: how often a page is drawn
+
+Settings › This device › **Picture in Browser** is one choice per device: **Automatic**, **Sharp**, **Smooth** or **Save data**. The
+screen, not the daemon, knows the live way (direct, WebRTC, tunnel or relay) of the machine the tab belongs to, so it decides the
+number and sends it as one small message on its own display stream (`{"picture":"smooth","fps":30}`), again whenever the choice or the
+way changes. The daemon says it understands the message (`{"pictureWish":1}`, right behind its hello) and only then is it sent: an older
+daemon is never sent it, an older screen ignores the frame.
+
+| Choice    | While the page moves                                              |
+| --------- | ----------------------------------------------------------------- |
+| Automatic | 15 a second, fewer while the way cannot take them                 |
+| Sharp     | 15 a second                                                       |
+| Smooth    | up to 30 a second at home (a direct or WebRTC way), 15 on the way |
+| Save data | 5 a second                                                        |
+
+- **The daemon bounds the number** from 5 to 30 and keeps its own measure: a way that cannot take a picture for 200 ms (or drops one)
+  slows **that viewer** to 5 a second for two quiet seconds. Frames are replaced, never queued, and nobody else is held.
+- **A page's cast follows its quickest viewer** (`stream/cast-pace.ts`): the time between pictures is the smallest of what its viewers
+  wish (a viewer that asked for nothing counts at the ordinary 15 a second and is held to it), changed at most once a second. A
+  viewer that leaves, or moves to another page, takes its wish along.
+- **Every choice ends with one crisp picture** (JPEG quality 80, against 50 while the page moves) after the page stood still for
+  150 ms. A page with a masked secret field is drawn as before.
+- Not measured on a small computer.
