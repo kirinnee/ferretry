@@ -1,12 +1,12 @@
-import { Button, ExternalLink } from '@ferretry/app/ui';
+import { Button, ExternalLink, TextLink } from '@ferretry/app/ui';
 import { type ReactNode, useMemo, useState } from 'react';
 import { VisibleRuns } from '../diff/visible-text.tsx';
 import { type Block, type Inline, parseVisible, visibleText } from './prose-model.ts';
 
 /**
  * GitHub text, drawn inert (E4). It is built only from the tree `parseProse` makes, as React elements: there is no
- * `dangerouslySetInnerHTML`, no `<img>`, no script, no raw tag (React escapes the text), and a link is the app's one `ExternalLink`
- * (a new tab, or wherever the "Open links in" setting says; never a Ferretry reference), and a hidden control character
+ * `dangerouslySetInnerHTML`, no `<img>`, no script, no raw tag (React escapes the text), and a link is the app's one `TextLink`
+ * (a new tab, or wherever the "Open links in" setting says; our own page for a pull request, run or issue of the same project; never a Ferretry reference), and a hidden control character
  * (a bidi override, a zero-width mark) is drawn as a visible chip, never passed on.
  *
  * An image is drawn as "image: <alt>" with a link to where the text lives on GitHub (`sourceUrl`), because opening a
@@ -36,9 +36,9 @@ function drawInline(nodes: readonly Inline[], sourceUrl: string, key = ''): Reac
         const label = node.children.map(child => (child.kind === 'text' ? child.text : '')).join('');
         return (
           <span key={id}>
-            <ExternalLink data-gh-link="" href={node.href} title={node.href}>
+            <TextLink data-gh-link="" href={node.href} title={node.href}>
               {drawInline(node.children, sourceUrl, `${id}.`)}
-            </ExternalLink>
+            </TextLink>
             {label === node.href ? null : (
               <>
                 {' '}

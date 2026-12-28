@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { displayCallsign } from '../../../app/lib/callsign.ts';
 import { type DaemonId, THIS_MACHINE, pairingKey } from '../../../app/lib/machine.ts';
 import { navigateTo } from '../../../app/lib/navigate.ts';
-import { agendaAskPath, boardTaskPath, taskPagePath, ferretPath } from '../../../app/lib/paths.ts';
+import { agendaAskPath, taskBesidePath, taskOfPath, taskPagePath, ferretPath } from '../../../app/lib/paths.ts';
 import { plainPreview } from '../../../app/lib/plain-label.ts';
 import { compareReleaseVersions } from '../../../app/lib/release-order.ts';
 
@@ -86,13 +86,25 @@ describe('agendaAskPath', () => {
 });
 
 describe('card and lanes paths', () => {
-  it('open a card on the board, a card on its own page, and a project lanes editor', () => {
+  it('open a task on its own page, on the named machine or the one the address is on', () => {
     setBrowser('location', { pathname: '/d/box/board' });
-    expect(boardTaskPath(undefined, 'F 12')).toBe('/d/box/board/F%2012');
-    // A named machine wins over the address bar: a link for another machine's task goes to that machine.
-    expect(boardTaskPath(undefined, 'F12', 'other box')).toBe('/d/other%20box/board/F12');
     expect(taskPagePath('F 12')).toBe('/d/box/task/F%2012');
-    expect(taskPagePath('F12', 'other')).toBe('/d/other/task/F12');
+    // A named machine wins over the address bar: a link for another machine's task goes to that machine.
+    expect(taskPagePath('F12', 'other box')).toBe('/d/other%20box/task/F12');
+  });
+
+  it('open a task beside its ferret’s chat, and on its own page where no machine is in the address', () => {
+    setBrowser('location', { pathname: '/d/my%20box/board' });
+    expect(taskBesidePath('F12', 'ms 98')).toBe('/d/my%20box/ferrets/ms%2098/chat?task=F12');
+    setBrowser('location', { pathname: '/' });
+    expect(taskBesidePath('F12', 'ms98')).toBe('/task/F12');
+  });
+
+  it('know a task’s own address from every other one', () => {
+    expect(taskOfPath('/d/my%20box/task/F12')).toEqual({ daemon: 'my box', task: 'F12' });
+    expect(taskOfPath('/d/box/task/f12')).toEqual({ daemon: 'box', task: 'F12' });
+    for (const other of ['/d/box/board', '/d/box/task/nope', '/d/box/task/F12/more', '/task/F12', '/d/box/board/F12'])
+      expect(taskOfPath(other)).toBeUndefined();
   });
 });
 

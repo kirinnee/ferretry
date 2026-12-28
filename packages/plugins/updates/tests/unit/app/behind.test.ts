@@ -98,7 +98,7 @@ describe('the line under "Running …" (never "up to date" for a latest nobody c
   });
   test('a daemon that has never checked says so instead of "up to date"', () => {
     const sentence = headlineSentence(view({ available: false, check: { state: 'never' } }));
-    expect(sentence).toBe('This daemon has not checked for a newer release yet.');
+    expect(sentence).toBe('This computer has not looked for a newer version yet.');
     expect(sentence).not.toContain('up to date');
   });
   test('a failed check with no earlier answer says the check failed and why', () => {

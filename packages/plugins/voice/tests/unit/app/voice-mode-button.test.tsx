@@ -91,6 +91,8 @@ describe('the Voice mode button', () => {
     expect(calls).toEqual([
       FERRET_READ,
       'GET /v1/voice/engine',
+      // How fast the reply is spoken, for the button beside Mute (`reply-speed-control.tsx`).
+      'GET /v1/config/file',
       'GET /v1/voice/engine',
       'GET /v1/voice/reply-voice',
       'POST /v1/voice/warm',
@@ -107,7 +109,8 @@ describe('the Voice mode button', () => {
 
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {
     const { calls, store } = await press(async () => view());
-    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
+    // The last one is the speed button's, once the call is on.
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'GET /v1/config/file']);
     expect(store.get('ferret-1')).toEqual({
       active: true,
       machine: 'desk',
@@ -238,7 +241,8 @@ describe('the Voice mode button', () => {
     const withdraw = publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
     try {
       const { calls, store } = await press(async () => view());
-      expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine']);
+      // The last one is the speed button's, once the call is on.
+      expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'GET /v1/config/file']);
       expect(store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
     } finally {
       withdraw();

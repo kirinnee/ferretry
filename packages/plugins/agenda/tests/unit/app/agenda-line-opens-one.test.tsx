@@ -56,7 +56,7 @@ describe('the agenda number, one press', () => {
   it('opens the item at once when exactly ONE item needs the owner, and says so', async () => {
     const root = await mountLine([mine(1)]);
     const button = root.querySelector('[data-agenda-line]');
-    expect(button?.getAttribute('aria-label'), 'the name says what a press does').toContain('1 needs you, open it');
+    expect(button?.getAttribute('aria-label'), 'the name says what a press does').toContain('1 waits for you, open it');
     expect(button?.hasAttribute('aria-haspopup'), 'it opens no list').toBe(false);
     await press(root);
     await spin();
@@ -108,7 +108,7 @@ describe('the agenda number, one press', () => {
     expect(window.location.pathname, 'the item stays open: nothing else moves').toBe(where);
     expect(root.querySelector('[data-agenda-drawer]'), 'no list springs open').toBeNull();
     expect(root.querySelector('[data-agenda-line]')?.getAttribute('aria-label'), 'only the number changes').toContain(
-      '2 need you',
+      '2 wait for you',
     );
   });
 });

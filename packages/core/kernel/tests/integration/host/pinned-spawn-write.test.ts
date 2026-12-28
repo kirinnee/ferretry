@@ -24,7 +24,11 @@ afterEach(async () => {
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
-async function fixture(access: 'read' | 'write' | 'undetermined', readOnlySpawn?: readonly ReadOnlySpawnEntry[]) {
+async function fixture(
+  access: 'read' | 'write' | 'undetermined',
+  readOnlySpawn?: readonly ReadOnlySpawnEntry[],
+  through: (base: SpawnPort) => SpawnPort = base => base,
+) {
   const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-pin-write-`));
   parents.push(parent);
   const home = `${parent}/home`;
@@ -55,7 +59,7 @@ async function fixture(access: 'read' | 'write' | 'undetermined', readOnlySpawn?
   const spawn = restrictSpawn(
     'ferrets',
     ['sh', 'cat', 'git'],
-    bunSpawn({ PATH: process.env.PATH ?? '', HOME: home }),
+    through(bunSpawn({ PATH: process.env.PATH ?? '', HOME: home })),
     undefined,
     pins,
     undefined,
@@ -383,6 +387,48 @@ describe('SEC-K1: a pinned program needs the root’s write authority', () => {
         stdout: 'original\n',
       });
       expect(await readdir(f.folder)).toEqual(['kept.txt']);
+    } finally {
+      await f.held.close();
+    }
+  });
+
+  test('the config listing itself runs once, judged: the caller reads the judged bytes, and a refusal stays a refusal', async () => {
+    const started: (readonly string[])[] = [];
+    const f = await fixture('read', WORKTREE_GIT_READS, base => ({
+      ...base,
+      runBytes: async (program, args, options) => {
+        started.push(args);
+        return await base.runBytes(program, args, options);
+      },
+    }));
+    const setup = bunSpawn({ PATH: process.env.PATH ?? '', HOME: `${f.parent}/home` });
+    const git = async (...args: string[]) => {
+      expect((await setup.run('git', args, { cwd: f.folder as FencedPath })).exitCode).toBe(0);
+    };
+    const list = async (maxStdoutBytes?: number) =>
+      await f.spawn.runBytes(
+        'git',
+        [...HARDENED_GIT_ARGUMENTS, 'config', '--list', '--includes', '--name-only', '-z'],
+        { cwd: f.held.policyCwd, env: gitEnv, ...(maxStdoutBytes === undefined ? {} : { maxStdoutBytes }) },
+      );
+    try {
+      await git('init', '-b', 'main');
+      await git('config', 'filter.x.clean', 'cat');
+      const keys = new TextDecoder().decode((await list()).stdout).split('\0');
+      expect(keys).toContain('filter.x.clean');
+      expect(started).toHaveLength(1);
+      expect(started[0]?.slice(0, 2)).toEqual(['-c', 'safe.bareRepository=explicit']);
+      // A caller that asked for less gets its own, smaller answer after the check.
+      expect((await list(8)).stdoutTruncated).toBe(true);
+      expect(started).toHaveLength(3);
+      // Every other question is still judged by a listing of its own.
+      await f.spawn.runBytes('git', [...HARDENED_GIT_ARGUMENTS, 'rev-parse', '--is-inside-work-tree'], {
+        cwd: f.held.policyCwd,
+        env: gitEnv,
+      });
+      expect(started).toHaveLength(5);
+      await git('config', 'filter.a b.clean', 'cat');
+      await expect(list()).rejects.toMatchObject({ name: 'PermissionError' });
     } finally {
       await f.held.close();
     }
