@@ -15,3 +15,12 @@ export const askNumberFacts = (
   // A row that needs the owner says so once: its own state word is that sentence.
   return { ...(needsYou ? {} : { stands: rowState(row, from).words }), needsYou };
 };
+
+/**
+ * THE SAME FOR A REQUEST ROW. A Request in the open list waits on the owner whatever its kind, so its card says so in the one sentence the
+ * ordinary rows use; a notice-kind Request would otherwise read "To read … Needs you: No" while it sits under "Requests". One the owner
+ * put off (resting) says where it stands like any other row.
+ */
+export const requestNumberFacts = (
+  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs'>,
+): ItemNumberFacts => (row.state === 'open' && row.waiting === 'owner' ? { needsYou: true } : askNumberFacts(row));
