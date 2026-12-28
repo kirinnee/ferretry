@@ -37,6 +37,7 @@ describe('GET /v1/tools/search', () => {
     },
     async () => [],
     {} as never,
+    {} as never,
   );
   const route = routes['GET /v1/tools/search'];
 

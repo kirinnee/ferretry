@@ -11,6 +11,9 @@ import { defineState } from '@ferretry/kernel/contract';
 import {
   TOOL_INSTALLS_CONFIG,
   TOOLS_APPROVALS_STATE,
+  TOOL_ASKS_STATE,
+  TOOL_GRANTS_STATE,
+  TOOL_NOTICES_STATE,
   TOOLS_BUILDS_STATE,
   TOOLS_PACKAGES_STATE,
   CHANNEL_HOST,
@@ -197,6 +200,37 @@ export default definePlugin({
         guard: TEXT,
         naturallyIdempotent: STORED,
       }),
+      // A person's rows for a tool with a login, and its yes that lasts (point 129). A ferret never reads the cluster addresses in them,
+      // changes a row or takes another's yes back: it asks on the agenda, and the owner's answer is the yes.
+      route('GET /v1/tools/acts', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: {
+          none: 'row names and settings, and the words of a yes that lasts (which cluster and namespace); never a secret value',
+        },
+      }),
+      route('POST /v1/tools/acts', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-acts'),
+        guard: TEXT,
+        naturallyIdempotent:
+          'the row is named with its new value, so a repeat leaves the same file; a looser value is held for the owner',
+      }),
+      route('POST /v1/tools/acts/take-back', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-acts-take-back'),
+        guard: TEXT,
+        naturallyIdempotent: 'taking back a yes that is already gone changes nothing',
+      }),
       route('DELETE /v1/tools/installs/:tool/:install', {
         minimum: 'operator',
         caller: 'person',
@@ -330,6 +364,9 @@ export default definePlugin({
       TOOLS_SEARCH_STATE,
       TOOLS_BUILDS_STATE,
       TOOLS_APPROVALS_STATE,
+      TOOL_ASKS_STATE,
+      TOOL_GRANTS_STATE,
+      TOOL_NOTICES_STATE,
       TOOL_AUTHORING_SKILLS,
     ],
     config: [TOOL_INSTALLS_CONFIG],

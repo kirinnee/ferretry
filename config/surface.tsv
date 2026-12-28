@@ -2406,6 +2406,7 @@ route	GET /v1/tidy/worktrees/:project
 route	GET /v1/tools
 route	GET /v1/tools/:tool
 route	GET /v1/tools/:tool/package
+route	GET /v1/tools/acts
 route	GET /v1/tools/needs
 route	GET /v1/tools/search
 route	GET /v1/tools/update-offer
@@ -2843,6 +2844,8 @@ route	POST /v1/terminals/close-finished
 route	POST /v1/tidy/close
 route	POST /v1/tidy/plan
 route	POST /v1/tidy/worktrees/:project/clean-merged
+route	POST /v1/tools/acts
+route	POST /v1/tools/acts/take-back
 route	POST /v1/tools/installs
 route	POST /v1/tools/need
 route	POST /v1/tools/run

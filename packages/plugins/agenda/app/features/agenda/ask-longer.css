@@ -1,0 +1,34 @@
+/* "Allow for longer": the group's one button, then (pressed) a row for whom, a row for how long, and ONE button carrying the whole sentence.
+   44px high everywhere, wraps on a phone, the sentence is never cut. */
+.fy-ask-longer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-ask-longer__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-ask-longer__row {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fy-ask-longer__word.kt-btn {
+  min-height: 44px;
+}
+.fy-ask-longer__go.kt-btn {
+  min-height: 44px;
+  height: auto;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

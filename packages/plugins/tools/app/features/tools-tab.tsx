@@ -24,6 +24,7 @@ import {
   unseenAsks,
 } from '../lib/tools-model.ts';
 import { Row } from './tool-row.tsx';
+import { ToolActs } from './tool-acts.tsx';
 import { ToolUpdates } from './tool-updates.tsx';
 import { useTools } from './use-tools.ts';
 
@@ -305,6 +306,8 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
           ))}
         </SettingGroup>
       )}
+
+      <ToolActs client={client} project={project.id} />
 
       <ToolUpdates
         client={client}

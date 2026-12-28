@@ -8,6 +8,7 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { InstallNameSchema, SecretNameSchema, ToolNameSchema } from './package.ts';
+import { ToolActsSchema } from './tool-acts/rows.ts';
 
 export const SIGN_IN_STATES = ['needed', 'ok', 'skipped'] as const;
 export const SignInStateSchema = z.enum(SIGN_IN_STATES);
@@ -35,6 +36,8 @@ export const ToolInstallSchema = z.strictObject({
   /** Needed until the person signs in or skips; a tool with nothing to sign in to starts `ok`. */
   signIn: SignInStateSchema,
   addedAt: InstantSchema,
+  /** What a person chose for each kind of act of a tool with a login (kubectl, aws, …); absent rows stand at their start (point 129). */
+  acts: ToolActsSchema.optional(),
   signedInAt: InstantSchema.optional(),
   /** Absent on a person’s install. Only the named registry item may replace or remove its own install. */
   registry: RegistryOwnershipSchema.optional(),

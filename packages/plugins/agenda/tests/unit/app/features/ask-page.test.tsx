@@ -376,6 +376,36 @@ describe('answering an ask', () => {
     expect(able.map(b => b.textContent)).toEqual([]);
   });
 
+  it('a tool question of many options: the group opens in the item, and the last press answers the option’s own label', async () => {
+    const words = [
+      ['this gardener', '3 times'],
+      ['this gardener', '1 hour'],
+      ['this yard', '3 times'],
+      ['this yard', '1 hour'],
+    ] as const;
+    const options = [
+      { label: 'Allow once' },
+      { label: 'No' },
+      ...words.map(([whom, how]) => ({
+        label: `Allow pots on the shed for ${how}, ${whom}`,
+        group: 'Allow for longer',
+        pick: [whom, how] as [string, string],
+      })),
+    ];
+    const table = setup({ type: 'choice', options, raiser: 'tools', raiseKey: 'tool-ask:abc' } as never);
+    const root = await open(table);
+    expect(labels(root)).toEqual(['Allow once', 'No', 'Allow for longer']);
+    // The three stay in the item: none of them stands on the message box.
+    expect(document.body.querySelector('.fy-dock-answers')).toBeNull();
+    await click(root, { text: 'Allow for longer' });
+    await click(root, { text: 'this yard' });
+    await click(root, { text: '1 hour' });
+    expect(posts(table)).toHaveLength(0);
+    await click(root, '.fy-ask-longer__go');
+    expect(posts(table)).toHaveLength(1);
+    expect(JSON.stringify(posts(table)[0]?.body)).toContain('Allow pots on the shed for 1 hour, this yard');
+  });
+
   it('sends a machine’s own ask to the machine’s route', async () => {
     const table = setup({ from: undefined, about: { kind: 'machine' } });
     const root = await open(table);

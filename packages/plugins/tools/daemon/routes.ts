@@ -16,6 +16,7 @@ import type { ToolNeedService } from './lib/need-service.ts';
 import type { ToolRunService } from './lib/run-service.ts';
 import type { ToolsService } from './lib/service.ts';
 import type { ToolUpdates } from './lib/update/updates.ts';
+import type { ToolActsPage } from './lib/tool-acts/page-service.ts';
 
 /** Decoding a path segment does not make it a tool or install name: keep the domain's stricter spelling. */
 function name(value: string, part: 'tool' | 'install'): string {
@@ -52,6 +53,7 @@ export function toolRoutes(
   search: Pick<PackageSearch, 'search'>,
   waiting: () => Promise<readonly ToolNeedRow[]>,
   updates: Pick<ToolUpdates, 'rows' | 'offered' | 'update' | 'undo'>,
+  acts: Pick<ToolActsPage, 'rows' | 'set' | 'takeBack'>,
 ) {
   return serveEndpoints(
     ToolsEndpoints,
@@ -103,6 +105,9 @@ export function toolRoutes(
       },
       need: async ({ call, body }) => await needs.need(ferretOf(call), body),
       use: async ({ body }) => await written(service.use(body)),
+      acts: async ({ call }) => await acts.rows(projectQuery(call)),
+      setAct: async ({ body }) => await written(acts.set(body)),
+      takeBack: async ({ body }) => ({ ok: await acts.takeBack(body.id) }),
       remove: async ({ call, params }) => {
         const tool = name(params.tool, 'tool');
         const install = name(params.install, 'install');

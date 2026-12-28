@@ -34,7 +34,7 @@ import {
 } from '../../../contract/index.ts';
 import { zonedWords } from '@ferretry/std';
 import { commandFlags } from '../../lib/gh-flags.ts';
-import type { OwnerQuestions, QuestionBook, QuestionKind, QuestionWords } from '../owner-question/owner-question.ts';
+import type { OwnerQuestions, QuestionBook, QuestionKind, QuestionWords } from '@ferretry/core-asks/contract/v2';
 import { type AskBook, type Entry, hashOf } from './book.ts';
 import {
   askedMark,

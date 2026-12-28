@@ -14,6 +14,7 @@ import {
   projectFlakes,
 } from '../../contract/index.ts';
 import type { EnvironmentOpened, InstallFiles, PackageFiles, ToolPrograms } from './ports.ts';
+import type { CheckedRun } from './tool-acts/check.ts';
 
 export interface ToolRunDeps {
   readonly clock: Pick<Clock, 'nowMs'>;
@@ -27,6 +28,11 @@ export interface ToolRunDeps {
   readonly permit: (program: string) => () => void;
   /** The Vault's mask for a text: every secret value it holds is replaced. A throw means nothing may be shown. */
   readonly mask: (text: string) => Promise<string>;
+  /**
+   * The check of a ferret's command of a tool with a login (point 129): the sentence that refuses it, or `undefined`. Asked only for a run a
+   * FERRET made (a person's own run, the daemon's reads and a time-left check have no ferret), and before the install's secrets are opened.
+   */
+  readonly acts?: { readonly check: (run: CheckedRun) => Promise<string | undefined> };
   /** The daemon's log: names only. */
   readonly log: (line: string) => void;
 }
@@ -85,6 +91,24 @@ export async function runToolCommand(
   if (why !== undefined) return refused(why);
   if (install.signIn === 'needed')
     return refused(`${label} waits for sign-in: sign in on the sign-in list, or install it again with --skip-sign-in`);
+
+  if (
+    deps.acts !== undefined &&
+    command.ferret !== undefined &&
+    command.quiet !== true &&
+    command.renewal === undefined
+  ) {
+    const no = await deps.acts.check({
+      project: command.project,
+      tool: command.tool,
+      install: found,
+      ferret: command.ferret,
+      program: program ?? '',
+      args,
+      ...(typeof command.cwd === 'string' ? { cwd: command.cwd } : {}),
+    });
+    if (no !== undefined) return refused(`${label}: ${no}`.slice(0, 900));
+  }
 
   const opened = await deps.environment(install.secrets);
   if (!opened.ok) {

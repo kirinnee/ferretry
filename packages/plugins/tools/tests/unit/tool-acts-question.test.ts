@@ -1,0 +1,191 @@
+import { describe, expect, test } from 'bun:test';
+import type { OwnerAnswer, OwnerQuestion, OwnerQuestions } from '@ferretry/core-asks/contract/v2';
+import { longerChoices } from '../../contract/tool-acts/choices.ts';
+import { raiseOf } from '../../contract/tool-acts/question-text.ts';
+import { ToolAsk } from '../../daemon/lib/tool-acts/ask.ts';
+import { ToolAskBook } from '../../daemon/lib/tool-acts/ask-book.ts';
+import type { ToolQuestion } from '../../daemon/lib/tool-acts/check.ts';
+
+const TARGET = 'https://prod.example:6443/garden';
+const facts = (over: Partial<Parameters<typeof raiseOf>[0]> = {}) => ({
+  program: 'kubectl',
+  args: ['scale', 'deploy/pump', '--replicas=2'],
+  project: 'garden-prod',
+  install: 'work',
+  ferretName: 'gardener',
+  kind: 'change' as const,
+  words: 'This changes something.',
+  target: TARGET,
+  files: [],
+  longer: longerChoices('kubectl', 'change', TARGET),
+  ...over,
+});
+
+describe('the words of the question', () => {
+  test('says what, where whole, and the buttons: once, no, and the group of long ones', () => {
+    const raise = raiseOf(facts());
+    expect(raise.title).toBe('gardener wants to change something with kubectl');
+    expect(raise.why).toContain('`https://prod.example:6443`');
+    expect(raise.why).toContain('namespace `garden`');
+    const options = raise.options ?? [];
+    expect(options.slice(0, 2).map(option => option.label)).toEqual(['Allow once', 'No']);
+    expect(options.slice(2).every(option => option.group === 'Allow for longer')).toBe(true);
+    expect(options).toHaveLength(14);
+    expect(raise.why.length).toBeLessThanOrEqual(2_048);
+  });
+
+  test('a command with backticks cannot close its own block', () => {
+    const raise = raiseOf(facts({ args: ['scale', 'deploy/```x', '--replicas=2'], longer: undefined }));
+    expect(raise.tabs?.[0]?.body.startsWith('````')).toBe(true);
+    expect(raise.options).toHaveLength(2);
+  });
+
+  test('a file read whole is shown under its own tab; one that is not read says so and is once only', () => {
+    const raise = raiseOf(
+      facts({
+        longer: undefined,
+        files: [
+          { name: 'a.yaml', bound: true, text: 'one\ntwo\nthree' },
+          { name: 'dir', bound: false },
+        ],
+      }),
+    );
+    expect(raise.tabs?.map(tab => tab.name)).toEqual(['Exact command', 'Show all 3 lines of a.yaml']);
+    expect(raise.tabs?.[1]?.body).toContain('three');
+    expect(raise.why).toContain('3 lines');
+    expect(raise.why).toContain('its content is not shown');
+  });
+
+  test('where it acts could not be read: the question says so', () => {
+    expect(raiseOf(facts({ target: undefined, longer: undefined })).why).toContain('could not be read');
+  });
+});
+
+describe('asking the person', () => {
+  const NOW = 1_800_000_000_000;
+  function world(answer: OwnerAnswer, choice?: string) {
+    const raised: OwnerQuestion[] = [];
+    const questions = {
+      ask: async (question: OwnerQuestion) => {
+        raised.push(question);
+        return answer;
+      },
+      yes: async () => (choice === undefined ? undefined : { choice, by: 'device:d1', at: NOW }),
+    } as unknown as OwnerQuestions;
+    const state = { read: async () => ({ ok: true, value: undefined }), update: async () => ({ ok: true }) };
+    const asking = new ToolAsk({
+      questions,
+      book: new ToolAskBook(
+        state as never,
+        () => NOW,
+        async () => undefined,
+      ),
+      asks: () => undefined,
+      nameOf: async () => 'gardener',
+      midnight: () => NOW + 3_600_000,
+      nowMs: () => NOW,
+      waitMs: 1,
+      mask: async (text: string) => text,
+    });
+    return { asking, raised };
+  }
+  const question = (over: Partial<ToolQuestion> = {}): ToolQuestion => ({
+    run: {
+      project: 'p',
+      tool: 'kubectl',
+      install: 'work',
+      ferret: 'f1',
+      program: 'kubectl',
+      args: ['scale', 'deploy/x'],
+    },
+    kind: 'change',
+    kinds: ['change'],
+    words: 'This changes something.',
+    target: TARGET,
+    cluster: 'https://prod.example:6443',
+    files: [],
+    longer: true,
+    ...over,
+  });
+
+  test('a long button pressed is a yes for longer, for whom and how long', async () => {
+    const label = longerChoices('kubectl', 'change', TARGET)?.find(
+      choice => choice.pick[0] === 'this project' && choice.pick[1] === '3 times',
+    )?.label;
+    const w = world({ yes: true, ask: 'A5' }, label);
+    expect(await w.asking.ask(question())).toEqual({ yes: 'longer', scope: 'project', longer: { times: 3 } });
+    expect(w.raised[0]?.kind.yes).toContain(label as string);
+    expect(w.raised[0]?.mark).toBe('');
+  });
+
+  test('a once-only question is marked, a plain yes is once, a no carries its sentence', async () => {
+    const once = world({ yes: true, ask: 'A5' }, 'Allow once');
+    expect(await once.asking.ask(question({ longer: false }))).toEqual({ yes: 'once' });
+    expect(once.raised[0]?.mark).toBe('once:');
+    const no = world({ yes: false, sentence: 'The person said no.' });
+    expect(await no.asking.ask(question())).toEqual({ no: 'The person said no.' });
+  });
+
+  test('another content of the same file is another question; the same command and content is the same identity', async () => {
+    const a = world({ yes: false, sentence: 'x' });
+    const file = (text: string) => question({ longer: false, files: [{ name: 'a.yaml', bound: true, text }] });
+    await a.asking.ask(file('one'));
+    await a.asking.ask(file('one'));
+    await a.asking.ask(file('two'));
+    expect(a.raised[0]?.identity).toBe(a.raised[1]?.identity as string);
+    expect(a.raised[2]?.identity).not.toBe(a.raised[0]?.identity as string);
+  });
+});
+
+describe('what is shown of a file', () => {
+  test('a file that holds a Secret is never on the agenda with its values; the yes is bound to the real text', async () => {
+    const raised: OwnerQuestion[] = [];
+    const questions = {
+      ask: async (q: OwnerQuestion) => {
+        raised.push(q);
+        return { yes: false, sentence: 'x' } as OwnerAnswer;
+      },
+      yes: async () => undefined,
+    } as unknown as OwnerQuestions;
+    const state = { read: async () => ({ ok: true, value: undefined }), update: async () => ({ ok: true }) };
+    const asking = new ToolAsk({
+      questions,
+      book: new ToolAskBook(
+        state as never,
+        () => 1,
+        async () => undefined,
+      ),
+      asks: () => undefined,
+      nameOf: async () => undefined,
+      midnight: () => 2,
+      nowMs: () => 1,
+      waitMs: 1,
+      mask: async text => text.replaceAll('topsecret', '***'),
+    });
+    const secret = (text: string): ToolQuestion => ({
+      run: {
+        project: 'p',
+        tool: 'kubectl',
+        install: 'work',
+        ferret: 'f1',
+        program: 'kubectl',
+        args: ['apply', '-f', 'a.yaml'],
+      },
+      kind: 'change',
+      kinds: ['change'],
+      words: 'This changes something.',
+      target: undefined,
+      cluster: 'https://prod.example:6443',
+      files: [{ name: 'a.yaml', bound: true, text }],
+      longer: false,
+    });
+    await asking.ask(secret('kind: Secret\ndata:\n  token: topsecret\n'));
+    await asking.ask(secret('kind: Secret\ndata:\n  token: topsecrex\n'));
+    const [one, other] = raised;
+    const everything = JSON.stringify(one?.raise);
+    expect(everything).not.toContain('topsecret');
+    expect(everything).toContain('(hidden, 9 characters)');
+    expect(everything).toContain('the namespaces stand in the file');
+    expect(one?.identity).not.toBe(other?.identity as string);
+  });
+});

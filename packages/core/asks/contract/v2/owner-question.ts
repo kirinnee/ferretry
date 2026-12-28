@@ -8,17 +8,12 @@
  *
  * ONE CLASS FOR ALL OF THEM, and one instance: Asks takes one answer check per plugin, so a second one would silence the first.
  */
-import { randomUUID } from 'node:crypto';
-import {
-  ANSWER_IN_APP,
-  type AnswerInput,
-  type AsksApiV2,
-  type AskFull,
-  type AskId,
-  clipAtWord,
-  isDevice,
-  type RaiseInput,
-} from '@ferretry/core-asks/contract/v2';
+import { clipAtWord } from '../snapshot/agenda-task.ts';
+import type { AsksApiV2 } from './api.ts';
+import type { AskFull } from './find.ts';
+import type { AskId } from './ids.ts';
+import type { AnswerInput, RaiseInput } from './input.ts';
+import { ANSWER_IN_APP, isDevice } from './right-questions.ts';
 
 export interface OwnerQuestionDeps {
   /** The machine's agenda; `undefined` when there is none. */
@@ -108,7 +103,7 @@ const MAX_PAGES = 20;
 /** The longest part of the owner's words a refusal carries (a whole refusal is at most 1,000 characters). */
 const MAX_WORDS = 500;
 
-export const oneLine = (text: string, max: number): string =>
+export const ownerOneLine = (text: string, max: number): string =>
   text
     .replace(/\p{Cc}+/gu, ' ')
     .trim()
@@ -129,7 +124,7 @@ function saidBy(answer: Pick<AnswerInput, 'effect' | 'choice' | 'text'>, kind: Q
   const chose = (labels: readonly string[]): boolean =>
     effect === 'choose' && choice !== undefined && labels.includes(choice);
   // Blanks alone are no words.
-  const words = clipAtWord(oneLine(text ?? '', 2 * MAX_WORDS), MAX_WORDS) || undefined;
+  const words = clipAtWord(ownerOneLine(text ?? '', 2 * MAX_WORDS), MAX_WORDS) || undefined;
   if (effect === 'reject' || chose(kind.no)) return { kind: 'no', ...(words === undefined ? {} : { words }) };
   if (words !== undefined) return { kind: 'words', words };
   return { kind: effect === 'approve' || chose(kind.yes) ? 'yes' : 'nothing' };
@@ -294,7 +289,7 @@ export class OwnerQuestions {
       }
       const full = question.book.full?.();
       if (full !== undefined) throw new NoRoom(full);
-      const once = randomUUID();
+      const once = crypto.randomUUID();
       return String(
         await asks.raise(question.raise, {
           requestId: `${kind.name}:${once}`,

@@ -740,3 +740,45 @@ test('a command prepared from a replaced package is refused before its secrets a
   expect(p.asked).toEqual([]);
   expect(p.spawned).toEqual([]);
 });
+
+describe('the check of a ferret’s command of a tool with a login', () => {
+  const checked: unknown[] = [];
+  const withCheck = (sentence: string | undefined) => {
+    const world = probe();
+    return {
+      world,
+      deps: {
+        ...world.deps,
+        acts: {
+          check: async (run: unknown) => {
+            checked.push(run);
+            return sentence;
+          },
+        },
+      } satisfies ToolRunDeps,
+    };
+  };
+
+  test('a refusal stops the run before the secrets are opened or anything starts', async () => {
+    checked.length = 0;
+    const { world, deps } = withCheck('Change things: not now');
+    const result = await runToolCommand(deps, command({ ferret: 'f1' }));
+    expect(refusedWith(result)).toBe('aws · work: Change things: not now');
+    expect(world.asked).toEqual([]);
+    expect(world.spawned).toHaveLength(0);
+    expect(checked).toEqual([
+      { project: ID_A, tool: 'aws', install: 'work', ferret: 'f1', program: 'aws', args: ['s3', 'ls'] },
+    ]);
+  });
+
+  test('a run that may go on goes on; a person’s run, a quiet one and a renewal are never checked', async () => {
+    checked.length = 0;
+    const ok = withCheck(undefined);
+    expect((await runToolCommand(ok.deps, command({ ferret: 'f1' }))).ran).toBe(true);
+    expect(checked).toHaveLength(1);
+    const others = withCheck('no');
+    expect((await runToolCommand(others.deps, command())).ran).toBe(true);
+    expect((await runToolCommand(others.deps, command({ ferret: 'f1', quiet: true }))).ran).toBe(true);
+    expect(checked).toHaveLength(1);
+  });
+});

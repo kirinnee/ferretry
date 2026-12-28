@@ -23,6 +23,8 @@ import { ToolsRefused } from './lib/ports.ts';
 import { ProgramReach } from './lib/program-reach.ts';
 import { toolRenewalSource } from './lib/renewal-source.ts';
 import { runToolCommand } from './lib/run-command.ts';
+import type { ToolActsCheck } from './lib/tool-acts/check.ts';
+import { toolActsWiring } from './lib/tool-acts/wiring.ts';
 import { ToolRunService } from './lib/run-service.ts';
 import { ToolsService } from './lib/service.ts';
 import { ToolUpdates } from './lib/update/updates.ts';
@@ -101,6 +103,7 @@ export default implementDaemon(manifest, {
     };
     ahead();
     kernel.lifecycle.onStop(installs.onChange(ahead));
+    let acts: ToolActsCheck | undefined;
     const runCommand = async (command: Parameters<ToolsApi['runCommand']>[0], expectedPackage?: ToolPackage) => {
       await ready;
       return await runToolCommand(
@@ -123,6 +126,7 @@ export default implementDaemon(manifest, {
               scope.textAsync === undefined ? scope.text(text) : scope.textAsync(text),
             ),
           log: line => kernel.log.info(line),
+          ...(acts === undefined ? {} : { acts }),
         },
         command,
         expectedPackage,
@@ -190,7 +194,23 @@ export default implementDaemon(manifest, {
         return await updates.move(project, tool, approval);
       },
     });
-    needs.asks.registerSource({ apply: async answer => await applying.apply(answer) });
+    // Asks takes ONE answer check per plugin: this one hands each answer to the questions of a command or to a tool request.
+    const guard = toolActsWiring(
+      {
+        kernel,
+        asks: () => needs.asks,
+        installs: () => installs.all(),
+        files: installs,
+        projects,
+        packages,
+        runCommand,
+        ferrets: needs.ferrets,
+      },
+      { apply: async answer => await applying.apply(answer) },
+    );
+    acts = guard.check;
+    needs.asks.registerSource(guard.source);
+    guard.attach();
     return {
       routes: toolRoutes(
         service,
@@ -199,6 +219,7 @@ export default implementDaemon(manifest, {
         search,
         async () => await openNeeds({ projects, asks: waiting }),
         updates,
+        guard.page,
       ),
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
