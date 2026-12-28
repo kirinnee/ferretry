@@ -119,7 +119,8 @@ Voice › **Voice mode** installs, shows the state, removes, and offers **Talk t
   narrowing `fleet` does not govern them.
 - **Memory.** The models load on the first call and the engine's worker ends **10 idle minutes** after the last one, which
   returns its memory. There is **no free-memory check**: a load is not refused for a guess about `os.freemem()` (which ignored a cgroup
-  `MemoryMax` anyway). The host is the limit: if loading runs the machine out of memory, the system ends the HOST (never the daemon), the
+  `MemoryMax` anyway). The host is the limit: if loading runs the machine out of memory, the system ends the HOST before a ferret and before the daemon
+  ([Who is ended first](../ferret-limits.md#who-is-ended-first); the daemon's unit says `OOMPolicy=continue`, else systemd would stop the daemon with it), the
   engines say so in a sentence, and the next use starts a new host. The daemon holds **no model**: a WebAssembly load tells the worker each file's path and pin, and
   the worker reads and hashes it itself; an install streams each download to the bulk lane in 64 KiB chunks (a window of 32 unanswered
   chunks), so the daemon's memory does not move for a 700 MB file (measured: below). One exception, declared: Google's library is taken

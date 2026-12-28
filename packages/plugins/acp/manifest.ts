@@ -62,12 +62,12 @@ export default definePlugin({
   },
   /**
    * `env` starts the agent. The rest are what Terminals' Placement wraps it in (docs/ferret-limits.md): `systemd-run` (a scope in the ferret's
-   * slice) and `ionice` on Linux, `taskpolicy` and `nice` on macOS. The runner composes none of them: it execs the argv Placement answers.
+   * slice) and `ionice` and `choom` on Linux, `taskpolicy` and `nice` on macOS. The runner composes none of them: it execs the argv Placement answers.
    */
   permissions: {
     roots: ['agent-homes'],
     which: true,
-    spawn: ['env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'],
+    spawn: ['env', 'systemd-run', 'ionice', 'choom', 'taskpolicy', 'nice'],
     network: [],
     secrets: [],
   },

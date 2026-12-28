@@ -17,6 +17,7 @@ export * from './fts-query.ts';
 export * from './masked-index.ts';
 export * from './mcp-server-address.ts';
 export * from './deadline.ts';
+export * from './end-order.ts';
 export * from './reply-draft-text.ts';
 export * from './ip-network.ts';
 export * from './ferret-mark.ts';
