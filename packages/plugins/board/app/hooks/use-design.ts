@@ -1,7 +1,7 @@
 /**
  * A TASK'S DESIGN AS THIS SCREEN READS IT. `useDesign` reads which version counts, and reads it again whenever the task moved (as the spec's
  * yes is read, `use-spec-state.ts`); while it reads, the last answer stays. A design that cannot be read is `failed` with its sentence, never
- * "no design". `useDesignPages` brings the texts of one version: the open page first, then the others two at a time, each kept by its checksum
+ * "no design", and holds the `last` one that was read: a later read that fails takes no page from under the reader. `useDesignPages` brings the texts of one version: the open page first, then the others two at a time, each kept by its checksum
  * for as long as the screen is open, so a new version costs only the pages that are new in it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +16,11 @@ export type DesignRead =
   | { readonly kind: 'reading' }
   | { readonly kind: 'none' }
   | { readonly kind: 'here'; readonly design: DesignView }
-  | { readonly kind: 'failed'; readonly why: string };
+  | { readonly kind: 'failed'; readonly why: string; readonly last?: DesignView };
+
+/** The design to show: the one read now, or the last one before a read that failed. */
+export const designIn = (read: DesignRead): DesignView | null =>
+  read.kind === 'here' ? read.design : read.kind === 'failed' ? (read.last ?? null) : null;
 
 export const useDesign = (
   store: DaemonBoardStore,
@@ -33,10 +37,17 @@ export const useDesign = (
     const say = (next: DesignRead): void => {
       if (live) setRead(next);
     };
-    store.designOf(machine, task.id).then(
-      design => say(design === null ? { kind: 'none' } : { kind: 'here', design }),
-      reason => say({ kind: 'failed', why: sentenceOf(reason) }),
-    );
+    const failed = (reason: unknown): void => {
+      if (!live) return;
+      const why = sentenceOf(reason);
+      setRead(before => {
+        const last = designIn(before);
+        return last?.task === task.id ? { kind: 'failed', why, last } : { kind: 'failed', why };
+      });
+    };
+    store
+      .designOf(machine, task.id)
+      .then(design => say(design === null ? { kind: 'none' } : { kind: 'here', design }), failed);
     return () => {
       live = false;
     };

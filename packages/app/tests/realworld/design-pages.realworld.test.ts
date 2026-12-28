@@ -141,7 +141,14 @@ const paired = async (width: number): Promise<Page> => {
 };
 const taskUrl = (): string => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/task/${task}`;
 const shot = async (page: Page, name: string): Promise<void> => {
-  if (shots !== undefined) await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
+  if (shots === undefined) return;
+  // The notice that names the machine is waved off, so no picture holds it.
+  const notice = page.locator('[data-paired-toast]');
+  if (await notice.isVisible()) {
+    await notice.locator('button').first().click();
+    await notice.waitFor({ state: 'detached' });
+  }
+  await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
 };
 
 beforeAll(async () => {
