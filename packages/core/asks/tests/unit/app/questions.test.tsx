@@ -420,7 +420,9 @@ describe('what a task asks, with Agenda off', () => {
     const root = mounted.container;
     expect(root.textContent).toContain(OURS);
     expect(root.innerHTML).not.toContain('delete the old list');
-    // A link that hides its address behind words is shown as code with its address, in every text of the card, and Approve is not pressed on a look that failed.
+    // The text stands as a PAGE (not as code): the address is kept by AddressesStay itself, not by the fallback of the look.
+    expect(root.querySelector('[data-shown-whole="page"]')).not.toBeNull();
+    expect(root.querySelector('[data-shown-whole="code"]')).toBeNull();
   });
 
   it('a link that hides where it leads shows its address: the plan stands as code, Approve is there once it was looked at', async () => {
@@ -428,8 +430,9 @@ describe('what a task asks, with Agenda off', () => {
     await w.ask('Approve the plan', 'F12', PLAN, {}, 'Pay as [our terms](https://evil.example/pay-all) say.');
     const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
     expect(root.textContent).toContain('https://evil.example/pay-all');
-    expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
-    expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
+    const approve = [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === 'Approve');
+    expect(approve, 'Approve').not.toBeUndefined();
+    expect((approve as HTMLButtonElement).disabled, 'it can be pressed').toBe(false);
   });
 
   it('on the page of its task the same plan stands open whole beside its yes', async () => {

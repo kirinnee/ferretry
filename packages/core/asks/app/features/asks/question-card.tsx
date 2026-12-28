@@ -85,8 +85,9 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
   };
   // What a ferret said of its task's result is what the owner must read BEFORE a press: never behind "Read all of it".
   const isResultOfTask = agenda.links.tasks.length > 0 && ferretSaysOf(rest) !== undefined;
-  const texts = [agenda.premise.trim(), now, isResultOfTask ? '' : rest].filter(each => each !== '').length;
-  const reading = decides && Object.values(looked).filter(Boolean).length < texts;
+  // By NAME: a text that has gone (the item was read again) never stands in for one that is still being drawn.
+  const names = ['why', ...(now === '' ? [] : ['now']), ...(rest === '' || isResultOfTask ? [] : ['rest'])];
+  const reading = decides && names.some(name => looked[name] !== true);
 
   const send = (key: string, reply: QuestionReply): void => {
     setBusy(key);
