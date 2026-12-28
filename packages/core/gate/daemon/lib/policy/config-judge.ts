@@ -40,7 +40,7 @@ const spent = new WeakSet<object>();
  * one gets `true`. A standing that already used its proof (here, or an owner-only act) gets `false`; a standing
  * whose proof an owner-only act claimed for THIS request is accepted once without a second claim.
  */
-export function claimLooseningProof(standing: CallStanding): boolean {
+export function claimLooseningProof(standing: CallStanding, minute = false): boolean {
   // Inside ONE loosening act (`openLooseningAct`: an import, a clone) the proof claimed for the act covers each of its
   // loosenings until the act ends; the grants were asked above, per file, as always.
   if (actCovers(standing.claimFreshStepUp)) return true;
@@ -52,7 +52,8 @@ export function claimLooseningProof(standing: CallStanding): boolean {
   // UNLOCK on opening is not one (it leaves no fresh proof, `StepUpService.unlock` grants `fresh: false`), and a proof
   // stamped for any other act (`register-worker`, …) is taken by neither.
   const claim = standing.claimFreshStepUp;
-  if (!proofClaimed(claim) && claim?.(STEP_UP_ACTS.loosenConfig) !== true && claim?.() !== true) return false;
+  if (!proofClaimed(claim) && claim?.(STEP_UP_ACTS.loosenConfig, undefined, { minute }) !== true && claim?.() !== true)
+    return false;
   spent.add(standing);
   if (standing.claimFreshStepUp !== undefined) spent.add(standing.claimFreshStepUp);
   return true;

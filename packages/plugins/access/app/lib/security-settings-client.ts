@@ -62,10 +62,19 @@ export function unlockStaysSentence(hours: number): string {
 export function stepUpStaysSentence(minutes: number): string {
   return minutes === 0
     ? 'This covers this change only. This machine asks again for the next one.'
-    : `This covers changes on this machine for ${describeSettingValue('stepUpWindowMinutes', minutes)}, in this open copy of the app. Closing the page ends it.`;
+    : `After this, nothing else asks for a passkey on this device for ${describeSettingValue('stepUpWindowMinutes', minutes)}. Closing the app ends it.`;
 }
 
 /** The same line when the machine's number could not be read. */
+/** What always asks for a passkey, whatever the time above says (owner order, point 170): shown under that setting. */
+export const ALWAYS_ASK_LINES: readonly string[] = [
+  'letting a new device in, or giving a device more',
+  'adding or removing a passkey',
+  'showing, exporting or copying a secret or an account',
+  'making this time longer, or switching the unlock off',
+  'a standing sign-in rule',
+];
+
 export const UNLOCK_STAYS_FALLBACK = 'It stays unlocked on this device for a few hours, as this machine is set.';
 
 /** What one setting is called, what it does, and the unit its number is in. */
@@ -83,8 +92,9 @@ export interface SecuritySettingCopy {
 
 export const SECURITY_SETTING_COPY: Readonly<Record<SecuritySettingField, SecuritySettingCopy>> = {
   stepUpWindowMinutes: {
-    label: 'A change confirmation lasts',
-    explanation: 'How long one passkey confirmation covers changes on this machine. 0 asks every time.',
+    label: 'One passkey covers the next',
+    explanation:
+      'After you use your passkey, nothing else asks for it for this long, on this device: changes, terminals, merges and tools. Closing the app ends it. Always ask means every time.',
     unit: { one: 'minute', many: 'minutes' },
   },
   deviceKeyRotationDays: {
@@ -104,9 +114,9 @@ export const SECURITY_SETTING_COPY: Readonly<Record<SecuritySettingField, Securi
     larger: { per: 24, one: 'day', many: 'days' },
   },
   stepUpOnActions: {
-    label: 'Ask again for each change',
+    label: 'Ask for a passkey on changes too',
     explanation:
-      'Ask for a passkey again before changes, terminals and other sensitive acts, even while unlocked. Answers and approvals on the agenda do not ask again yet. Sign-in approvals do.',
+      'Ask for a passkey for changes, terminals and other sensitive acts too, even while unlocked: at most once in the time above.',
     unit: null,
   },
   idleExpiryDays: {
@@ -143,6 +153,7 @@ export function boundsLabel(field: NumericSecuritySetting): string {
  */
 export const SECURITY_SETTING_PRESETS: Readonly<Partial<Record<NumericSecuritySetting, readonly number[]>>> = {
   unlockValidityHours: [1, 8, 24, 72, 168],
+  stepUpWindowMinutes: [0, 1, 5, 15],
 };
 
 /** The change a person was refused: the field and the value they asked for. */

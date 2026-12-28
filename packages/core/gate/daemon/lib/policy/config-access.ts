@@ -133,7 +133,7 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
       ? { allowed: true, mayLoosen: false, claimLoosening: () => claimLooseningProof(standing) }
       : { allowed: true, mayLoosen: true };
   // A discard only tightens (the version in effect stays), so it is the owner's act without a passkey of its own.
-  if (act === 'confirm' && governance.governed && !claimLooseningProof(standing))
+  if (act === 'confirm' && governance.governed && !claimLooseningProof(standing, true))
     return refuse(
       stepUpRefusal(`putting this change to ${path} into effect needs a passkey confirmation for it`, capability, true),
     );
