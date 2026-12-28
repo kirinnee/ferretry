@@ -9,7 +9,7 @@ import should from 'should';
  * says `F2`. Read from the source, so a new sentence cannot bring it back. A rule over the whole house, so it stands in no plugin's folder.
  */
 const PACKAGES = path.resolve(import.meta.dir, '../../../packages');
-const PLACES = ['plugins/board', 'plugins/loops', 'plugins/warden', 'plugins/agenda', 'core/asks', 'core/ferrets']
+const PLACES = ['plugins/board', 'plugins/loops', 'plugins/rounds', 'plugins/warden', 'plugins/agenda', 'core/asks', 'core/ferrets']
   .flatMap(each => ['daemon', 'cli', 'contract'].map(part => path.join(PACKAGES, each, part)))
   // A package that is not there prints nothing.
   .filter(existsSync);

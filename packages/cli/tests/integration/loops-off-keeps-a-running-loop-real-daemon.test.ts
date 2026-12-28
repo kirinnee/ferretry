@@ -5,15 +5,17 @@ import { dirname, join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * LOOPS STARTS OFF, AND A LOOP THAT WAS RUNNING LOSES NOTHING, on a real daemon with the real `fy`: a home that says no word of Loops (`work: on`
- * alone, as a home from before the switch does) has it off after a restart; every row Loops keeps stays as it is; and once the owner says
+ * LOOPS STARTS OFF, AND A LOOP THAT WAS RUNNING LOSES NOTHING, on a real daemon with the real `fy`: a home whose line is from before (`loops: on`,
+ * which speaks of the watches) has them off after a restart; every row Loops keeps stays as it is; and once the owner says
  * yes the loop is active again. A file of its own: it starts the daemon four times, and a test file may take 30 s.
  */
 
 setDefaultTimeout(180_000);
 
 const LEAD = 'fx-lead';
-const LOOPS_ON = 'work: on\nplugins:\n  loops: on\n';
+const LOOPS_ON = 'work: on\nplugins:\n  rounds: on\n';
+/** The home of a person who switched loops on before the update: its line says `loops: on`, and that line speaks of the watches alone. */
+const BEFORE = 'work: on\nplugins:\n  loops: on\n';
 /** Rounds need somebody else to review: two runtimes, none of them ever launched here. */
 const TWO_RUNTIMES = {
   'config/logins/test.yaml': 'harness: claude-code\nstore: ferretry\n',
@@ -46,8 +48,8 @@ beforeAll(async () => {
   id = await onALoop();
   expect(await runState(id)).toBe('active');
   running = rowsOf(loopRows(), id);
-  // The update: the same home, on a daemon that has Loops off where nobody said yes.
-  await restartWith('work: on\n');
+  // The update: the same home, on a daemon that has loops off where their own line does not say on.
+  await restartWith(BEFORE);
 });
 afterAll(async () => await daemon?.dispose());
 
@@ -105,7 +107,7 @@ const onALoop = async (): Promise<string> => {
 };
 
 describe('Loops starts off', () => {
-  it('after an update a home that never said yes has it off, and a running loop is all there when it is switched on', async () => {
+  it('after an update a home whose line said "loops: on" has loops off, and a running loop is all there when it is switched on', async () => {
     const before = loopRows();
     // The switch-off itself loses none of them (the loop may have written one more until it stopped).
     expect(running.some(([, count]) => count > 0)).toBe(true);
@@ -114,6 +116,9 @@ describe('Loops starts off', () => {
     const off = await daemon.fy('owner', ['round', 'status', id]);
     expect(off.code).not.toBe(0);
     expect(`${off.err}${off.out}`).toContain('Loops is turned off');
+    expect(`${off.err}${off.out}`).toContain('plugin on rounds');
+    // The watches of the same home are on.
+    expect((await ran('owner', 'plugin', 'list')).out).toMatch(/^loops +\S+ +on /mu);
     // Nobody waits in silence for a loop that is off: the task says so.
     let task = '';
     for (const until = Date.now() + 30_000; Date.now() < until && !task.includes('stands still'); await Bun.sleep(500))

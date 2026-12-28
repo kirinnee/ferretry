@@ -6,6 +6,7 @@
  *    it (a person holding fleet.configure, and terminal.use for a command or file probe); otherwise it is stored `pending` and
  *    never runs until `/approve`;
  *  - APPROVE: the same {@link mayApprove}, naming the digest of the spec they read;
+ *  - HEARD: the owner, or the lead it wakes: what was told is forgotten, nothing else;
  *  - STOP: the owner, the ferret that started it, or the lead it wakes;
  *  - SHOW: anyone who may use the fleet.
  */
@@ -150,6 +151,21 @@ export class WatchService {
       if (done === 'done') break;
     }
     this.deps.changed?.(task);
+    return await this.read(task);
+  }
+
+  /**
+   * "I cured it, tell me again": the lead it wakes, or the owner, says that what was told is dealt with, so the next check that finds
+   * something is heard at once and not once a day. It only forgets what was told: it checks nothing, and changes no command, no approval
+   * and no end of the watch.
+   */
+  async heard(caller: LoopCaller, requestId: string, task: string): Promise<WatchRow> {
+    const row = await this.must(task);
+    const who = callerKey(caller);
+    if (caller.kind !== 'owner' && who !== row.lead)
+      throw new ApiError(403, 'only the lead a watch wakes, or the owner, may say that it was heard', 'forbidden');
+    if (row.state !== 'active' || (await this.deps.store.heard(who, requestId, row)) === 'stale')
+      throw new ApiError(409, `${task}'s watch is not running`, 'stale');
     return await this.read(task);
   }
 

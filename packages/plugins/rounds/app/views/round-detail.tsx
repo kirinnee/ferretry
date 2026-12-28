@@ -5,12 +5,12 @@ import { endpointsClient, type PanelProps, type PluginClient } from '@ferretry/k
 import type { ReactNode } from 'react';
 import {
   type Finding,
-  LoopsEndpoints,
   type RoundDetail,
   classifyWithReason,
   isSmallNote,
   stepBackLine,
-} from '../../contract/index.ts';
+} from '@ferretry/plugin-loops/contract';
+import { LoopsEndpoints } from '../../contract/index.ts';
 import { ageLabel, runText, watchFacts } from '../lib/detail-view.ts';
 
 function Findings({

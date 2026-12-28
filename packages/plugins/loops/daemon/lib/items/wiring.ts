@@ -28,6 +28,8 @@ export function buildOwnerItems(input: {
   readonly runs: Pick<RunStore, 'tripped' | 'get'>;
   readonly board: Pick<RoundBoard, 'hold'>;
   readonly ferrets: Pick<RoundFerrets, 'leadStanding'>;
+  /** Whether loops are switched on; off, no item speaks of a stopped loop. Absent: on. */
+  readonly loopsOn?: () => boolean;
   readonly asks: () => AsksApiV2 | undefined;
   readonly conversation: () => ConversationApi | undefined;
 }): OwnerItemsWiring {
@@ -51,6 +53,7 @@ export function buildOwnerItems(input: {
     board: input.board,
     tell: (ferret, sendId, message) => wake.send(ferret, sendId, message),
     leadStanding: ferret => input.ferrets.leadStanding(ferret),
+    ...(input.loopsOn === undefined ? {} : { loopsOn: input.loopsOn }),
     watchApprovalOnAgenda: WATCH_APPROVAL_ON_AGENDA,
     warn,
   });
