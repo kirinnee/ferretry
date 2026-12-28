@@ -198,6 +198,8 @@ describe('the text of a pull request and of an issue', () => {
         await text.locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
         await text.locator('.code-block').first().waitFor({ timeout: 20_000 });
         expect(await text.locator('img, iframe, a[data-fy-reference], h1, h2').count()).toBe(0);
+        // The old reader's rules for code and tables do not lie over the chat's.
+        expect(await page.locator('.md .dh-doc').count()).toBe(0);
         expect(await text.innerText()).toContain('(https://example.com/pump-book)');
         expect(await text.innerText()).toContain('the plan of the beds');
         expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
