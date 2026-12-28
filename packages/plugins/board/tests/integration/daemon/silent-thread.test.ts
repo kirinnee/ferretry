@@ -224,6 +224,15 @@ describe('a thread that stands still for a while and then answers', () => {
   });
 });
 
+describe('a thread that stops hearing reads', () => {
+  test('it is replaced while the read waits, and the read is answered by the new one', async () => {
+    const world = rig();
+    await create(world.store);
+    world.silence('read');
+    expect(await create(world.store)).toBe('F2');
+  });
+});
+
 describe('what a person reads of it', () => {
   test('a write that was refused keeps its own sentence: only the one without an answer is not sure', () => {
     const refusals: readonly DbFailure[] = [
@@ -269,7 +278,8 @@ describe('what a person reads of it', () => {
   test('only a write that ran out is not sure; a read before it that ran out says that the board cannot be reached', async () => {
     const world = rig();
     await create(world.store);
-    world.silence('read');
+    // For good: a read now waits as long as a write, so a thread that is replaced meanwhile (see the row above) is heard; here every one is deaf.
+    world.silence('for good');
     expect(await create(world.store)).toBe(BOARD_UNAVAILABLE_MESSAGE);
     const unsure = rig();
     await unsure.marks();
