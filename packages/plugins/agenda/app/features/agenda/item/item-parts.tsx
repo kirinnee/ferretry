@@ -133,6 +133,7 @@ export interface ItemPartsProps {
 const fromTopic = (page: string): ItemTab => ({ kind: 'topic', id: `topic:${page}`, topicTab: page });
 
 const WORK_NAMES: Readonly<Record<WorkShown, string>> = {
+  'from-discovery': 'From discovery',
   discovery: 'Discovery',
   design: 'Design',
   spec: 'Spec',
