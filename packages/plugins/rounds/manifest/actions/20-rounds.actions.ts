@@ -77,15 +77,6 @@ export default manifestFragment({
       guard: TEXT,
       naturallyIdempotent: STORED,
     }),
-    route('POST /v1/rounds/:task/design', {
-      minimum: 'operator',
-      caller: 'any',
-      capability: use,
-      noStore: true,
-      audit: reviewed,
-      guard: TEXT,
-      naturallyIdempotent: STORED,
-    }),
   ],
   cli: [
     verb('round start', {
@@ -96,20 +87,12 @@ export default manifestFragment({
         { flag: '--folder <path>', help: "the task's work folder (the lead's own, or inside it)", required: true },
         { flag: '--builder <runtime>', help: 'the runtime of the builder (round 1)', required: true },
         {
-          flag: '--fixer <runtime>',
-          help: "the runtime of each fixer (default: the builder's); a fresh ferret every round",
-        },
-        {
           flag: '--reviewer <runtime>',
           help: 'a reviewer runtime; the task needs one or two (write it twice), all different',
           required: true,
         },
         { flag: '--repo <owner/name>', help: 'the GitHub repository, to read CI by commit and branch protection' },
         { flag: '--branch <name>', help: 'the branch the work is on (needed with --repo)' },
-        {
-          flag: '--verifier <runtime>',
-          help: "the runtime of a verifier (default: the first reviewer's); it never runs on the builder's",
-        },
         { flag: '--lead <ferret>', help: "the owner names the lead; a ferret's own start is under itself" },
         { flag: '--json', help: 'print the protocol payload' },
       ],
@@ -185,23 +168,6 @@ export default manifestFragment({
         {
           flag: '--not-reproduced <ids>',
           help: 'open needs (finding ids, comma separated) that do not reproduce on this commit: this closes them',
-        },
-      ],
-    }),
-    verb('round design', {
-      summary: 'the design reviewer answers once: patch or redesign, with the one invariant to enforce',
-      args: [{ name: 'task', help: 'the task, for example F12' }],
-      options: [
-        { flag: '--decision <choice>', help: 'patch (keep the approach) | redesign (rebuild it)', required: true },
-        {
-          flag: '--invariant <words>',
-          help: 'the ONE invariant the fixer enforces and every later reviewer checks',
-          required: true,
-        },
-        {
-          flag: '--why <words>',
-          help: "why this decision, from the whole change and every round's findings",
-          required: true,
         },
       ],
     }),

@@ -22,8 +22,6 @@ import type { RoundDetail } from './round-detail.ts';
 import type { RoundRunRow, RoundStartRequest, RoundStopRequest } from './round-run.ts';
 import type { Ruling } from './round/ruling.ts';
 import type {
-  DesignAnswer,
-  DesignRequest,
   FindingsAnswer,
   FindingsRequest,
   RoundsAnswer,
@@ -56,7 +54,6 @@ export interface LoopHandlers {
   round(given: Given<'task'>): Promise<RoundsAnswer>;
   submitFindings(given: Given<'task', FindingsRequest>): Promise<FindingsAnswer>;
   submitVerdict(given: Given<'task', VerdictRequest>): Promise<VerdictAnswer>;
-  submitDesign(given: Given<'task', DesignRequest>): Promise<DesignAnswer>;
   rule(given: Given<'task', RuleRequest>): Promise<Ruling>;
   startRounds(given: Given<'task', RoundStartRequest>): Promise<RoundRunRow>;
   stopRounds(given: Given<'task', RoundStopRequest>): Promise<RoundRunRow>;

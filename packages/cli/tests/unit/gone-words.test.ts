@@ -5,7 +5,7 @@ import { runFy } from '../../src/lib/run.ts';
 import { fakeWorld } from './fakes.ts';
 
 const DESIGN =
-  'fy: `fy round design` is gone. A loop no longer stops to ask for a design review, so nobody answers one. If you were told to, say it where the owner reads it. Type: ';
+  'fy: `fy round design` is gone. A loop no longer stops to ask for a design review, so nobody answers one. If you were told to, write your opinion on the task. Type: ';
 const START =
   "fy: `--fixer`, `--verifier` are gone. The builder's runtime repairs what the reviewers find, and the first reviewer's runtime verifies it. Type: ";
 
@@ -23,12 +23,12 @@ describe('the words of Loops that are gone', () => {
         '--why',
         'the approach holds',
       ]),
-    ).equal(`${DESIGN}fy signal done "patch: every write is checked (the approach holds)"`);
+    ).equal(`${DESIGN}fy task note F12 'patch: every write is checked (the approach holds)'`);
   });
 
   it('should leave placeholders where the design flags were not typed, and escape what was typed', () => {
     should(goneWord('fy', ['round', 'design', 'F12', '--why=say "so"'])).equal(
-      `${DESIGN}fy signal done "<patch or redesign>: <the one invariant> (say \\"so\\")"`,
+      `${DESIGN}fy task note F12 '<patch or redesign>: <the one invariant> (say "so")'`,
     );
   });
 
@@ -57,6 +57,20 @@ describe('the words of Loops that are gone', () => {
     should(goneWord('fy', ['round', 'design', '--help'])).startWith(DESIGN);
   });
 
+  it('should keep the task that was typed after a flag, and name a placeholder where none was typed', () => {
+    should(goneWord('fy', ['round', 'design', '--decision', 'patch', 'F12'])).startWith(`${DESIGN}fy task note F12 `);
+    should(goneWord('fy', ['round', 'design'])).equal(
+      `${DESIGN}fy task note <task> '<patch or redesign>: <the one invariant> (<why>)'`,
+    );
+  });
+
+  it('should treat what stands after a lone -- as text, never as a flag, and keep it when the line is typed again', () => {
+    should(goneWord('fy', ['round', 'start', 'F12', '--', '--fixer'])).be.undefined();
+    should(goneWord('fy', ['round', 'start', 'F12', '--fixer', 'a', '--', '--fixer', 'b'])).equal(
+      `${START}fy round start F12 -- --fixer b`,
+    );
+  });
+
   it('should let a line with none of them through, and every other verb', () => {
     should(
       goneWord('fy', ['round', 'start', 'F12', '--folder', '.', '--builder', 'a', '--reviewer', 'b']),
@@ -71,6 +85,64 @@ describe('the words of Loops that are gone', () => {
       words.join(' ') === 'round design' || words.join(' ') === 'round start';
     should(goneWord('fy', ['round', 'design', 'F12'], declared)).be.undefined();
     should(goneWord('fy', ['round', 'start', 'F12', '--fixer', 'a'], declared)).startWith(START);
+  });
+});
+
+describe('what a ferret pastes from a sentence', () => {
+  /** The line after "Type: ", run by a real sh with fy as a function that prints each word it is given on a line of its own. */
+  const readBack = (sentence: string): string[] => {
+    const line = sentence.slice(sentence.indexOf('Type: ') + 'Type: '.length);
+    const ran = Bun.spawnSync(['sh', '-c', `fy() { for word in "$@"; do printf '%s\\n' "$word"; done; }; ${line}`], {
+      stderr: 'pipe',
+    });
+    should(ran.stderr.toString()).equal('');
+    return ran.stdout.toString().trimEnd().split('\n');
+  };
+
+  it('should read back as the words that were typed, a backtick, a command substitution and quotes included, and run nothing', () => {
+    const typed = 'the `rm` step is $(touch /tmp/gone-words-ran) wrong, it\'s "bad"';
+    const said = goneWord('fy', [
+      'round',
+      'design',
+      'F12',
+      '--decision',
+      'patch',
+      '--invariant',
+      'one',
+      '--why',
+      typed,
+    ]);
+
+    should(readBack(said as string)).deepEqual(['task', 'note', 'F12', `patch: one (${typed})`]);
+  });
+
+  it('should read back a line typed again with a quote and a new line in a word, each word whole', () => {
+    const said = goneWord('fy', [
+      'round',
+      'start',
+      'F12',
+      '--folder',
+      "/w/it's",
+      '--builder',
+      'a\nb',
+      '--fixer',
+      'x',
+      '--reviewer',
+      '$(id)',
+    ]);
+
+    should(readBack(said as string)).deepEqual([
+      'round',
+      'start',
+      'F12',
+      '--folder',
+      "/w/it's",
+      '--builder',
+      'a',
+      'b',
+      '--reviewer',
+      '$(id)',
+    ]);
   });
 });
 

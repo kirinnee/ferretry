@@ -43,7 +43,7 @@ export interface GoneWord {
   readonly command?: (typed: TypedLine) => string;
 }
 
-const GONE: readonly GoneWord[] = [...GONE_LOOP_WORDS];
+const goneList = (): readonly GoneWord[] => [...GONE_LOOP_WORDS];
 
 const isFlag = (token: string): boolean => token.startsWith('-') && token !== '-' && !/^-\d/u.test(token);
 const nameOf = (token: string): string => token.replace(/^-+/u, '').split('=')[0] as string;
@@ -52,12 +52,19 @@ const nameOf = (token: string): string => token.replace(/^-+/u, '').split('=')[0
 export const quoted = (token: string): string =>
   /^[A-Za-z0-9_@%+=:,./-]+$/u.test(token) ? token : `'${token.replace(/'/gu, `'\\''`)}'`;
 
+/** Where the text begins: all that stands after a lone `--` is text, never a flag. */
+const textFrom = (tokens: readonly string[]): number => {
+  const at = tokens.indexOf('--');
+  return at < 0 ? tokens.length : at;
+};
+
 const typedOf = (binary: string, tokens: readonly string[], verbWords: number): TypedLine => {
   const values = new Map<string, string | true>();
   const args: string[] = [];
+  const flags = textFrom(tokens);
   for (let at = verbWords; at < tokens.length; at += 1) {
     const token = tokens[at] as string;
-    if (!isFlag(token)) {
+    if (at >= flags || !isFlag(token)) {
       args.push(token);
       continue;
     }
@@ -67,7 +74,7 @@ const typedOf = (binary: string, tokens: readonly string[], verbWords: number): 
       continue;
     }
     const next = tokens[at + 1];
-    if (next !== undefined && !isFlag(next)) {
+    if (next !== undefined && at + 1 < flags && !isFlag(next)) {
       values.set(nameOf(token), next);
       at += 1;
       continue;
@@ -84,12 +91,12 @@ const typedOf = (binary: string, tokens: readonly string[], verbWords: number): 
       const kept: string[] = [];
       for (let at = 0; at < tokens.length; at += 1) {
         const token = tokens[at] as string;
-        if (!isFlag(token) || !dropped.has(nameOf(token))) {
+        if (at >= flags || !isFlag(token) || !dropped.has(nameOf(token))) {
           kept.push(token);
           continue;
         }
         const next = tokens[at + 1];
-        if (!token.includes('=') && next !== undefined && !isFlag(next)) at += 1;
+        if (!token.includes('=') && next !== undefined && at + 1 < flags && !isFlag(next)) at += 1;
       }
       return `${binary} ${kept.map(quoted).join(' ')}`;
     },
@@ -106,7 +113,7 @@ export function goneWord(
   declared: (words: readonly string[]) => boolean = () => false,
 ): string | undefined {
   const typedWords = tokens[0] === 'help' ? tokens.slice(1) : tokens;
-  const matching = GONE.filter(
+  const matching = goneList().filter(
     entry =>
       entry.words.every((word, at) => typedWords[at] === word) && (entry.flag !== undefined || !declared(entry.words)),
   );
