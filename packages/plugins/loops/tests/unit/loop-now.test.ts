@@ -255,10 +255,10 @@ describe('telling the Board at once', () => {
     await expect(down.all()).rejects.toThrow('db down');
   });
 
-  test('the daemon half answers board.loop-now with one source, “loops”', async () => {
+  test('the daemon half answers board.loop-now with one source, “rounds”', async () => {
     const w = await world();
     const [contribution] = w.contribution('board.loop-now') as { id: string; item: LoopNow }[];
-    expect(contribution?.id).toBe('loops');
+    expect(contribution?.id).toBe('rounds');
     expect(await contribution?.item.all()).toEqual([]);
     await w.host.stop();
   });

@@ -9,6 +9,7 @@ import {
   policyRef,
   RetentionConfigFile,
   SessionModes,
+  spokenPlugin,
   SyncObjects,
   WORK_PLUGINS,
 } from './contract/index.ts';
@@ -80,14 +81,14 @@ export const PluginsConfig = defineConfig({
             ([id, state]) =>
               state === 'on' && (before?.plugins[id] ?? (place?.startsOff?.(id) === true ? 'off' : 'on')) === 'off',
           )
-          .map(([id]) => `turns ${id} on`),
+          .map(([id]) => `turns ${spokenPlugin(id)} on`),
       )
       .concat(
         Object.keys(before?.plugins ?? {})
           .filter(
             id => before?.plugins[id] === 'off' && after.plugins[id] === undefined && place?.startsOff?.(id) !== true,
           )
-          .map(id => `turns ${id} on (its off line was removed)`),
+          .map(id => `turns ${spokenPlugin(id)} on (its off line was removed)`),
       ),
 });
 

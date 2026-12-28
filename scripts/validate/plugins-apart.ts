@@ -9,7 +9,7 @@ import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { ImportEdge } from '../gen/lib/imports.ts';
 
 const APART: ReadonlySet<string> = new Set(['board', 'agenda', 'topics'].map(id => `@ferretry/plugin-${id}`));
-const UNNAMED: ReadonlySet<string> = new Set([...APART, '@ferretry/plugin-loops']);
+const UNNAMED: ReadonlySet<string> = new Set([...APART, '@ferretry/plugin-loops', '@ferretry/plugin-rounds']);
 const WHY =
   'each works alone: use a neutral hook or an event of its own, and put a proof over both into the plugin that needs the other';
 

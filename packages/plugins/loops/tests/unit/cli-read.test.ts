@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
-import { buildLoopVerbs } from '../../cli/lib/commands.ts';
-import { renderHalt, renderList, renderSettings, renderShow, renderWrite } from '../../cli/lib/render.ts';
+import { buildLoopVerbs } from '../../../rounds/cli/lib/commands.ts';
+import { renderHalt, renderList, renderSettings, renderShow, renderWrite } from '../../../rounds/cli/lib/render.ts';
 import { LoopFileSchema, type LoopRow, type RunRow } from '../../contract/index.ts';
 
 /** `fy loop list`, `show` and the words they print: a read says the answer first, and the brake in a banner. */
