@@ -160,7 +160,10 @@ describe('specView: where the yes stands is the daemon’s answer, the history i
     expect(lead?.stateText).toBe('waiting for the lead’s yes');
     expect(lead?.canApprove).toBe(false);
     const byLead = specView(
-      specTask({}, { spec: { version: 2, bytes: 1, approved: { via: 'lead', at: '2026-08-01T09:30:00.000Z' } } }),
+      specTask(
+        {},
+        { spec: { version: 2, bytes: 1, approved: { via: 'lead', by: 'lead-1', at: '2026-08-01T09:30:00.000Z' } } },
+      ),
       state({ state: 'approved', approver: 'lead', canApprove: false, reasons: [] }),
       NOW,
     );
