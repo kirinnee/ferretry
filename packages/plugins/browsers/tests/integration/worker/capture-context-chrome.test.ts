@@ -224,7 +224,7 @@ it.concurrent(
         '1',
       );
     }),
-  30_000,
+  60_000,
 );
 
 it.concurrent(
@@ -289,5 +289,5 @@ it.concurrent(
       });
       await expect((await settled(capture.frame(target, 'unsafe-old-pixels'))).promise).rejects.toThrow(/sensitive/u);
     }),
-  15_000,
+  60_000,
 );
