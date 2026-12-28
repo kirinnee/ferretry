@@ -1,0 +1,66 @@
+import { describe, expect, test } from 'bun:test';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import type { StatePort } from '@ferretry/kernel/contract';
+import type { ProjectToolsFile } from '../../contract/index.ts';
+import { noticeWords, ToolActsNotice } from '../../daemon/lib/tool-acts/notice.ts';
+
+const file = (...tools: string[]): ProjectToolsFile =>
+  ({ tools: Object.fromEntries(tools.map(tool => [tool, { default: 'work', installs: { work: {} } }])) }) as never;
+
+function rig(installs: Record<string, ProjectToolsFile>, programs: Record<string, string | undefined>) {
+  const raised: { title: string; why: string; key: string }[] = [];
+  let told: string[] = [];
+  const state = {
+    read: async () => ({ ok: true, value: { format: 1, told } }),
+    update: async (_file: unknown, fn: (current: unknown) => { told: string[] }) => {
+      told = fn({ format: 1, told }).told;
+      return { ok: true };
+    },
+  } as unknown as StatePort;
+  const asks = {
+    raise: async (input: { title: string; why: string }, options: { raiseKey: string }) => {
+      raised.push({ title: input.title, why: input.why, key: options.raiseKey });
+      return {};
+    },
+  } as unknown as AsksApiV2;
+  const notice = new ToolActsNotice({
+    state,
+    asks: () => asks,
+    installs: () => new Map(Object.entries(installs)),
+    guardedProgram: async tool => programs[tool],
+    projectName: async project => (project === 'p1' ? 'garden' : undefined),
+    warn: () => undefined,
+  });
+  return { notice, raised, told: () => told };
+}
+
+describe('the one notice of a project', () => {
+  test('a project with a tool with a login is told once, by name, and not again at the next pass', async () => {
+    const { notice, raised, told } = rig({ p1: file('kubectl', 'jq') }, { kubectl: 'kubectl', jq: undefined });
+    await notice.pass();
+    await notice.pass();
+    expect(raised).toHaveLength(1);
+    expect(raised[0]?.title).toBe('kubectl in garden: you are asked before a ferret changes things');
+    expect(raised[0]?.why).toContain('Looking at things runs by itself');
+    expect(raised[0]?.key).toBe('tools.acts-notice:p1');
+    expect(told()).toEqual(['p1']);
+  });
+
+  test('a project with no tool that has rows, or that is gone, is not told', async () => {
+    const { notice, raised } = rig({ p1: file('jq'), p2: file('kubectl') }, { jq: undefined, kubectl: 'kubectl' });
+    await notice.pass();
+    expect(raised).toHaveLength(0);
+  });
+
+  test('a notice dismissed stays dismissed: the project stays written down as told', async () => {
+    const first = rig({ p1: file('kubectl') }, { kubectl: 'kubectl' });
+    await first.notice.pass();
+    expect(first.told()).toEqual(['p1']);
+  });
+
+  test('the words name every program once, in order', () => {
+    expect(noticeWords(['argocd', 'kubectl'], 'garden').title).toBe(
+      'argocd, kubectl in garden: you are asked before a ferret changes things',
+    );
+  });
+});

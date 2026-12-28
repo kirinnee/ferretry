@@ -12,7 +12,9 @@ import { binOf } from '../../../contract/package.ts';
 import type { InstallFiles, PackageFiles, ProjectDirectory } from '../ports.ts';
 import { resolveProject } from '../projects.ts';
 import { GrantStore } from './grant-store.ts';
+import { ToolActsNotice } from './notice.ts';
 import { ToolActsPage } from './page-service.ts';
+import { isGuardedProgram } from '../../../contract/tool-acts/rows.ts';
 
 export interface ToolActsWiringPorts {
   readonly kernel: Pick<KernelPorts, 'state' | 'clock' | 'roots' | 'redaction'>;
@@ -177,7 +179,21 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
   };
   // Housekeeping only: a yes of another login never covers a command (it is bound to the fingerprint), so what lingers is harmless, and the
   // sweep runs on a CHANGE of the files, never at start, when the files may not be read yet and every yes would look orphaned.
+  // ONE notice per project, once, the first time it holds a tool with a login; the rules apply at once and nothing waits for it.
+  const notice = new ToolActsNotice({
+    state: kernel.state,
+    asks: ports.asks,
+    installs: ports.installs,
+    guardedProgram: async tool => {
+      const kept = await ports.packages.read(tool);
+      const program = kept === undefined ? undefined : binOf(kept.package);
+      return program !== undefined && isGuardedProgram(program) ? program : undefined;
+    },
+    projectName: async project => (await ports.projects())?.find(known => known.id === project)?.name,
+    warn: line => kernel.log.warn(line),
+  });
   ports.files.onChange(() => {
+    void notice.pass();
     void grants
       .sweep(grant => loginOf(grant.project, grant.tool, grant.install) === grant.login)
       .catch(() => kernel.log.warn('Tools: could not end the yes of an install that was taken off'));
@@ -185,6 +201,7 @@ export function toolActsWiring({ kernel, ...ports }: ToolActsWiringPorts, other:
   // A question open before a restart is answered by a press that must find its check: attach as soon as the agenda is there.
   const attach = (left = 60): void => {
     void questions.attach().then(joined => {
+      if (joined) void notice.pass();
       if (!joined && left > 0) kernel.clock.after(milliseconds(1_000), () => attach(left - 1));
     });
   };

@@ -102,6 +102,20 @@ export const TOOL_INSTALLS_CONFIG: ConfigDef = defineConfig({
   credentialRecords: true,
 }) as ConfigDef;
 
+/** `state/tools/tool-notices.json`: the projects that were told, once, that a tool with a login now asks before it changes things. A notice the person dismissed stays dismissed. */
+export const TOOL_NOTICES_STATE = defineState({
+  name: 'tool-notices',
+  path: 'tool-notices.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ format: z.literal(1), told: z.array(z.string().min(1).max(64)).max(500) }),
+  maxBytes: 64 * 1024,
+  onDamaged: {
+    narrower:
+      'reads as nobody told: the notice of each project is raised once more, and a notice already open is not raised twice',
+  },
+});
+
 const AskHash = z.string().regex(/^[0-9a-f]{64}$/u);
 
 /** `state/tools/tool-asks.json`: which question of the agenda belongs to which command of a tool with a login, and whether its yes was used. Hashes and the question's number only, never a command. A file that cannot be read is no question: the person is asked anew. */
