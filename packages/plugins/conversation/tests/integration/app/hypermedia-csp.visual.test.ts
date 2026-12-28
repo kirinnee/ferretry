@@ -10,7 +10,8 @@
  *   - nothing the author wrote is a live element of the page: no `<script>`, no `<object>`/`<embed>`, no `<foreignObject>`,
  *     no `<iframe>` that is not one of OUR sandbox frames, no `on*` attribute, no `javascript:` / `data:` link;
  *   - every `<svg>` in the message is Durian's own chrome (an animation stage, an icon), never author markup.
- * And then the claims that are about one part: a ```mermaid part is `<img src="data:image/svg+xml…">` made by OUR sandbox
+ * And then the claims that are about one part (and, in the same test, one PAGE that asks for illustrations: it draws a diagram, a chart
+ * and an svg through the same frame and leaves the closed doors as code): a ```mermaid part is `<img src="data:image/svg+xml…">` made by OUR sandbox
  * frame; Durian's in-page mermaid and its HTML-string sinks are not in the bundle; the 3D stage is a lazy chunk, fetched
  * when a reader opens a 3D view and not before; a context lost or WebGL unavailable falls back to the flat view.
  *
@@ -381,7 +382,40 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
     } finally {
       await visit.close();
     }
-  }, 60_000);
+    // The same frame draws a PAGE (a topic or agenda tab) that asks for illustrations: it draws the diagram, the chart and the svg
+    // and leaves a scripted html block, an https picture, a map and a task pointer as code. Same policy, same checks.
+    const pageVisit = await open('page=1');
+    try {
+      await pageVisit.page.evaluate(() => {
+        for (const box of document.querySelectorAll('.dh-doc [data-fy-render-type]'))
+          box.scrollIntoView({ block: 'center' });
+      });
+      await until(
+        pageVisit.page,
+        `document.querySelector('.dh-doc [data-fy-render-type="svg"] img') !== null && document.querySelector('.dh-doc [data-fy-render-type="mermaid"] img[src^="data:image/svg+xml"]') !== null && document.querySelector('.dh-doc [data-fy-render-type="chart"] canvas') !== null`,
+        60_000,
+      );
+      await pageVisit.page.waitForTimeout(300);
+      const seen = await pageVisit.page.evaluate(() => {
+        const doc = document.querySelector('.dh-doc') as HTMLElement;
+        return {
+          htmlFrames: doc.querySelectorAll('iframe[data-fy-render-frame="html"]').length,
+          drawnTypes: [...doc.querySelectorAll('[data-fy-render-type]')]
+            .map(box => box.getAttribute('data-fy-render-type'))
+            .sort(),
+          code: doc.textContent ?? '',
+        };
+      });
+      expect(seen.drawnTypes).toEqual(['chart', 'mermaid', 'svg']);
+      expect(seen.htmlFrames).toBe(0);
+      expect(seen.code).toContain('src: https://tracker.invalid/p.png');
+      expect(seen.code).toContain('type: map');
+      expect(seen.code).toContain('type: task');
+      await expectClean(pageVisit, 'page that draws');
+    } finally {
+      await pageVisit.close();
+    }
+  }, 120_000);
 
   it('is not Durian’s in-page mermaid: its part, mermaid and DOMPurify-for-diagrams are not in the bundle', () => {
     const inputs = bundleInputs.map(path => path.replace(/\\/gu, '/'));
