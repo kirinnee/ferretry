@@ -12,6 +12,8 @@ import {
   TINY_LINES,
 } from '../../../daemon/lib/work/outgrown.ts';
 import { OutgrownService } from '../../../daemon/lib/work/outgrown-service.ts';
+import { type LooseDone, looseDone } from '../../../daemon/lib/work/loose-done.ts';
+import type { OwnItem } from '../../../daemon/lib/work/job-result.ts';
 import { quickRecord } from '../../../daemon/lib/work/quick-path.ts';
 import type { ChangedFile, RealChange } from '../../../daemon/lib/work/real-change.ts';
 import { NOW } from '../../support/board.ts';
@@ -95,13 +97,24 @@ const tiny = (work: Partial<Task['work']> = {}, by: 'ferret' | 'owner' = 'ferret
 };
 
 describe('the words of the question', () => {
-  const words = (change: RealChange, loops = false, work: Partial<Task['work']> = {}): string =>
-    stillTinyWords(tiny(work), sizeOf(change) as NonNullable<ReturnType<typeof sizeOf>>, loops);
+  const words = (change: RealChange, loops = false, work: Partial<Task['work']> = {}, ends = true): string =>
+    stillTinyWords(tiny(work), sizeOf(change) as NonNullable<ReturnType<typeof sizeOf>>, { loops, ends });
 
   it('should say the numbers, ask, and hold both commands', () => {
     expect(words(changed({}, { 'src/list.ts': 9, 'src/server.ts': 12 }))).toBe(
       'You called &F1 tiny. Since then git counts 2 files and 21 lines in your folder, without tests, edits of others there too (src/list.ts, src/server.ts). Is it still the change you triaged? Then say done again: `fy task stage F1 done --reason "still the change I triaged"`. Larger, or done another way than you meant? Triage it again and it gets its plan: `fy task triage F1 --kind make --size small --risk low`. What you changed stays. You are asked this once.',
     );
+  });
+  it('should never tell its ferret to say done of what is not about to end', () => {
+    const plain = words(changed({}, { 'src/list.ts': 9, 'src/server.ts': 12 }), false, {}, false);
+    const sharp = words(changed({ 'src/auth/login.ts': 1 }), false, {}, false);
+    expect(plain).toContain(
+      'Is it still the change you triaged? Then say so: `fy task note F1 "still the change I triaged"`. That ends nothing yet. Larger, or',
+    );
+    expect(sharp).toContain(
+      'Does it change who gets in? If not, say so: `fy task note F1 "still the change I triaged"`.',
+    );
+    for (const each of [plain, sharp]) expect(each).not.toContain('task stage');
   });
   it('should ask the sharper question about the sign-in, money and going live', () => {
     expect(words(changed({ 'src/auth/login.ts': 1 }), true)).toBe(
@@ -132,7 +145,15 @@ describe('the words of the question', () => {
 });
 
 const rig = (task: Task | undefined, change: RealChange | Error) => {
-  const world = { task, change, notes: [] as string[], warned: [] as string[], counted: 0, noteFails: false };
+  const world = {
+    task,
+    change,
+    notes: [] as string[],
+    warned: [] as string[],
+    counted: 0,
+    noteFails: false,
+    held: undefined as LooseDone | Error | undefined,
+  };
   const service = new OutgrownService({
     get: async () => world.task,
     count: async () => {
@@ -145,6 +166,10 @@ const rig = (task: Task | undefined, change: RealChange | Error) => {
       world.notes.push(text);
       if (world.task !== undefined)
         world.task = withEvent(world.task, { type: 'note', text }, { now: NOW, actor: { kind: 'daemon' } });
+    },
+    loose: async () => {
+      if (world.held instanceof Error) throw world.held;
+      return world.held;
     },
     loops: () => false,
     warn: message => void world.warned.push(message),
@@ -217,5 +242,82 @@ describe('the question, once', () => {
     unwritten.world.noteFails = true;
     expect(await unwritten.service.question(F1, true)).toBeUndefined();
     expect(unwritten.world.warned).toHaveLength(1);
+  });
+});
+
+describe('done said again while the owner is still asked what to do with the change', () => {
+  const his = (): Task => ({ ...tiny(), askedBy: 'person', parent: null }) as Task;
+  const asking = async (held: LooseDone | Error | undefined, task = his()) => {
+    const its = rig(task, WORKERS);
+    its.world.held = held;
+    const question = await its.service.question(F1, true);
+    return { ...its, question };
+  };
+
+  it('should only be its answer: the task ends after his press', async () => {
+    const { service, question } = await asking({ item: 'A5', why: 'waits' });
+    expect(question?.words).toContain('fy task note F1');
+    expect(await service.heard(F1)).toMatchObject({
+      quiet: true,
+      words:
+        'Heard: &F1 is still the change you triaged. Its change is not committed, and ^A5 still waits for the owner. &F1 ends by itself after their press: nothing more to do now.',
+    });
+  });
+  it('should be told to commit when he said so and nothing is committed', async () => {
+    const { service } = await asking({ item: 'A5', why: 'commit' });
+    const heard = await service.heard(F1);
+    expect(heard?.quiet).toBeUndefined();
+    expect(heard?.words).toBe(
+      'The owner said to commit it (^A5), and nothing is committed yet: commit the change, then say done again.',
+    );
+  });
+  it('should go through with no such item, for a task nobody was asked about, and when that cannot be read', async () => {
+    const free = await asking(undefined);
+    expect(free.question?.words).toContain('fy task stage F1 done');
+    expect(await free.service.heard(F1)).toBeUndefined();
+    const never = rig(his(), WORKERS);
+    never.world.held = { item: 'A5', why: 'waits' };
+    expect(await never.service.heard(F1)).toBeUndefined();
+    const unread = await asking(undefined);
+    unread.world.held = new Error('asks is busy');
+    expect(await unread.service.heard(F1)).toBeUndefined();
+    expect(unread.world.warned).toHaveLength(1);
+  });
+});
+
+describe('what still holds a finished tiny task of which the change is loose', () => {
+  const item = (over: Partial<OwnItem> = {}): OwnItem => ({
+    ...{
+      id: 'A5',
+      words: '',
+      offersCommit: true,
+      tasks: ['F1'],
+      at: '2099-01-01T00:00:00.000Z',
+      open: true,
+      gotIt: false,
+    },
+    ...over,
+  });
+  const loose = changed({}, { 'src/a.ts': 1 });
+  const held = (over: Partial<OwnItem>, change: RealChange = loose, alone = true) =>
+    looseDone(tiny(), [item(over)], alone, change)?.why;
+
+  it('should be his open item about it, and his "Commit it" that is not done yet', () => {
+    expect(looseDone(tiny(), [item()], true, loose)).toEqual({ item: 'A5', why: 'waits' });
+    expect(held({ open: false, answered: 'commit' })).toBe('commit');
+    expect(held({ tasks: [] })).toBe('waits');
+  });
+  it('should be nothing once he left it there, and for an item that asks nothing or is about something else', () => {
+    expect(held({ open: false, answered: 'left' })).toBeUndefined();
+    expect(held({ open: true, answered: 'left' })).toBeUndefined();
+    expect(held({ gotIt: true })).toBeUndefined();
+    expect(held({ tasks: ['F2'] })).toBeUndefined();
+    expect(held({ tasks: [] }, loose, false)).toBeUndefined();
+    expect(held({ tasks: [], at: '2000-01-01T00:00:00.000Z' })).toBeUndefined();
+    expect(looseDone(tiny(), [], true, loose)).toBeUndefined();
+  });
+  it('should be nothing once it is committed, and when git cannot say', () => {
+    expect(held({}, changed({ 'src/a.ts': 1 }))).toBeUndefined();
+    expect(held({}, { kind: 'cannot-say', why: 'the folder has no git' } as never)).toBeUndefined();
   });
 });
