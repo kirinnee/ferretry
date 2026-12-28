@@ -24,6 +24,8 @@ import { AtMarkedWords } from './at-marked-words.tsx';
 export interface QuoteSourceOf extends QuoteFrom {
   /** The machine the thing is on: its reference means nothing on another one. */
   readonly daemon: string;
+  /** Where IN the thing the marked words are (a file's lines): asked with the marks, and its answer stands in place of `token` and `note`. */
+  readonly at?: ((marked: Range) => QuoteFrom) | undefined;
 }
 
 const sources = new WeakMap<Element, { readonly current: QuoteSourceOf | undefined }>();
@@ -91,7 +93,8 @@ const readMarked = (): Marked | undefined => {
   if (source === undefined) return undefined;
   const text = selection.toString();
   if (sourcedQuote(text) === '') return undefined;
-  return { text, source, range: range.cloneRange() };
+  const { daemon, token, note, at } = source;
+  return { text, source: { daemon, ...(at?.(range) ?? { token, note }) }, range: range.cloneRange() };
 };
 
 /** Whether the reader can see that the words arrived: the box has the focus and nothing lies over it. */

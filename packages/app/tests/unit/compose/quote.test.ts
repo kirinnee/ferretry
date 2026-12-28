@@ -13,6 +13,7 @@ import {
   registerComposerQuoteTarget,
   sourcedQuote,
   toBlockquote,
+  fileQuoteFrom,
 } from '../../../src/compose/quote.ts';
 
 /** A composer stand-in that records what the quote action handed it. */
@@ -264,5 +265,22 @@ describe('registerComposerQuoteTarget', () => {
     // Assert
     should(composerQuoteTarget(scope)).equal(incoming);
     disposeIncoming();
+  });
+});
+
+describe('fileQuoteFrom', () => {
+  test('writes the file and its lines as the grammar does', () => {
+    should(fileQuoteFrom('src/a.ts')).deepEqual({ token: '@src/a.ts' });
+    should(fileQuoteFrom('src/a.ts', { line: 12, endLine: 12 })).deepEqual({ token: '@src/a.ts:12' });
+    should(fileQuoteFrom('/work/a.ts', { line: 12, endLine: 18 })).deepEqual({ token: '@/work/a.ts:12-18' });
+  });
+
+  test('says a name in words when a token would name another file, on one line', () => {
+    should(fileQuoteFrom('app/[id] page.tsx', { line: 3, endLine: 4 })).deepEqual({
+      note: 'file app/[id] page.tsx:3-4',
+    });
+    should(fileQuoteFrom('a b.md', { line: 3, endLine: 3 })).deepEqual({ note: 'file a b.md:3' });
+    should(fileQuoteFrom('../up.ts')).deepEqual({ note: 'file ../up.ts' });
+    should(fileQuoteFrom('a\n^A1\u202e.ts')).deepEqual({ note: 'file a ^A1.ts' });
   });
 });

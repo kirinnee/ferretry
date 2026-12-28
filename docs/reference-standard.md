@@ -345,8 +345,9 @@ reference of the person's own message:
 - **A surface says what it shows** with `useQuoteSource({ daemon, token })` on its element (or `<QuoteSource>` around a part that belongs to
   somebody else); the token is written by the kind's own formatter, never by hand. The innermost surface that holds ALL the marked words is the
   source: a topic's page inside an agenda item quotes as `#T7`. Words that leave every surface offer nothing.
-- **Today:** the chat (no reference: the words go back to the ferret that has them), an agenda item `^A12`, a topic `#T12`, a task `&F12`, and a pull request
-  `%pull:octo/demo#7`, with the file and lines when the words are marked in its changes.
+- **Today:** the chat (no reference: the words go back to the ferret that has them), an agenda item `^A12`, a topic `#T12`, a task `&F12`, a pull request
+  `%pull:octo/demo#7`, with the file and lines when the words are marked in its changes, and a file `@src/a.ts:12-18` (the ferret's Files, its
+  diff, a project's file) with the lines the words stand on. A source names a place inside itself with `at`, asked with the marked range.
 - **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
   With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
 - **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).

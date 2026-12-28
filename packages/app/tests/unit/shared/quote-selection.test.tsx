@@ -113,6 +113,22 @@ describe('the Quote button', () => {
     await view.unmount();
   });
 
+  it('asks a thing where in it the words are, with the marks', async () => {
+    openBox();
+    const at = (marked: Range) => ({ token: '@a.ts:3', note: `(${marked.toString()})` });
+    const view = await mount(
+      page(
+        <QuoteSource at={at} daemon="d1" token="@a.ts">
+          <p id="file">one line</p>
+        </QuoteSource>,
+      ),
+    );
+    await markAll('file');
+    await interact(async () => must(button(), 'the button').click());
+    expect(draft).toBe('@a.ts:3 (one line)\n> one line\n\n');
+    await view.unmount();
+  });
+
   it('names the innermost thing that holds all the marked words', async () => {
     openBox();
     const view = await mount(page(item));

@@ -33,6 +33,7 @@
  * menu opens and passes it in — nothing here reads the selection itself.
  */
 
+import { formatCodeReference, parseReferenceToken } from '../references/grammar.ts';
 import { type DaemonFerretScope, daemonFerretKey, getForegroundPinScope } from './ferret-scope.ts';
 
 /**
@@ -57,6 +58,32 @@ export interface QuoteFrom {
   /** Words after the token, such as whose words these are when they are not the person's. */
   readonly note?: string | undefined;
 }
+
+/** A file, and the lines of it when they are known, as where a quote comes from. */
+export interface QuotedLines {
+  readonly line: number;
+  readonly endLine: number;
+}
+
+/**
+ * `@src/a.ts:12-18` for words of a file. A name the grammar cannot read back as the same file (a space, a bracket) is said in
+ * words instead: a token that names another file would be worse than none.
+ */
+export const fileQuoteFrom = (path: string, lines?: QuotedLines): QuoteFrom => {
+  const at: { readonly line?: number; readonly endLine?: number } =
+    lines === undefined ? {} : lines.endLine > lines.line ? lines : { line: lines.line };
+  try {
+    const token = formatCodeReference({ path, ...at });
+    const read = parseReferenceToken(token);
+    if (read?.kind === 'file' && read.path === path && read.line === at.line) return { token };
+  } catch {
+    // Said in words below.
+  }
+  const name = cleanQuotedText(path).replace(/\s+/gu, ' ').trim().slice(0, 300);
+  const where =
+    at.line === undefined ? '' : `:${String(at.line)}${at.endLine === undefined ? '' : `-${String(at.endLine)}`}`;
+  return { note: `file ${name}${where}` };
+};
 
 /** The most characters one quote carries; a longer one is cut and says so. */
 export const MAX_QUOTE_CHARS = 8_000;
