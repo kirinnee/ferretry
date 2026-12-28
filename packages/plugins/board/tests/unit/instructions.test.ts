@@ -25,7 +25,7 @@ describe('the Board instruction', () => {
       '### Tasks',
       'Board off (`fy board`): no `--new`, tasks only under yours (`--parent`).',
       'The owner never works on the board',
-      'a task (`&F12`, also where a rule says `#F12`) asks nothing. What they asked for is never `--private`.',
+      'a task (`&F12`, also where a rule says `#F12`) asks nothing. Their wishes: top-level, never `--parent`.',
       '### From a wish to work',
       '**Who holds the pen.**',
     ])

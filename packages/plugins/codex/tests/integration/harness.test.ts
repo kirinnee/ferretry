@@ -909,7 +909,8 @@ describe('the Codex harness: the channel a launch runs on', () => {
           const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
           should(server).containEql('hooks=');
           for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
-          should(server.split('trusted_hash')).have.length(5);
+          // One for each of our six hooks.
+          should(server.split('trusted_hash')).have.length(7);
           should(server).containEql('model_reasoning_effort="high"');
           should(script).containEql("'--model' 'gpt-fast'");
         }
