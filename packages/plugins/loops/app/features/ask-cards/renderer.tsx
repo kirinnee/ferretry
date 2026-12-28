@@ -15,16 +15,13 @@ const raiseKeyOf = (value: unknown): string | undefined => {
   return typeof key === 'string' ? key : undefined;
 };
 
-export function loopsAskRenderer(
-  client: Pick<PluginClient, 'call'>,
-  options: { readonly watchApprovalOn?: boolean } = {},
-) {
+export function loopsAskRenderer(client: Pick<PluginClient, 'call'>) {
   return function LoopsAsk({ value }: RendererProps): ReactNode {
     const card = loopsAskCardOf(raiseKeyOf(value));
     if (card === undefined) return null;
     // Keyed by the whole card so a different watch or hold is a fresh card with fresh typed words.
     return card.kind === 'watch' ? (
-      <WatchCard approvalOn={options.watchApprovalOn} card={card} client={client} key={`${card.task}:${card.digest}`} />
+      <WatchCard card={card} client={client} key={`${card.task}:${card.digest}`} />
     ) : (
       <HeldCard card={card} client={client} key={card.hold} />
     );
