@@ -652,6 +652,15 @@ const ASK_ROWS = Array.from({ length: ASKS_ONLY > 0 ? ASKS_ONLY : COUNTS_THREE ?
  * (permission, merge, push, spec, closed, notice). Every word is made up. No `?cards`: the item is the plain question above.
  */
 const CARD_KIND = new URLSearchParams(globalThis.location?.search ?? '').get('cards') ?? '';
+const isSpecKind = (kind: string): boolean => ['spec', 'closed', 'said', 'stored-long'].includes(kind);
+/** Made-up words of an item stored before the 80-word rule: long on purpose, ending in a word the picture test looks for. */
+const STORED_LONG = (n: number, last: string): string =>
+  Array.from(
+    { length: n },
+    (_, i) => 'The lantern shed holds jar number ' + String(i + 1) + ' of the Fern meadow harvest.',
+  ).join(' ') +
+  ' ' +
+  last;
 const CARD_ASK = {
   id: 'A1',
   ref: '^A1',
@@ -697,9 +706,18 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
   agenda: {
     title: 'Approve the spec of the badge colour',
     topic: 'A7',
-    premise: 'Task F1 has a spec that needs your yes: the owner’s own idea.',
-    context: 'The badge reads as an error today, so people skip it.',
-    whereWeAre: 'Task F1 waits at spec version 1: nothing starts until you say yes.',
+    premise:
+      CARD_KIND === 'stored-long'
+        ? STORED_LONG(9, 'ENDOFPREMISE')
+        : 'Task F1 has a spec that needs your yes: the owner’s own idea.',
+    context:
+      CARD_KIND === 'stored-long'
+        ? STORED_LONG(14, 'ENDOFCONTEXT')
+        : 'The badge reads as an error today, so people skip it.',
+    whereWeAre:
+      CARD_KIND === 'stored-long'
+        ? STORED_LONG(8, 'ENDOFWHERE')
+        : 'Task F1 waits at spec version 1: nothing starts until you say yes.',
     links: { tasks: ['F1'], artifacts: [] },
     rounds: [
       ...(CARD_KIND === 'said' ? SAID_EARLIER : []),
@@ -908,7 +926,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
                 type: 'agenda',
                 title: CARD_KIND === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate',
               }
-            : CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
+            : isSpecKind(CARD_KIND)
               ? {
                   ...CARD_ASK,
                   type: 'agenda',
@@ -919,7 +937,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
   return {
     'GET /v1/agenda/asks/A1': () => (CARD_KIND === 'gh-while' ? { ...CARD_ASK, ...GH_WHILE } : ask),
     'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
-    ...(CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
+    ...(isSpecKind(CARD_KIND)
       ? { 'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open') }
       : isItemKind(CARD_KIND)
         ? { 'GET /v1/agendas/A1': () => itemRound(CARD_KIND) }
