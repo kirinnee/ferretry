@@ -82,7 +82,8 @@
   display: none;
 }
 @media (max-width: 559.98px) {
-  .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
+  /* Not over a yes that can last: its four answers stand in sight without a scroll, and that comes first. */
+  .fy-ask-sheet:not([data-lasting]) > .fy-ask-state:not(:has(> .fy-ask-page__meta)) {
     display: flex;
   }
   .fy-ask-state > .fy-ask-state__number {
