@@ -5,6 +5,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
   askMayOpen,
+  arriving,
+  LEAVING_MS,
+  leavingFor,
+  markSpoken,
+  resetSpoken,
+  WAIT_FOR_LIST_MS,
   firstItem,
   forgetOpenedByItself,
   markOpenedByItself,
@@ -52,6 +58,7 @@ const base = {
   editing: false,
   hidden: false,
   item: mine(1),
+  waitedMs: 0,
 };
 
 describe('whether it may open now', () => {
@@ -75,6 +82,11 @@ describe('whether it may open now', () => {
   test('is the chat for good when the real list has nothing that needs them: an item that comes later opens nothing', () => {
     expect(askMayOpen({ ...base, item: undefined })).toBe('chat');
   });
+  test('is the chat for good when the machine’s own list took longer than three seconds: the person is reading by then', () => {
+    expect(askMayOpen({ ...base, waitedMs: WAIT_FOR_LIST_MS })).toBe('open');
+    expect(askMayOpen({ ...base, waitedMs: WAIT_FOR_LIST_MS + 1 })).toBe('chat');
+    expect(askMayOpen({ ...base, settled: false, waitedMs: WAIT_FOR_LIST_MS + 1 })).toBe('chat');
+  });
   test('has said its word once: nothing happens again for this opening of the ferret', () => {
     expect(askMayOpen({ ...base, done: true })).toBe('chat');
   });
@@ -87,5 +99,19 @@ describe('an item that opened by itself', () => {
     expect(openedByItself('A1')).toBe(true);
     forgetOpenedByItself('A1');
     expect(openedByItself('A1')).toBe(false);
+  });
+});
+
+describe('the opening of a ferret', () => {
+  test('is the same one when its page comes again at once (drawn anew under an item), and a new one after the ferret was left', async () => {
+    resetSpoken();
+    expect(arriving('m/f')).toBe(false);
+    markSpoken('m/f');
+    leavingFor('m/f');
+    expect(arriving('m/f'), 'the page came back within a moment').toBe(true);
+    leavingFor('m/f');
+    await new Promise(resolve => setTimeout(resolve, LEAVING_MS + 100));
+    expect(arriving('m/f'), 'left for longer: a fresh opening').toBe(false);
+    resetSpoken();
   });
 });

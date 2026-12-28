@@ -3,13 +3,19 @@
  * somebody who types or reads, never from a list this device only held, never when the address names something. Made-up items only.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { holdDeviceBusy } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
 import { useSeenPage } from '../../../app/hooks/use-seen-notices.ts';
-import { forgetOpenedByItself, markOpenedByItself, openedByItself } from '../../../app/lib/first-item.ts';
+import {
+  forgetOpenedByItself,
+  LEAVING_MS,
+  markOpenedByItself,
+  openedByItself,
+  resetSpoken,
+} from '../../../app/lib/first-item.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { daemonHomeHref } from '../../../app/shell.ts';
 import { createAgendaLinePanel } from '../../../app/views/agenda-line-panel.tsx';
@@ -27,6 +33,7 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   for (const id of ['A1', 'A2', 'A3', 'A4']) forgetOpenedByItself(id);
+  resetSpoken();
 });
 const props = (subject?: string): PanelProps => ({ subject }) as unknown as PanelProps;
 const Foot = ({ children }: { readonly children: ReactNode }) => (
@@ -155,9 +162,15 @@ describe('opening a ferret', () => {
     window.dispatchEvent(new PopStateEvent('popstate'));
     await spin();
     expect(here()).toBe(CHAT);
+    // The chat's page is drawn anew at once (the item stood over it): it is the same opening, and the chat stays.
+    await mounted?.unmount();
+    mounted = null;
+    await draw([mine(1)]);
+    expect(here(), 'Back must stay the chat, not open the item again').toBe(CHAT);
     // The person leaves this ferret and comes again: a fresh page, a fresh word.
     await mounted?.unmount();
     mounted = null;
+    await new Promise(resolve => setTimeout(resolve, LEAVING_MS + 100));
     await draw([mine(1)]);
     expect(here()).toMatch(/\/agenda\/ferret-1\/A1(\?|$)/u);
   });
@@ -207,6 +220,22 @@ const NoticePage = ({ runtime, id }: { readonly runtime: AgendaRuntime; readonly
   useSeenPage(runtime, full(id, { type: 'notice', told: true, state: 'open', version: 1 } as never));
   return null;
 };
+
+describe('a page that has waited too long', () => {
+  it('shows the chat for good when the machine’s own list comes after three seconds, and the item is not opened under the reader', async () => {
+    const { world } = await draw([mine(1)], { hang: true });
+    const now = performance.now();
+    const clock = spyOn(performance, 'now').mockImplementation(() => now + 3_500);
+    try {
+      world.daemon.hang = false;
+      world.changed();
+      await spin();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(here()).toBe(CHAT);
+  });
+});
 
 describe('a Got it that opened by itself', () => {
   const seenPosts = (world: ReturnType<typeof askWorld>) =>
