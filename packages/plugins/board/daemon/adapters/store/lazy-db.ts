@@ -27,6 +27,8 @@ const DAMAGED_AGAIN_MS = 5_000;
 const FAILED_AGAIN_MS = 1_000;
 /** The waits before an open that failed is tried again within one call: a busy computer needs a moment, not a refusal. */
 const OPEN_AGAIN_MS = [100, 400] as const;
+/** The same cause stands in the daemon's log at most this often: callers ask again and again. */
+const TOLD_AGAIN_MS = 60_000;
 /** No new try after this long: the call answers. */
 const OPEN_CALL_MS = 2_000;
 
@@ -38,6 +40,14 @@ export function lazyBoardDb(ports: {
 }): LazyBoardDb {
   let opening: Promise<WorkerDb> | undefined;
   let refused: { readonly at: number; readonly forMs: number; readonly result: DbResult<never> } | undefined;
+  let told: { readonly at: number; readonly words: string } | undefined;
+  /** A person reads one fixed sentence when the file cannot be opened; why stands in the daemon's log, here. */
+  const tell = (words: string): void => {
+    const now = ports.clock.nowMs();
+    if (told?.words === words && now >= told.at && now - told.at < TOLD_AGAIN_MS) return;
+    told = { at: now, words };
+    ports.workers.warn?.((ports.file?.def ?? BoardDbFile).name, `the file could not be opened: ${words}`);
+  };
   const opened = async (): Promise<WorkerDb> => {
     const began = ports.clock.nowMs();
     for (let tried = 0; ; tried += 1) {
@@ -73,10 +83,10 @@ export function lazyBoardDb(ports: {
       // Only the open that failed: another call may have begun the next one already.
       if (opening === mine) opening = undefined;
       const damaged = error instanceof StoreDamagedError;
+      const message = error instanceof Error ? error.message : String(error);
+      tell(message);
       const result = err(
-        damaged
-          ? ({ kind: 'damaged', damage: error.damage } as const)
-          : ({ kind: 'failed', message: error instanceof Error ? error.message : String(error) } as const),
+        damaged ? ({ kind: 'damaged', damage: error.damage } as const) : ({ kind: 'failed', message } as const),
       );
       refused = { at: ports.clock.nowMs(), forMs: damaged ? DAMAGED_AGAIN_MS : FAILED_AGAIN_MS, result };
       return result;
