@@ -26,9 +26,9 @@ describe('the client sends an answer and an unknown to the task they are about',
     const { calls, gateway } = daemon({ made: [{ id: 'F8' }] });
     const body = {
       answer: 'the pump loses its prime',
-      next: [{ kind: 'make' as const, title: 'Hold the prime', changes: 'a valve' }],
+      next: [{ kind: 'make' as const, title: 'Hold the prime', change: 'a valve' }],
     };
-    const answered = await gateway.answer('F7', body as never);
+    const answered = await gateway.answer('F7', body);
     expect(calls).toEqual([{ route: 'POST /v1/board/tasks/:taskId/answer', init: { params: { taskId: 'F7' }, body } }]);
     expect(answered.card.id).toBe('F7');
     expect(answered.made).toEqual([{ id: 'F8' }]);
@@ -47,12 +47,15 @@ describe('the client sends an answer and an unknown to the task they are about',
 });
 
 describe('a triage that leaves its unknown unnamed', () => {
-  const TITLE = 'Why does the pump stop at night?';
+  const TITLE = 'Why the pump stops';
   const judged = (over: Partial<GivenTriage>, title = TITLE) =>
-    recordOf(boardTask({ id: 'F7', title, work: { kind: null, stage: 'triage' } as never }), {
-      ...triage({ kind: 'find-out' }),
-      ...over,
-    } as GivenTriage);
+    recordOf(
+      { id: 'F7', title, work: {} } as Parameters<typeof recordOf>[0],
+      {
+        ...triage({ kind: 'find-out' }),
+        ...over,
+      } as GivenTriage,
+    );
   const unknown = clarity({ noBlockingUnknowns: false });
 
   test('a Discovery’s own question is what blocks it, beside what was assumed', () => {
@@ -67,7 +70,7 @@ describe('a triage that leaves its unknown unnamed', () => {
   });
 
   test('a long question is cut to the length an assumption may have, never refused for it', () => {
-    const given = judged({ clarity: unknown }, `Why ${'so '.repeat(60)}long?`);
+    const given = judged({ clarity: unknown }, `Why ${'x'.repeat(2 * MAX_ASSUMPTION_TEXT)}`);
     if (!given.ok) throw new Error(given.error.message);
     expect(given.value.assumptions[0]?.text).toHaveLength(MAX_ASSUMPTION_TEXT);
   });
