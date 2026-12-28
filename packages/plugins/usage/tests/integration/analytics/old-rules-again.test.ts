@@ -82,6 +82,8 @@ const world = (
     readsPerPass?: number;
     /** The clock of the passes (the day after, when absent). */
     now?: () => string;
+    /** What a pass asks for after it, in milliseconds. */
+    nudge?: (delayMs: number) => void;
     /** The signature moves with the price list. */
     prices?: () => readonly AnalyticsPricingRate[];
     spend: () => WholeSpend | undefined | Promise<WholeSpend>;
@@ -106,6 +108,7 @@ const world = (
     pricing: async () => parts.prices?.() ?? RATES,
     clock: { now: parts.now ?? (() => '2026-12-23T00:00:00.000Z') },
     concurrency: 1,
+    ...(parts.nudge === undefined ? {} : { trigger: { nudge: parts.nudge } }),
     ...(parts.readsPerPass === undefined ? {} : { readsPerPass: parts.readsPerPass }),
     rebuildRequired: opened.rebuildRequired,
   });
@@ -330,6 +333,81 @@ describe('a stored cost is never replaced by less than it says because a price i
     for (; day < 31; day += 1) await w.service.ingest();
     expect(folds).toBe(2);
     expect(w.service.read().rows.every(row => row.keepsOldPrice === true)).toBe(true);
+  });
+
+  /** Passes a quarter hour apart from midnight on, over archived ferrets whose rows are kept. */
+  const quarters = (database: Database, archived: readonly string[], first: WholeSpend) => {
+    const state = { atMs: Date.parse('2026-12-23T00:00:00.000Z'), answer: first, prices: RATES };
+    const nudges: number[] = [];
+    const w = world(database, {
+      listed: [],
+      archived,
+      now: () => new Date(state.atMs).toISOString(),
+      prices: () => state.prices,
+      nudge: delayMs => nudges.push(delayMs),
+      spend: () => state.answer,
+    });
+    const pass = async (laterMs: number): Promise<number> => {
+      state.atMs += laterMs;
+      const before = w.read.length;
+      await w.service.ingest();
+      return w.read.length - before;
+    };
+    return { ...w, state, nudges, pass };
+  };
+  const QUARTER = 15 * 60_000;
+
+  it('an archived ferret that waits for a price is counted at the first pass after the price is back, however often the index looked before', async () => {
+    const w = quarters(await seeded(), ['old-1', 'old-2'], without(0, 2));
+    // Its older count stays because a price is missing: that is no failed read, so nothing looks at it again while the list is the same.
+    expect([await w.pass(0), await w.pass(QUARTER), await w.pass(QUARTER), await w.pass(QUARTER)]).toEqual([
+      2, 0, 0, 0,
+    ]);
+    // Another price comes, not the one that is missing: looked at once, and it waits on.
+    w.state.prices = ANOTHER_LIST;
+    expect([await w.pass(60_000), await w.pass(QUARTER), await w.pass(QUARTER)]).toEqual([2, 0, 0]);
+    expect(w.service.read().rows.every(row => row.keepsOldPrice === true)).toBe(true);
+    // The missing price is back. One minute later, not a quarter hour and not a day.
+    w.state.prices = [];
+    w.state.answer = RIGHT;
+    expect(await w.pass(60_000)).toBe(2);
+    for (const row of w.service.read().rows) {
+      expect(row).toMatchObject({ tokens: 4_800, equivalentApiCostUsdMicros: 41_250 });
+      expect([row.countedOldWay, row.keepsOldPrice]).toEqual([undefined, undefined]);
+    }
+    expect(await w.pass(QUARTER)).toBe(0);
+  });
+
+  it('an archived ferret whose conversation cannot be read is not read again because a price changed: it waits its time', async () => {
+    const w = quarters(await seeded(), ['old-1', 'old-2'], {
+      spend: { status: 'unreadable', note: 'the transcript is gone' },
+      model: undefined,
+    });
+    expect(await w.pass(0)).toBe(2);
+    w.state.prices = ANOTHER_LIST;
+    expect(await w.pass(60_000)).toBe(0);
+    expect(await w.pass(QUARTER)).toBe(2);
+  });
+
+  it('a hundred archived ferrets that wait for a price ask for the next pass until the last one is counted', async () => {
+    const database = new Database(':memory:', { create: true, strict: true });
+    databases.add(database);
+    const ids = Array.from({ length: 100 }, (_, index) => `old-${String(index)}`);
+    await world(database, {
+      listed: ids.map(id => candidate(id, '2026-12-20T01:00:00.000Z')),
+      spend: () => RIGHT,
+    }).service.ingest();
+    asOldBuildWrote(database);
+    const w = quarters(database, ids, without(0, 2));
+    expect([await w.pass(0), await w.pass(60_000), await w.pass(60_000), await w.pass(60_000)]).toEqual([48, 48, 4, 0]);
+    expect(w.nudges.splice(0)).toEqual([60_000, 60_000]);
+    w.state.prices = ANOTHER_LIST;
+    w.state.answer = RIGHT;
+    expect([await w.pass(60_000), await w.pass(60_000), await w.pass(60_000), await w.pass(60_000)]).toEqual([
+      48, 48, 4, 0,
+    ]);
+    expect(w.nudges).toEqual([60_000, 60_000]);
+    expect(w.service.read().status.notCountedAgain).toBe(0);
   });
 
   it('an archived ferret behind the cap of a pass still waits: it is not said to keep its count, and the next pass reads it', async () => {

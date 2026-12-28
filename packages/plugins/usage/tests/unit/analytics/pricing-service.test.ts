@@ -137,6 +137,7 @@ function harness(
     readonly previewLimit?: number;
     readonly previewTtlMs?: number;
     readonly modelCatalogRates?: () => Promise<readonly AnalyticsPricingRate[]>;
+    readonly onWritten?: () => void;
   } = {},
 ): Harness {
   const document = new MemoryPricingDocument({ catalog, sources });
@@ -192,6 +193,35 @@ function applyRequest(
     selectedPricingKeys,
   };
 }
+
+describe('AnalyticsPricingService says when prices were written', () => {
+  it('should say so once for an edit and once for an applied sync, and never for a look or a refused write', async () => {
+    let written = 0;
+    const subject = harness([], [source], { onWritten: () => (written += 1) });
+    const edit = (expectedCatalogFingerprint: string) => ({
+      expectedCatalogFingerprint: expectedCatalogFingerprint as never,
+      operations: [{ op: 'upsert' as const, rate: manualRate('manual') }],
+    });
+
+    await subject.service.view();
+    await expect(subject.service.patch(edit(analyticsPricingFingerprint([manualRate('other')])))).rejects.toThrow();
+    expect(written).toBe(0);
+
+    await subject.service.patch(edit(analyticsPricingFingerprint([])));
+    expect(written).toBe(1);
+
+    const preview = await previewWith(subject, { entries: [feedEntry('add')] });
+    expect(written).toBe(1);
+    await subject.service.apply(applyRequest(preview, ['add']));
+    expect(written).toBe(2);
+    await expect(subject.service.apply(applyRequest(preview, ['add']))).rejects.toThrow();
+    // The document itself says no: it moved between the look and the write.
+    subject.document.writeResult = { kind: 'stale_catalog' };
+    const now = analyticsPricingFingerprint(subject.document.configuration.catalog);
+    await expect(subject.service.patch(edit(now))).rejects.toThrow();
+    expect(written).toBe(2);
+  });
+});
 
 describe('AnalyticsPricingService view and manual patch', () => {
   it('should return the current catalog, configured-source metadata, identities, and total applicability', async () => {

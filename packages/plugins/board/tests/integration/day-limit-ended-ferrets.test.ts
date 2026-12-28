@@ -92,8 +92,8 @@ const transcript = (lines: number, written: number, model = MODEL, more: readonl
 /** What the last reading could not say (`SpentToday.doubt`). */
 let doubt: Awaited<ReturnType<UsageSpend['spent']>>['doubt'];
 
-/** What Board reads as spent today, on the machine and in the project, after one ferret with this transcript ended. */
-const spentAfter = async (bytes: Uint8Array) => {
+/** What Board reads as spent today, on the machine and in the project, after one ferret with this transcript ended (and after `then`). */
+const spentAfter = async (bytes: Uint8Array, then?: (host: Awaited<ReturnType<typeof testHost>>) => Promise<void>) => {
   const ferrets = Object.assign(new FakeFerrets(), {
     reading: async (_id: FerretId) =>
       ({
@@ -120,6 +120,7 @@ const spentAfter = async (bytes: Uint8Array) => {
   });
   try {
     await host.runJob('usage-ingest');
+    await then?.(host);
     const spend = new UsageSpend({
       usage: host.provided(UsagePort),
       folderOf: async () => '/work/project',
@@ -161,6 +162,42 @@ describe('the day limit after a Claude ferret ended', () => {
     const unknown = { noPrice: 1, named: [{ ferret: 'ended', model: 'invented-model' }], uncertain: 0 };
     expect(doubt).toEqual({ machine: unknown, projects: new Map([['p', unknown]]) });
     await spentAfter(transcript(1, 0));
+    expect(doubt).toBeUndefined();
+  });
+
+  test('the owner sets the missing price: seconds later Board has no ferret to ask about, though none has ended since', async () => {
+    const spent = await spentAfter(transcript(1, 0, 'invented-model'), async host => {
+      const seen = (await host.request('GET', '/v1/usage/pricing')).json<{ catalogFingerprint: string }>();
+      const none = {
+        cacheWrite: null,
+        cacheWrite5m: null,
+        cacheWrite1h: null,
+        reasoning: null,
+        image: null,
+        tool: null,
+      };
+      const rate = {
+        ...{
+          pricingKey: 'invented:own',
+          modelId: 'invented-model',
+          aliases: [],
+          provider: 'anthropic',
+          currency: 'USD',
+        },
+        rates: { input: 3_000_000, output: 15_000_000, cachedInput: 300_000, ...none },
+        ...{ source: { kind: 'manual' }, validFrom: '2026-01-01T00:00:00.000Z', validThrough: null },
+        ...{ verifiedAt: '2026-01-01T00:00:00.000Z', lastSyncedAt: null },
+      };
+      const answer = await host.request('PATCH', '/v1/usage/pricing', {
+        body: { expectedCatalogFingerprint: seen.catalogFingerprint, operations: [{ op: 'upsert', rate }] },
+      });
+      expect(answer.status).toBe(200);
+      for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(1);
+      await host.clock.advance(5_000);
+      for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(1);
+      await host.settle();
+    });
+    expect(spent).toEqual({ machine: 9_600, project: 9_600 });
     expect(doubt).toBeUndefined();
   });
 

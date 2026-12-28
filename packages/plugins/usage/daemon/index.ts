@@ -143,7 +143,8 @@ export default implementDaemon(manifest, {
       serialExecutor(),
       { now: () => kernel.clock.now() },
       { next: () => kernel.ids.mint('preview') },
-      { modelCatalogRates: catalogRates },
+      // The owner sets a missing price because the Board asks for it: the index prices its rows again within seconds.
+      { modelCatalogRates: catalogRates, onWritten: () => void ingestion.pricingChanged() },
     );
     const effectiveRates = async (): Promise<readonly AnalyticsPricingRate[]> => {
       const read = await pricingConfiguration.readPricing();

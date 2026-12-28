@@ -941,15 +941,76 @@ describe('when an ingestion pass is owed', () => {
     should(test.service.owes('s2', false)).be.false();
   });
 
-  it('should owe a pass soon after the rates may have moved', () => {
+  it('should owe a pass soon after a price was written, also when the price list cannot be read just then', async () => {
     // Arrange
     const trigger = new RecordingTrigger();
-    const test = harness([], evidence, { trigger });
+    const test = harness([], evidence, { trigger, pricing: async () => await Promise.reject(new Error('busy')) });
 
     // Act
-    test.service.pricingChanged();
+    await test.service.pricingChanged();
 
     // Assert
+    should(trigger.nudges).deepEqual([ANALYTICS_PRICING_SETTLE_MS]);
+  });
+
+  const PRICE_MOVED = RATES.map(rate => ({ ...rate, verifiedAt: '2026-08-02' }));
+
+  it('should ask for nothing when the written prices are what the last pass priced with', async () => {
+    const trigger = new RecordingTrigger();
+    const test = harness([], evidence, { trigger });
+    await test.service.ingest();
+
+    await test.service.pricingChanged();
+
+    should(trigger.nudges).deepEqual([]);
+  });
+
+  it('should make one pass of ten edits, and another of an edit after that pass', async () => {
+    const trigger = new RecordingTrigger();
+    const test = harness([], evidence, { trigger });
+    await test.service.ingest();
+
+    test.setPricing(PRICE_MOVED);
+    await Promise.all(Array.from({ length: 5 }, async () => await test.service.pricingChanged()));
+    for (let edit = 0; edit < 5; edit += 1) await test.service.pricingChanged();
+    should(trigger.nudges).deepEqual([ANALYTICS_PRICING_SETTLE_MS]);
+
+    await test.service.ingest();
+    test.setPricing(RATES);
+    await test.service.pricingChanged();
+    should(trigger.nudges).deepEqual([ANALYTICS_PRICING_SETTLE_MS, ANALYTICS_PRICING_SETTLE_MS]);
+  });
+
+  it('should not lose an edit made while a pass is reading the list, also one that goes back to the list before', async () => {
+    const trigger = new RecordingTrigger();
+    let list = RATES;
+    let reading: (() => void) | undefined;
+    const test = harness([], evidence, {
+      trigger,
+      pricing: async () => {
+        const read = list;
+        if (reading !== undefined) {
+          const wait = Promise.withResolvers<void>();
+          reading = wait.resolve;
+          await wait.promise;
+        }
+        return read;
+      },
+    });
+    await test.service.ingest();
+
+    // The pass has read the new list and not said so yet; the price goes back in that moment.
+    list = PRICE_MOVED;
+    reading = () => undefined;
+    const pass = test.service.ingest();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const go = reading;
+    reading = undefined;
+    list = RATES;
+    await test.service.pricingChanged();
+    go();
+    await pass;
+
     should(trigger.nudges).deepEqual([ANALYTICS_PRICING_SETTLE_MS]);
   });
 
@@ -970,13 +1031,13 @@ describe('when an ingestion pass is owed', () => {
     should(trigger.nudges).deepEqual([ANALYTICS_CATCH_UP_MS]);
   });
 
-  it('should arm nothing without a trigger', () => {
+  it('should arm nothing without a trigger', async () => {
     // Arrange
     const bare = harness([], evidence).service;
 
     // Act
     bare.ferretChanged('s1', true);
-    bare.pricingChanged();
+    await bare.pricingChanged();
 
     // Assert
     should(ANALYTICS_BACKSTOP_MS).equal(REFUSAL_RETRY_MS);

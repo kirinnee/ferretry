@@ -126,6 +126,8 @@ export interface AnalyticsPricingServiceOptions {
    * and never editable here. Absent, the view reports none.
    */
   readonly modelCatalogRates: () => Promise<readonly AnalyticsPricingRate[]>;
+  /** Prices were written, by whichever door (an edit, an applied sync, the port). Never called for a refused write. */
+  readonly onWritten?: () => void;
 }
 
 /**
@@ -142,6 +144,7 @@ export class AnalyticsPricingService {
   private readonly previewTtlMs: number;
   private readonly previewLimit: number;
   private readonly modelCatalogRates: () => Promise<readonly AnalyticsPricingRate[]>;
+  private readonly onWritten: () => void;
 
   constructor(
     private readonly document: AnalyticsPricingConfigurationPort,
@@ -154,6 +157,7 @@ export class AnalyticsPricingService {
     this.previewTtlMs = options.previewTtlMs ?? ANALYTICS_PRICING_PREVIEW_TTL_MS;
     this.previewLimit = options.previewLimit ?? ANALYTICS_PRICING_PREVIEW_LIMIT;
     this.modelCatalogRates = options.modelCatalogRates;
+    this.onWritten = options.onWritten ?? (() => undefined);
   }
 
   async view(): Promise<AnalyticsPricingView> {
@@ -346,6 +350,7 @@ export class AnalyticsPricingService {
     if (written.kind === 'stale_sources') {
       throw new AnalyticsPricingError('stale_sources', 'the configured pricing source changed before apply completed');
     }
+    this.onWritten();
     return written.configuration;
   }
 

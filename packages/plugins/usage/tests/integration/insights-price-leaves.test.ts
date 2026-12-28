@@ -15,7 +15,7 @@ import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
-import { type AnalyticsResponse, LiveCostSchema } from '../../contract/index.ts';
+import { type AnalyticsResponse, InsightsChanged, LiveCostSchema, UsagePort } from '../../contract/index.ts';
 
 const { daemonImplementations } = await realDaemonRegistry();
 const real = (id: string) => {
@@ -224,6 +224,91 @@ describe('what an ended ferret cost, on its own page', () => {
       expect([row?.equivalentApiCostUsdMicros, route?.total?.usdMicros]).toEqual([micros, micros]);
       await w.h.stop();
     });
+});
+
+describe('a price the owner writes', () => {
+  /** The real route: the owner's own price for the only model, as the app sends it. */
+  const write = async (w: World, input: number, expected?: string) => {
+    const seen = (await w.h.request('GET', '/v1/usage/pricing')).json<{ catalogFingerprint: string }>();
+    return await w.h.request('PATCH', '/v1/usage/pricing', {
+      body: {
+        expectedCatalogFingerprint: expected ?? seen.catalogFingerprint,
+        operations: [
+          {
+            op: 'upsert',
+            rate: {
+              pricingKey: 'invented:own',
+              modelId: 'claude-sonnet-5-5',
+              aliases: [],
+              provider: 'anthropic',
+              currency: 'USD',
+              rates: {
+                input,
+                output: input * 5,
+                cachedInput: input / 10,
+                cacheWrite: null,
+                cacheWrite5m: (input * 5) / 4,
+                cacheWrite1h: input * 2,
+                reasoning: null,
+                image: null,
+                tool: null,
+              },
+              source: { kind: 'manual' },
+              validFrom: '2026-01-01T00:00:00.000Z',
+              validThrough: null,
+              verifiedAt: '2026-01-01T00:00:00.000Z',
+              lastSyncedAt: null,
+            },
+          },
+        ],
+      },
+    });
+  };
+  const leadOf = async (w: World) => (await rowsOf(w)).find(row => row.id === 'lead');
+  /** Seconds go by, and what they started ends. No ferret ends, no turn ends, no quarter hour. */
+  const seconds = async (w: World, count: number): Promise<void> => {
+    for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(1);
+    await w.clock.advance(count * 1_000);
+    for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(1);
+    await w.h.settle();
+  };
+
+  test('is in the index within seconds while no ferret ends, and the limit of today counts it', async () => {
+    const w = await boot();
+    w.logins.setModelPrices([]);
+    await w.h.runJob('usage-ingest');
+    expect((await leadOf(w))?.equivalentApiCostUsdMicros).toBeNull();
+    const today = async () => await w.h.provided(UsagePort).spentToday({ tz: 'UTC' });
+    expect(await today()).toMatchObject({ micros: 0, unpriced: 1 });
+
+    expect((await write(w, 3_000_000)).status).toBe(200);
+    await seconds(w, 5);
+
+    // 20 input, 40 output, 4,000 read, 4,000 written for five minutes, at $3, $15, $0.30 and $3.75 a million.
+    expect((await leadOf(w))?.equivalentApiCostUsdMicros).toBe(60 + 600 + 1_200 + 15_000);
+    expect(await today()).toEqual({ micros: 16_860, unpriced: 0 });
+    await w.h.stop();
+  });
+
+  test('a refused edit, and one that says what the list says, start no pass', async () => {
+    const w = await boot();
+    expect((await write(w, 3_000_000)).status).toBe(200);
+    await w.h.runJob('usage-ingest');
+    await seconds(w, 5);
+    // Every pass says so when it ends.
+    const passes = (): number => w.h.published.filter(each => each.event === InsightsChanged.name).length;
+    const before = passes();
+    expect((await write(w, 9_000_000, 'a'.repeat(64))).status).toBe(409);
+    expect((await write(w, 3_000_000)).status).toBe(200);
+    await seconds(w, 60);
+    expect(passes() - before).toBe(0);
+    // And one that says something else starts one.
+    expect((await write(w, 6_000_000)).status).toBe(200);
+    await seconds(w, 5);
+    expect(passes() - before).toBe(1);
+    expect((await leadOf(w))?.equivalentApiCostUsdMicros).toBe(2 * 16_860);
+    await w.h.stop();
+  });
 });
 
 describe('the dollars of an ended ferret when the price list changes', () => {
