@@ -6,7 +6,7 @@
  * until its own end was in sight. A box out of sight (another tab in front,
  * zero height) says nothing until it is shown. No yes may be pressed before `onRead(true)`; a no never waits.
  */
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
 
 /** Pixels: a scroll position is a broken number on some screens, so "at the end" is the last few. */
 const END_NEAR = 4;
@@ -16,6 +16,8 @@ export function ReadToEnd(props: {
   /** The box's name for a screen reader. */
   readonly label?: string;
   readonly onRead: (isRead: boolean) => void;
+  /** How the text is drawn (Markdown, say), when plain letters are not how it reads; `text` is still what must be read and what keys the box. */
+  readonly children?: ReactNode;
 }) {
   return <ReadBox key={props.text} {...props} />;
 }
@@ -24,11 +26,13 @@ function ReadBox({
   text,
   label = 'The whole text',
   onRead,
+  children,
 }: {
   readonly text: string;
   /** The box's name for a screen reader. */
   readonly label?: string;
   readonly onRead: (isRead: boolean) => void;
+  readonly children?: ReactNode;
 }) {
   const box = useRef<HTMLElement>(null);
   const wasRead = useRef(false);
@@ -57,7 +61,7 @@ function ReadBox({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls is reached with the keyboard too
       tabIndex={0}
     >
-      {text}
+      {children ?? text}
     </section>
   );
 }

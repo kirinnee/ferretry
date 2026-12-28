@@ -79,4 +79,16 @@ describe('a text that is allowed only after its end was in sight', () => {
     expect(heard.at(-1)).toBe(true);
     await view.unmount();
   });
+
+  it('draws its children instead of the plain text, while the text still keys the box', async () => {
+    const view = await mount(
+      <ReadToEnd text="**bold** words" onRead={() => undefined}>
+        <strong data-drawn="">bold</strong> words
+      </ReadToEnd>,
+    );
+    const box = must(view.container.querySelector<HTMLElement>('[data-read-to-end]'), 'the box');
+    expect(box.querySelector('[data-drawn]')?.textContent).toBe('bold');
+    expect(box.textContent).not.toContain('**');
+    await view.unmount();
+  });
 });
