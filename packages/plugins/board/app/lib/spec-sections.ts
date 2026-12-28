@@ -15,6 +15,8 @@
  * the text of the CURRENT version only, so the older text is whatever the reader last read (see `item-work-read.ts`).
  */
 
+import { headingLine } from './heading-line.ts';
+
 export interface SpecSection {
   /** The heading's words (`''` for the opening section). */
   readonly heading: string;
@@ -38,9 +40,6 @@ export interface SpecDiff {
   readonly removed: readonly string[];
 }
 
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*$/;
-/** The daemon's rule: closing hashes count only after a space, so `## Use C#` keeps its `#`. */
-const CLOSING_HASHES = /[ \t]+#+$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 interface Fence {
@@ -112,14 +111,9 @@ const scan = (markdown: string): readonly Open[] => {
       put(line);
       continue;
     }
-    const heading = HEADING.exec(clean);
-    if (heading?.[2] !== undefined)
-      opened.push({
-        heading: heading[2].replace(CLOSING_HASHES, '').trim(),
-        level: heading[1]?.length ?? 1,
-        lines: [line],
-      });
-    else put(line);
+    const heading = headingLine(clean);
+    if (heading === null) put(line);
+    else opened.push({ heading: heading.words, level: heading.level, lines: [line] });
   }
   return opened;
 };
