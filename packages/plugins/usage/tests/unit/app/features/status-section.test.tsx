@@ -76,6 +76,27 @@ describe('Status: what is left, over all logins', () => {
     expect(failed).toContain('Could not read your logins just now.');
   });
 
+  it('with no login at all, says so and offers the way to add one: a link to Logins, not a sentence to obey', async () => {
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(NOW)}
+        request={async () => list()}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    const text = textOf(renderer.toJSON());
+    expect(text).toContain('No logins yet.');
+    expect(text).toContain('Add a login');
+    expect(text).not.toContain('Add one in Logins');
+    const link = renderer.root.findAll(node => node.type === 'a');
+    expect(link).toHaveLength(1);
+    expect(String(link[0]?.props.href)).toContain('/settings/logins/logins');
+  });
+
   it('draws the one total, a bar for each plan and a row for each login, named by its email', async () => {
     const text = await mount(async () =>
       list(
