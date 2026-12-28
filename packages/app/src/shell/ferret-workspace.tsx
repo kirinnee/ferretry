@@ -26,6 +26,7 @@ import {
 import { useSidePanelRequests } from './side-panel-request.ts';
 import { SideTabRow } from './side-tab-row.tsx';
 import { ownTabOf, usePanelReveal } from './panel-reveal.ts';
+import { usePhoneTabPlace } from './phone-tab-place.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { sideColumnId } from './side-pane-toggle.tsx';
 import { sideExpand, useSideExpand } from './side-expand.ts';
@@ -361,6 +362,8 @@ function PhoneWorkspace({
   const active = shown === '' ? CHAT_TAB : shown;
   const tabs = [{ key: CHAT_TAB, label: 'Chat' }, ...instances];
   const { intent, choose, ask } = usePanelIntent(setChosen);
+  const listTabs = useMemo(() => panels.filter(panel => !INSTANCE_PANELS.includes(panel.id)).map(panelKey), [panels]);
+  usePhoneTabPlace({ workspace: `${daemon}:${subject}`, shown: active, tabs: listTabs, select: setChosen });
 
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(

@@ -190,6 +190,13 @@ describe('what cannot be taken back', () => {
     }
   });
 
+  test('a workflow that starts says first what it may do; its yes is drawn as every answer', async () => {
+    const w = world();
+    await w.gh(['workflow', 'run', 'release.yml']);
+    expect(w.last()?.why).toStartWith('**It runs at once. What it publishes or costs cannot be taken back.**\n\n');
+    expect(tones(w)).toEqual([undefined, undefined]);
+  });
+
   test('what can be taken back is drawn as every answer', async () => {
     for (const argv of [
       [...RELEASE, '--draft'],
@@ -599,7 +606,15 @@ describe('what the person sees', () => {
     expect(w.store.asks.size).toBe(0);
     // By its short name GitHub might take "main" for it, or the tag for the branch.
     w.github['/repos/acme/app/commits/heads/v1'] = { sha: NEXT };
-    for (const ref of ['refs/heads/heads/main', 'refs/tags/v1', 'refs/heads/v1'])
+    for (const name of ['HEAD', NEXT]) w.github[`/repos/acme/app/commits/heads/${name}`] = { sha: NEXT };
+    for (const ref of [
+      'refs/heads/heads/main',
+      'refs/tags/v1',
+      'refs/heads/v1',
+      'HEAD',
+      'refs/heads/HEAD',
+      `refs/heads/${NEXT}`,
+    ])
       expect(await w.gh(['workflow', 'run', 'release.yml', '--ref', ref]), ref).toEqual({
         refused: expect.stringContaining('can mean two things here'),
       });

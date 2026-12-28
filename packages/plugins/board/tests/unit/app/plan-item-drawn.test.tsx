@@ -112,8 +112,12 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     await interact(() => words?.removeAttribute('data-fy-hm-pending'));
     await interact(() => flush());
     expect(yes()?.disabled).toBe(false);
+    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
+      expect(read()).toContain(each);
+    expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
+    expect(drawn.container.querySelector('table')).not.toBeNull();
     // A sign that goes from the page takes the page with it: the whole text stands there as plain code, and THAT is what the yes is for.
-    await interact(() => drawn.container.querySelector('[data-shown-whole] h1')?.remove());
+    await interact(() => drawn.container.querySelector('[data-shown-whole] :is(h1, h2, h3, h4)')?.remove());
     await settleUntil(
       () => drawn.container.querySelector('[data-shown-whole="code"]') !== null,
       'the code stands',
@@ -121,10 +125,6 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     );
     expect(drawn.container.querySelector('[data-shown-whole] pre')?.textContent).toBe(markdown);
     expect(yes()?.disabled).toBe(false);
-    for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
-      expect(read()).toContain(each);
-    expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
-    expect(drawn.container.querySelector('table')).not.toBeNull();
     await drawn.unmount();
     view = null;
   }

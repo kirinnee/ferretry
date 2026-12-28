@@ -61,8 +61,17 @@ describe('the groups and the words', () => {
     for (const row of ['repository', 'gist', 'project'] as const) expect(choicesOf(row)).toEqual([]);
   });
 
-  it('the page says which rows can ask: exactly the four the question is built for', () => {
-    expect([...ASKING_ROWS].sort()).toEqual(['delete', 'release', 'variable', 'workflow']);
+  it('the page says which rows can ask: exactly the eight the question is built for', () => {
+    expect([...ASKING_ROWS].sort()).toEqual([
+      'branch',
+      'delete',
+      'draft',
+      'label',
+      'release',
+      'variable',
+      'work',
+      'workflow',
+    ]);
   });
 
   it('starts seven rows on Ask me, two Off and nine On', () => {
