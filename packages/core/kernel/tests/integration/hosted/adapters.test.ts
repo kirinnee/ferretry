@@ -6,7 +6,7 @@ import { HOSTED_ENVIRONMENT, planLaunch } from '../../../host/hosted/lib/launch.
 import { HostedSupervisor } from '../../../host/hosted/lib/supervisor.ts';
 import { systemClock } from '../../../host/adapters/clock.ts';
 import { BUILD, INSTANCE, OWNER, TAILS } from '../../unit/hosted/rig.ts';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TAILS_ROOTS_ENVIRONMENT, TAILS_STATE_ENVIRONMENT } from '../../../host/hosted/lib/mount.ts';
@@ -104,6 +104,25 @@ describe('the real spawn', () => {
     expect(await child.exited).toBe(0);
     expect(seen).toEqual([['pipe', 'pipe', 'ignore']]);
   });
+
+  test.skipIf(process.platform !== 'linux')(
+    'a helper process stands before the daemon in the end order, and after a ferret',
+    async () => {
+      let pid = 0;
+      const startProcess = ((...args: Parameters<typeof spawn>) => {
+        const child = spawn(...args);
+        pid = child.pid ?? 0;
+        return child;
+      }) as typeof spawn;
+      const child = await nodeHostedSpawn(startProcess).start(plain(['sleep', '60']));
+      try {
+        expect(readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8').trim()).toBe('300');
+      } finally {
+        child.kill();
+        await child.exited;
+      }
+    },
+  );
 
   test('a child that exits mid-write reports one close and keeps EPIPE handled through teardown', async () => {
     // Arrange: block in read until the parent has a write in flight, then exit without consuming the pipe.

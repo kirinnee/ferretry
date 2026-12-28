@@ -245,7 +245,7 @@ describe("TmuxRunner first turn at a pane still exec'ing its launch wrappers", (
     const started = await world.runner.start(claudeSpec(world.spec));
     if (!started.ok) throw new Error('the fixture pane did not start');
     const pane = world.paneOf(started.value.handle);
-    pane.launching.push('tmux', 'systemd-run', 'ionice', 'env');
+    pane.launching.push('tmux', 'systemd-run', 'ionice', 'choom', 'env');
 
     // Act
     const delivered = await world.runner.deliver(started.value.handle, { text: 'Reply with the single word OK.' });

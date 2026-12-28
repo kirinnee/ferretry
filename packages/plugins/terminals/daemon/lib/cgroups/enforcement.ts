@@ -5,8 +5,8 @@
  * scope launch needs the user's systemd manager to answer, and a host with the hierarchy but no
  * reachable manager (a system service, a container, a plain `su`) would otherwise fail EVERY session
  * start. So the daemon probes once at boot and again after any launch that fails; when the manager is
- * unreachable it launches directly, as it always did, and the status says "limits not enforced:
- * <reason>". An owner who WROTE `enabled: true` in `limits.yaml` asked for a guarantee instead, and
+ * unreachable it launches directly, as it always did, and the status says "Ferrets have no memory limit
+ * on this computer", why, and what to do. An owner who WROTE `enabled: true` in `limits.yaml` asked for a guarantee instead, and
  * keeps the old behaviour: the launch fails rather than run unlimited (see `launch.ts`).
  *
  * Every wrapper is proven before it is used (`ionice -c2 -n7 true`), because a wrapper that is missing
@@ -17,6 +17,13 @@ import { failureText } from './apply.ts';
 import type { CgroupCommandPort, CgroupHostFacts } from './ports.ts';
 import { IONICE_PROBE, MACOS_NICE_PROBE, MACOS_PROBE, USER_MANAGER_PROBE } from './scope.ts';
 import { cgroupsSupported } from './support.ts';
+
+/** What a person can do: a sentence, the one command it names (a page shows it alone, to copy), and what else there is to say. */
+export interface LimitsTodo {
+  readonly say: string;
+  readonly command?: string;
+  readonly also?: string;
+}
 
 /** How a launch is to be wrapped, as proven. */
 export type EnforcementState =
@@ -34,9 +41,17 @@ export type EnforcementState =
       /** Nothing is enforced, and this is why, in words. */
       readonly kind: 'direct';
       readonly reason: string;
+      /** What a person can do about it. */
+      readonly todo?: LimitsTodo;
       /** `ionice` still works without cgroups. */
       readonly ionice: boolean;
     };
+
+const MANAGER_TODO: LimitsTodo = {
+  say: 'Sign in to this computer as this user, then run:',
+  command: 'fy daemon install',
+  also: 'In a container this does not help: give the container a memory limit of its own.',
+};
 
 /** Asks the host what it can enforce. */
 export async function probeEnforcement(host: CgroupHostFacts, commands: CgroupCommandPort): Promise<EnforcementState> {
@@ -55,7 +70,8 @@ export async function probeEnforcement(host: CgroupHostFacts, commands: CgroupCo
   if (!cgroupsSupported(host))
     return {
       kind: 'direct',
-      reason: 'this Linux does not use the unified cgroup hierarchy (cgroup v2)',
+      reason: 'this Linux has no memory limits Ferretry can use (cgroup v2)',
+      todo: { say: 'Start fewer ferrets at once, or move to a newer Linux.' },
       ionice,
     };
   try {
@@ -64,10 +80,16 @@ export async function probeEnforcement(host: CgroupHostFacts, commands: CgroupCo
       return {
         kind: 'direct',
         reason: `the user’s systemd manager does not answer (${manager.stderr.trim() || `exit ${manager.code}`})`,
+        todo: MANAGER_TODO,
         ionice,
       };
   } catch (error) {
-    return { kind: 'direct', reason: `the user’s systemd manager could not be asked (${failureText(error)})`, ionice };
+    return {
+      kind: 'direct',
+      reason: `the user’s systemd manager could not be asked (${failureText(error)})`,
+      todo: MANAGER_TODO,
+      ionice,
+    };
   }
   return { kind: 'cgroups', ionice };
 }
