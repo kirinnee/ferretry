@@ -6,7 +6,7 @@
  * A row that TRUSTS something is never the primary action, even when the harness's cursor sits on it.
  */
 
-import { useId, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { announcePanelReveal, daemonOfClient } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import './prompt-cards.css';
@@ -112,6 +112,41 @@ function PermissionNote({ note }: { readonly note: string }) {
   );
 }
 
+/** A request longer than this stands in a box of its own, as one of several lines does. */
+const ON_THE_LINE = 300;
+
+/**
+ * A long request, whole, in a box that scrolls. It tells whether its end has been in sight (`onRead`): at once when everything fits, else
+ * when the person has scrolled there. Once read it stays read. A box out of sight (another tab in front) says nothing until it is shown.
+ */
+function LongRequest({ text, onRead }: { readonly text: string; readonly onRead: (isRead: boolean) => void }) {
+  const box = useRef<HTMLElement>(null);
+  const wasRead = useRef(false);
+  const look = useCallback((): void => {
+    const element = box.current;
+    if (element === null || wasRead.current) return;
+    const isAtEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - END_NEAR;
+    wasRead.current = isAtEnd && element.clientHeight > 0;
+    onRead(isAtEnd);
+  }, [onRead]);
+  useLayoutEffect(() => {
+    look();
+    const element = box.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return undefined;
+    const sizes = new ResizeObserver(look);
+    sizes.observe(element);
+    return () => sizes.disconnect();
+  }, [look]);
+  return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls is reached with the keyboard too
+    <section aria-label="The whole request" className="fy-prompt-card__whole" onScroll={look} ref={box} tabIndex={0}>
+      <code data-lines="many">{text}</code>
+    </section>
+  );
+}
+/** Pixels: a scroll position is a broken number on some screens. */
+const END_NEAR = 4;
+
 export function PermissionCard({
   client,
   ferret,
@@ -129,6 +164,10 @@ export function PermissionCard({
   const noAllowRow = hasNoAllowRow(request);
   const denyOnly = commandUnreadable(request) || noAllowRow;
   const daemon = daemonOfClient(client);
+  const isLong = words.what !== undefined && (words.what.includes('\n') || words.what.length > ON_THE_LINE);
+  // Nobody allows what they have not had before their eyes: the end of a long request is seen first. Deny never waits.
+  const [isRead, setIsRead] = useState(true);
+  const waits = isLong && !isRead;
   return (
     <section
       aria-labelledby={headingId}
@@ -142,10 +181,11 @@ export function PermissionCard({
           <>
             {' '}
             {/* Drawn exactly as it runs, line breaks and spaces kept: joined, a second line reads as part of a comment on the first. */}
-            <code data-lines={words.what.includes('\n') ? 'many' : 'one'}>{words.what}</code>
+            {isLong ? null : <code data-lines="one">{words.what}</code>}
           </>
         )}
       </p>
+      {words.what === undefined || !isLong ? null : <LongRequest text={words.what} onRead={setIsRead} />}
       {words.says === undefined ? null : <p data-permission-says="">The agent says: {words.says}</p>}
       {words.note === undefined ? null : <PermissionNote note={words.note} />}
       {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
@@ -155,6 +195,7 @@ export function PermissionCard({
           {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
         </p>
       ) : null}
+      {waits && !denyOnly ? <p data-permission-read-first="">Scroll to the end to allow it.</p> : null}
       <div className="fy-prompt-card__options">
         {offeredOptions(request).map(option => {
           const label = requestOptionWords(request, option);
@@ -163,7 +204,7 @@ export function PermissionCard({
               className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
               data-kind={option.kind}
               data-permission-option={option.number}
-              disabled={busy}
+              disabled={busy || (waits && option.kind !== 'deny')}
               busy={phase === 'sending' && active === option.number}
               key={option.number}
               onClick={() =>

@@ -1,5 +1,5 @@
 import type { JsonValue } from '@ferretry/std';
-import { hasHidden, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
+import { hasHidden, REQUEST_SHOWN_LIMIT, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
 import type { PermissionParams } from '../../contract/index.ts';
 
 /**
@@ -10,7 +10,7 @@ import type { PermissionParams } from '../../contract/index.ts';
  * `reject_once`, or — when it offered none — a cancel of the request. Nothing here answers for a person.
  *
  * WHOLE OR ONLY DENY. A person may allow only what the card shows whole, exactly as it will run: the card's `what` is the whole input
- * (up to its 500 characters, after masking), or there is NO allow row at all. Never "…" with Allow. A mask that hides a part (a
+ * (up to `REQUEST_SHOWN_LIMIT` characters, after masking), or there is NO allow row at all. Never "…" with Allow. A mask that hides a part (a
  * secret) is no cut: it is said by the mask itself and Allow stays. An ACP ferret has no terminal, so a request that cannot be shown
  * whole is only denied, with a sentence that says why and names no terminal (the runner writes it: it knows it has none).
  *
@@ -51,7 +51,7 @@ const ACTIONS: Readonly<Record<string, 'run' | 'read' | 'edit' | 'fetch' | 'use'
 
 const bounded = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-const WHAT_MAX = 500;
+const WHAT_MAX = REQUEST_SHOWN_LIMIT;
 const DETAIL_MAX = 300;
 const TITLE_MAX = 120;
 /** A field of an edit this short is SHOWN (`mode: replace`); a longer one is only named, with its length. */
@@ -59,7 +59,7 @@ const SHORT_FIELD = 80;
 
 /** The two reasons a request cannot be shown whole, each with the sentence the card says (no terminal named). */
 const WHY = {
-  long: 'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.',
+  long: 'The whole request is too long to show here, so it can only be denied. Ask the ferret to put it into a file, or to do it in smaller steps.',
   hidden:
     'The request holds a character that cannot be seen here, so it can only be denied. Ask the ferret to do it in plain text.',
   unsaid: 'The program did not say what it wants to do, so it can only be denied.',
@@ -139,6 +139,27 @@ const MASKED_PART = 'a part is hidden because it looks like a secret';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** What the agent says about its own command, and how long it may take: no part of what runs. */
+const isRemark = (key: string, value: unknown): boolean =>
+  (key === 'description' && typeof value === 'string') ||
+  (/^timeout(?:S|Ms)?$/u.test(key) && typeof value === 'number');
+
+/**
+ * A run's input that is a command and plain fields: the command bare, exactly as it runs, and each other field by its name beside it
+ * (`workdir: /work`). Any other shape (no `command`, a field of several lines or with more fields in it, more than there is `room` for)
+ * stays the whole input.
+ */
+function commandOf(input: unknown, room: number): { readonly command: string; readonly beside?: string } | undefined {
+  if (!isRecord(input)) return undefined;
+  const { command, ...rest } = input;
+  if (typeof command !== 'string' || command.trim() === '') return undefined;
+  const fields = Object.entries(rest).filter(([key, value]) => !isRemark(key, value));
+  if (fields.some(([, value]) => value !== null && typeof value === 'object')) return undefined;
+  const beside = fields.map(([key, value]) => `${escapedBreaks(key)}: ${fieldText(value).text}`).join(', ');
+  if (beside.length > room || /[\r\n]/u.test(beside)) return undefined;
+  return { command, ...(beside === '' ? {} : { beside }) };
+}
 
 /** The paths a request names OUTSIDE its raw input: ACP lets a program send them as `locations`, or as the path of a diff in `content`. */
 function toolPaths(toolCall: Readonly<Record<string, unknown>>): string[] {
@@ -278,15 +299,18 @@ function otherShown(
   also: string | undefined,
   mask: (text: string) => string,
 ): Shown {
+  const bare = run ? commandOf(input, DETAIL_MAX - (also?.length ?? 0) - 4) : undefined;
+  const beside = [bare?.beside, also].filter(part => part !== undefined).join('; ');
   // A run's detail is the pane's shape: what the agent said, an empty line, what the harness says. The runner has said nothing as the
   // agent, so its line stands in the SECOND slot (an empty first paragraph): the card draws it plain, by where it stands, not by its words.
   const detail = run
-    ? also === undefined
+    ? beside === ''
       ? ''
-      : `\n\n${also}`
+      : `\n\n${beside}`
     : [tool === undefined ? undefined : `Tool: ${tool}`, also].filter(part => part !== undefined).join('; ');
+  const said = bare?.command ?? input;
   const text =
-    input === undefined || input === null ? '' : typeof input === 'string' ? input : (JSON.stringify(input) ?? '');
+    said === undefined || said === null ? '' : typeof said === 'string' ? said : (JSON.stringify(said) ?? '');
   const masked = mask(text);
   const shown = judgedShown(masked.trim() === '' ? undefined : masked, detail === '' ? undefined : mask(detail));
   return shown.what === undefined && shown.why === undefined ? { ...shown, why: 'unsaid' } : shown;
@@ -328,7 +352,8 @@ export function holdRequest(
   const why: Why | undefined =
     shown.why === 'hidden' || hasHidden(maskedTitle) || labelHidden
       ? 'hidden'
-      : shown.why === 'long' || rawTitle.length > TITLE_MAX
+      : // A run's title is not on the card: its command is. Any other kind is known by its title, so one that was cut is not whole.
+        shown.why === 'long' || (rawTitle.length > TITLE_MAX && readAs !== 'run')
         ? 'long'
         : shown.why;
   const denyOnly = why !== undefined;

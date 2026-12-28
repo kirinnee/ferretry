@@ -198,7 +198,7 @@ const PermissionRequestSchema = z
     tool: z.string().min(1).max(120),
     action: PermissionActionSchema,
     /** The command, path, URL or MCP call the prompt is about, when it names one. */
-    what: z.string().min(1).max(500).optional(),
+    what: z.string().min(1).max(16_000).optional(),
     /** The harness's explanation beside it — a command's description, Codex's `Reason:`. */
     detail: z.string().min(1).max(300).optional(),
     /** The question as the pane asks it. */
