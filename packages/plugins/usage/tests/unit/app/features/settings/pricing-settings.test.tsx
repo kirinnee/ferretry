@@ -421,6 +421,7 @@ describe('PricingSettings', () => {
       modelId: 'listed-1',
       aliases: ['listed'],
       validFrom: PRICE_FROM_ALWAYS,
+      source: { kind: 'model_catalog', catalog: 'openai', sourceUrl: 'https://pricing.example.test/list' },
     });
     const view = pricingView({ catalog: [manualRate()], modelCatalogRates: [listed] });
     const renderer = await renderPricing(pricingApi(view));
