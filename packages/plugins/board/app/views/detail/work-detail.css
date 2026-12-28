@@ -1,5 +1,5 @@
-/* ONE DOCUMENT OF THE WORK (work-document.tsx). Narrow (a phone, the column beside a chat): version, what is asked, the page row, the text, the
-   host's buttons at the foot. Wide: the buttons beside the version and the pages as a column at the left. The width is the VIEW's own. */
+/* ONE DOCUMENT OF THE WORK (work-document.tsx). Narrow (a phone, the column beside a chat): version, what is asked, the row with the menu button, the
+   text, the host's buttons at the foot; the list of pages is a panel from the left. Wide: the buttons beside the version and the pages as a column at the left. The width is the VIEW's own. */
 .fy-work-doc {
   min-width: 0;
   container-type: inline-size;
@@ -10,11 +10,14 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--gap-md);
 }
+.fy-work-doc__main,
 .fy-work-doc__text {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: calc(var(--space-unit) * 4);
+}
+.fy-work-doc__text {
   font-size: var(--text-md);
   line-height: var(--leading-base);
   overflow-wrap: anywhere;
@@ -25,7 +28,167 @@
   flex-wrap: wrap;
   gap: var(--gap-sm);
 }
-.fy-work-doc__here,
+.fy-work-doc__text:focus {
+  outline: none;
+}
+/* The row of a narrow view: menu button, the page's name, "4 of 9". It stays in sight while the page is read. */
+.fy-work-doc__bar {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: var(--gap-xs);
+  background: var(--bg);
+  border-block: var(--divider-width) solid var(--divider-color);
+}
+.fy-work-doc__menu {
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.fy-work-doc__menu:hover {
+  background: var(--accent-soft);
+}
+.fy-work-doc__here {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.fy-work-doc__count {
+  flex: none;
+  padding-inline: var(--gap-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-work-doc__pages {
+  display: none;
+}
+.fy-doc-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-doc-list__said {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-doc-hit {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: var(--gap-xs) var(--gap-sm);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fy-doc-hit:hover {
+  background: var(--accent-soft);
+}
+.fy-doc-hit__where {
+  font-weight: var(--weight-medium);
+}
+.fy-doc-hit__heading {
+  margin-inline-start: var(--gap-sm);
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+.fy-doc-hit__line {
+  color: var(--muted);
+}
+.fy-doc-hit mark {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+/* What stands above and below a page: the way back, and the pages before and after it. */
+.fy-work-doc__back {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--gap-xs);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+.fy-work-doc__steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--gap-sm);
+}
+.fy-work-doc__step {
+  display: flex;
+  min-width: 0;
+  min-height: 56px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: var(--gap-sm);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fy-work-doc__step[data-step='Next'] {
+  align-items: flex-end;
+  text-align: end;
+}
+.fy-work-doc__step:hover {
+  background: var(--accent-soft);
+}
+.fy-work-doc__step-word {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.fy-work-doc__step[data-step='Next'] .fy-work-doc__step-word {
+  flex-direction: row-reverse;
+}
+.fy-work-doc__step-name {
+  font-weight: var(--weight-medium);
+}
 .fy-work-doc__page {
   display: flex;
   width: 100%;
@@ -44,17 +207,10 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.fy-work-doc__here {
-  border: var(--stroke) solid var(--border-soft);
-  color: var(--fg);
-}
 .fy-work-doc__page:hover,
 .fy-work-doc__page[aria-current='page'] {
   background: var(--accent-soft);
   color: var(--fg);
-}
-.fy-work-doc__pages:not([data-open]) .fy-work-doc__list {
-  display: none;
 }
 .fy-work-doc__group + .fy-work-doc__group {
   margin-top: var(--gap-sm);
@@ -72,7 +228,6 @@
   font-size: var(--text-xs);
 }
 @media (pointer: coarse) {
-  .fy-work-doc__here,
   .fy-work-doc__page {
     min-height: 44px;
   }
@@ -82,7 +237,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .fy-work-doc__note,
-  .fy-work-doc__text {
+  .fy-work-doc__main {
     grid-column: 1 / -1;
   }
   .fy-work-doc__actions {
@@ -99,14 +254,20 @@
   .fy-work-doc[data-pages] .fy-work-doc__actions {
     grid-column: 3;
   }
-  .fy-work-doc[data-pages] .fy-work-doc__text {
+  .fy-work-doc[data-pages] .fy-work-doc__main {
     grid-column: 2 / -1;
   }
-  .fy-work-doc__here {
+  .fy-work-doc__bar {
     display: none;
   }
-  .fy-work-doc__pages:not([data-open]) .fy-work-doc__list {
+  .fy-work-doc__pages {
+    position: sticky;
+    top: var(--gap-sm);
     display: block;
+    max-height: calc(var(--app-h, 100dvh) - 8rem);
+    align-self: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 

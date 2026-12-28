@@ -42,6 +42,12 @@ import {
   type BoardResult,
   boardErr,
   boardOk,
+  type DesignPart,
+  DesignPartSchema,
+  DesignStateAnswerSchema,
+  type DesignView,
+  type DesignWriteAnswer,
+  DesignWriteAnswerSchema,
   type FindDelta,
   FindDeltaSchema,
   type FindPage,
@@ -146,6 +152,19 @@ export interface BoardPort {
     id: TaskId,
     version?: number,
   ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
+  /**
+   * One version of a task's design with the list of its pages, or `null` when the task has none. `version` left out: the one that waits,
+   * else the one in force, else the newest. A design that cannot be read THROWS its sentence: it is never "no design".
+   */
+  designOf(daemon: DaemonConnection, id: TaskId, version?: number): Promise<DesignView | null>;
+  /** One page or picture of a task's design, by the checksum its version names it with. */
+  designPart(daemon: DaemonConnection, id: TaskId, sha: string): Promise<DesignPart>;
+  /** The owner's yes to the version of a design they read (`POST .../design/approve`); the refusal comes back as a value. */
+  approveDesign(
+    daemon: DaemonConnection,
+    id: TaskId,
+    version: number,
+  ): Promise<BoardResult<DesignWriteAnswer, BoardWriteError>>;
   /** Opens a task the owner writes, on the machine that will hold it. */
   create(
     daemon: DaemonConnection,
@@ -177,6 +196,15 @@ const read = async <Answer>(
     if (absent && refusal.status === 404) return null;
     throw new BoardReadError(refusal.status, refusal.message, refusal.code);
   }
+};
+
+/** The parsed answer of a read, or the sentence that this app cannot read it (a newer daemon): never a guess of what it said. */
+const readable = <Answer>(
+  parsed: { readonly success: true; readonly data: Answer } | { readonly success: false },
+  what: string,
+): Answer => {
+  if (parsed.success) return parsed.data;
+  throw new BoardReadError(0, `the daemon answered with ${what} this app cannot read`);
 };
 
 const writeError = (status: number, message: string, code: unknown): BoardWriteError => {
@@ -360,6 +388,41 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     }
   },
   approveSpec: async (_daemon, id, version) => await approveSpec(client, id, version),
+  designOf: async (_daemon, id, version) => {
+    const answer = await read<unknown>(
+      client,
+      'GET /v1/board/tasks/:taskId/design',
+      { params: { taskId: id }, ...(version === undefined ? {} : { query: { version: String(version) } }) },
+      // A daemon from before designs has no such route: its tasks have none.
+      true,
+    );
+    if (answer === null) return null;
+    return readable(DesignStateAnswerSchema.safeParse(answer), 'a design').design;
+  },
+  designPart: async (_daemon, id, sha) =>
+    readable(
+      DesignPartSchema.safeParse(
+        await read<unknown>(
+          client,
+          'GET /v1/board/tasks/:taskId/design/parts/:sha',
+          { params: { taskId: id, sha } },
+          false,
+        ),
+      ),
+      'a page',
+    ),
+  approveDesign: async (_daemon, id, version) =>
+    await write(
+      client,
+      'POST /v1/board/tasks/:taskId/design/approve',
+      { params: { taskId: id }, body: { version }, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
+      answer => {
+        const parsed = DesignWriteAnswerSchema.safeParse(answer);
+        return parsed.success ? parsed.data : undefined;
+      },
+      writeError,
+      'the daemon answered with a design this app cannot read',
+    ),
   create: async (_daemon, request) => {
     const checked = CardCreateRequestSchema.safeParse(request);
     if (!checked.success) return boardErr(writeError(0, checked.error.message, 'invalid'));
