@@ -65,6 +65,8 @@ export interface PageShown {
   readonly whole: boolean;
   /** Pictures of this page that could not be read, by their paths. */
   readonly missing?: readonly string[];
+  /** Pictures of this page that were read and cannot be drawn, by their paths. */
+  readonly broken?: readonly string[];
 }
 
 export interface WorkDocumentProps {
@@ -114,6 +116,7 @@ const TONE = { draft: undefined, waits: 'accent', approved: 'ok' } as const;
 /** Room left above what a page is opened at. */
 const AIR = 12;
 
+type PicturesLost = Required<Pick<PageShown, 'missing' | 'broken'>>;
 /** Where to stand once a page is on show: at its top, at a heading, or where the reader left it. */
 interface Landing {
   readonly page: string;
@@ -252,14 +255,13 @@ export function WorkDocument({
   // An approved text is looked at once it stands there. The answer belongs to one page of one version: after a step to another it is asked anew.
   const [stands, setStands] = useState<string | null>(null);
   const whole = written !== undefined && (shown?.approved !== true || stands === docKey);
-  const [lost, setLost] = useState<{ readonly of: string; readonly paths: readonly string[] } | null>(null);
-  const missing = lost?.of === docKey && lost.paths.length > 0 ? lost.paths : undefined;
+  const [lost, setLost] = useState<{ readonly of: string; readonly pictures: PicturesLost } | null>(null);
+  const pictureFaults = lost?.of === docKey ? lost.pictures : undefined;
   const tellShown = useRef(onShown);
   tellShown.current = onShown;
   useEffect(() => {
-    if (open !== undefined)
-      tellShown.current?.({ page: open, version, whole, ...(missing === undefined ? {} : { missing }) });
-  }, [open, version, whole, missing]);
+    if (open !== undefined) tellShown.current?.({ page: open, version, whole, ...pictureFaults });
+  }, [open, version, whole, pictureFaults]);
   const looked = (prose: ReactNode): ReactNode =>
     shown?.approved !== true || shown.markdown === undefined || written === undefined ? (
       prose
@@ -386,7 +388,7 @@ export function WorkDocument({
                           markdown={shown.markdown}
                           onStands={now => {
                             setStands(now.whole ? docKey : null);
-                            setLost({ of: docKey, paths: now.missing });
+                            setLost({ of: docKey, pictures: { missing: now.missing, broken: now.broken } });
                           }}
                           pictures={pictures}
                           terms={terms}

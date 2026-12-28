@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { pageParts, type PagePart } from '../../../app/lib/page-parts.ts';
-import { type DesignPicture, letterForLetter } from '../../../contract/index.ts';
+import { type DesignPicture, letterForLetter, type PagePart, pageParts } from '../../../contract/index.ts';
 
 const BED: DesignPicture = { path: 'pictures/bed.png', sha: 'a'.repeat(64), bytes: 10, type: 'png' };
 const parts = (text: string): readonly PagePart[] => pageParts(text, {}, [BED]);
@@ -21,7 +20,7 @@ describe('the parts of a page of a design', () => {
       // What the page shows of it as text, its word included.
       source: letterForLetter(drawing),
     });
-    expect(all[2]).toEqual({ kind: 'picture', words: 'A dry bed', picture: BED });
+    expect(all[2]).toEqual({ kind: 'picture', words: 'A dry bed', picture: BED, line: 10 });
     expect(all[0]).toMatchObject({ plain: '# Rain\n\nBefore.\n' });
     expect(all[3]).toMatchObject({ plain: '\nAfter.' });
   });
@@ -92,6 +91,6 @@ describe('the parts of a page of a design', () => {
       '    ![A](pictures/bed.png)',
     ])
       expect(kinds(page), page).toEqual(['text']);
-    expect(kinds('![A](pictures/bed.png)\n\n![](pictures/bed.png)')).toEqual(['picture', 'picture']);
+    expect(kinds('![A](pictures/bed.png)\n\n![](./pictures/bed.png)')).toEqual(['picture', 'picture']);
   });
 });

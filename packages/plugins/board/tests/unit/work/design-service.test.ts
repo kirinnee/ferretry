@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, TaskId, TriageRecord, WorkBlock, WorkStageRequest } from '../../../contract/index.ts';
-import { NO_PICTURES_YET, requiredSections, triageDepth, workSpecOf } from '../../../contract/index.ts';
+import { PICTURE_ALONE, requiredSections, triageDepth, workSpecOf } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { designWorld, PNG, shaOf } from '../../support/design-world.ts';
@@ -602,7 +602,7 @@ describe('pages and pictures', () => {
     expect((await world.service.missing(F2, [sha], LEAD)).missing).toEqual([sha]);
     expect((await world.service.missing(F1, [sha, shaOf('x')], LEAD)).missing).toEqual([shaOf('x')]);
   });
-  test('one with a picture is refused, as a file and in a page, with every place; nothing of it is kept', async () => {
+  test('a picture nobody would see is refused with every place, one on its own line goes; nothing refused is kept', async () => {
     const world = designWorld([inDiscovery()]);
     await world.service.keepPart(
       F1,
@@ -613,14 +613,14 @@ describe('pages and pictures', () => {
     const pictures = [{ path: 'pictures/bed.png', sha: shaOf(PNG), bytes: PNG.byteLength, type: 'png' as const }];
     const file = { content: { ...(await world.send(F1, PAGES, LEAD)), pictures } };
     expect((await refusal(world.service.hand(F1, file, LEAD))).message).toBe(
-      `${NO_PICTURES_YET} It is here: pictures/bed.png`,
+      `${PICTURE_ALONE} Not so here: no page shows pictures/bed.png`,
     );
     const shows = { start: '# A\n\n![bed](pictures/bed.png)\n', rain: '# B\n<img src="x.svg">\n![y][ref]\n' };
     for (const more of [{}, { draft: true as const }]) {
       const no = await refusal(world.hand(F1, shows, LEAD, more));
       expect([no.code, no.message]).toEqual([
         'invalid',
-        `${NO_PICTURES_YET} It is here: start, line 3; rain, line 2; rain, line 3`,
+        `${PICTURE_ALONE} Not so here: start, line 3; rain, line 2; rain, line 3`,
       ]);
     }
     const many = await refusal(world.hand(F1, { start: `# A\n${'![x](y)\n'.repeat(12)}` }, LEAD));
@@ -628,9 +628,16 @@ describe('pages and pictures', () => {
     expect(await world.service.view(F1, OWNER)).toBeNull();
     await world.hand(F1, { start: '# A\n\n```mermaid\ngraph TD\n```\n`![x](y)`\n' }, LEAD);
     expect((await world.service.view(F1, OWNER))?.version).toBe(1);
+    // The page names it as words once more: the one line is named, though the other shows it.
+    const both = { start: '# A\n\n![bed](pictures/bed.png)\n\nsee ![bed](pictures/bed.png)\n' };
+    const twice = { content: { ...(await world.send(F1, both, LEAD)), pictures } };
+    expect((await refusal(world.service.hand(F1, twice, LEAD))).message).toEndWith('Not so here: start, line 5');
+    const alone = { start: '# A\n\n![bed](./pictures/bed.png)\n' };
+    await world.service.hand(F1, { content: { ...(await world.send(F1, alone, LEAD)), pictures } }, LEAD);
+    expect((await world.service.view(F1, OWNER))?.version).toBe(2);
   });
   test('a picture is what its bytes say', async () => {
-    const world = designWorld([inDiscovery()], { picturesShown: true });
+    const world = designWorld([inDiscovery()]);
     const send = async (bytes: Uint8Array | string) =>
       await world.service.keepPart(
         F1,
@@ -641,7 +648,7 @@ describe('pages and pictures', () => {
     await send(PNG);
     await send('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     expect((await refusal(send('<html><svg></svg></html>'))).message).toContain('no picture');
-    const list = await world.send(F1, PAGES, LEAD);
+    const list = await world.send(F1, { start: '# A\n\n![bed](pictures/bed.png)\n' }, LEAD);
     const picture = { path: 'pictures/bed.png', sha: shaOf(PNG), bytes: PNG.byteLength };
     const wrong = await refusal(
       world.service.hand(F1, { content: { ...list, pictures: [{ ...picture, type: 'jpeg' }] } }, LEAD),

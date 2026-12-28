@@ -4,7 +4,14 @@
  */
 import { readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
-import { DESIGN_LIMITS, DesignPageIdSchema, DesignPicturePathSchema } from '../../contract/index.ts';
+import {
+  DESIGN_LIMITS,
+  DesignPageIdSchema,
+  type DesignPicture,
+  DesignPicturePathSchema,
+  PICTURE_ALONE,
+  picturesOfPage,
+} from '../../contract/index.ts';
 
 /** The list of the pages, in the order they are read. */
 export const PAGES_FILE = 'pages.yaml';
@@ -59,6 +66,15 @@ interface Line {
   readonly number: number;
   readonly text: string;
 }
+
+/** What the ending of a picture says it is; the daemon looks at its bytes. */
+export const pictureType = (path: string): DesignPicture['type'] | undefined => {
+  const ending = /\.([a-z]+)$/iu.exec(path)?.[1]?.toLowerCase();
+  if (ending === 'jpg') return 'jpeg';
+  return ending === 'png' || ending === 'jpeg' || ending === 'webp' || ending === 'gif' || ending === 'svg'
+    ? ending
+    : undefined;
+};
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
 /** The lines a reader sees as words: nothing inside a code block, and no code inside a line. */
@@ -192,22 +208,31 @@ export const readDesignFolder = (
   for (const [id, page] of found) {
     if (titleOf(page.lines) === undefined && page.text.trim() !== '')
       faults.push(`${page.file}: start the page with its title, a line like "# ${id}"`);
+    // Lines whose picture has a fault of its own: that is said, not where it stands too.
+    const said = new Set<number>();
+    const wrong = (line: number, words: string): void => {
+      said.add(line);
+      faults.push(`${page.file}:${String(line)}: ${words}`);
+    };
     for (const { line, picture, to } of targetsOf(page.lines)) {
       const at = `${page.file}:${String(line)}`;
       const target = decoded(to.split(/[?#]/u)[0] ?? '').replace(/^\.\//u, '');
       if (/^(?:mailto:|tel:)/iu.test(to) || (!picture && (/^https?:/iu.test(to) || target === ''))) continue;
       if (picture) {
         if (/^[a-z][a-z0-9+.-]*:/iu.test(to) || to.startsWith('//'))
-          faults.push(`${at}: the picture ${to} is not in this folder: put the file into pictures/`);
+          wrong(line, `the picture ${to} is not in this folder: put the file into pictures/`);
         else if (!DesignPicturePathSchema.safeParse(target).success)
-          faults.push(`${at}: the picture ${to} is outside of this folder, or has a name that cannot be used`);
-        else if (!there.has(target)) faults.push(`${at}: there is no picture ${target}`);
-        else pictures.add(target);
+          wrong(line, `the picture ${to} is outside of this folder, or has a name that cannot be used`);
+        else if (!there.has(target)) wrong(line, `there is no picture ${target}`);
       } else {
         const name = target.replace(/(?:\.dh)?\.md$/u, '');
         if (!found.has(name)) faults.push(`${at}: the link goes to ${to}, and there is no such page`);
       }
     }
+    // What the page draws, and nothing else, goes along.
+    const { drawn, unseen } = picturesOfPage(page.text, files);
+    for (const path of drawn) pictures.add(path);
+    for (const line of unseen) if (!said.has(line)) faults.push(`${page.file}:${String(line)}: ${PICTURE_ALONE}`);
     if (task === undefined) continue;
     for (const line of page.lines)
       for (const reference of line.text.matchAll(/&([A-Z]+[1-9][0-9]*)\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)/gu))
@@ -231,9 +256,13 @@ export const readDesignFolder = (
   const unused = files
     .map(file => file.path)
     .filter(path => pageOf(path) === undefined && path !== PAGES_FILE && !pictures.has(path));
-  if (unused.length > 0)
+  // A picture nobody would see is a page that forgot it; anything else in the folder is the ferret's own.
+  for (const path of unused.filter(each => pictureType(each) !== undefined))
+    faults.push(`${path}: no page shows this picture: show it on a page, or take the file away`);
+  const others = unused.filter(path => pictureType(path) === undefined);
+  if (others.length > 0)
     warnings.push(
-      `no page shows ${unused.slice(0, 5).join(', ')}${unused.length > 5 ? ` and ${String(unused.length - 5)} more` : ''}: not handed over`,
+      `no page shows ${others.slice(0, 5).join(', ')}${others.length > 5 ? ` and ${String(others.length - 5)} more` : ''}: not handed over`,
     );
 
   return {

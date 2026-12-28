@@ -94,14 +94,14 @@ describe('a drawing on a page of a design', () => {
     expect(source.textContent).toContain('%% water at noon');
     expect(source.textContent).toContain('mermaid');
     expect(source.querySelector('.fy-page-source__name')?.tagName).toBe('P');
-    expect(told.at(-1)).toEqual({ whole: true, missing: [] });
+    expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
   });
 
   it('holds the yes until its source stands there', async () => {
     // The first word is said before the look at the source: a drawing alone is not enough.
     expect((await show(DRAWING)).told).toEqual([
-      { whole: false, missing: [] },
-      { whole: true, missing: [] },
+      { whole: false, missing: [], broken: [] },
+      { whole: true, missing: [], broken: [] },
     ]);
   });
 
@@ -111,7 +111,7 @@ describe('a drawing on a page of a design', () => {
     expect(name?.textContent).toBe('Source, 3 lines');
     expect(name?.getAttribute('aria-expanded')).toBe('false');
     expect(root.querySelector('[data-source]')?.textContent).not.toContain('water at noon');
-    expect(told.at(-1)).toEqual({ whole: true, missing: [] });
+    expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
     await fire(name, 'click');
     expect(root.querySelector('[data-source="asked"]')?.textContent).toContain('water at noon');
     await fire(name, 'click');
@@ -136,20 +136,20 @@ describe('a picture on a page of a design', () => {
     expect(root.querySelector('figcaption')?.textContent).toBe('A dry bed pictures/bed.png');
     expect(told.at(-1)?.whole).toBe(false);
     await fire(image, 'load');
-    expect(told.at(-1)).toEqual({ whole: true, missing: [] });
+    expect(told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
     expect(root.querySelector('[data-source]')).toBeNull();
   });
 
-  it('that cannot be drawn says so and holds nothing; one that could not be read holds the yes by its name', async () => {
+  it('holds the yes by its name when it cannot be drawn, or could not be read', async () => {
     const broken = await show(LINE, { reads: { [BED.sha]: { kind: 'picture', type: 'png', base64: 'AAAA' } } });
     await fire(broken.root.querySelector('img'), 'error');
     expect(broken.root.textContent).toContain('This picture cannot be drawn (3 KB).');
     expect(broken.root.textContent).toContain('pictures/bed.png');
-    expect(broken.told.at(-1)?.whole).toBe(true);
+    expect(broken.told.at(-1)).toEqual({ whole: false, missing: [], broken: ['pictures/bed.png'] });
     await view?.unmount();
     const lost = await show(LINE, { reads: { [BED.sha]: { why: 'the machine did not answer' } } });
     expect(lost.root.querySelector('[role="alert"]')?.textContent).toContain('the machine did not answer');
-    expect(lost.told.at(-1)).toEqual({ whole: false, missing: ['pictures/bed.png'] });
+    expect(lost.told.at(-1)).toEqual({ whole: false, missing: ['pictures/bed.png'], broken: [] });
     await fire(lost.root.querySelector('[role="alert"] button'), 'click');
     expect(lost.retried()).toBe(1);
   });
@@ -174,6 +174,12 @@ describe('a picture on a page of a design', () => {
     expect(shapes.root.querySelector('[data-source="folded"]')).not.toBeNull();
     await fire(shapes.root.querySelector('img'), 'load');
     expect(shapes.told.at(-1)?.whole).toBe(true);
+    // One that cannot be drawn is read as its text instead: that is what the yes is for then.
+    await view?.unmount();
+    const undrawn = await show(line, { reads: { [PLAN.sha]: svg('<path d="M0 0"/>') } });
+    await fire(undrawn.root.querySelector('img'), 'error');
+    expect(undrawn.root.querySelector('[data-source="open"]')?.textContent).toContain('M0 0');
+    expect(undrawn.told.at(-1)).toEqual({ whole: true, missing: [], broken: [] });
   });
 });
 

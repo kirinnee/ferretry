@@ -33,7 +33,7 @@ import type { DaemonConnection } from '../lib/machine.ts';
 import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
 import { OlderDesign } from './detail/older-design.tsx';
-import { PagesComing, PagesMissing, ReadCount } from './detail/read-count.tsx';
+import { PagesComing, PagesMissing, PicturesBroken, ReadCount } from './detail/read-count.tsx';
 import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
@@ -264,6 +264,7 @@ function DesignReading({
   const atHand = looked !== null && looked.page === open && looked.version === version ? looked : null;
   const stands = atHand?.whole === true;
   const lost = atHand?.missing ?? [];
+  const broken = atHand?.broken ?? [];
   // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
   // design itself could be read just now.
   const known = unsure === null;
@@ -314,12 +315,15 @@ function DesignReading({
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
   // Said beside the yes, whoever draws its button. How much was read never holds the yes back; a page that could not be read does.
-  const counted = design.state === 'waits' && (missing.length > 0 || lost.length > 0 || pages.length > 1);
+  const counted =
+    design.state === 'waits' && (missing.length > 0 || lost.length > 0 || broken.length > 0 || pages.length > 1);
   const count = (go: (page: string) => void): ReactNode =>
     !counted ? null : missing.length > 0 ? (
       <PagesMissing onRetry={retry} pages={missing} />
     ) : lost.length > 0 ? (
       <PagesMissing onRetry={pictures.retry} pages={lost.map(path => ({ id: path, title: path }))} what="picture" />
+    ) : broken.length > 0 ? (
+      <PicturesBroken paths={broken} />
     ) : (
       <>
         <ReadCount onOpen={go} total={pages.length} unread={unread} />
