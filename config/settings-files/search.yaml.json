@@ -1,0 +1,36 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "dailyCap": {
+        "default": 200,
+        "maximum": 10000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "providers": {
+        "default": [],
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "provider": {
+              "enum": ["serper", "firecrawl", "brave", "perplexity", "exa", "tavily"],
+              "type": "string"
+            }
+          },
+          "required": ["provider", "key"],
+          "type": "object"
+        },
+        "maxItems": 6,
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "search.yaml",
+  "x-kind": "file"
+}

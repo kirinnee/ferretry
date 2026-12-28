@@ -1,0 +1,37 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "clonedFrom": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "clonedFromDaemon": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "clonedFromKey": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "default": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "models": {
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": ["models", "default"],
+    "type": "object"
+  },
+  "x-id": "model-sets",
+  "x-kind": "collection",
+  "x-name": "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$"
+}

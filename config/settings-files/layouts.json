@@ -1,0 +1,197 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "composer.tools": {
+        "items": {
+          "maxLength": 80,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+          "type": "string"
+        },
+        "maxItems": 16,
+        "type": "array"
+      },
+      "density": {
+        "default": "comfortable",
+        "enum": ["compact", "comfortable"],
+        "type": "string"
+      },
+      "id": {
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9-]*$",
+        "type": "string"
+      },
+      "nav": {
+        "additionalProperties": false,
+        "properties": {
+          "hidden": {
+            "items": {
+              "maxLength": 80,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+              "type": "string"
+            },
+            "maxItems": 24,
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "maxLength": 80,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+              "type": "string"
+            },
+            "maxItems": 24,
+            "type": "array"
+          },
+          "labels": {
+            "default": "icons",
+            "enum": ["icons", "words"],
+            "type": "string"
+          },
+          "side": {
+            "enum": ["left", "bottom"],
+            "type": "string"
+          },
+          "style": {
+            "default": "rail",
+            "enum": ["rail", "list", "dock"],
+            "type": "string"
+          }
+        },
+        "required": ["side", "items"],
+        "type": "object"
+      },
+      "panels": {
+        "additionalProperties": {
+          "items": {
+            "maxLength": 80,
+            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+            "type": "string"
+          },
+          "maxItems": 24,
+          "type": "array"
+        },
+        "default": {},
+        "propertyNames": {
+          "maxLength": 80,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "phone": {
+        "additionalProperties": false,
+        "properties": {
+          "density": {
+            "enum": ["compact", "comfortable"],
+            "type": "string"
+          },
+          "nav": {
+            "additionalProperties": false,
+            "properties": {
+              "hidden": {
+                "items": {
+                  "maxLength": 80,
+                  "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                  "type": "string"
+                },
+                "maxItems": 24,
+                "type": "array"
+              },
+              "items": {
+                "items": {
+                  "maxLength": 80,
+                  "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                  "type": "string"
+                },
+                "maxItems": 24,
+                "type": "array"
+              },
+              "labels": {
+                "enum": ["icons", "words"],
+                "type": "string"
+              },
+              "side": {
+                "enum": ["left", "bottom"],
+                "type": "string"
+              },
+              "style": {
+                "enum": ["rail", "list", "dock"],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "side": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "enum": ["left", "right"],
+                "type": "string"
+              },
+              "holds": {
+                "maxLength": 80,
+                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+                "type": "string"
+              },
+              "show": {
+                "enum": ["never", "wide-only", "always"],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "top": {
+            "items": {
+              "maxLength": 80,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "side": {
+        "additionalProperties": false,
+        "default": {
+          "holds": "none",
+          "show": "never"
+        },
+        "properties": {
+          "at": {
+            "enum": ["left", "right"],
+            "type": "string"
+          },
+          "holds": {
+            "maxLength": 80,
+            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+            "type": "string"
+          },
+          "show": {
+            "enum": ["never", "wide-only", "always"],
+            "type": "string"
+          }
+        },
+        "required": ["show", "holds"],
+        "type": "object"
+      },
+      "top": {
+        "default": ["daemon-picker", "search"],
+        "items": {
+          "maxLength": 80,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)?$",
+          "type": "string"
+        },
+        "maxItems": 8,
+        "type": "array"
+      }
+    },
+    "required": ["id", "nav"],
+    "type": "object"
+  },
+  "x-id": "layouts",
+  "x-kind": "collection",
+  "x-name": "^[a-z][a-z0-9-]*$"
+}

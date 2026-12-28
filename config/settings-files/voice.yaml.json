@@ -1,0 +1,128 @@
+{
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "contextTerms": {
+        "default": true,
+        "type": "boolean"
+      },
+      "defaultEngine": {
+        "enum": ["parakeet", "browser"],
+        "type": "string"
+      },
+      "keywordSpotter": {
+        "default": true,
+        "type": "boolean"
+      },
+      "machineEngine": {
+        "enum": ["google", "google-small"],
+        "type": "string"
+      },
+      "postProcessing": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "conversationMessages": {
+            "default": 8,
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "login": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompts": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "fix": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "polish": {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "provider": {
+            "default": "off",
+            "enum": ["off", "groq", "cerebras", "login"],
+            "type": "string"
+          },
+          "style": {
+            "default": "fix",
+            "enum": ["off", "fix", "polish"],
+            "type": "string"
+          },
+          "useConversation": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "replyVoice": {
+        "additionalProperties": false,
+        "default": {},
+        "properties": {
+          "elevenlabs": {
+            "additionalProperties": false,
+            "default": {},
+            "properties": {
+              "dailyChars": {
+                "default": 20000,
+                "maximum": 200000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "model": {
+                "default": "eleven_flash_v2_5",
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "voiceId": {
+                "pattern": "^[A-Za-z0-9]{8,40}$",
+                "type": "string"
+              },
+              "voiceName": {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "provider": {
+            "default": "kokoro",
+            "enum": ["kokoro", "elevenlabs"],
+            "type": "string"
+          },
+          "speed": {
+            "maximum": 4,
+            "minimum": 0.8,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "sendShortWords": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "x-id": "voice.yaml",
+  "x-kind": "file"
+}
