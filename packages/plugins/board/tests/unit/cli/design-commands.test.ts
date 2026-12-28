@@ -5,7 +5,7 @@ import {
   type DesignPartRequest,
   type DesignView,
   type DesignWriteRequest,
-  NO_PICTURES_YET,
+  PICTURE_ALONE,
 } from '../../../contract/index.ts';
 import {
   ClientDesignGateway,
@@ -41,7 +41,6 @@ const world = (
     views?: Readonly<Record<string, DesignView | null>>;
     folder?: Readonly<Record<string, string>>;
     held?: readonly string[];
-    picturesShown?: true;
   } = {},
 ) => {
   const said: string[] = [];
@@ -69,7 +68,7 @@ const world = (
     },
   };
   const folder = options.folder ?? {
-    'overview.md': '# The garden\n![bed](pictures/bed.png)\n',
+    'overview.md': '# The garden\n\n![bed](pictures/bed.png)\n',
     'pictures/bed.png': 'bed',
   };
   const disk: DesignDisk = {
@@ -87,7 +86,6 @@ const world = (
     gateway,
     disk,
     binary: 'fy',
-    ...(options.picturesShown === undefined ? {} : { picturesShown: options.picturesShown }),
     output: { success: message => void said.push(message), diagnostic: message => void notes.push(message) },
   });
   const run = async (flags: DesignFlags, id = '&C12') => await controller.design(id, flags);
@@ -96,8 +94,8 @@ const world = (
 
 describe('--from', () => {
   test('sends what is missing, then the list that names it', async () => {
-    const page = '# The garden\n![bed](pictures/bed.png)\n';
-    const w = world({ held: [shaOf('bed')], picturesShown: true });
+    const page = '# The garden\n\n![bed](pictures/bed.png)\n';
+    const w = world({ held: [shaOf('bed')] });
     await w.run({ from: 'garden' });
     expect(w.sent).toEqual([{ sha: shaOf(page), request: { kind: 'page', text: page } }]);
     expect(w.handed).toEqual([
@@ -112,7 +110,7 @@ describe('--from', () => {
     expect(w.said[0]).toContain('Version 3 waits.');
   });
   test('--draft goes along, and a picture is sent as it is', async () => {
-    const w = world({ picturesShown: true });
+    const w = world();
     await w.run({ from: 'garden', draft: true });
     expect(w.handed[0]?.draft).toBe(true);
     expect(w.sent.at(-1)?.request).toEqual({ kind: 'picture', base64: Buffer.from('bed').toString('base64') });
@@ -123,34 +121,26 @@ describe('--from', () => {
     expect([w.sent, w.handed]).toEqual([[], []]);
     await expect(world().run({ from: 'gone' })).rejects.toThrow('there is no folder gone');
     await expect(
-      world({ folder: { 'a.md': '# A\n![x](a.txt)\n', 'a.txt': 'x' }, picturesShown: true }).run({ from: 'garden' }),
+      world({ folder: { 'a.md': '# A\n\n![x](a.txt)\n', 'a.txt': 'x' } }).run({ from: 'garden' }),
     ).rejects.toThrow('png, jpeg');
   });
 });
 
-test.each([
-  ['the file of one', { 'a.md': '# A\n', 'pictures/bed.png': 'bed' }, ['pictures/bed.png']],
-  ['one in a page', { 'a.md': '# A\n\n![bed](pictures/bed.png)\n' }, ['a.md:3']],
-  ['one as HTML', { 'a.md': '# A\n<IMG\n  src="https://example.com/x.png">\n' }, ['a.md:2']],
-  [
-    'every place at once',
-    { 'a.md': '# A\n![x](p.svg) ![y](q.svg)\n![z][1]\n', 'b.dh.md': '# B\n![x](p.svg)\n', 'p.svg': '<svg/>' },
-    ['p.svg', 'a.md:2', 'a.md:3', 'b.dh.md:2'],
-  ],
-])('a design with a picture is refused by --from and by --check: %s', async (_name, folder, places) => {
-  const w = world({ folder });
-  const said = [];
-  for (const flags of [{ from: 'garden' }, { from: 'garden', draft: true }, { check: 'garden' }])
-    said.push(
-      await w.run(flags).then(
-        () => 'taken',
-        (error: unknown) => (error as Error).message,
-      ),
+test('a picture the page would leave as words is refused by --from and by --check, every place at once', async () => {
+  const w = world({
+    folder: {
+      'a.md': '# A\n![x](p.svg) ![y](p.svg)\n<IMG\n  src="p.svg">\n',
+      'b.dh.md': '# B\n\n- ![x](p.svg)\n',
+      'p.svg': '<svg/>',
+    },
+  });
+  for (const flags of [{ from: 'garden' }, { from: 'garden', draft: true }, { check: 'garden' }]) {
+    const words = await w.run(flags).then(
+      () => 'taken',
+      (error: unknown) => (error as Error).message,
     );
-  const words = ['garden is not ready, nothing was sent. ' + NO_PICTURES_YET, ...places.map(at => `  ${at}`)].join(
-    '\n',
-  );
-  expect(said).toEqual([words, words, words]);
+    for (const at of ['a.md:2', 'a.md:3', 'b.dh.md:3']) expect(words).toContain(`${at}: ${PICTURE_ALONE}`);
+  }
   expect([w.sent, w.handed]).toEqual([[], []]);
 });
 test('a design without a picture goes, a drawing in words too', async () => {
@@ -160,7 +150,7 @@ test('a design without a picture goes, a drawing in words too', async () => {
 });
 
 test('--check needs no task and sends nothing', async () => {
-  const w = world({ picturesShown: true });
+  const w = world();
   await w.run({ check: 'garden' }, '');
   expect(w.said[0]).toContain('is good: 1 page, 1 pictures');
   expect(w.handed).toEqual([]);
@@ -199,7 +189,7 @@ test('--withdraw says why', async () => {
 });
 
 test('with no flag it lists the pages; --json is the answer itself', async () => {
-  const w = world({ views: { shown: view({ state: 'changes', words: 'less water' }) }, picturesShown: true });
+  const w = world({ views: { shown: view({ state: 'changes', words: 'less water' }) } });
   await w.run({});
   expect(w.said[0]).toContain('&C12/rain  Rain  (Water)');
   expect(w.said[0]).toContain('The words: less water');
