@@ -18,7 +18,9 @@ const started = (extra: Partial<FerretStartedPayload> = {}): FerretStartedPayloa
 
 const world = (
   tasks: Partial<Record<'startOn' | 'takeOver' | 'open' | 'signalled', (...args: never[]) => unknown>> = {},
+  reads: object = {},
 ) => {
+  const slept: number[] = [];
   const calls: string[] = [];
   const log: string[] = [];
   const stopped: string[] = [];
@@ -45,9 +47,14 @@ const world = (
     {
       stop: async (_ferret: unknown, _when: unknown, reason: string) => void stopped.push(reason),
     } as never,
-    { info: message => void log.push(`info ${message}`), warn: message => void log.push(`warn ${message}`) },
+    {
+      log: { info: message => void log.push(`info ${message}`), warn: message => void log.push(`warn ${message}`) },
+      clock: { nowMs: () => 0, sleep: async (ms: number) => void slept.push(ms) },
+      lifecycle: { signal: new AbortController().signal },
+    } as never,
+    reads as never,
   );
-  return { life, calls, log, stopped };
+  return { life, calls, log, stopped, slept };
 };
 
 describe('a ferret started', () => {
