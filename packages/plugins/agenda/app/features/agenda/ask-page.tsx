@@ -848,7 +848,9 @@ export function AskPage({
   /** A yes that lasts from the press says its end as of now, not as of the question, before what it opens. */
   const detailOf = ({ label, description }: { readonly label: string; readonly description?: string | undefined }) => {
     const end = answerEnd(right, label, now);
-    return end === undefined ? description : [`Until ${viewerClock(end)}.`, description].filter(Boolean).join(' ');
+    // The device's own clock, so without the name of its zone.
+    const clock = end === undefined ? undefined : viewerClock(end).replace(/ \S+$/u, '');
+    return clock === undefined ? description : [`Until ${clock}.`, description].filter(Boolean).join(' ');
   };
   const details = new Map((shown?.options ?? []).map(option => [option.label, detailOf(option)]));
   /** A question whose yes can last: its two short answers, the plain yes and the no, share one line, so that all are seen at once on a phone. */

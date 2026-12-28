@@ -410,9 +410,8 @@ export class GhAsk {
   /** What stands under a long button: right whenever it is pressed, for a question can wait for hours. The page puts the end of the hour before it. */
   #opens(label: string, leave: GhLeave, repo: string): string | undefined {
     if (label === FOR_HOUR) return leaveScope(leave, repo);
-    return label === FOR_TODAY
-      ? `The same, until ${zonedWords(this.deps.midnight(this.deps.nowMs()), zoneHere()).replace(/^\w+ /u, '')}`
-      : undefined;
+    // No clock here: this computer can stand in another zone than the device that reads it, and the question may stay open past midnight.
+    return label === FOR_TODAY ? 'The same, until midnight on the ferret’s computer.' : undefined;
   }
 
   #when({ until }: Standing): string {

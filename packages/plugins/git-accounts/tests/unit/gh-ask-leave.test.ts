@@ -108,7 +108,7 @@ describe('what a yes that lasts lets through', () => {
     expect(more).toContain(
       'later in “Pull requests, issues and CI” in `acme/app`, without asking. Never approving, asking',
     );
-    expect(more).toContain('- **For today** ends at the next midnight of this computer.');
+    expect(more).toContain('- **For today** ends at the next midnight of the ferret’s computer.');
     checkNoticeWords(input as never);
     const own = everyday();
     own.github['/repos/acme/app'] = { default_branch: 'main', visibility: 'private', private: true };
@@ -434,7 +434,8 @@ describe('what the page shows, and Take back', () => {
       },
       {
         label: 'For today',
-        description: expect.stringMatching(/^The same, until 12:00 AM \S+$/u),
+        // Which midnight, in words: a clock of this computer would be wrong on a device in another zone.
+        description: 'The same, until midnight on the ferret’s computer.',
       },
     ]);
   });

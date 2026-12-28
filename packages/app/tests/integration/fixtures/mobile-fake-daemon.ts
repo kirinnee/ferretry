@@ -847,7 +847,7 @@ const GH_WHILE = {
       description:
         'Also what comes later in Pull requests, issues and CI in acme/app. Never approving, asking for changes, another base, deleting a branch or running again. Everybody can read what it writes at once, before you do.',
     },
-    { label: 'For today', description: 'The same, until 12:00 AM PST' },
+    { label: 'For today', description: 'The same, until midnight on the ferret’s computer.' },
   ],
 };
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
