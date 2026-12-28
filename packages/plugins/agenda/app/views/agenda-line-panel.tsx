@@ -2,7 +2,7 @@
  * The `conversation.above-composer` panel `ferret-agenda-line`: THE AGENDA NUMBER of the ferret whose chat this is (the slot's `subject`).
  * It stands in the row under the message box (`data-dock-place="agenda"`, drawn by the composer at the right end of the readouts' row):
  * a tray icon and the number of items that need the owner (`chipCount`, with a `+` when the list is cut), a dot on it while a new answer
- * waits, and its spoken name says it all ("Agenda, 5 need you, 1 new answer"). A press opens this ferret's LIST upward out of the box's
+ * waits, and its spoken name says it all ("Agenda, 5 wait for you, 1 new answer"). A press opens this ferret's LIST upward out of the box's
  * foot, over the messages (`features/agenda/agenda-drawer.tsx`); Escape or a press beside closes it and the focus goes back to the button.
  *
  * The number is the ferret's own: it stays while ONE open item of this ferret exists, whether or not it works in agenda mode (an item

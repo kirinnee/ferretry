@@ -19,7 +19,7 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
-/* WHEN SOMETHING WAITS the number is a BIG round badge (Kirin, 2026-12-28: "big (1) or (2) to show that they need to be addressed"): at least 22px high,
+/* WHEN SOMETHING WAITS the number is a BIG round badge (the owner, 2026-12-28: "big (1) or (2) to show that they need to be addressed"): at least 22px high,
    bold 15px, filled in the colour of "needs you" (the accent; the warn colour when something is urgent, told apart by a "!" too), the text on it in the
    role's own on-colour. The button keeps the row's height (28px, 32px on a phone, a finger gets 44px): the badge sits inside it and its width is its
    own, so nothing beside it moves. Nothing waiting: no badge, as before. The exact colours are natalie's (the role tokens stand until her drawing). */

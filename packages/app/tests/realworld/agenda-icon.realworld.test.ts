@@ -1,5 +1,5 @@
 /**
- * THE AGENDA NUMBER IS BIG (Kirin, 2026-12-28: "can the bottom right agenda have big (1) or (2) to show that they need to be addressed?"), in a real browser
+ * THE AGENDA NUMBER IS BIG (the owner, 2026-12-28: "can the bottom right agenda have big (1) or (2) to show that they need to be addressed?"), in a real browser
  * over the real app (`fixtures/mobile-scene.tsx`, ferret "zoe", whose open items put the number in the row under the box). For each look (Paint dark and
  * light) at 390 and 1280:
  *  - what waits is a BADGE beside the icon (`needs`: the accent, `urgent`: the warn colour), at least 22 px high, text at least 15 px, the text on it at least

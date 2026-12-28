@@ -55,7 +55,7 @@ export const chipCount = (groups: readonly AskGroup[], cut: boolean): ChipCount 
 };
 
 /**
- * The BIG number on the agenda button (Kirin, 2026-12-28): only what NEEDS the owner, the same group the list calls "Needs you", never a count
+ * The BIG number on the agenda button (the owner, 2026-12-28): only what NEEDS the owner, the same group the list calls "Needs you", never a count
  * of its own. Nothing waits: no badge. From 10 on it says "9+"; a list that was cut short says "n+" below that.
  */
 export const needsBadge = (groups: readonly AskGroup[], cut: boolean): string | undefined => {

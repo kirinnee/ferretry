@@ -1,5 +1,5 @@
 /**
- * THE BIG NUMBER (Kirin, 2026-12-28: "can the bottom right agenda have big (1) or (2) to show that they need to be addressed?"): the badge on the
+ * THE BIG NUMBER (the owner, 2026-12-28: "can the bottom right agenda have big (1) or (2) to show that they need to be addressed?"): the badge on the
  * agenda button counts ONLY what needs the owner (the list's "Needs you" group, one source), is not drawn at 0, says "9+" from 10 on, is not counted
  * by an information item, falls when an item is answered elsewhere, and is spoken as "Agenda, 2 wait for you". Made-up items only.
  */

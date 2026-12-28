@@ -316,7 +316,7 @@ ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mo
   on one still reaches it; one it leaves unanswered is still called to mind.
 
 With it on, the chip above the composer says how many of the ferret's
-items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
+items need the owner: a big round badge beside the icon, in the colour of "needs you", counting only that group (information, new answers and resting items are not in it; nothing waiting, no badge; from ten on "9+", and "n+" below that while the list is cut short). It is spoken as "Agenda, 5 wait for you, 2 new answers", and a tap opens the ferret's list upward out
 of the chip, over the dimmed messages and never over the message box. With exactly ONE open item, needing the owner, and nothing
 else in the list (not cut short, no new answer, nothing resting), the tap opens that item itself at once, over the chat: a list of one row is
 one press too many (lizzette, 2026-12-26: "one open item opens directly from the number"); the number's spoken name then ends "open it". The chip counts the rows it hands that list
