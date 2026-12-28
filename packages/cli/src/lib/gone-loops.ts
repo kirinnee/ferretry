@@ -7,8 +7,9 @@ const said = (typed: TypedLine, name: string, placeholder: string): string => {
   return typeof value === 'string' ? value.replace(/\s+/gu, ' ') : placeholder;
 };
 
-/** The id of a task as it was typed (`F12` or `&F12`), or a placeholder when none was. */
-const taskOf = (typed: TypedLine): string => typed.args.find(each => /^&?[A-Za-z]\d+$/u.test(each)) ?? '<task>';
+/** The id of a task as it was typed, WITHOUT the sign (`&F12` gives `F12`: a shell cuts a line at `&`), or a placeholder when none was. */
+const taskOf = (typed: TypedLine): string =>
+  typed.args.find(each => /^&?[A-Za-z]\d+$/u.test(each))?.replace(/^&/u, '') ?? '<task>';
 
 export const GONE_LOOP_WORDS: readonly GoneWord[] = [
   {
@@ -28,7 +29,7 @@ export const GONE_LOOP_WORDS: readonly GoneWord[] = [
     words: ['round', 'design'],
     why: 'A loop no longer stops to ask for a design review, so nobody answers one. If you were told to, write your opinion on the task.',
     command: typed =>
-      `${typed.binary} task note ${typed.args.find(each => /^[A-Za-z]\d+$/u.test(each)) ?? '<task>'} ${quoted(`${said(typed, 'decision', '<patch or redesign>')}: ${said(typed, 'invariant', '<the one invariant>')} (${said(typed, 'why', '<why>')})`)}`,
+      `${typed.binary} task note ${taskOf(typed)} ${quoted(`${said(typed, 'decision', '<patch or redesign>')}: ${said(typed, 'invariant', '<the one invariant>')} (${said(typed, 'why', '<why>')})`)}`,
   },
   {
     words: ['round', 'start'],

@@ -57,10 +57,6 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
     'small',
     '--risk',
     'low',
-    '--loop',
-    'no',
-    '--loop-why',
-    'easy to see and to undo',
     '--no',
     'placeKnown',
   ]);
@@ -75,10 +71,6 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
     'small',
     '--risk',
     'low',
-    '--loop',
-    'no',
-    '--loop-why',
-    'easy to see and to undo',
     '--title',
     'Another name',
   ]);
@@ -118,7 +110,7 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   ]);
   expect(wish.code, wish.err).toBe(0);
   const wishId = (wish.json as { task: { id: string } }).task.id;
-  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'no', '--loop-why', 'easy to see'];
+  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
   const named = await fy('fx-lead', ['task', 'triage', wishId, ...sized, '--title', 'Search finds counts']);
   expect(named.code, named.err).toBe(0);
   expect(named.out).not.toContain('The title stays');
@@ -243,12 +235,12 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
   for (const ran of [start, show]) if (!loops) expect(ran.err).toContain('Loops are turned off');
   // Watches are on by themselves, also with loops off: this one waits for the owner's yes.
   expect(watch.err + watch.out).not.toMatch(/turned off/iu);
-  if (loops) await loopIsNamed(fy, id, scratch);
+  if (loops) await aTaskNamesNoLoop(fy, id, scratch);
   return transcript;
 }
 
-/** A ferret's own tiny task with a loop, its plan taken with no word of the owner's: the answer names the start of the rounds, by the bare id. */
-async function loopIsNamed(fy: RealDaemon['fy'], parent: string, scratch: string): Promise<void> {
+/** Loops on: a ferret's own tiny task whose plan is taken with no word of the owner's. A task is just a task: the answer names no loop to start. */
+async function aTaskNamesNoLoop(fy: RealDaemon['fy'], parent: string, scratch: string): Promise<void> {
   const made = await fy('fx-lead', [
     'task',
     'new',
@@ -265,13 +257,19 @@ async function loopIsNamed(fy: RealDaemon['fy'], parent: string, scratch: string
   ]);
   expect(made.code, made.err).toBe(0);
   const id = (made.json as { task: { id: string } }).task.id;
-  const sized = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'yes', '--loop-why', 'easy to miss'];
+  const sized = ['--kind', 'make', '--size', 'tiny', '--risk', 'low'];
   expect((await fy('fx-lead', ['task', 'triage', id, ...sized])).code).toBe(0);
   expect((await fy('fx-lead', ['task', 'stage', id, 'spec', '--reason', 'triaged'])).code).toBe(0);
   const template = await fy('fx-lead', ['task', 'spec', '--template', 'make']);
   const file = join(scratch, 'corner.md');
   // Nothing new is decided in it: a new decision is the owner's to say yes to, and the plan would wait for that.
-  const formed: Readonly<Record<string, string>> = { ...FORMED, '## Decisions': '- as it was [rule]' };
+  const formed: Readonly<Record<string, string>> = {
+    ...FORMED,
+    // Written the way a ferret writes it, with no goal named: the Board puts it in order.
+    '## Done when': '- the corner is round',
+    '## Built check': '- run: bun test',
+    '## Decisions': '- as it was [rule]',
+  };
   await writeFile(
     file,
     template.out
@@ -281,14 +279,21 @@ async function loopIsNamed(fy: RealDaemon['fy'], parent: string, scratch: string
   );
   const taken = await fy('fx-lead', ['task', 'spec', id, '--file', file]);
   expect(taken.code, taken.err + taken.out).toBe(0);
-  expect(taken.out).toContain(`Now start the rounds of &${id} and build nothing yourself: fy round start ${id} `);
+  expect(taken.out).toContain('approved (it needed no yes) — the task is at work');
+  expect(taken.out).not.toMatch(LOOP_WORDS);
+  // Somebody wants a loop after all: it reads the very plan that was taken, so nobody is asked for a second yes. Only the folder is wrong here, on purpose: no ferret is started.
+  const roles = ['--builder', 'build', '--reviewer', 'check'];
+  const start = await fy('fx-lead', ['round', 'start', id, '--folder', scratch, ...roles]);
+  expect(start.code).not.toBe(0);
+  expect(start.err).toContain("'s work folder or inside it");
+  expect(start.err).not.toMatch(/Done when|Built check|proves|spec/u);
 }
 
 /** The words of a loop, a round or a second look, as a ferret or the owner would read them. */
 const LOOP_WORDS = /\bloops?\b|\brounds?\b|another ferret|nobody else|second look|\breview/iu;
 
 /**
- * WITH LOOPS OFF NO WORD OF IT REACHES A FERRET OR THE OWNER: the help, a triage without and with `--loop`, the plan's item, a wish of one of the
+ * WITH LOOPS OFF NO WORD OF IT REACHES A FERRET OR THE OWNER: the help, a triage, the plan's item, a wish of one of the
  * four kinds that always get a plan (here money), a tiny task to its end. An item's own turns are called rounds too: those keys are taken out first.
  */
 export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promise<void> {
@@ -351,26 +356,18 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
   // Watches have a switch of their own and are on: their verbs are listed.
   expect(all).toMatch(/^ +watch start\b/mu);
 
-  // A small one: no answer is asked for, and one given all the same is left out with one line.
+  // A small one: no answer is asked for.
   const small = await wish('Kitchen clock', 'Make the kitchen clock green.');
   clean('triage', await lead('task', 'triage', small, ...sized('small', 'low')));
-  const given = await lead(
-    'task',
-    'triage',
-    small,
-    ...sized('small', 'low'),
-    '--loop',
-    'yes',
-    '--loop-why',
-    'it hurts',
-  );
-  expect(given.code, given.err).toBe(0);
-  expect(given.err).toContain('Loops are off, so --loop and --loop-why are left out.');
+  // An old word, typed from memory: refused with the whole new line, and the task is as it was.
+  const before = await daemon.fy('owner', ['task', 'show', small, '--json']);
+  const old = await lead('task', 'triage', small, ...sized('large', 'high'), '--loop', 'yes', '--loop-why', 'it hurts');
+  expect(old.code).toBe(2);
+  expect(old.err).toContain(`Type: fy task triage ${small} --kind make --size large --risk high`);
+  expect((await lead('task', 'loop', small, 'yes', '--why', 'it hurts')).code).toBe(2);
+  expect((await daemon.fy('owner', ['task', 'show', small, '--json'])).out).toBe(before.out);
   await planned(small, 'Kitchen clock');
   clean('the task', await daemon.fy('owner', ['task', 'show', small]));
-  const alone = await lead('task', 'loop', small, 'yes', '--why', 'it hurts');
-  expect(alone.code).not.toBe(0);
-  expect(alone.err).toContain('Loops are turned off.');
 
   // Money: never tiny, a plan and the owner's yes, and no promise of a second ferret.
   const paid = await wish('Small plan', 'Raise the price of the small plan from 5 to 6 dollars.');

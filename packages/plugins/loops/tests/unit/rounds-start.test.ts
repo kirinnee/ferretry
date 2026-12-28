@@ -76,44 +76,53 @@ describe('putting a task on rounds', () => {
     expect(refused.message).toContain(sentence);
   });
 
-  test('a task decided "no loop" is not put on rounds, whoever asks: nothing is stored, nobody is woken, and the way back is named', async () => {
+  test('rounds that run already are left alone, and a task with none starts', async () => {
+    const r = await rig();
+    const again = await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'x', 'F12', REQUEST as never);
+    expect(again.state).toBe('active');
+    await r.w.db.exec('DELETE FROM round_runs');
+    const kicks: string[] = [];
+    const row = await r.service(kicks).start({ kind: 'ferret', ferret: 'fy-lead' }, 'z', 'F12', REQUEST as never);
+    expect(row.state).toBe('active');
+    expect(kicks).toEqual(['kick']);
+  });
+
+  test('the owner said "no loop" in their own words: a ferret starts no rounds, nothing is stored and nobody is woken; the owner may', async () => {
     const r = await rig();
     await r.w.db.exec('DELETE FROM round_runs');
-    r.fakes.loop = 'no';
     const kicks: string[] = [];
-    for (const [caller, request] of [
-      [{ kind: 'ferret', ferret: 'fy-lead' }, REQUEST],
-      [{ kind: 'owner' }, { ...REQUEST, lead: 'fy-lead' }],
+    const lead = { kind: 'ferret', ferret: 'fy-lead' } as const;
+    for (const [words, said] of [
+      ['no loop for this one', ' (their words: "no loop for this one")'],
+      ['', ''],
     ] as const) {
-      const refused = await refusal(r.service(kicks).start(caller, 'a', 'F12', request as never));
+      r.fakes.noLoop = { words };
+      const refused = await refusal(r.service(kicks).start(lead, 'a', 'F12', REQUEST as never));
       expect(refused.status).toBe(422);
-      expect(refused.message).toStartWith('F12 goes without a loop, so no rounds start');
-      expect(refused.message).toContain('fy task loop F12 yes --why "<why>"');
+      expect(refused.message).toBe(
+        `the owner said no loop for F12${said}, so no rounds start: build it, run its checks and report. Only the owner starts one here`,
+      );
     }
     expect(await r.run()).toBeUndefined();
     expect(kicks).toEqual([]);
     expect(r.fakes.started).toEqual([]);
 
-    // Turned round: the same start goes through.
-    r.fakes.loop = 'yes';
-    const row = await r.service(kicks).start({ kind: 'ferret', ferret: 'fy-lead' }, 'b', 'F12', REQUEST as never);
+    const row = await r.service(kicks).start({ kind: 'owner' }, 'b', 'F12', { ...REQUEST, lead: 'fy-lead' } as never);
     expect(row.state).toBe('active');
     expect(kicks).toEqual(['kick']);
+    // Rounds that run already are left alone, whoever says it again.
+    expect((await r.service().start(lead, 'c', 'F12', REQUEST as never)).state).toBe('active');
   });
 
-  test('nothing decided starts as ever, a Board that cannot be asked starts nothing, and rounds that run are left alone', async () => {
+  test('a Board that cannot be asked for that word starts nothing', async () => {
     const r = await rig();
-    r.fakes.loop = 'no';
-    const again = await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'x', 'F12', REQUEST as never);
-    expect(again.state).toBe('active');
     await r.w.db.exec('DELETE FROM round_runs');
-    r.fakes.loop = 'throws';
-    const dark = await refusal(r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'y', 'F12', REQUEST as never));
-    expect(dark.status).toBe(503);
+    r.fakes.noLoop = 'throws';
+    const lead = { kind: 'ferret', ferret: 'fy-lead' } as const;
+    expect((await refusal(r.service().start(lead, 'y', 'F12', REQUEST as never))).status).toBe(503);
     expect(await r.run()).toBeUndefined();
-    r.fakes.loop = undefined;
-    const row = await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'z', 'F12', REQUEST as never);
-    expect(row.state).toBe('active');
+    r.fakes.noLoop = undefined;
+    expect((await r.service().start(lead, 'z', 'F12', REQUEST as never)).state).toBe('active');
   });
 
   test('a missing task is a 404, and a halt or a folder outside the lead is refused', async () => {
