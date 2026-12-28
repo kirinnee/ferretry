@@ -3,6 +3,7 @@ import { ArchiveKeeps, DeleteWarningFile, FerretChanged, type FerretId } from '.
 import { sessionArchiveRoutes } from '../lib/runtime/mounts/session-archive.ts';
 import { tryParseSessionId } from '../lib/session-id.ts';
 import { DeleteWarning } from '../lib/registry/delete-warning.ts';
+import { archivedSummaryReader } from '../lib/registry/ferret-disk.ts';
 import { ferretRemover } from '../lib/registry/ferret-purge.ts';
 import { purgeUses } from '../lib/registry/purge-uses.ts';
 import { ARCHIVE_ANSWER_TIMEOUT_MS, buildArchive, evictArchived } from '../modules/archive.ts';
@@ -57,6 +58,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       warn: (message, fields) => log.warn(message, fields),
     }),
     warning: due => {
+      const summary = archivedSummaryReader(kernel.state, registry);
       const warning = new DeleteWarning({
         read: async () => {
           const read = await kernel.state.read(DeleteWarningFile);
@@ -68,6 +70,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           else await kernel.state.write(DeleteWarningFile, state);
         },
         due: async (cutoff, limit) => await due('delete', cutoff, limit),
+        describe: async id => await summary(id as FerretId),
+        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         asks: f.needs.asks,
         nowMs: () => kernel.clock.nowMs(),
         log,

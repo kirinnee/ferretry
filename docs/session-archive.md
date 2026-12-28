@@ -4,7 +4,7 @@ A daemon keeps every session it ever ran, and nearly all of them are finished. *
 a finished autonomous ferret that ended more than **72 hours** ago leaves memory — its record leaves the ferret registry,
 the session store's index and the live ferret list (`GET /v1/ferrets`). It is archived, not deleted, and
 `GET /v1/archived-sessions` lists it. `config/retention.yaml` (`kinds.ferret.archiveAfter`) changes the age and `off` stops
-it; deleting an archived ferret is [docs/retention.md](retention.md) (`fy purge`, or `deleteAfter`, whose first time is told a week ahead).
+it; deleting an archived ferret is [docs/retention.md](retention.md) (`fy purge`, or `deleteAfter`, whose first time the owner is told first).
 
 **Boot reads only the live ferrets** (plus the lineage index, below): with 10,000 ended ferrets on disk the boot opens
 the records of the ones that are not archived and nothing else.

@@ -19,9 +19,11 @@ kinds:
 | `deleteAfter`  | How long after it ended an ARCHIVED thing is deleted from disk (counted from when it ended, not from when it was archived). Default `off`: nothing is ever deleted. |
 
 **The first time `deleteAfter` finds ferrets due, it deletes nothing.** The setting never worked for ferrets before, so what is due can have
-piled up for months. The owner gets one notice (how many, how old, where to switch it off) and **seven days**; then it works as written and
-never asks again. Until it has begun: switched off, or nothing due any more, ends the warning; a changed age is told again with a week of its
-own; a notice that cannot be raised, or a step that cannot be read or written (`state/ferrets/delete-warning.json`), deletes nothing.
+piled up for months. The owner gets one notice: how many, the first ten by name, title, folder and the day they stopped, all of them with
+their ids in a tab, how to keep one (`fy session pin <id>`) or all. **Nothing goes until they press Got it (or put it away), and then for
+seven more days**, however long that takes; then the setting works as written and never asks again. Until it has begun: switched off, or
+nothing due any more, ends the warning; a changed age is told again with a week of its own, and so is a notice that ended without the owner;
+a notice that cannot be raised, or a step that cannot be read or written (`state/ferrets/delete-warning.json`), deletes nothing.
 `fy purge` never waits for it. The brake is `DeleteWarning` in Ferrets, asked through `Archivable.mayDeleteBySetting`.
 
 A kind with no entry keeps its default; a kind nobody offers is ignored. `deleteAfter` must be longer than `archiveAfter`.

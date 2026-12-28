@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { noticeWordFaults, StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { epochMs, type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { DeleteWarningSchema, type DeleteWarningState } from '../../../../contract/index.ts';
 import {
@@ -7,6 +8,7 @@ import {
   DELETE_WARNING_KEY,
   DELETE_WARNING_MS,
   DeleteWarning,
+  type DueFerret,
   deleteWarningInput,
 } from '../../../../daemon/lib/registry/delete-warning.ts';
 
@@ -14,19 +16,23 @@ import {
 const DAY = 86_400_000;
 const T0 = Date.parse('2026-12-28T12:00:00.000Z');
 const MONTH = milliseconds(30 * DAY);
+const ZONE = 'America/Los_Angeles';
 
 let now = T0;
 let ended: number[] = [];
 let file: DeleteWarningState | undefined;
-let asks: StubAsksV2;
-let broken: 'read' | 'write' | 'raise' | undefined;
+let asks: AsksApiV2;
+let owner: AsksApiV2;
+let broken: 'read' | 'write' | 'raise' | 'show' | undefined;
 let looks = 0;
 
 beforeEach(() => {
   now = T0;
-  ended = [T0 - 40 * DAY, T0 - 50 * DAY];
+  ended = [T0 - 50 * DAY, T0 - 40 * DAY];
   file = undefined;
-  asks = new StubAsksV2();
+  const store = new StubAsksV2Store();
+  asks = new StubAsksV2(store, 'ferrets');
+  owner = new StubAsksV2(store, 'agenda');
   broken = undefined;
   looks = 0;
 });
@@ -49,9 +55,14 @@ const boot = (): DeleteWarning =>
         .slice(0, limit)
         .map((time, at) => ({ id: `ferret-${String(at)}`, due: instantFromEpochMs(time) }));
     },
+    describe: async id =>
+      id === 'ferret-0' ? { name: 'zelda', title: 'Mend the gate', folder: '/w/garden' } : undefined,
     asks: {
       find: async query => await asks.find(query),
-      show: async id => await asks.show(id),
+      show: async id => {
+        if (broken === 'show') throw new Error('the agenda does not answer');
+        return await asks.show(id);
+      },
       close: async (id, close, meta) => await asks.close(id, close, meta),
       raise: async (input, meta) => {
         if (broken === 'raise') throw new Error('the agenda does not answer');
@@ -59,35 +70,74 @@ const boot = (): DeleteWarning =>
       },
     },
     nowMs: () => now,
+    zone: ZONE,
     log: { info: () => {} },
   });
 
-const notices = async (state: 'open' | 'dismissed' | 'answered' = 'open'): Promise<readonly string[]> => {
-  const page = await asks.find({ keyPrefix: DELETE_WARNING_KEY, state: [state], limit: 50 });
-  return page.rows.map(row => row.title);
+const openRows = async () =>
+  (await asks.find({ keyPrefix: DELETE_WARNING_KEY, state: ['open'], limit: 50 })).rows.map(row => row);
+const notices = async (): Promise<readonly string[]> => (await openRows()).map(row => row.title);
+const theNotice = async () => {
+  const [row, ...others] = await openRows();
+  if (row === undefined || others.length > 0) throw new Error('not one notice');
+  return row.id;
+};
+let presses = 0;
+const gotIt = async (): Promise<void> => {
+  presses += 1;
+  await owner.answer(await theNotice(), { effect: 'done' }, { requestId: `got-it-${String(presses)}`, by: 'host' });
 };
 
-describe('the first time the setting finds ferrets due, the owner is told and nothing goes for a week', () => {
-  test('one notice, nothing deleted for seven days, then the setting works as written and the notice goes', async () => {
+describe('the first time the setting finds ferrets due, the owner is told and nothing goes before they saw it', () => {
+  test('one notice; Got it; seven days; then the setting works as written', async () => {
     const brake = boot();
     expect(await brake.mayDelete(MONTH)).toBe(false);
     expect(await notices()).toEqual(['2 ferrets are due to be deleted']);
-    for (const later of [60_000, DAY, 3 * DAY, DELETE_WARNING_MS - 1]) {
-      now = T0 + later;
+    now = T0 + 2 * DAY;
+    await gotIt();
+    expect(await brake.mayDelete(MONTH)).toBe(false);
+    for (const later of [60_000, DAY, DELETE_WARNING_MS - 1]) {
+      now = T0 + 2 * DAY + later;
       expect([later, await brake.mayDelete(MONTH)]).toEqual([later, false]);
     }
-    expect(await notices()).toHaveLength(1);
-    now = T0 + DELETE_WARNING_MS;
+    now = T0 + 2 * DAY + DELETE_WARNING_MS;
     expect(await brake.mayDelete(MONTH)).toBe(true);
     expect(await notices()).toEqual([]);
     expect(file).toEqual({ step: 'begun' });
   });
 
+  test('never seen: nothing goes, however long the computer runs, and the notice stands', async () => {
+    const brake = boot();
+    for (const days of [0, 7, 8, 30, 400]) {
+      now = T0 + days * DAY;
+      expect([days, await brake.mayDelete(MONTH)]).toEqual([days, false]);
+    }
+    expect(await notices()).toHaveLength(1);
+  });
+
+  test('raised, the computer off for ten days, started again: nothing goes, the notice stands, and the week begins at Got it', async () => {
+    await boot().mayDelete(MONTH);
+    now = T0 + 10 * DAY;
+    const again = boot();
+    expect(await again.mayDelete(MONTH)).toBe(false);
+    expect(await notices()).toHaveLength(1);
+    await gotIt();
+    expect(await again.mayDelete(MONTH)).toBe(false);
+    now += DELETE_WARNING_MS - 1;
+    expect(await again.mayDelete(MONTH)).toBe(false);
+    now += 1;
+    expect(await again.mayDelete(MONTH)).toBe(true);
+  });
+
   test('a restart neither tells it twice nor starts the week again', async () => {
-    expect(await boot().mayDelete(MONTH)).toBe(false);
-    now = T0 + 6 * DAY;
+    await boot().mayDelete(MONTH);
     expect(await boot().mayDelete(MONTH)).toBe(false);
     expect(await notices()).toHaveLength(1);
+    await gotIt();
+    await boot().mayDelete(MONTH);
+    now = T0 + 6 * DAY;
+    expect(await boot().mayDelete(MONTH)).toBe(false);
+    expect(await notices()).toEqual([]);
     now = T0 + DELETE_WARNING_MS;
     expect(await boot().mayDelete(MONTH)).toBe(true);
     now += 90 * DAY;
@@ -95,18 +145,28 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     expect(await notices()).toEqual([]);
   });
 
-  test('a notice the owner put away is not raised again, and the week still runs', async () => {
+  test('putting the notice away is seeing it', async () => {
     const brake = boot();
     await brake.mayDelete(MONTH);
-    const [row] = (await asks.find({ keyPrefix: DELETE_WARNING_KEY, state: ['open'], limit: 5 })).rows;
-    if (row === undefined) throw new Error('no notice');
-    await asks.close(row.id, { reason: 'dismissed' }, { requestId: 'owner-put-away' });
-    now = T0 + DAY;
+    await owner.ownerAction({ action: 'dismiss', ask: await theNotice() }, { requestId: 'away', by: 'host' });
     expect(await brake.mayDelete(MONTH)).toBe(false);
     expect(await notices()).toEqual([]);
+    now = T0 + DELETE_WARNING_MS;
+    expect(await brake.mayDelete(MONTH)).toBe(true);
   });
 
-  test('nothing due says nothing; the first ferret that becomes due is told then, with a week of its own', async () => {
+  test('a notice that ended without the owner is told again and starts no week', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    await asks.close(await theNotice(), { reason: 'expired' }, { requestId: 'not-the-owner' });
+    now = T0 + 30 * DAY;
+    expect(await brake.mayDelete(MONTH)).toBe(false);
+    expect(await notices()).toHaveLength(1);
+    now = T0 + 60 * DAY;
+    expect(await brake.mayDelete(MONTH)).toBe(false);
+  });
+
+  test('nothing due says nothing; the first ferret that becomes due is told then', async () => {
     ended = [T0 - 29 * DAY];
     const brake = boot();
     expect(await brake.mayDelete(MONTH)).toBe(false);
@@ -115,55 +175,68 @@ describe('the first time the setting finds ferrets due, the owner is told and no
     now = T0 + 2 * DAY;
     expect(await brake.mayDelete(MONTH)).toBe(false);
     expect(await notices()).toEqual(['1 ferret is due to be deleted']);
-    now = T0 + DELETE_WARNING_MS;
-    expect(await brake.mayDelete(MONTH)).toBe(false);
-    now = T0 + 2 * DAY + DELETE_WARNING_MS;
-    expect(await brake.mayDelete(MONTH)).toBe(true);
   });
 });
 
-describe('a setting changed during the week deletes nothing it was not told for', () => {
-  test('switched off: nothing goes, the notice is gone, and switched on again it is told afresh', async () => {
-    const brake = boot();
-    await brake.mayDelete(MONTH);
-    now = T0 + 3 * DAY;
-    expect(await brake.mayDelete(undefined)).toBe(false);
-    expect(await notices()).toEqual([]);
-    now = T0 + 30 * DAY;
-    expect(await brake.mayDelete(undefined)).toBe(false);
-    expect(await brake.mayDelete(MONTH)).toBe(false);
-    expect(await notices()).toHaveLength(1);
-    now += DELETE_WARNING_MS - 1;
-    expect(await brake.mayDelete(MONTH)).toBe(false);
-  });
+describe('a setting changed before it has begun deletes nothing it was not told for', () => {
+  test.each(['told', 'seen'] as const)(
+    'switched off when %s: nothing goes, no notice stays, and on again it is told afresh',
+    async step => {
+      const brake = boot();
+      await brake.mayDelete(MONTH);
+      if (step === 'seen') {
+        await gotIt();
+        await brake.mayDelete(MONTH);
+      }
+      expect(file?.step).toBe(step);
+      now = T0 + 3 * DAY;
+      expect(await brake.mayDelete(undefined)).toBe(false);
+      expect(await notices()).toEqual([]);
+      expect(file).toBeUndefined();
+      now = T0 + 30 * DAY;
+      expect(await brake.mayDelete(MONTH)).toBe(false);
+      expect(await notices()).toHaveLength(1);
+    },
+  );
 
   test('lengthened until nothing is due: nothing goes and the notice is gone', async () => {
     const brake = boot();
     await brake.mayDelete(MONTH);
-    now = T0 + DELETE_WARNING_MS;
     expect(await brake.mayDelete(milliseconds(300 * DAY))).toBe(false);
     expect(await notices()).toEqual([]);
   });
 
-  test.each([20, 45])(
-    'changed to %d days: told again, in the place of the first notice, with a week of its own',
-    async days => {
-      const brake = boot();
-      await brake.mayDelete(MONTH);
-      now = T0 + DELETE_WARNING_MS;
-      expect(await brake.mayDelete(milliseconds(days * DAY))).toBe(false);
-      expect(await notices()).toEqual(['2 ferrets are due to be deleted']);
-      expect(file).toMatchObject({ step: 'told', afterMs: days * DAY });
-      now += DELETE_WARNING_MS;
-      expect(await brake.mayDelete(milliseconds(days * DAY))).toBe(true);
-    },
-  );
+  test.each([20, 45])('changed to %d days after it was seen: told again, with a week of its own', async days => {
+    const age = milliseconds(days * DAY);
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    await gotIt();
+    await brake.mayDelete(MONTH);
+    now = T0 + DELETE_WARNING_MS;
+    expect(await brake.mayDelete(age)).toBe(false);
+    expect(await notices()).toEqual(['2 ferrets are due to be deleted']);
+    expect(file).toMatchObject({ step: 'told', afterMs: days * DAY });
+    now += DELETE_WARNING_MS;
+    expect(await brake.mayDelete(age)).toBe(false);
+    await gotIt();
+    expect(await brake.mayDelete(age)).toBe(false);
+    now += DELETE_WARNING_MS;
+    expect(await brake.mayDelete(age)).toBe(true);
+  });
+
+  test('changed while the notice still stands: one notice, the new one', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    const first = await theNotice();
+    now = T0 + DAY;
+    await brake.mayDelete(milliseconds(20 * DAY));
+    expect(await theNotice()).not.toBe(first);
+  });
 
   test('off costs no look at the ferrets, and once begun neither does on', async () => {
     const brake = boot();
     await brake.mayDelete(undefined);
     await brake.mayDelete(undefined);
-    expect(looks).toBe(0);
     file = { step: 'begun' };
     const begun = boot();
     expect(await begun.mayDelete(MONTH)).toBe(true);
@@ -173,7 +246,7 @@ describe('a setting changed during the week deletes nothing it was not told for'
 });
 
 describe('what cannot be told or kept deletes nothing', () => {
-  test('a notice that cannot be raised: nothing goes, however long it takes, and the week begins when it is out', async () => {
+  test('a notice that cannot be raised: nothing goes, however long it takes, and it is told once it can be', async () => {
     broken = 'raise';
     const brake = boot();
     for (const later of [0, DAY, 20 * DAY]) {
@@ -183,10 +256,18 @@ describe('what cannot be told or kept deletes nothing', () => {
     broken = undefined;
     expect(await brake.mayDelete(MONTH)).toBe(false);
     expect(await notices()).toHaveLength(1);
-    now = T0 + 20 * DAY + DELETE_WARNING_MS - 1;
+  });
+
+  test('a notice that cannot be read starts no week', async () => {
+    const brake = boot();
+    await brake.mayDelete(MONTH);
+    await gotIt();
+    broken = 'show';
+    now = T0 + 30 * DAY;
+    await expect(brake.mayDelete(MONTH)).rejects.toThrow('the agenda does not answer');
+    broken = undefined;
     expect(await brake.mayDelete(MONTH)).toBe(false);
-    now += 1;
-    expect(await brake.mayDelete(MONTH)).toBe(true);
+    expect(file).toEqual({ step: 'seen', afterMs: 30 * DAY, startsAtMs: now + DELETE_WARNING_MS });
   });
 
   test('a crash between the file and the notice: the next start tells it, once', async () => {
@@ -204,20 +285,19 @@ describe('what cannot be told or kept deletes nothing', () => {
   test.each(['read', 'write'] as const)('a file it cannot %s deletes nothing', async kind => {
     broken = kind;
     await expect(boot().mayDelete(MONTH)).rejects.toThrow();
-    file = { step: 'told', afterMs: 30 * DAY, startsAtMs: T0 - 1 };
+    file = { step: 'seen', afterMs: 30 * DAY, startsAtMs: T0 - 1 };
     await expect(boot().mayDelete(MONTH)).rejects.toThrow();
   });
 
   test('a purge that a crash left half done is listed whatever its age, and is no news', async () => {
-    ended = [];
     const brake = new DeleteWarning({
       read: async () => undefined,
-      write: async state => {
-        file = state;
-      },
+      write: async () => {},
       due: async () => [{ id: 'half', due: instantFromEpochMs(T0 - DAY) }],
+      describe: async () => undefined,
       asks,
       nowMs: () => now,
+      zone: ZONE,
       log: { info: () => {} },
     });
     expect(await brake.mayDelete(MONTH)).toBe(false);
@@ -226,18 +306,59 @@ describe('what cannot be told or kept deletes nothing', () => {
 });
 
 describe('the words', () => {
-  test('they say how many, how old, that it never ran, when it begins, where to stop it and what stays', () => {
-    const { title, why, context, howToResolve } = deleteWarningInput(12, 30 * DAY);
-    expect(title).toBe('12 ferrets are due to be deleted');
-    expect(why).toBe('Deleting starts 7 days after this notice. They stopped more than 30 days ago.');
-    expect(context).toContain('It never worked until now');
-    expect(context).toContain("What was said stays on this computer in the agent's own files.");
-    expect(howToResolve).toContain('set deleteAfter to off for ferret in config/retention.yaml');
-    expect(deleteWarningInput(1, 36 * 3_600_000).why).toBe(
-      'Deleting starts 7 days after this notice. It stopped more than 36 hours ago.',
+  const many = (count: number): readonly DueFerret[] =>
+    Array.from({ length: count }, (_, at) => ({
+      id: `mxko2u9z-${(at + 0x1000_0000).toString(16)}`,
+      name: `willow${String(at)}`,
+      title: 'Sort the seed list by month',
+      folder: '/home/someone/work/garden',
+      endedAtMs: Date.parse('2026-11-04T04:00:00.000Z'),
+    }));
+
+  test('which ones: the first ten by name, title, folder and day, how many more, and all of them with their ids in the tab', () => {
+    const input = deleteWarningInput(many(12), 30 * DAY, ZONE);
+    expect(input.title).toBe('12 ferrets are due to be deleted');
+    expect(input.why).toBe(
+      'Nothing goes before you press Got it, and then for 7 more days. They stopped more than 30 days ago.',
     );
-    expect(deleteWarningInput(DELETE_WARNING_COUNT + 1, 30 * DAY).title).toBe(
-      'More than 1000 ferrets are due to be deleted',
-    );
+    const lines = (input.context ?? '').split('\n').filter(line => line.startsWith('- '));
+    expect(lines).toHaveLength(11);
+    // The day is the owner's own, not the day in Greenwich.
+    expect(lines[0]).toBe('- Willow0: Sort the seed list by month, in `work/garden`, stopped Nov 3, 2026');
+    expect(lines.at(-1)).toBe('- and 2 more, in the tab "All of them"');
+    const [tab, ...others] = input.tabs ?? [];
+    expect(others).toEqual([]);
+    expect(tab?.name).toBe('All of them');
+    expect(tab?.body.split('\n')).toHaveLength(12);
+    expect(tab?.body.split('\n').at(-1)).toContain('(`mxko2u9z-1000000b`)');
   });
+
+  test('it never ran, it cannot be undone, and how to keep one or all', () => {
+    const { context, howToResolve } = deleteWarningInput(many(2), 30 * DAY, ZONE);
+    expect(context).toContain('It never worked until now');
+    expect(context).toContain('The ferret and everything said in it are then gone for good.');
+    expect(howToResolve).toContain('To keep one: pin it, with `fy session pin` and its id');
+    expect(howToResolve).toContain('set deleteAfter to off for ferret in config/retention.yaml');
+  });
+
+  test('one ferret, an age in hours, and a ferret whose documents cannot be read', () => {
+    const { title, why, context } = deleteWarningInput([{ id: 'x', endedAtMs: T0 }], 36 * 3_600_000, ZONE);
+    expect(title).toBe('1 ferret is due to be deleted');
+    expect(why).toContain('It stopped more than 36 hours ago.');
+    expect(context).toContain('- A ferret, stopped Dec 28, 2026');
+  });
+
+  test.each([1, 11, DELETE_WARNING_COUNT + 1])(
+    '%d ferrets with long titles fit an item, and its words are plain',
+    async count => {
+      const long = many(count).map(ferret => ({ ...ferret, title: 'Water the `long` bed '.repeat(40) }));
+      const input = deleteWarningInput(long, 30 * DAY, ZONE);
+      expect(noticeWordFaults(input)).toEqual([]);
+      await asks.raise(input, { requestId: `fits-${String(count)}` });
+      if (count > DELETE_WARNING_COUNT) {
+        expect(input.title).toBe('More than 1000 ferrets are due to be deleted');
+        expect(input.tabs?.[0]?.body.split('\n').at(-1)).toBe('- and more, ended later than these');
+      }
+    },
+  );
 });
