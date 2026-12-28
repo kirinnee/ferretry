@@ -2,16 +2,17 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { useState } from 'react';
 import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ProjectTabList } from '../../../app/features/project-page/project-tabs.tsx';
 import type { ProjectTab } from '../../../app/features/project-page/tabs-model.ts';
 import { clickEvent } from './support/client.ts';
 
 ensureDom();
-const measured = Element.prototype.getBoundingClientRect;
-const shown = Element.prototype.scrollIntoView;
+const putRectBack = rememberOwn(Element.prototype, 'getBoundingClientRect');
+const putScrollBack = rememberOwn(Element.prototype, 'scrollIntoView');
 afterEach(() => {
-  Element.prototype.getBoundingClientRect = measured;
-  Element.prototype.scrollIntoView = shown;
+  putRectBack();
+  putScrollBack();
 });
 
 const TABS: readonly ProjectTab[] = ['overview', 'files', 'prs'];
