@@ -2,13 +2,15 @@ import { describe, expect, it } from 'bun:test';
 import {
   SEND_UNCONFIRMED_CODE,
   SendNotReady,
+  SendDraftRefused,
   SendPending,
   SendRefused,
   SendRetypeWithheld,
   SendUnconfirmed,
 } from '../../../contract/index.ts';
 import { sendRoutes } from '../../../daemon/mailbox-api.ts';
-import { refusalCode, sendActRefusal } from '../../../daemon/lib/send-refusals.ts';
+import { ApiError } from '@ferretry/kernel/contract';
+import { actRefusal, refusalCode, sendActRefusal, sendRefusal } from '../../../daemon/lib/send-refusals.ts';
 import { SessionSendError } from '../../../daemon/lib/delivery/mounts/session-send.ts';
 import { refusalOf } from '../../support/mount-call.ts';
 
@@ -69,5 +71,47 @@ describe('every act on a send (retry, Send it, Clear it) answers an unconfirmed 
       expect(refusal.status, failure.name).not.toBe(500);
       expect(refusal.message, failure.name).toContain('words');
     }
+  });
+});
+
+describe('the words every refusal of a send act answers with', () => {
+  const caught = (run: () => never): unknown => {
+    try {
+      return run();
+    } catch (error) {
+      return error;
+    }
+  };
+
+  it('names the code of each kind: the route’s own, a draft in the way, and the word of each failure', () => {
+    expect(refusalCode(new ApiError(409, 'words', 'route_code'))).toBe('route_code');
+    expect(refusalCode(new ApiError(409, 'words'))).toBe('send_refused');
+    expect(refusalCode(new TypeError('boom'))).toBe('send_refused');
+    expect(refusalCode(new SessionSendError('refused', 'words', 'my draft'))).toBe('composer_occupied');
+    for (const [failure, code] of [
+      ['invalid', 'invalid'],
+      ['not_found', 'not_found'],
+      ['refused', 'send_refused'],
+      ['pending', 'session_launching'],
+      ['unconfirmed', 'send_unconfirmed'],
+      ['failed', 'session_send_failed'],
+    ] as const)
+      expect(refusalCode(new SessionSendError(failure, 'words')), failure).toBe(code);
+    expect(refusalCode(new SessionSendError('nothing' as never, 'words'))).toBe('send_refused');
+  });
+
+  it('answers an act’s refusal as the code and the words, from an error or from a bare value', () => {
+    expect(actRefusal(new SendRefused('refused words'))).toEqual({ code: 'send_refused', message: 'refused words' });
+    expect(actRefusal('plain words')).toEqual({ code: 'send_refused', message: 'plain words' });
+  });
+
+  it('restates the session layer’s refusals, a launch in flight as pending and a draft in the way with its text', () => {
+    const refused = caught(() => sendRefusal(new SendRefused('refused words')));
+    expect((refused as SessionSendError).failure).toBe('refused');
+    const pending = caught(() => sendActRefusal(new SendPending('launching words')));
+    expect((pending as SessionSendError).failure).toBe('pending');
+    const drafted = caught(() => sendActRefusal(new SendDraftRefused('draft words', 'my draft')));
+    expect((drafted as SessionSendError).draft).toBe('my draft');
+    expect(caught(() => sendActRefusal(new TypeError('boom')))).toBeInstanceOf(TypeError);
   });
 });
