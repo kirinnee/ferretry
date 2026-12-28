@@ -63,7 +63,9 @@ describe('the Agenda instructions', () => {
       'Unclear, and the difference matters: an item that asks.',
       'it never asks ("shall I?")',
       '`--still-true about,need`',
-      '`fy agenda add --file f`',
+      // One command with no temporary file: a ferret copies it as it stands, and nothing in the text is worked out by the shell.
+      "New, in one command:\n  ```text\n  fy agenda add --file - <<'E'\n  type: got-it\n",
+      'after: "Nothing more."\n  E\n  ```\n',
       '`fy agenda put <id> --file f`',
       '`fy agenda done <id> --result "<what came out>"`',
     ])
