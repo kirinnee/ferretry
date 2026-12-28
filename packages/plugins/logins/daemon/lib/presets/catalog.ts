@@ -30,12 +30,20 @@ import openrouter from '../../data/endpoints/openrouter.yaml' with { type: 'text
 import qwenCodingPlan from '../../data/endpoints/qwen-coding-plan.yaml' with { type: 'text' };
 import vercelAiGateway from '../../data/endpoints/vercel-ai-gateway.yaml' with { type: 'text' };
 import zaiGlm from '../../data/endpoints/zai-glm.yaml' with { type: 'text' };
+import baseten from '../../data/endpoints/baseten.yaml' with { type: 'text' };
+import deepinfra from '../../data/endpoints/deepinfra.yaml' with { type: 'text' };
+import fireworks from '../../data/endpoints/fireworks.yaml' with { type: 'text' };
+import friendli from '../../data/endpoints/friendli.yaml' with { type: 'text' };
+import novita from '../../data/endpoints/novita.yaml' with { type: 'text' };
+import synthetic from '../../data/endpoints/synthetic.yaml' with { type: 'text' };
+import together from '../../data/endpoints/together.yaml' with { type: 'text' };
 import { readConfigText } from '@ferretry/std/yaml';
 import { type ProviderPreset, ProviderPresetFileSchema, presetFromFile } from './schema.ts';
 
 /**
  * Every built-in preset's text, by id, in the order the Add a login flow lists them: Anthropic's own,
- * the clouds, the providers that serve both CLIs and the other Anthropic-compatible ones, the gateways —
+ * the clouds, the providers that serve both CLIs and the other Anthropic-compatible ones, the gateways and
+ * the makers each with its own key, the catch-all custom gateway LAST of them (one looks for one's maker first) —
  * then what serves Codex alone.
  */
 const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
@@ -54,6 +62,13 @@ const BUILT_IN_PRESET_TEXTS: Readonly<Record<string, string>> = Object.freeze({
   openrouter,
   'vercel-ai-gateway': vercelAiGateway,
   litellm,
+  baseten,
+  deepinfra,
+  fireworks,
+  friendli,
+  novita,
+  synthetic,
+  together,
   'custom-gateway': customGateway,
   'openai-api-key': openaiApiKey,
   'azure-openai': azureOpenai,

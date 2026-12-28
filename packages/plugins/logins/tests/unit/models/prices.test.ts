@@ -3,6 +3,7 @@ import should from 'should';
 import { ModelPriceCatalogSchema } from '../../../contract/index.ts';
 import { builtInModelCatalogs } from '../../../daemon/lib/catalog/catalog.ts';
 import { modelPriceCatalogs } from '../../../daemon/lib/models/prices.ts';
+import { builtInPresets } from '../../../daemon/lib/presets/catalog.ts';
 
 describe('modelPriceCatalogs (what Usage prices a session from)', () => {
   const catalogs = modelPriceCatalogs(builtInModelCatalogs());
@@ -109,4 +110,49 @@ describe('modelPriceCatalogs: GPT-6 long-context prices', () => {
       should(price?.longContext?.input).be.above(price?.input ?? Infinity);
       should(price?.longContext?.output).be.above(price?.output ?? Infinity);
     });
+});
+
+describe('a name another maker writes the same way carries no price of the maker that listed it', () => {
+  it('should leave Novita’s DeepSeek model without a price, as OpenRouter writes the same name', () => {
+    // Act
+    const novita = modelPriceCatalogs(builtInModelCatalogs()).find(catalog => catalog.id === 'novita');
+    const ids = (novita?.claude?.models ?? []).map(model => model.id);
+
+    // Assert
+    should(ids).not.containEql('deepseek/deepseek-v4.1-flash-1214');
+    should(ids).containEql('moonshotai/kimi-k3.1-pro');
+  });
+});
+
+describe('the seven makers: the model a new login takes has a price, or its maker is NAMED here as one that has none', () => {
+  // Baseten, Friendli and DeepInfra write one name at different prices (a price goes by the name alone, so none is taken); a daily limit asks
+  // about these ferrets. A fourth maker must not slip in: it has a price on all four slots, or is added to this list on purpose.
+  const KNOWN: Readonly<Record<string, readonly string[]>> = {
+    baseten: ['opus', 'sonnet'],
+    friendli: ['opus', 'sonnet'],
+    deepinfra: ['opus', 'sonnet', 'subagent'],
+  };
+  const bare = (id: string): string => id.replace(/\[[^\]]*\]$/u, '');
+  for (const maker of ['baseten', 'fireworks', 'friendli', 'novita', 'synthetic', 'together', 'deepinfra']) {
+    it(`should have a price on every slot of ${maker} but the ones named`, () => {
+      const claude = modelPriceCatalogs(builtInModelCatalogs()).find(catalog => catalog.id === maker)?.claude;
+      const priced = new Set((claude?.models ?? []).map(model => model.id));
+      const without = Object.entries(claude?.tiers ?? {})
+        .filter(([, id]) => !priced.has(bare(id)))
+        .map(([slot]) => slot)
+        .sort();
+      should(without).eql([...(KNOWN[maker] ?? [])].sort());
+    });
+  }
+});
+
+describe('the seven makers: the small model a new login names is the one its list names for haiku', () => {
+  for (const maker of ['baseten', 'fireworks', 'friendli', 'novita', 'synthetic', 'together', 'deepinfra']) {
+    it(`should name the same small model in the ${maker} preset and its list`, () => {
+      const preset = builtInPresets().find(entry => entry.id === maker);
+      const haiku = modelPriceCatalogs(builtInModelCatalogs()).find(catalog => catalog.id === maker)?.claude?.tiers
+        ?.haiku;
+      should(preset?.env.ANTHROPIC_SMALL_FAST_MODEL?.value).equal((haiku ?? '').replace(/\[[^\]]*\]$/u, ''));
+    });
+  }
 });
