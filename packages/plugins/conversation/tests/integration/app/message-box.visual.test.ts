@@ -96,7 +96,10 @@ const withPage = async (
     const tab = await context.newPage();
     tab.setDefaultTimeout(15_000);
     const errors: string[] = [];
-    tab.on('pageerror', error => errors.push(error.message));
+    tab.on('pageerror', error => {
+      console.log(`PAGEERROR:${error.message.slice(0, 300)}`);
+      errors.push(error.message);
+    });
     await tab.goto(`${origin}/?theme=studio-${scheme}${query}`);
     await tab.waitForSelector(BOX);
     await run(tab);
