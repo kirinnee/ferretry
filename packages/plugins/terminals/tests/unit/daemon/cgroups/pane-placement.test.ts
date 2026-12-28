@@ -176,6 +176,9 @@ describe('a pane tmux moved out of its scope', () => {
     should(w.ran).have.length(2);
     should(w.ran[0]).containDeep(['StartTransientUnit', 'PIDs', 'au', '1', '5000', 'Slice', 's', SLICE]);
     should(w.ran[0]).not.containEql('5001');
+    // Five properties: without the last one the manager refuses every child (measured 2026-12-28).
+    should(w.ran[0]?.[10]).equal('5');
+    should(w.ran[0]?.slice(-4)).deepEqual(['Delegate', 'b', 'true', '0']);
     should(w.ran[1]).deepEqual(
       attachToScopeCommand({ scope: agentScopeName('abc', 'fresh1'), pids: [5001, 5002], busAddress: BUS }),
     );

@@ -178,6 +178,7 @@ export class PanePlacementGuard {
       slice: look.slice,
       pid: look.pid,
       busAddress: bus,
+      childrenFollow: true,
     });
     if (result.code !== 0) {
       const now = await processes.identity(look.pid);
