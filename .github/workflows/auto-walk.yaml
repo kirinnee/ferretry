@@ -1,0 +1,32 @@
+name: Auto as a person meets it, one try
+on:
+  push:
+    branches: ['try/auto-walk-*']
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      FY_MODEL_CATALOG: 'off'
+      FY_LOCAL_MODELS: 'off'
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      FY_UPDATE_CHECK: 'off'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: The programs
+        run: COMPILE_TARGETS=linux-x64-baseline ./scripts/ci/in-devshell.sh ./scripts/release/compile.sh && ls -l dist/bin && mkdir -p "$HOME/prog" && for f in dist/bin/*-linux-x64-baseline; do b="$(basename "$f")"; cp "$f" "$HOME/prog/${b%-linux-x64-baseline}"; done; ls "$HOME/prog"
+      - name: The walk
+        run: |
+          export SHOTS="$HOME/shots" FYD="$HOME/prog/fyd"
+          ./scripts/ci/in-devshell.sh bash -c 'if c="$(bun scripts/ci/pin-chrome.ts)" && [ -n "$c" ]; then export PATH="$c:$PATH"; fi; bun test --config=bunfig.realworld.toml --timeout 600000 packages/app/tests/realworld/zz-auto-walk.realworld.test.ts'
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: auto-shots
+          path: ~/shots/*.jpg
+          retention-days: 3
