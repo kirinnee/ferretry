@@ -18,7 +18,7 @@
 
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LoginEnvironment } from '../../contract/index.ts';
-import { type EditRow, editRows, envChange, rowsChanged } from '../lib/environment-edit.ts';
+import { type EditRow, editRows, envChange, rowsChanged, TOOL_HALF_NAME } from '../lib/environment-edit.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
 import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 
@@ -205,7 +205,7 @@ export function EnvironmentEditor({
           )}
           {row.tool === undefined ? null : (
             <span className="text-meta text-muted" data-env-tool={row.tool}>
-              {row.tool === 'copilot' ? 'GitHub Copilot only' : 'OpenCode only'}
+              {TOOL_HALF_NAME[row.tool]} only
             </span>
           )}
           {row.removed ? (
