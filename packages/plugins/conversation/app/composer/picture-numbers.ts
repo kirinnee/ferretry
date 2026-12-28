@@ -24,8 +24,7 @@ export const labelOf = (kind: NumberKind, number: number): string => `${kind} ${
 export const markOf = (kind: NumberKind, number: number): string => `[${labelOf(kind, number)}]`;
 
 /** The kind a file gets: a picture by its type, anything else a file. */
-export const kindOfFile = (file: Pick<File, 'type'>): NumberKind =>
-  file.type.startsWith('image/') ? 'Picture' : 'File';
+const kindOfFile = (file: Pick<File, 'type'>): NumberKind => (file.type.startsWith('image/') ? 'Picture' : 'File');
 
 /**
  * The files about to be added, each under the next number. `taken` are the names already in the box. A file that already carries a number
