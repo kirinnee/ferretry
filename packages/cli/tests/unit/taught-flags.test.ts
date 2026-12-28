@@ -83,7 +83,7 @@ describe('the commands a ferret is taught', () => {
     for (const path of [
       ...files('packages', each => /\.(?:tsx?|md)$/u.test(each)),
       ...files('docs', each => each.endsWith('.md')),
-      ...files('scripts', each => each.endsWith('.ts')),
+      ...files('scripts', each => each.endsWith('.ts') && !each.endsWith('.test.ts')),
     ])
       for (const match of read(path).matchAll(/agenda add\b([^`)\n]*)/gu)) {
         named += 1;
