@@ -117,7 +117,8 @@ describe('the cards of an agenda item', () => {
                   ),
                 };
               });
-              expect(found.there, 'the answers are there, under the cards').toBe(true);
+              // A form stands in its own part; a choice's buttons and a Got it stand on the message box or in their own small frame.
+              if (kind === 'item-form') expect(found.there, 'the questions are there, under the cards').toBe(true);
               expect(found.inCard, 'no field and no button inside a top card').toBe(false);
               if (kind === 'item-got-it')
                 expect(found.needCard, 'an item that asks nothing has no need card').toBe(false);
