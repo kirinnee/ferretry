@@ -137,6 +137,18 @@ async function hisAskClaimed(extra: unknown[] = []) {
   return { host, id, claim, task };
 }
 
+/**
+ * Until Board has written what a done moves. The hook is an observe: Board hears the done after the signal has answered, and on a busy
+ * computer it writes later than any fixed wait. It ends: what never comes fails, by its name.
+ */
+async function written(what: string, there: () => Promise<boolean>): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!(await there())) {
+    if (Date.now() > end) throw new Error(`Board never wrote ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
 /** A part of a task of `lead` that is triaged and at work; its helper `helper` claims it, which starts it on the quick path. */
 async function claimed(extra: unknown[] = []) {
   const host = await twoFerrets(extra);
@@ -176,8 +188,6 @@ async function claimed(extra: unknown[] = []) {
       headers: as('ferret:helper'),
     });
     expect(signalled.status === 200 ? 'ok' : signalled.body).toBe('ok');
-    // The hook is an observe: Board hears it a tick later, never inside the signal's own answer.
-    await new Promise(resolve => setTimeout(resolve, 50));
   };
   return { host, id, task, signalDone };
 }
@@ -265,7 +275,7 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
       expect((await task()).work.stage).toBe('work');
       expect((await say('built and tested')).status).toBe(200);
       expect((await say('duplicate')).status).toBe(200);
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await written('the task as done', async () => (await task()).work.stage === 'done');
       expect((await task()).work.stage).toBe('done');
       const history = (host.state('ferrets').raw(FerretHistoryFiles, 'helper') ?? '')
         .split('\n')
@@ -287,6 +297,7 @@ describe('a helper’s `fy signal done` reaches the board over the real signal r
     expect((await task()).work.stage).toBe('work');
 
     await signalDone('built and tested');
+    await written('the task as done', async () => (await task()).work.stage === 'done');
 
     const after = await task();
     expect(after.work.stage).toBe('done');
@@ -304,6 +315,7 @@ describe('a done while the task’s PR is still open', () => {
     expect(linked.status === 200 ? 'ok' : linked.body).toBe('ok');
 
     await signalDone('PR is up');
+    await written('the done on the task', async () => (await task()).work.doneSignalledAt !== undefined);
 
     const after = await task();
     expect(after.work.stage).toBe('work');
