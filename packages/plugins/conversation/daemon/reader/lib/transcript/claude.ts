@@ -116,6 +116,12 @@ function synthetic(message: Record<string, unknown>): boolean {
   return message.model === '<synthetic>';
 }
 
+/**
+ * The reasons on Claude Code's own error record (`isApiErrorMessage`, `error`) that turn a request away at the door: no model ran.
+ * Every other one can come in the middle of an answer (`server_error`) or says nothing about it: never taken for free.
+ */
+const AT_THE_DOOR: ReadonlySet<unknown> = new Set(['authentication_failed', 'billing_error', 'rate_limit']);
+
 /** A channel message's own words when it came through Ferretry's channel; any other text as it is. */
 function unwrapped(text: string | undefined, channelled: boolean): string | undefined {
   return channelled && text !== undefined ? (unwrapFerretryChannel(text) ?? text) : text;
@@ -369,9 +375,14 @@ export class ClaudeTranscriptParser implements TranscriptParser {
     // Ferretry's own channel: written by the harness (`isMeta`) but carrying another ferret's or the daemon's words, which
     // are a message in the chat like a typed one, not the harness's own record.
     const channelled = role === 'user' && isFerretryChannelOrigin(record.origin);
+    const ownAnswer = role === 'assistant' && synthetic(message);
     const harnessSource =
-      (role === 'user' && !channelled && harnessWritten(record)) || (role === 'assistant' && synthetic(message))
+      (role === 'user' && !channelled && harnessWritten(record)) || ownAnswer
         ? ({ inputSource: 'harness' } as const)
+        : {};
+    const refused =
+      ownAnswer && record.isApiErrorMessage === true && AT_THE_DOOR.has(record.error)
+        ? ({ turnedAway: true } as const)
         : {};
     // Claude marks a compaction's summary on the raw record. Every block it splits into carries the marker, so
     // the turn reader never has to guess the summary from where it sits (&B188).
@@ -383,7 +394,13 @@ export class ClaudeTranscriptParser implements TranscriptParser {
       const value = blocks[blockIndex];
       const blockMetadata = metadata(role, blockIndex);
       if (typeof value === 'string') {
-        events.push({ ...blockMetadata, ...source, kind: 'message', text: unwrapped(value, channelled) ?? value });
+        events.push({
+          ...blockMetadata,
+          ...source,
+          ...refused,
+          kind: 'message',
+          text: unwrapped(value, channelled) ?? value,
+        });
         continue;
       }
 
@@ -406,6 +423,7 @@ export class ClaudeTranscriptParser implements TranscriptParser {
         events.push({
           ...blockMetadata,
           ...source,
+          ...refused,
           kind: 'message',
           text: unwrapped(block.text, channelled) ?? block.text,
         });

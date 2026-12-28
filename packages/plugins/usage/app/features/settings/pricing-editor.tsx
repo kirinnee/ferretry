@@ -190,6 +190,7 @@ export function PricingEditor({
                 id={`${formId}-valid-from`}
                 className={inputClass}
                 label="Effective from"
+                searchable="never"
                 value={draft.from}
                 disabled={busy}
                 aria-describedby={errors.validFrom ? `${formId}-valid-from-error` : `${formId}-valid-from-detail`}

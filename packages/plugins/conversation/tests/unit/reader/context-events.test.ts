@@ -137,6 +137,68 @@ const refusal = async (promise: Promise<unknown>) =>
     (error: unknown) => error as { failure: string },
   );
 
+describe('a request turned away before a model ran', () => {
+  const ZERO = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  /** Claude Code's own error record; the words are the same in every row, so only its fields can tell. */
+  const own = (
+    over: object,
+    model = '<synthetic>',
+    content: unknown = [{ type: 'text', text: 'Login failed' }],
+  ): string =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: 'a-2',
+      timestamp: stamp(2),
+      sessionId: 's1',
+      isApiErrorMessage: true,
+      message: { id: 'm-2', role: 'assistant', model, content, usage: ZERO },
+      ...over,
+    });
+  const answers = async (line: string) => {
+    const disk = new Disk();
+    disk.put([user(1, 'please go on'), line]);
+    return (await reader(disk).contextEvents.page('lead')).events.slice(1);
+  };
+
+  test('is known by the reason Claude Code wrote, never by its words, and only for the login, billing and a usage limit', async () => {
+    for (const error of ['authentication_failed', 'billing_error', 'rate_limit']) {
+      const [answer, ...rest] = await answers(own({ error }));
+      expect([answer, rest.length]).toEqual([
+        expect.objectContaining({ kind: 'message', role: 'assistant', harness: true, turnedAway: true }),
+        0,
+      ]);
+    }
+    expect((await answers(own({ error: 'rate_limit' }, '<synthetic>', 'as one text')))[0]).toHaveProperty('turnedAway');
+    const others = [
+      own({ error: 'server_error' }),
+      own({ error: 'a_new_word' }),
+      own({}),
+      own({ error: 'authentication_failed', isApiErrorMessage: undefined }),
+      // A model that writes the same words, and a record that names a model.
+      own({ error: 'authentication_failed' }, 'claude-sonnet-5-5'),
+    ];
+    for (const line of others) expect((await answers(line))[0]).not.toHaveProperty('turnedAway');
+  });
+
+  test('passes on that a model thought, or that a try failed, with no text', async () => {
+    const thought = own({ isApiErrorMessage: undefined }, 'claude-sonnet-5-5', [
+      { type: 'thinking', thinking: SECRET },
+    ]);
+    const tried = JSON.stringify({
+      type: 'system',
+      subtype: 'api_error',
+      timestamp: stamp(2),
+      sessionId: 's1',
+      error: { message: SECRET, status: 529 },
+    });
+    for (const line of [thought, tried]) {
+      const events = await answers(line);
+      expect(events.map(event => event.kind)).toEqual(['other']);
+      expect(JSON.stringify(events)).not.toContain(SECRET);
+    }
+  });
+});
+
 describe('the context events of a transcript', () => {
   test('carry numbers and short masked names, never message text or result content', async () => {
     const disk = new Disk();
