@@ -73,6 +73,12 @@ export function TriageSection({ view }: { readonly view: TriageView }) {
   );
 }
 
+/**
+ * A refusal that lands below the fold on a phone is brought into view: the button then reads as refused. Made once, so React calls it when
+ * the sentence appears and not at every drawing, which would pull a reader back who has scrolled on.
+ */
+const bringIntoView = (node: Element | null): void => node?.scrollIntoView?.({ block: 'nearest' });
+
 /** The yes on a spec: pending, a refusal in the daemon's words, or done (the task then says approved). */
 export function ApproveSpec({
   version,
@@ -116,12 +122,7 @@ export function ApproveSpec({
       </button>
       {note === undefined ? null : <p className="fy-work-approve__note">{note}</p>}
       {state.refusal === null ? null : (
-        <p
-          className="fy-work-approve__refusal"
-          // A refusal that lands below the fold on a phone is brought into view: the button then reads as refused.
-          ref={node => node?.scrollIntoView?.({ block: 'nearest' })}
-          role="alert"
-        >
+        <p className="fy-work-approve__refusal" ref={bringIntoView} role="alert">
           {state.refusal}
         </p>
       )}
