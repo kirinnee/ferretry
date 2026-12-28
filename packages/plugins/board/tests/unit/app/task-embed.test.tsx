@@ -152,7 +152,7 @@ describe('CardEmbed: a list of cards', () => {
     );
     const root = await show(store, { kind: 'cards', ids: ['F1', 'F2', 'F9', 'F3', 'F8'] });
     const frame = root.querySelector('.fy-card-embed-board');
-    expect(heads(root)).toEqual(['New', 'Built']);
+    expect(heads(root)).toEqual(['Triage', 'Built']);
     expect([...root.querySelectorAll('.fy-board-lane__count')].map(node => node.textContent)).toEqual(['1', '2']);
     expect(text(root)).toContain('First');
     expect(root.querySelector('[data-embed-note="F9"]')?.textContent).toContain('No task with this id.');

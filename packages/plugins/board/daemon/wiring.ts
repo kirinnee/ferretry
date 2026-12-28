@@ -542,7 +542,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     warn: diagnostics.warn,
     mint: () => kernel.ids.mint('design'),
   });
-  // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
+  // What the board says to a ferret about its own task (his untriaged ask stays in Triage): Conversation when it is on, held with a warning when off.
   const tellOutcome = async (
     ferret: string,
     message: string,

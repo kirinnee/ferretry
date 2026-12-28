@@ -41,11 +41,11 @@ export interface WorkLane {
 }
 
 /**
- * In board order. A lane that waits on nobody working (New, Ready, Parked) is `backlog`, so the "orphaned" and "stale"
+ * In board order. The first one reads as its stage does, Triage; its stored id stays `new`. A lane that waits on nobody working (Triage, Ready, Parked) is `backlog`, so the "orphaned" and "stale"
  * checks, which look at active lanes only, never fire on it.
  */
 export const WORK_LANES: readonly WorkLane[] = [
-  { id: 'new', name: 'New', category: 'backlog' },
+  { id: 'new', name: 'Triage', category: 'backlog' },
   { id: 'discovery', name: 'Discovery', category: 'active' },
   { id: 'spec', name: 'Spec', category: 'active' },
   { id: 'ready', name: 'Ready', category: 'backlog' },

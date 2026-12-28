@@ -198,6 +198,36 @@ describe('keeping the place while the page fills', () => {
     putBack();
   });
 
+  it('lets go when the place was scrolled away without any other sign, and at a press beside what scrolls', async () => {
+    const { seen, putBack } = laidOut();
+    const fire = async (container: Element, event: Event): Promise<void> =>
+      await interact(() => must(container.querySelector('[data-filling]'), 'the page').dispatchEvent(event));
+    // A small move is the page's own; the jump to the top of an iPhone is not.
+    for (const [moved, brought] of [
+      [120, 2],
+      [400, 1],
+    ] as const) {
+      seen.top = 100;
+      seen.brought = 0;
+      const mounted = await mount(<Filling stay="marked" />);
+      seen.top = moved;
+      await fire(mounted.container, new Event('scroll'));
+      seen.top = 700;
+      await more(mounted.container);
+      expect(seen.brought).toBe(brought);
+      await mounted.unmount();
+    }
+    seen.top = 100;
+    seen.brought = 0;
+    const pressed = await mount(<Filling stay="marked" />);
+    await fire(pressed.container, new Event('pointerdown', { bubbles: true }));
+    seen.top = 700;
+    await more(pressed.container);
+    expect(seen.brought).toBe(1);
+    await pressed.unmount();
+    putBack();
+  });
+
   it('marks lines for a moment only', async () => {
     jest.useFakeTimers();
     const mounted = await mount(<Filling stay="moment" />);

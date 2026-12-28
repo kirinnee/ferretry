@@ -261,7 +261,10 @@ describe('the native catalog', () => {
     expect(nativeTargetFor('linux', 'x64')?.key).toBe('linux-x64');
     expect(nativeTargetFor('win32', 'x64')).toBeUndefined();
     expect(nativeTargetFor('linux', 'riscv64')).toBeUndefined();
-    expect([1, 2, 3, 4, 5, 8, 32, 128].map(nativeThreads)).toEqual([1, 1, 2, 3, 4, 4, 4, 4]);
+    const on = (arch: string) => [1, 2, 3, 4, 5, 6, 8, 32, 128].map(processors => nativeThreads(processors, arch));
+    expect(on('arm64')).toEqual([1, 1, 2, 3, 4, 4, 4, 4, 4]);
+    // Two processors of an Intel or AMD computer are mostly one core.
+    expect(on('x64')).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 4]);
     expect(NATIVE_MAX_THREADS).toBe(4);
   });
 

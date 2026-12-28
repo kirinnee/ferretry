@@ -37,8 +37,9 @@ describe('managerFor', () => {
 
 describe('toolsFor', () => {
   test('Xvfb, x11vnc and the fonts are Linux only; the rest, the tunnel program too, apply everywhere', () => {
-    expect(toolsFor('linux')).toEqual([...TOOL_IDS]);
-    expect(toolsFor('darwin')).toEqual(TOOL_IDS.filter(id => id !== 'x11' && id !== 'fonts'));
+    // gh has no row anywhere: Ferretry brings its own
+    expect(toolsFor('linux')).toEqual(TOOL_IDS.filter(id => id !== 'gh'));
+    expect(toolsFor('darwin')).toEqual(TOOL_IDS.filter(id => id !== 'x11' && id !== 'fonts' && id !== 'gh'));
   });
 });
 

@@ -13,6 +13,8 @@ export const HERE = 'data-gh-here';
 export const MISSING_MS = 12_000;
 /** How long (ms) the place is kept where it is while the rest of the page comes in. */
 export const STAY_MS = 6_000;
+/** The place moved so far (px) by scrolling alone: the person went on (an iPhone's jump to the top sends no other event). */
+const WENT_ON_PX = 40;
 
 export type Going = 'nowhere' | 'going' | 'there' | 'missing';
 
@@ -58,7 +60,14 @@ export function useGoTo(
       clearTimeout(timer);
       root.removeEventListener('wheel', left);
       root.removeEventListener('touchmove', left);
-      for (const act of acts) held?.scroller.removeEventListener(act, stop);
+      for (const act of acts) for (const place of [root, held?.scroller]) place?.removeEventListener(act, stop);
+      held?.scroller.removeEventListener('scroll', scrolled);
+    };
+    const scrolled = (): void => {
+      const [first] = find(root);
+      if (held === undefined || first === undefined) return;
+      // Our own bringing ends where it is held, and what is drawn above it is answered before the page is painted (`look`).
+      if (Math.abs(standsAt(first, held.scroller) - held.from) > WENT_ON_PX) stop();
     };
     const left = (): void => {
       stop();
@@ -97,7 +106,10 @@ export function useGoTo(
       }
       clearTimeout(timer);
       held = { scroller, from: standsAt(first, scroller) };
-      for (const act of acts) scroller.addEventListener(act, stop, { passive: true });
+      // On the whole page, not only in what scrolls: a press on a list beside the place is going on, too.
+      for (const act of acts)
+        for (const place of [root, scroller]) place.addEventListener(act, stop, { passive: true });
+      scroller.addEventListener('scroll', scrolled, { passive: true });
       timer = setTimeout(stop, STAY_MS);
       return true;
     };

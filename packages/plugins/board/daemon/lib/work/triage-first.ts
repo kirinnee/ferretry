@@ -82,7 +82,7 @@ const changesNow = ({ work }: Task): boolean =>
 
 /**
  * The task above that keeps a TRIAGED sub-task from going to work without a yes of its own; `undefined`: nothing above it waits for one. Under a task that waits for its yes, that nobody
- * triaged, or that is a Discovery, it stays in New: else a big wish would be built in tiny steps before anybody said yes to it. One that ran its
+ * triaged, or that is a Discovery, it stays in Triage: else a big wish would be built in tiny steps before anybody said yes to it. One that ran its
  * course is passed by; one that was dropped or replaced holds, or the pieces of what the owner said no to would be built.
  */
 export const heldAbove = (above: readonly Task[]): Task | undefined => {
@@ -97,7 +97,7 @@ export const heldAboveSentence = (task: Pick<Task, 'id'>, above: Task): string =
   const [ref, over] = [formatTaskRef(task), formatTaskRef(above)];
   return isGone(above)
     ? `${over} was ${above.dropped === null ? 'replaced' : 'dropped'}, so what is under it does not begin. Drop ${ref} too: \`fy task drop ${task.id} --reason "<why>"\`. Or, if it is wanted for itself, put it under another task: \`fy task reparent ${task.id} --parent <id>\``
-    : `${ref} is tiny and waits in New: ${over} is not at work yet, and nothing under it changes anything before that. After that: \`fy task stage ${task.id} work\``;
+    : `${ref} is tiny and waits in Triage: ${over} is not at work yet, and nothing under it changes anything before that. After that: \`fy task stage ${task.id} work\``;
 };
 
 /**
@@ -132,7 +132,7 @@ export const triageFirstSentence = (top: Pick<Task, 'id'>): string =>
 const askLeadSentence = (top: Pick<Task, 'id'>): string =>
   `${formatTaskRef(top)} is not triaged yet: ask your lead to triage it. Your own work goes on.`;
 
-/** Why a task is still in New, and what the reader does about it. */
+/** Why a task is still in Triage, and what the reader does about it. */
 export interface NewHold {
   /** `triage`: nobody triaged it, or the owner's ask above it. `waits`: a part a ferret holds that could not start (it waits on another task). `spec`: triaged, but not at work: it needs its spec and a yes. */
   readonly kind: 'triage' | 'waits' | 'spec';
@@ -144,9 +144,9 @@ export interface NewHold {
 }
 
 /**
- * THE ONE ANSWER to "is this task still in New, why, and who does what now". The brief of a start, a start, a claim, a merge notice
+ * THE ONE ANSWER to "is this task still in Triage, why, and who does what now". The brief of a start, a start, a claim, a merge notice
  * and a done notice all read it, and nothing else decides. `chain` is the task and every task above it (top last). It answers for
- * the task's OWN stage `triage` alone: a task in discovery, spec or plans, at work or past it is not in New, whatever is above it.
+ * the task's OWN stage `triage` alone: a task in discovery, spec or plans, at work or past it is not in Triage, whatever is above it.
  */
 export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefined => {
   if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
@@ -166,7 +166,7 @@ export const heldInNew = (task: Task, chain: readonly Task[]): NewHold | undefin
 
 /** What the holder of a task that could not start reads: why it waits, and how it starts later (nothing retries by itself). */
 export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
-  `${formatTaskRef(task)} stays in New: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
+  `${formatTaskRef(task)} stays in Triage: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
 
 /** Why a start or claim on an UNTRIAGED `task` is held (nobody triaged it, nor a task it is a part of), else `undefined`. */
 export const holdSentence = (task: Task, chain: readonly Task[], helper = false): string | undefined => {
@@ -179,7 +179,7 @@ export const holdSentence = (task: Task, chain: readonly Task[], helper = false)
 const PUT_OFF: readonly string[] = ['parked', 'stalled'];
 
 /**
- * The task as its triage takes it: one that never began and has no record goes back to New first, so the command every refusal names works from there
+ * The task as its triage takes it: one that never began and has no record goes back to Triage first, so the command every refusal names works from there
  * too. One that is held for the owner stays where it is.
  */
 export const readyForTriage = (task: Task): Task => {
@@ -204,7 +204,7 @@ export const heldInNewIn = async (store: Pick<BoardStore, 'many'>, task: Task): 
 };
 
 /**
- * The admission of a start or claim on `task` (`admitQuickStart`): `held` when nobody triaged it, so it stays in New; else the triaged task it is a
+ * The admission of a start or claim on `task` (`admitQuickStart`): `held` when nobody triaged it, so it stays in Triage; else the triaged task it is a
  * part of, when it is one. A ferret is REFUSED with the sentence instead of being let by; the owner's own start goes on (a throw there would stop the ferret).
  */
 export const triageFirstHold = (
@@ -268,7 +268,7 @@ export const tinyPromotion = (
   return toWork(held, decided, TINY_REASON, now, waiting);
 };
 
-/** Whether a task was triaged tiny and clear and only waited in New for the task above it: then it needs no plan of its own. */
+/** Whether a task was triaged tiny and clear and only waited in Triage for the task above it: then it needs no plan of its own. */
 export const isTinyReady = (task: Task): boolean => {
   const record = task.work.triage;
   return (
