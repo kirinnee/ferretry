@@ -69,7 +69,8 @@ describe('unseenLines', () => {
     const text = (suffix: string) =>
       Array.from({ length: 8 }, (_, i) => `[a${String(i)}](https://x.example/${suffix}${String(i)})`).join('\n\n');
     const lines = unseen(text('a'), text('b'));
-    expect(lines.length).toBe(8);
+    // Each of the eight paragraphs changed one line: a line out, a line in.
+    expect(lines.length).toBe(16);
     expect(unseenSentence(lines)).toContain('and more');
   });
 
