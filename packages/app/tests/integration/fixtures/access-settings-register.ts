@@ -24,7 +24,17 @@ const answer = (request: TransportRequest): TransportAnswer | undefined => {
   const path = request.path.split('?')[0];
   if (path === '/v1/grants') return json(grantsView);
   if (path === '/v1/pair/devices') return json(pairedView);
-  if (path === '/v1/pair/code') return json(minted);
+  if (path === '/v1/pair/code') {
+    if (stateOf(window.location.search) === 'full' && request.method === 'POST')
+      return json(
+        {
+          code: 'pairing_not_possible',
+          error: 'This computer has 32 devices, the most it can hold. Remove one first: Settings › Devices, or the device revoke command at the machine. The one unused longest is “Device 4”.',
+        },
+        409,
+      );
+    return json(minted);
+  }
   if (path === '/v1/passkeys') return json(passkeys);
   if (path === '/v1/security') return json(security);
   if (path === '/v1/audit') {

@@ -55,7 +55,7 @@ export const devices = [
 export const mayWiden = grantsOf({ fleet: { use: true, configure: true }, terminal: { use: true } });
 
 export const pairedView = {
-  devices: state === 'empty' ? [] : devices,
+  devices: state === 'empty' ? [] : state === 'full' ? [...devices, ...Array.from({ length: 29 }, (_, n) => ({ ...devices[2], id: `fy_device_id_${String(n).padStart(22, '0')}`, name: `Device ${String(n + 4)}` }))] : devices,
   hostLocal: false,
   thisDeviceId: THIS_DEVICE,
   mayWiden,
