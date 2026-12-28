@@ -13,6 +13,7 @@
 import {
   clarityBucket,
   formatTaskRef,
+  isPlanOwed,
   isTerminalStage,
   type Task,
   type TaskActor,
@@ -145,10 +146,6 @@ export interface NewHold {
   readonly task?: TaskId;
   readonly his?: boolean;
 }
-
-/** Triaged, moved to its spec, and nobody has written a word of the plan yet. */
-export const isPlanOwed = ({ work }: Pick<Task, 'work'>): boolean =>
-  work.stage === 'spec' && work.triage !== undefined && work.spec === undefined;
 
 /** Nothing was begun on it: it stands at Triage, or at its spec with no plan written. */
 const isBeforeItsPlan = (task: Pick<Task, 'work'>): boolean => task.work.stage === 'triage' || isPlanOwed(task);

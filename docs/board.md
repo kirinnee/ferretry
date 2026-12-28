@@ -1158,6 +1158,9 @@ task). The first state that applies wins:
 A lane without its own `staleAfter` uses the category default: backlog 3 days, active 2 hours, review 24 hours,
 shipped 3 days. Verify and closed never go stale. An unassigned child task still in a backlog lane is nobody's work yet, so it
 never keeps its parent from being `orphaned`; an assigned or started child does.
+A task whose triage put it in Spec, with no word of its plan written and no ferret on it, is nobody's work yet either: it rests
+as long as one in Triage, is never `orphaned`, is not handed back to a lead, and the owner's start gives it a ferret though its
+lead is alive. It stands in Spec all the same.
 
 The **sweep** (`packages/daemon/src/lib/board/sweep.ts`) ticks on its own and does three things. It hands a task of an ended ferret back to its lead. It nudges the ferret
 of a stale task ([who a board alert is for](#who-a-board-alert-is-for)), at most once per task per `staleAfter`

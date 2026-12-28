@@ -52,7 +52,7 @@ import {
   type FerretRoster,
 } from './activity.ts';
 import { effectiveAssignee } from './authority.ts';
-import { blockerDone, taskCategory } from './graph.ts';
+import { blockerDone, restCategory, taskCategory } from './graph.ts';
 import { noticeRecipient } from './notice-route.ts';
 import { lineageThrough, returnTarget } from './return-to-lead.ts';
 import type { BoardClock, BoardDiagnostics } from './ports.ts';
@@ -213,7 +213,7 @@ export const planSweep = (
   const returns: TaskReturn[] = [];
   for (const view of board.views) {
     if (!isOpen(view)) continue;
-    const lead = returnTarget(view, taskCategory(view), roster, nowMs, dispatching);
+    const lead = returnTarget(view, restCategory(view), roster, nowMs, dispatching);
     if (lead !== null) {
       returns.push({ id: view.id, lead, from: effectiveAssignee(view) });
       continue;

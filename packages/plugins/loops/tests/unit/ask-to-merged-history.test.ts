@@ -8,10 +8,9 @@
  * no merge moves that one, so it is open.
  */
 import { describe, expect, test } from 'bun:test';
-import type { Task, TaskEvent } from '@ferretry/plugin-board/contract';
+import { isPlanOwed, type Task, type TaskEvent } from '@ferretry/plugin-board/contract';
 import { AGENT_ASK, boardTask, OTHER_PROJECT, PROJECT } from '../../../board/tests/support/board.ts';
 import { triage } from '../../../board/tests/unit/work/fixtures.ts';
-import { isPlanOwed } from '../../../board/daemon/lib/work/triage-first.ts';
 import { handBackWrite, resumeWrite, stallWrite } from '../../../board/daemon/lib/work/plan-writes.ts';
 import { workWorld } from '../../../board/tests/support/work.ts';
 import { type Facts, buildView, endOf } from '../../../rounds/app/features/ask-to-merged/model.ts';
