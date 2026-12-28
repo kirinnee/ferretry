@@ -173,6 +173,34 @@ describe('a hosted process that runs only while it is used', () => {
     expect(said).toEqual(['Error: operation not permitted']);
   });
 
+  test('a stop that fails while it is ending by itself is in the log, in a sentence that names it', async () => {
+    const r = rig();
+    // A process that closes its pipe, does not go, and cannot be ended.
+    const start = r.spawn.start.bind(r.spawn);
+    r.spawn.start = async plan => ({
+      ...(await start(plan)),
+      exited: new Promise<never>(() => undefined),
+      kill: () => {
+        throw new Error('operation not permitted');
+      },
+    });
+    r.booted.start();
+    await r.call('echo');
+    await r.pass(idleMs - 500);
+    r.spawn.starts[0]?.link.close();
+    await settle();
+
+    await r.clock.advance(500);
+    await settle();
+
+    expect(r.warned).toEqual(['the Work host could not stop cleanly: Error: operation not permitted']);
+  }, 10_000);
+
+  test('places that cannot be read are none at all', () => {
+    for (const text of [undefined, '', '{', 'null', '{"plugin":"projects"}'])
+      expect(decodePlaces(text)).toBeUndefined();
+  });
+
   test('a call that comes while it is just ending waits for the next one', async () => {
     const r = rig();
     r.booted.start();
