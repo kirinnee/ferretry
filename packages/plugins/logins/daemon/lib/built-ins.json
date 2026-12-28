@@ -4745,7 +4745,7 @@
               "allowEmpty": false
             },
             "ANTHROPIC_SMALL_FAST_MODEL": {
-              "value": "deepseek/deepseek-v4.1-flash-1214",
+              "value": "zai-org/glm-5.3-flash",
               "required": false,
               "allowEmpty": false,
               "description": "the small model, set so no request falls back to a model of another maker"
@@ -4778,7 +4778,7 @@
           "allowEmpty": false
         },
         "ANTHROPIC_SMALL_FAST_MODEL": {
-          "value": "deepseek/deepseek-v4.1-flash-1214",
+          "value": "zai-org/glm-5.3-flash",
           "required": false,
           "allowEmpty": false,
           "description": "the small model, set so no request falls back to a model of another maker"

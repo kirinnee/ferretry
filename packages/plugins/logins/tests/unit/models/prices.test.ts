@@ -3,6 +3,7 @@ import should from 'should';
 import { ModelPriceCatalogSchema } from '../../../contract/index.ts';
 import { builtInModelCatalogs } from '../../../daemon/lib/catalog/catalog.ts';
 import { modelPriceCatalogs } from '../../../daemon/lib/models/prices.ts';
+import { builtInPresets } from '../../../daemon/lib/presets/catalog.ts';
 
 describe('modelPriceCatalogs (what Usage prices a session from)', () => {
   const catalogs = modelPriceCatalogs(builtInModelCatalogs());
@@ -141,6 +142,17 @@ describe('the seven makers: the model a new login takes has a price, or its make
         .map(([slot]) => slot)
         .sort();
       should(without).eql([...(KNOWN[maker] ?? [])].sort());
+    });
+  }
+});
+
+describe('the seven makers: the small model a new login names is the one its list names for haiku', () => {
+  for (const maker of ['baseten', 'fireworks', 'friendli', 'novita', 'synthetic', 'together', 'deepinfra']) {
+    it(`should name the same small model in the ${maker} preset and its list`, () => {
+      const preset = builtInPresets().find(entry => entry.id === maker);
+      const haiku = modelPriceCatalogs(builtInModelCatalogs()).find(catalog => catalog.id === maker)?.claude?.tiers
+        ?.haiku;
+      should(preset?.env.ANTHROPIC_SMALL_FAST_MODEL?.value).equal((haiku ?? '').replace(/\[[^\]]*\]$/u, ''));
     });
   }
 });
