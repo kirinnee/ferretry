@@ -26,6 +26,7 @@ import { ProjectNotices } from '../features/project-page/project-notices.tsx';
 import { ProjectGear, ProjectTabList, ProjectTabPanel } from '../features/project-page/project-tabs.tsx';
 import { useFerretRoster } from '../features/project-page/roster-store.ts';
 import { type ProjectTab, settingsCardHref, tabHref } from '../features/project-page/tabs-model.ts';
+import { useTabOpensAtTop } from '../features/project-page/use-tab-opens-at-top.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { projectsStoreFor } from './context.ts';
 
@@ -58,6 +59,8 @@ function ProjectDetailView({
    * board".
    */
   const offered = useOfferedTabs(daemon);
+  const page = useRef<HTMLElement>(null);
+  useTabOpensAtTop(page, offered.selected);
   // The roster is read when a tab that needs it opens (Ferrets, or Files for its link into a ferret), never for the others.
   const read = useFerretRoster(client, ['ferrets', 'files', 'overview'].includes(offered.selected));
   const reading: FerretsPhase =
@@ -88,6 +91,10 @@ function ProjectDetailView({
   // A press was made on this visit (of this project): the block, with its rows, stays until the page is left.
   const [pressedFor, setPressedFor] = useState<string | null>(null);
   const noRepository = (project.repos ?? []).length === 0 && (project.extraRepos ?? []).length === 0;
+  // The question "Which repositories belong here?" is the same unfinished setup the banner names: one card for one thing.
+  const asking =
+    offered.selected !== 'settings' &&
+    (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone));
   const [prCount, setPrCount] = useState<{ readonly count: number; readonly more: boolean } | undefined>(undefined);
   const reportPrCount = useCallback((next: ProjectNeedReading) => {
     const told = next.state === 'ready' ? next.need : next.state === 'failed' ? next.last : undefined;
@@ -100,6 +107,7 @@ function ProjectDetailView({
     <main
       className="grid h-full min-h-0 content-start gap-sm overflow-y-auto p-0 pb-3 md:p-panel"
       data-project-detail={project.id}
+      ref={page}
     >
       <ProjectHeader
         client={client}
@@ -138,12 +146,12 @@ function ProjectDetailView({
           project={project}
           settings={settings}
           folder={folder}
+          questionShown={asking}
           onChanged={onAccountsSaved}
           onNavigate={onNavigate}
         />
         {/* A project with no repository opens on the question; Settings holds the same list for every other project. */}
-        {offered.selected !== 'settings' &&
-        (noRepository || copying || pressedFor === project.id || (unfinished !== null && !resumedDone)) ? (
+        {asking ? (
           <EmptyProjectQuestion
             key={`question-${project.id}`}
             client={client}

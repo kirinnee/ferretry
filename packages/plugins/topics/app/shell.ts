@@ -15,6 +15,7 @@ export {
   daemonHomeHref,
   daemonOfClient,
   PanelSlot,
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   requestSidePanel,
   useAppHook,

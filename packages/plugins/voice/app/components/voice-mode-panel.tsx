@@ -123,7 +123,7 @@ export interface VoiceModeSlotProps {
   readonly ferretId: string;
   readonly store: VoiceModeStore;
   /** The stream's socket; with `call` as well, a notice can offer to install the machine's speech or to try again. */
-  readonly client: Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
+  readonly client: Pick<VoicePluginClient, 'socket'> & Partial<VoicePluginClient>;
   readonly turn: Turn | undefined;
   /** The composer, already drawn by the chat. */
   readonly fallback: ReactNode;
@@ -249,7 +249,7 @@ interface SessionProps {
   readonly ferretId: string;
   readonly machine: string;
   readonly store: VoiceModeStore;
-  readonly client: Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
+  readonly client: Pick<VoicePluginClient, 'socket'> & Partial<VoicePluginClient>;
   readonly createMic: () => MicSource;
   readonly createPlayer: () => ReplyPlayer;
   readonly deviceSpeaker: () => SpeakerPort;
@@ -262,6 +262,9 @@ interface SessionProps {
   readonly classSwitch: ClassSwitchSource;
   readonly reconnectMs: (attempt: number) => number;
 }
+
+/** Whether this client can also ask the machine something, not only open the stream. */
+const canCall = (client: SessionProps['client']): client is VoicePluginClient => client.call !== undefined;
 
 export function VoiceModeSession({
   ferretId,
@@ -911,7 +914,15 @@ export function VoiceModeSession({
 
   // The slots are handed the state the Talk button shows, and the call that ends voice mode.
   const end = () => store.end(ferretId);
-  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end, store };
+  const slotProps = {
+    ferretId,
+    machine,
+    state: working ? ('working' as const) : shown,
+    stream,
+    end,
+    store,
+    ...(canCall(client) ? { client } : {}),
+  };
 
   return (
     <>
