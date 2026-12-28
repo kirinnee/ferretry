@@ -49,6 +49,25 @@ describe('what was spent today', () => {
     should(asked).deepEqual([{ folders: ['/work/p'], tz: ZONE }, { tz: ZONE }]);
   });
 
+  it('should count the most a cost can be, and name the ferrets nobody can price, each in its own scope', async () => {
+    const { spend } = adapter(
+      {
+        '/work/p': { micros: 1, unpriced: 0, highestMicros: 9, uncertain: 1 },
+        '/work/q': { micros: 5, unpriced: 0 },
+        '*': { micros: 6, unpriced: 2, noPrice: [{ session: 'amber', model: 'invented-1' }, { session: 'birch' }] },
+      },
+      { [P]: '/work/p', [Q]: '/work/q' },
+    );
+
+    const spent = await spend.spent({ machine: true, projects: [P, Q] });
+
+    should([spent.byProjectMicros.get(P), spent.byProjectMicros.get(Q), spent.machineMicros]).deepEqual([9, 5, 6]);
+    should(spent.doubt).deepEqual({
+      machine: { noPrice: 2, named: [{ ferret: 'amber', model: 'invented-1' }, { ferret: 'birch' }], uncertain: 0 },
+      projects: new Map([[P, { noPrice: 0, named: [], uncertain: 1 }]]),
+    });
+  });
+
   it('should ask Usage nothing for a scope with no limit', async () => {
     const { spend, asked } = adapter({});
 

@@ -1949,7 +1949,8 @@ is `minCostUsd` while no per-task estimate exists. When Usage cannot say what wa
 deadlines and capacity are still decided. Dispatch refuses to start on it (E6, below).
 
 **How the spend is read.** Board writes no Usage query. It asks ONE typed question per scope, `UsageApi.spentToday({ folders?, tz })`, and Usage
-answers whole micros (`{ micros, unpriced }`, `unpriced` the matched sessions with no cost, so `micros` is then a lower bound) or `{ unknown: reason }`
+answers whole micros (`{ micros, unpriced }`, `unpriced` the matched sessions nobody can price, named in `noPrice`, so `micros` is then a lower bound;
+`highestMicros` and `uncertain` when some costs are known only as "at least", see "A cost nobody knows") or `{ unknown: reason }`
 (`packages/plugins/usage/contract/spend.ts`). **Usage owns the match**, in code and bounded (at most 64 folders, one pass over the rows, no grouped
 read and so no group cap): a session counts when its folder's path SEGMENTS start with the project's, so a sibling that shares a prefix, a folder
 holding `*`, `?` or a line break, and a hundred worktrees below it are all read exactly. **Unknown is never zero**: a Usage that is off, an answer of
@@ -1963,8 +1964,31 @@ ferret and put a session's whole cost on the day it was created, so `spentUsdTod
 midnight in an older session, and sessions it could not price. A job that starts ferrets cannot enforce a limit on that figure alone, so the
 mapping adds to each scope's spent figure `minCostUsd` for every DISTINCT live ferret of that scope (a ferret on two tasks is one) until it
 stops and Usage prices it. **Only in a plan a dispatcher acts on (`work.dispatch: on`)**: with dispatch off the figure is the recorded spend alone, as before. That is the safe direction (a limit stops starting sooner, never later), it is read only where a limit applies,
-and the sum stays within the one money bound. Still declared: sessions Usage could not price, and a zone set in Usage's own budget, which is a
+and the sum stays within the one money bound. Still declared: a zone set in Usage's own budget, which is a
 second owner of "the owner's day" that is not yet reconciled (the day is read in the host's zone).
+
+**A cost nobody knows.** A limit is only kept when today's cost is known, and there are two ways it is not.
+
+- **Known only as "at least", and every token is there** (a cache write with no split by lifetime, a very long prompt, a price that changed while the
+  ferret ran): the ferret counts as **the most it can be**: its tokens at the dearest price its model had that day (`highest-cost.ts` in Usage). So a limit
+  can be reached earlier than the cost shown in Insights says, and the reason on the task says so. Nobody is asked.
+- **No known price** (a model with no price, several models in one uncertain ferret, or requests that may be missing: a use that could not be read, an earlier
+  conversation, a count by the older rules): its tokens at the dearest price would not be the most either, so nobody can say how much, so the limit
+  **cannot be checked**. The Board then starts nothing more **by itself** under that limit: a waiting task stalls with `1 ferret has no known price, so the
+spend limit cannot be checked today` (code `no-price`), and `fy board plan` says it too. Nothing without
+  figures is taken as free, also not a ferret nobody seems to have written to: it cannot be told from one whose conversation could not be read.
+
+The owner is asked **once a day**, on the agenda, when a task waits only for that and the price has been missing for five minutes (a ferret that has just
+ended is often still being counted). The item names the first ferrets and their models. **"Go on for today"** starts the work again until midnight in the
+machine's zone, also when another ferret has no price later that day; the known costs still count, and a limit they reach is reached. "Wait until tomorrow", or
+putting the item away, starts nothing more that day and asks no second time. **The answer is kept in the item** (raise key `board.day-limit:<day>:n<k>`), so a
+restart neither forgets it nor asks again; an agenda that cannot be read is a no. The Board takes an open question back when every price is known again or its day
+is over, and only then may it ask a second time the same day. **What the owner starts in person always starts**: that Start never comes past the plan. No limit set, or
+`work.dispatch: off`: nobody is asked and no task waits for it. The rule is `daemon/lib/work/day-limit.ts`.
+
+Declared: after a step back to a build from before this rule an open item of this kind stays open and its answer is refused; an app tab still open from before
+the update cannot read the plan until it is loaded again; a row that was "at least" before this rule says nothing about its tokens, so it counts as no known price on the day of the update; and a ferret resumed after it was counted, whose conversation is then gone, is known to lack requests
+only until the daemon restarts (docs/insights-query.md). A round that already runs starts its reviewers and fixers whatever the limit says, as it does when the limit is passed.
 
 **Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
 Raising a cap, raising or removing a spend limit, lowering `minCostUsd`, or **turning `dispatch` on** is a loosening and is held until the owner confirms it; the tighter

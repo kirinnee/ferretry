@@ -14,8 +14,13 @@ import {
   noListPriceGap,
   normalizeAnalyticsModelIdentity,
 } from '../../../contract/index.ts';
-import { type AnalyticsPricingRate, snapshotAnalyticsUsagePricing } from './pricing.ts';
-import type { AnalyticsStoredSession } from './store.ts';
+import { type AnalyticsPricingRate, catalogRatesOf, snapshotAnalyticsUsagePricing } from './pricing.ts';
+import {
+  type AnalyticsStoredSession,
+  isCurrentRulesSignature,
+  isFloorSignature,
+  lacksTokensSignature,
+} from './store.ts';
 
 /** Why a session has no cost, or null when it has one. A reason, never a guess: 'unknown' says none survived. */
 export function costGapOf(stored: AnalyticsStoredSession): string | null {
@@ -79,7 +84,7 @@ export function costFloorOf(
   const ended = instantOf(stored.finishedAt);
   if (started === null || ended === null) return null;
   const modelId = pricing.identity.modelId;
-  const entries = catalog.filter(entry => normalizeAnalyticsModelIdentity(entry.modelId)?.modelId === modelId);
+  const entries = catalogRatesOf(catalog, modelId);
   const startRate = entries.find(entry => entry.pricingKey === pricing.rate.pricingKey);
   // The prices that came into force while the session ran, each one priced at the instant it began.
   const later = entries.filter(entry => {
@@ -132,6 +137,14 @@ export function withCostEvidence(
     ...stored.raw,
     ...(floor === null ? {} : { equivalentApiCostUsdMicros: floor.usdMicros, costFloor: floor.reason }),
     costGap: costGapWithReason(costGapOf(stored), stored.raw, noPrice),
+    // A proven total built under the old rules is flagged, so no answer adds it up as right without saying so.
+    ...(stored.usageRefusal === null && !isCurrentRulesSignature(stored.signature) ? { countedOldWay: true } : {}),
+    // A row whose figures are a floor says "at least": its tokens and its known dollars stand, and no total is shown as exact.
+    ...(stored.usageRefusal === null && isFloorSignature(stored.signature) ? { atLeast: true } : {}),
+    ...(stored.usageRefusal === null && lacksTokensSignature(stored.signature) ? { lacksTokens: true } : {}),
+    ...(stored.pricing?.kind === 'unpriced' && stored.pricing.identity !== null
+      ? { unpricedModel: stored.pricing.identity.modelId }
+      : {}),
     equivalentApiCostCurrentUsdMicros: currentRateCost(stored.raw, catalog, now),
   };
 }

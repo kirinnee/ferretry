@@ -65,6 +65,9 @@ export const waitsForHisFirstYes = (top: Pick<Task, 'facts' | 'work' | 'history'
   top.work.spec?.approved?.via !== 'owner' &&
   !top.history.some(event => event.type === 'spec-approved' && event.via === 'owner');
 
+/** Why such a plan comes to the owner although the topic itself says to go on: the topic's own word is not the reason, and is not given as one. */
+export const NO_FIRST_YES = 'the owner has not said yes to a plan of this task yet';
+
 /** Whether the task stands on a topic its ferret did not raise: there only an item that NAMES the task is about it. */
 export const isOnNamedTopic = (task: Pick<Task, 'facts'>): boolean => factsOf(task).topicNamed === true;
 

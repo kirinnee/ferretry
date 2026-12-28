@@ -286,6 +286,8 @@ export interface FerretFold {
   windowsEvictedThrough: number | undefined;
   /** The login history this fold's calls were booked with, whole: ANY difference from the history now means it is read again. */
   attributedWith: string | undefined;
+  /** The price list (its fingerprint) every page of this fold was priced with; `several` when it changed while the fold grew. */
+  pricedWith?: string;
   canonicalBytes: number;
   /**
    * How many request records were forgotten to stay under the cap (oldest first; their money stays counted). While it is above 0

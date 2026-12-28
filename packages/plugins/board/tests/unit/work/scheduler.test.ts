@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { parseScheduleInput, plan, type ScheduleInput, type SchedulerCard } from '../../../daemon/lib/work/index.ts';
+import type { Capacity } from '../../../daemon/lib/work/types.ts';
 import { at, cap, card, decision, input, NOW, waitsOn } from './support.ts';
 
 /** Money is whole micros past the config: a test spells dollars and converts. */
@@ -215,6 +216,43 @@ describe('plan: capacity', () => {
     const p = plan(input(cards, { machine: cap(5, { usdPerDayMicros: usd(5) }) }), NOW);
     should(assigned(p)).eql(['a']);
     should(p.stalled[0]!.why).eql('spend limit: $6.00 of $5.00 today');
+  });
+
+  it('starts nothing under a limit nobody can check, and says how many ferrets have no price', () => {
+    const under = (machine: Partial<Capacity>, project: Partial<Capacity> = {}) =>
+      plan(
+        input([card('a', { costMicros: usd(1) })], { machine: cap(5, machine), projects: { p: cap(5, project) } }),
+        NOW,
+      );
+    const limit = { usdPerDayMicros: usd(5) };
+    const stalled = (why: string, code: string) => [{ card: 'a', code, why }];
+    should(under({ ...limit, noPriceToday: 1 }).stalled).eql(
+      stalled('1 ferret has no known price, so the spend limit cannot be checked today', 'no-price'),
+    );
+    should(under({}, { ...limit, noPriceToday: 2 }).stalled).eql(
+      stalled('2 ferrets have no known price, so the spend limit cannot be checked today', 'no-price'),
+    );
+    // What is known is over the limit already: that is the reason, whatever nobody knows.
+    should(under({ ...limit, noPriceToday: 1, spentMicrosToday: usd(5) }).stalled).eql(
+      stalled('spend limit: $6.00 of $5.00 today', 'spend'),
+    );
+    // A scope with no limit has nothing to check.
+    should(assigned(under({ noPriceToday: 1 }, limit))).eql(['a']);
+  });
+
+  it('says beside a passed limit that a cost known only as "at least" counts as the most it can be', () => {
+    const over = (uncertainToday: number) =>
+      plan(
+        input([card('a')], { machine: cap(5, { usdPerDayMicros: usd(5), spentMicrosToday: usd(6), uncertainToday }) }),
+        NOW,
+      ).stalled[0]!.why;
+    should(over(0)).eql('spend limit: $6.00 of $5.00 today');
+    should(over(1)).eql(
+      'spend limit: $6.00 of $5.00 today (1 ferret\'s cost is known only as "at least", so it counts as the most it can be)',
+    );
+    should(over(3)).eql(
+      'spend limit: $6.00 of $5.00 today (3 ferrets\' costs are known only as "at least", so each counts as the most it can be)',
+    );
   });
 });
 
