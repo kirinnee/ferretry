@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { useDeviceBusy } from '@ferretry/app';
+import { forgetDeviceBusy } from '@ferretry/app/testing';
 import type { FyEvent } from '../../../app/shell-voice.ts';
 import type { ReactElement } from 'react';
 import {
@@ -505,6 +506,7 @@ describe('useDictation', () => {
   });
 
   it('holds the device busy from the press until the words are placed, dropped or refused, and frees it when the box goes', async () => {
+    forgetDeviceBusy();
     const seen = await mount(<BusyProbe />);
     const busy = (): string | null | undefined =>
       seen.container.querySelector('[data-busy]')?.getAttribute('data-busy');

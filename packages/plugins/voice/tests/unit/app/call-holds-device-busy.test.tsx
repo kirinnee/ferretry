@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { useDeviceBusy } from '@ferretry/app';
-import { interact, mount } from '@ferretry/app/testing';
+import { forgetDeviceBusy, interact, mount } from '@ferretry/app/testing';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 
 function Probe() {
   return <span data-busy={String(useDeviceBusy())} />;
 }
+
+// Other suites of this process end with a call still open.
+beforeEach(forgetDeviceBusy);
 
 describe('a call holds the device busy, so that nothing opens by itself over it', () => {
   it('from its start to every way it can end: hung up, broken with a sentence, stopped by its ferret', async () => {
