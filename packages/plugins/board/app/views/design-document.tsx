@@ -18,6 +18,7 @@ import {
   type DesignView,
   type DesignWriteAnswer,
   formatTaskRef,
+  letterForLetter,
   type TaskView,
 } from '../../contract/index.ts';
 import { useDesign, useDesignPages } from '../hooks/use-design.ts';
@@ -30,7 +31,7 @@ import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
 import { OlderDesign } from './detail/older-design.tsx';
 import { PagesMissing, ReadCount } from './detail/read-count.tsx';
-import { WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
+import { type PageShown, WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
 
@@ -192,16 +193,18 @@ function DesignReading({
   const changes = useMemo<ChangeReads | null>(() => {
     if (was === undefined || words?.markdown === undefined) return null;
     const { at } = was;
-    const change = { key: words.id, label: words.title, before: was.text, after: words.markdown };
+    const after = letterForLetter(words.markdown);
+    const change = { key: words.id, label: words.title, before: letterForLetter(was.text), after };
     return { previous: () => Promise.resolve({ at }), changes: () => Promise.resolve({ at, changes: [change] }) };
   }, [was, words]);
   const all = useMemo<readonly WorkDocumentPage[]>(
     () => [
-      ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found }]),
+      ...(found === null ? [] : [{ id: FOUND_PAGE, title: 'What was found', markdown: found, approved: true }]),
       ...pages.map(({ failed, ...page }) =>
         failed === undefined
           ? {
               ...page,
+              approved: true,
               ...marked(markOf(page.id)),
               ...(page.id === open && was !== undefined ? { was: was.text } : {}),
             }
@@ -241,11 +244,15 @@ function DesignReading({
   // And a page nobody could read is no part of a yes: its own sentence and Try again stand in its place.
   const missing = pages.filter(page => page.failed !== undefined);
   const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
+  // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
+  const [looked, setLooked] = useState<PageShown | null>(null);
+  const onScreen = (all.find(page => page.id === open) ?? all[0])?.id;
+  const whole = looked?.whole === true && looked.page === onScreen && looked.version === version;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
-    tell.current?.({ task: task.id, version, newest: now.version, canApprove });
-  }, [task.id, version, now.version, canApprove]);
+    tell.current?.({ task: task.id, version, newest: now.version, canApprove, whole });
+  }, [task.id, version, now.version, canApprove, whole]);
   const readOther = (next: DesignView): void => {
     setFailed(null);
     setSettled(false);
@@ -275,7 +282,7 @@ function DesignReading({
   const mine = approve === 'here';
   const button =
     !mine || !design.canApprove || now.version !== version || missing.length > 0 ? null : settled ? (
-      <ApproveSpec onApprove={say} version={version} />
+      <ApproveSpec onApprove={say} version={version} waits={!whole} />
     ) : (
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
@@ -306,6 +313,7 @@ function DesignReading({
         onPage={place.open}
         page={place.page}
         onEnd={onEnd}
+        onShown={setLooked}
         pageHref={href}
         pages={all}
         state={design.state === 'approved' ? 'approved' : design.state === 'waits' ? 'waits' : 'draft'}
