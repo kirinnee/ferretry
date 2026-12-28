@@ -22,15 +22,17 @@ const viewOf = (
   settings: Record<string, unknown>,
   homeLines?: CatalogFacts['homeLines'],
   signInKinds?: CatalogFacts['signInKinds'],
+  harness: 'claude' | 'codex' = 'claude',
 ): RuntimeView => {
+  const id = harness === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol';
   const model = parseAccountModel({
     version: 1,
-    credentials: { mine: { harness: 'claude', ...credential } },
+    credentials: { mine: { harness, ...credential } },
     components: {
-      settings: { own: { harness: 'claude', document: settings } },
-      modelSets: { claude: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
+      settings: { own: { harness, document: settings } },
+      modelSets: { [harness]: { models: [id], default: id } },
     },
-    profiles: { default: { layers: ['settings/own', 'modelSets/claude'] } },
+    profiles: { default: { layers: ['settings/own', `modelSets/${harness}`] } },
     runtimes: { one: { credential: 'mine', profile: 'default' } },
   } as unknown as AccountModelDocument);
   const facts: CatalogFacts = {
@@ -65,25 +67,36 @@ describe('what a runtime’s page says', () => {
     ]);
   });
 
-  it('should say the same where nobody is signed in, and count a key of the profile there', () => {
+  it('should say the same where nobody is signed in, and count a key in the store', () => {
     const none = { mine: 'none' } as const;
     expect(besideSentences(viewOf({ store: 'host' }, { env }, undefined, none))).toEqual([
       'Nobody is signed in to this login, and an account goes to its maker only, so ANTHROPIC_BASE_URL of this profile is not used. To use a gateway, set the address on the login.',
     ]);
+    expect(
+      viewOf({ store: 'host' }, { openai_base_url: GATE }, undefined, { mine: 'key' }, 'codex').beside,
+    ).toBeUndefined();
+  });
+
+  it('should name a key Claude Code asks about, and what keeps the gateway working, whoever is signed in', () => {
     const keyed = { env: { ...env, ANTHROPIC_API_KEY: 'word' } };
-    expect(besideSentences(viewOf({ store: 'host' }, keyed, undefined, none))).toEqual([]);
-    expect(viewOf({ store: 'host' }, keyed, undefined, { mine: 'key' }).beside).toBeUndefined();
+    for (const kind of ['account', 'none'] as const) {
+      const [said] = besideSentences(viewOf({ store: 'host' }, keyed, undefined, { mine: kind }));
+      expect(said).toEndWith(
+        'so ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL of this profile are not used. To use the gateway with this key, change the name of the key there to ANTHROPIC_AUTH_TOKEN. If the gateway then refuses it, let apiKeyHelper print the key instead.',
+      );
+    }
+    expect(viewOf({ store: 'host' }, keyed, undefined, {}).launch.available).toBe(true);
+    expect(viewOf({ store: 'host' }, { env: { ANTHROPIC_API_KEY: 'word' } }).beside).toBeUndefined();
   });
 
   it('should be no runtime to start where nobody can tell and it matters, and one like any other where it does not', () => {
-    const keyed = { env: { ...env, ANTHROPIC_API_KEY: 'word' } };
     for (const kinds of [{ mine: 'unclear' }, {}] as Record<string, 'unclear'>[]) {
-      expect(viewOf({ store: 'host' }, keyed, undefined, kinds).launch).toMatchObject({
+      expect(viewOf({ store: 'host' }, { openai_base_url: GATE }, undefined, kinds, 'codex').launch).toMatchObject({
         available: false,
         reason:
-          'Ferretry cannot tell what login "mine" is signed in with, and this profile sends it to another address. Put the address on the login, or sign in to it again.',
+          'Ferretry cannot tell what login "mine" is signed in with, and this profile sends it to another address. Put the address on the login, or, if its sign-in file is damaged, sign in to it again.',
       });
-      expect(viewOf({ store: 'host' }, { theme: 'dark' }, undefined, kinds).launch.available).toBe(true);
+      expect(viewOf({ store: 'host' }, { model: 'one' }, undefined, kinds, 'codex').launch.available).toBe(true);
     }
   });
 
@@ -275,9 +288,11 @@ describe('the lines of a home', () => {
     expect(settle({ theme: 'dark' }, { theme: 'light' }, () => true).holdsPair).toBe(false);
     expect(settle(pairOf, {}, () => true).holdsPair).toBe(true);
     expect(settle({}, pairOf, () => true).holdsPair).toBe(true);
-    expect(settle(pairOf, {}, () => false, { place: 'unclear' }).doubt).toBe(true);
-    const whole = { env: { ANTHROPIC_BASE_URL: GATE, ANTHROPIC_AUTH_TOKEN: 'word' } };
-    expect(settle(whole, whole, () => false, { place: 'unclear' }).doubt).toBe(false);
+    expect(settle(pairOf, {}, () => false, { place: 'unclear' }).doubt).toBe(false);
+    const codex = REAL_KITS.get('codex')?.onePair as KitOnePair;
+    const gate = { openai_base_url: GATE };
+    const sources = { standing: gate, planned: {}, merged: gate };
+    expect(homeBesideLogin(codex, { ...home, place: 'unclear' }, sources, () => false).doubt).toBe(true);
     expect(waitingMarkOf('/h/one')).toBe('/h/one/.fy/settle-first');
   });
 });

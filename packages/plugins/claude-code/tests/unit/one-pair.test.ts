@@ -1,8 +1,8 @@
 /** What of a profile counts beside a login: every row is a case measured on the real Claude Code with two listeners of its own. */
 import { describe, expect, test } from 'bun:test';
+import { claudeOnePairKit } from '../../daemon/lib/runtimes-kit/one-pair.ts';
 import {
   claudePlaceRule,
-  dependsOnStore,
   itemsBeside,
   leftOutBeside,
   pairLines,
@@ -181,23 +181,26 @@ describe('where nobody is signed in, or nobody can tell', () => {
   const asked = [item({ ANTHROPIC_BASE_URL: PLACE, ANTHROPIC_API_KEY: 'word' })];
   const alone = [item({ ANTHROPIC_BASE_URL: PLACE })];
 
-  test('a key of the profile stays with its address; an address alone waits for no account', () => {
-    expect(leftOutBeside(asked, 'nobody')).toEqual([]);
-    expect(leftOutBeside(alone, 'nobody')).toEqual(['ANTHROPIC_BASE_URL']);
+  test('the answer is the one beside an account: a sign-in made while the window runs would go there', () => {
+    for (const place of ['signed-in', 'nobody', 'unclear'] as const) {
+      expect(leftOutBeside(asked, place)).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL']);
+      expect(leftOutBeside(alone, place)).toEqual(['ANTHROPIC_BASE_URL']);
+    }
+    expect(claudeOnePairKit.onePair?.dependsOnStore({ settings: asked[0]!.settings })).toBe(false);
   });
 
-  test('it matters only where the answer would be another one', () => {
-    expect(dependsOnStore(asked)).toBe(true);
-    expect(leftOutBeside(asked, 'unclear')).toEqual([]);
-    expect(dependsOnStore(alone)).toBe(false);
-    expect(leftOutBeside(alone, 'unclear')).toEqual(['ANTHROPIC_BASE_URL']);
+  test('a key without any address stays: it goes to the maker', () => {
+    for (const place of ['signed-in', 'nobody', 'unclear'] as const)
+      expect(leftOutBeside([item({ ANTHROPIC_API_KEY: 'word' })], place)).toEqual([]);
+  });
+
+  test('a whole pair stays, whatever the store holds', () => {
     for (const whole of [
       item({ ANTHROPIC_BASE_URL: PLACE, ANTHROPIC_AUTH_TOKEN: 'word' }),
       item({ ANTHROPIC_BASE_URL: PLACE }, { apiKeyHelper: 'print-it' }),
     ])
       for (const place of ['signed-in', 'nobody', 'unclear'] as const) {
         expect(leftOutBeside([whole], place)).toEqual([]);
-        expect(dependsOnStore([whole])).toBe(false);
       }
   });
 });

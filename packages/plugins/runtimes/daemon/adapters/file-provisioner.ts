@@ -1352,6 +1352,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
     state: ApplyState,
   ): Promise<boolean> {
     const now = await this.homeNow(operation, onePair);
+    // A link or a file past the read limit is never written over, open window or not: the write itself leaves it and says so.
     if (now === undefined || (!now.doubt && !now.holdsPair)) return false;
     const mark = waitingMarkOf(onePair.home);
     if (now.stands && !now.doubt) {

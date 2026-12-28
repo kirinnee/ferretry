@@ -8,9 +8,7 @@ import {
   type HarnessConfig,
   type SettingsItem,
 } from '../../../contract/index.ts';
-import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
-import { unclearSentence } from '@ferretry/plugin-logins/contract';
-import { dependsOnStore, itemsBeside } from '../../lib/one-pair.ts';
+import { itemsBeside } from '../../lib/one-pair.ts';
 import { isConversationId } from '../../lib/harness/claude-path.ts';
 import {
   compareLaunchSettings,
@@ -47,8 +45,6 @@ export async function launchInputs(
     selected.settings,
   );
   const standing = (await core.deps.loginStanding?.({ login, runtime })) ?? { place: 'open' as const };
-  if (standing.place === 'unclear' && dependsOnStore([...items.values()]))
-    throw new LaunchRefusal(unclearSentence(standing.login));
   return {
     permissionMode: file?.permissionMode ?? 'skip',
     // In the record, but only as its effect on the fixed layer (setting on AND bypass mode): see launchSettingsRecord.

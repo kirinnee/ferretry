@@ -41,7 +41,7 @@ export type LaunchStanding =
 
 /** Why nothing is started where the place is unclear and it matters, with the two ways out. */
 export const unclearSentence = (login: string): string =>
-  `Ferretry cannot tell what login "${login}" is signed in with, and this profile sends it to another address. Put the address on the login, or sign in to it again.`;
+  `Ferretry cannot tell what login "${login}" is signed in with, and this profile sends it to another address. Put the address on the login, or, if its sign-in file is damaged, sign in to it again.`;
 
 /** What a login of variables gives one harness: its variables, and whether it brings a provider of its own. */
 export interface GivenByLogin {

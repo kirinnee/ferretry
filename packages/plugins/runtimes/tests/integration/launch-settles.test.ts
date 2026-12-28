@@ -49,7 +49,21 @@ const there = async (file: string) =>
     () => false,
   );
 
-async function computer(settings: Record<string, unknown>, kinds: Record<string, string> = { mine: 'account' }) {
+/** The address a settings file names, for either tool. */
+const placeIn = (text: string): string | undefined =>
+  /(?:"ANTHROPIC_BASE_URL":\s*|openai_base_url = )"([^"]+)"/u.exec(text)?.[1];
+
+const TOOLS = {
+  claude: { home: 'CLAUDE_CONFIG_DIR', settings: 'settings.json', model: 'claude-opus-5-5' },
+  codex: { home: 'CODEX_HOME', settings: 'config.toml', model: 'gpt-6.1-sol' },
+} as const;
+
+async function computer(
+  settings: Record<string, unknown>,
+  kinds: Record<string, string> = { mine: 'account' },
+  harness: keyof typeof TOOLS = 'claude',
+) {
+  const tool = TOOLS[harness];
   const world = await fleetWorld();
   const [bin, asks] = [path.join(world.parent, 'tools'), path.join(world.parent, 'asks')];
   const gate = (name: string) => path.join(world.parent, `gate-${name}`);
@@ -62,17 +76,17 @@ async function computer(settings: Record<string, unknown>, kinds: Record<string,
     await chmod(file, 0o755);
   };
   // The tool: what it reads at its start, on one line, then a window that stays open until its number is allowed to end.
-  const claude = path.join(bin, 'claude');
+  const claude = path.join(bin, harness);
   await script(
     claude,
-    `printf '%s|%s|%s\\n' "$$" "\${FY_LAUNCH_HOME:-}\${FY_LAUNCH_SETTLED:-}" "$(tr -d '\\n' < "$CLAUDE_CONFIG_DIR/settings.json")" >> '${log}'
+    `printf '%s|%s|%s\\n' "$$" "\${FY_LAUNCH_HOME:-}\${FY_LAUNCH_SETTLED:-}" "$(tr -d '\\n' < "$${tool.home}/${tool.settings}")" >> '${log}'
 while [ ! -e '${asks}'/end-$$ ]; do sleep 0.05; done`,
   );
   const fy = path.join(bin, 'fy');
   await script(
     fy,
     `[ "$1 $2" = 'runtime settle' ] || exit 0
-printf '%s|%s|%s' "$3" "$5" "\${CLAUDE_CONFIG_DIR:-none}\${FY_LAUNCH_HOME:-}" > '${asks}'/new-$5 && mv '${asks}'/new-$5 '${asks}'/ask-$5
+printf '%s|%s|%s' "$3" "$5" "\${${tool.home}:-none}\${FY_LAUNCH_HOME:-}" > '${asks}'/new-$5 && mv '${asks}'/new-$5 '${asks}'/ask-$5
 while [ ! -e '${asks}'/answer-$5 ]; do sleep 0.02; done
 read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${asks}'/answer-$5; exit "$code"`,
   );
@@ -84,7 +98,7 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
       fleet: fleetRoot,
       processes: processesPortFor(
         'runtimes',
-        { environment: ['CLAUDE_CONFIG_DIR'] },
+        { environment: [tool.home] },
         ownFolderSpellings,
         hostProcessTable({ platform: process.platform, uid, self: process.pid, parent: process.ppid }),
       ),
@@ -92,7 +106,7 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
       sleep: async (ms: number) => await Bun.sleep(ms),
     } as never,
     () => REAL_KITS,
-    () => ['claude'],
+    () => [harness],
   );
   /** Held open between a publish's look and its write. */
   const looked: WindowsAt[] = [];
@@ -119,14 +133,14 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
         version: 1,
         credentials: {
           mine: {
-            harness: 'claude',
+            harness,
             store: 'host',
             ...(state.address === undefined ? {} : { address: state.address }),
           },
         },
         components: {
-          settings: { own: { harness: 'claude', document: state.settings } },
-          modelSets: { models: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
+          settings: { own: { harness, document: state.settings } },
+          modelSets: { models: { models: [tool.model], default: tool.model } },
         },
         profiles: { default: { layers: ['settings/own', 'modelSets/models'] } },
         runtimes: { work: { credential: 'mine', profile: 'default' } },
@@ -158,7 +172,8 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
       defaultHomeDirectories: [path.join(world.person, '.claude'), path.join(world.person, '.codex')],
     },
     kits: () => REAL_KITS,
-    locate: (harness: string) => (harness === 'claude' ? claude : undefined),
+    hostCodexHome: path.join(world.person, '.codex'),
+    locate: (asked: string) => (asked === harness ? claude : undefined),
     claudeStatusline: () => "'fy' statusline",
     fyCommand: fy,
     signInKinds: async () => state.kinds as never,
@@ -168,7 +183,7 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
   const publish = async () => await service.publishFromFiles();
   await publish();
   const [home] = (await readdir(path.join(world.fleet, 'homes'))).map(name => path.join(world.fleet, 'homes', name));
-  const file = path.join(home as string, 'settings.json');
+  const file = path.join(home as string, tool.settings);
   const wrapper = path.join(world.fleet, 'bin', 'work');
 
   /** Answers the launch files that ask, as the daemon does: at once and side by side. */
@@ -213,9 +228,7 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
   const opened = async () =>
     ((await text(log)) ?? '').split('\n').flatMap(line => {
       const [pid = '', carried = '', found = ''] = line.split('|');
-      return pid === ''
-        ? []
-        : [{ pid: Number(pid), carried, place: JSON.parse(found).env?.ANTHROPIC_BASE_URL as string | undefined }];
+      return pid === '' ? [] : [{ pid: Number(pid), carried, place: placeIn(found) }];
     });
   return {
     state,
@@ -247,7 +260,7 @@ read -r code < '${asks}'/answer-$5; tail -n +2 '${asks}'/answer-$5 >&2; rm '${as
     silence: () => {
       answering = false;
     },
-    place: async () => JSON.parse(await readFile(file, 'utf8')).env?.ANTHROPIC_BASE_URL as string | undefined,
+    place: async () => placeIn(await readFile(file, 'utf8')),
     /** Holds every launch file at one moment: before it looks for the mark, or right after it found none. */
     hold: async (when: 'before the look' | 'after the look') => {
       const wait = `while [ -e '${gate('launch')}' ]; do sleep 0.02; done`;
@@ -406,8 +419,7 @@ describe.skipIf(!linux)('a runtime started by hand while its address changes', (
   });
 
   it('should change nothing on the disk where nobody can tell, and go on where the store can be read again', async () => {
-    const keyed = { env: { ANTHROPIC_BASE_URL: ONE, ANTHROPIC_API_KEY: 'made-up' } };
-    const at = await computer(keyed, { mine: 'none' });
+    const at = await computer({ openai_base_url: ONE }, { mine: 'key' }, 'codex');
     expect(await at.place()).toBe(ONE);
     const before = await readFile(at.file, 'utf8');
     at.state.kinds = { mine: 'unclear' };
@@ -415,7 +427,7 @@ describe.skipIf(!linux)('a runtime started by hand while its address changes', (
     const { said } = await at.start().refused();
     expect(said).toContain('Ferretry cannot tell what login "mine" is signed in with');
     expect(await readFile(at.file, 'utf8')).toBe(before);
-    at.state.kinds = { mine: 'none' };
+    at.state.kinds = { mine: 'key' };
     const one = at.start();
     expect((await one.window()).place).toBe(ONE);
     await at.close(one.pid);

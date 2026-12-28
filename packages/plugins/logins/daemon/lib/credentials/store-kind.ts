@@ -62,8 +62,8 @@ export const kindOfStore = (harness: HarnessKind, material: CredentialMaterial):
  * A Claude store on a Mac, where the sign-in may lie in the keychain, which is never opened: `account` when the account file that belongs
  * to the store names one. `accountFile` is its text, and nothing when there is no such file.
  *
- * KNOWN: a person who deletes that file and is still signed in in the keychain reads as `none`. It matters in one case, an address with an
- * `ANTHROPIC_API_KEY` of its own, and only after a No to that key in the chat.
+ * KNOWN: a person who deletes that file and is still signed in in the keychain reads as `none`. It changes a word on the runtime's page
+ * and nothing else: beside a Claude login the same lines count, whatever its store holds.
  */
 export function keychainKind(fromFile: StoreKind, accountFile: string | undefined): StoreKind {
   if (fromFile !== 'none' || accountFile === undefined) return fromFile;

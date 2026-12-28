@@ -72,7 +72,7 @@ describe('where a launch’s login sends its key by itself', () => {
     for (const id of ['broken', 'not-heard-of'])
       expect(await launchStanding(sources(), { login: id }, rule)).toEqual({ place: 'unclear', login: id });
     expect(unclearSentence('work')).toBe(
-      'Ferretry cannot tell what login "work" is signed in with, and this profile sends it to another address. Put the address on the login, or sign in to it again.',
+      'Ferretry cannot tell what login "work" is signed in with, and this profile sends it to another address. Put the address on the login, or, if its sign-in file is damaged, sign in to it again.',
     );
   });
 

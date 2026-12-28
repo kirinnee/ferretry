@@ -69,7 +69,7 @@ describe('a launch file asks before it starts its tool', () => {
     for (const [over, reason] of [
       [
         { lines: 'doubt' },
-        'Ferretry cannot tell what login "mine" is signed in with, and this profile sends it to another address. Put the address on the login, or sign in to it again.',
+        'Ferretry cannot tell what login "mine" is signed in with, and this profile sends it to another address. Put the address on the login, or, if its sign-in file is damaged, sign in to it again.',
       ],
       [
         { lines: 'unread' },

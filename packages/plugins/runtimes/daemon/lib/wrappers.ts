@@ -311,6 +311,8 @@ export interface RuntimeWrapperInput {
   readonly secretsFile?: string | undefined;
   /** When this file has Ferretry settle the home's address and key lines before it starts the tool (`account/one-pair.ts`). */
   readonly settle?: SettleLaunch | undefined;
+  /** What of the profile this runtime does without, said at each start: the person would else meet the tool's own "not signed in". */
+  readonly notice?: string | undefined;
   /**
    * Why this runtime cannot launch at all, when it cannot (O4, G5). The wrapper then says so and exits
    * non-zero rather than starting a harness that is set up wrong.
@@ -472,6 +474,7 @@ export function renderRuntimeWrapperScript(input: RuntimeWrapperInput): string {
     ...(input.settle === undefined
       ? []
       : settleLines(input.name, homeEnvOf(input.harness, kit), input.configDirectory, input.settle)),
+    ...(input.notice === undefined ? [] : [`echo ${shellQuote(`ferretry: ${input.notice}`)} >&2`, '']),
     ...sourceSecretsLines(input.secretsFile),
     ...(environment.guards.length > 0 ? [...environment.guards, ''] : []),
     `export ${homeEnvOf(input.harness, kit)}=${shellPath(input.configDirectory)}`,

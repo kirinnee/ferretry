@@ -110,13 +110,26 @@ const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/u;
 /** What runs a script: then the script's own name stands among its first arguments. */
 const INTERPRETER = /^(?:node|nodejs|bun|deno|env|(?:ba|da|z|k|fi)?sh)(?:[-.\d]*)$/u;
 
-/** Whether one of the last `depth` names of a path holds one of these. A word with a space is a line of text, not a path. */
+/** What may stand behind a program's name in the name of its file: a version, the computer it was built for, the end of a script. */
+const AFTER_NAME =
+  /^(?:-code|-cli)?(?:[-_@]?v?\d[\w.+-]*|-(?:linux|darwin|win32|x86_64|x64|aarch64|arm64)[\w.-]*)?(?:\.(?:exe|[cm]?js))?$/u;
+
+/** A file or folder with a program's own name, whole: `claude`, `claude-code`, `codex-x86_64-unknown-linux-musl`, Nix's `.claude-wrapped`. */
+const isNamed = (part: string, named: readonly string[]): boolean =>
+  named.some(
+    name => part === `.${name}-wrapped` || (part.startsWith(name) && AFTER_NAME.test(part.slice(name.length))),
+  );
+
+/**
+ * Whether one of the last `depth` names of a path is one of these. A word with a space is a line of text, not a path. A helper beside a
+ * tool (`claude-mem/worker.js`, `.claude/server.js`) has a name of its own, and is not the tool.
+ */
 const names = (word: string, depth: number, named: readonly string[]): boolean =>
   !/\s/u.test(word) &&
   word
     .split('/')
     .slice(-depth)
-    .some(part => named.some(name => part.includes(name)));
+    .some(part => isNamed(part, named));
 
 /** Whether a command line is one of these programs: `claude`, `…/claude/versions/2.1`, `node …/claude-code/cli.js`. */
 export function isProgram([program = '', ...args]: readonly string[], named: readonly string[]): boolean {

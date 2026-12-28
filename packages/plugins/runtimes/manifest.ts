@@ -21,6 +21,7 @@ import {
   RuntimeStart,
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { audit, cap, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { ProfileSecrets, VaultPort } from '@ferretry/core-vault/contract';
 import {
@@ -76,7 +77,8 @@ export default definePlugin({
     vault: VaultPort,
   },
   // Optional (§2.4): the account picker shows each runtime's quota from Usage's feed. Usage off = the picker without quota.
-  uses: { usage: UsagePort },
+  // `asks`: the one notice about a profile's gateway key that is not used any more.
+  uses: { usage: UsagePort, asks: AsksPortV2 },
   // `runtimesHostMcp`: the server tables of the host's own two setup files, held by MCP alone (the port names its takers).
   provides: { runtimes: RuntimesPort, runtimesHostMcp: RuntimesHostMcpPort },
 
