@@ -122,7 +122,7 @@ export class GitChangeRead {
       const prefix = ((await git(['rev-parse', '--show-prefix'])) ?? '').replace(/\n$/u, '');
       const uncommitted = await this.editedSince(git, files, prefix, start);
       const begun = (await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) !== undefined;
-      const loose = counted ? { loose: await this.looseSizes(folder, prefix, uncommitted, begun) } : {};
+      const loose = counted ? await this.looseSizes(folder, prefix, uncommitted, begun, files, start) : {};
       if (!begun) return { kind: 'read', commits: [], files: [], uncommitted, ...loose, others: [] };
       const log = parseLog(
         (await git([
@@ -153,6 +153,9 @@ export class GitChangeRead {
         files: await this.sizes(git, commits),
         uncommitted,
         ...loose,
+        ...(loose.gone === undefined
+          ? {}
+          : { gone: [...(await this.deletedBy(git, commits, files, prefix)), ...loose.gone] }),
         others: named.length === 0 ? [] : own.filter(sha => !named.includes(sha)),
       };
     } catch (error) {
@@ -221,11 +224,18 @@ export class GitChangeRead {
     prefix: string,
     uncommitted: readonly string[],
     begun: boolean,
-  ): Promise<readonly ChangedFile[]> {
+    files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    start: number,
+  ): Promise<{ readonly loose?: readonly ChangedFile[]; readonly gone?: readonly string[] }> {
     const wanted = uncommitted.filter(path => !path.endsWith('/'));
-    const text = begun && wanted.length > 0 ? await this.git(folder, ['diff', ...SIZES, 'HEAD', '--']) : '';
+    const text = begun ? await this.git(folder, ['diff', ...SIZES, 'HEAD', '--']) : '';
     if (text === undefined) throw new NotNow('git could not count what is not committed');
-    const known = parseNumstat(text).filter(file => wanted.includes(file.path));
+    const seen = parseNumstat(text);
+    const known = seen.filter(file => wanted.includes(file.path));
+    const others = seen.filter(file => !wanted.includes(file.path) && file.path.startsWith(prefix));
+    const gone: ChangedFile[] = [];
+    for (const file of others.slice(0, MAX_UNCOMMITTED))
+      if (await this.deletedSince(files, file.path.slice(prefix.length), start)) gone.push(file);
     const fresh = wanted.filter(path => !known.some(file => file.path === path));
     const news: ChangedFile[] = [];
     for (const [at, path] of fresh.entries()) {
@@ -236,7 +246,40 @@ export class GitChangeRead {
           : undefined;
       news.push({ path, lines: own === undefined ? 0 : (parseNumstat(own.stdout)[0]?.lines ?? 0) });
     }
-    return [...known, ...news];
+    return { loose: [...known, ...gone, ...news], gone: gone.map(file => file.path) };
+  }
+
+  /** The files these commits deleted whole and nobody put back. A renamed one is not deleted. */
+  private async deletedBy(
+    git: (args: readonly string[]) => Promise<string | undefined>,
+    commits: readonly string[],
+    files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    prefix: string,
+  ): Promise<readonly string[]> {
+    if (commits.length === 0) return [];
+    const said = await git(['show', '--format=', '--name-only', '-z', '-M', '--diff-filter=D', ...commits, '--']);
+    const gone: string[] = [];
+    for (const path of new Set((said ?? '').split(NUL).map(each => each.replace(/^\n+/u, '')))) {
+      if (path === '' || !path.startsWith(prefix)) continue;
+      const at = files.resolve(path.slice(prefix.length));
+      if (!at.ok || (await files.lstat(at.value).catch(() => undefined)) === undefined) gone.push(path);
+    }
+    return gone;
+  }
+
+  /** A deleted file has no time of its own: its folder has, for that changed when the file went. A folder that is gone too counts. */
+  private async deletedSince(
+    files: Pick<RootHandle, 'resolve' | 'lstat'>,
+    path: string,
+    start: number,
+  ): Promise<boolean> {
+    const leafOf = async (each: string) => {
+      const at = files.resolve(each);
+      return at.ok ? await files.lstat(at.value).catch(() => undefined) : undefined;
+    };
+    if ((await leafOf(path)) !== undefined) return false;
+    const folder = await leafOf(path.split('/').slice(0, -1).join('/') || '.');
+    return folder === undefined || Math.floor(Date.parse(folder.modified as string) / 1000) >= start;
   }
 
   /** The files that are in no commit and were written since `start`; one outside the ferret's own folder has no time to look at. */

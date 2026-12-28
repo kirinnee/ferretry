@@ -120,6 +120,42 @@ describe('the real change of a folder since a task began', () => {
     ]);
   });
 
+  test('counts a file that was deleted since and is not committed, and never one that was gone before', async () => {
+    const world = await folderWith();
+    await world.write('kept/a.ts', 'a\nb\n', BEFORE);
+    await world.write('old/b.ts', 'a\n', BEFORE);
+    await world.write('old/c.ts', 'a\n', BEFORE);
+    await world.write('all/d.ts', 'a\nb\nc\n', BEFORE);
+    await world.commit(BEFORE, 'more files');
+    await rm(join(world.folder, 'kept/a.ts'));
+    await utimes(join(world.folder, 'kept'), new Date(AFTER), new Date(AFTER));
+    await rm(join(world.folder, 'old/b.ts'));
+    await utimes(join(world.folder, 'old'), new Date(BEFORE), new Date(BEFORE));
+    await rm(join(world.folder, 'all'), { recursive: true });
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect([...(change.loose ?? [])].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: 'all/d.ts', lines: 3 },
+      { path: 'kept/a.ts', lines: 2 },
+    ]);
+    expect([...(change.gone ?? [])].sort()).toEqual(['all/d.ts', 'kept/a.ts']);
+  });
+
+  test('names a file its commits deleted, and none that was renamed or put back', async () => {
+    const world = await folderWith();
+    for (const name of ['gone', 'moved', 'back']) await world.write(`src/${name}.ts`, `${name}\n`.repeat(9), BEFORE);
+    await world.commit(BEFORE, 'more files');
+    await rm(join(world.folder, 'src/gone.ts'));
+    await rm(join(world.folder, 'src/back.ts'));
+    await rename(join(world.folder, 'src/moved.ts'), join(world.folder, 'src/new-place.ts'));
+    await world.commit(AFTER, 'away with them');
+    await world.write('src/back.ts', 'back\n');
+    await world.commit(AFTER, 'and back');
+    const change = await world.read([], true);
+    if (change.kind !== 'read') throw new Error(change.kind);
+    expect(change.gone).toEqual(['src/gone.ts']);
+  });
+
   test('counts new files in a repository with no commit yet, and names every one of very many', async () => {
     const world = await folderWith({ first: false });
     for (let at = 0; at < 22; at += 1) await world.write(`src/f${String(at).padStart(2, '0')}.ts`, 'a\n');

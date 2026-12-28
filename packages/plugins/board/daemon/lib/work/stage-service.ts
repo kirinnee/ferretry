@@ -310,7 +310,11 @@ export class WorkService {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
       }
-      const judged = recordOf(ready, given, isTinyAtWork(ready));
+      const judged = recordOf(
+        ready,
+        given,
+        isTinyAtWork(ready) ? { loops: this.ports.loops?.asked() === true } : undefined,
+      );
       if (!judged.ok) throw refusal(judged.error);
       const record = judged.value;
       const back = backToTriage(ready, record, request.loop?.answer === 'yes');

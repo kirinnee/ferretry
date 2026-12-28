@@ -33,8 +33,8 @@ const unknownFirst = (task: Pick<Task, 'id'>, given: GivenTriage): string =>
   `${formatTaskRef(task)} has something unknown that blocks it, so it is a Discovery first: run \`fy task triage ${task.id} --kind discovery --size ${given.size} --risk ${given.risk.level}${given.risk.tags.map(tag => ` --tag ${tag}`).join('')}\`, find the answer, then \`fy task answer ${task.id} --text "<the answer>" --next "<kind> | <title> | <what it changes>"\` ends it and makes the next tasks.`;
 
 /** The same for a tiny task at work: it changes something already, so it stays what it is, and what nobody knows goes before the owner in its plan. */
-const unknownAtWork = (task: Pick<Task, 'id' | 'work'>): string =>
-  `${formatTaskRef(task)} is at work as a tiny task and changed something already, so it does not become a Discovery. With something unknown in it, it is not tiny: run \`fy task triage ${task.id} --kind ${task.work.kind} --size small --risk low\` and write what you do not know into its plan`;
+const unknownAtWork = (task: Pick<Task, 'id' | 'work'>, { risk }: GivenTriage, loops: boolean): string =>
+  `${formatTaskRef(task)} is at work as a tiny task and changed something already, so it does not become a Discovery. With something unknown in it, it is not tiny: run \`fy task triage ${task.id} --kind ${task.work.kind} --size small --risk ${risk.level}${risk.tags.map(tag => ` --tag ${tag}`).join('')}${loops && task.work.kind === 'make' ? ' --loop <yes|no> --loop-why "<one line>"' : ''}\` and write what you do not know into its plan`;
 
 /** The record with what the answers leave open filled in, so that it tells one story: the question is the blocking unknown, and an inquiry is named. */
 const filled = (task: Pick<Task, 'title'>, given: GivenTriage): GivenTriage => {
@@ -64,14 +64,14 @@ const filled = (task: Pick<Task, 'title'>, given: GivenTriage): GivenTriage => {
 export const recordOf = (
   task: Pick<Task, 'id' | 'title' | 'work'>,
   given: GivenTriage,
-  /** It is at work because its triage called it tiny (`outgrown.ts`). */
-  tinyAtWork = false,
+  /** It is at work because its triage called it tiny (`outgrown.ts`); `loops`: loop or no loop is asked at a triage here. */
+  tinyAtWork?: { readonly loops: boolean },
 ): BoardResult<TriageRecord, WorkRefusal> => {
   const route = task.work.origin?.kind;
   const discovery = given.kind === 'find-out' || route === 'scoping';
   const harmFirst = given.emergency || route === 'mitigation';
-  if (tinyAtWork && !harmFirst && (discovery || hasUnknown(given)))
-    return boardErr({ code: 'invalid', message: unknownAtWork(task) });
+  if (tinyAtWork !== undefined && !harmFirst && (discovery || hasUnknown(given)))
+    return boardErr({ code: 'invalid', message: unknownAtWork(task, given, tinyAtWork.loops) });
   if (!discovery && !harmFirst && hasUnknown(given))
     return boardErr({ code: 'invalid', message: unknownFirst(task, given) });
   const parsed = TriageRecordSchema.safeParse(discovery || harmFirst ? filled(task, given) : given);
