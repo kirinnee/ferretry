@@ -53,7 +53,7 @@ const PRICES = [
 ];
 
 /** One request of 1,200 input and 400 output tokens ($0.0096), written as `lines` lines, `written` tokens into the 5-minute cache. */
-const transcript = (lines: number, written: number): Uint8Array =>
+const transcript = (lines: number, written: number, model = MODEL, more: readonly object[] = []): Uint8Array =>
   new TextEncoder().encode(
     `${[
       {
@@ -70,7 +70,7 @@ const transcript = (lines: number, written: number): Uint8Array =>
         timestamp: at(2 + line),
         message: {
           id: 'one-request',
-          model: MODEL,
+          model,
           role: 'assistant',
           type: 'message',
           content: [{ type: 'text', text: 'Invented reply.' }],
@@ -83,10 +83,14 @@ const transcript = (lines: number, written: number): Uint8Array =>
           },
         },
       })),
+      ...more,
     ]
       .map(record => JSON.stringify(record))
       .join('\n')}\n`,
   );
+
+/** What the last reading could not say (`SpentToday.doubt`). */
+let doubt: Awaited<ReturnType<UsageSpend['spent']>>['doubt'];
 
 /** What Board reads as spent today, on the machine and in the project, after one ferret with this transcript ended. */
 const spentAfter = async (bytes: Uint8Array) => {
@@ -123,6 +127,7 @@ const spentAfter = async (bytes: Uint8Array) => {
     });
     const spent = await spend.spent({ machine: true, projects: ['p' as never] });
     expect(spent.unread).toEqual({ machine: false, projects: new Set() });
+    doubt = spent.doubt;
     return { machine: spent.machineMicros ?? 0, project: spent.byProjectMicros.get('p') ?? 0 };
   } finally {
     await host.stop();
@@ -149,6 +154,41 @@ describe('the day limit after a Claude ferret ended', () => {
     const spent = await spentAfter(transcript(2, 0));
     expect(spent).toEqual({ machine: 9_600, project: 9_600 });
     expect(starts(spent.machine, 12_000)).toBe(true);
+  });
+
+  test('a model with no price is not free: Board hears which ferret nobody can price, on the machine and in the project', async () => {
+    expect(await spentAfter(transcript(1, 0, 'invented-model'))).toEqual({ machine: 0, project: 0 });
+    const unknown = { noPrice: 1, named: [{ ferret: 'ended', model: 'invented-model' }], uncertain: 0 };
+    expect(doubt).toEqual({ machine: unknown, projects: new Map([['p', unknown]]) });
+    await spentAfter(transcript(1, 0));
+    expect(doubt).toBeUndefined();
+  });
+
+  test('a request whose count cannot be read leaves no most: that ferret is asked about, never bounded by the tokens it has', async () => {
+    const damaged = {
+      ...{ type: 'assistant', uuid: 'a-damaged', sessionId: 's', timestamp: at(30) },
+      message: {
+        ...{ id: 'another-request', model: MODEL, role: 'assistant', type: 'message' },
+        content: [{ type: 'text', text: 'Invented reply.' }],
+        usage: { input_tokens: 'many', output_tokens: 400, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    };
+    expect(await spentAfter(transcript(1, 0, MODEL, [damaged]))).toEqual({ machine: 9_600, project: 9_600 });
+    expect(doubt?.machine).toEqual({ noPrice: 1, named: [{ ferret: 'ended', model: MODEL }], uncertain: 0 });
+  });
+
+  test('a cache write with no split of its lifetime is bounded: it counts at the dearer one and nobody is asked', async () => {
+    const unsplit = {
+      ...{ type: 'assistant', uuid: 'a-unsplit', sessionId: 's', timestamp: at(30) },
+      message: {
+        ...{ id: 'another-request', model: MODEL, role: 'assistant', type: 'message' },
+        content: [{ type: 'text', text: 'Invented reply.' }],
+        usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 1_000 },
+      },
+    };
+    // $0.0096 is known; the 1,000 written tokens cost at most $0.006 (the one-hour price).
+    expect(await spentAfter(transcript(1, 0, MODEL, [unsplit]))).toEqual({ machine: 15_600, project: 15_600 });
+    expect(doubt?.machine).toEqual({ noPrice: 0, named: [], uncertain: 1 });
   });
 
   test('a cache write is spent at the price of its lifetime, never $0: the task waits once the limit is reached', async () => {

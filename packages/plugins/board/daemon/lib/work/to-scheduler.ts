@@ -55,7 +55,20 @@ export interface SpentToday {
   readonly byProjectMicros: ReadonlyMap<string, number>;
   /** The scopes a read was asked for and could not answer, each on its own; absent when every scope asked was read. */
   readonly unread?: { readonly machine: boolean; readonly projects: ReadonlySet<string> };
+  /** What is not exact in the figures above, by scope; a scope with nothing to say is absent. */
+  readonly doubt?: { readonly machine?: SpendDoubt; readonly projects: ReadonlyMap<string, SpendDoubt> };
 }
+
+/** What a scope's figure cannot say: the ferrets nobody can price, and how many stand in it at the most they can have cost. */
+export interface SpendDoubt {
+  readonly noPrice: number;
+  /** The first of the ferrets with no known price. */
+  readonly named: readonly { readonly ferret: string; readonly model?: string }[];
+  readonly uncertain: number;
+}
+
+const doubtOf = (doubt: SpendDoubt | undefined) =>
+  doubt === undefined ? {} : { noPriceToday: doubt.noPrice, uncertainToday: doubt.uncertain };
 
 /** Every fact besides the tasks that the mapping reads. */
 export interface PlanFacts {
@@ -338,6 +351,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
                       facts,
                       facts.holdings.filter(row => row.project === project),
                     ),
+                  ...doubtOf(facts.spent.doubt?.projects.get(project)),
                 }),
           },
         ];
@@ -350,6 +364,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
         : {
             usdPerDayMicros: toMicros(work.capacity.machine.usdPerDay),
             spentMicrosToday: (facts.spent.machineMicros ?? 0) + liveCost(facts, facts.holdings),
+            ...doubtOf(facts.spent.doubt?.machine),
           }),
     },
     running,

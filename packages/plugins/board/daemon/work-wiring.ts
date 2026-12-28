@@ -33,6 +33,7 @@ import { startAuthorityRefusal } from './lib/work/start-authority.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 import { isWorkTask } from './lib/work/to-scheduler.ts';
+import type { DayLimitWiring } from './day-limit-wiring.ts';
 import { leadReader } from './topic-of.ts';
 
 export interface WorkPlannerNeeds {
@@ -47,6 +48,8 @@ export interface WorkPlannerNeeds {
   readonly course: () => readonly TaskCourse[];
   /** The IANA zone the owner's spend day is read in. */
   readonly zone: string;
+  /** What the owner says about a limit that cannot be checked. Absent: nobody is asked and nothing starts under it. */
+  readonly dayLimit?: Pick<DayLimitWiring, 'goesOn' | 'look'>;
 }
 
 /** What the dispatcher needs besides what the planner does: the Ferrets calls that start, stop and resume, and the words to a ferret. */
@@ -216,6 +219,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
         zone: needs.zone,
       }).spent(scopes);
     },
+    ...(needs.dayLimit === undefined ? {} : { goesOn: needs.dayLimit.goesOn }),
     work: () => needs.config()?.work ?? DEFAULT_WORK_CONFIG,
     write: async (id, decide, guard) => await needs.store.write(id, decide, undefined, undefined, guard),
   });
@@ -291,5 +295,5 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     diagnostics,
     bin: dispatch.bin,
   });
-  return new WorkPlanJob(deadlines, planner, reconciler);
+  return new WorkPlanJob(deadlines, planner, reconciler, needs.dayLimit);
 };

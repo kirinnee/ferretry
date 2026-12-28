@@ -288,6 +288,12 @@ export const AnalyticsRawSessionSchema = z.object({
    */
   atLeast: z.boolean().optional(),
   /**
+   * `true` beside `atLeast` when some of the session's TOKENS may be missing too (a record that could not be read, an earlier
+   * conversation not counted, more spent after the row was made), so nobody can say what it cost at most. Absent when every token is
+   * there and only the price of some is in doubt, on an exact row, and from a daemon older than the field.
+   */
+  lacksTokens: z.boolean().optional(),
+  /**
    * The model of this session that has no price: beside `atLeast` the one whose part the dollars leave out, with no cost at all the one
    * `costGap` speaks of. Absent when every model has a price, when the gap is not a missing price, and from an older daemon.
    */

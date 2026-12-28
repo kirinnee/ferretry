@@ -746,7 +746,7 @@ export default implementDaemon(manifest, {
             ),
           spentToday: async request => {
             const read = ingestion.read();
-            return spentToday(read.rows, request, read.now);
+            return spentToday(read.rows, request, read.now, row => ingestion.highestCostOf(row));
           },
           sessionSpend: context.sessionSpend,
           pricing: async () => await pricing.view(),

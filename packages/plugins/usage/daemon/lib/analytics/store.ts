@@ -70,9 +70,18 @@ const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
  */
 const FLOOR_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}f:`;
 
+/**
+ * The third stamp: a floor whose TOKENS are all there, so only their price is in doubt (a cache write with no split by lifetime). What the
+ * session can have cost at most is then known. A floor with the second stamp alone says nothing about its tokens: some may be missing. It
+ * STARTS with the second stamp, so a build from before it still reads such a row as a floor of the current rules.
+ */
+const WHOLE_TOKENS_FLOOR_PREFIX = `${FLOOR_RULES_PREFIX}w:`;
+/** The longer one first: it starts with the other. */
+const FLOOR_PREFIXES = [WHOLE_TOKENS_FLOOR_PREFIX, FLOOR_RULES_PREFIX] as const;
+
 /** Whether a stored signature was built under the current counting rules (a bare hash and a carried one were not). */
 export function isCurrentRulesSignature(signature: string): boolean {
-  return signature.startsWith(CURRENT_RULES_PREFIX) || signature.startsWith(FLOOR_RULES_PREFIX);
+  return signature.startsWith(CURRENT_RULES_PREFIX) || isFloorSignature(signature);
 }
 
 /** Whether a stored row's figures are a floor ("at least"). */
@@ -80,20 +89,25 @@ export function isFloorSignature(signature: string): boolean {
   return signature.startsWith(FLOOR_RULES_PREFIX);
 }
 
-/** The signature of a row whose figures are a floor: the pass's own signature with the second stamp. */
-export function floorSignature(signature: string): string {
+/** Whether a floor row may lack tokens, not only the price of some. */
+export function lacksTokensSignature(signature: string): boolean {
+  return isFloorSignature(signature) && !signature.startsWith(WHOLE_TOKENS_FLOOR_PREFIX);
+}
+
+/** The signature of a row whose figures are a floor: the pass's own signature with the second stamp, or the third when every token is there. */
+export function floorSignature(signature: string, wholeTokens = false): string {
   return signature.startsWith(CURRENT_RULES_PREFIX)
-    ? `${FLOOR_RULES_PREFIX}${signature.slice(CURRENT_RULES_PREFIX.length)}`
+    ? `${wholeTokens ? WHOLE_TOKENS_FLOOR_PREFIX : FLOOR_RULES_PREFIX}${signature.slice(CURRENT_RULES_PREFIX.length)}`
     : signature;
 }
 
 /** Whether two signatures name the same pass: a floor row stands for the same inputs as its unstamped signature. */
 export function sameSignature(a: string | undefined, b: string): boolean {
   if (a === undefined) return false;
-  const plain = (signature: string): string =>
-    signature.startsWith(FLOOR_RULES_PREFIX)
-      ? `${CURRENT_RULES_PREFIX}${signature.slice(FLOOR_RULES_PREFIX.length)}`
-      : signature;
+  const plain = (signature: string): string => {
+    const stamp = FLOOR_PREFIXES.find(prefix => signature.startsWith(prefix));
+    return stamp === undefined ? signature : `${CURRENT_RULES_PREFIX}${signature.slice(stamp.length)}`;
+  };
   return plain(a) === plain(b);
 }
 

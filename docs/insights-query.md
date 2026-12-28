@@ -514,7 +514,10 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   nothing; a row with no price at all stays unknown), and its prompt count is left to the ferret's own send counter. The row is stamped
   `r2f:` instead of `r2:` (the same free-text signature: no column, no table, no version moves; a build before it reads `r2f:` as a
   signature it does not know and reads the session again).
+  A floor whose **tokens are all there** and only the price of some is in doubt (a cache write with no split by lifetime) is stamped `r2f:w:`.
 - `results[].atLeast: true` (raw rows): this row's figures are a floor. Absent on an exact row.
+- `results[].lacksTokens: true` (raw rows), beside `atLeast`: some of the tokens may be missing too (a record that could not be read, an earlier
+  conversation, more spent after the row was made), so nobody can say what the session cost at most. A floor stamped before this field has it.
 - `results[].unpricedModel` (raw rows): the model of the session that has no price. Beside `atLeast` the dollars leave its part out and the
   page says so with its name; a session none of whose models has a price has no cost at all, never "at least $0". It is kept in the
   row's stored pricing decision, which was empty for such a row, so no column moved.
@@ -522,7 +525,10 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   be read now, or a model of theirs has no price any more). They keep the older count, so they do not wait any more. Zero when none; absent from an older daemon.
 - `scope.atLeast`: how many of the **matched** sessions are such rows. In a group they are counted in `costFloors` as
   `counted_at_least`, beside the price's own reasons, so a client prints one "≥" and one sentence for both (`costFloorReason`). Zero when none; absent from a daemon older than the field. Summed across machines when every machine reports it.
-- **Open:** other readers of a finished row (the Board's `spentToday`, the quota spend and the pack medians) take a floor row's dollars as
+- **The Board's day limit** reads `spentToday`: a floor whose tokens are all there counts at the most it can be (every token at the dearest price its model
+  had, `highest-cost.ts`), and a session nobody can bound (`lacksTokens`, a model with no price, an older count) is named as one with no known price
+  (docs/board.md, "A cost nobody knows").
+- **Open:** other readers of a finished row (the quota spend and the pack medians) take a floor row's dollars as
   exact; they are better than nothing but do not say "at least" yet.
 - **Open:** archived ferrets are not priced again after a price edit (the old price stays, as before this change). A ferret that was resumed
   after its row was kept says "at least" from the daemon's memory only, so after a restart an archived one shows the kept figure alone.
