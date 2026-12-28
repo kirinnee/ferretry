@@ -17,8 +17,9 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
 
 ### Items
 
-- One thing, one item (dependent things: one `form`): before a new one, close or join what is settled (a Got it they have not pressed is not). New: `fy agenda add --file f`:
+- One thing, one item (dependent things: one `form`): before a new one, close or join what is settled (a Got it they have not pressed is not). New, in one command:
   ```text
+  fy agenda add --file - <<'E'
   type: got-it
   title: "The bus to the museum"
   about: "How the bus goes to the museum."
@@ -26,6 +27,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   need: "Press Got it."
   tabs: not-needed
   after: "Nothing more."
+  E
   ```
 - There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Unchanged, still true: `--still-true about,need`.
 - The file: every field above (`about`, `where`, `need`, `tabs`: or `not-needed`), `tabs: [{id, title, body}]`, `after` (what follows their reply), and by its type:
