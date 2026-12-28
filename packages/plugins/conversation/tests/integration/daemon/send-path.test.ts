@@ -2226,15 +2226,17 @@ describe('an answer through the real mailbox is typed once, and only when it was
     });
 
   for (const row of [
-    { fate: 'unaccounted', force: true, extra: { unaccountedReason: 'transcript_unreadable' } },
-    { fate: 'timed_out', force: false, extra: { unaccountedReason: 'not_delivered' } },
+    { fate: 'unaccounted', at: START, force: true, extra: { unaccountedReason: 'transcript_unreadable' } },
+    { fate: 'timed_out', at: START, force: false, extra: { unaccountedReason: 'not_delivered' } },
+    // Over a day old: never typed by itself any more, but a person may still ask for it.
+    { fate: 'timed_out', at: '2026-11-05T09:00:00Z', force: false, extra: { unaccountedReason: 'not_delivered' } },
   ] as const)
-    test(`"Send again" on what the Tail host left (${row.fate}) types it once under its own id, and its proof is the answer's`, async () => {
+    test(`"Send again" on what the Tail host left (${row.fate}, of ${row.at}) types it once under its own id, and its proof is the answer's`, async () => {
       const { host, ferrets, built, api, state, advance } = await conversation();
       const hook = hookOf(built);
       await new StateSendLedger(state, { now: () => START as Instant }).accept(F1, {
         sendId: 'deliver:an_12',
-        acceptedAt: START as Instant,
+        acceptedAt: row.at as Instant,
         acceptedTurn: 0,
         message: 'FIXTURE answer',
         path: 'direct',
