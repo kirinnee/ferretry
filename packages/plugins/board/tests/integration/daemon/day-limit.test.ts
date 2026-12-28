@@ -21,6 +21,7 @@ const MINUTE = 60_000;
 const LATE = new Date(2026, 10, 6, 23, 50).toISOString();
 const NOON = new Date(2026, 10, 6, 12, 0).toISOString();
 
+const LOST = '6f2c2f1e-0000-4000-8000-0000000000ff';
 const EXACT = { micros: 1_000_000, unpriced: 0 };
 const ONE = { micros: 1_000_000, unpriced: 1, noPrice: [{ session: 'amber', model: 'invented-1' }] };
 const TWO = {
@@ -51,7 +52,7 @@ class Launcher extends FakeFerrets {
 
 type Booted = Awaited<ReturnType<typeof boot>>;
 
-const world = async (options: { limit?: number; dispatch?: 'on' | 'off'; at?: string } = {}) => {
+const world = async (options: { limit?: number; dispatch?: 'on' | 'off'; at?: string; lost?: true } = {}) => {
   const clock: DrivenClock = fixedClock(options.at ?? NOON);
   const usage = { answer: ONE as SpentToday, down: false, asked: 0 };
   const ferrets = new Launcher();
@@ -75,7 +76,8 @@ const world = async (options: { limit?: number; dispatch?: 'on' | 'off'; at?: st
         },
         projects: {
           list: async () => [],
-          find: async () => ({ path: '/work/p' }),
+          // A project that was taken out of the list: its folder can never be looked up again.
+          find: async (id: string) => (id === LOST ? undefined : { path: '/work/p' }),
           settings: async () => undefined,
         },
       },
@@ -84,7 +86,10 @@ const world = async (options: { limit?: number; dispatch?: 'on' | 'off'; at?: st
           work: {
             dispatch: options.dispatch ?? 'on',
             minCostUsd: 0.5,
-            capacity: { machine: options.limit === undefined ? {} : { usdPerDay: options.limit } },
+            capacity: {
+              machine: options.limit === undefined ? {} : { usdPerDay: options.limit },
+              ...(options.lost === true ? { projects: { [LOST]: { usdPerDay: 5 } } } : {}),
+            },
           },
         },
       },
@@ -94,6 +99,7 @@ const world = async (options: { limit?: number; dispatch?: 'on' | 'off'; at?: st
     void (await base.store.write(task.id as TaskId, async () => ({ task, result: null })));
   await add(top());
   await add(child('F2'));
+  if (options.lost === true) await add({ ...top(), id: 'F8', projectId: LOST } as Task);
   await base.host.settle();
   const beat = async (after = 0): Promise<void> => {
     if (after > 0) await clock.advance(after);
@@ -125,6 +131,7 @@ const world = async (options: { limit?: number; dispatch?: 'on' | 'off'; at?: st
     plan: async () =>
       (await base.host.request('GET', '/v1/board/work/plan', { headers: as('owner') })).json<{
         noPrice?: { count: number };
+        spendUnread?: true;
         plan: { stalled: { card: string; code: string; why: string }[] };
       }>(),
     restart: async (): Promise<void> => {
@@ -303,6 +310,16 @@ describe('a day limit and a ferret with no known price', () => {
     await w.beat();
     expect(w.items()[0]?.state).toBe('open');
     expect(w.started()).toBe(0);
+  });
+
+  test('a project that can never be read again does not keep the owner from being asked about the machine', async () => {
+    const w = await world({ limit: 20, lost: true });
+    await asked(w);
+    expect((await w.plan()).spendUnread).toBe(true);
+    expect(w.items().map(item => item.state)).toEqual(['open']);
+    await w.press('go-on');
+    await w.beat();
+    expect(w.started()).toBe(1);
   });
 
   test('a cost known only as "at least" counts as the most it can be, asks nobody, and the task says so', async () => {

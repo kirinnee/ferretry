@@ -27,7 +27,7 @@ export interface SpentTodayRequest {
  * reads `unknown` must not treat the day as free.
  * `micros` is what is KNOWN to be spent, so it is a lower bound while either of these stands:
  * - `unpriced` counts the matched sessions whose cost nobody can bound: a model of theirs has no price, or some of their use could not be read.
- *   `noPrice` names the first of them. A session that was never asked anything cost nothing and is not one.
+ *   `noPrice` names the first of them. One that seems never to have been asked anything is counted too: nothing tells it from one that could not be read.
  * - `uncertain` counts the ones known only as "at least" whose HIGHEST possible cost can be stated; `highestMicros` is the day with each
  *   of them at that highest cost. Both are absent when every known cost is exact (`micros` is then the whole of it).
  */

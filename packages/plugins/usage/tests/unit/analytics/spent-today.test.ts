@@ -164,11 +164,17 @@ describe('what was spent today in some folders', () => {
     });
   });
 
-  it('should take a ferret that was never asked anything as free, and one that was as unknown', () => {
-    const silent = { equivalentApiCostUsdMicros: null, tokens: null, turns: 0, timeToFirstOutputMs: null };
-    should(beside(silent, null)).eql({ micros: 100, unpriced: 0 });
-    for (const asked of [{ turns: 1 }, { turns: null }, { timeToFirstOutputMs: 5 }])
-      should((beside({ ...silent, ...asked }, null) as { unpriced: number }).unpriced).equal(1);
+  it('should never take a ferret with no figures as free, whatever the reason and however few prompts were counted', () => {
+    // A prompt typed straight into the terminal is not counted, so "0 prompts" says nothing about what it cost.
+    const silent = { equivalentApiCostUsdMicros: null, tokens: null, timeToFirstOutputMs: null };
+    for (const costGap of [
+      'transcript_unreadable',
+      'transcript_unresolved',
+      'no_usage_evidence',
+      'ambiguous_token_accounting',
+    ])
+      for (const turns of [0, 1, null])
+        should((beside({ ...silent, costGap, turns }, null) as { unpriced: number }).unpriced).equal(1);
   });
 
   it('should name at most the bound and count them all', () => {

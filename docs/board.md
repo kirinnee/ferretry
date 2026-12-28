@@ -1969,7 +1969,8 @@ second owner of "the owner's day" that is not yet reconciled (the day is read in
 - **No known price** (a model with no price, several models in one uncertain ferret, or requests that may be missing: a use that could not be read, an earlier
   conversation, a count by the older rules): its tokens at the dearest price would not be the most either, so nobody can say how much, so the limit
   **cannot be checked**. The Board then starts nothing more **by itself** under that limit: a waiting task stalls with `1 ferret has no known price, so the
-spend limit cannot be checked today` (code `no-price`), and `fy board plan` says it too. A ferret that was never asked anything cost nothing and is not one.
+spend limit cannot be checked today` (code `no-price`), and `fy board plan` says it too. Nothing without
+  figures is taken as free, also not a ferret nobody seems to have written to: it cannot be told from one whose conversation could not be read.
 
 The owner is asked **once a day**, on the agenda, when a task waits only for that and the price has been missing for five minutes (a ferret that has just
 ended is often still being counted). The item names the first ferrets and their models. **"Go on for today"** starts the work again until midnight in the
@@ -1979,7 +1980,8 @@ restart neither forgets it nor asks again; an agenda that cannot be read is a no
 is over, and only then may it ask a second time the same day. **What the owner starts in person always starts**: that Start never comes past the plan. No limit set, or
 `work.dispatch: off`: nobody is asked and no task waits for it. The rule is `daemon/lib/work/day-limit.ts`.
 
-Declared: a row that was "at least" before this rule says nothing about its tokens, so it counts as no known price on the day of the update; and a ferret resumed after it was counted, whose conversation is then gone, is known to lack requests
+Declared: after a step back to a build from before this rule an open item of this kind stays open and its answer is refused; an app tab still open from before
+the update cannot read the plan until it is loaded again; a row that was "at least" before this rule says nothing about its tokens, so it counts as no known price on the day of the update; and a ferret resumed after it was counted, whose conversation is then gone, is known to lack requests
 only until the daemon restarts (docs/insights-query.md). A round that already runs starts its reviewers and fixers whatever the limit says, as it does when the limit is passed.
 
 **Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
