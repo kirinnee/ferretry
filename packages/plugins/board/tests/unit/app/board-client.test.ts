@@ -403,3 +403,78 @@ describe('the Work detail reads and the yes, through the port', () => {
     expect(client.calls[0]?.init.body).toEqual({ version: 3 });
   });
 });
+
+describe('a task’s design', () => {
+  const SHA = 'a'.repeat(64);
+  const VIEW = {
+    task: 'F1',
+    version: 3,
+    state: 'waits',
+    at: '2026-08-01T09:00:00.000Z',
+    pages: [{ id: 'rain', title: 'Rain', sha: SHA, bytes: 4 }],
+    pictures: [],
+    newest: 3,
+    inForce: null,
+    approver: 'owner',
+    canApprove: true,
+    reasons: [],
+  };
+  const READ = 'GET /v1/board/tasks/:taskId/design';
+
+  it('reads the version that counts, or the one asked for, and none where the task or the daemon has none', async () => {
+    const client = clientOf({ [READ]: { design: VIEW } });
+    expect((await clientBoardPort(client).designOf(laptop, 'F1' as never))?.version).toBe(3);
+    expect(client.calls[0]?.init).toEqual({ params: { taskId: 'F1' } });
+    await clientBoardPort(client).designOf(laptop, 'F1' as never, 2);
+    expect(client.calls[1]?.init.query).toEqual({ version: '2' });
+    expect(await clientBoardPort(clientOf({ [READ]: { design: null } })).designOf(laptop, 'F1' as never)).toBeNull();
+    expect(await clientBoardPort(clientOf({})).designOf(laptop, 'F1' as never)).toBeNull();
+  });
+
+  it('throws the daemon’s sentence when the design cannot be read, and its own for an answer it cannot read', async () => {
+    const damaged = clientOf({
+      [READ]: () => {
+        throw refusal(503, 'the designs of this machine are damaged', 'unavailable');
+      },
+    });
+    const why = async (client: ReturnType<typeof clientOf>) =>
+      await clientBoardPort(client)
+        .designOf(laptop, 'F1' as never)
+        .catch(reason => (reason instanceof BoardReadError ? reason.message : 'another error'));
+    expect(await why(damaged)).toBe('the designs of this machine are damaged');
+    expect(await why(clientOf({ [READ]: { design: { version: 'x' } } }))).toBe(
+      'the daemon answered with a design this app cannot read',
+    );
+  });
+
+  it('reads one part by its checksum', async () => {
+    const PART = 'GET /v1/board/tasks/:taskId/design/parts/:sha';
+    const client = clientOf({ [PART]: { kind: 'page', text: 'rain' } });
+    expect(await clientBoardPort(client).designPart(laptop, 'F1' as never, SHA)).toEqual({
+      kind: 'page',
+      text: 'rain',
+    });
+    expect(client.calls[0]?.init).toEqual({ params: { taskId: 'F1', sha: SHA } });
+    const odd = clientBoardPort(clientOf({ [PART]: { kind: 'film' } })).designPart(laptop, 'F1' as never, SHA);
+    expect(await odd.catch(reason => (reason as Error).message)).toBe(
+      'the daemon answered with a page this app cannot read',
+    );
+  });
+
+  it('posts the yes with the version that was read, and gives a refusal back as a value', async () => {
+    const YES = 'POST /v1/board/tasks/:taskId/design/approve';
+    const client = clientOf({ [YES]: { design: { ...VIEW, state: 'approved', canApprove: false } } });
+    expect((await clientBoardPort(client).approveDesign(laptop, 'F1' as never, 3)).ok).toBe(true);
+    expect(client.calls[0]?.init.body).toEqual({ version: 3 });
+    expect(client.calls[0]?.init.headers?.[REQUEST_ID_HEADER]).toBeDefined();
+    const refused = clientOf({
+      [YES]: () => {
+        throw refusal(409, 'F1 holds version 4, not 3: read it again', 'version-conflict');
+      },
+    });
+    const no = await clientBoardPort(refused).approveDesign(laptop, 'F1' as never, 3);
+    expect(no.ok ? '' : no.error.message).toBe('F1 holds version 4, not 3: read it again');
+    const odd = await clientBoardPort(clientOf({ [YES]: { nonsense: true } })).approveDesign(laptop, 'F1' as never, 3);
+    expect(odd.ok).toBe(false);
+  });
+});

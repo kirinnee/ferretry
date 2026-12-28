@@ -83,7 +83,7 @@ export function ApproveSpec({
   readonly version: number;
   /** Words beside the button: what the yes starts (the money sentence of a make task). */
   readonly note?: string;
-  readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
+  readonly onApprove: (version: number) => Promise<BoardResult<unknown, BoardWriteError>>;
   /**
    * Told the refusal's sentence (and `null` when a new press starts) INSTEAD of drawing it here: a host whose button can go away once the
    * state is read again (the Decisions row) keeps the sentence itself, so the owner still reads why.

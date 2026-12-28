@@ -1,5 +1,5 @@
 /**
- * THE DIALOG: the app's modal, centred by default or full-screen (`BottomSheet` slides up from the edge). Focus trap, Escape,
+ * THE DIALOG: the app's modal, centred by default, full-screen, or a panel from the left (`BottomSheet` slides up from the edge). Focus trap, Escape,
  * focus back to whatever opened it (all `useDialogFocus`), the page behind made `inert` while it is open, and ONE scroll
  * container, the body, that shows a scroll bar only when its content overflows (`dialog.css` owns the geometry).
  *
@@ -8,13 +8,14 @@
  * `ariaLabel`), a body and, optionally, a footer.
  */
 import { X } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useId, useRef } from 'react';
+import { type CSSProperties, type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackDismiss } from './hooks/use-back-dismiss.ts';
 import { useDialogBackground } from './hooks/use-dialog-background.ts';
 import { useDialogFocus } from './hooks/use-dialog-focus.ts';
 import { useScrimDismiss } from './hooks/use-scrim-dismiss.ts';
 import { cn } from './lib/class-names.ts';
+import { scrollerOf } from './lib/scroller-of.ts';
 
 interface DialogBase {
   readonly open: boolean;
@@ -24,8 +25,10 @@ interface DialogBase {
   readonly footer?: ReactNode;
   /** When given, the header carries a close button with these words. A dialog with a Cancel of its own leaves it out. */
   readonly closeLabel?: string;
-  /** Full-screen follows the visible viewport, including the on-screen keyboard. */
-  readonly variant?: 'centred' | 'fullscreen';
+  /** Full-screen follows the visible viewport, including the on-screen keyboard. `left`: a list that comes from the left edge of `within`. */
+  readonly variant?: 'centred' | 'fullscreen' | 'left';
+  /** For `left`: something in the view the panel belongs to. Where that view is a column of the screen the panel stands in it; on a phone it takes the screen's height. */
+  readonly within?: RefObject<HTMLElement | null>;
   /** False blocks incidental dismissal, including in-app Back. Real browser departures remain possible (see theme standard). */
   readonly dismissible?: boolean;
   /** `body` (default): the body scrolls. `content`: the body clips and a child owns the one scroller (a search box above a list). */
@@ -43,6 +46,32 @@ export type DialogProps = DialogBase &
     | { readonly title?: undefined; readonly ariaLabel: string }
   );
 
+/** The place of the view that holds `within` (the nearest ancestor that scrolls); `null` when that is as wide as the screen, or there is none. */
+interface Area {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+const areaOf = (within: HTMLElement | null): Area | null => {
+  const box = scrollerOf(within)?.getBoundingClientRect();
+  if (box === undefined || box.width === 0 || box.width >= window.innerWidth - 1) return null;
+  return { left: box.left, top: box.top, width: box.width, height: box.height };
+};
+
+/** That place while the panel is open, followed when the window changes. */
+function useArea(open: boolean, within: RefObject<HTMLElement | null> | undefined): Area | null {
+  const [area, setArea] = useState<Area | null>(null);
+  useLayoutEffect(() => {
+    if (!open || within === undefined) return undefined;
+    const read = (): void => setArea(areaOf(within.current));
+    read();
+    window.addEventListener('resize', read);
+    return () => window.removeEventListener('resize', read);
+  }, [open, within]);
+  return area;
+}
+
 export function Dialog({
   open,
   onClose,
@@ -52,6 +81,7 @@ export function Dialog({
   footer,
   closeLabel,
   variant = 'centred',
+  within,
   dismissible = true,
   scroller = 'body',
   width,
@@ -61,6 +91,7 @@ export function Dialog({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
+  const area = useArea(open && variant === 'left', within);
   const dismiss = () => {
     if (dismissible) onClose();
   };
@@ -68,10 +99,25 @@ export function Dialog({
   useDialogBackground(open, hostRef);
   const { onKeyDown } = useDialogFocus(open, panelRef, dismiss);
   const scrim = useScrimDismiss(dismiss);
-  useBackDismiss(open && variant === 'fullscreen', onClose, { dismissible });
+  useBackDismiss(open && variant !== 'centred', onClose, { dismissible });
   if (!open || typeof document === 'undefined') return null;
   return createPortal(
-    <div className={cn('fy-dialog kt-overlay', zIndexClass)} data-variant={variant} ref={hostRef}>
+    <div
+      className={cn('fy-dialog kt-overlay', zIndexClass)}
+      data-area={area === null ? undefined : ''}
+      data-variant={variant}
+      ref={hostRef}
+      style={
+        area === null
+          ? undefined
+          : ({
+              '--area-left': `${area.left}px`,
+              '--area-top': `${area.top}px`,
+              '--area-width': `${area.width}px`,
+              '--area-height': `${area.height}px`,
+            } as CSSProperties)
+      }
+    >
       <div aria-hidden="true" className="fy-dialog__scrim" {...scrim} />
       <div
         aria-label={title === undefined ? ariaLabel : undefined}
