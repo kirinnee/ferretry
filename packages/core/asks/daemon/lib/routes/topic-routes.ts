@@ -312,10 +312,14 @@ export function topicRoutes(
     }),
     'POST /v1/agendas/:id/answer': guarded(async call => {
       const body = await parseBody(call.request, AgendaReplyInputSchema);
-      const { until } = await service.answerAgenda('asks', pathId(call) as never, body, {
-        requestId: requestIdOf(call),
-        by: actorId(call),
-      });
+      const { until } = await service.answerAgenda(
+        'asks',
+        pathId(call) as never,
+        body,
+        { requestId: requestIdOf(call), by: actorId(call) },
+        // By what the call IS, never by its name.
+        { inChat: call.credential?.tokenClass === 'connector' },
+      );
       return jsonResponse({ answered: true, ...(until === undefined ? {} : { until }) });
     }),
   } as const;

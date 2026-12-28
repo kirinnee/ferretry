@@ -3,7 +3,7 @@
  * item's own page and for the chat, so the two never disagree about what is safe to press away from the item's words.
  */
 
-import { isRightQuestion } from '@ferretry/core-asks/contract/v2';
+import { answeredInChat } from '@ferretry/core-asks/contract/v2';
 import type { AskFull, AskRow } from '../../contract/index.ts';
 import { type AgendaRound, roundMatch } from './agenda-round.ts';
 import { asksForWords } from './change-words.ts';
@@ -51,13 +51,6 @@ export const plainAnswers = ({
   !choices.some(choice => asksForWords(subject, choice.key));
 
 /**
- * Whether an item may be answered in its ferret's chat WITHOUT being opened: only what the ferret asks for itself. What a part of the program asks
- * (a merge, a GitHub command, a held setting, a Request) and what gives a right (Asks' own list) is read in its item first.
- */
-export const answeredInChat = (ask: Pick<AskFull, 'raisedBy' | 'raiser' | 'raiseKey' | 'request'>): boolean =>
-  ask.raisedBy === 'agent' && ask.request === undefined && !isRightQuestion(ask);
-
-/**
  * Whether an item's own tabs may DRAW a diagram, a chart or an inline picture: only an item a ferret raised for itself, with no Request on its
  * round and no right it gives. In an item of the program ("Approve the spec") the tab's words are what the person says yes to, so a code block
  * stays the code it is. `request` is the round's, which is what the item asks now.
@@ -83,7 +76,7 @@ const HEAVY: readonly RegExp[] = [
 /**
  * Whether what is written about an answer says that it costs money, deletes something or goes public: the chat shows only the
  * label, so such a question is answered in its item, where that is read. IT READS WORDS, so it can only take answers off a chat, never put one there,
- * and a consequence in other words is missed; what gives a right is never left to it (`answeredInChat`).
+ * and a consequence in other words is missed; what gives a right is never left to it (`answeredInChat` in Asks).
  */
 export const saysHeavy = (details: readonly (string | undefined)[]): boolean =>
   details.some(detail => detail !== undefined && HEAVY.some(words => words.test(detail)));
