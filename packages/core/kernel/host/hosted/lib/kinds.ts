@@ -33,6 +33,14 @@ export interface HostedKind {
    * its `stop` answer `busy` (docs/process-bus.md "Lanes").
    */
   readonly lanes: Readonly<Record<string, number>>;
+  /** Present: the process runs only while it is used (`on-demand.ts`). Absent: from boot until the daemon stops. */
+  readonly onDemand?: OnDemandTimes;
+}
+
+/** How long a process that runs only while used stays without a call, and how long a call waits for its start. */
+export interface OnDemandTimes {
+  readonly idleMs: number;
+  readonly startMs: number;
 }
 
 /**
@@ -55,17 +63,22 @@ export const TAILS: HostedKind = {
   lanes: { translate: 5, send: 5, approval: 2, mcp: 3, stop: 4 },
 };
 
-/** The Work host: nothing runs in it yet, so its numbers are guesses (G) until something does. */
+/**
+ * The Work host: a project's file list. Memory: 300 MB at most over ten lists of about 100,000 files, 147 MB five seconds later (M,
+ * a bare program); the limits leave room for several such projects (G). A start takes 0.1-0.4 s (M), so a call waits a few seconds
+ * for one on a busy machine (G) and the idle time (G) only has to outlast a person who looks for one file after another.
+ */
 const WORK: HostedKind = {
   kind: 'work' as ProcessKind,
   word: 'work',
   slice: 'work',
-  memoryHighBytes: GIB,
-  memoryMaxBytes: Math.round(1.5 * GIB),
+  memoryHighBytes: 768 * MIB,
+  memoryMaxBytes: GIB,
   tasksMax: 512,
-  cpuWeight: 100,
+  cpuWeight: 50,
   heartbeat: { heartbeatMs: BUS_LIMITS.heartbeatMs, missedBeats: BUS_LIMITS.missedBeats },
-  lanes: {},
+  lanes: { default: 8, stop: 4 },
+  onDemand: { idleMs: 3 * 60_000, startMs: 5_000 },
 };
 
 export const HOSTED_KINDS: readonly HostedKind[] = Object.freeze([TAILS, WORK]);
