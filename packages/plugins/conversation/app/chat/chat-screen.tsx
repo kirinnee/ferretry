@@ -20,7 +20,14 @@
  *     "Updating…" over it; the shell has no session cache, so the chat opens on "Opening…" until the first read.
  */
 
-import { isCarrierOutage, useChatScrollSlot, useDaemonControls, useDeviceSync, useOptionalRouter } from '@ferretry/app';
+import {
+  isCarrierOutage,
+  useChatScrollSlot,
+  useDaemonControls,
+  useDeviceSync,
+  useNothingHere,
+  useOptionalRouter,
+} from '@ferretry/app';
 import { cn, StaleMark, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
@@ -55,6 +62,7 @@ import { queueWatcher, sendCanceller, sendRetrier, sendSubmitter } from './chat-
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
+import { itemBoxKey, useItemBox } from './item-box.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { startChatCompanions, type ChatCompanionControl } from './chat-companions.ts';
@@ -138,6 +146,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   /** The ferret's durable queue — the first ticks of a message, before the ledger has it (`queue/send-queue.ts`). */
   const [queue, setQueue] = useState<readonly QueuedMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [noFerret, setNoFerret] = useState(false);
+  useNothingHere(noFerret && view === null && !embedded);
   const refreshControl = useRef<ChatCompanionControl | null>(null);
   /** Bumped to read the question again (a wake-up, or a refresh after a failed read). */
   const [questionTick, setQuestionTick] = useState(0);
@@ -181,6 +191,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
         if (questionFailed.current) setQuestionTick(tick => tick + 1);
       },
       onError: setError,
+      onNoSuchFerret: () => setNoFerret(true),
       // A lost carrier is said once by the connection model: the last good view stays, and this says nothing.
       // A device refusal (`4403`) is said out loud (not quiet); the shell wipes what this device held, the outbox stays.
       quiet: isCarrierOutage,
@@ -348,11 +359,15 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   // The pane a pinned composer talks to is this ferret while its chat is on screen. Under an agenda item it is the ITEM's own box:
   // words quoted there must never land in the chat the item covers.
   const itemId = ask?.id;
+  const itemAway = ask?.oneBox?.away === true;
+  const lent = useItemBox(itemBoxKey(daemonId, ferretId));
+  const chatBehind = itemId === undefined && !embedded && lent.item !== undefined && lent.to === 'item';
   useEffect(() => {
+    if (itemAway || chatBehind) return undefined;
     const front = itemId === undefined ? scope : { ...scope, item: itemId };
     setForegroundPinScope(front);
     return () => clearForegroundPinScope(front);
-  }, [scope, itemId]);
+  }, [scope, itemId, itemAway, chatBehind]);
 
   const refresh = useCallback(() => {
     if (questionFailed.current) setQuestionTick(tick => tick + 1);

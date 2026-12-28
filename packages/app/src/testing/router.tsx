@@ -30,6 +30,7 @@ export { WithViewPlace } from '../shell/view-place.tsx';
 export { QuoteSelection } from '../shared/quote-selection.tsx';
 export {
   CloseOverlayProvider,
+  NothingHereProvider,
   OpenOverProvider,
   OverlayOwnChatProvider,
   PageCoveredProvider,

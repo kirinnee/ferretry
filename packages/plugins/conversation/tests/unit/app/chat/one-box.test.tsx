@@ -1,0 +1,250 @@
+/**
+ * ONE MESSAGE BOX for a ferret's page (Kirin, 2026-12-28: "the ferret and the agenda should SHARE composer"): the box of an item that stands over its own
+ * ferret's chat is drawn at the foot of that chat; one of the two is on the screen, a line says which, and nothing typed for one can go to the other.
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { composerQuoteTarget, daemonFerretScope, getForegroundPinScope } from '@ferretry/app';
+import { ensureDom, interact, mount, type Mounted, must } from '@ferretry/app/testing';
+import { CloseOverlayProvider, OverlayOwnChatProvider, PageCoveredProvider } from '@ferretry/app/testing/router';
+import type { PanelProps } from '@ferretry/kernel/manifest';
+import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
+import { ConversationClientProvider } from '../../../../app/client.ts';
+import { AgendaConversationPanel } from '../../../../app/slots/agenda-conversation-panel.tsx';
+import { fakeClient } from '../../../support/app/fake-client.ts';
+import { ferretSummary } from '../../../support/app/ferret-view.ts';
+import { pageClock } from '../../../support/app/page-clock.ts';
+
+ensureDom();
+const clock = pageClock();
+
+const client = () =>
+  fakeClient(
+    {
+      'GET /v1/ferrets/:ferretId': call => ferretSummary(call.params['ferretId'] ?? ''),
+      'GET /v1/ferrets/:ferretId/sends': () => ({ sends: [] }),
+      'GET /v1/ferrets/:ferretId/queue': () => ({ messages: [] }),
+      'GET /v1/ferrets/:ferretId/question': () => ({ question: null }),
+    },
+    'alpha',
+  );
+
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await interact(() => {
+    for (const item of [undefined, 'A5', 'A6']) box(item)?.replaceDraft('', { focus: false });
+  });
+  await mounted?.unmount();
+  mounted = undefined;
+});
+
+const box = (item?: string) => composerQuoteTarget(daemonFerretScope({ daemonId: 'alpha' }, 'f1', item));
+const type = async (item: string | undefined, words: string) => {
+  await interact(() => must(box(item), 'the box').replaceDraft(words, { focus: false }));
+};
+
+interface Given {
+  /** The item that stands over the chat; none: the chat alone. */
+  readonly item?: object | undefined;
+  readonly over?: string | null;
+}
+/** The chat of f1, and an item over it, as the shell's frame draws them. */
+const page = ({ item, over = 'alpha/f1' }: Given) => (
+  <ConversationClientProvider client={shared}>
+    <PageCoveredProvider value={item !== undefined}>
+      <ChatScreen params={{ ferret: 'f1' }} />
+    </PageCoveredProvider>
+    {item === undefined ? null : (
+      <CloseOverlayProvider value={() => undefined}>
+        <OverlayOwnChatProvider value={over}>
+          <div data-sheet="">
+            <AgendaConversationPanel
+              {...({ ferret: 'f1', ask: 'A5', topic: 'Slow shop page', ...item } as unknown as PanelProps)}
+            />
+          </div>
+        </OverlayOwnChatProvider>
+      </CloseOverlayProvider>
+    )}
+  </ConversationClientProvider>
+);
+let shared = client();
+const settle = () => clock.wait(100);
+const open = async (given: Given): Promise<void> => {
+  shared = client();
+  mounted = await mount(page({}));
+  await settle();
+  await draw(given);
+};
+const draw = async (given: Given): Promise<void> => {
+  await mounted?.render(page(given));
+  await settle();
+};
+const q = (selector: string) => mounted?.container.querySelector<HTMLElement>(selector) ?? null;
+const here = () => must(q('[data-chat-foot="here"]'), 'the box that stands there');
+const line = () => here().querySelector('[data-box-to]')?.textContent ?? null;
+const press = () => interact(() => must(here().querySelector<HTMLElement>('[data-box-switch]'), 'the switch').click());
+
+describe('one message box', () => {
+  test('the chat alone: its own box, no line over it, and nothing of an item', async () => {
+    await open({});
+    expect(here().hasAttribute('data-session-input')).toBe(true);
+    expect(q('[data-box-to]')).toBeNull();
+    expect(q('[data-ask-reply]')).toBeNull();
+  });
+
+  test('an item over it: its box stands at the foot of the chat, not in the sheet, and the chat’s own is out of reach', async () => {
+    await open({ item: {} });
+    expect(here().querySelector('main[data-embedded]')).not.toBeNull();
+    expect(q('[data-sheet] .fy-composer')).toBeNull();
+    expect(line()).toBe('To: Slow shop pageWrite to the chat');
+    const away = must(q('[data-chat-foot="away"]'), 'the chat’s own box');
+    expect(away.hasAttribute('data-session-input')).toBe(true);
+    expect(away.hasAttribute('inert')).toBe(true);
+    expect(here().hasAttribute('inert')).toBe(false);
+    // The answers of that item stand in the item, right above: not a second time over the box.
+    expect(q('[data-dock-place="chat-answers"]')).toBeNull();
+    await draw({});
+    expect(here().hasAttribute('data-session-input')).toBe(true);
+    expect(here().hasAttribute('inert')).toBe(false);
+    expect(q('[data-dock-place="chat-answers"]')).not.toBeNull();
+  });
+
+  test('one press writes to the chat and one more to the item; the words of the two never mix, and the item stays open', async () => {
+    await open({ item: {} });
+    await type(undefined, 'for the chat');
+    await type('A5', 'for the item');
+    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A5' });
+    await press();
+    expect(line()).toBe('To: the chatAnswer the item, unsent words wait there');
+    expect(here().hasAttribute('data-session-input')).toBe(true);
+    expect(here().hasAttribute('inert')).toBe(false);
+    // What is quoted now goes where the words go.
+    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1' });
+    expect([box()?.draft(), box('A5')?.draft()]).toEqual(['for the chat', 'for the item']);
+    await press();
+    expect(line()).toBe('To: Slow shop pageWrite to the chat, unsent words wait there');
+    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A5' });
+    expect([box()?.draft(), box('A5')?.draft()]).toEqual(['for the chat', 'for the item']);
+  });
+
+  test('unsent words of the chat are said on the line over the box, and nowhere a second time', async () => {
+    await open({ item: {} });
+    await type(undefined, 'half a sentence');
+    expect(line()).toBe('To: Slow shop pageWrite to the chat, unsent words wait there');
+    expect(here().querySelector('[data-chat-waits]')).toBeNull();
+    await type(undefined, '');
+    expect(line()).toBe('To: Slow shop pageWrite to the chat');
+  });
+
+  test('an answer pressed while the words for the item are out of sight takes nothing unseen: the box is back and says so, the next press sends it', async () => {
+    await open({ item: {} });
+    await press();
+    expect(box('A5')?.unseen?.(), 'an empty box holds nothing back').toBeUndefined();
+    expect(line()).toContain('To: the chat');
+    await press();
+    await type('A5', 'only the left half');
+    expect(box('A5')?.unseen?.(), 'in sight').toBeUndefined();
+    await press();
+    let said: string | undefined;
+    await interact(() => {
+      said = box('A5')?.unseen?.();
+    });
+    expect(said).toBe('You wrote something for this item. It is in the box again: press once more to send both.');
+    expect(line()).toContain('To: Slow shop page');
+    expect(box('A5')?.unseen?.()).toBeUndefined();
+  });
+
+  test('a part of the item that is asked about brings its box back', async () => {
+    await open({ item: { asked: 0 } });
+    await press();
+    await draw({ item: { asked: 1 } });
+    expect(line()).toContain('To: Slow shop page');
+    await press();
+    await interact(() => must(box('A5'), 'the box').replaceDraft('> a part'));
+    expect(line()).toContain('To: Slow shop page');
+  });
+
+  test('the next item has a box of its own, never the last one emptied: words typed a moment ago are kept with the item they were for', async () => {
+    await open({ item: {} });
+    await type('A5', 'about the shop');
+    const last = must(here().querySelector('.fy-composer'), 'the box of the first item');
+    await press();
+    await draw({ item: { ask: 'A6', topic: 'Old pictures' } });
+    expect(line()).toContain('To: Old pictures');
+    expect(box('A6')?.draft()).toBe('');
+    expect(box('A5'), 'the first item’s box is gone').toBeNull();
+    expect(last.isConnected).toBe(false);
+  });
+
+  test('an item that ends while somebody writes keeps the words and says that it is closed; a new title changes nothing', async () => {
+    await open({ item: {} });
+    await type('A5', 'one more thing');
+    await draw({ item: { closed: true, topic: 'Slow shop page, solved' } });
+    expect(line()).toBe('To: Slow shop page, solved (closed)Write to the chat');
+    expect(box('A5')?.draft()).toBe('one more thing');
+    await press();
+    await draw({ item: { closed: true, topic: 'Slow shop page' } });
+    expect(line()).toContain('To: the chat');
+  });
+
+  test('an item with buttons invites other words; one that wants words says so', async () => {
+    await open({ item: { answersGoTo: 'ferret' } });
+    const hint = () => here().querySelector('[data-placeholder]')?.getAttribute('data-placeholder');
+    expect(hint()).toBe('Or say what you want instead');
+    await draw({ item: { ask: 'A6' } });
+    expect(hint()).toBe('Answer this item');
+  });
+
+  test('the chat under it comes late, or goes for a moment: the same box moves, with its words, its file on the way up and the caret', async () => {
+    shared = client();
+    const late = (chat: boolean) => (
+      <ConversationClientProvider client={shared}>
+        {chat ? (
+          <PageCoveredProvider value={true}>
+            <ChatScreen params={{ ferret: 'f1' }} />
+          </PageCoveredProvider>
+        ) : null}
+        <CloseOverlayProvider key="over" value={() => undefined}>
+          <OverlayOwnChatProvider value="alpha/f1">
+            <div data-sheet="">
+              <AgendaConversationPanel
+                {...({ ferret: 'f1', ask: 'A5', topic: 'Slow shop page' } as unknown as PanelProps)}
+              />
+            </div>
+          </OverlayOwnChatProvider>
+        </CloseOverlayProvider>
+      </ConversationClientProvider>
+    );
+    mounted = await mount(late(false));
+    await settle();
+    const form = must(q('[data-sheet] .fy-composer'), 'the box in the sheet');
+    const input = must(form.querySelector<HTMLInputElement>('input[type="file"]'), 'the file input');
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'lake.txt')] });
+    await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await interact(() => must(box('A5'), 'the box').replaceDraft('half a word'));
+    const field = document.activeElement;
+    expect(form.contains(field)).toBe(true);
+    const tray = () => form.textContent?.includes('lake.txt');
+    expect(tray()).toBe(true);
+    for (const chat of [true, false, true]) {
+      await mounted.render(late(chat));
+      await settle();
+      expect(q(`${chat ? '[data-chat-foot="here"]' : '[data-sheet]'} .fy-composer`), `the chat is there: ${chat}`).toBe(
+        form,
+      );
+      expect(box('A5')?.draft()).toBe('half a word');
+      expect(tray()).toBe(true);
+      expect(document.activeElement === field, `the caret, the chat is there: ${chat}`).toBe(true);
+    }
+  });
+
+  test('over another page (the Inbox, another ferret’s chat) the item keeps a box of its own', async () => {
+    for (const over of [null, 'alpha/f2']) {
+      await open({ item: {}, over });
+      expect(q('[data-sheet] main[data-embedded]')).not.toBeNull();
+      expect(q('[data-box-to]')).toBeNull();
+      expect(q('[data-session-input][data-chat-foot]')?.hasAttribute('inert')).toBe(true);
+      await mounted?.unmount();
+      mounted = undefined;
+    }
+  });
+});
