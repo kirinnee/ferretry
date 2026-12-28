@@ -1,0 +1,16 @@
+# Files the program keeps under state/ that have no schema record in config/store-schemas.tsv (scripts/validate/stored-files.ts).
+# path: the text the program spells. reason: why it has none. A line goes when no source spells the path any more.
+path	reason
+state/updates/update/forms.json	the look BEFORE an update swaps the programs: written and read by the updater in one run, not kept between runs
+state/mcp/oauth-secrets.json	sealed under the vault key (the Vault's sealed-document store): a secret, never read as JSON by a schema
+state/mcp-oauth-secrets.json	the old spelling of the sealed MCP secrets file, named in the sentence that explains the move (docs only in a comment of the adapter)
+state/git-accounts/keys.json	the PRIVATE halves of SSH keys, sealed with the vault key: a secret, no JSON schema
+state/login-entries.json	named in a comment of the accounts contract as the OLD spelling of the non-secret login index; no program writes or reads it any more (the kept form is accounts:accounts.json in the ledger)
+state/vault/holds.jsonl	named in a comment of the input journal as a file an older daemon left: the vault takes no hold now, writes nothing there and ignores a file found there
+state/vault/vault.json	the sealed store itself (spine D16): bytes under the vault key, no JSON schema
+state/kernel/identity.json	the daemon identity (an Ed25519 key, 0600): a secret, its own form
+state/chatgpt-signin/tokens.json	the refresh and ID tokens, this plugin's OWN sealed document under the vault key: a secret, no JSON schema
+state/git-accounts/tokens.json	the OAuth tokens of the git accounts, sealed (0600, the vault key): a secret, no JSON schema
+state/tunnel.json	named in a comment as the file a held tunnel forgets once the signed release is in; the kept form is connections:tunnel.json in the ledger
+state/board/cards/*.json	named in a comment as a stored name that never comes through the words helper; the board's own files are board:boards/*.json in the ledger
+state/devices.json	named in a comment of the registry contract as the file of PAIRED devices (a member has no place in it); the kept form is access:devices.json in the ledger, the comment spells it short

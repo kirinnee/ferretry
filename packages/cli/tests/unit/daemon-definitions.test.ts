@@ -250,6 +250,13 @@ describe('the service definitions this CLI writes and reads back', () => {
     description: 'fyd — per-host agent daemon',
   };
 
+  it('a helper that is ended for lack of memory does not stop the daemon, a daemon that ends is started again, and oomd takes it last', () => {
+    const lines = renderSystemdUnit(spec).split('\n');
+    const service = lines.slice(lines.indexOf('[Service]'), lines.indexOf('[Install]'));
+    for (const line of ['OOMPolicy=continue', 'Restart=always', 'KillMode=process', 'ManagedOOMPreference=avoid'])
+      should(service.filter(each => each === line)).have.length(1);
+  });
+
   it('never lets the daemon write a core file: LimitCORE=0 in the unit and a zero core limit in the launchd job', () => {
     should(renderSystemdUnit(spec).split('\n')).containEql('LimitCORE=0');
     const plist = renderLaunchAgentPlist({ ...spec, label: 'com.ferretry.fyd' });

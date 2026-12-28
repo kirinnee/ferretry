@@ -37,7 +37,7 @@ describe('the biggest run the contract allows', () => {
     await shown(mounted);
     // Every job is reachable (its header is a button), but only the first four open by themselves, 25 steps each.
     expect(count(mounted, '[data-ci-job]')).toBe(256);
-    expect(count(mounted, '[data-ci-job] > div button[aria-expanded]')).toBe(256);
+    expect(count(mounted, '[data-ci-job] > div > button[aria-controls^="ci-job-"]')).toBe(256);
     expect(count(mounted, '[data-ci-job] button[aria-expanded="true"]')).toBe(4);
     expect(count(mounted, '[data-ci-step]')).toBe(100);
     expect(mounted.container.querySelector('[data-ci-shut-jobs]')?.textContent).toBe(

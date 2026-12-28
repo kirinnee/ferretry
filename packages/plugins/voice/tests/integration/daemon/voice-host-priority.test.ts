@@ -50,6 +50,8 @@ describe.skipIf(process.platform !== 'linux')('the priority of each thread of th
       await codec.encode(new Int16Array(UNIT_SAMPLES));
       const pid = spawns.pids.at(-1) as number;
       const before = await nices(pid);
+      // Out of memory, the computer ends speech first (docs/ferret-limits.md, "Who is ended first").
+      expect((await readFile(`/proc/${String(pid)}/oom_score_adj`, 'utf8')).trim()).toBe('1000');
       // The host's own level is the one it was started with (the main thread's, thread id = pid): the lane's threads all stand at it.
       const level = before.get(pid) as number;
       expect([...before.values()].every(nice => nice === level)).toBe(true);

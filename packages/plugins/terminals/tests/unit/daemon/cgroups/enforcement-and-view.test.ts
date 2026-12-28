@@ -9,6 +9,7 @@ import {
   EnforcementRuntime,
   type EnforcementState,
   formatBytes,
+  type LimitsViewInput,
   probeEnforcement,
   REPROBE_INTERVAL_MS,
   type ServiceWeights,
@@ -341,8 +342,46 @@ describe('saying it in plain words', () => {
 
     // Assert
     should(view.enforcement).equal('none');
-    should(view.lines[0]).equal('limits not enforced: the user’s systemd manager does not answer');
+    should(view.lines.slice(0, 3)).deepEqual([
+      'Ferrets have no memory limit on this computer.',
+      'Why: the user’s systemd manager does not answer',
+      'What to do: Start fewer ferrets at once.',
+    ]);
     should(view.notEnforcedBecause).match(/does not answer/u);
+  });
+
+  it('should hand the pages why and what to do, only when limits are on and cannot be kept', () => {
+    // Arrange
+    const direct = {
+      kind: 'direct',
+      reason: 'the user’s systemd manager does not answer (No medium found)',
+      todo: { say: 'Sign in, then run:', command: 'fy daemon install', also: 'Not in a container.' },
+      ionice: false,
+    } as const;
+    const of = (over: Partial<LimitsViewInput>) => buildLimitsView({ ...base, ...over });
+    const said = (over: Partial<LimitsViewInput>) => of(over).noMemoryLimit;
+    const order = 'If memory runs out, the system is asked to stop ferrets first and the daemon last.';
+
+    // Act / Assert
+    should(said({ enforcement: direct })).deepEqual({ because: direct.reason, ...direct.todo, order });
+    should(of({ enforcement: direct }).lines.slice(0, 5)).deepEqual([
+      'Ferrets have no memory limit on this computer.',
+      `Why: ${direct.reason}`,
+      'What to do: Sign in, then run: fy daemon install',
+      'Not in a container.',
+      order,
+    ]);
+    should(said({ launchFailure: 'No medium found' })?.command).equal('fy daemon restart');
+    const mac = { ...THIS_BOX, platform: 'darwin' };
+    should(said({ host: mac, enforcement: { kind: 'priority', wrapper: 'none' } })).deepEqual({
+      because: 'this Mac has neither taskpolicy nor nice',
+      say: 'Start fewer ferrets at once.',
+    });
+    // All is well, not looked yet, switched off by a person, a Mac that lowers priority: nothing.
+    should(said({})).equal(undefined);
+    should(said({ enforcement: undefined })).equal(undefined);
+    should(said({ enforcement: direct, config: { enabled: false } })).equal(undefined);
+    should(said({ enforcement: { kind: 'priority', wrapper: 'nice' } })).equal(undefined);
   });
 
   it('should say a launch that could not be limited, until a later one is', () => {
@@ -351,7 +390,7 @@ describe('saying it in plain words', () => {
 
     // Assert
     should(view.enforcement).equal('none');
-    should(view.lines[0]).match(/last ferret could not be limited \(Failed to connect to bus\)/u);
+    should(view.lines[1]).match(/last ferret could not be limited \(Failed to connect to bus\)/u);
   });
 
   it('should say limits are switched off, and that the owner’s explicit word fails a launch', () => {

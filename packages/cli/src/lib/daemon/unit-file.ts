@@ -252,6 +252,12 @@ KillMode=process
 #   sudo systemctl set-property user@UID.service MemoryLow=4G      (docs/ferret-limits.md)
 CPUWeight=${String(DAEMON_CPU_WEIGHT)}
 MemoryLow=${DAEMON_MEMORY_LOW}
+# A helper of the daemon that is ended for lack of memory (a web page, speech) must not take the daemon along: systemd's
+# own rule is "stop", which stops this whole unit. A daemon that is itself ended is started again by Restart= above.
+OOMPolicy=continue
+# Ubuntu's desktop also runs systemd-oomd, which goes by group and not by the kernel's order: this unit is its last choice.
+# It listens to that only when memory is short, not when swap is full. A systemd older than 248 skips the line.
+ManagedOOMPreference=avoid
 # No core file, ever: the daemon holds secrets in memory (docs/secrets.md). fyd also closes core dumps itself at every
 # start; the unit says it as well, so the limit holds from the first instruction and systemd-coredump has nothing to take.
 LimitCORE=0
