@@ -33,6 +33,8 @@ export interface CiTabProps {
   readonly target: CiTarget;
   /** A fixed clock (a test, a screenshot): no timer starts and "now" is this instant. */
   readonly nowMs?: number;
+  /** Where a press on a run goes; absent: the run's own page. Beside a chat it opens a tab. */
+  readonly onNavigate?: ((to: string) => void) | undefined;
 }
 
 /** When a run began, in the device's own time. */
@@ -117,7 +119,7 @@ function RunRow({
   );
 }
 
-export function CiTab({ client, daemon, scope, target, nowMs: fixedNow }: CiTabProps) {
+export function CiTab({ client, daemon, scope, target, nowMs: fixedNow, onNavigate }: CiTabProps) {
   const key = `${scope.project}/${scope.repo.owner}/${scope.repo.name}/${'pr' in target ? `pr${target.pr}` : target.branch}`;
   const { watch, watching } = useAttemptWatch();
   const { state, reload, refresh } = useLiveRead(
@@ -162,7 +164,7 @@ export function CiTab({ client, daemon, scope, target, nowMs: fixedNow }: CiTabP
               key={`${isCheck(run) ? 'check' : 'run'}-${run.id}-${run.attempt}`}
               run={run}
               nowMs={now}
-              onOpen={navigate}
+              onOpen={onNavigate ?? navigate}
               rerun={{ client, scope, onSent }}
               href={hrefOf(daemon, 'pulls', 'ci-run', {
                 project: scope.project,

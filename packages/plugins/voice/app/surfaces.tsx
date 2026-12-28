@@ -16,6 +16,7 @@ import { type CallBoard, createCallBoard } from './features/call/call-board.ts';
 import { ReadingPanel } from './features/call/reading-panel.tsx';
 import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
+import { registerReplySpeed } from './features/reply-speed/reply-speed-control.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerReplyRoute } from './features/settings/reply-route-row.tsx';
 import { registerSpeakerLock } from './features/speaker-lock/speaker-lock.tsx';
@@ -69,6 +70,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   const call = { board, daemon: daemonOfClient(client as never) ?? '' };
   registerEarcons(voiceMode);
   registerReplyRoute();
+  registerReplySpeed();
   registerSpeakerLock(voiceMode);
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;

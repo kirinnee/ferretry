@@ -39,9 +39,7 @@ const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort>
       now={NOW}
       onClose={() => undefined}
       onNavigate={() => undefined}
-      phone
       projectName={id => id}
-      siblings={[]}
       store={store}
       taskId={task.id}
     />,
