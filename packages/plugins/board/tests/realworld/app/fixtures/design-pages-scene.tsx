@@ -27,10 +27,11 @@ if (style !== null) {
 }
 const count = Number(params.get('pages') ?? '0');
 const was = params.get('was') === '1';
-const all =
+const all = (
   count > 0
     ? manyPages(count)
-    : GARDEN.map(each => (was && each.id === 'when' ? { ...each, was: WHEN_BEFORE ?? '' } : each));
+    : GARDEN.map(each => (was && each.id === 'when' ? { ...each, was: WHEN_BEFORE ?? '' } : each))
+).map(each => ({ ...each, approved: true }));
 const AT = '2026-08-01T16:00:00.000Z';
 const when = GARDEN.find(({ id }) => id === 'when');
 const READS: ChangeReads = {

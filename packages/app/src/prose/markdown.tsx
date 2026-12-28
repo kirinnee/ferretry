@@ -86,6 +86,7 @@ import { TopicMark } from '../references/topic-mark.tsx';
 import { useScreenHref } from '../router/screen-href.ts';
 import { trustedHighlight } from '../security/trusted-types.ts';
 import { type ReferenceAnswers, useReferenceAnswers } from '../references/reference-demand.ts';
+import { useReferenceSurface } from '../references/reference-surface.tsx';
 import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-share.ts';
 import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
@@ -285,10 +286,34 @@ const renderCodeNodes = (rendering: MarkdownRendering, nodes: readonly CodeNode[
     );
   });
 
+/** A modified or non-primary press asks the browser for a new tab: it is never taken. */
+const browserKeeps = (event: MouseEvent<HTMLAnchorElement>): boolean =>
+  event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
 function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'a'>) {
   const { trustedResolvers, hasOpener, destination, referenceClick } = useMarkdownRendering();
+  const { pageLink } = useReferenceSurface();
   const parsed = parseReferenceHref(href);
   if (parsed === null) {
+    // A page of the document this text is a page of: only that document can say so.
+    const page = href === undefined || href.startsWith('#') ? null : (pageLink?.(href) ?? null);
+    if (page !== null)
+      return (
+        <a
+          {...rest}
+          className="fy-page-link"
+          href={page.href}
+          onClick={event => {
+            onClick?.(event);
+            if (browserKeeps(event)) return;
+            event.preventDefault();
+            page.open();
+          }}
+          title={rest.title ?? page.title}
+        >
+          {children}
+        </a>
+      );
     return (
       <TextLink href={href} onClick={onClick} {...rest}>
         {children}
@@ -600,15 +625,7 @@ export const Markdown = memo(function Markdown({
     (target: ResolvedReference, chain?: (event: MouseEvent<HTMLAnchorElement>) => void) =>
     (event: MouseEvent<HTMLAnchorElement>): void => {
       chain?.(event);
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      )
-        return;
+      if (browserKeeps(event)) return;
       event.preventDefault();
       openReference(target, event.currentTarget);
     };

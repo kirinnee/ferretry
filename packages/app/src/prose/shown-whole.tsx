@@ -20,16 +20,26 @@ const SHAPE = /^(?:(?:[-*_][ \t]*){3,}|-+[ \t]*|[ \t|:]*-[ \t|:-]*)$/u;
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/u;
 const SPACE = /\s/u;
 
-/**
- * One line outside a code block, by its signs: escapes and names are the sign they stand for. Its marks of Markdown (a bold's, a cell's, a code
- * span's, an address's) are drawn as a shape and are no signs; `whole` keeps them, which is the line as it was written by its author.
- */
-const lineSigns = (line: string, whole: boolean): string => {
-  const front = FRONT.exec(line)?.[0] ?? '';
-  const rest = line.slice(front.length);
+/** What may stay live of the text, by the address on the page. Nothing said: nothing. */
+export interface LiveOnPage {
+  readonly link?: (address: string) => boolean;
+  readonly picture?: (address: string) => boolean;
+  /**
+   * The same links by the address AS THE TEXT WRITES IT: only of one named here may the page show the words alone. Say yes only to an address that
+   * is known to its end, because nobody sees it. A link that is not named must show every sign of its address.
+   */
+  readonly written?: (address: string) => boolean;
+}
+
+const NOTHING: LiveOnPage = {};
+
+/** A link as Markdown writes it: its words, its address. Read from one place on, and only so far. */
+const LINK = /\[((?:\\.|[^\\\]]){0,2000})\]\(([^\s()]{1,2000})\)/uy;
+
+/** The signs of a line behind its front. */
+const inlineSigns = (rest: string, whole: boolean, live: LiveOnPage): string => {
   const mark = (signs: string): string => (whole ? signs : '');
-  if (SHAPE.test(rest)) return mark(line);
-  let out = mark(front);
+  let out = '';
   for (let at = 0; at < rest.length; ) {
     const sign = rest.charAt(at);
     if (sign === '`') {
@@ -52,6 +62,12 @@ const lineSigns = (line: string, whole: boolean): string => {
     } else if (rest.startsWith('&amp;', at)) {
       out += '&';
       at += 5;
+    } else if (sign === '[' && !whole && live.written !== undefined) {
+      LINK.lastIndex = at;
+      const [all, words = '', address = ''] = LINK.exec(rest) ?? [];
+      const named = all !== undefined && rest.charAt(at - 1) !== '!' && live.written(address);
+      out += named ? inlineSigns(words, whole, NOTHING) : sign;
+      at += named ? all.length : 1;
     } else if (rest.startsWith('**', at)) {
       out += mark('**');
       at += 2;
@@ -63,7 +79,18 @@ const lineSigns = (line: string, whole: boolean): string => {
   return out;
 };
 
-const linesOf = (written: string, whole: boolean): string => {
+/**
+ * One line outside a code block, by its signs: escapes and names are the sign they stand for. Its marks of Markdown (a bold's, a cell's, a code
+ * span's, an address's) are drawn as a shape and are no signs; `whole` keeps them, which is the line as it was written by its author.
+ */
+const lineSigns = (line: string, whole: boolean, live: LiveOnPage): string => {
+  const front = FRONT.exec(line)?.[0] ?? '';
+  const rest = line.slice(front.length);
+  if (SHAPE.test(rest)) return whole ? line : '';
+  return (whole ? front : '') + inlineSigns(rest, whole, live);
+};
+
+const linesOf = (written: string, whole: boolean, live: LiveOnPage): string => {
   const out: string[] = [];
   let open: string | undefined;
   for (const line of written.split('\n')) {
@@ -75,16 +102,16 @@ const linesOf = (written: string, whole: boolean): string => {
     } else if (mark !== undefined) {
       open = mark;
       if (whole) out.push(line);
-    } else out.push(lineSigns(line, whole));
+    } else out.push(lineSigns(line, whole, live));
   }
   return out.join('\n');
 };
 
 /** Every sign, in its order, that a page must show of a text written for it. */
-export const signsOf = (written: string): string => linesOf(written, false);
+export const signsOf = (written: string, live: LiveOnPage = NOTHING): string => linesOf(written, false, live);
 
 /** The text by its letters again, for the code that stands there when the page shows less. */
-export const plainOf = (written: string): string => linesOf(written, true);
+export const plainOf = (written: string): string => linesOf(written, true, NOTHING);
 
 /** Whether `drawn` holds every sign of `signs` that is no space, in its order. */
 export const holdsAll = (signs: string, drawn: string): boolean => {
@@ -97,12 +124,6 @@ export const holdsAll = (signs: string, drawn: string): boolean => {
   }
   return true;
 };
-
-/** What may stay live of the text, by the address on the page. Nothing said: nothing. */
-export interface LiveOnPage {
-  readonly link?: (address: string) => boolean;
-  readonly picture?: (address: string) => boolean;
-}
 
 const readable = (address: string): string => {
   try {
@@ -148,8 +169,6 @@ const standsWhole = (box: Element, signs: string, live: LiveOnPage): boolean => 
   return holdsAll(signs, drawn);
 };
 
-const NOTHING: LiveOnPage = {};
-
 /**
  * The text drawn (`children`) with the look at it around it. `written` is the text as it goes to the page, `plain` the same text by its letters, for
  * the code that stands there when the page shows less (not said: read back from `written`).
@@ -172,7 +191,7 @@ export function ShownWhole({
   // The text that was once drawn with less than all of it: it stays code, so nothing jumps back and forth under the reader.
   const [short, setShort] = useState<string | null>(null);
   const asCode = short === written;
-  const signs = useMemo(() => signsOf(written), [written]);
+  const signs = useMemo(() => signsOf(written, live), [written, live]);
   const told = useRef(onShown);
   told.current = onShown;
   const may = useRef(live);
