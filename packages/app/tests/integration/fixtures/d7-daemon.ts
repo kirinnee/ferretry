@@ -76,6 +76,28 @@ export const CONVERSATION_ROWS = [
   { id: 'd7:1', version: { epoch: 1, seq: 90 }, kind: 'assistant-text', text: `Answer: ${WORDS}.`, at },
 ];
 
+/** The one file of the fake folder. Made up. */
+const GUARD = {
+  path: 'src/guard.ts',
+  size: 330,
+  content: [
+    "import { unlockedAt } from './unlock.ts';",
+    '',
+    'const EIGHT_HOURS = 8 * 60 * 60 * 1000;',
+    '',
+    '/** Whether the unlock is too old to save with. */',
+    'export const expired = (now: number): boolean => {',
+    '  const saved = unlockedAt();',
+    '  if (saved === undefined) return true;',
+    '  return now - saved > EIGHT_HOURS;',
+    '};',
+    '',
+    'export const guard = (now: number): string | null =>',
+    "  expired(now) ? '/unlock' : null;",
+    '',
+  ].join('\n'),
+};
+
 const refused = (): TransportAnswer => json({ code: 'not_found', error: 'no' }, 404);
 
 export const answerFor = (request: TransportRequest): TransportAnswer | undefined => {
@@ -133,6 +155,7 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
           { name: 'guard.ts', type: 'file' },
         ],
       });
+    if (request.path === '/v1/ferrets/zoe/fs/file') return json(GUARD);
     if (request.path === '/v1/agenda/open') {
       const answered = base(request);
       const body = answered?.body as

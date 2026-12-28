@@ -75,6 +75,15 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
     toPkg.name === '@ferretry/plugin-claude-code' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+  // What is approved is shown whole: random texts are drawn by BOTH readers a page may have, and a stand-in for Conversation's reader would
+  // prove nothing about what it hides. Only this one test may, and only through Conversation's own drawing helper.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-board' &&
+    inside(edge) === 'tests/unit/app/approved-random.test.tsx' &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'tests' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/unit/app/hypermedia/fy-render-draw.tsx'),
   // One launch test asks the real rules source, so the pane and the rules a ferret is told cannot read different switches.
   ({ edge, from, to, toPkg }) =>
     from === 'tests' &&

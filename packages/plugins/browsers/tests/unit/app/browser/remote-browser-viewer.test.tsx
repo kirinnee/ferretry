@@ -495,6 +495,39 @@ describe('RemoteBrowserViewer re-scoping', () => {
     await mounted.unmount();
   });
 
+  it('hands out the picture on screen for its own page only, and none while a page waits for its first', async () => {
+    const socket = new FakeSocket();
+    const handle: { current: RemoteBrowserViewerHandle | null } = { current: null };
+    let made = 0;
+    const socketFactory = () => socket;
+    const createObjectUrl = () => {
+      made += 1;
+      return `blob:${String(made)}`;
+    };
+    const tree = (pageId: string) => (
+      <RemoteBrowserViewer
+        ref={handle}
+        daemon={daemonA}
+        scope={daemonSessionScope(daemonA, 'session-a')}
+        status={running('session-a', pageId)}
+        socketFactory={socketFactory}
+        createObjectUrl={createObjectUrl}
+        revokeObjectUrl={() => undefined}
+      />
+    );
+    const mounted = await mount(tree('page-a'));
+    expect(handle.current?.picture('page-a')).toBeUndefined();
+    await interact(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+    const picture = must(handle.current?.picture('page-a'), 'the picture on screen');
+    expect(picture.type).toBe('image/jpeg');
+    expect([...new Uint8Array(await picture.arrayBuffer())]).toEqual([1, 2]);
+    expect(handle.current?.picture('page-b')).toBeUndefined();
+    await mounted.render(tree('page-b'));
+    expect(handle.current?.picture('page-a')).toBeUndefined();
+    expect(handle.current?.picture('page-b')).toBeUndefined();
+    await mounted.unmount();
+  });
+
   it('commits no page A frame after page B becomes active without reconnecting', async () => {
     const sockets: FakeSocket[] = [];
     const socketFactory = () => {

@@ -28,9 +28,11 @@ export {
   useLiveRead,
   useOverlayOwnChat,
   usePluginOff,
+  useQuoteSource,
   useRouter,
   useScreenHref,
   useSlotHasUsablePanels,
+  useVisitState,
   useWorkspaceInstances,
   WorkProse,
 } from '@ferretry/app';

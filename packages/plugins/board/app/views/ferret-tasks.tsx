@@ -7,12 +7,13 @@
  * A phone has no column: a press there goes to the task's own page (`navigateTo`).
  */
 
-import { usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
+import { usePanelIntent, useVisitState, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { formatTaskRef } from '../../contract/index.ts';
 import { useChatTask } from '../hooks/use-chat-task.ts';
+import { useKeptPlace } from '../hooks/use-kept-place.ts';
 import { readChatTasksUrl } from '../lib/board-chat-url.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
@@ -42,8 +43,10 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
     const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
     const projectName = useProjectNames(runtime);
     const now = useNow();
-    const [agents, setAgents] = useState(() => readChatTasksUrl(globalThis.location?.search ?? '').agents);
-    const [expanded, setExpanded] = useState(() => readChatTasksUrl(globalThis.location?.search ?? '').expanded);
+    // How the reader arranged the list is there again on Back from a task's own page.
+    const asked = (): string => globalThis.location?.search ?? '';
+    const [agents, setAgents] = useVisitState(`tasks-private:${ferret}`, () => readChatTasksUrl(asked()).agents);
+    const [expanded, setExpanded] = useVisitState(`tasks-wide:${ferret}`, () => readChatTasksUrl(asked()).expanded);
     const chat = useChatTask({
       store: runtime.store,
       connection: THIS_MACHINE,
@@ -73,6 +76,8 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
     );
     const active = useSyncExternalStore(workspace?.subscribe ?? never, workspace?.active ?? (() => ''));
     const shown = open.find(task => active === `${PANEL}:${task.id}`);
+    const list = useRef<HTMLDivElement>(null);
+    useKeptPlace(list, active === PANEL);
     const told = useCallback(
       (id: string, title: string): void =>
         setOpen(current =>
@@ -88,6 +93,7 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
         <div
           className="contents"
           hidden={shown !== undefined}
+          ref={list}
           style={shown === undefined ? undefined : { display: 'none' }}
         >
           <ChatTasks

@@ -93,6 +93,9 @@ function openReference(
     case 'loop':
       // No opener until the Loops screens (L4) lend one.
       return;
+    case 'pull':
+      surface.onPullOpen?.(target, opener);
+      return;
     case 'project':
       surface.onProjectOpen?.(target.handle, opener);
       return;
@@ -121,6 +124,8 @@ function openerOf(surface: ReferenceSurface, agentPath: (t: never) => string | u
         return surface.onTopicOpen !== undefined;
       case 'loop':
         return false;
+      case 'pull':
+        return surface.onPullOpen !== undefined;
       case 'project':
         return surface.onProjectOpen !== undefined;
       case 'surface':
@@ -196,6 +201,7 @@ export function ReferenceProofProvider({
       surface: surface.surfaceReferenceResolver,
       skill: surface.skillReferenceResolver,
       project: surface.projectReferenceResolver,
+      pull: surface.pullReferenceResolver,
     };
     const agentPath = (target: { readonly daemonId: string; readonly sessionId: string }): string | undefined =>
       screenHref(target.daemonId, 'conversation', 'chat', { ferret: target.sessionId });
@@ -238,7 +244,9 @@ export function ReferenceProofProvider({
                 ? (surface.topicHref?.(target.id) ?? referenceHref(target))
                 : target.kind === 'project'
                   ? (surface.projectHref?.(target.handle) ?? referenceHref(target))
-                  : referenceHref(target),
+                  : target.kind === 'pull'
+                    ? (surface.pullHref?.(target) ?? referenceHref(target))
+                    : referenceHref(target),
       open: (target, opener) => openReference(surface, agentPath, target, opener),
     };
   }, [answersKey, fileBase, fileLinks, key, linkCandidates, paths, resolved?.key, screenHref, surface]);

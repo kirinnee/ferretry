@@ -27,6 +27,7 @@ import {
   groupTabLabel,
   groupTabs,
   pageToOpen,
+  topicReference,
 } from '@ferretry/core-asks/contract/v2';
 import {
   TOPIC_HEALTH_SLOT,
@@ -51,6 +52,7 @@ import {
   PanelSlot,
   pagePanelId,
   pageTabId,
+  useQuoteSource,
 } from '../shell.ts';
 import { TopicTabBody } from './topic-tab-body.tsx';
 import { TOPIC_TAB_PLACES, type TopicTabPlaceProps, useTopicTabs } from './topic-tab-places.tsx';
@@ -93,19 +95,22 @@ function TitleLine({ onList, children }: { readonly onList: (() => void) | undef
 
 /** The page's own box and its way out: a page of its own is the document's main part; beside a chat it is a part of the chat's page. */
 function TopicFrame({
+  daemon,
   id,
   state,
   onBack,
   children,
 }: {
+  readonly daemon: string | undefined;
   readonly id: string;
   readonly state?: string;
   readonly onBack: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const Box = onBack === undefined ? 'div' : 'main';
+  const quoted = useQuoteSource(daemon === undefined ? undefined : { daemon, token: topicReference(id) });
   return (
-    <div className="fy-topic-box">
+    <div className="fy-topic-box" ref={quoted}>
       <Box className="fy-topic" data-state={state} data-topic={id}>
         {onBack === undefined ? null : (
           <Button className="fy-topic__back" onClick={onBack} type="button" variant="quiet">
@@ -133,7 +138,7 @@ export function TopicPage({ runtime, topic: id, onBack, onList, tab: wanted = nu
   );
   if (state.kind !== 'ready')
     return (
-      <TopicFrame id={id} onBack={onBack}>
+      <TopicFrame daemon={runtime.daemon} id={id} onBack={onBack}>
         <TitleLine onList={onList}>
           <p role={state.kind === 'reading' ? 'status' : 'alert'}>
             {state.kind === 'reading'
@@ -254,7 +259,7 @@ function ReadyTopic({
     return pageTabId(base, pageAddress(pageToOpen(group, inside ? openPage : read.get(group.name)).id));
   };
   return (
-    <TopicFrame id={id} onBack={onBack} state={topic.state}>
+    <TopicFrame daemon={daemon} id={id} onBack={onBack} state={topic.state}>
       <header className="fy-topic__head">
         <TitleLine onList={onList}>
           <h1 className="fy-topic__title">{topic.topic.title}</h1>

@@ -54,6 +54,7 @@ import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
 import { raiseRefusal } from './lib/background-raise.ts';
 import { isAncestorOf, isSubFerret } from './lib/sub-ferret/index.ts';
+import { NOTICE_ONLY_TO_READ } from '../contract/v2/input.ts';
 import { markOf, type OpenTaskLink } from '../contract/v2/task-link.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -307,7 +308,7 @@ export default implementDaemon(manifest, {
               kind: 'notice',
               title: notice.title,
               why: notice.body,
-              howToResolve: 'Only to read. It goes once you have seen it.',
+              howToResolve: NOTICE_ONLY_TO_READ,
               urgency: 1,
               about: { kind: 'ferret', ref: notice.ferret },
               raisedBy: 'daemon',

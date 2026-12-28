@@ -214,6 +214,14 @@ describe('SessionChatPage', () => {
     page.root.findAll(node => node.type === PanelSlot && node.props.slot === CONVERSATION_ABOVE_COMPOSER_SLOT)[0]?.props
       .props;
 
+  test('tells the above-composer slot which item the box answers, and nothing of one in the ferret’s own chat', () => {
+    const props = (page: ReturnType<typeof draw>) =>
+      page.root.findAll(node => node.type === PanelSlot && node.props.slot === CONVERSATION_ABOVE_COMPOSER_SLOT)[0]
+        ?.props.props;
+    expect(props(draw({ ask: { id: 'A6' } }))).toMatchObject({ item: 'A6', turn: {} });
+    expect(props(draw())).not.toHaveProperty('item');
+  });
+
   test('hands the above-composer slot the rows, the turn, what the ferret waits on and the send ledger ids', () => {
     const page = draw({
       entries: [

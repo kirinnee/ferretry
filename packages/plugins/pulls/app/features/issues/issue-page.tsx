@@ -1,15 +1,17 @@
 /**
  * One issue (Projects design, step 5): its title and labels, the description and the comments as GitHub text drawn inert
- * (`SafeProse`), read only, and "Make a task". Nothing here writes to GitHub: a comment is made on GitHub (the link is on
- * the page). The card is the board's: the issue becomes a card on this project's board, linked back to the issue.
+ * (`SafeProse`), a comment as the connected account (the pull request page's own box, by a press), and "Make a task". The card is
+ * the board's: the issue becomes a card on this project's board, linked back to the issue.
  */
 import { Badge, Button, ExternalLink, Loading, Spinner } from '@ferretry/app/ui';
 import { LinkPlaceProvider, useRead } from '@ferretry/app';
 import { useCallback, useState } from 'react';
-import { budgetSentence, type IssuePage } from '../../../contract/index.ts';
+import { budgetSentence, type IssuePage, type IssueState } from '../../../contract/index.ts';
 import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
 import { useGoTo } from '../../lib/go-to.ts';
 import type { ThingPlace } from '../../lib/thing.ts';
+import { ComposeDock, OpenComment } from '../compose/index.ts';
+import { keptKey } from '../compose/kept-words.ts';
 import { Entry } from '../pr-page/conversation.tsx';
 import { localTime } from '../pr-page/format.ts';
 import { trimSpace } from '../pr-page/prose-model.ts';
@@ -25,6 +27,13 @@ type Reading =
   | { readonly status: 'failed'; readonly message: string }
   | { readonly status: 'paused'; readonly until: string }
   | { readonly status: 'ready'; readonly page: IssuePage; readonly stale?: string };
+
+const STATE_WORDS: Readonly<Record<IssueState, string>> = {
+  open: 'Open',
+  closed: 'Closed',
+  'not-planned': 'Closed as not planned',
+  duplicate: 'Closed as a duplicate',
+};
 
 /** What names one issue: the project, the repository and the number. */
 type IssueAddress = PullAddress;
@@ -145,7 +154,16 @@ function Body({
   const going = useGoTo(root, within => (at === undefined ? [] : findPlace(within, at)), placeKey(at, asked));
   const left = page.comments.length - shown.length;
   return (
-    <>
+    <ComposeDock
+      address={address}
+      client={client}
+      headSha=""
+      keepKey={keptKey(daemon, address)}
+      key={keptKey(daemon, address)}
+      on="issue"
+      onChanged={refresh}
+      pullUrl={issue.url}
+    >
       <header className="grid gap-xs border-b border-border-strong pb-panel" data-issue-header="">
         <p className="m-0 text-meta font-semibold uppercase tracking-wide text-muted">
           {issue.repo.owner}/{issue.repo.name}
@@ -156,7 +174,11 @@ function Body({
           <bdi>{issue.title}</bdi> <span className="font-normal text-muted">#{issue.number}</span>
         </h1>
         <div className="flex flex-wrap items-center gap-xs">
-          <Badge tone="ok">Open</Badge>
+          {issue.state !== undefined && (
+            <Badge data-issue-state={issue.state} tone={issue.state === 'open' ? 'ok' : 'pend'}>
+              {STATE_WORDS[issue.state]}
+            </Badge>
+          )}
           {issue.labels.map(label => (
             <Badge data-issue-label={label.name} key={label.name} tone="pend">
               {label.name}
@@ -216,12 +238,19 @@ function Body({
             </Button>
           </p>
         )}
-        <p className="m-0 text-meta text-muted">
-          Read only. <ExternalLink href={issue.url}>Comment on GitHub</ExternalLink>.
-          {page.truncated && ` Only the first ${page.comments.length} comments are shown here.`}
-        </p>
+        {page.truncated && (
+          <p className="m-0 text-meta text-muted" data-issue-cut="">
+            Only the first {page.comments.length} comments are shown here.
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-sm">
+          <OpenComment />
+          <span className="text-meta">
+            <ExternalLink href={issue.url}>Open on GitHub</ExternalLink>
+          </span>
+        </div>
       </div>
-    </>
+    </ComposeDock>
   );
 }
 

@@ -612,6 +612,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.find.outputs.sha }}
+      # The run that made the build: `preview.sh check` asks preview.txt for it, in the publish job too.
+      run: ${{ steps.find.outputs.run }}
       # The copy THIS job checked and uploaded: an id nothing else can make it say (a name could be uploaded by another job).
       checked: ${{ steps.checked.outputs.artifact-id }}
     steps:
@@ -885,12 +887,50 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      # This download has hung for minutes while a second try took seconds (7 s is normal), and the action can also stop part-way and say
+      # success. So no try is believed on its word: `preview.sh check` (every file, every checksum) judges what came. Nothing is changed before
+      # "Replace the release's files", so a try is cut at 2 minutes and made once more into an empty folder; only then is the job red.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        id: download
         if: needs.gate.outputs.mode == 'preview'
+        timeout-minutes: 2
+        continue-on-error: true
         with:
           artifact-ids: ${{ needs.public-build.outputs.checked }}
           merge-multiple: true
           path: preview-out
+      - name: Check the first download is whole
+        id: whole
+        if: needs.gate.outputs.mode == 'preview'
+        continue-on-error: true
+        env:
+          BUILD_SHA: ${{ needs.public-build.outputs.sha }}
+          BUILD_RUN: ${{ needs.public-build.outputs.run }}
+        run: ./scripts/release/preview.sh check preview-out "${BUILD_SHA}" "${BUILD_RUN}"
+      - name: Empty the folder of the first download try
+        if: needs.gate.outputs.mode == 'preview' && steps.whole.outcome != 'success'
+        run: |
+          echo "::warning::the build download was not whole after the first try; trying once more"
+          rm -rf preview-out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        id: download-again
+        if: needs.gate.outputs.mode == 'preview' && steps.whole.outcome != 'success'
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          artifact-ids: ${{ needs.public-build.outputs.checked }}
+          merge-multiple: true
+          path: preview-out
+      - name: Refuse a build that is not whole
+        if: needs.gate.outputs.mode == 'preview'
+        env:
+          BUILD_SHA: ${{ needs.public-build.outputs.sha }}
+          BUILD_RUN: ${{ needs.public-build.outputs.run }}
+        run: |
+          ./scripts/release/preview.sh check preview-out "${BUILD_SHA}" "${BUILD_RUN}" || {
+            echo "::error::the build could not be downloaded whole in two tries of 2 minutes each; nothing was published, re-run this job"
+            exit 1
+          }
       # A release takes the page over: computers that followed the preview take it with the button they know, and follow releases from then on.
       - name: Take the release's own files
         if: needs.gate.outputs.mode == 'release'

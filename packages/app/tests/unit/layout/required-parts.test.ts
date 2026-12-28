@@ -142,6 +142,7 @@ describe('the two files that used to hide what must be seen', () => {
         'ferret-sign-in',
         'ferret-asks',
         'ferret-agenda-line',
+        'gh-leaves',
       ],
       'home.needs': [...new Set(declared('home.needs').map(panel => panel.id))],
     });
