@@ -41,7 +41,10 @@ interface Asked {
 const rightOf = (question: Asked): RightQuestion | undefined =>
   RIGHT_QUESTIONS.find(each => each.raiser === question.raiser && question.raiseKey?.startsWith(each.key) === true);
 
-/** Whether this is a question for a right, whatever is answered: it is then answered only where its whole item is read, never by a short way past it. */
+/**
+ * Whether a yes to it gives a right, whatever is answered. Two uses: it is always sent with its version, so that every page can name it; and it is
+ * answered only where its whole item is read, never on the chat's message box.
+ */
 export const isRightQuestion = (question: {
   readonly raiser?: string | undefined;
   readonly raiseKey?: string | null | undefined;
