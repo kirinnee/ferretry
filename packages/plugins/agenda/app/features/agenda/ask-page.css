@@ -579,6 +579,7 @@
   font-weight: var(--weight-medium);
 }
 .fy-dock-asked > .fy-ask-need__below {
+  align-self: center;
   flex: none;
 }
 .fy-ask-need__below:is([data-dock-asked-way], [data-item-to-list]) {
