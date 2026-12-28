@@ -740,28 +740,16 @@ describe('what a person is told when the press could not be finished', () => {
   });
 });
 
-describe('the two presses: the first is the root run alone, the second needs no password', () => {
-  test('press 1 (step nix): ONE sudo carries Nix and Chrome, no person run, no link; the programs Nix carries are left for press 2', async () => {
+describe('one press does Nix and then the programs, page open or closed', () => {
+  test('ONE sudo carries Nix and Chrome, then ONE person run installs tmux and git with no second question, and the link is switched', async () => {
     const w = world({ privilege: 'asks', root: goodRoot, person: goodPerson, thereAfterRoot: true });
-    const job = await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, 'pw', 'nix', 'nix'));
-    expect(w.runs.map(run => run.program)).toEqual(['/usr/bin/sudo']);
-    expect(w.runs[0]?.text).toContain('flock -n 9');
-    expect(w.calls).toEqual(['choose:nix', 'download', 'note:began', 'note:done', 'cleanup']);
-    expect(job.nix).toEqual({ state: 'ready' });
-    expect(job.tools.map(tool => [tool.id, tool.state])).toEqual([['chrome', 'here']]);
-  });
-
-  test('press 2 after it: no password, root is not even asked, ONE person run, everything is here', async () => {
-    const w = world({ privilege: 'asks', root: goodRoot, person: goodPerson, thereAfterRoot: true });
-    await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, 'pw', 'nix', 'nix'));
-    const askedAfterFirst = w.installerAsked.privilege;
-    const second = await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, undefined, 'nix'));
-    expect(w.installerAsked.privilege).toBe(askedAfterFirst);
+    const job = await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, 'pw', 'nix'));
     expect(w.runs.map(run => run.program)).toEqual(['/usr/bin/sudo', '/bin/sh']);
+    expect(w.runs[0]?.text).toContain('flock -n 9');
     expect(w.runs[1]?.text).toContain('profile install');
     expect(w.runs[1]?.text).not.toContain('flock');
-    expect(second.nix).toBeUndefined();
-    expect(second.tools.map(tool => [tool.id, tool.state])).toEqual([
+    expect(job.nix).toEqual({ state: 'ready' });
+    expect(job.tools.map(tool => [tool.id, tool.state])).toEqual([
       ['tmux', 'here'],
       ['git', 'here'],
       ['chrome', 'here'],
@@ -769,7 +757,20 @@ describe('the two presses: the first is the root run alone, the second needs no 
     expect(w.calls).toContain('switch');
   });
 
-  test('press 1 when Nix does not come: the same root run took the programs by the system manager, ONE sudo, ONE fixed sentence', async () => {
+  test('Chrome does not come (Google not reached) but Nix does: tmux and git come all the same and the job names each', async () => {
+    const w = world({
+      privilege: 'asks',
+      thereAfterRoot: true,
+      person: goodPerson,
+      root: () => ['@@begin', '@@nix ready', '@@start chrome', '@@failed chrome', '@@end'],
+    });
+    const job = await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, 'pw', 'nix'));
+    expect(w.runs.map(run => run.program)).toEqual(['/usr/bin/sudo', '/bin/sh']);
+    const state = Object.fromEntries(job.tools.map(tool => [tool.id, tool.state]));
+    expect(state).toEqual({ tmux: 'here', git: 'here', chrome: 'failed' });
+  });
+
+  test('Nix does not come: the same root run took the programs by the system manager, ONE sudo, ONE fixed sentence', async () => {
     const w = world({
       privilege: 'asks',
       root: programs => {
@@ -789,7 +790,7 @@ describe('the two presses: the first is the root run alone, the second needs no 
         ];
       },
     });
-    const job = await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, 'pw', 'nix', 'nix'));
+    const job = await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, 'pw', 'nix'));
     expect(w.runs.map(run => run.program)).toEqual(['/usr/bin/sudo']);
     expect(job.nix?.state).toBe('left-out');
     expect(job.tools.map(tool => [tool.id, tool.state])).toEqual([
@@ -800,9 +801,9 @@ describe('the two presses: the first is the root run alone, the second needs no 
     expect(w.calls).not.toContain('switch');
   });
 
-  test('step nix where Nix is there already is as if absent: one press, no root, the programs come', async () => {
+  test('where Nix is there already: no root, one person run, the programs come', async () => {
     const w = world({ there: true, person: goodPerson });
-    const job = await finished(w.job, await w.job.start(['tmux', 'git'], BY, undefined, 'nix', 'nix'));
+    const job = await finished(w.job, await w.job.start(['tmux', 'git'], BY, undefined, 'nix'));
     expect(w.runs).toHaveLength(1);
     expect(w.runs[0]?.text).not.toContain('flock');
     expect(job.tools.every(tool => tool.state === 'here')).toBe(true);

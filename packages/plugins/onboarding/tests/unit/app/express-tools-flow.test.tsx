@@ -121,8 +121,8 @@ const job = (state: InstallJob['state'], tools: InstallJob['tools'], more: Parti
 type Call = ReturnType<typeof helloMachine>['client'];
 interface Stand {
   view: ToolsView | undefined;
-  presses: { tools: unknown; password: unknown; step?: unknown }[];
-  onPress?: (body: { tools: string[]; step?: string }) => InstallJob;
+  presses: { tools: unknown; password: unknown }[];
+  onPress?: (body: { tools: string[] }) => InstallJob;
   /** The press is not answered until this settles (the passkey question). */
   holdPress?: Promise<void>;
   /** The first read is not answered until this settles. */
@@ -149,8 +149,8 @@ function machineWithTools(first: ToolsView | undefined) {
         };
       }
       if (route === 'POST /v1/onboarding/tools/install') {
-        const body = init.body as { tools: string[]; password?: string; step?: string };
-        state.presses.push({ tools: body.tools, password: body.password, step: body.step });
+        const body = init.body as { tools: string[]; password?: string };
+        state.presses.push({ tools: body.tools, password: body.password });
         await state.holdPress;
         const started =
           state.onPress?.(body) ??
@@ -802,41 +802,68 @@ describe('Nix is its own first step (E0)', () => {
     expect(state.presses).toEqual([]);
   });
 
-  it('Install Nix sends the Nix step with the password; when it is over the programs follow by themselves, with no password and no step', async () => {
+  it('Install Nix is ONE press with every program and the password: nothing is pressed again when Nix is in, so one passkey and one sudo', async () => {
     const { client, state } = machineWithTools(here());
-    state.onPress = body =>
-      body.step === 'nix'
-        ? job('running', [{ id: 'chrome', state: 'waiting' }], { nix: { state: 'installing' } })
-        : job('running', [
-            { id: 'tmux', state: 'installing' },
-            { id: 'git', state: 'waiting' },
-          ]);
+    state.onPress = () =>
+      job(
+        'running',
+        [
+          { id: 'tmux', state: 'waiting' },
+          { id: 'git', state: 'waiting' },
+          { id: 'chrome', state: 'waiting' },
+        ],
+        { nix: { state: 'installing' } },
+      );
     await draw(client);
     await press('[data-express-go="express"]');
     await typeInto('MARKER-pw');
     await pressLabel('Install Nix');
-    expect(state.presses).toEqual([{ tools: ['tmux', 'git', 'chrome'], password: 'MARKER-pw', step: 'nix' }]);
+    expect(state.presses).toEqual([{ tools: ['tmux', 'git', 'chrome'], password: 'MARKER-pw' }]);
     expect(field()?.value ?? '').toBe('');
     // sudo said yes: Nix is installing; the page goes on and says so at the foot
     await wait(1_100);
     expect(text()).toContain('What do you have?');
     expect(find('[data-express-installing]')?.textContent).toBe('Nix is installing. You can go on.');
-    // Nix is in: the first job is over, Nix answers, tmux and git are what is left, and they need no root any more
+    // the daemon did Nix and then the programs: the job is over, everything is here, and the page asked for nothing more
     state.view = viewOf(
       [
-        nixRow('tmux', 'tmux', 'missing', false),
-        nixRow('git', 'git', 'missing', false),
+        nixRow('tmux', 'tmux', 'present'),
+        nixRow('git', 'git', 'present'),
         nixRow('chrome', 'Google Chrome', 'present'),
       ],
       {
         password: PASSWORD,
         nix: look({ there: true, prelude: [] }),
-        job: job('finished', [{ id: 'chrome', state: 'here' }], { nix: { state: 'ready' } }),
+        job: job(
+          'finished',
+          [
+            { id: 'tmux', state: 'here' },
+            { id: 'git', state: 'here' },
+            { id: 'chrome', state: 'here' },
+          ],
+          { nix: { state: 'ready' } },
+        ),
       },
     );
-    await wait(2_500);
-    expect(state.presses).toHaveLength(2);
-    expect(state.presses[1]).toEqual({ tools: ['tmux', 'git'], password: undefined, step: undefined });
+    await wait(3_000);
+    expect(state.presses).toHaveLength(1);
+  });
+
+  it('the daemon was restarted in the middle of Nix (no job any more, tmux missing): the password page again with the "restarted" sentence, never a wait for ever', async () => {
+    const { client, state } = machineWithTools(here());
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('MARKER-pw');
+    await pressLabel('Install Nix');
+    expect(state.presses).toHaveLength(1);
+    // the machine lost the job; the tab goes on to the working page
+    await dropView();
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    state.view = here();
+    await draw(client);
+    await wait(5_000);
+    expect(text()).toContain('Your computer’s password');
+    expect(find('[data-express-restarted]')?.textContent).toContain('Ferretry was restarted while it installed.');
   });
 
   it('no password asked: the page has no field and no "Asks" fact, and the press is still its own, never silent', async () => {
@@ -852,7 +879,7 @@ describe('Nix is its own first step (E0)', () => {
     expect(find('[data-express-nix-facts]')?.textContent).not.toContain('password');
     expect(state.presses).toEqual([]);
     await pressLabel('Install Nix');
-    expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined, step: 'nix' }]);
+    expect(state.presses).toEqual([{ tools: ['tmux', 'git'], password: undefined }]);
   });
 
   it('where Nix is there already there is no Nix page: the press is as it always was', async () => {
@@ -862,7 +889,7 @@ describe('Nix is its own first step (E0)', () => {
     await draw(client);
     await press('[data-express-go="express"]');
     expect(text()).not.toContain('Ferretry needs Nix');
-    expect(state.presses).toEqual([{ tools: ['tmux'], password: undefined, step: undefined }]);
+    expect(state.presses).toEqual([{ tools: ['tmux'], password: undefined }]);
   });
 
   it('"Skip for now" goes on without installing anything', async () => {

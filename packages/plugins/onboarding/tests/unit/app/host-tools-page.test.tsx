@@ -1295,11 +1295,11 @@ describe('ToolsList: Nix is its own first step (first run), the box stays in Set
       nix: look(),
       ...more,
     });
-  type Call = { ids: readonly ToolId[]; password: string | undefined; way: unknown; step: unknown };
+  type Call = { ids: readonly ToolId[]; password: string | undefined; way: unknown };
   const standIn = () => {
     const calls: Call[] = [];
-    const install = async (ids: readonly ToolId[], password?: string, way?: unknown, step?: unknown) => {
-      calls.push({ ids, password, way, step });
+    const install = async (ids: readonly ToolId[], password?: string, way?: unknown) => {
+      calls.push({ ids, password, way });
       return job(
         'running',
         ids.map(id => ({ id, state: 'waiting' }) as never),
@@ -1334,29 +1334,23 @@ describe('ToolsList: Nix is its own first step (first run), the box stays in Set
     expect(calls).toEqual([]);
     await interact(() => lastAct(harness.calls)?.onClick());
     await wait(60);
-    expect(calls).toEqual([{ ids: ['tmux', 'git', 'chrome'], password: undefined, way: 'nix', step: 'nix' }]);
+    // ONE press with every program: the daemon does Nix and then the programs
+    expect(calls).toEqual([{ ids: ['tmux', 'git', 'chrome'], password: undefined, way: 'nix' }]);
   });
 
-  it('when that first press is over and Nix is there, the programs follow by themselves: no password, no step', async () => {
+  it('the daemon was restarted in the middle of Nix (the job is gone): the page is not stuck on "Installing…", the press can be made again', async () => {
     const harness = stepHarness();
     const { calls, install } = standIn();
     let pressed = false;
     const read = async (): Promise<ToolsView> =>
-      pressed
-        ? nixView([viaNix('tmux', 'required'), viaNix('git')], {
-            nix: look({ there: true, prelude: [] }),
-            job: job('finished', [{ id: 'tmux', state: 'waiting' }]),
-          })
-        : nixView([viaNix('tmux', 'required'), viaNix('git')]);
+      nixView([viaNix('tmux', 'required'), viaNix('git')], pressed ? {} : {});
     view = await mount(<ToolsList step={harness.host} read={read} install={install} pollMs={100} />);
     await interact(() => lastAct(harness.calls)?.onClick());
     pressed = true;
-    await wait(1_500);
-    expect(calls.map(call => [call.ids, call.step])).toEqual([
-      [['tmux', 'git'], 'nix'],
-      [['tmux', 'git'], undefined],
-    ]);
-    expect(calls[1]?.password).toBeUndefined();
+    await wait(2_500);
+    expect(calls).toHaveLength(1);
+    expect(lastAct(harness.calls)?.label).not.toBe('Installing…');
+    expect(lastAct(harness.calls)?.disabled).not.toBe(true);
   });
 
   it('where Nix is there already the page says so with its folder, the press is the ordinary one', async () => {
