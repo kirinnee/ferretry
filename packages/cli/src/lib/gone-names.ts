@@ -35,7 +35,7 @@ export const GONE_NAMES: readonly GoneWord[] = [
   // No command of its own: the tasks are listed by `fy board`, and what can be done with one is in the help.
   {
     words: ['card'],
-    why: 'A card is a task, and fy board lists them.',
+    why: 'It is a task now, and fy board lists the tasks.',
     command: typed => `${typed.binary} task --help`,
   },
   { words: ['task', 'create'], now: ['task', 'new'] },

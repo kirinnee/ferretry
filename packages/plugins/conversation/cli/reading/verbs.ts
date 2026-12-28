@@ -193,7 +193,7 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
       const query = words(invocation);
       if (query === '') throw new Usage(`say what to look for: ${BIN} search <words...>`);
       const kind = option(invocation, 'kind');
-      if (kind === 'card') throw new Usage('`--kind card` is gone. Type the same search with --kind task');
+      if (kind === 'card') throw new Usage(`\`--kind ${kind}\` is gone. Type the same search with --kind task`);
       if (kind !== undefined && kind !== 'task' && kind !== 'ask' && kind !== 'agenda' && kind !== 'topic')
         throw new Usage('--kind is one of task | ask | topic | agenda');
       const state = option(invocation, 'state');
