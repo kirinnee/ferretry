@@ -7,6 +7,7 @@
  * - two windows press Approve on one version: one yes counts, the other window says how it stands;
  * - a page read to its end on the phone counts as read on the other window;
  * - in its agenda item the answers stand once, at the foot of the pages, in sight while they are read.
+ * - an item shows by itself what its task has to read; the spec is approved in the item that asks for it, and only read in another one;
  * - a comment on marked words goes to the ferret, is answered and written back to; two windows that write to one comment lose no words.
  *
  * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
@@ -347,14 +348,12 @@ test('what was read on the phone is read on the computer', async () => {
 });
 
 /** The address of the item that asks for the yes. */
-const itemAddress = async (): Promise<string> => {
+const itemAddress = async (title = 'Approve the design: Water the garden'): Promise<string> => {
   type Row = { id?: string; title?: string; state?: string };
   const rowsIn = (value: unknown): readonly Row[] =>
     typeof value !== 'object' || value === null ? [] : [value as Row, ...Object.values(value).flatMap(rowsIn)];
   const item = async (): Promise<string | undefined> =>
-    rowsIn(await call('GET', '/v1/agenda/asks')).find(
-      row => row.title === 'Approve the design: Water the garden' && row.state === 'open',
-    )?.id;
+    rowsIn(await call('GET', '/v1/agenda/asks')).find(row => row.title === title && row.state === 'open')?.id;
   for (let wait = 0; wait < 40 && (await item()) === undefined; wait += 1) await sleep(500);
   const id = (await item()) ?? '';
   expect(id).toMatch(/^A[0-9]+$/u);
@@ -376,6 +375,12 @@ test('in its item the answers stay in sight while the pages are read', async () 
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
     expect((await tabs.allInnerTexts()).slice(0, 2)).toEqual(['Discovery', 'Design']);
     expect(await tabs.nth(1).getAttribute('aria-selected')).toBe('true');
+    await tabs.nth(1).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    expect(await tabs.nth(1).isVisible(), 'the tabs are on the screen').toBe(true);
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await shot(page, `item-tabs-${width}-${colorScheme}`);
+    }
     const approve = page.locator('[data-answer="approve"]');
     expect(await approve.count(), 'Approve stands once').toBe(1);
     await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
@@ -530,4 +535,110 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
     event.text?.includes('approved design version'),
   );
   expect(yes).toHaveLength(1);
+});
+
+/** A spec long enough to be scrolled, with every section a large task must have. */
+const SPEC = [
+  ['Goal', 'The garden is watered every morning.'],
+  ['Done when', '- G1: every bed is wet before sunrise'],
+  ['Fits with the open work', 'nothing fits: it stands alone'],
+  ['Approach', Array.from({ length: 30 }, (_, at) => `Bed ${at + 1} gets its own hose.`).join('\n\n')],
+  ['Decisions', '- as it was [rule]'],
+  ['Not doing', 'No pond.'],
+  ['Risk', 'A hose can leak.'],
+  ['Repos', 'garden'],
+  ['Built check', '- run: `bun test` (proves G1)'],
+  ['Proven check', 'none'],
+  ['Rollback', 'Roll up the hoses.'],
+  ['Plans', '- lay the hoses\n- set the clock'],
+]
+  .map(([name, words]) => `## ${name}\n\n${words}\n`)
+  .join('\n');
+
+test('an item shows what its task has to read: one item asks for the yes to the spec, every other only reads it', async () => {
+  const as = async (method: string, path: string, body: unknown): Promise<unknown> => {
+    const answer = await world.adminCall(method, path, body, LEAD_FERRET);
+    expect(answer.status, `${method} ${path}: ${answer.text.slice(0, 400)}`).toBeLessThan(300);
+    return JSON.parse(answer.text);
+  };
+  await call('POST', `/v1/board/tasks/${task}/stage`, { stage: 'spec' });
+  await as('PUT', `/v1/board/tasks/${task}/spec`, { markdown: SPEC });
+  const asks = await itemAddress('Approve the spec: Water the garden');
+  const read = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
+    'card' | 'task',
+    { work: { topic: { id: string } } } | undefined
+  >;
+  const made = (await as('POST', '/v1/agendas', {
+    agenda: {
+      title: 'Which colour for the hoses?',
+      topic: (read.card ?? read.task)?.work.topic.id,
+      premise: 'The hoses can be green or red.',
+      context: '',
+      whereWeAre: 'Nothing is bought yet.',
+      rounds: [{ action: { type: 'got-it' }, after: 'I buy them.' }],
+      links: { tasks: [task], artifacts: [] },
+    },
+    urgency: 1,
+  })) as { id: string };
+  const all = ['Discovery', 'Design', 'Spec', 'Plans'];
+  for (const { page } of windows) {
+    const width = page.viewportSize()?.width ?? 0;
+    const tabs = page.locator('[data-item-tab]');
+    const tab = (name: string) => tabs.filter({ hasText: name });
+    const pictures = async (name: string): Promise<void> => {
+      for (const colorScheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme });
+        await shot(page, `${name}-${width}-${colorScheme}`);
+      }
+    };
+    await page.goto(asks);
+    await tab('Plans').waitFor({ timeout: 90_000 });
+    expect(await tabs.allInnerTexts()).toEqual(all);
+    expect(await tab('Spec').getAttribute('aria-selected')).toBe('true');
+    const approve = page.locator('[data-answer="approve"]');
+    await page.locator('[data-ask-at-foot]').waitFor();
+    await approve.and(page.locator(':enabled')).waitFor({ timeout: 90_000 });
+    await tab('Spec').evaluate(each => each.scrollIntoView({ block: 'center' }));
+    await pictures('spec-asks');
+    // Deep in the text the answers are still in sight, once.
+    await page.getByText('Bed 15 gets its own hose.').evaluate(line => line.scrollIntoView({ block: 'center' }));
+    const box = await approve.boundingBox();
+    expect((box?.y ?? 9_999) + (box?.height ?? 0), `Approve is in sight at ${width}`).toBeLessThanOrEqual(
+      page.viewportSize()?.height ?? 0,
+    );
+    await pictures('spec-foot');
+    for (const [name, words] of [
+      ['Design', 'Line 1 of bed 1: it is watered before sunrise.'],
+      ['Plans', 'lay the hoses'],
+    ] as const) {
+      await tab(name).click();
+      await page.locator('[data-item-looked-up]').getByText(words).first().waitFor({ timeout: 60_000 });
+      expect(await approve.count(), `Approve stands once on ${name}`).toBe(1);
+    }
+    // The ferret's own item about the same task: all of it is there to read, the yes is not.
+    await page.goto(asks.replace(/[^/]+$/u, made.id));
+    await tab('Plans').waitFor({ timeout: 90_000 });
+    expect(await tabs.allInnerTexts()).toEqual(all);
+    await tab('Spec').click();
+    await page.getByText('Bed 1 gets its own hose.').waitFor({ timeout: 60_000 });
+    expect(await approve.count()).toBe(0);
+    const line = page.locator('[data-asked-elsewhere]');
+    await line.waitFor({ timeout: 60_000 });
+    expect(await line.innerText()).toContain('waits for your yes in ^');
+    await line.evaluate(each => each.scrollIntoView({ block: 'center' }));
+    await pictures('spec-reads');
+    await page.locator('[data-open-asking]').click();
+    await approve.waitFor({ timeout: 90_000 });
+    expect(new URL(page.url()).pathname).toBe(new URL(asks).pathname);
+  }
+  const [phone] = windows.map(each => each.page);
+  await phone?.locator('[data-answer="approve"]').and(phone.locator(':enabled')).click({ timeout: 90_000 });
+  /** Waits for the yes: the board no longer asks for one to this version. */
+  const state = async () =>
+    (await call('GET', `/v1/board/tasks/${task}/spec`)) as { state: string; stage: string; canApprove: boolean };
+  for (let wait = 0; wait < 40 && (await state()).canApprove; wait += 1) await sleep(500);
+  const after = await state();
+  say(`after the yes in the item: ${after.stage}, ${after.state}`);
+  expect(after.canApprove).toBe(false);
+  expect(after.stage === 'spec' ? after.state : 'approved').toBe('approved');
 });
