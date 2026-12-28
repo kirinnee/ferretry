@@ -5,16 +5,24 @@ import { interact, mount } from '../../support/dom.ts';
 
 /** A LINK'S NAME comes with its first drawing, or later where nothing can move; else the address stays. */
 
+const HREF = 'https://example.org/pull/9';
 const NAME = () => <b>#9 Water the roses</b>;
 let learn: () => void = () => undefined;
+let grow: (href: string, name?: () => React.ReactNode) => void = () => undefined;
+/** Words handed over as an element, as the chat's renderer does it. */
+const Words = ({ text }: { readonly text: string }) => <>{text}</>;
 
-function Link({ known, first }: { readonly known: boolean; readonly first: boolean }) {
-  const [name, setName] = useState<(() => React.ReactNode) | undefined>(() => (known ? NAME : undefined));
-  learn = () => setName(() => NAME);
-  const { label, ref } = useLinkLabel(name, first);
+function Link({ known, first, words }: { readonly known: boolean; readonly first: boolean; readonly words?: string }) {
+  const [at, setAt] = useState<{ readonly href: string; readonly name: (() => React.ReactNode) | undefined }>({
+    href: HREF,
+    name: known ? NAME : undefined,
+  });
+  learn = () => setAt(was => ({ ...was, name: NAME }));
+  grow = (href, name) => setAt({ href, name });
+  const { label, ref } = useLinkLabel(at.name, at.href, first);
   return (
-    <a href="https://example.org/" ref={ref}>
-      {label ?? 'the address'}
+    <a href={at.href} ref={ref}>
+      {label ?? <Words text={words ?? at.href} />}
     </a>
   );
 }
@@ -46,7 +54,7 @@ describe('the name of a link that was an address', () => {
   test('comes later at the end of a paragraph that keeps its height, and does not when the paragraph would grow', async () => {
     for (const [lines, words] of [
       [1, '#9 Water the roses'],
-      [2, 'the address'],
+      [2, HREF],
     ] as const) {
       tall(lines);
       const view = await mount(
@@ -67,7 +75,34 @@ describe('the name of a link that was an address', () => {
         See <Link first={false} known /> first.
       </p>,
     );
-    expect(view.container.querySelector('a')?.textContent).toBe('the address');
+    expect(view.container.querySelector('a')?.textContent).toBe(HREF);
+    await view.unmount();
+  });
+});
+
+describe('the words of a link', () => {
+  test('that somebody gave it stay, whatever is known', async () => {
+    const view = await mount(
+      <p>
+        <Link first known words="the roses" />
+      </p>,
+    );
+    expect(view.container.querySelector('a')?.textContent).toBe('the roses');
+    await view.unmount();
+  });
+
+  test('follow an address that grows while its message is written: never the name of the one before', async () => {
+    const view = await mount(
+      <p>
+        <Link first known /> and more
+      </p>,
+    );
+    const words = () => view.container.querySelector('a')?.textContent;
+    expect(words()).toBe('#9 Water the roses');
+    await interact(() => grow(`${HREF}4`));
+    expect(words()).toBe(`${HREF}4`);
+    await interact(() => grow(`${HREF}42`, () => <b>#942 Mend the hose</b>));
+    expect(words()).toBe('#942 Mend the hose');
     await view.unmount();
   });
 });
