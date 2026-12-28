@@ -33,19 +33,21 @@ export function AskHead({
   const whole = pressed ?? shownWhole;
   return (
     <header className="fy-ask-head">
-      <h1 className="fy-ask-page__title" data-numbered={number === undefined ? undefined : ''}>
-        <button
-          aria-expanded={whole}
-          className="fy-ask-head__title"
-          data-whole={whole ? '' : undefined}
-          onClick={() => setPressed(!whole)}
-          title={title}
-          type="button"
-        >
-          <span className="fy-ask-head__words">{title}</span>
-        </button>
+      <div className="fy-ask-page__title">
+        <h1 className="fy-ask-head__heading">
+          <button
+            aria-expanded={whole}
+            className="fy-ask-head__title"
+            data-whole={whole ? '' : undefined}
+            onClick={() => setPressed(!whole)}
+            title={title}
+            type="button"
+          >
+            <span className="fy-ask-head__words">{title}</span>
+          </button>
+        </h1>
         {number === undefined ? null : <ItemNumber kind={number.kind} text={number.text} />}
-      </h1>
+      </div>
       {deck === undefined ? (
         <AskSteps />
       ) : (

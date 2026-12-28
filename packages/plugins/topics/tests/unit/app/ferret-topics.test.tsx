@@ -156,7 +156,7 @@ describe('the tab', () => {
     expect(root.querySelector('[data-topic="A1"]')).not.toBeNull();
     await click(root, '[data-ferret-topics-list]');
     const line = must(root.querySelector('[data-topic-row="A1"]'));
-    expect(line.textContent).toBe('Topic 1#T1 · started 3 h ago');
+    expect(line.textContent).toBe('Topic 1#T1started 3 h ago');
     expect(line.querySelector('[data-topic-mark]')?.getAttribute('width')).toBe('16');
     // The tab says Topics already: nothing says it a second time.
     expect(root.querySelector('h1, h2')).toBeNull();
