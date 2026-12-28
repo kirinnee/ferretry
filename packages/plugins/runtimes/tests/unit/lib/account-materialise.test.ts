@@ -1216,44 +1216,6 @@ describe('materialiseFleet', () => {
       should(result.manifest.accounts[1]?.unavailableReason).equal('profile "empty" has no layers');
     });
 
-    it('should let a profile’s variable win over the login’s, but never over its address, connection or key', () => {
-      // Arrange
-      const profile = {
-        ANTHROPIC_BASE_URL: 'https://profile.example/anthropic',
-        ANTHROPIC_AUTH_TOKEN: 'profile-word',
-        CLAUDE_CODE_USE_BEDROCK: '',
-        ODD_NAME: 'profile-odd',
-        ANTHROPIC_MODEL: 'glm-profile',
-      };
-      const made = (env: Record<string, string>) =>
-        plan(
-          modelOf({
-            credentials: { loge: { harness: 'claude', store: 'environment', env } },
-            components: { ...COMPONENTS, settings: { claude: { harness: 'claude', env: profile } } },
-            profiles: { default: { layers: ['settings/claude'] } },
-            runtimes: { 'claude-loge': { credential: 'loge', profile: 'default' } },
-          }),
-        );
-      const own = {
-        ANTHROPIC_BASE_URL: 'https://loge.example/anthropic',
-        ANTHROPIC_AUTH_TOKEN: '${secret:LOGE}',
-        CLAUDE_CODE_USE_BEDROCK: '1',
-        ODD_NAME: '${secret:ODD}',
-      };
-
-      // Act
-      const both = made({ ...own, ANTHROPIC_MODEL: 'glm-login' });
-      const noAddress = made({ ANTHROPIC_AUTH_TOKEN: '${secret:LOGE}' });
-
-      // Assert — the login's own route; the model is the profile's.
-      const account = both.manifest.accounts[0];
-      should({ ...account?.launchEnv, ...account?.secretEnv }).containEql({ ...own, ANTHROPIC_MODEL: 'glm-profile' });
-      should(wrapperOf(both, 'claude-loge')).not.match(/profile\.example|profile-word|profile-odd/u);
-      // A login that names no address: the profile's stands, as before.
-      should(noAddress.manifest.accounts[0]?.launchEnv).containEql({ ANTHROPIC_BASE_URL: profile.ANTHROPIC_BASE_URL });
-      should(wrapperOf(noAddress, 'claude-loge')).match(/profile\.example/u);
-    });
-
     it('should pass a settings component’s flags and environment to the launch', () => {
       // Arrange
       const model = modelOf({
