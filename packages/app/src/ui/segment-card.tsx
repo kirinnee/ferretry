@@ -12,7 +12,7 @@ export interface SegmentCardProps {
   /** Whose colour and sign it wears. */
   readonly segment: SegmentId;
   readonly label: string;
-  /** A quiet word beside the label, always whole on its one line: who said it, when. */
+  /** A quiet word beside the label, outside the fold, so it is always whole: who said it, when. */
   readonly note?: ReactNode;
   /** Only its first lines, the rest behind "More"; absent: all of its words. */
   readonly short?: boolean;

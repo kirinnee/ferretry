@@ -41,14 +41,12 @@
   margin: 0 0 2px;
 }
 .kt-seg-card__note {
-  overflow-x: clip;
   min-width: 0;
   flex: 1 1 0;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .kt-seg-card__label {
   display: flex;
