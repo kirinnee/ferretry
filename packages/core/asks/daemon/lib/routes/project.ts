@@ -8,7 +8,7 @@ import type {
   ResolvedAgendaItem,
 } from '../../../contract/snapshot/agenda.ts';
 import { AGENDA_SCHEMA_VERSION } from '../../../contract/snapshot/agenda.ts';
-import type { AskKind } from '../../../contract/v2/index.ts';
+import { type AskKind, isRightQuestion } from '../../../contract/v2/index.ts';
 import type { AskDb } from '../store/rows.ts';
 
 /**
@@ -98,7 +98,10 @@ function baseOf(row: AskDb) {
     ...(fields === undefined ? {} : { fields }),
     ...(row.kind === 'notice' ? { notice: true as const } : {}),
     ...(request === undefined ? {} : { input: { requestId: request } }),
-    ...(row.version > 1 ? { askVersion: row.version } : {}),
+    // Left out at version 1, but never of a question for a right: its yes must name the version, and a page can only repeat what it was sent.
+    ...(row.version > 1 || isRightQuestion({ raiser: row.raiser, raiseKey: row.raise_key })
+      ? { askVersion: row.version }
+      : {}),
     ...(row.about_kind === 'task' && row.about_ref !== null ? { task: { id: row.about_ref } } : {}),
   };
   if (row.raised_by === 'agent' && row.from_ferret !== null)
