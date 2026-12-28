@@ -32,10 +32,11 @@ import { type BoardModel, DESKTOP_PAGE, PHONE_PAGE } from '../lib/board-model.ts
 import { type ListGroup, listGroups } from '../lib/board-list.ts';
 import { type BoardListFolds, boardListFolds } from '../lib/board-list-folds.ts';
 import { ageLabel, peopleLabel, taskSegments } from '../lib/board-present.ts';
+import { goesOnWords } from '../lib/discovery-links.ts';
 import type { BoardListRow } from '../lib/board-view.ts';
 import { type BoardTaskEnv, ShowMore } from './board-views.tsx';
 
-/** The one small word a row may carry, in this order: blocked, moved back (a ferret put the task back a stage; the reason is on the task), how many helper tasks are done, the PR. */
+/** The one small word a row may carry, in this order: where the work of an answered Discovery goes on, blocked, moved back (a ferret put the task back a stage; the reason is on the task), how many helper tasks are done, the PR. */
 const wordOf = (row: BoardListRow, env: BoardTaskEnv): string | null => {
   const segments = taskSegments(row.card.task, {
     names: env.names,
@@ -44,6 +45,8 @@ const wordOf = (row: BoardListRow, env: BoardTaskEnv): string | null => {
     machine: null,
   });
   const blocked = segments.find(entry => entry.key === 'blocked');
+  const goesOn = goesOnWords(row.card.task);
+  if (goesOn !== null) return goesOn;
   if (blocked !== undefined) return 'blocked';
   if (row.card.task.wentBack !== undefined) return 'moved back';
   const subs = segments.find(entry => entry.key === 'subs');
@@ -68,7 +71,7 @@ function ListLine({
   const spoken = [
     task.title,
     waits ? row.laneName : null,
-    word === 'blocked' || word === 'moved back' ? word : null,
+    word === 'blocked' || word === 'moved back' || word === goesOnWords(task) ? word : null,
     who === '' ? null : who,
     age === '' ? null : age,
   ]

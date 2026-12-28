@@ -284,14 +284,32 @@ describe('what a Work task face says', () => {
     const task = laned('F1', 'doing', make('work'));
     const segments = taskSegments(task, { names, now: NOW, category: 'active', machine: null });
     expect(segments.slice(0, 3).map(segment => segment.key)).toEqual(['ref', 'kind', 'stage']);
-    expect(segments[1]).toMatchObject({ text: 'make', tone: 'accent' });
+    expect(segments[1]).toMatchObject({ text: 'Make', tone: 'accent' });
     expect(segments[2]).toMatchObject({ text: 'work' });
   });
 
-  it('says "find out" for a find-out task and keeps a stalled task\'s stage', () => {
+  it('says where the work of an answered Discovery goes on, never plain done, for as long as a task that came from it is open', () => {
+    const ended = (open: number, next: readonly string[]) =>
+      taskSegments(
+        laned('F1', 'done', { work: { kind: 'find-out', stage: 'done', next }, goesOn: { open, total: next.length } }),
+        { names, now: NOW, category: 'closed', machine: null },
+      ).find(segment => segment.key === 'stage')?.text;
+    expect(ended(1, ['F13'])).toBe('Goes on in &F13');
+    expect(ended(2, ['F13', 'F14', 'F15'])).toBe('Goes on in 2 tasks');
+    expect(ended(1, ['F13', 'F14'])).toBe('Goes on in 1 task');
+    expect(ended(0, ['F13'])).toBe('done');
+  });
+
+  it('says "Discovery" once for a Discovery at the stage of that name', () => {
+    const task = laned('F1', 'doing', { work: { kind: 'find-out', stage: 'discovery' } });
+    const texts = taskSegments(task, { names, now: NOW, category: 'active', machine: null }).map(({ text }) => text);
+    expect(texts.filter(text => text.toLowerCase() === 'discovery')).toEqual(['Discovery']);
+  });
+
+  it('says "Discovery" for a find-out task and keeps a stalled task\'s stage', () => {
     const task = laned('F1', 'ready', { work: { kind: 'find-out', stage: 'stalled' }, badges: ['stalled'] });
     const segments = taskSegments(task, { names, now: NOW, category: 'backlog', machine: null });
-    expect(segments.find(segment => segment.key === 'kind')?.text).toBe('find out');
+    expect(segments.find(segment => segment.key === 'kind')?.text).toBe('Discovery');
     expect(segments.find(segment => segment.key === 'stage')?.text).toBe('stalled');
     expect(segments.find(segment => segment.key === 'badge-stalled')?.text).toBe('waiting for a slot');
   });

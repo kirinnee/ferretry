@@ -274,7 +274,12 @@ export class BoardController {
    * `--related F12` offered so the work is added to one instead; a strong duplicate refuses; `--new` skips the check.
    */
   private async noteInsteadOfCreate(
-    request: { readonly title: string; readonly summary?: unknown; readonly parent?: unknown },
+    request: {
+      readonly title: string;
+      readonly summary?: unknown;
+      readonly parent?: unknown;
+      readonly thread?: string | undefined;
+    },
     ask: string,
     options: TaskCreateFlags,
   ): Promise<boolean> {
@@ -302,7 +307,7 @@ export class BoardController {
     });
     if (signals.length > 0 && (options.broad?.trim() ?? '') === '') refuse(umbrellaRefusal(signals, binary));
     if (options.new === true || this.deps.related === undefined) return false;
-    const response = await this.deps.related.matches(title, ask);
+    const response = await this.deps.related.matches(title, ask, request.thread);
     if (response === undefined) return false;
     this.deps.related.refuseStrong(response, {
       json: options.json,

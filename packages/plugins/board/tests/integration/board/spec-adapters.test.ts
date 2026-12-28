@@ -65,8 +65,8 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.premise).equal('The plan for “Badge colour”: Ship it.');
-    should(agenda.whereWeAre).equal('The plan says this will be done:\n\n- the badge is green');
+    should(agenda.premise).equal('The spec for “Badge colour”: Ship it.');
+    should(agenda.whereWeAre).equal('The spec says this will be done:\n\n- the badge is green');
     should((raised[0] as Raised).input.tabs.map(tab => tab.id)).eql(['plan']);
     should((raised[0] as Raised).input.tabs[0]?.body).endWith(PLAN);
     should(agenda.rounds).have.length(1);
@@ -129,7 +129,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.whereWeAre).containEql('Loop: no.');
     should(agenda.rounds[0]?.action.options[0]?.detail).equal(
-      'Work starts. No other ferret checks it: the plan says no loop.',
+      'Work starts. No other ferret checks it: the spec says no loop.',
     );
     should(JSON.stringify(agenda)).not.match(/another ferret checks|Rounds stop after/u);
   });
@@ -146,9 +146,9 @@ describe('AsksSpecAsks', () => {
     });
 
     const agenda = (raised[0] as Raised).input.agenda;
-    should(agenda.title).equal('Approve the plan: Two lines of words');
-    should(agenda.premise).equal('The plan for “Two lines of words” waits for your yes.');
-    should(agenda.whereWeAre).startWith('The plan names no goals');
+    should(agenda.title).equal('Approve the spec: Two lines of words');
+    should(agenda.premise).equal('The spec for “Two lines of words” waits for your yes.');
+    should(agenda.whereWeAre).startWith('The spec names no goals');
   });
 
   it('should name the yes by the first words of the plan’s goal while the task is still called "New work"', async () => {
@@ -162,7 +162,7 @@ describe('AsksSpecAsks', () => {
       reasons: [],
     });
 
-    should((raised[0] as Raised).input.agenda.title).equal('Approve the plan: Give Slugify a Maximum Length');
+    should((raised[0] as Raised).input.agenda.title).equal('Approve the spec: Give Slugify a Maximum Length');
   });
 
   it('should close an ask with a sentence that says why when one is given, as withdrawn and never as a yes', async () => {
@@ -194,7 +194,7 @@ describe('AsksSpecAsks', () => {
     should(agenda.whereWeAre).endWith(
       '**Before you say yes:** It changes stored data. It goes past a limit you agreed to before. It makes a decision you have not made yet.',
     );
-    should(agenda.premise).match(/^The plan for “A plan with a title that goes on[^”]*…”: Ship it\.$/u);
+    should(agenda.premise).match(/^The spec for “A plan with a title that goes on[^”]*…”: Ship it\.$/u);
     should(agenda.premise).not.containEql('F1');
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });

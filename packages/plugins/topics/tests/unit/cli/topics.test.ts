@@ -105,6 +105,25 @@ describe('fy topic', () => {
     expect(r.out[1]).toContain('fy topic put T1 --file');
   });
 
+  test('the goal is a line of the file, under the title, and "what changed" names it', async () => {
+    const topic = { title: 'Release 5', premise: 'We ship.', context: '', tabs: [], pinned: [] };
+    const read = { ...TOPIC_READ, goal: 'Beans all summer.', topic, previous: { at: '2026-12-28T07:00:00.000Z' } };
+    const r = run(
+      { 'a.yaml': `goal: Beans.\n${TOPIC_FILE}` },
+      {
+        'GET /v1/topics/:id': read,
+        'GET /v1/topics/:id/previous': { of: TOPIC_READ.etag, at: read.previous.at, goal: 'Peas.', topic },
+      },
+    );
+    await r.verb('topic show <id>', ['T1'], { yaml: true });
+    expect(r.out[0]).toMatch(/title: Release 5\n\s+goal: Beans all summer\.\n\s+premise: /u);
+    await r.verb('topic show <id>', ['T1'], { changes: true });
+    expect(r.out[1]).toContain('Goal');
+    expect(r.out[1]).toContain('Peas.');
+    expect(await r.verb('topic new', [], { file: 'a.yaml' })).toBe(0);
+    expect(r.calls.at(-1)?.init?.body).toMatchObject({ topic: { goal: 'Beans.' } });
+  });
+
   test('put sends the whole document and says whether anything changed', async () => {
     const r = run({ 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' }, {});
     expect(await r.verb('topic put <id>', ['T1'], { file: 'p.yaml' })).toBe(0);

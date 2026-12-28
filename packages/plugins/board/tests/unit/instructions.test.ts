@@ -20,15 +20,50 @@ const declared = new Set<string>(manifest.actions?.cli?.map(entry => entry.verb)
 
 describe('the Board instruction', () => {
   test('keeps the rules of the board: on unless the owner turned it off, the owner never works on it, a task asks nothing, and the steps of a lead', () => {
-    expect(BOARD_RULE.split('\n')[0]).toBe('## Tasks: the state of work');
     for (const word of [
-      'New work has a task. Board off (`fy board`): only under your task',
+      '### Tasks',
+      'Board off (`fy board`): tasks only under yours (`--parent`); triage in your head',
       'The owner never works on the board',
       'a task (&F<n>) asks nothing',
       '### From a wish to work',
       '**Who holds the pen.**',
     ])
       expect(BOARD_RULE).toContain(word);
+  });
+
+  test('opens with how work goes: triage first, what is unknown is a Discovery, then Make, Act or Watch; a yes from small on', () => {
+    const [head, , first] = BOARD_RULE.split('\n');
+    expect(head).toBe('## How work goes here');
+    expect(first).toBe(
+      '- **Every piece of work starts with triage:** type, size, risk, what is unknown. A question that reading answers is just answered: no triage, no task. One you must measure or try out is a Discovery.',
+    );
+    for (const word of [
+      'Something unknown that changes the work: a **Discovery** first. It changes nothing, and ends with an answer',
+      'a design the owner approves, and the next tasks, or none.',
+      'one or several tasks, each triaged too.',
+      '**Make** changes something that stays. **Act** does something once (change a key). **Watch** looks again and again.',
+      "**Small or larger:** a spec first, and the owner's yes.",
+    ])
+      expect(BOARD_RULE).toContain(word);
+  });
+
+  test('gives the command of every step of the flow, and none of the words that went', () => {
+    for (const word of [
+      '`fy task triage F12 --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<wish, 2-5 words>"`',
+      // The program knows it only from the ferret; without these words such a job is tiny and gets no yes.
+      'Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.',
+      'goes on without, never one of the four. Work nobody asked for: ask first.',
+      '`fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`',
+      // A cure asked for after the answer comes out of that Discovery too, so the work still says why it is done.
+      'a `--next` for each task, also later ("then fix it").',
+      '`fy task unknown F12 "<question>"`; it waits.',
+      '`fy task design F12 --from <folder>`',
+      'No answer, nothing next: ask the owner (wider, another way, park, drop).',
+    ])
+      expect(BOARD_RULE).toContain(word);
+    expect(`${BOARD_RULE}${WITH_ITEMS}${WITH_TOPICS}${HELPER_RULE}`).not.toMatch(
+      /find-out|scoping|--discovery|untriaged/iu,
+    );
   });
 
   test('tiny is what the ferret says is tiny: no yes and no plan; the four kinds keep their spec and their yes', () => {
@@ -60,6 +95,9 @@ describe('the Board instruction', () => {
     for (const word of [
       '`fy task new --approval <item>`',
       'add no second one',
+      "It shows the task's discovery, design, spec and plans in tabs by itself: copy none in.",
+      // What the owner says on an item changes nothing by itself: it reaches the ferret, which decides what it means.
+      'The owner speaks to you through the item. You decide what changes: item, spec or task. Keep all true; the item says in one line what changed.',
       'raise no choice, write the spec',
       'A job ends on one item, yours: the result',
     ])
@@ -67,20 +105,29 @@ describe('the Board instruction', () => {
     expect(WITH_TOPICS).toContain(
       "its state and the owner's exact words stand on the task. Work without one: on the topic.",
     );
+    expect(WITH_TOPICS).toContain(
+      'Say in a task which topic (`fy task new --thread T12`) and goal it serves. A Watch without an end belongs to the topic. Their feedback may change the topic too.',
+    );
     expect(WITH_TOPICS).toContain('Ask once per topic, before work other than Discovery');
   });
 
-  test('a helper says exactly this for its task lines', () => {
-    expect(HELPER_RULE).toBe(
+  test('a helper never triages: it reads the flow in short and then exactly this for its task lines', () => {
+    const [head, , flow, , lines] = HELPER_RULE.split('\n');
+    expect(head).toBe('## How work goes here');
+    expect(flow).toBe(
+      "Every piece of work starts with triage, and your lead did it: you never triage. Your task is a part of your lead's, or you have none. Stay inside it. Something unknown that would change the work, or it touches sign-in, money, deleting or going live and nobody said so: tell your lead, never guess.",
+    );
+    expect(lines).toBe(
       "With a task: each step, `fy task show <id> --yaml`, rewrite its progress (now/doneSoFar/next, PR links) and howToTest, then `fy task patch <id> --file f`; `fy task note` adds a note. Link your PR `fy task link <id> --pr <url>` (or `--branch`); it moves itself (start, PR, merge). Lead's task? `fy task claim <id>`, don't ask. No task? Make none. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary.",
     );
   });
 
   test("is Board's own, in two roles: a lead reads the whole rule, a helper its task lines", () => {
     const entries = manifest.instructions?.filter(candidate => candidate.id === 'board') ?? [];
-    expect(entries.map(entry => [entry.text, entry.when])).toEqual([
-      ['instructions/board.md', { role: 'lead' }],
-      ['instructions/board-helper.md', { role: 'helper' }],
+    // Order 1: right behind the text that says where the owner reads (0), before every other word about work.
+    expect(entries.map(entry => [entry.text, entry.when, entry.order])).toEqual([
+      ['instructions/board.md', { role: 'lead' }, 1],
+      ['instructions/board-helper.md', { role: 'helper' }, 1],
     ]);
   });
 

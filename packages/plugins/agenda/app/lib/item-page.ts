@@ -9,6 +9,8 @@
  */
 
 import { z } from 'zod';
+import { ITEM_WORK_SHOWN } from '@ferretry/core-asks/contract/v2';
+import type { TaskDocument, TaskDocumentNamed } from '../../contract/slots.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
 import type { AgendaRound, AgendaRoundReply } from './agenda-round.ts';
 
@@ -44,11 +46,23 @@ const PageSchema = z.object({
     .optional(),
 });
 
+/** What of a task a tab can show. The words a ferret may name are its item's own contract (`ITEM_WORK_SHOWN`). */
+export type WorkShown = TaskDocument | 'result' | 'cards';
+const isWorkShown = (word: string): word is (typeof ITEM_WORK_SHOWN)[number] =>
+  (ITEM_WORK_SHOWN as readonly string[]).includes(word);
+
 /** One tab of an item, by what it shows. */
 export type ItemTab =
   | { readonly kind: 'own'; readonly id: string; readonly title: string; readonly body: string }
   | { readonly kind: 'topic'; readonly id: string; readonly topicTab: string }
-  | { readonly kind: 'work'; readonly id: string; readonly work: 'spec' | 'cards'; readonly task: string }
+  | {
+      readonly kind: 'work';
+      readonly id: string;
+      readonly work: WorkShown;
+      readonly task: string;
+      /** What the Board calls it, for one the item shows by itself. */
+      readonly name?: string;
+    }
   /** A tab of a kind a newer daemon wrote: the page says so instead of hiding that it exists. */
   | { readonly kind: 'unknown'; readonly id: string; readonly title?: string };
 
@@ -84,7 +98,7 @@ const tabOf = (raw: unknown): ItemTab | undefined => {
   const tab = parsed.data;
   if (tab.fromTopic !== undefined) return { kind: 'topic', id: tab.id, topicTab: tab.fromTopic };
   if (tab.fromWork !== undefined)
-    return (tab.fromWork === 'spec' || tab.fromWork === 'cards') && tab.task !== undefined
+    return isWorkShown(tab.fromWork) && tab.task !== undefined
       ? { kind: 'work', id: tab.id, work: tab.fromWork, task: tab.task }
       : { kind: 'unknown', id: tab.id, ...(tab.title === undefined ? {} : { title: tab.title }) };
   if (tab.title !== undefined && tab.body !== undefined)
@@ -185,3 +199,30 @@ export const tickRefusal = (failure: unknown): string =>
     : failure instanceof DaemonResponseError && failure.status >= 400 && failure.message !== ''
       ? `That tick was not kept: ${failure.message}`
       : 'No answer from the machine, so the tick may not be kept. The list is read again.';
+
+/**
+ * THE ONE TASK AN ITEM IS ABOUT, whose documents stand in it: the task its answer is the yes to, else the only task it names. An item that names several
+ * shows none by itself (they stay links), because nothing says which one it asks about.
+ */
+export const taskOfItem = (read: unknown, asked: string | undefined): string | undefined => {
+  if (asked !== undefined) return asked;
+  const tasks = (read as { readonly agenda?: { readonly links?: { readonly tasks?: unknown } } } | null)?.agenda?.links
+    ?.tasks;
+  return Array.isArray(tasks) && tasks.length === 1 && typeof tasks[0] === 'string' ? tasks[0] : undefined;
+};
+
+/** The tabs of a task's documents, without the ones the item shows already: the same document never stands twice. A colon keeps the id its own. */
+export const documentTabs = (
+  task: string,
+  documents: readonly TaskDocumentNamed[],
+  shown: readonly ItemTab[],
+): readonly Extract<ItemTab, { kind: 'work' }>[] =>
+  documents
+    .map(({ kind, name, task: of = task }) => ({
+      kind: 'work' as const,
+      id: `work:${of}:${kind}`,
+      work: kind,
+      task: of,
+      name,
+    }))
+    .filter(each => !shown.some(tab => tab.kind === 'work' && tab.work === each.work && tab.task === each.task));

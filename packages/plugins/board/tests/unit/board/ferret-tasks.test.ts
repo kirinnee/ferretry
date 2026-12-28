@@ -32,6 +32,7 @@ import {
   FakeFocus,
   FakeParents,
   FakeProjects,
+  LEAD_TASK,
   MemoryBoardStore,
   NOW,
   OTHER_PROJECT,
@@ -40,6 +41,7 @@ import {
   world,
 } from './support.ts';
 
+const AT_WORK: Task['work'] = { kind: 'make', stage: 'work', triage: triage() };
 const BARE_PROJECT = '33333333-3333-4333-8333-333333333333';
 const NAMES: Readonly<Record<string, string>> = {
   [PROJECT]: 'Ferretry',
@@ -70,6 +72,8 @@ interface Options {
   /** Which tasks a round passed (absent: the done is never judged against the rounds). */
   readonly reviews?: FerretTasksPorts['reviews'];
   readonly course?: FerretTasksPorts['course'];
+  /** Whether the ferret only answered a question. */
+  readonly plainAnswer?: FerretTasksPorts['plainAnswer'];
   /** Whether Loops is on (absent: on). */
   readonly loopsOn?: FerretTasksPorts['loopsOn'];
 }
@@ -78,7 +82,7 @@ const build = (options: Options = {}) => {
   const projectsSource = new FakeProjects(new Map(Object.entries(options.projects ?? {})));
   const focus = new FakeFocus();
   const ports = world({
-    store: new MemoryBoardStore(
+    store: MemoryBoardStore.ofParts(
       (options.cards ?? []).map(card => (card.ask.text === 'build the board' ? { ...card, ask: AGENT_ASK } : card)),
     ),
     projects: projectsSource,
@@ -125,6 +129,7 @@ const build = (options: Options = {}) => {
     ...(options.reviews === undefined ? {} : { reviews: options.reviews }),
     ...(options.course === undefined ? {} : { course: options.course }),
     ...(options.loopsOn === undefined ? {} : { loopsOn: options.loopsOn }),
+    ...(options.plainAnswer === undefined ? {} : { plainAnswer: options.plainAnswer }),
     ...(options.unreviewed === undefined ? {} : { unreviewed: options.unreviewed }),
   };
   return { subject: new FerretTasks(tasksPorts), ports, focus, warnings, work };
@@ -230,7 +235,7 @@ describe('a session started with a brief', () => {
       // The title is the brief's own, never the ferret's name (the start's `name` is its callsign).
       title: 'Move the Theme Switch',
       brief: 'Move the theme switch',
-      ask: { text: 'Move the theme switch', source: 'owner' },
+      ask: { text: 'Move the theme switch', source: 'owner (first message)' },
       owner: 'worker',
       assignee: null,
       parent: null,
@@ -243,15 +248,92 @@ describe('a session started with a brief', () => {
     should(focus.focused.get('worker')).deepEqual({ id: 'F1' });
   });
 
-  it('should say a ferret asked when a ferret started it', async () => {
+  it('should first say that a question reading answers needs no triage, that one to measure is a Discovery, and how work begins', async () => {
     // Arrange
-    const { subject, ports } = build();
+    const { subject } = build();
 
     // Act
-    await subject.open({ ferret: 'child', brief: 'Survey the agenda', parent: 'lead' });
+    const { triage: said } = await subject.open({ ferret: 'worker', brief: 'On which day do we get new fruit?' });
 
     // Assert
-    should(stored(ports, 'F1').ask).deepEqual({ text: 'Survey the agenda', source: 'session:lead' });
+    should(said).startWith(
+      'A thank you, or a question that reading answers? Just answer here, there is nothing to triage. A question you must measure or try out is a Discovery. Discovery or work? Triage it first: &F1 is not triaged yet',
+    );
+  });
+
+  describe('a helper a ferret started with no word of a task', () => {
+    const start = { ferret: 'child', brief: 'Survey the agenda', parent: 'lead' };
+    const under = async (task: Partial<Task>, off: readonly BoardProjectId[] = []) => {
+      const rig = build({ off, cards: [boardTask({ id: 'F1', owner: 'lead', ...task })] });
+      await rig.focus.setFocus('lead', { id: 'F1' }, 'Work', { anchor: true });
+      return { ...rig, opened: await rig.subject.open(start) };
+    };
+
+    it('should get a part of the triaged task its lead works on: private, the lead’s, and at work', async () => {
+      // Arrange / Act
+      const { opened, ports, focus } = await under({ work: AT_WORK });
+
+      // Assert
+      should(opened.notes).be.empty();
+      should(stored(ports, 'F2')).match({
+        ask: { text: 'Survey the agenda', source: 'session:lead' },
+        owner: 'lead',
+        assignee: 'child',
+        parent: { id: 'F1' },
+        visibility: 'private',
+        work: { kind: 'make', stage: 'work', origin: { kind: 'part', of: 'F1' } },
+      });
+      should(focus.focused.get('child')).deepEqual({ id: 'F2' });
+    });
+
+    it('should get a Discovery while that task waits for its yes: it may read, and change nothing', async () => {
+      // Arrange / Act
+      const { ports } = await under({ work: { ...AT_WORK, stage: 'spec' } });
+
+      // Assert
+      should(stored(ports, 'F2').work).match({ kind: 'find-out', stage: 'work' });
+    });
+
+    for (const [what, task, off] of [
+      ['nobody triaged', {}, []],
+      ['is done', { work: { ...AT_WORK, stage: 'done' } }, []],
+      ['failed', { work: { ...AT_WORK, stage: 'failed' } }, []],
+      ['was dropped', { work: AT_WORK, dropped: { reason: 'x', at: NOW } }, []],
+      ['stands on a board that is off', { work: AT_WORK }, [PROJECT]],
+    ] as const) {
+      it(`should start with no task, and nobody is told, when that task ${what}`, async () => {
+        // Arrange / Act
+        const { opened, ports, warnings } = await under(task as Partial<Task>, off);
+
+        // Assert
+        should(opened).deepEqual({ notes: [] });
+        should([...ports.store.cards.keys()]).deepEqual(['F1']);
+        should(warnings).be.empty();
+      });
+    }
+
+    it('should start with no task when its lead has none in focus', async () => {
+      // Arrange
+      const { subject, ports } = build();
+
+      // Act / Assert
+      should(await subject.open(start)).deepEqual({ notes: [] });
+      should(ports.store.cards.size).equal(0);
+    });
+  });
+
+  it('should swallow the done of a ferret that only answered a question, and keep every other one', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const plain = build({ told, cards: [boardTask({ id: 'F2', owner: 'lead' })], plainAnswer: async () => true });
+    plain.focus.focused.set('lead', { id: 'F2' });
+
+    // Act
+    await plain.subject.signalled('lead', 'answered');
+
+    // Assert
+    should(told).be.empty();
+    should(stored(plain.ports, 'F2').history).have.length(1);
   });
 
   it('should keep the card it made and say so when the quick start fails', async () => {
@@ -313,7 +395,7 @@ describe('a session started with a brief', () => {
       await subject.open({ ferret: 'worker', brief: OWNER_MESSAGE });
 
       // Assert
-      should(stored(ports, 'F1').ask.source).equal('owner');
+      should(stored(ports, 'F1').ask.source).equal('owner (first message)');
       should(stored(ports, 'F1')).match({ askedBy: 'person', visibility: 'public' });
     });
   });
@@ -588,7 +670,7 @@ describe('a session started with a brief', () => {
     it("should assign the lead's own open card with the same title instead of making a second", async () => {
       // Arrange
       const { subject, ports, focus } = build({
-        cards: [boardTask({ id: 'F5', owner: 'lead', title: 'Build the Board Store', parent: { id: 'F1' } })],
+        cards: [boardTask({ id: 'F5', owner: 'lead', title: 'Build the Board Store', parent: { id: LEAD_TASK } })],
       });
 
       // Act
@@ -601,7 +683,7 @@ describe('a session started with a brief', () => {
         brief: 'Build the board store',
         id: 'F5',
         existing: true,
-        parent: { id: 'F1' },
+        parent: { id: LEAD_TASK },
         held: { owner: 'lead', assignee: null },
         project: 'Ferretry',
       });
@@ -1668,12 +1750,12 @@ describe("a ferret's done on the board", () => {
     should(told[0]?.message).containEql('needs its spec');
   });
 
-  it('should say nothing about a done on a task that was triaged or is a ferret’s own', async () => {
+  it('should say nothing about a done on a task that was triaged', async () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
     const { subject, focus } = build({
       told,
-      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child' })],
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', work: AT_WORK })],
     });
     focus.focused.set('child', { id: 'F2' });
 

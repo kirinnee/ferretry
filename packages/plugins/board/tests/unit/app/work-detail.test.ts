@@ -33,7 +33,7 @@ describe('triageView', () => {
       { label: 'Risk', value: 'medium (data)' },
       { label: 'Spec depth', value: 'full' },
       { label: 'Goes to', value: 'discovery first' },
-      { label: 'Find out', value: 'survey' },
+      { label: 'Discovery', value: 'survey' },
       { label: 'Performance', value: 'felt: latency > memory' },
     ]);
     expect(view?.questions).toHaveLength(6);
@@ -52,7 +52,7 @@ describe('triageView', () => {
     expect(tracked?.assumptions).toEqual([{ text: 'x', blocking: true, status: 'settled' }]);
   });
 
-  it('says emergency, plain risk and "nothing" to find out; and nothing for a task triage has not seen', () => {
+  it('says emergency, plain risk and "nothing" to discover; and nothing for a task triage has not seen', () => {
     const work = specTask().work;
     const quick = triageView({
       ...work,
@@ -66,7 +66,7 @@ describe('triageView', () => {
       },
     } as never);
     expect(quick?.facts.find(fact => fact.label === 'Risk')?.value).toBe('low');
-    expect(quick?.facts.find(fact => fact.label === 'Find out')?.value).toBe('nothing');
+    expect(quick?.facts.find(fact => fact.label === 'Discovery')?.value).toBe('nothing');
     expect(quick?.facts.find(fact => fact.label === 'Emergency')?.value).toContain('stop the harm');
     expect(quick?.facts.find(fact => fact.label === 'Performance')?.value).toBe('measured: cost');
     expect(triageView(undefined)).toBeNull();

@@ -49,6 +49,9 @@ with `need: not-needed` asks nothing, so it is refused in one sentence that name
 
 - A title, a **premise**, a **context** and free-form **tabs** `{id, title, type, body}`. The tab's `type` is free text (status, summary,
   history, explainer…). The topic has no type and no action. All prose is Durian Markdown.
+- **The goal** (`goal`): what the topic is for, one line of at most 200 characters, optional; it stands under the title. A read answers it BESIDE `topic` (`{id, etag, goal, topic}`), because an app
+  of before parses `topic` strictly; a file and a write hold it inside, under the title. A whole write that leaves it out keeps the stored one (a file from before the field cannot erase it), an empty one (`goal: ""`)
+  takes it away. It is stored in the topic's document under a key a build of before writes over, so a topic with a goal still opens there (`TopicProjection.premise`); such a build drops it only when it rewrites the topic.
 - Written WHOLE: `PUT /v1/topics/:id` with `{etag, topic}`. There is no append route. The same document is a no-op; a stale etag is a 409.
 - A topic's lead is the ferret that raised it.
 - **Open agendas first.** A topic read lists every open agenda (newest first, up to 50), then the latest 20 closed ones; `moreClosed`
@@ -140,7 +143,7 @@ topics' too).
   through `AsksApiV2.touchTopic(topic)`. **One rule, not a list of transitions:** Board calls it for the topic a task was on BEFORE and
   the one it is on AFTER, for every task write that changes its stage, lane, parent, topic, dropped state or proof (a reopen, a move of
   a closed root with an open child, a closed task holding an active watch), and when a watch starts. A touch wakes a topic only when it
-  is archived AND something runs on it (a task that just closed leaves it archived). **One rule wakes a topic from what runs on it: only a
+  is archived AND something runs on it (a task that just closed leaves it archived). A watch on a topic the owner CLOSED rests: no check, no wake, nothing deleted; it goes on when the topic is opened again. **One rule wakes a topic from what runs on it: only a
   `busy` answer.** An answer that cannot be read (Board or Loops restarting, upgrading or off) leaves the topic archived and marks it
   `verify_pending`; the next reconcile pass re-reads it and reopens it only if work is really there.
 - **An interrupted archive is finished by a durable marker, never by an age.** The archive's own transaction writes `verify_pending` on the
@@ -287,7 +290,7 @@ and stores a `page` key beside it. The shape, the ticks rules and the going-back
 Who owns what: the Topics plugin owns the topic verbs (`plugins/topics/cli`), the screens, the instructions and the switch. The five `/v1/topics…` routes are declared and mounted by Topics, but their handlers stay in core asks (`daemon/lib/routes/topic-routes.ts`) on purpose: they are the doors of the topic store, which stays there with the items it checks and reopens, and a core test that imported the plugin's routes would tie the two together again. With Topics off those five routes answer "off".
 Inside a ferret (`FY_SESSION_ID` set) `fy topic ls` prints `Yours:` — each of its own open topics with the items open on it, `id  [action]  title` — then the newest 20 topics that are not its own as `id  title` and `N more that are not yours`; with none of its own it says so and how to make one (`fy topic new --file t.yaml`). At the owner's terminal it prints every open topic, one `id  title` a line. The CLI reads every page of the list and the open items with the routes above; no route, schema or stored shape changed.
 A ferret is told how to make and rewrite a topic by the Topics plugin (`packages/plugins/topics/instructions/topics.md`, and `agenda-topics.md` for an item's topic, only while the Agenda runs) and, after a compaction, to read its topics again (`daemon/launch-parts.ts` there). With Topics off it is told neither.
-The start text also tells a ferret that the owner reads only the agenda (every answer and question is an item), to split a message into its wishes, and to write a topic's `premise` and `context` as one-line headers: for a ferret's own write the program holds that at 160 characters ([agenda.md](agenda.md#headers-are-one-short-line)).
+The start text also tells a ferret that the owner reads only the agenda (every answer and question is an item, and an answer stands in the chat too when it was asked there), to split a message into its wishes, and to write a topic's `premise` and `context` as one-line headers: for a ferret's own write the program holds that at 160 characters ([agenda.md](agenda.md#headers-are-one-short-line)).
 `fy request ls` lists the open Requests, soonest expiry first; `fy request end <id> --reason reset|signed-in-elsewhere|resolved|cleared` ends one whose cause ended (the route's rules decide who may).
 
 ## Declared gaps
