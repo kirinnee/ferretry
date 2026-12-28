@@ -242,7 +242,7 @@ export function mergeHandlers(services: MergeServices) {
     }
   };
 
-  /** Why a card's press sends nothing: another head, branch or way of merging than was drawn, or no longer ready. */
+  /** Why a card's press sends nothing: another head, branch, way of merging or number of failed checks than was drawn, or no longer ready. */
   const cardRefusal = async (
     request: MergeRequest,
     pressed: NonNullable<MergeRequest['card']>,
@@ -252,10 +252,11 @@ export function mergeHandlers(services: MergeServices) {
   ): Promise<string | undefined> => {
     const read = await readMergeCard(cardServices, target, repo, number).catch(() => undefined);
     if (read?.ok !== true) return CARD_UNREAD;
-    const { stand, words, headSha, baseRef, method } = read.value;
+    const { stand, words, headSha, baseRef, method, checks } = read.value;
     if (stand === 'merged') return CARD_MERGED;
     if (headSha !== request.sha || baseRef !== pressed.baseRef || method !== request.method) return CARD_MOVED;
-    return stand === 'ready' ? undefined : (words ?? CARD_WORDS[stand]);
+    if (stand !== 'ready') return words ?? CARD_WORDS[stand];
+    return (checks?.failed ?? 0) === pressed.failedChecks ? undefined : CARD_MOVED;
   };
 
   const card: EndpointHandler<typeof MergeEndpoints.card> = async ({ params }) => {
@@ -297,6 +298,7 @@ export function mergeHandlers(services: MergeServices) {
         method: request.method,
         sha: request.sha.slice(0, 12),
         ...(pressed === undefined ? {} : { card: true, into: pressed.baseRef.slice(0, 100) }),
+        ...(pressed === undefined || pressed.failedChecks === 0 ? {} : { failedChecks: pressed.failedChecks }),
       },
       ...(pressed === undefined
         ? {}

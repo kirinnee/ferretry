@@ -17,6 +17,7 @@ export const CARD_STANDS = [
   'merged',
   'closed',
   'switched-off',
+  'may-not',
   'draft',
   'conflicts',
   'checks-failed',
@@ -31,11 +32,15 @@ export const CARD_STANDS = [
 ] as const;
 export type CardStand = (typeof CARD_STANDS)[number];
 
-/** What stands under the facts. `ready` says nothing: the button speaks. */
+/**
+ * What stands under the facts. `ready` says nothing: the button speaks. A card can be `ready` with failed checks: GitHub says BLOCKED where one it
+ * requires has failed and UNSTABLE where none it requires has, and the card then says how many failed.
+ */
 export const CARD_WORDS: Readonly<Record<Exclude<CardStand, 'ready'>, string>> = {
   merged: 'Merged.',
   closed: 'Closed without a merge.',
   'switched-off': 'Merging is set to Never for this project. You can change it in its settings, under Merging.',
+  'may-not': 'This account may not merge here.',
   draft: 'It is still a draft.',
   conflicts: 'It has conflicts with the branch it goes into.',
   'checks-failed': 'Checks have failed.',

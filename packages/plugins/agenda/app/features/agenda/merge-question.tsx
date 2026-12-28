@@ -2,15 +2,20 @@
  * A FERRET'S `gh pr merge` WAITS: its question is a merge, so what is pressed is Merge, on the card Pull requests draws (`reference:%merge`), and
  * a Yes beside it would be a second question about one thing. "No" stays: the ferret must hear it.
  *
- * YES COMES BACK WHERE THE CARD CANNOT SPEAK: a machine without Pull requests, a repository its pages cannot read, a merge queue. The card
- * says so itself (`onStands`), and until it has, neither can be pressed.
+ * THERE IS ALWAYS ONE OF THE TWO. Yes comes back whenever the card offers no Merge, whatever holds it (`onStands`), after {@link CARD_WAIT_MS} when
+ * the card has said nothing, and where nothing can draw it. Once it stands it STAYS for that question, also when the card turns ready: "No" must
+ * not slide into its place under a finger. And it does nothing for its first half second, for it comes up where "No" was.
  */
 import { MERGE_QUESTION_KEY } from '@ferretry/core-asks/contract/v2';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { AskFull } from '../../../contract/index.ts';
 import { RendererView, useRendererDraws } from '../../shell.ts';
 
 const CARD_RENDERER = 'reference:%merge';
+/** How long the card may take to say what it offers before Yes stands beside it. */
+export const CARD_WAIT_MS = 4_000;
+/** How long a Yes that has just come up does nothing. */
+export const YES_SETTLE_MS = 500;
 /** The line Git accounts writes of the pull request (`merge-consent/resolver.ts`, `askOf`). A title stands in quotes on lines of its own. */
 const PULL_LINE = /^- Pull request: ([^\s/]+\/[^\s#]+)#([1-9][0-9]{0,8})$/mu;
 
@@ -32,21 +37,44 @@ export function useMergeQuestion(
   daemon: string,
   ask: (Asked & { readonly id: string }) | undefined,
   open: boolean,
-): { readonly card?: ReactNode; readonly holdsYes: boolean } {
+): {
+  readonly card?: ReactNode;
+  /** The card offers the merge, so no Yes stands. */
+  readonly holdsYes: boolean;
+  /** Yes has only just come up. */
+  readonly yesWaits: boolean;
+} {
   const asked = open ? mergeQuestionOf(ask) : undefined;
   const repo = asked?.repo;
   const number = asked?.number;
   const draws = useRendererDraws(daemon, CARD_RENDERER);
-  // Of one question: another one starts unknown again.
-  const [said, setSaid] = useState<{ readonly of: string | undefined; readonly stands: boolean }>();
   const of = ask?.id;
+  // Each of one question: another one starts anew.
+  const [offered, setOffered] = useState<string>();
+  const [yes, setYes] = useState<{ readonly of: string | undefined; readonly settled: boolean }>();
+  const bringYes = useCallback(() => setYes(now => (now?.of === of ? now : { of, settled: false })), [of]);
   const value = useMemo(
-    () => ({ repo, number, onStands: (stands: boolean) => setSaid({ of, stands }) }),
-    [repo, number, of],
+    () => ({ repo, number, onStands: (stands: boolean) => (stands ? setOffered(of) : bringYes()) }),
+    [repo, number, of, bringYes],
   );
-  if (repo === undefined || !draws) return { holdsYes: false };
+  const drawn = repo !== undefined && draws;
+  const stands = yes !== undefined && yes.of === of;
+  const waiting = drawn && !stands && offered !== of;
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const late = setTimeout(bringYes, CARD_WAIT_MS);
+    return () => clearTimeout(late);
+  }, [waiting, bringYes]);
+  const yesWaits = drawn && stands && !yes.settled;
+  useEffect(() => {
+    if (!yesWaits) return undefined;
+    const settled = setTimeout(() => setYes({ of, settled: true }), YES_SETTLE_MS);
+    return () => clearTimeout(settled);
+  }, [yesWaits, of]);
+  if (!drawn) return { holdsYes: false, yesWaits: false };
   return {
     card: <RendererView daemon={daemon} key={of} rendererKey={CARD_RENDERER} value={value} />,
-    holdsYes: !(said !== undefined && said.of === of && !said.stands),
+    holdsYes: !stands,
+    yesWaits,
   };
 }

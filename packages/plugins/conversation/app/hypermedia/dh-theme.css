@@ -277,6 +277,10 @@
   margin-block: var(--flow-paragraph);
 }
 
+.fy-hm .dh-doc a.kt-btn {
+  color: var(--fg);
+}
+
 /* ---- links, inline code, quotes, tables: the app's markdown slots, so a style shapes them ---- */
 .fy-hm .dh-doc a:not(.h-anchor, .kt-btn) {
   background: var(--md-link-bg);

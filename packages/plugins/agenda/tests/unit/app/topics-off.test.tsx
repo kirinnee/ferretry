@@ -42,6 +42,7 @@ const shell = (says: Says, others: readonly string[] = []) => {
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
+      uiHidden: () => false,
       blockedLine: () => undefined,
       pluginOff: () => false,
       connection: () => ({ kind: 'connected' }),

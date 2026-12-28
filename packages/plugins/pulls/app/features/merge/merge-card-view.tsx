@@ -30,6 +30,7 @@ export const HELD_BUTTON: Partial<Record<CardStand, string>> = {
   conflicts: 'Conflicts',
 };
 export const UNREVIEWED_WORDS = "The ferrets' review of this version is not finished.";
+export const FAILED_WORDS = 'GitHub lets it be merged all the same.';
 export const MOVED_WORDS = 'It changed since you looked.';
 export const NOT_THIS_DEVICE = 'This device may not merge. Merge on another one, or at the computer.';
 export const CARD_UNKNOWN_WORDS = 'GitHub did not answer, so it is not known whether this merged.';
@@ -59,6 +60,8 @@ export interface MergeCardViewProps {
   readonly press: CardPress;
   /** The daemon has said that this device may not merge: no button, and one line instead of how and as whom. */
   readonly refused?: boolean;
+  /** It is being read again after a press: nothing can be pressed until it has been. */
+  readonly rereading?: boolean;
   readonly onMerge: () => void;
   readonly onLookAgain: () => void;
   /** The pull request's own page, at its files. */
@@ -77,13 +80,24 @@ function Said({ tone, children }: { readonly tone: 'warn' | 'err' | 'ok'; readon
   );
 }
 
-export function MergeCardView({ card, press, refused = false, onMerge, onLookAgain, to, onOpen }: MergeCardViewProps) {
+export function MergeCardView({
+  card,
+  press,
+  refused = false,
+  rereading = false,
+  onMerge,
+  onLookAgain,
+  to,
+  onOpen,
+}: MergeCardViewProps) {
   const checks = checksLine(card.checks);
   const where = `${card.repo.owner}/${card.repo.name} #${card.number}`;
   const sending = press.status === 'sending';
   const over = card.stand === 'merged' || card.stand === 'closed';
   const held = HELD_BUTTON[card.stand];
-  const warned = card.unreviewed === true || card.fork !== undefined;
+  // GitHub holds no merge for them, so they are said and do not take the button away.
+  const failedChecks = card.stand === 'ready' && (card.checks?.failed ?? 0) > 0;
+  const warned = card.unreviewed === true || card.fork !== undefined || failedChecks;
   const said = card.stand === 'ready' || held !== undefined ? undefined : (card.words ?? CARD_WORDS[card.stand]);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is no phrasing element, and the card stands in a line of a text.
@@ -120,11 +134,18 @@ export function MergeCardView({ card, press, refused = false, onMerge, onLookAga
           {counted(card.changedFiles, 'file')} <span className="text-ok">+{card.additions}</span>{' '}
           <span className="text-err">−{card.deletions}</span>
         </span>
-        <span className="inline-flex items-center gap-1" data-merge-card-checks={checks.status}>
-          <StatusIcon size={14} status={checks.status} />
-          {checks.words}
-        </span>
+        {failedChecks ? null : (
+          <span className="inline-flex items-center gap-1" data-merge-card-checks={checks.status}>
+            <StatusIcon size={14} status={checks.status} />
+            {checks.words}
+          </span>
+        )}
       </span>
+      {failedChecks ? (
+        <Said tone="warn">
+          {checks.words}. {FAILED_WORDS}
+        </Said>
+      ) : null}
       {press.status === 'moved' ? (
         <Said tone="warn">{MOVED_WORDS}</Said>
       ) : press.status === 'unknown' ? (
@@ -148,7 +169,7 @@ export function MergeCardView({ card, press, refused = false, onMerge, onLookAga
           <Button
             className="min-h-control"
             data-merge-card-button=""
-            disabled={sending || card.stand !== 'ready'}
+            disabled={sending || rereading || card.stand !== 'ready'}
             onClick={onMerge}
             // A warning stands above it: the plain button, so the eye stops there first.
             variant={warned ? 'secondary' : 'primary'}

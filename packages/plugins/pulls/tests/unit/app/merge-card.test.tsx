@@ -16,7 +16,7 @@ import { createMergeCard, NOT_THIS_PROJECT, SETTLE_MS } from '../../../app/featu
 import { MOVED_WORDS, NOT_THIS_DEVICE, UNREVIEWED_WORDS } from '../../../app/features/merge/merge-card-view.tsx';
 import type { ReactNode } from 'react';
 import type { PullsClient } from '../../../app/lib/client.ts';
-import { CARD_WORDS, type MergeCard } from '../../../contract/index.ts';
+import { CARD_STANDS, CARD_WORDS, type MergeCard } from '../../../contract/index.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const HEAD = 'b'.repeat(40);
@@ -46,6 +46,8 @@ interface Sent {
 }
 
 let clock: ManualClock | undefined;
+/** Time never goes back in a page, and "when was a card last pressed" is one fact of the page: each world starts later than the one before. */
+let opened = 0;
 let putBack: (() => void) | undefined;
 const mounts: Mounted[] = [];
 afterEach(async () => {
@@ -71,11 +73,16 @@ async function open(
   putBack = rememberOwn(globalThis, 'IntersectionObserver');
   Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: undefined });
   clock = installManualClock();
-  const now = { card: first, changed: (_: unknown): void => {} };
+  opened += 1;
+  clock.advance(opened * 60_000);
+  const now = { card: first, changed: (_: unknown): void => {}, answers: Promise.resolve() };
   const sent: Sent[] = [];
   const client: PullsClient = {
     call: (async (route: string, init?: { body?: Record<string, unknown> }) => {
-      if (route.endsWith('/merge-card')) return now.card;
+      if (route.endsWith('/merge-card')) {
+        await now.answers;
+        return now.card;
+      }
       if (route.endsWith('/merge')) {
         sent.push({ route, body: init?.body ?? {} });
         return options.merge?.() ?? { kind: 'merged', replayed: false };
@@ -177,7 +184,7 @@ describe('a merge card', () => {
         method: 'squash',
         sha: HEAD,
         account: { id: 'github-4242', login: 'me-fake' },
-        card: { baseRef: 'main', ferret: 'ferret-1' },
+        card: { baseRef: 'main', failedChecks: 0, ferret: 'ferret-1' },
       },
     ]);
     expect([...w.root.querySelectorAll('button')].map(each => each.textContent)).toEqual([]);
@@ -221,6 +228,7 @@ describe('a merge card', () => {
   it.each<readonly [string, Partial<MergeCard>]>([
     ['a new push', { headSha: 'c'.repeat(40) }],
     ['another branch to go into', { baseRef: 'release' }],
+    ['another number of failed checks', { checks: { total: 14, failed: 1, waiting: 0 } }],
     ['another way of merging', { method: 'merge' }],
   ])('%s takes the button away until the person has looked', async (_name, over) => {
     const w = await open(card());
@@ -277,6 +285,41 @@ describe('a merge card', () => {
     expect(w.sent).toEqual([]);
   });
 
+  it('a failed check GitHub does not hold the merge for is said, once, over a plain button that merges', async () => {
+    const w = await open(card({ checks: { total: 30, failed: 1, waiting: 0 } }));
+    const words = '1 of 30 checks failed. GitHub lets it be merged all the same.';
+    await w.shows(words);
+    expect(w.root.textContent?.split('1 of 30 checks failed')).toHaveLength(2);
+    expect(w.button('Merge').className).not.toContain('primary');
+    await w.still();
+    await w.press('Merge');
+    expect(w.sent[0]?.body).toMatchObject({ card: { failedChecks: 1 } });
+  });
+
+  it.each(CARD_STANDS)(
+    'a card that is %s says whether it offers the merge, so that a question has Merge or Yes',
+    async stand => {
+      const stands: boolean[] = [];
+      const w = await open(card({ stand, ...(stand === 'merged' || stand === 'closed' ? { state: stand } : {}) }), {
+        onStands: each => stands.push(each),
+      });
+      await w.shows('Sort the baskets');
+      const pressable = [...w.root.querySelectorAll('button')].some(each => !each.disabled);
+      expect(stands).toEqual([pressable || stand === 'merged']);
+      expect(pressable).toBe(stand === 'ready');
+    },
+  );
+
+  it('on a device that may not merge it offers nothing', async () => {
+    const stands: boolean[] = [];
+    const w = await open(card(), {
+      authority: { kind: 'refused', refusal: 'device-not-granted' },
+      onStands: each => stands.push(each),
+    });
+    await w.shows(NOT_THIS_DEVICE);
+    expect(stands).toEqual([false]);
+  });
+
   it('with the switch on Never there is no Merge, only where to change it', async () => {
     const w = await open(card({ stand: 'switched-off' }));
     await w.shows(CARD_WORDS['switched-off']);
@@ -300,9 +343,18 @@ describe('a merge card', () => {
     });
     await w.shows('Merge');
     await w.still();
+    let answer = (): void => {};
+    w.now.answers = new Promise<void>(resolve => {
+      answer = resolve;
+    });
     await w.press('Merge');
     await w.shows(reason);
     expect(w.root.textContent).toContain('as @me-fake on GitHub');
+    // It is read again first: nothing is offered on what was just refused.
+    expect(w.button('Try again').disabled).toBe(true);
+    await interact(() => answer());
+    await settleUntil(() => !w.button('Try again').disabled, 'the card was read again', interact);
+    expect(w.root.textContent).toContain(reason);
     await w.still();
     await w.press('Try again');
     expect(w.sent).toHaveLength(2);

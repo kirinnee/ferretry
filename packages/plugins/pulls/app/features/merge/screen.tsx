@@ -4,8 +4,8 @@
  * say: Conversation's `with-merge-cards.ts`), and the question a ferret's `gh pr merge` asks (the agenda mounts the same card). It is read when it comes near the screen, again when the daemon says the project's pull requests
  * changed, and on a slow beat while it is open and in sight.
  *
- *  - WHAT IS PRESSED IS WHAT WAS SEEN. A new head, another branch or another way of merging under a button that could be pressed takes the
- *    button away until "Show the new version"; the daemon compares all three once more at the press.
+ *  - WHAT IS PRESSED IS WHAT WAS SEEN. A new head, another branch, another way of merging or another number of failed checks under a button that
+ *    could be pressed takes the button away until "Show the new version"; the daemon compares all of it once more at the press.
  *  - NO PRESS BY CHANCE. The button does nothing for half a second after the card came, became ready or moved on the screen (a chat grows while
  *    it is read), and a press on one card stops them all for that long: two cards under one finger are one merge at most.
  *  - ONLY THE PROJECT THE TEXT STANDS IN, read and merged as that project's account; any other repository is one sentence.
@@ -37,7 +37,7 @@ const NOT_READ_NOW = 'Ferretry could not read it again just now.';
 
 const Named = z.object({ repo: z.string(), number: z.number().int().positive() });
 
-/** Says whether the card can speak for the merge here: `false` when it could not be read or is not this project's, so another way must stand. */
+/** Says whether the card offers the merge, or says it is done: `false` whenever it does not, for whatever reason, so another way must stand. */
 type OnStands = (stands: boolean) => void;
 const standsOf = (value: unknown): OnStands | undefined => {
   const given = (value as { readonly onStands?: unknown } | null)?.onStands;
@@ -53,7 +53,8 @@ function useSaidStands(onStands: OnStands | undefined, stands: boolean | undefin
 let lastPress = Number.NEGATIVE_INFINITY;
 
 /** What a press would merge: another one of these is another merge. */
-const whatOf = (card: MergeCard): string => JSON.stringify([card.headSha, card.baseRef, card.method, card.account.id]);
+const whatOf = (card: MergeCard): string =>
+  JSON.stringify([card.headSha, card.baseRef, card.method, card.account.id, card.checks?.failed ?? 0]);
 
 /** Whether a press may count now: the card has stood still, as it is, for {@link SETTLE_MS}. */
 function useStoodStill(box: RefObject<HTMLElement | null>, ready: boolean, what: string | undefined): () => boolean {
@@ -118,17 +119,21 @@ function OpenCard({
 
   useSaidStands(
     onStands,
-    value === undefined
-      ? error === undefined
-        ? undefined
-        : false
-      : value.stand !== 'queue' && value.stand !== 'switched-off',
+    value === undefined && error === undefined
+      ? undefined
+      : value?.stand === 'merged' || (value?.stand === 'ready' && error === undefined && !refused),
   );
 
   const box = useRef<HTMLDivElement | null>(null);
+  // After a press the card is read anew first: "Try again" is offered on what stands now, never on what was refused.
+  const [rereading, setRereading] = useState(false);
+  const readAnew = (): void => {
+    setRereading(true);
+    void refresh().finally(() => setRereading(false));
+  };
   const { phase, mergeCard, clear } = useMerge(client, address, value?.account, {
-    onChanged: () => void refresh(),
-    onAccountChanged: () => void refresh(),
+    onChanged: readAnew,
+    onAccountChanged: readAnew,
   });
   // What stood under the button when it could last be pressed; it stays until the reader looks again.
   const [seen, setSeen] = useState<string | undefined>(undefined);
@@ -173,6 +178,7 @@ function OpenCard({
           lastPress = performance.now();
           void mergeCard(value.method, value.headSha, {
             baseRef: value.baseRef,
+            failedChecks: value.checks?.failed ?? 0,
             ...(ferret === undefined ? {} : { ferret }),
           });
         }}
@@ -180,6 +186,7 @@ function OpenCard({
           if (page?.here() === true) event.preventDefault();
         }}
         refused={refused}
+        rereading={rereading}
         press={moved && phase.status !== 'sending' ? { status: 'moved' } : pressOf(phase)}
         to={page?.to}
       />

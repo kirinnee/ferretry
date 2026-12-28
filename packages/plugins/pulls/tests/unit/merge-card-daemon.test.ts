@@ -57,6 +57,7 @@ const PULL = {
   isInMergeQueue: false,
 };
 const REPO = {
+  viewerPermission: 'WRITE' as string | null,
   viewerDefaultMergeMethod: 'SQUASH',
   mergeCommitAllowed: true,
   squashMergeAllowed: true,
@@ -150,15 +151,23 @@ async function boot(
       expect(answer.status).toBe(200);
       return MergeCardSchema.parse(answer.json());
     },
-    press: async (given: { baseRef?: string; ferret?: string; requestId?: string; [field: string]: unknown } = {}) => {
-      const { baseRef = 'main', ferret, requestId, ...rest } = given;
+    press: async (
+      given: {
+        baseRef?: string;
+        failedChecks?: number;
+        ferret?: string;
+        requestId?: string;
+        [field: string]: unknown;
+      } = {},
+    ) => {
+      const { baseRef = 'main', failedChecks = 0, ferret, requestId, ...rest } = given;
       id += 1;
       return await host.request('POST', `${BASE}/merge`, {
         body: {
           method: 'squash',
           sha: SHA,
           account: SHOWN,
-          card: { baseRef, ...(ferret === undefined ? {} : { ferret }) },
+          card: { baseRef, failedChecks, ...(ferret === undefined ? {} : { ferret }) },
           ...rest,
         },
         headers: { 'x-fy-request-id': requestId ?? `req-${String(id).padStart(16, 'a')}` },
@@ -214,6 +223,17 @@ describe('GET …/merge-card', () => {
     expect((await w.press()).status).toBe(409);
     expect(w.merges).toEqual([]);
   });
+
+  test.each(['READ', 'TRIAGE'])(
+    'an account that may only %s the repository has no merge, and the card names it',
+    async permission => {
+      const w = await boot();
+      w.now.repo = { ...REPO, viewerPermission: permission };
+      expect(await w.read()).toMatchObject({ stand: 'may-not', words: '@octo-fake may not merge here.' });
+      expect((await w.press()).status).toBe(409);
+      expect(w.merges).toEqual([]);
+    },
+  );
 
   test('checks: one that runs and one that failed hold it, and none at all is said as none', async () => {
     const w = await boot({ runs: [...GREEN, ['lint', 'in_progress', null]] });
@@ -278,6 +298,33 @@ describe('a press on a merge card', () => {
       w.set([run]);
       expect((await w.press()).status).toBe(409);
     }
+    expect(w.merges).toEqual([]);
+  });
+
+  test('a failed check GitHub does not hold the merge for may be merged past, and only as many as were shown', async () => {
+    const w = await boot({ runs: [...GREEN, ['folder', 'completed', 'failure']] });
+    w.now.pull = { ...PULL, mergeStateStatus: 'UNSTABLE' };
+    expect(await w.read()).toMatchObject({ stand: 'ready', checks: { total: 2, failed: 1, waiting: 0 } });
+    // Drawn before it failed, or one more has failed since.
+    expect((await w.press()).status).toBe(409);
+    w.set([...GREEN, ['folder', 'completed', 'failure'], ['lint', 'completed', 'failure']]);
+    const more = await w.press({ failedChecks: 1 });
+    expect(more.json()).toMatchObject({ error: 'It changed since you looked, so nothing was merged.' });
+    expect(w.merges).toEqual([]);
+    expect((await w.press({ failedChecks: 2 })).status).toBe(200);
+    expect(w.gate.audits.at(-1)?.detail).toMatchObject({ card: true, into: 'main', failedChecks: 2 });
+    expect(w.merges).toHaveLength(1);
+  });
+
+  test('a failed check that is required holds it, and so does one that still runs beside a failed one', async () => {
+    const w = await boot({ runs: [...GREEN, ['folder', 'completed', 'failure']] });
+    w.now.pull = { ...PULL, mergeStateStatus: 'BLOCKED' };
+    expect((await w.read()).stand).toBe('checks-failed');
+    expect((await w.press({ failedChecks: 1 })).status).toBe(409);
+    w.now.pull = { ...PULL, mergeStateStatus: 'UNSTABLE' };
+    w.set([...GREEN, ['folder', 'completed', 'failure'], ['lint', 'in_progress', null]]);
+    expect((await w.read()).stand).toBe('checks-running');
+    expect((await w.press({ failedChecks: 1 })).status).toBe(409);
     expect(w.merges).toEqual([]);
   });
 

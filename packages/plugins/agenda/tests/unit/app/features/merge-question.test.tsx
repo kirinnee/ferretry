@@ -1,10 +1,17 @@
 /** A waiting `gh pr merge` on the agenda: Merge is pressed on its card, "No" stays, and Yes comes back wherever the card cannot speak. */
 import { afterEach, describe, expect, it } from 'bun:test';
 
-import { ensureDom, interact, type Mounted, ShellContext } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  ShellContext,
+} from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
-import { mergeQuestionOf } from '../../../../app/features/agenda/merge-question.tsx';
+import { CARD_WAIT_MS, mergeQuestionOf, YES_SETTLE_MS } from '../../../../app/features/agenda/merge-question.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
@@ -13,10 +20,14 @@ ensureDom();
 parkLongWaits();
 
 let mounted: Mounted | null = null;
+let clock: ManualClock | undefined;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  clock?.restore();
+  clock = undefined;
 });
+const pass = async (milliseconds: number): Promise<void> => await interact(() => clock?.advance(milliseconds));
 
 const KEY = 'merge-press:0123456789abcdef01234567:x:once';
 /** As Git accounts writes it (`merge-consent/resolver.ts`). */
@@ -63,8 +74,12 @@ const shellWithCard = (drawn: Drawn[], blocked = false) =>
     plan: { panels: () => [] },
   }) as never;
 
-const labels = (root: ParentNode): string[] =>
-  [...root.querySelectorAll('.fy-ask-page__answers button')].map(each => each.textContent ?? '');
+const answers = (root: ParentNode): HTMLButtonElement[] => [
+  ...root.querySelectorAll<HTMLButtonElement>('.fy-ask-page__answers button'),
+];
+const labels = (root: ParentNode): string[] => answers(root).map(each => each.textContent ?? '');
+const yesOf = (root: ParentNode): HTMLButtonElement | undefined =>
+  answers(root).find(each => each.textContent === 'Yes');
 
 const open = async (over: object, shell?: never) => {
   const world = askWorld();
@@ -108,6 +123,40 @@ describe('the question of a waiting merge', () => {
     expect(labels(root)).toEqual(expect.arrayContaining(['Yes', 'No']));
     expect(root.textContent).toContain('Only this one merge goes through.');
     expect(root.textContent).toContain('Check the pull request first.');
+  });
+
+  it('a Yes that comes up where No was does nothing for half a second, and stays when the card turns ready', async () => {
+    clock = installManualClock();
+    const drawn: Drawn[] = [];
+    const root = await open({}, shellWithCard(drawn));
+    await interact(() => drawn.at(-1)?.onStands(false));
+    expect(yesOf(root)?.disabled).toBe(true);
+    await pass(YES_SETTLE_MS - 1);
+    expect(yesOf(root)?.disabled).toBe(true);
+    await pass(1);
+    expect(yesOf(root)?.disabled).toBe(false);
+    const stood = labels(root);
+    await interact(() => drawn.at(-1)?.onStands(true));
+    expect(labels(root)).toEqual(stood);
+    expect(yesOf(root)?.disabled).toBe(false);
+  });
+
+  it('a card that says nothing keeps Yes away for a few seconds only, and one that offers the merge for good', async () => {
+    clock = installManualClock();
+    const silent = await open({}, shellWithCard([]));
+    await pass(CARD_WAIT_MS - 1);
+    expect(labels(silent)).not.toContain('Yes');
+    await pass(1);
+    expect(labels(silent)).toContain('Yes');
+    await mounted?.unmount();
+    const drawn: Drawn[] = [];
+    const offers = await open({}, shellWithCard(drawn));
+    await interact(() => drawn.at(-1)?.onStands(true));
+    await pass(CARD_WAIT_MS * 10);
+    expect(labels(offers)).not.toContain('Yes');
+    // The checks run again: the card offers nothing now.
+    await interact(() => drawn.at(-1)?.onStands(false));
+    expect(labels(offers)).toContain('Yes');
   });
 
   it('keeps Yes and No on a machine without Pull requests, or with it off', async () => {

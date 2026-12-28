@@ -20,6 +20,7 @@ import type { MergeStateRefusal } from './state.ts';
 
 const CARD_QUERY = `query MergeCard($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
+    viewerPermission
     viewerDefaultMergeMethod
     mergeCommitAllowed
     squashMergeAllowed
@@ -69,6 +70,7 @@ const Pull = z.looseObject({
 const Answer = z.looseObject({
   repository: z
     .looseObject({
+      viewerPermission: z.string().nullish(),
       viewerDefaultMergeMethod: z.string(),
       mergeCommitAllowed: z.boolean(),
       squashMergeAllowed: z.boolean(),
@@ -122,14 +124,20 @@ export function standOf(given: {
   readonly setting: MergeConsentSetting;
   readonly heldBack: boolean;
   readonly method: boolean;
+  /** What GitHub says this account may do in the repository, when it says it. */
+  readonly permission?: string | null | undefined;
 }): CardStand {
   const { pull, checks } = given;
   if (pull.state === 'MERGED') return 'merged';
   if (pull.state === 'CLOSED') return 'closed';
   if (given.setting === 'never') return 'switched-off';
+  if (given.permission === 'READ' || given.permission === 'TRIAGE') return 'may-not';
   if (pull.isDraft || pull.mergeStateStatus === 'DRAFT') return 'draft';
   if (pull.mergeable === 'CONFLICTING' || pull.mergeStateStatus === 'DIRTY') return 'conflicts';
-  if (checks !== undefined && checks.failed > 0) return 'checks-failed';
+  const red = checks !== undefined && checks.failed > 0;
+  // UNSTABLE is GitHub's word for "it can be merged, and a check has failed": where one that is required has failed it says BLOCKED.
+  const unstable = red && pull.mergeStateStatus === 'UNSTABLE' && pull.mergeable === 'MERGEABLE';
+  if (red && !unstable) return 'checks-failed';
   if (checks !== undefined && checks.waiting > 0) return 'checks-running';
   if (pull.reviewDecision === 'CHANGES_REQUESTED') return 'changes-requested';
   if (pull.reviewDecision === 'REVIEW_REQUIRED') return 'needs-review';
@@ -139,7 +147,7 @@ export function standOf(given: {
   if (checks === undefined || pull.mergeable === 'UNKNOWN' || pull.mergeStateStatus === 'UNKNOWN')
     return 'not-known-yet';
   const clean = pull.mergeStateStatus === 'CLEAN' || pull.mergeStateStatus === 'HAS_HOOKS';
-  return clean && pull.mergeable === 'MERGEABLE' && given.method ? 'ready' : 'blocked';
+  return (clean || unstable) && pull.mergeable === 'MERGEABLE' && given.method ? 'ready' : 'blocked';
 }
 
 const countOf = (read: ChecksRead): Checks | undefined =>
@@ -187,7 +195,14 @@ export async function readMergeCard(
   ]);
   const checks = countOf(checked);
   const method = methodOf(repository);
-  const stand = standOf({ pull, checks, setting, heldBack: held !== undefined, method: method !== undefined });
+  const stand = standOf({
+    pull,
+    checks,
+    setting,
+    heldBack: held !== undefined,
+    method: method !== undefined,
+    permission: repository.viewerPermission,
+  });
   const owner = pull.headRepositoryOwner?.login ?? NOBODY;
   return ok({
     repo,
@@ -206,6 +221,7 @@ export async function readMergeCard(
     method: method ?? 'merge',
     account: { id: target.account, login: target.login },
     stand,
+    ...(stand === 'may-not' ? { words: `@${target.login} may not merge here.` } : {}),
     ...(stand === 'order' && held !== undefined ? { words: held.slice(0, 1000) } : {}),
     ...(open && reviewed === false ? { unreviewed: true as const } : {}),
     fetchedAt: services.nowIso(),

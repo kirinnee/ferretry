@@ -927,6 +927,7 @@ export function AskPage({
               recommended: answer.label === recommended.label,
               // Merge on the card is the main button; No beside it is never the bright one.
               tone: mergeQuestion.holdsYes ? 'calm' : answerTone(right, answer.label),
+              held: mergeQuestion.yesWaits && answer.label === 'Yes',
               half: lasting && details.get(answer.label) === undefined,
               onPress: () => press(answer),
             }));
