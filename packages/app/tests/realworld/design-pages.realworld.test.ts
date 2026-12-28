@@ -180,6 +180,27 @@ const shot = async (page: Page, name: string): Promise<void> => {
   await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
 };
 
+/** What the ferret says of a large task of low risk. */
+const triaged = (kind: 'find-out' | 'make', discovery: readonly string[]) => ({
+  kind,
+  size: 'large',
+  clarity: {
+    answers: {
+      doneCheckable: true,
+      placeKnown: true,
+      approachKnown: kind === 'make',
+      inputsReachable: true,
+      noBlockingUnknowns: true,
+      easyToUndo: true,
+    },
+    goalUnclear: false,
+  },
+  assumptions: [],
+  discovery,
+  risk: { level: 'low', tags: [] },
+  emergency: false,
+});
+
 beforeAll(async () => {
   if (shots !== undefined) await mkdir(shots, { recursive: true });
   // With a runtime (`talk`): a machine just paired that nobody set up takes every opened page but a task's to its setup.
@@ -192,28 +213,8 @@ beforeAll(async () => {
   })) as { task?: { id: string }; card?: { id: string } };
   task = (made.task ?? made.card)?.id ?? '';
   expect(task).toMatch(/^[A-Z][0-9]+$/u);
-  await call('POST', `/v1/board/tasks/${task}/triage`, {
-    triage: {
-      kind: 'make',
-      size: 'large',
-      clarity: {
-        answers: {
-          doneCheckable: true,
-          placeKnown: true,
-          approachKnown: false,
-          inputsReachable: true,
-          noBlockingUnknowns: true,
-          easyToUndo: true,
-        },
-        goalUnclear: false,
-      },
-      assumptions: [],
-      discovery: ['survey'],
-      risk: { level: 'low', tags: [] },
-      emergency: false,
-    },
-  });
-  await call('POST', `/v1/board/tasks/${task}/stage`, { stage: 'discovery' });
+  // What nobody knows yet is a Discovery first: its design stands there, and it goes to work at once.
+  await call('POST', `/v1/board/tasks/${task}/triage`, { triage: triaged('find-out', ['survey']) });
   await send(
     texts,
     Array.from({ length: PICTURES - 1 }, () => picture()),
@@ -539,7 +540,7 @@ test('Approve in two windows at once: one yes counts, and both say that it is ap
 
 /** A spec long enough to be scrolled, with every section a large task must have. */
 const SPEC = [
-  ['Goal', 'The garden is watered every morning.'],
+  ['Goal', 'Every bed has its own hose.'],
   ['Done when', '- G1: every bed is wet before sunrise'],
   ['Fits with the open work', 'nothing fits: it stands alone'],
   ['Approach', Array.from({ length: 30 }, (_, at) => `Bed ${at + 1} gets its own hose.`).join('\n\n')],
@@ -561,25 +562,37 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     expect(answer.status, `${method} ${path}: ${answer.text.slice(0, 400)}`).toBeLessThan(300);
     return JSON.parse(answer.text);
   };
-  await as('PUT', `/v1/board/tasks/${task}/spec`, { markdown: SPEC });
-  const asks = await itemAddress('Approve the spec: Water the garden');
-  const read = (await call('GET', `/v1/board/tasks/${task}`)) as Record<
-    'card' | 'task',
-    { work: { topic: { id: string } } } | undefined
-  >;
+  type Read = Record<'card' | 'task', { work: { next?: string[]; topic: { id: string } } } | undefined>;
+  const work = async (id: string) => {
+    const read = (await call('GET', `/v1/board/tasks/${id}`)) as Read;
+    return (read.card ?? read.task)?.work;
+  };
+  // The Discovery ends with its answer and the task that comes out of it, which is written down and waits for a yes.
+  await as('POST', `/v1/board/tasks/${task}/answer`, {
+    answer: 'There is water for every bed, and before sunrise the least is lost.',
+    next: [{ kind: 'make', title: 'Lay the hoses', change: 'Every bed gets its own hose.' }],
+  });
+  const next = (await work(task))?.next?.[0] ?? '';
+  expect(next).toMatch(/^[A-Z][0-9]+$/u);
+  await as('POST', `/v1/board/tasks/${next}/triage`, { triage: triaged('make', []) });
+  if (!JSON.stringify(await work(next)).includes('"stage":"spec"'))
+    await as('POST', `/v1/board/tasks/${next}/stage`, { stage: 'spec' });
+  await as('PUT', `/v1/board/tasks/${next}/spec`, { markdown: SPEC });
+  const asks = await itemAddress('Approve the spec: Lay the hoses');
   const made = (await as('POST', '/v1/agendas', {
     agenda: {
       title: 'Which colour for the hoses?',
-      topic: (read.card ?? read.task)?.work.topic.id,
+      topic: (await work(next))?.topic.id,
       premise: 'The hoses can be green or red.',
       context: '',
       whereWeAre: 'Nothing is bought yet.',
       rounds: [{ action: { type: 'got-it' }, after: 'I buy them.' }],
-      links: { tasks: [task], artifacts: [] },
+      links: { tasks: [next], artifacts: [] },
     },
     urgency: 1,
   })) as { id: string };
-  const all = ['Discovery', 'Design', 'Spec', 'Plans'];
+  // What was found and designed in the Discovery stands in the items of the task that came from it.
+  const all = ['From discovery', 'Design', 'Spec', 'Plans'];
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     const tabs = page.locator('[data-item-tab]');
@@ -607,12 +620,15 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     );
     await pictures('spec-foot');
     for (const [name, words] of [
+      ['From discovery', 'What it changes: Every bed gets its own hose.'],
+      ['From discovery', 'before sunrise the least is lost'],
       ['Design', 'Line 1 of bed 1: it is watered before sunrise.'],
       ['Plans', 'lay the hoses'],
     ] as const) {
       await tab(name).click();
       await page.locator('[data-item-looked-up]').getByText(words).first().waitFor({ timeout: 60_000 });
       expect(await approve.count(), `Approve stands once on ${name}`).toBe(1);
+      if (name === 'From discovery') await pictures('from-discovery');
     }
     // The ferret's own item about the same task: all of it is there to read, the yes is not.
     await page.goto(asks.replace(/[^/]+$/u, made.id));
@@ -634,7 +650,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
   await phone?.locator('[data-answer="approve"]').and(phone.locator(':enabled')).click({ timeout: 90_000 });
   /** Waits for the yes: the board no longer asks for one to this version. */
   const state = async () =>
-    (await call('GET', `/v1/board/tasks/${task}/spec`)) as { state: string; stage: string; canApprove: boolean };
+    (await call('GET', `/v1/board/tasks/${next}/spec`)) as { state: string; stage: string; canApprove: boolean };
   for (let wait = 0; wait < 40 && (await state()).canApprove; wait += 1) await sleep(500);
   const after = await state();
   say(`after the yes in the item: ${after.stage}, ${after.state}`);
