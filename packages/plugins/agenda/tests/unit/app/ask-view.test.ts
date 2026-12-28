@@ -129,10 +129,8 @@ describe('the words of an ask', () => {
   });
 });
 
-describe('the ferret’s own idea', () => {
-  it('keeps its part even when the words only repeat the title, the one place that says nobody asked for it', () => {
-    const kept = saidOnce('Move the bench', { about: 'Move the bench', idea: true });
-    expect(kept.about).toBe('Move the bench');
+describe('words that only repeat the title', () => {
+  it('are not said twice: the part is left out', () => {
     expect(saidOnce('Move the bench', { about: 'Move the bench' }).about).toBeUndefined();
   });
 });

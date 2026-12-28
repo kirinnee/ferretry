@@ -54,15 +54,16 @@ const exampleOf = (rule: string): string => {
 const item = (topic: string, title: string, about: string, where: string) => `type: got-it
 topic: ${topic}
 title: "${title}"
-about: "${about}"
-where: "${where}"
-need: "Press Got it."
+overview:
+  - {label: You wanted, text: "${about}"}
+now: |
+  ${where}
 tabs: not-needed
 after: "Nothing more."
 `;
 
 describe('small answers on one topic, with the real CLI and a real daemon', () => {
-  it('first message, second message, agenda all, a later answer in where, Got it, a third message after it', async () => {
+  it('first message, second message, agenda all, a later answer in now, Got it, a third message after it', async () => {
     const transcript: string[] = [];
     const fy = async (actor: string, args: string[]) => {
       const ran = await daemon.fy(actor, args);
@@ -111,21 +112,13 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
     expect(all.out).toContain('The bus to the museum');
     expect(all.out).toContain('Opening hours on Sunday');
 
-    // A later answer goes into `where` of the open item, by put, with the parts that still hold named.
+    // A later answer goes into `now` of the open item, by put.
     const yaml = await fy('sm-lead', ['agenda', 'show', firstId, '--yaml']);
     expect([yaml.code, yaml.err], 'show for put').toEqual([0, '']);
     const later = yaml.out.replace('Bus 12, every 20 minutes.', 'Bus 12, every 15 minutes.');
     expect(later).not.toBe(yaml.out);
-    const put = await fy('sm-lead', [
-      'agenda',
-      'put',
-      firstId,
-      '--file',
-      await file('one-again.yaml', later),
-      '--still-true',
-      'about,need',
-    ]);
-    expect([put.code, put.err], 'a later answer in where').toEqual([0, '']);
+    const put = await fy('sm-lead', ['agenda', 'put', firstId, '--file', await file('one-again.yaml', later)]);
+    expect([put.code, put.err], 'a later answer in now').toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', firstId])).out).toContain('every 15 minutes');
 
     // The owner presses Got it on the first.

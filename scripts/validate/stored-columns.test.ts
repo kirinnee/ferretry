@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -389,16 +390,18 @@ describe('what the real writers write passes the schema the check puts together,
     const { TopicBodySchema } = (await loadModule('packages/core/asks/contract/v2/topics.ts')) as {
       TopicBodySchema: z.ZodType;
     };
-    const item = page.ItemDocumentSchema.parse({
-      topic: 'A1',
-      title: 'T',
-      type: 'got-it',
-      about: 'a',
-      where: 'b',
-      need: 'c',
-      tabs: [{ id: 'one', 'from-topic': 'plan' }],
-      after: 'd',
-    });
+    const item = page.ItemDocumentSchema.parse(
+      itemFile({
+        topic: 'A1',
+        title: 'T',
+        type: 'got-it',
+        about: 'a',
+        where: 'b',
+        need: 'c',
+        tabs: [{ id: 'one', 'from-topic': 'plan' }],
+        after: 'd',
+      }),
+    );
     const projection = page.projectItem(item, { topic: 'A1', tabTitles: {} });
     const agenda = {
       whereWeAre: projection.whereWeAre,

@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { AGENDA_OFF_REFUSAL } from '../../../../daemon/lib/agenda-off.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
@@ -50,7 +51,7 @@ const post = async (path: string, who: unknown, body: unknown) =>
   await call({ method: 'POST', path, headers: who as never, body: JSON.stringify(body) });
 const item = (who: unknown, title: string) =>
   post('/v1/agendas', who, {
-    item: {
+    item: itemFile({
       newTopic: `${title} (topic)`,
       title,
       type: 'got-it',
@@ -59,7 +60,7 @@ const item = (who: unknown, title: string) =>
       need: 'Press Got it.',
       tabs: 'not-needed',
       after: 'It will be done.',
-    },
+    }),
   });
 const add = (ferret: string, who: unknown, extra: Record<string, unknown>) =>
   post(`/v1/ferrets/${ferret}/agenda`, who, {

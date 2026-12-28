@@ -131,7 +131,7 @@ export class TopicFieldsService {
           result: '{}',
         },
         statements: [
-          ...(changed ? rewriteObject({ id: row.id, version: row.version, write, reopen: false, at }) : []),
+          ...(changed ? rewriteObject({ id: row.id, version: row.version, write, reopen: false, at, by: caller }) : []),
           {
             sql: 'INSERT INTO ask_topic_autonomy_answers (answer_id, caller, topic_id, autonomy) VALUES (?, ?, ?, ?)',
             params: [grant.proof.answerId, caller, row.id, grant.autonomy],
