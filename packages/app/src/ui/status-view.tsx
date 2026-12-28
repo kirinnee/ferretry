@@ -69,6 +69,15 @@ export const readAgoWords = (at: number, now: number): string => {
   return `Read ${String(days)} ${days === 1 ? 'day' : 'days'} ago`;
 };
 
+/** What the logins of unknown size used, in percent of ONE week of each (a sum over them), by the quarter hour, the hour and the day. */
+export interface StatusApartView {
+  readonly quarters: readonly number[];
+  readonly hours: readonly number[];
+  readonly days: readonly number[];
+  /** A used amount in words: "40 % of one week". */
+  readonly words: (percent: number) => string;
+}
+
 /**
  * How fast a maker's week is spent, in CREDITS (the daemon keeps the readings; the page draws the last day by the quarter hour, the last 24
  * hours by the hour and the last 14 days by the day, one at a time).
@@ -84,8 +93,10 @@ export interface StatusBurnView {
   readonly unit: string;
   /** A used amount in words, made by the owner of the unit ("0.5 credits, 6 %"): never finer than what was read. */
   readonly words: (credits: number) => string;
-  /** Logins whose size is not known: named, counted apart. */
-  readonly unknown: readonly string[];
+  /** Whether a login of known size is counted: the bars in credits are drawn only then (the page never guesses it from the numbers). */
+  readonly sized: boolean;
+  /** The logins whose size is not known, drawn by themselves in percent of one week and never weighed into the credits; absent where there are none. */
+  readonly apart?: StatusApartView;
   /** "At this speed a week needs 14 credits; you have 80." Absent where it cannot be said. */
   readonly line?: string;
   /** The words of each bar, oldest first ("Sat 3:15 PM", "Sat 3 PM", "Today"): what a press, a hover or an arrow key says first. */
@@ -100,13 +111,19 @@ export interface StatusBurnView {
 
 /** What a maker's credits say on the page: the left of the total, when it comes back, what a credit is, who is counted apart. */
 export interface StatusCreditsView {
-  /** "62.5 of 80 credits left, 78 %"; absent where no login has a known size. */
+  /** "62.5 of 80 credits left"; absent where no login has a known size. */
   readonly line?: string;
+  /** The whole percent of the total left: where it is here it IS the big number and its bar, and the count of logins gives way. */
+  readonly percent?: number;
+  /** "Tue 9:00 AM: 78% becomes 90%": the next refresh, by credits. */
+  readonly becomes?: string;
   /** "Tue 9:00 AM +7.0 (9 %)", in order of time. */
   readonly back: readonly string[];
   readonly unit: string;
-  /** "Size not known: 2 logins, counted apart". */
+  /** "Size not known for cal, dan: counted apart": it stands once on the page. */
   readonly notKnown?: string;
+  /** How many logins of this maker are counted apart (their size is not known): with some, the big number says of whom it is. */
+  readonly apartCount: number;
 }
 
 /** One row of bars: the height is the share of the tallest bar (never taller than the box), with the numbers said beside it. */
@@ -212,6 +229,58 @@ const STEPS = [
   { id: 'day', name: 'Day' },
 ] as const;
 
+/** The row of bars of the chosen step: the quarters, the hours or the days of one unit; the labels and the first read bar are the same for all. */
+function BarsOf({
+  step,
+  quarters,
+  hours,
+  days,
+  words,
+  suffix,
+  view,
+}: {
+  readonly step: (typeof STEPS)[number]['id'];
+  readonly quarters: readonly number[];
+  readonly hours: readonly number[];
+  readonly days: readonly number[];
+  readonly words: (amount: number) => string;
+  /** Said after the title ("Last 24 hours, logins apart"). */
+  readonly suffix: string;
+  readonly view: StatusBurnView;
+}) {
+  return step === 'quarter' ? (
+    <Bars
+      firstRead={view.quarterFrom}
+      from="24 hours ago"
+      labels={view.quarterLabels}
+      title={`Last 24 hours, by 15 minutes${suffix}`}
+      to="Now"
+      values={quarters}
+      words={words}
+    />
+  ) : step === 'hour' ? (
+    <Bars
+      firstRead={view.hourFrom}
+      from="24 hours ago"
+      labels={view.hourLabels}
+      title={`Last 24 hours${suffix}`}
+      to="Now"
+      values={hours}
+      words={words}
+    />
+  ) : (
+    <Bars
+      firstRead={view.dayFrom}
+      from="14 days ago"
+      labels={view.dayLabels}
+      title={`Last 14 days${suffix}`}
+      to="Today"
+      values={days}
+      words={words}
+    />
+  );
+}
+
 /** The spending of one maker in credits: bars by the quarter hour, the hour or the day (one at a time), and the one line of what that means. */
 function Burn({ burn }: { readonly burn: StatusBurnView }) {
   const [step, setStep] = useState<(typeof STEPS)[number]['id']>('hour');
@@ -233,41 +302,29 @@ function Burn({ burn }: { readonly burn: StatusBurnView }) {
           </label>
         ))}
       </div>
-      {step === 'quarter' ? (
-        <Bars
-          firstRead={burn.quarterFrom}
-          from="24 hours ago"
-          labels={burn.quarterLabels}
-          title="Last 24 hours, by 15 minutes"
-          to="Now"
-          values={burn.quarters}
+      {burn.sized ? (
+        <BarsOf
+          days={burn.days}
+          hours={burn.hours}
+          quarters={burn.quarters}
+          step={step}
+          suffix=""
+          view={burn}
           words={burn.words}
         />
-      ) : step === 'hour' ? (
-        <Bars
-          firstRead={burn.hourFrom}
-          from="24 hours ago"
-          labels={burn.hourLabels}
-          title="Last 24 hours"
-          to="Now"
-          values={burn.hours}
-          words={burn.words}
-        />
-      ) : (
-        <Bars
-          firstRead={burn.dayFrom}
-          from="14 days ago"
-          labels={burn.dayLabels}
-          title="Last 14 days"
-          to="Today"
-          values={burn.days}
-          words={burn.words}
+      ) : null}
+      {burn.apart === undefined ? null : (
+        <BarsOf
+          days={burn.apart.days}
+          hours={burn.apart.hours}
+          quarters={burn.apart.quarters}
+          step={step}
+          suffix=", logins apart"
+          view={burn}
+          words={burn.apart.words}
         />
       )}
       {burn.line === undefined ? null : <p className="fy-status__small">{burn.line}</p>}
-      {burn.unknown.length === 0 ? null : (
-        <p className="fy-status__small">{`Size not known for ${burn.unknown.join(', ')}: counted apart.`}</p>
-      )}
     </div>
   );
 }
@@ -279,7 +336,7 @@ function Credits({ credits }: { readonly credits: StatusCreditsView }) {
       {credits.line === undefined ? null : <p className="fy-status__credits-line">{credits.line}</p>}
       {credits.back.length === 0 ? null : (
         <p className="fy-status__small" data-status-credits-back="">
-          {`Comes back: ${credits.back.join(' · ')}`}
+          {`Comes back: ${[...credits.back.slice(0, 2), ...(credits.back.length > 2 ? ['and more'] : [])].join(' · ')}`}
         </p>
       )}
       <p className="fy-status__small" data-status-credits-unit="">
@@ -426,11 +483,13 @@ function Maker({
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
-  const refresh = refreshLine(kind);
+  // Where the sizes are known the credits ARE the number (one percent, not two); only where none is, the count of logins stays.
+  const inCredits = credits?.percent !== undefined;
+  const percent = inCredits ? credits.percent : kind.percent === undefined ? undefined : wholeLeft(kind.percent);
+  const refresh = inCredits ? credits.becomes : refreshLine(kind);
   const ultra = kind.id === 'claude' && rows.some(row => row.size === 'Ultra');
   const how =
-    kind.how === undefined
+    kind.how === undefined || inCredits
       ? undefined
       : ultra
         ? `${kind.how.words} Ultra was called Max 20x until 30 October.`
@@ -453,7 +512,11 @@ function Maker({
         <>
           <div className="fy-status__big" data-tone={usageTone(percent)}>
             <span className="fy-status__num">{`${String(percent)}%`}</span>
-            <span className="fy-status__left">left this week</span>
+            <span className="fy-status__left">
+              {inCredits && credits.apartCount > 0
+                ? `left this week, ${String(kind.of - credits.apartCount)} of ${String(kind.of)} logins`
+                : 'left this week'}
+            </span>
             {behind ? (
               <button
                 aria-controls={id}

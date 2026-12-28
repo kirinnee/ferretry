@@ -11,6 +11,8 @@ type Maker = {
   kind: string;
   rises: { at: number; points: number }[];
   unknownSize: string[];
+  apart: { at: number; points: number }[];
+  sized: string[];
   held: number;
   since?: number;
 };
@@ -18,6 +20,8 @@ const maker = (over: Partial<Maker> = {}): Maker => ({
   kind: 'claude',
   rises: [],
   unknownSize: [],
+  apart: [],
+  sized: ['a'],
   held: 2,
   since: NOW - 20 * DAY,
   ...over,
@@ -30,7 +34,8 @@ const claudeCredits: CreditsKind = {
   total: 20,
   left: 16,
   percent: 80,
-  line: '16 of 20 credits left, 80 %',
+  line: '16 of 20 credits left',
+  becomes: 'Sun 1:30 PM: 80% becomes 100%',
   back: [],
   notKnown: [],
 };
@@ -102,7 +107,19 @@ describe('burnViews', () => {
   });
   it('says no line when nothing was spent or no week is held, and keeps the names of logins of unknown size', () => {
     expect(views([maker({ unknownSize: ['x'] })]).get('claude')?.line).toBeUndefined();
-    expect(views([maker({ unknownSize: ['x'] })]).get('claude')?.unknown).toEqual(['x']);
+    // A login of unknown size is drawn by itself in percent of one week, beside the credits of the others.
+    const apartView = views([maker({ unknownSize: ['x'], apart: [{ at: NOW - HOUR / 2, points: 40 }] })]).get('claude');
+    expect(apartView?.sized).toBe(true);
+    expect(apartView?.apart?.hours.at(-1)).toBe(40);
+    expect(apartView?.apart?.words(40)).toBe('40 % of one week');
+    expect(apartView?.apart?.words(0.4)).toBe('<1 % of one week');
+    // Only logins of unknown size: no credits are drawn at all, and what was used is still there, never "nothing".
+    const only = views([
+      maker({ sized: [], held: 0, unknownSize: ['x'], apart: [{ at: NOW - HOUR / 2, points: 40 }] }),
+    ]).get('claude');
+    expect(only?.sized).toBe(false);
+    expect(only?.apart?.hours.at(-1)).toBe(40);
+    expect(views([maker()]).get('claude')?.apart).toBeUndefined();
     expect(views([maker({ held: 0, rises: [{ at: NOW - 2 * DAY, points: 5 }] })]).get('claude')?.line).toBeUndefined();
   });
   it('Codex is counted in its own unit (a week of Plus), under its own block id, and a maker with no credits has no total in words', () => {
@@ -143,15 +160,18 @@ describe('creditViews', () => {
       },
     ]).get('claude');
     expect(view).toEqual({
-      line: '16 of 20 credits left, 80 %',
+      line: '16 of 20 credits left',
+      percent: 80,
+      becomes: 'Sun 1:30 PM: 80% becomes 100%',
       back: ['Sun 1:30 PM +4 (20 %)'],
       unit: '1 credit = a week of Pro',
-      notKnown: 'Size not known: 1 login, counted apart',
+      notKnown: 'Size not known for a: counted apart',
+      apartCount: 1,
     });
   });
   it('says no total line and no counted-apart line where there is none', () => {
-    const { line: _line, ...bare } = claudeCredits;
+    const { line: _line, percent: _percent, becomes: _becomes, ...bare } = claudeCredits;
     const view = creditViews([bare]).get('claude');
-    expect(view).toEqual({ back: [], unit: '1 credit = a week of Pro' });
+    expect(view).toEqual({ back: [], unit: '1 credit = a week of Pro', apartCount: 0 });
   });
 });

@@ -45,8 +45,10 @@ export interface CreditsKind {
   readonly left?: number;
   /** Whole percent of the total left. */
   readonly percent?: number;
-  /** "62.5 of 80 credits left, 78 %"; absent with the total. */
+  /** "62.5 of 80 credits left"; absent with the total (the percent is `percent`: it stands once, as the big number). */
   readonly line?: string;
+  /** "Tue 9:00 AM: 52% becomes 80%": what the next refresh makes of the percent; absent when none comes. */
+  readonly becomes?: string;
   /** The coming refreshes in order of time, the ones that give credits back. */
   readonly back: readonly CreditsBack[];
   /** Logins that count but whose size is not known: named, in no total, never 0. */
@@ -86,6 +88,11 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
         words: `${quotaWhen(at, now, zone, 'short')} +${creditText(credits)} (${String(Math.round((credits / total) * 100))} %)`,
       }));
     const percent = total === 0 ? undefined : Math.round((left / total) * 100);
+    const first = back[0];
+    const after =
+      first === undefined || total === 0
+        ? undefined
+        : Math.min(100, Math.round(((left + (comes.get(first.at) ?? 0)) / total) * 100));
     kinds.push({
       id,
       label: LABELS[id],
@@ -94,8 +101,11 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
       ...(total === 0
         ? {}
         : {
-            line: `${creditText(left)} of ${creditText(total)} credit${total === 1 ? '' : 's'} left, ${String(percent)} %`,
+            line: `${creditText(left)} of ${creditText(total)} credit${total === 1 ? '' : 's'} left`,
           }),
+      ...(first === undefined || after === undefined || percent === undefined
+        ? {}
+        : { becomes: `${quotaWhen(first.at, now, zone, 'short')}: ${String(percent)}% becomes ${String(after)}%` }),
       back,
       notKnown,
     });
@@ -103,6 +113,6 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
   return kinds;
 }
 
-/** "Size not known: 2 logins, counted apart", or nothing. */
-export const notKnownWords = (count: number): string | undefined =>
-  count === 0 ? undefined : `Size not known: ${String(count)} login${count === 1 ? '' : 's'}, counted apart`;
+/** "Size not known for cal, dan: counted apart", or nothing. It stands once on the page, naming them. */
+export const notKnownWords = (names: readonly string[]): string | undefined =>
+  names.length === 0 ? undefined : `Size not known for ${names.join(', ')}: counted apart`;

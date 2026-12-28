@@ -119,6 +119,20 @@ describe('weightedRises and barsOf', () => {
   it('a login of unknown size adds nothing and is named', () => {
     expect(bars.unknownSize).toEqual(['delta']);
   });
+  it('the climbs of a login of unknown size are kept in a unit of their own: percent of ITS week as read, never weighed, never missing', () => {
+    // delta read 0 then 40: one climb of 40 points of its own week, at 1:00. It is named, in `apart`, and not in the weighed climbs.
+    const both = weightedRises(logins, now);
+    expect(both.unknownSize).toEqual(['delta']);
+    expect(both.apart).toEqual([{ at: DAY_ONE + HOUR, points: 40 }]);
+    expect(both.sized).toEqual(['alpha', 'beta', 'gamma']);
+    expect(sum(both.rises)).toBe(11);
+  });
+  it('only logins of unknown size: nothing is weighed, nothing is sized, and what they used is all in `apart`', () => {
+    const only = weightedRises([login('pro', undefined, hourly(DAY_ONE, 0, [40]))], now);
+    expect(only.rises).toEqual([]);
+    expect(only.sized).toEqual([]);
+    expect(sum(only.apart)).toBe(40);
+  });
   it('a climb older than the bars, or in the future, is not in them', () => {
     const old = login('old', 10, [
       { at: now - 20 * 24 * HOUR, used: 10 },

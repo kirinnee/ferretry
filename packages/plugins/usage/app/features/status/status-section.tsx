@@ -12,6 +12,7 @@ import {
   readAgoWords,
   RouteLink,
   type StatusBurnView,
+  type StatusApartView,
   type StatusCreditsView,
   StatusMakers,
 } from '@ferretry/app/ui';
@@ -60,6 +61,16 @@ export const usedWords = (credits: number, total: number | undefined): string =>
   const percent = (credits / total) * 100;
   return `${words}, ${percent > 0 && percent < 1 ? '<1' : String(Math.round(percent))} %`;
 };
+
+/** A used amount of a login of unknown size, in words: percent of ONE week of its own, never finer than what was read. */
+const apartWords = (percent: number): string =>
+  percent > 0 && percent < 1 ? '<1 % of one week' : `${String(Math.round(percent))} % of one week`;
+
+/** What the logins of unknown size used, in percent of one week of each, by the viewer's quarter hours, hours and days. */
+function apartOf(rises: LoginBurn['makers'][number]['apart'], now: number, zone?: string): StatusApartView {
+  const { quarters, hours, days } = barsOf(rises, now, zone);
+  return { quarters, hours, days, words: apartWords };
+}
 
 /**
  * What the bars say for each maker, in the viewer's own quarter hours, hours and days, in CREDITS (the daemon sends the climbs, not the
@@ -111,7 +122,8 @@ export function burnViews(
       dayFrom: read.day,
       unit: mine?.unit ?? '',
       words: credits => usedWords(credits, total),
-      unknown: maker.unknownSize,
+      sized: maker.sized.length > 0,
+      ...(maker.unknownSize.length === 0 ? {} : { apart: apartOf(maker.apart, now, zone) }),
       ...(line === undefined ? {} : { line }),
     });
   }
@@ -122,12 +134,15 @@ export function burnViews(
 export function creditViews(credits: readonly CreditsKind[]): ReadonlyMap<string, StatusCreditsView> {
   return new Map(
     credits.map(kind => {
-      const notKnown = notKnownWords(kind.notKnown.length);
+      const notKnown = notKnownWords(kind.notKnown.map(each => each.name));
       const view: StatusCreditsView = {
         ...(kind.line === undefined ? {} : { line: kind.line }),
         back: kind.back.map(each => each.words),
         unit: kind.unit,
         ...(notKnown === undefined ? {} : { notKnown }),
+        ...(kind.percent === undefined ? {} : { percent: kind.percent }),
+        ...(kind.becomes === undefined ? {} : { becomes: kind.becomes }),
+        apartCount: kind.notKnown.length,
       };
       return [kind.id, view] as const;
     }),

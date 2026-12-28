@@ -144,23 +144,38 @@ const quarterStart = (at: number, zone: string | undefined): number => {
 /** How far back the daemon keeps climbs for the bars: the 14 days, with a day's margin for the viewer's zone. */
 const BURN_KEEP_MS = 15 * DAY_MS;
 
-/** Every login's climbs, weighed to one Ultra week and kept for the last {@link BURN_KEEP_MS}; a login of unknown size is named, not counted. */
+/**
+ * Every login's climbs, kept for the last {@link BURN_KEEP_MS}, in TWO units that are never mixed: the logins of known size, weighed to
+ * one Ultra week (`rises`, `sized` names them); and the logins whose size is not known, named (`unknownSize`) with their climbs as they
+ * were read, in percent of THAT login's own week (`apart`). A login of unknown size is never guessed into the first and never missing
+ * from the second: what a person used is always somewhere.
+ */
 export function weightedRises(
   logins: readonly BurnLogin[],
   now: number,
-): { readonly rises: readonly Rise[]; readonly unknownSize: readonly string[] } {
+): {
+  readonly rises: readonly Rise[];
+  readonly apart: readonly Rise[];
+  readonly sized: readonly string[];
+  readonly unknownSize: readonly string[];
+} {
   const rises: Rise[] = [];
+  const apart: Rise[] = [];
   const unknown: string[] = [];
+  const sized: string[] = [];
   for (const login of logins) {
     if (login.size === undefined || login.size <= 0) {
       unknown.push(login.id);
+      for (const rise of risesOf(login.samples))
+        if (rise.at <= now && rise.at > now - BURN_KEEP_MS) apart.push({ at: rise.at, points: rise.points });
       continue;
     }
+    sized.push(login.id);
     const weight = login.size / ULTRA_SIZE;
     for (const rise of risesOf(login.samples))
       if (rise.at <= now && rise.at > now - BURN_KEEP_MS) rises.push({ at: rise.at, points: rise.points * weight });
   }
-  return { rises, unknownSize: unknown };
+  return { rises, apart, sized, unknownSize: unknown };
 }
 
 /** The last 24 hours and the last 14 days of weighed climbs, in the viewer's zone, oldest first; the last bar is now's hour / today. */

@@ -49,7 +49,9 @@ describe('creditsOf', () => {
 
   it('adds the sizes of the logins whose plan is known, and says what is left of them with its percent', () => {
     expect([one?.id, one?.total, one?.left, one?.percent]).toEqual(['claude', 15, 10, 67]);
-    expect(one?.line).toBe('10 of 15 credits left, 67 %');
+    expect(one?.line).toBe('10 of 15 credits left');
+    // The percent stands once, as the big number; what the next refresh makes of it is said by credits too.
+    expect(one?.becomes).toBe('Mon 10:00 AM: 67% becomes 93%');
     expect(one?.unit).toBe('1 credit = a week of Pro');
   });
   it('says when each refresh comes and how much it gives back, in credits and in percent of the total, in time order', () => {
@@ -57,9 +59,9 @@ describe('creditsOf', () => {
   });
   it('counts a login whose size is not known apart: named, in no total, never 0', () => {
     expect(one?.notKnown.map(each => each.name)).toHaveLength(1);
-    expect(notKnownWords(one?.notKnown.length ?? 0)).toBe('Size not known: 1 login, counted apart');
-    expect(notKnownWords(2)).toBe('Size not known: 2 logins, counted apart');
-    expect(notKnownWords(0)).toBeUndefined();
+    expect(notKnownWords(one?.notKnown.map(each => each.name) ?? [])).toBe('Size not known for cal: counted apart');
+    expect(notKnownWords(['a', 'b'])).toBe('Size not known for a, b: counted apart');
+    expect(notKnownWords([])).toBeUndefined();
   });
   it('Codex counts Plus as one credit; Pro has no size until the person says it, so it is apart', () => {
     // plus: 50 used = 0.5 left of 1, gives back 0.5 = 100 % of the total of 1.
