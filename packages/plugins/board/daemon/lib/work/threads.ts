@@ -65,7 +65,10 @@ export const topicTaken = (task: Task, wanted: string): string | undefined => {
   return `${formatTaskRef(task)} is on ${topicReference(stands)} already: leave --topic out (\`fy topic move ${topicReference(stands).replace(/^#/u, '')} ${task.id} --to ${topicReference(wanted).replace(/^#/u, '')}\` moves it)`;
 };
 
-/** The topic a triage puts the task on: an open one the ferret raised itself, as `--thread` takes it. Throws the refusal. */
+/**
+ * The topic a triage puts the task on: an open one the ferret raised itself, as `--thread` takes it. Throws the refusal, which says the way on: the whole
+ * triage is refused with it, and "for the topic X" often names one that is older than the ferret.
+ */
 export const requireTopic = async (
   threads: BoardThreads | undefined,
   caller: BoardCaller,
@@ -76,6 +79,14 @@ export const requireTopic = async (
   const taken = topicTaken(task, named);
   if (taken !== undefined) throw new BoardError('invalid', taken);
   if ((task.work.topic ?? task.topic)?.id === named) return undefined;
+  if (caller.kind === 'ferret') {
+    const item = await threads?.open(caller.ferret, named).catch(() => undefined);
+    if (item === undefined || item.raisedBy !== 'ferret' || item.raisedByFerret !== caller.ferret)
+      throw new BoardError(
+        'invalid',
+        `${topicReference(named)} is not an open topic you raised: triage without --topic, and ask in your item whether ${formatTaskRef(task)} belongs there`,
+      );
+  }
   const claim = await requireThread(threads, caller, named, '--topic');
   if (claim?.topic?.id !== named)
     throw new BoardError('invalid', `${ASK_REFERENCE_SIGIL}${named} is no topic (see \`fy topic ls\`)`);
