@@ -94,6 +94,7 @@ export default implementDaemon(manifest, {
     const { kernel } = ctx;
     const defs: BoardDefs = {
       boards: stateOf('boards') as BoardDefs['boards'],
+      defaultOn: stateOf('default-on') as BoardDefs['defaultOn'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
