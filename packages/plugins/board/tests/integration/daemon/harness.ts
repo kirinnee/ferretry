@@ -1,10 +1,10 @@
 import type { AskFull, AskId, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import type { Admission, ApiRequest, Clock } from '@ferretry/kernel/contract';
-import { testHost } from '@ferretry/kernel/testing';
+import type { Admission, ApiRequest, Clock, WorkersPort } from '@ferretry/kernel/contract';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { BoardApi, Task, TaskId, TriageRecord } from '../../../contract/index.ts';
-import { SILENT_WRITE_MS } from '../../../daemon/adapters/store/lazy-db.ts';
+import { SILENT_WRITE_MS, WRITE_AGAIN_MS } from '../../../daemon/adapters/store/lazy-db.ts';
 import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
@@ -42,9 +42,6 @@ export const TEST_IDENTITY = {
 };
 
 export const as = (caller: string) => ({ 'x-test-caller': caller });
-
-/** The longest rest of the card database between two tries (`WRITE_AGAIN_MS` in `lazy-db.ts`). Were it longer there, the row with a real read would hang. */
-export const WRITE_AGAIN_MS = 500;
 
 /**
  * The clock the board's half gets here: the test's own, but a REST OF THE CARD DATABASE ENDS BY ITSELF. A call that ran out rests half a second and asks
@@ -100,6 +97,68 @@ export const restsOnRealTime = (
   };
 };
 
+/** How long a leap of the test's clock waits for one answer of a database, in real time: a thread that says nothing for that long is silent, and time goes on. */
+const ANSWER_MS = 1_000;
+
+/**
+ * The databases of a world, and whether they have answered. A test that moves its clock by an hour fires every timer in one go: a database asked in the
+ * middle of it had no real moment to answer, was taken for stuck, and its next try lay behind the leap, on a clock nobody moved any more (the daemon's stop
+ * waited for that write). So a leap waits, between two timers, until what was asked is answered.
+ */
+export const databasesOf = (answerMs: number = ANSWER_MS) => {
+  /** One entry for each opening and each call that has no answer yet. */
+  const waiting = new Set<object>();
+  const over = (workers: WorkersPort): WorkersPort => ({
+    ...workers,
+    start: (url, options) => {
+      const handle = workers.start(url, options);
+      const opening = {};
+      const asked = new Map<number, object>();
+      waiting.add(opening);
+      handle.onMessage(message => {
+        waiting.delete(opening);
+        const { id } = message as { id?: number };
+        const call = id === undefined ? undefined : asked.get(id);
+        if (id === undefined || call === undefined) return;
+        asked.delete(id);
+        waiting.delete(call);
+      });
+      handle.onExit(() => {
+        waiting.delete(opening);
+        for (const call of asked.values()) waiting.delete(call);
+        asked.clear();
+      });
+      return {
+        ...handle,
+        post: (message, transfer) => {
+          const { id } = message as { id?: number };
+          if (id !== undefined) {
+            const call = {};
+            asked.set(id, call);
+            waiting.add(call);
+          }
+          handle.post(message, transfer);
+        },
+      };
+    },
+  });
+  const turn = async (): Promise<void> => await new Promise<void>(resolve => void setImmediate(resolve));
+  /** One turn of the loop, for what a timer has just begun, and then until every database has answered or was silent for `answerMs`. */
+  const answered = async (): Promise<void> => {
+    await turn();
+    const until = performance.now() + answerMs;
+    for (let turns = 0; waiting.size > 0; turns += 1) {
+      if (performance.now() >= until) {
+        waiting.clear();
+        return;
+      }
+      if (turns < 20) await turn();
+      else await Bun.sleep(1);
+    }
+  };
+  return { over, answered };
+};
+
 /** A job the half registered with the kernel, as the kernel would run it: `run` takes the stop signal. */
 export interface TakenJob {
   readonly id: string;
@@ -131,6 +190,23 @@ export const boot = async (
   const boardView = options.through?.(asks.view('board')) ?? asks.view('board');
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1') });
+  const databases = databasesOf();
+  const clock = options.clock ?? fixedClock();
+  const before = clock.between;
+  clock.between = async () => {
+    await before?.();
+    await databases.answered();
+  };
+  /** The same plugin, its databases among those a leap of the clock waits for. */
+  const heard = (plugin: { readonly build?: (ctx: never) => unknown }): never => {
+    const { build } = plugin;
+    if (build === undefined) return plugin as never;
+    return {
+      ...plugin,
+      build: (ctx: { readonly kernel: { readonly workers: WorkersPort } }) =>
+        build({ ...ctx, kernel: { ...ctx.kernel, workers: databases.over(ctx.kernel.workers) } } as never),
+    } as never;
+  };
   // The half is captured as it is built, so a test can call the `apply` the task source hands Asks.
   const taken: { half?: { hooks: Record<string, unknown> } } = {};
   // The jobs the half registers, so a test can run one with a signal of its own.
@@ -205,7 +281,7 @@ export const boot = async (
         kernel: {
           ...kernel,
           identity: TEST_IDENTITY,
-          workers,
+          workers: databases.over(workers),
           clock: rests.clock,
           jobs: {
             ...kernel.jobs,
@@ -222,12 +298,12 @@ export const boot = async (
     },
   } as typeof daemon;
   const host = await testHost({
-    plugins: [...(options.realFerrets?.plugins ?? []), capturing],
+    plugins: [...(options.realFerrets?.plugins ?? []).map(heard), capturing],
     fakes: { asks: boardView, ...(options.realFerrets === undefined ? { ferrets } : options.realFerrets.fakes) },
     gate,
     ...(options.uses === undefined ? {} : { uses: options.uses }),
     ...(options.config === undefined ? {} : { config: options.config }),
-    ...(options.clock === undefined ? {} : { clock: options.clock }),
+    clock,
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
     ...(options.ownerHome === undefined ? {} : { ownerHome: options.ownerHome }),
     ...(options.directories === undefined ? {} : { directories: options.directories }),
