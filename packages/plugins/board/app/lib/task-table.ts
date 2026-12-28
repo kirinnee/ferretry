@@ -13,7 +13,7 @@ import {
   workLaneName,
 } from '../../contract/index.ts';
 import { taskAsker } from './board-human.ts';
-import type { FoldStorage } from './board-list-folds.ts';
+import { browserStorage, type FoldStorage } from './board-list-folds.ts';
 import type { BoardModel } from './board-model.ts';
 import { type BoardListRow, listRows } from './board-view.ts';
 import { STAGE_LABEL } from './board-work-lanes.ts';
@@ -123,14 +123,6 @@ const parse = (raw: string | null | undefined): TableChoices => {
     };
   } catch {
     return NO_CHOICES;
-  }
-};
-
-const browserStorage = (): FoldStorage | undefined => {
-  try {
-    return (globalThis as { localStorage?: FoldStorage }).localStorage;
-  } catch {
-    return undefined;
   }
 };
 

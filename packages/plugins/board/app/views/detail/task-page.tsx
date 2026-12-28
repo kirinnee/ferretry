@@ -210,8 +210,6 @@ export function TaskPage({
     [task, children],
   );
   const from = discoveriesOf(task.work);
-  // The Discovery it came OUT of; the ones made on its way are not where the wish began.
-  const foundBy = task.work.origin?.kind === 'discovery' ? task.work.origin.of : undefined;
   const mine = taskAsker(task) === 'person';
   const next = task.work.next ?? NO_ORDER;
   const nextTasks = (
@@ -415,20 +413,6 @@ export function TaskPage({
           >
             <AskSection names={names} renderProse={draw} task={task} />
           </SegmentCard>
-          {/* Outside the card, whose words are cut after a few lines: the way on is always whole. */}
-          {foundBy === undefined ? null : (
-            <p className="fy-board-detail__found">
-              <button
-                className="fy-board-detail__link"
-                data-found-by={foundBy}
-                onClick={() => pick('from-discovery')}
-                type="button"
-              >
-                What the Discovery found
-              </button>{' '}
-              <span className="fy-board-detail__quiet">{formatTaskRef({ id: foundBy })}</span>
-            </p>
-          )}
         </div>
         {written(task.premise) ? (
           <div data-section="premise">

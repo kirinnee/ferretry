@@ -183,6 +183,19 @@ describe('the Table', () => {
     expect(said(root)).toHaveLength(1);
   });
 
+  it('works where the storage is denied: nothing is chosen, and a choice is no fault', () => {
+    const denied = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+    };
+    expect(readTableChoices(denied)).toEqual({ mine: true, kind: null, status: null });
+    expect(() => keepTableChoices({ mine: false, kind: null, status: null }, denied)).not.toThrow();
+  });
+
   it('takes a stored choice it does not know as none', () => {
     localStorage.setItem(TABLE_CHOICES_KEY, '{"mine":');
     expect(readTableChoices()).toEqual({ mine: true, kind: null, status: null });

@@ -1,7 +1,7 @@
 /** THE PAGE OF A TASK: a short top that is always there, and a tab for each thing the task has. Every word is invented. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ReactElement } from 'react';
-import { ensureDom, interact, type Mounted, mount, must, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -96,15 +96,10 @@ describe('the top of a task', () => {
     expect(sections(root)).toEqual([...top, 'history']);
   });
 
-  it('says "From your ask" of what a person asked for, with the way to what the Discovery found', async () => {
-    const origin = { kind: 'discovery', of: 'F7', change: 'the water starts at six' };
-    const { root } = await open(boardTask('F1', { askedBy: 'person', work: { kind: 'make', stage: 'work', origin } }));
+  it('says "From your ask" of what a person asked for, and then only who wrote the task down', async () => {
+    const { root } = await open(boardTask('F1', { askedBy: 'person' }));
     expect(root.querySelector('.kt-seg-card__label')?.textContent).toBe('From your ask');
     expect(root.querySelector('[data-kind="ask-origin"]')?.textContent).not.toContain('from ');
-    expect(root.querySelector('.kt-seg-card [data-found-by]')).toBeNull();
-    const found = must(root.querySelector<HTMLElement>('[data-found-by="F7"]'), 'what the Discovery found');
-    await interact(() => found.click());
-    expect(tabsOf(root).open).toBe('from-discovery');
     await view?.unmount();
     const own = await open(boardTask('F1', { askedBy: 'agent' }));
     expect(own.root.querySelector('.kt-seg-card__label')?.textContent).toBe('Ask');

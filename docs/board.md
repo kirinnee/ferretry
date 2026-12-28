@@ -883,12 +883,12 @@ never the owner on the strength of arriving at loopback: it is governed like any
   that the daemon predates public and private tasks, shows everything, and names `daemon update`.
 
 **A task's own page** says what it is (Discovery, Make, Act or Watch) beside its number. On top stands the ask it is from ("From your ask" when a person
-asked), and on a task that came out of a Discovery the way to what it found.
+asked).
 
 **Three ways to read the Board**, remembered per device: **Board** (lanes), **List** (groups by lane, a few facts a line) and **Table**. Tree, Dependencies
 and Archive are visits under More views.
 
-**The Table** (`app/lib/task-table.ts`; the owner, 28 Dec 2026: "<task name> <status> THATS ALL and open the card for more info", and later that all the
+**The Table** (`app/lib/task-table.ts`; the owner, 28 Dec 2026: "<task name> <status> THATS ALL", and later that all the
 tasks an ask converts into "should all be of its own line"). One line for each task that goes on: its name, its type and its status. There is no line for the
 ask and no record of it; each next task of a Discovery is a line of its own.
 
