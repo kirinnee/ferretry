@@ -1,0 +1,131 @@
+/* ONE SMALL NAMED CARD (`segment-card.tsx`): its own ground in its colour role, a border all round, no stripe. The name is one quiet line over
+   the words. Dark: the role 14 % in the surface; light, where that looks muddy, 9 % (the numbers of the agenda item's cards). */
+.kt-seg-card {
+  --seg: var(--seg-wanted);
+  --seg-ground: color-mix(in srgb, var(--seg) 14%, var(--surface));
+  container-type: inline-size;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--seg) 38%, var(--surface));
+  border-radius: 14px;
+  background: var(--seg-ground);
+}
+:root[data-mode='light'] .kt-seg-card {
+  --seg-ground: color-mix(in srgb, var(--seg) 9%, var(--surface));
+}
+.kt-seg-card[data-seg='need'] {
+  --seg: var(--seg-need);
+}
+.kt-seg-card[data-seg='choices'] {
+  --seg: var(--seg-choices);
+}
+.kt-seg-card[data-seg='based'] {
+  --seg: var(--seg-based);
+}
+.kt-seg-card[data-seg='around'] {
+  --seg: var(--seg-around);
+}
+.kt-seg-card[data-seg='where'] {
+  --seg: var(--seg-where);
+}
+.kt-seg-card[data-seg='after'] {
+  --seg: var(--seg-after);
+}
+.kt-seg-card__box {
+  --lines: 3;
+  padding: 8px 12px 9px;
+}
+.kt-seg-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 2px;
+}
+.kt-seg-card__note {
+  min-width: 0;
+  flex: 1 1 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.kt-seg-card__label {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: color-mix(in srgb, var(--seg) 70%, var(--fg));
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.kt-seg-card__label svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.kt-seg-card__words {
+  min-width: 0;
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  --md-font-size: 15px;
+}
+/* The words bring their own margins along: the first starts at the top, the last ends at the bottom, whichever renderer drew them. */
+.kt-seg-card .kt-seg-card__words :is(p, ul, ol, blockquote):first-child {
+  margin-block-start: 0;
+}
+.kt-seg-card .kt-seg-card__words :is(p, ul, ol, blockquote):last-child {
+  margin-block-end: 0;
+}
+/* A short card counts lines, so its paragraphs and list rows stand without air between them: the cut falls between two lines, not through one. */
+.kt-seg-card .kt-seg-card__fold:not([data-open]) :is(p, ul, ol, li, blockquote) {
+  margin-block: 0;
+}
+.kt-seg-card__fold:not([data-open]) {
+  max-height: calc(var(--lines) * 1.45em);
+  overflow: hidden;
+}
+.kt-seg-card__more {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--seg) 70%, var(--fg));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+/* A finger gets its 44 px as a clear area over the small button, so the card stays as short as it is for a mouse. */
+@media (pointer: coarse) {
+  :root .kt-seg-card__note button {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+  }
+  .kt-seg-card__note button::after {
+    position: absolute;
+    inset: -14px -8px;
+    content: '';
+  }
+  :root .kt-seg-card__more {
+    position: relative;
+    min-width: 0;
+    min-height: 28px;
+  }
+  .kt-seg-card__more::after {
+    position: absolute;
+    inset: -8px -12px;
+    content: '';
+  }
+}
+@container (min-width: 640px) {
+  .kt-seg-card__box {
+    --lines: 2;
+    padding: 9px 14px 10px;
+  }
+}

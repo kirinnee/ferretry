@@ -12,7 +12,7 @@ const WAITS_AFTER_MS = 4_000;
 export function WaitingAnswers({ runtime }: { readonly runtime: AgendaRuntime }) {
   const { outbox } = runtime.answers;
   const all = useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);
-  const mine = all.filter(each => each.daemonId === runtime.connection.daemonId);
+  const mine = all.filter(each => each.daemonId === runtime.connection.daemonId && !each.held);
   const oldest = mine[0]?.id;
   const [late, setLate] = useState<string | undefined>(undefined);
   useEffect(() => {

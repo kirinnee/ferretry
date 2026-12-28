@@ -20,6 +20,7 @@ const KINDS = [
   'spec',
   'closed',
   'notice',
+  'notice-todo',
   'said',
   'item-got-it',
   'item-choice',
@@ -36,9 +37,11 @@ describe('the cards of an agenda item', () => {
             await run.goto(`/d/ws/agenda/zoe/A1?asks=1&cards=${kind}`);
             // A notice draws an empty "Got it" frame before its words arrive: wait for its words.
             await page.waitForSelector(
-              kind === 'notice' ? '[data-ask-part="about"]' : '[data-ask-part], [data-ask-answer]',
+              kind === 'notice' || kind === 'notice-todo'
+                ? '[data-ask-part="about"]'
+                : '[data-ask-part], [data-ask-answer]',
               {
-                timeout: kind === 'notice' ? 20_000 : 60_000,
+                timeout: kind === 'notice' || kind === 'notice-todo' ? 20_000 : 60_000,
               },
             );
             await settled(page, { within: 30_000 });
@@ -83,13 +86,18 @@ describe('the cards of an agenda item', () => {
               expect(cut, 'the facts are not cut').toBe(false);
               expect(await page.locator('.fy-ask-need__facts').innerText()).toContain('Line 12');
             }
-            if (kind === 'notice') {
+            if (kind === 'notice' || kind === 'notice-todo') {
               // This scene HAS a message box under the item: the notice's Got it stays on the box as today, and is not drawn a second time in the card.
               // (With no box it stands at the end of the first card: the unit row in ask-page.test.tsx.)
               const inCard = await page.evaluate(
                 () => document.querySelector('[data-ask-part="about"] [data-got-it]') !== null,
               );
-              expect(inCard, 'with a box, Got it is not in the card').toBe(false);
+              expect(inCard, 'Got it is not in the card').toBe(false);
+              const body = await page.evaluate(() => document.body.innerText);
+              const todo = 'Sign in again on Settings, then press Got it.';
+              expect(body.split(todo).length - 1, 'a notice with words of what to do says them once').toBe(
+                kind === 'notice-todo' ? 1 : 0,
+              );
               expect(
                 await page.getByRole('button', { name: 'Got it' }).count(),
                 'one Got it on the page, on the box',

@@ -34,7 +34,9 @@ import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { type RefuseRaise, raiseRefusal, wordsOfAgenda, wordsOfItem } from '../background-raise.ts';
 import { NO_SUB_FERRETS, type SubFerretDirectory } from '../sub-ferret/index.ts';
+import { contextTooPoor, SentBack } from '../topics/context-cold.ts';
 import { contextProblem } from '../topics/context-needed.ts';
+import { APPEND_HINT, onlyAppended } from '../topics/append-only.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -99,11 +101,16 @@ export function topicRoutes(
     if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
   };
 
+  const sentBack = new SentBack();
+  const hinted = new SentBack();
   /** An item that asks says what it is about, held for a FERRET's own write as the headers are. */
   const contextHeld = (by: string, item: ItemCreate['item']): void => {
     if (!checks || isOwner(by)) return;
     const problem = contextProblem(item);
     if (problem !== undefined) throw new NoEffectError(400, problem, 'invalid');
+    // A poor one goes back ONCE, with the sentence of what is missing; the same item again goes through (never held: urgent, a sign-in, a password).
+    const poor = contextTooPoor(item);
+    if (poor !== undefined && sentBack.first(`${by}|${item.title}`)) throw new NoEffectError(400, poor, 'invalid');
   };
 
   /**
@@ -176,15 +183,25 @@ export function topicRoutes(
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
         requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
-      return jsonResponse(
-        await service.replaceTopic(
-          'asks',
-          pathId(call) as never,
-          body,
-          { requestId: requestIdOf(call), by: actorId(call) },
-          { ferret: checks && !isOwner(actorId(call)) },
-        ),
+      const by = actorId(call);
+      const ferret = checks && !isOwner(by);
+      // What stood before, read only for a ferret's write: an append-only write earns one hint per ferret and topic (never a refusal).
+      const before = ferret
+        ? await service.readTopic(pathId(call) as never, { existing: false }).catch(() => undefined)
+        : undefined;
+      const written = await service.replaceTopic(
+        'asks',
+        pathId(call) as never,
+        body,
+        { requestId: requestIdOf(call), by },
+        { ferret },
       );
+      const appended =
+        written.changed &&
+        before !== undefined &&
+        onlyAppended(before.topic.tabs, body.topic.tabs) &&
+        hinted.first(`${by}|${pathId(call)}`);
+      return jsonResponse(appended ? { ...written, hint: APPEND_HINT } : written);
     }),
     'POST /v1/agendas': guarded(async call => {
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
