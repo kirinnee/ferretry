@@ -6,8 +6,9 @@
  */
 
 import { AddressesStay, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
+import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useMemo } from 'react';
-import { everySignSeen, letterForLetter } from '../../contract/index.ts';
+import { letterForLetter } from '../../contract/index.ts';
 
 /** A function that draws a text: what a section takes so a host can draw it another way. */
 export type ProseRenderer = (text: string) => ReactNode;
