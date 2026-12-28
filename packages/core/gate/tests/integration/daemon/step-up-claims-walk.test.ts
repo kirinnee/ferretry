@@ -50,7 +50,7 @@ const claims = (): Claim[] => {
 };
 
 const ACT_KEYS = new Set(Object.keys(STEP_UP_ACTS));
-const asks = new Set(Object.values(STEP_UP_ACTS).filter(act => !stepUpRidesMinute(act)));
+const asks = new Set<string>(Object.values(STEP_UP_ACTS).filter(act => !stepUpRidesMinute(act)));
 
 describe('every claim in the source names an act that rides the minute or stands on the list', () => {
   const all = claims();

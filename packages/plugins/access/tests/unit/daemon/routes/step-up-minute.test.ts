@@ -123,7 +123,7 @@ describe('the minute through the real route, for every act that every caller mus
   });
 
   for (const act of STEP_UP_ACTS_EVERY_CALLER) {
-    const subject = SUBJECTS[act] as string;
+    const subject = SUBJECTS[act as keyof typeof SUBJECTS] as string;
     if (stepUpRidesMinute(act)) {
       it(`${act} RIDES: after a passkey its subject takes the minute's yes, once, and no other subject does`, async () => {
         const world = machine();

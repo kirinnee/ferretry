@@ -869,7 +869,7 @@ describe('a grant narrowed over a gate.yaml that does not check on disk', () => 
   /** Every value is its default, so nothing loosens and the file is in effect at once; `unlockOnOpen` IS the grant's node. */
   const TIED =
     'grants:\n  terminal:\n    use: &a true\nsecurity:\n  unlockOnOpen: *a\n  unlockValidityHours: 8\n  stepUpOnActions: false\n' +
-    '  stepUpWindowMinutes: 15\n  idleExpiryDays: 30\n  deviceKeyRotationDays: 30\n';
+    '  stepUpWindowMinutes: 1\n  idleExpiryDays: 30\n  deviceKeyRotationDays: 30\n';
   for (const [label, text] of [
     ['a valid file', TIED],
     ['a file with a problem', `${TIED}nope: 1\n`],

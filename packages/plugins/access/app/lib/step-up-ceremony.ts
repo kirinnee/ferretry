@@ -45,8 +45,6 @@ const seenPasskey = (daemonId: string, now: number): boolean => {
   const at = passkeySeenAt.get(daemonId);
   return at !== undefined && now >= at && now - at < LONGEST_MINUTE_MS;
 };
-/** For tests: forget what this page has seen. */
-export const forgetSeenPasskeys = (): void => passkeySeenAt.clear();
 // Registration has one challenge slot per device: reserve before asking options, through submit.
 const registrations = new PasskeyCeremonies();
 
