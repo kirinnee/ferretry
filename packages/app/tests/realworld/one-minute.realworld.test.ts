@@ -166,7 +166,9 @@ test('the walk: one passkey covers the next minute, except acts that always ask'
         // Serve this rig's signed build under the build's accepted HTTPS origin; every byte comes from loopback.
         await context.route(`${HOSTED_APP_ORIGIN}/**`, async route => {
           const url = new URL(route.request().url());
-          const response = await fetch(`${world!.siteOrigin}${url.pathname}${url.search}`);
+          const response = await fetch(`${world!.siteOrigin}${url.pathname}${url.search}`, {
+            headers: { 'accept-encoding': 'identity' },
+          });
           await route.fulfill({
             status: response.status,
             headers: Object.fromEntries(response.headers),
