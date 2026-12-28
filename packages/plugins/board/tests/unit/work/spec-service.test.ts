@@ -284,6 +284,25 @@ describe('SpecService.write', () => {
     should(world.raised.approvals).have.length(1);
   });
 
+  it('should say that the first yes is missing, not that the topic asks, where a topic the owner named says to go on', async () => {
+    const record = triage();
+    const why = async (autonomy: 'own' | 'ask', facts: object) => {
+      const task = atSpec(record, { askedBy: 'agent', facts } as Partial<Task>, { topic: TOPIC });
+      const world = workWorld([task], { topics: { A7: { autonomy, pinned: [] } } });
+      return (await world.spec.write(F1, { markdown: spec(record) }, LEAD)).approval.reasons[0];
+    };
+    const asks = 'the topic says ask every time: an agent’s spec comes to the owner';
+    should(await why('own', { topicNamed: true })).deepEqual({
+      code: 'topic-asks',
+      text: 'the owner has not said yes to a plan of this task yet',
+    });
+    // The topic does say it: that is the reason, before the first yes and after it.
+    should((await why('ask', { topicNamed: true }))?.text).equal(asks);
+    should((await why('ask', {}))?.text).equal(asks);
+    // The ferret's own topic, left to run: nobody is asked.
+    should((await why('own', {}))?.code).equal('agent-idea');
+  });
+
   it('should read a spec that names a pinned suggestion as a mix, and a child task as the agent’s idea', async () => {
     const record = triage();
     const pinned = { A7: { autonomy: 'own' as const, pinned: [{ id: 'dark', text: 'dark mode first' }] } };

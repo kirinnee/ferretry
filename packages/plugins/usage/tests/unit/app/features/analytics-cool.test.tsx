@@ -71,6 +71,20 @@ describe('usage#0 Insights splits, Cool', () => {
     }
   });
 
+  it('says "at least" in the middle too when a part is only a floor, with nothing left out', async () => {
+    const floor = [
+      { key: 'opus', value: 5.2, unknown: 0, sessions: 1, sign: '≥ ' as const },
+      { key: 'sonnet', value: 1, unknown: 0, sessions: 1 },
+    ];
+    const view = await mount(<SplitDonut {...props} rows={floor} total="t" />);
+    try {
+      expect(view.container.querySelector('[data-donut-centre]')?.textContent).toContain('≥ $6.20');
+      expect(texts(view.container, '[data-donut-row] > span:nth-child(3)')).toEqual(['≥ $5.20', '$1.00']);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('keeps the bars for a result that is all unknown, and says nothing for no groups', async () => {
     const none = [{ key: 'x', value: 0, unknown: 2, sessions: 2 }];
     const view = await mount(<SplitDonut {...props} rows={none} total="t" />);
@@ -225,6 +239,15 @@ describe('usage#0 Side by side', () => {
     } finally {
       await view.unmount();
     }
+    // A cost that is only a floor says so here too; its turns are exact.
+    const floor = overviewRow(
+      rawRow({ id: 'f', model: 'fable', equivalentApiCostUsdMicros: 5_200_000, turns: 7, costFloor: 'long_prompt' }),
+      { daemonId: 'd', name: 'box' },
+    );
+    const signed = await mount(<SideBySide rows={[floor, session('c', 'sonnet', 1_000_000, 5)]} />);
+    expect(signed.container.querySelector('table')?.textContent).toContain('≥ $5.20');
+    expect(signed.container.querySelector('table')?.textContent).not.toContain('≥ 7');
+    await signed.unmount();
     const few = await mount(
       <SideBySide rows={[session('a', 'x', 1, 1), session('b', 'x', 1, 0), session('c', 'y', 1, 2)]} />,
     );

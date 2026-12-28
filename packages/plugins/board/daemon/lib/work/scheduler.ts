@@ -40,6 +40,7 @@
 import { epochMs, type Instant } from '@ferretry/std';
 import type { StalledCode } from '../../../contract/work-plan.ts';
 import { openBlocks } from './blocks.ts';
+import { noPriceWords, uncertainWords } from './day-limit.ts';
 import { isFinished } from './finished.ts';
 import { transitiveDependents, waitedOnBy } from './graph.ts';
 import { effectivePriority, indexCards, PRIORITY_RANK, type CardIndex } from './priority.ts';
@@ -305,7 +306,8 @@ interface Unfit {
 const dollars = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
 
 /**
- * The spend limit `card` would pass, or `null`. A scope with no `usdPerDay` has no limit (never a default number). Of the
+ * The spend limit `card` would pass, or that nobody can check because a ferret of today has no known price, or `null`. A limit the known part
+ * already passes is passed, whatever is not known. A scope with no `usdPerDay` has no limit (never a default number). Of the
  * scopes that would be passed, the tighter (lower) limit is named. The sentence is "spend limit: $X of $Y today", X being
  * what the day would hold once this card's cost is in.
  */
@@ -318,13 +320,23 @@ function overSpend(card: SchedulerCard, project: Capacity, machine: Capacity, re
     .flatMap(({ scope, capacity }) => {
       if (capacity.usdPerDayMicros === undefined) return [];
       const would = (capacity.spentMicrosToday ?? 0) + (reserved.get(scope) ?? 0) + cost;
-      return would > capacity.usdPerDayMicros ? [{ would, limit: capacity.usdPerDayMicros }] : [];
+      return would > capacity.usdPerDayMicros
+        ? [{ would, limit: capacity.usdPerDayMicros, uncertain: uncertainWords(capacity.uncertainToday ?? 0) }]
+        : [];
     })
     .sort((a, b) => a.limit - b.limit);
   const tightest = passed[0];
-  return tightest === undefined
+  if (tightest !== undefined)
+    return {
+      code: 'spend',
+      why: `spend limit: ${dollars(tightest.would)} of ${dollars(tightest.limit)} today${tightest.uncertain === '' ? '' : ` (${tightest.uncertain})`}`,
+    };
+  const noPrice = Math.max(
+    ...[project, machine].map(each => (each.usdPerDayMicros === undefined ? 0 : (each.noPriceToday ?? 0))),
+  );
+  return noPrice === 0
     ? null
-    : { code: 'spend', why: `spend limit: ${dollars(tightest.would)} of ${dollars(tightest.limit)} today` };
+    : { code: 'no-price', why: `${noPriceWords(noPrice)}, so the spend limit cannot be checked today` };
 }
 
 /** Whether the only thing missing is a free slot, i.e. pausing a running card would let `card` start. */
