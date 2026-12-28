@@ -4,6 +4,8 @@ import {
   byHandAll,
   type HostPlatform,
   type NixLook,
+  needsToolsPage,
+  preTicked,
   type ToolState,
   ToolsViewSchema,
 } from '../../../contract/index.ts';
@@ -112,7 +114,7 @@ describe('readTools', () => {
       'recommended',
       'recommended',
       'recommended',
-      'extra',
+      'recommended',
       'extra',
     ]);
     expect(view.tools.every(entry => entry.state === 'missing')).toBe(true);
@@ -264,6 +266,24 @@ describe('readTools', () => {
     const view = await readTools({ probe: failing, privilege: async () => 'free', fonts: async () => 'missing' });
     expect(row(view, 'jq')?.state).toBe('unknown');
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
+  });
+
+  test('a missing gh is ticked by itself, whichever way gets it; jq is only offered', async () => {
+    const apt = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free' });
+    expect(preTicked(apt.view)).toContain('gh');
+    expect(preTicked(apt.view)).not.toContain('jq');
+    const nix = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free', nix: FRESH });
+    expect(preTicked(nix.view)).toContain('gh');
+    expect(row(nix.view, 'gh')?.nixGet?.from.join(' ')).toContain('gh from Nix');
+    // gh alone missing is a reason to show the page: a linked project cannot work without it.
+    const alone = await read({
+      platform: 'linux',
+      commands: { 'apt-get': '/x', tmux: '/x', git: '/x', 'google-chrome': '/x', Xvfb: '/x', x11vnc: '/x', jq: '/x' },
+      fonts: 'present',
+      privilege: 'free',
+    });
+    expect(preTicked(alone.view)).toEqual(['gh']);
+    expect(needsToolsPage(alone.view)).toBe(true);
   });
 
   test('gh and jq are looked up by name', async () => {

@@ -44,7 +44,7 @@ interface ToolInfo {
 /** What the page says about each tool: the name, what it is for and how much it matters. */
 export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
   tmux: { label: 'tmux', use: 'needed to start ferrets', need: 'required' },
-  git: { label: 'git', use: 'branches and pull requests', need: 'recommended' },
+  git: { label: 'git', use: 'branches and commits', need: 'recommended' },
   chrome: { label: 'Google Chrome', use: 'browser pages', need: 'recommended' },
   x11: {
     label: 'Sign-in window',
@@ -54,7 +54,8 @@ export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
   },
   // A server often has no font at all: Chrome then draws every page empty, without a word.
   fonts: { label: 'Fonts', use: 'text in browser pages', need: 'recommended', linuxOnly: true },
-  gh: { label: 'gh', use: 'GitHub from the terminal', need: 'extra' },
+  // Without it no ferret can open a pull request in a project linked to GitHub: Ferretry's own `gh` runs this one.
+  gh: { label: 'gh', use: 'pull requests on GitHub', need: 'recommended' },
   jq: { label: 'jq', use: 'reading JSON', need: 'extra' },
   cloudflared: { label: 'Cloudflare tunnel', use: 'reach this computer from outside', need: 'extra' },
 };
