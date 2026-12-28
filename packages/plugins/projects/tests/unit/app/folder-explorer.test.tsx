@@ -798,7 +798,7 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
-  it('another name of the open broad folder goes on with the first press', async () => {
+  it('another name of the open broad folder warns on the first press too (nothing was shown before it), then goes on', async () => {
     const chosen: string[] = [];
     const mounted = await open(
       [],
@@ -813,6 +813,17 @@ describe('FolderExplorer bar', () => {
     await toText(mounted);
     await type(mounted, '/links/home');
     await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen).toEqual([]);
+    expect(mounted.container.querySelector('[data-explorer-broad]')).not.toBeNull();
+    const realNow = Date.now;
+    Date.now = () => realNow() + 1_000;
+    try {
+      await press(button(mounted, 'Use this folder'));
+    } finally {
+      Date.now = realNow;
+    }
     await settle();
     await settle();
     expect(chosen).toEqual(['/home/k']);
