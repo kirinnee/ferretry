@@ -66,10 +66,8 @@ const ask = async (task: string, v = 1, ferret: string | null = WREN) =>
 const item = (tasks: readonly string[], over: Record<string, unknown> = {}) => ({
   title: 'The search is slow',
   type: 'got-it',
-  about: 'The search on the shop page is slow for three reasons.',
-  context: 'The shop page has a search box. It asks the server for every letter that is typed.',
-  where: 'The cause is found.',
-  need: 'Read each spec and approve it.',
+  overview: [{ label: 'You wanted', text: 'A quick search on the shop page' }],
+  now: 'The cause is found: it asks the server for every letter.\n\nRead each spec and approve it.',
   after: 'Then it is built.',
   tabs: tasks.map(task => ({ id: task.toLowerCase(), 'from-work': 'spec', task })),
   ...over,
@@ -83,7 +81,7 @@ const rewrite = async (id: AskId, tasks: readonly string[], over: Record<string,
     id,
     {
       etag: (await topics.readAgenda(id, { existing: false }))?.etag,
-      item: item(tasks, { where: `Written at ${now()}.`, ...over }),
+      item: item(tasks, { now: `Written at ${now()}.\n\nRead each spec and approve it.`, ...over }),
     } as never,
     meta(by),
   );
@@ -346,7 +344,7 @@ describe('the person writes to the item instead of pressing', () => {
       .read<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'deliver' ORDER BY rowid DESC LIMIT 1");
     expect(told.ok ? told.value[0]?.payload : told.error).toContain('3 yeses still wait on this item');
     // Its ferret says no more of F2; the others are back.
-    await rewrite(host, ['F1', 'F3'], { where: 'Please press Approve above.' });
+    await rewrite(host, ['F1', 'F3'], { now: 'Please press Approve above.' });
     expect(await states(host)).toEqual([
       ['F1', 1, 'open'],
       ['F3', 1, 'open'],

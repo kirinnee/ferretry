@@ -1,3 +1,4 @@
+import { itemFile } from '@ferretry/core-asks/contract/v2/testing';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ItemFact } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
@@ -52,7 +53,7 @@ interface Read {
       readonly action: { readonly type: string; readonly options?: readonly { id: string }[] };
     }[];
   };
-  readonly page?: { readonly type: string; readonly need?: string; readonly tabs: readonly { body?: string }[] };
+  readonly page?: { readonly type: string };
 }
 let made = 0;
 /** An item of a ferret of its own, on a topic of its own; and what is read of it. */
@@ -65,7 +66,7 @@ const world = async (over: Record<string, unknown> = {}, plain?: Record<string, 
       await send('POST', '/v1/topics', lead, { topic: { title: `Topic ${String(made)}`, premise: 'P', tabs: [] } }),
     ) as { id: string }
   ).id;
-  const item = {
+  const item = itemFile({
     ...{ topic, title: 'One seed reader', type: 'got-it', about: 'You asked for one way to read the seeds.' },
     ...{
       where: 'Both scripts read them through one file.',
@@ -74,7 +75,7 @@ const world = async (over: Record<string, unknown> = {}, plain?: Record<string, 
       after: 'Nothing more.',
     },
     ...over,
-  };
+  });
   const body = plain === undefined ? { item } : { agenda: { title: 'One seed reader', topic, ...plain } };
   const answer = await send('POST', '/v1/agendas', lead, body);
   expect([answer.status, answer.status === 200 ? '' : JSON.stringify(answer.body)]).toEqual([200, '']);
@@ -98,9 +99,11 @@ describe('a fact on the item a ferret told its result in', () => {
     expect(await w.add()).toBe(true);
     const after = await w.read();
     expect(after.state).toBe('open');
-    expect(after.agenda.whereWeAre).toBe(`${LINE} Both scripts read them through one file.`);
+    expect(after.agenda.whereWeAre).toBe(
+      `${LINE}\n\nBoth scripts read them through one file.\n\nCommit it now, or leave it?`,
+    );
     expect(after.agenda.premise).toBe('You asked for one way to read the seeds.');
-    expect(after.page).toMatchObject({ type: 'choice', need: 'Commit it now, or leave it?' });
+    expect(after.page).toMatchObject({ type: 'choice' });
     expect(after.agenda.rounds).toHaveLength(1);
     expect(after.agenda.rounds[0]?.action).toMatchObject({ type: 'choice', recommended: 'commit-it' });
     expect(after.agenda.rounds[0]?.action.options?.map(option => option.id)).toEqual(['commit-it', 'leave-it']);
@@ -120,13 +123,21 @@ describe('a fact on the item a ferret told its result in', () => {
     expect(after.agenda.rounds.map(round => round.action.type)).toEqual(['got-it', 'choice']);
   });
 
-  test('what the ferret needed besides the Got it stays, and so does a full first part', async () => {
+  test('a Got it that said nothing but its press is named by its title: an item that asks says something first', async () => {
+    const w = await world({ where: '', need: 'Press Got it.' });
+    const { line: _line, ...offerOnly } = FACT;
+    expect(await w.add(offerOnly)).toBe(true);
+    expect((await w.read()).agenda.whereWeAre).toBe('One seed reader\n\nCommit it now, or leave it?');
+  });
+
+  test('what the ferret needed besides the Got it stays', async () => {
     const where = 'word '.repeat(60).trim();
     const w = await world({ where, need: 'Look at the page once. Then press Got it.' });
     expect(await w.add()).toBe(true);
     const after = await w.read();
-    expect(after.agenda.whereWeAre).toBe(where);
-    expect(after.page?.need).toBe(`${LINE} Commit it now, or leave it? Look at the page once.`);
+    expect(after.agenda.whereWeAre).toBe(
+      `${LINE}\n\n${where}\n\nLook at the page once.\n\nCommit it now, or leave it?`,
+    );
   });
 
   test('a question of its own keeps its presses and gets the line alone', async () => {
@@ -138,7 +149,7 @@ describe('a fact on the item a ferret told its result in', () => {
     const after = await w.read();
     expect(after.agenda.whereWeAre.startsWith(LINE)).toBe(true);
     expect(after.agenda.rounds[0]?.action.options?.map(option => option.id)).toEqual(['red', 'blue']);
-    expect(after.page?.need).toBe('Pick the color.');
+    expect(after.agenda.whereWeAre.endsWith('\n\nPick the color.')).toBe(true);
     // Without a line there is nothing to add to it, and once answered it stays as he answered it.
     const { line: _line, ...offerOnly } = FACT;
     expect(await w.add(offerOnly)).toBe(false);
@@ -154,8 +165,7 @@ describe('a fact on the item a ferret told its result in', () => {
     });
     expect(await w.add()).toBe(true);
     const after = await w.read();
-    expect(after.agenda.whereWeAre).toBe(`${LINE} It is one way now.`);
-    expect(after.page?.tabs.map(tab => tab.body)).toEqual([long]);
+    expect(after.agenda.whereWeAre).toBe(`${LINE}\n\nIt is one way now.\n\n${long}\n\nCommit it now, or leave it?`);
   });
 
   test('an item he dismissed stays away', async () => {
@@ -173,8 +183,8 @@ describe('a fact on the item a ferret told its result in', () => {
     const w = await world();
     expect(await w.add(FACT, 'f-somebody-else')).toBe(false);
     expect(await topics.addFact('A999999' as never, FACT, { requestId: 'none', by: 'f' })).toBe(false);
-    const full = 'word '.repeat(60).trim();
-    const tight = await world({ where: full, need: full });
+    const full = 'word '.repeat(478).trim();
+    const tight = await world({ where: full, need: undefined });
     expect(await tight.add()).toBe(false);
     expect((await tight.read()).agenda.whereWeAre).toBe(full);
   });

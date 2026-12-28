@@ -141,7 +141,9 @@ import { DockAct, DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
 import { askFormFor, askFromOf, contextStandsFirst } from './ask-renderers.tsx';
 import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
-import { OVERVIEW_TAB, TODO_TAB } from './item/item-parts.tsx';
+import { ItemBelow } from './item/item-below.tsx';
+import { ItemOverview } from './item/item-overview.tsx';
+import { NOW_TAB, TODO_TAB } from './item/item-parts.tsx';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
 import { AskSection } from './ask-section.tsx';
 import { answeredByLead, answeredLead } from './answered-by.ts';
@@ -574,6 +576,18 @@ export function AskPage({
     { readonly item: string; readonly tab: string; readonly turn: number } | undefined
   >(undefined);
   const goTo = (tab: string): void => setGoTab(held => ({ item: id, tab, turn: (held?.turn ?? 0) + 1 }));
+  /**
+   * The yes to a document stands on the item that shows it: whoever comes by its own address (a buzz, an old link) is led to that item. Only as the page opens:
+   * nobody is taken off a page they read or type on.
+   */
+  const led = useRef<string | undefined>(undefined);
+  const standsOn = round.kind === 'ready' && round.round.state === 'open' ? round.round.on : undefined;
+  const opened = round.kind === 'ready' && subject !== undefined;
+  useEffect(() => {
+    if (!opened || led.current === id) return;
+    led.current = id;
+    if (standsOn !== undefined && deck === undefined) onItem?.({ ...subject, id: standsOn });
+  }, [opened, id, standsOn, deck, onItem, subject]);
   /** What is approved on this item: one thing at the bottom, several each in its own tab (`item/item-acts.tsx`). */
   const acts = useItemActs(runtime, round.kind === 'ready' ? round.round : undefined, readAgain);
   const act =
@@ -1183,34 +1197,18 @@ export function AskPage({
   const atFoot = mayStandAtFoot ? footPlace : null;
   /** The buttons are elsewhere: the item says what each answer means. */
   const asWords = inDock || atFoot !== null;
-  /** A press that ALLOWS something, or a typed yes: he meets what the question stands on BEFORE the button, never after it. For plain choices "Based on" stays below. */
-  const basisFirst = once.basis !== undefined && open && asksSomething && (allows || match !== undefined);
-  /**
-   * WHAT HE LOOKS UP LAST STANDS IN THE TAB "MORE" (owner, 2026-12-27): what this is based on, and what happens after the answer. Never for what a program
-   * asks or a word to type allows: that he reads at the button.
-   */
-  const lookedUp = readyRound !== undefined && !program && match === undefined;
-  const afterHere = lookedUp ? undefined : after;
   /**
    * WHAT A YES DOES, ABOVE THE BUTTONS where it matters (owner, 2026-12-28): an item whose answers delete, cost money or go public says it in one line on
-   * the first tab, whole, and not under "More". The same rule (`saysHeavy`) that keeps such a question out of the chat decides; every other item keeps
-   * what happens after under "More".
+   * the first tab, whole. The same rule (`saysHeavy`) that keeps such a question out of the chat decides; every other item says it small, under its
+   * answers. Never for what a program asks or a word to type allows: that he reads at the button.
    */
+  const lookedUp = readyRound !== undefined && !program && match === undefined;
   // Only what happens after decides: the small print of an answer already stands on its button, and a heavy word there (a price, "everybody") is no reason for a second line.
   const yesSaid =
     lookedUp && open && !heldChange && after !== undefined && saysHeavy([after])
       ? `On a yes: ${after.replace(/^Then: /u, '')}`
       : undefined;
-  const basisInMore = lookedUp && !basisFirst && once.basis !== undefined;
-  const moreTab =
-    basisInMore || (lookedUp && after !== undefined) ? (
-      <>
-        {after === undefined ? null : <AfterLine words={after} />}
-        {basisInMore ? (
-          <AskSection docKey={`agenda:${id}:basis`} label="Based on" part="basis" text={once.basis as string} whole />
-        ) : null}
-      </>
-    ) : undefined;
+  const afterHere = yesSaid === undefined ? after : undefined;
   const changeShown =
     changeOpen &&
     open &&
@@ -1464,6 +1462,7 @@ export function AskPage({
         answersId={answersId}
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
         after={itemAnswers ? undefined : afterHere}
+        afterSmall={itemPage !== undefined}
         yes={itemAnswers ? undefined : yesSaid}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={asksNothingNow}
@@ -1617,7 +1616,7 @@ export function AskPage({
       />
     );
   const answersNode = open && shown !== undefined && asksSomething ? needNodeOf('answers') : null;
-  /** The steps of a to-do have a tab of their own; "Overview" says how many are done and leads there. */
+  /** The steps of a to-do have a tab of their own; "Now" says how many are done and leads there. */
   const steps = readyRound !== undefined && itemPage?.type === 'todo' ? itemPage.steps : undefined;
   /** What I need from you, over its answers; what a yes that allows something rests on stands right before it. */
   const needCards = (
@@ -1625,21 +1624,16 @@ export function AskPage({
       {contextFirst && once.background !== undefined ? (
         <AskSection docKey={`agenda:${id}:context`} label="Background" part="background" text={once.background} whole />
       ) : null}
-      {basisFirst && once.basis !== undefined ? (
-        <AskSection allows={allows} docKey={`agenda:${id}:basis`} label="Based on" part="basis" text={once.basis} />
-      ) : null}
       {needNodeOf('card')}
     </>
   );
   const whyCards =
-    (once.about === undefined || factsInside || (yours && program)) &&
-    (once.basis === undefined || basisFirst || basisInMore) ? null : (
+    once.about === undefined || factsInside || (yours && program) ? null : (
       <div data-ask-why="">
-        {once.about === undefined || factsInside || (yours && program) ? null : (
+        {
           <AskSection
             allows={allows}
             brief={once.needStands && !allows}
-            idea={once.idea === true}
             docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
             label="What this is about"
             part="about"
@@ -1649,18 +1643,15 @@ export function AskPage({
             postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
             text={once.about}
           />
-        )}
-        {once.basis === undefined || basisFirst || basisInMore ? null : (
-          <AskSection allows={allows} docKey={`agenda:${id}:basis`} label="Based on" part="basis" text={once.basis} />
-        )}
+        }
       </div>
     );
   /** Another tab stands open: what is asked is not in sight, so one short line says it at the buttons and the message box. */
   const askedElsewhere =
-    open && readyRound !== undefined && asksSomething && !asksNothingNow && itemTab !== '' && itemTab !== OVERVIEW_TAB
+    open && readyRound !== undefined && asksSomething && !asksNothingNow && itemTab !== '' && itemTab !== NOW_TAB
       ? (once.need ?? title)
       : undefined;
-  const answersTab = steps === undefined ? OVERVIEW_TAB : TODO_TAB;
+  const answersTab = steps === undefined ? NOW_TAB : TODO_TAB;
   const answersAway = !asWords && itemTab !== answersTab && (choices.length > 0 || itemAnswers);
   const askedLine =
     askedElsewhere === undefined ? null : (
@@ -1670,10 +1661,10 @@ export function AskPage({
         <button
           className="fy-ask-need__below"
           data-dock-asked-way=""
-          onClick={() => goTo(answersAway ? answersTab : OVERVIEW_TAB)}
+          onClick={() => goTo(answersAway ? answersTab : NOW_TAB)}
           type="button"
         >
-          {answersAway ? 'Answer' : 'Overview'} →
+          {answersAway ? 'Answer' : 'Now'} →
         </button>
       </div>
     );
@@ -1753,6 +1744,7 @@ export function AskPage({
           {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
           <AddressesStay when={shown !== undefined && !ferretsOwn}>
             <div className="fy-ask-parts" inert={still}>
+              {itemPage === undefined ? null : <ItemOverview id={id} lines={itemPage.overview} />}
               {planOn?.newer === undefined ? null : (
                 <PlanNewer newer={planOn.newer} onOpen={deck === undefined ? onItem : undefined} plan={planOn.plan} />
               )}
@@ -1855,9 +1847,9 @@ export function AskPage({
                 <ItemRound
                   illustrations={ferretsOwn}
                   go={goTab?.item === id ? goTab : undefined}
-                  more={moreTab}
+                  ferret={subject.from}
                   onOpen={setItemTab}
-                  // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Overview" alone.
+                  // The yes is pressed at the foot of the document: what to look at before it stands over that text, not on "Now" alone.
                   overPlan={
                     planOn === undefined || !open || once.where === undefined ? undefined : (
                       <NoteBeforeYes card={noteCard} onSight={setNoteSeen}>
@@ -1902,13 +1894,14 @@ export function AskPage({
                         {steps === undefined ? itemAskOf('answers') : null}
                       </>
                     }
-                    daemon={daemon}
                     id={id}
-                    names={names}
                     round={readyRound}
                     words={once}
                   />
                 </ItemRound>
+              )}
+              {readyRound === undefined ? null : (
+                <ItemBelow daemon={daemon} names={names} round={readyRound} runtime={runtime} />
               )}
               {readyRound !== undefined || contextFirst || once.background === undefined ? null : (
                 <AskSection

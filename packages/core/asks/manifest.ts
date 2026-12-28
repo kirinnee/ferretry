@@ -111,6 +111,7 @@ export default definePlugin({
       route('GET /v1/agendas', read),
       route('GET /v1/agendas/:id', read),
       route('GET /v1/agendas/:id/previous', read),
+      route('GET /v1/agendas/:id/talk', read),
       route('PUT /v1/agendas/:id', {
         ...read,
         capability: ANSWER_RIGHT,

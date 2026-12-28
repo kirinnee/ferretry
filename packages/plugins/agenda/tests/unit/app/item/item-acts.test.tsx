@@ -61,6 +61,7 @@ const open = async (
     readonly action?: object;
     readonly note?: 'fails';
     readonly over?: object;
+    readonly onItem?: (row: { readonly id: string }) => void;
   } = {},
 ) => {
   const world = askWorld();
@@ -75,7 +76,7 @@ const open = async (
       title: 'The shop page is slow',
       premise: 'The page is slow.',
       context: '',
-      whereWeAre: 'The cause is found.',
+      whereWeAre: 'The cause is found.\n\nRead each spec.',
       links: { tasks: [], artifacts: [] },
       rounds: [{ action, after: 'I build it.' }],
     },
@@ -83,7 +84,7 @@ const open = async (
     page: {
       v: 1,
       type: action === GOT_IT ? 'got-it' : 'choice',
-      need: 'Read each spec.',
+      overview: [{ label: 'You wanted', text: 'A quick page' }],
       leftOut: [],
       tabs: tasks.map(task => ({ id: task.toLowerCase(), fromWork: 'spec', task })),
       ticks: { round: 1, done: {} },
@@ -162,7 +163,7 @@ const open = async (
     <ShellContext.Provider value={shell}>
       <WithViewPlace place={{ daemon: table.runtime.connection.daemonId, machine: 'studio', online: true } as never}>
         <RouterProvider>
-          <AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />
+          <AskPage ask="A9" onBack={() => {}} onItem={options.onItem} runtime={table.runtime} />
         </RouterProvider>
       </WithViewPlace>
     </ShellContext.Provider>,
@@ -335,6 +336,17 @@ it('a question that rests and stands alone has no Approve: its page says why and
   await click(page.root, '[data-act-show]');
   await spin();
   expect(page.pressed).toEqual([{ id: 'A9', route: 'show', body: {} }]);
+});
+
+it('its own address leads to the item it stands on, while it waits', async () => {
+  const went: string[] = [];
+  const onItem = (row: { readonly id: string }): void => void went.push(row.id);
+  await open([], [], { action: CHOICE, over: { on: 'A3' }, onItem });
+  expect(went).toEqual(['A3']);
+  await mounted?.unmount();
+  mounted = null;
+  await open([], [], { action: CHOICE, over: { on: 'A3', state: 'answered' }, onItem });
+  expect(went).toEqual(['A3']);
 });
 
 it('an item without an act is drawn as it was', async () => {

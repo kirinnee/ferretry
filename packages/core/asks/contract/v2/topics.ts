@@ -534,6 +534,8 @@ export interface AgendaRead {
   readonly rests?: true;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
+  /** How many entries its talk has (`GET /v1/agendas/:id/talk`): the number on "History". Absent: nothing was said before. */
+  readonly talk?: number;
   /** Whether it may be answered in a chat, by the rule its reply is taken by (`answeredInChat`): said on a read over the MCP server only. */
   readonly answeredInChat?: boolean;
 }

@@ -70,7 +70,7 @@ describe('fy agenda item verbs', () => {
     const unread = world();
     unread.world.host.readText = async () => item;
     should(await runFy(['agenda', 'add', '--file', '-'], unread.world)).equal(1);
-    should(unread.io.stderr()).containEql('write where, context, why first: "FILL IN:" still stands there');
+    should(unread.io.stderr()).containEql('write overview, now, why first: "FILL IN:" still stands there');
     should(unread.transport.sent.filter(request => request.method === 'POST')).deepEqual([]);
     const { world: w, io, transport } = world();
     w.host.readText = async () => item.replaceAll('FILL IN: ', '');
