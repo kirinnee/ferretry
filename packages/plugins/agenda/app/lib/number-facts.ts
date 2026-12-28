@@ -10,7 +10,8 @@ import { rowState } from './row-state.ts';
 export const askNumberFacts = (
   row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs'>,
   from?: string,
-): ItemNumberFacts => ({
-  stands: rowState(row, from).words,
-  needsYou: row.state === 'open' && groupOf(row) === 'needs-you',
-});
+): ItemNumberFacts => {
+  const needsYou = row.state === 'open' && groupOf(row) === 'needs-you';
+  // A row that needs the owner says so once: its own state word is that sentence.
+  return { ...(needsYou ? {} : { stands: rowState(row, from).words }), needsYou };
+};

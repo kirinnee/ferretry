@@ -130,7 +130,9 @@ describe('reading an ask', () => {
     expect(root.querySelector('h1')?.textContent).toBe('Ask 1');
     // Nothing under the title: who asks and since when are not what the owner reads (2026-12-23). The item's number stands small and pale
     // BESIDE the title, outside the heading (the owner, 2026-12-27: a small number everywhere).
-    expect(root.querySelector('.fy-ask-head')?.textContent).toBe('Ask 1^A1');
+    expect(root.querySelector('.fy-ask-head')?.textContent).toBe(
+      'Ask 1^A1An agenda item. Needs you: Yes, it waits for you.',
+    );
     expect(root.querySelector('.fy-ask-head [data-item-number]')?.textContent).toBe('^A1');
     expect(root.querySelector('[data-ask-why] strong')?.textContent).toBe('the build');
     // One read of the whole ask, nothing else asked of it.

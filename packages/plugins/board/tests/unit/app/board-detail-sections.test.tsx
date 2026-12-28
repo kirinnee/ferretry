@@ -243,7 +243,10 @@ describe('ChildrenList', () => {
       <ChildrenList lines={[{ task: child, laneName: 'Doing' }]} now={NOW} onOpen={id => void opened.push(id)} />,
     );
     const item = must(root.querySelector('li'), 'the child');
-    expect(item.querySelector('button')?.textContent).toBe('Sub work &F2');
+    expect(item.querySelector('button')?.textContent).toBe(
+      'Sub work &F2A task. Where it stands: Doing. Needs you: No.',
+    );
+    expect(item.querySelector('[data-item-number]')?.textContent).toBe('&F2');
     expect(item.textContent).toContain('Doing · stale');
     expect(item.textContent).toMatch(/· \d+/u);
     await interact(() => must(item.querySelector('button'), 'open').click());
