@@ -417,3 +417,24 @@ test('leaving the screen stops the asking', async () => {
   await new Promise<void>(resolve => setImmediate(resolve));
   expect(p.asked.length).toBe(asks);
 });
+
+test('every preference is one line until "More" is pressed, and the longer words stand behind it', async () => {
+  const mounted = await mount(selector('default', OFF));
+  const words = (): string => text(mounted);
+  expect(words()).toContain('Whichever answers first.');
+  expect(words()).toContain('Through a relay server.');
+  expect(words()).not.toContain('cannot read what passes');
+  expect(words()).not.toContain('Opens on what answers first.');
+  const toggle = must(mounted.container.querySelector<HTMLElement>('[data-carrier-preference-more]'), 'More');
+  expect(toggle.textContent).toBe('More');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  await press(mounted, 'More');
+  expect(words()).toContain('Opens on what answers first.');
+  expect(words()).toContain('cannot read what passes');
+  expect(words()).not.toContain('Whichever answers first.');
+  expect(toggle.textContent).toBe('Less');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  // The names stay either way: a person who knows "Relay" and "WebRTC" finds them at once.
+  for (const name of ['Relay only', 'WebRTC only', 'Tunnel only']) expect(words()).toContain(name);
+  await mounted.unmount();
+});

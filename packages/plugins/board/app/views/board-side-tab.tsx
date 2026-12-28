@@ -12,7 +12,7 @@
  * Board page's own toggle and filter: off, only the owner's tasks are drawn; on, an agent task sits under the
  * human task it serves.
  *
- * A task opens in the host's drawer (`onOpenCard`), never by leaving the chat. "Add to chat" is a task action:
+ * A task opens as a tab of its own beside the chat (a page on a phone), never over it. "Add to chat" is a task action:
  * it puts the task's `&F18` into THIS session's draft. The tab is READ-ONLY: a task has no owner buttons (no Done,
  * no Not good, no lane menu), cannot be dragged and no lane takes a drop. The owner answers in the agenda.
  */
@@ -29,7 +29,8 @@ import type { BoardSideView } from '../lib/board-side-view.ts';
 import type { BoardTaskOf } from '../lib/board-view.ts';
 import { useAddToChat } from '../lib/add-to-chat.ts';
 import type { FerretScope } from '../lib/machine.ts';
-import { boardTaskPath } from '../lib/paths.ts';
+import { navigateTo } from '../lib/navigate.ts';
+import { taskPagePath } from '../lib/paths.ts';
 import { BoardTask, type BoardDensity } from './board-task.tsx';
 import { InternalToggle } from './board-filters.tsx';
 import { BoardLane } from './board-lane.tsx';
@@ -43,8 +44,6 @@ export interface BoardSideTabProps {
   readonly now: number;
   readonly view: BoardSideView;
   readonly onView: (view: BoardSideView) => void;
-  /** Opens a task's detail where the reader is, over the chat. */
-  readonly onOpenCard: (task: BoardTaskOf) => void;
   /** `side` in the Info panel; `page` when the tab fills the chat. */
   readonly density?: BoardDensity;
   /** "Show private" on or off. */
@@ -128,7 +127,6 @@ export function BoardSideTab({
   now,
   view,
   onView,
-  onOpenCard: onOpenTask,
   density = 'side',
   onAgents,
   onExpand,
@@ -147,13 +145,13 @@ export function BoardSideTab({
         card={task}
         category={place?.category ?? null}
         density={density}
-        href={boardTaskPath(task.daemonId, task.task.id)}
+        href={taskPagePath(task.task.id)}
         depth={extra.depth ?? (tasks.under.has(task.key) ? 1 : undefined)}
         key={task.key}
         names={names}
         now={now}
         onAddToChat={addToChat}
-        onNavigate={() => onOpenTask(task)}
+        onNavigate={navigateTo}
         showMachine={false}
         {...(extra.lane === undefined ? {} : { lane: extra.lane })}
       />

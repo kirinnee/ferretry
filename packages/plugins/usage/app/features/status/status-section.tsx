@@ -7,7 +7,7 @@
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
 import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
-import { ActionButton, readAgoWords, type StatusBurnView, StatusMakers } from '@ferretry/app/ui';
+import { ActionButton, readAgoWords, RouteLink, type StatusBurnView, StatusMakers } from '@ferretry/app/ui';
 import {
   barsOf,
   checkTogetherKind,
@@ -193,7 +193,15 @@ export function StatusSection({ connection, request, checkLogin, readBurn, now, 
         Could not read your logins just now.
       </p>
     );
-  if (together.rows.length === 0) return <p className="m-0 text-meta text-muted">No logins yet. Add one in Logins.</p>;
+  if (together.rows.length === 0)
+    return (
+      <p className="m-0 text-meta text-muted" data-status-empty="">
+        No logins yet.{' '}
+        <RouteLink className="font-semibold text-accent underline" to={link}>
+          Add a login
+        </RouteLink>
+      </p>
+    );
   return (
     <StatusMakers
       burn={burn === undefined ? undefined : burnViews(burn, now().getTime(), timeZone)}
