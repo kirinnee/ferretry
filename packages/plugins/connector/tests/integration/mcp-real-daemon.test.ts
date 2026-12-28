@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { chmod, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -184,50 +184,52 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(out).toEqual({ text: 'session e2e-lead has no transcript this daemon can prove is its own', isError: true });
   });
 
-  // An item is listed by its short `--title` (owner, 2026-12-23); its ask (the words of `fy agenda add`) stands beside it.
+  // An item is listed by its short `title` (owner, 2026-12-23); its ask (the `need` of its file) stands beside it.
   const REGION_ASK = 'Which region should the relay use?';
   const REGION_TITLE = 'Region choice';
   const NOTES_TITLE = 'Release notes';
+
+  const raise = async (name: string, item: Readonly<Record<string, unknown>>) => {
+    const file = join(project, name);
+    await writeFile(file, JSON.stringify(item));
+    return await daemon.fyAs('e2e-lead', ['agenda', 'add', '--file', file, '--json']);
+  };
 
   test('the agenda: a seeded ask is read whole, its secrets masked, then snoozed and answered', async () => {
     // A real vault value, and an ask a real ferret raised that carries it, a session token, a device token and a digest.
     expect((await daemon.call('POST', '/v1/secrets', { name: 'E2E_VAULT_VALUE', value: VAULT_VALUE })).status).toBe(
       200,
     );
-    const added = await daemon.fyAs('e2e-lead', [
-      'agenda',
-      'add',
-      'Which region should the relay use?',
-      '--title',
-      REGION_TITLE,
-      '--premise',
-      `The relay ships Friday; token ${SESSION_TOKEN} was printed by mistake`,
-      '--context',
-      `device ${DEVICE_TOKEN}; digest ${DIGEST}; value ${VAULT_VALUE}`,
-      '--option',
-      'eu-west',
-      '--option',
-      'us-east',
-      '--ferret',
-      'e2e-lead',
-      '--json',
-    ]);
+    const added = await raise('region.yaml', {
+      type: 'choice',
+      newTopic: REGION_TITLE,
+      title: REGION_TITLE,
+      about: 'The relay needs a home.',
+      context:
+        'The relay lets a phone reach this computer. It is new, and it ships on Friday, so its region comes first.',
+      where: `The token ${SESSION_TOKEN} was printed by mistake.`,
+      need: REGION_ASK,
+      tabs: [
+        { id: 'facts', title: 'Facts', body: `device ${DEVICE_TOKEN}\n\ndigest ${DIGEST}\n\nvalue ${VAULT_VALUE}` },
+      ],
+      options: [{ label: 'eu-west' }, { label: 'us-east' }],
+      recommended: 'eu-west',
+      why: 'It is the nearest one.',
+      after: 'I set the relay up there.',
+    });
     expect(added.code, added.err).toBe(0);
-    const note = await daemon.fyAs('e2e-lead', [
-      'agenda',
-      'add',
-      'Read the notes',
-      '--title',
-      NOTES_TITLE,
-      '--todo',
-      '--premise',
-      'Friday release',
-      '--context',
-      'Read them once',
-      '--ferret',
-      'e2e-lead',
-      '--json',
-    ]);
+    const note = await raise('notes.yaml', {
+      type: 'todo',
+      newTopic: NOTES_TITLE,
+      title: NOTES_TITLE,
+      about: 'The notes of the Friday release.',
+      context: 'The release goes out on Friday. Its notes are written, and nobody but me has read them until now.',
+      where: 'The notes are ready.',
+      need: 'Read the notes once.',
+      tabs: 'not-needed',
+      steps: [{ id: 'read', text: 'Read the notes' }],
+      after: 'I send the release out.',
+    });
     expect(note.code, note.err).toBe(0);
 
     const list = await call('list_attention');
@@ -241,12 +243,16 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(whole.isError, whole.text).toBe(false);
     // The raw board DOES hold them (the owner's own read is the daemon's, unmasked), so the masking below is the connector's work.
     const raw = (await daemon.call('GET', `/v1/ferrets/e2e-lead/agenda/${region}`)).text;
-    for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST]) expect(raw).toContain(secret);
+    for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) expect(raw).toContain(secret);
     // The e2e that matters: no credential shape, digest or Vault value reaches Claude, whichever door it leaves by.
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) {
       expect(whole.text, secret.slice(0, 6)).not.toContain(secret);
       expect(list.text).not.toContain(secret);
     }
+    // The masked places themselves are given out, each with the words around it: no field that held one was left out.
+    expect(whole.text).toContain('The token [redacted] was printed by mistake.');
+    for (const line of [/^device \[redacted\]$/mu, /^digest \[redacted\]$/mu, /^value \[redacted[^\]]*\]$/mu])
+      expect(whole.text).toMatch(line);
     expect(whole.text).toContain(REGION_ASK);
 
     const snoozed = await call('snooze_attention', { item: region, duration: '2h' });
