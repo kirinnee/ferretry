@@ -1391,7 +1391,8 @@ A Discovery **can** end with a design, never must. It is written when the owner 
 Nothing demands it: no size, no rule and no check. Without one a Discovery ends as it always did, whatever the size of the task, with no Design
 tab and no extra yes.
 
-A **design** says how something shall be and why, on up to 100 pages in groups, with pictures (`contract/work/design.ts`). A **spec** is one precise page. The design
+A **design** says how something shall be and why, on up to 100 pages in groups (`contract/work/design.ts`). **It has no pictures yet**: `fy`
+and the route refuse a design with one, because the app does not draw them (`contract/work/design-pictures.ts`); a mermaid block stands there as its source. A **spec** is one precise page. The design
 comes first, the spec is written from it and names the pages it stands on (`&C12/rain`).
 
 | Act                         | CLI                                                           | Route                                                  |

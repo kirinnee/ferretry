@@ -151,7 +151,10 @@ class MemoryDesigns implements DesignStore {
 }
 
 /** The design service over the board's in-memory world, wired to the stage moves and the spec as the daemon wires it. */
-export const designWorld = (tasks: readonly Task[], options: Parameters<typeof workWorld>[1] = {}) => {
+export const designWorld = (
+  tasks: readonly Task[],
+  options: Parameters<typeof workWorld>[1] & { readonly picturesShown?: true } = {},
+) => {
   const designs = new MemoryDesigns();
   const world = workWorld(tasks, {
     ...options,
@@ -233,6 +236,7 @@ export const designWorld = (tasks: readonly Task[], options: Parameters<typeof w
     holds: async task => await world.work.discoveryHolds(task),
     told: tell,
     warn: message => void warned.push(message),
+    ...(options.picturesShown === undefined ? {} : { picturesShown: options.picturesShown }),
     mint: () => {
       minted += 1;
       return `mint-${String(minted)}`;

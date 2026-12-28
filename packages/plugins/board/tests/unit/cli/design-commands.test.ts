@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { DesignPart, DesignPartRequest, DesignView, DesignWriteRequest } from '../../../contract/index.ts';
+import {
+  type DesignPart,
+  type DesignPartRequest,
+  type DesignView,
+  type DesignWriteRequest,
+  NO_PICTURES_YET,
+} from '../../../contract/index.ts';
 import {
   ClientDesignGateway,
   DesignController,
@@ -35,6 +41,7 @@ const world = (
     views?: Readonly<Record<string, DesignView | null>>;
     folder?: Readonly<Record<string, string>>;
     held?: readonly string[];
+    picturesShown?: true;
   } = {},
 ) => {
   const said: string[] = [];
@@ -80,6 +87,7 @@ const world = (
     gateway,
     disk,
     binary: 'fy',
+    ...(options.picturesShown === undefined ? {} : { picturesShown: options.picturesShown }),
     output: { success: message => void said.push(message), diagnostic: message => void notes.push(message) },
   });
   const run = async (flags: DesignFlags, id = '&C12') => await controller.design(id, flags);
@@ -89,7 +97,7 @@ const world = (
 describe('--from', () => {
   test('sends what is missing, then the list that names it', async () => {
     const page = '# The garden\n![bed](pictures/bed.png)\n';
-    const w = world({ held: [shaOf('bed')] });
+    const w = world({ held: [shaOf('bed')], picturesShown: true });
     await w.run({ from: 'garden' });
     expect(w.sent).toEqual([{ sha: shaOf(page), request: { kind: 'page', text: page } }]);
     expect(w.handed).toEqual([
@@ -104,7 +112,7 @@ describe('--from', () => {
     expect(w.said[0]).toContain('Version 3 waits.');
   });
   test('--draft goes along, and a picture is sent as it is', async () => {
-    const w = world();
+    const w = world({ picturesShown: true });
     await w.run({ from: 'garden', draft: true });
     expect(w.handed[0]?.draft).toBe(true);
     expect(w.sent.at(-1)?.request).toEqual({ kind: 'picture', base64: Buffer.from('bed').toString('base64') });
@@ -115,13 +123,37 @@ describe('--from', () => {
     expect([w.sent, w.handed]).toEqual([[], []]);
     await expect(world().run({ from: 'gone' })).rejects.toThrow('there is no folder gone');
     await expect(
-      world({ folder: { 'a.md': '# A\n![x](a.txt)\n', 'a.txt': 'x' } }).run({ from: 'garden' }),
+      world({ folder: { 'a.md': '# A\n![x](a.txt)\n', 'a.txt': 'x' }, picturesShown: true }).run({ from: 'garden' }),
     ).rejects.toThrow('png, jpeg');
   });
 });
 
+test.each([
+  ['the file of one', { 'a.md': '# A\n', 'pictures/bed.png': 'bed' }, ['pictures/bed.png']],
+  ['one in a page', { 'a.md': '# A\n\n![bed](pictures/bed.png)\n' }, ['a.md:3']],
+  ['one as HTML', { 'a.md': '# A\n<IMG\n  src="https://example.com/x.png">\n' }, ['a.md:2']],
+  [
+    'every place at once',
+    { 'a.md': '# A\n![x](p.svg) ![y](q.svg)\n![z][1]\n', 'b.dh.md': '# B\n![x](p.svg)\n', 'p.svg': '<svg/>' },
+    ['p.svg', 'a.md:2', 'a.md:3', 'b.dh.md:2'],
+  ],
+])('a design with a picture is refused by --from and by --check: %s', async (_name, folder, places) => {
+  const w = world({ folder });
+  const said = [];
+  for (const flags of [{ from: 'garden' }, { from: 'garden', draft: true }, { check: 'garden' }])
+    said.push(await w.run(flags).then(() => 'taken', (error: unknown) => (error as Error).message));
+  const words = ['garden is not ready, nothing was sent. ' + NO_PICTURES_YET, ...places.map(at => `  ${at}`)].join('\n');
+  expect(said).toEqual([words, words, words]);
+  expect([w.sent, w.handed]).toEqual([[], []]);
+});
+test('a design without a picture goes, a drawing in words too', async () => {
+  const w = world({ folder: { 'a.md': '# A\n\n```mermaid\ngraph TD\n```\n\nIt is written `![x](y.png)`.\n' } });
+  await w.run({ from: 'garden' });
+  expect(w.handed).toHaveLength(1);
+});
+
 test('--check needs no task and sends nothing', async () => {
-  const w = world();
+  const w = world({ picturesShown: true });
   await w.run({ check: 'garden' }, '');
   expect(w.said[0]).toContain('is good: 1 page, 1 pictures');
   expect(w.handed).toEqual([]);

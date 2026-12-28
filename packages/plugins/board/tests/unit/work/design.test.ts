@@ -6,6 +6,7 @@ import {
   DesignPageIdSchema,
   designPath,
   DesignPicturePathSchema,
+  pictureLines,
 } from '../../../contract/index.ts';
 
 const sha = (digit: string): string => digit.repeat(64);
@@ -20,6 +21,24 @@ describe('a page’s name', () => {
   });
   test.each(['', 'Rain', '-rain', 'rain-', 'rain.md', 'a/b', '..', 'x'.repeat(65), 'spec'])('%p is none', id => {
     expect(DesignPageIdSchema.safeParse(id).success).toBe(false);
+  });
+});
+
+describe('the lines of a page that show a picture', () => {
+  test.each([
+    ['no picture', '# A\n[x](y.md) and !important <images>\n', []],
+    ['as Markdown, with and without an address', '![a](b)\n\ntext ![a][b] and ![a]\r\n![a\nb](c)', [1, 3, 4]],
+    ['as HTML', '<img src="x">\n<IMG\nsrc="x">\n<img/>', [1, 2, 4]],
+    ['as HTML with no quotes, and one inside a link', '<img src=pictures/x.svg>\n[![a](x)](y)\n![a](https://example.com/x.png)', [1, 2, 3]],
+    ['its address further down', '![a][b]\n\n[b]: pictures/x.svg\n', [1]],
+    ['a link to a picture, and a ! that is a word', '[the plan](https://example.com/x.png)\nLook! [a](b.md) \\![a](b.md)\n', []],
+    ['a backslash before a backslash changes nothing', '\\\\![a](b)\n', [1]],
+    ['in a list, a quote and a table', '- ![a](b)\n> ![a](b)\n\n| a | b |\n| - | - |\n| ![a](b) | x |', [1, 2, 6]],
+    ['in code it is none', '`![a](b)`\n\n````md\n```\n![a](b)\n<img src="x">\n```\n````\n', []],
+    ['three marks in one line open no block', '```x``` y\n![a](b)\n', [2]],
+    ['a block that ended', '```\n![a](b)\n```\n![a](b)', [4]],
+  ] as const)('%s', (_name, text, lines) => {
+    expect(pictureLines(text)).toEqual([...lines]);
   });
 });
 
