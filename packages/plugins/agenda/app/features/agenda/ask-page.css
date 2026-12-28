@@ -310,6 +310,19 @@
 .fy-ask-page__answers[data-listed] {
   flex-direction: column;
 }
+/* The answers at the foot of a design's pages, with what a press did right over them. A box to write in never takes the whole screen from the page. */
+.fy-ask-at-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-ask-at-foot__note {
+  overflow-y: auto;
+  max-height: 40vh;
+}
+.fy-ask-at-foot__note:empty {
+  display: none;
+}
 /* An answer is the ferret's own words, often a whole sentence: the button wraps and grows with it. */
 .kt-btn.fy-ask-choice {
   height: auto;
@@ -329,6 +342,34 @@
   max-width: 100%;
   padding: var(--gap-sm) var(--ask-inset);
   text-align: start;
+}
+/* Two short answers of a list share one line; one that stands alone takes the whole line. */
+.fy-ask-page__answers[data-listed]:has(> [data-half]) {
+  flex-flow: row wrap;
+}
+.fy-ask-page__answers[data-listed] > .fy-ask-choice[data-half] {
+  flex: 1 1 0;
+  justify-content: center;
+  width: auto;
+  text-align: center;
+}
+.fy-ask-page__answers[data-listed] > .fy-ask-choice[data-half] .fy-ask-choice__words {
+  flex: none;
+}
+/* The others of such a list are as low as they can be, a few words stand beside the name: all of them fit on a phone's first screen. */
+.fy-ask-page__answers[data-listed]:has(> [data-half]) > .fy-ask-choice:not([data-half]) {
+  padding-block: var(--gap-xs);
+}
+.fy-ask-page__answers[data-listed]:has(> [data-half]) > .fy-ask-choice:not([data-half]) .fy-ask-choice__words {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: var(--gap-sm);
+}
+/* The command of such a question begins with a short line ("gh pr comment"): Copy stands beside it and needs no line of its own. */
+@media (hover: none), (max-width: 767.98px) {
+  .fy-ask-sheet[data-lasting] .fy-code > pre::before {
+    height: 8px;
+  }
 }
 /* The word a risky yes needs, right above its button. */
 .fy-ask-confirm {

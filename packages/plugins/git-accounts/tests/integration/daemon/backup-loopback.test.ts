@@ -9,6 +9,7 @@ import { GITHUB_API_QUERY, GITHUB_API_RULES, type GitApiAnswer, type GitApiCall 
 import { FetchGithubHttp } from '../../../daemon/adapters/github-http.ts';
 import { FakeBackupGithub } from '../../support/fake-backup-github.ts';
 import { PROJECT_A, project, world } from '../../support/backup-world.ts';
+import { breathe } from '../../support/breathe.ts';
 
 const TOKEN = 'ghu_FAKE_TOKEN_FOR_THE_BACKUP_TEST_0123';
 const ID = 'github-4242';
@@ -49,7 +50,7 @@ const loopback: FetchPort = {
     return await fetch(`http://127.0.0.1:${server.port}${target.pathname}${target.search}`, init);
   },
 };
-const http = new FetchGithubHttp(loopback);
+const http = new FetchGithubHttp(loopback, breathe);
 
 /** What `GitAccountsService.api` does: the rules first, then the token on the request, then the answer. */
 async function api(_id: string, call: GitApiCall): Promise<GitApiAnswer> {

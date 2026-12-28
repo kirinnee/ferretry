@@ -259,12 +259,20 @@ for (const code of [4403, 4426]) {
     shape.saveGrants(identity.daemonId, device.deviceId, new Map([['fleet', fleetGrant]]));
     const snapshot = () => JSON.stringify([...values]);
     const before = snapshot();
+    // Every write from here on leaves what was there: a moment without it would be the start of a page loaded in that moment.
+    const drifted: string[] = [];
+    const written = store.setItem;
+    store.setItem = (key, value) => {
+      written(key, value);
+      if (snapshot() !== before) drifted.push(key.split(':').slice(0, 3).join(':'));
+    };
     let attack = true;
     let recoveredGrants = false;
     const saveGrants = shape.saveGrants.bind(shape);
     shape.saveGrants = (...args) => {
       saveGrants(...args);
-      if (!attack) recoveredGrants = true;
+      // Only grants the machine gave: a save that forgets them is no recovery.
+      if (!attack && args[2] !== undefined) recoveredGrants = true;
     };
     let dials = 0;
     const publicKey = Buffer.from(await crypto.subtle.exportKey('spki', active.publicKey)).toString('base64url');
@@ -323,6 +331,7 @@ for (const code of [4403, 4426]) {
       expect(runtime.isRefused(identity.daemonId)).toBe(false);
       // The page clears on inventory; the separate authenticated grants read must also finish before the snapshot.
       await until(() => recoveredGrants);
+      expect(drifted).toEqual([]);
       // Genuine recovery leaves the persisted pairing, inventory and grants exactly the authenticated state.
       expect(snapshot() === before).toBe(true);
       expect((await keySnapshot()) === keysBefore).toBe(true);

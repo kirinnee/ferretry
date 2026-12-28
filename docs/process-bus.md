@@ -306,7 +306,7 @@ asked, and runs the **program** its word names: a package that owns a word write
 `HostedProgramFactory`), the generator lists it in `kernel/src/generated/hosted.ts` and the kernel names no package. The
 program gets `HostedProgramContext` (the clock, `host` to call the daemon, `announce` to emit an event, every plugin's tail
 half and the environment the daemon wrote for it) and supplies the bus engine's methods, handlers, streams and lanes. The code is
-`host/hosted/`. At boot the kernel starts the one program a manifest owns (`tail.hosts`; two owners start nothing) and hands
+`host/hosted/`. At boot the kernel starts the one `tails` program a manifest owns (`tail.hosts`; two owners start nothing) and hands
 that plugin alone the read-only `kernel.hosted` port (`peer(kind)`, `onState(kind, listener)`); `FYD_HOSTED_STATE` names its
 state folder (`0700`).
 
@@ -352,7 +352,29 @@ its wrappers there.
   A pipe close gets a 1 s grace for the real exit code; a child still alive after that is ended and reaped as a counted `pipe-closed` crash.
 - **Numbers (S4).** The Tail host's slice: `MemoryHigh` 1.5 GiB and `MemoryMax` 2 GiB (G: one worst-case probe-load peak was 1.31 GB, never run
   in a slice), the default beat (the longest loop stall seen was ~110 ms, M). Lanes `translate 5, send 5, approval 2, mcp 3, stop 4` (G): the lanes
-  other than `stop` add up to less than the 16 per caller, so a caller's own `stop` always has a slot. The Work host's numbers are guesses until it runs something.
+  other than `stop` add up to less than the 16 per caller, so a caller's own `stop` always has a slot. The Work host's are below.
+
+## What the Work host does
+
+`fyd work` takes long work out of the daemon. Today that is one thing: a project's **file list and its search** (Projects owns the
+word; the program is `packages/plugins/projects/tail/hosted.ts`). A list of 100,000 files read inside the daemon made it answer nobody for a third of a second.
+
+- **It runs only while it is used.** The daemon's boot starts nothing. The first question starts it (a call waits at most 5 s for that), ten
+  minutes without a question end it, uncounted, and the next question starts it again. There is one, never one per project. It ends
+  with the daemon, also with one that is killed: its bus is its stdin.
+- **Limits.** `MemoryHigh` 768 MiB and `MemoryMax` 1 GiB in its own slice, inside the 4 GiB the daemon keeps from the ferrets ([limits](ferret-limits.md)).
+  It holds at most 400,000 names over all projects; the oldest list goes first. On macOS there is no slice, so only the number of names bounds it.
+- **It judges folders by the daemon's own code.** The daemon names the places (its home, the owner's home, the worktrees folder, every plugin's
+  private places) in `FYD_HOSTED_READING`, never on the command line, and only when the owner's manifest allows the owner the same reads.
+  `context.reading` is then the `imports` root with the same fence, held folders that are read-only, and Git with exactly the questions of a file
+  list (`TREE_GIT_READS`) in a held folder. No write, no other program, no other root.
+- **The daemon believes none of it.** An answer has a fixed shape and a bounded length; a path that is not plainly below the project throws the
+  whole answer away. Then the daemon looks at every name itself, on the disk as it is now and through a folder it holds: files, the largest
+  folders and the nested worktrees alike. One it refuses is left out and not mentioned. Of a search only what passed is counted
+  ("the first 50"), because the program's own count would tell somebody who types a private name that it exists.
+- **Who may ask is decided in the daemon first**, at every request: the grant, the project, and that its folder is still the registered one.
+- **When it does not answer** the daemon lists the project itself with small limits (20,000 files, 15 seconds). If that is not everything,
+  the page says that the part that lists large projects is not running. A crash reaches nothing else: no chat, no terminal.
 
 **GAP (source runs):** a development launch through Bun and a TypeScript entry has no compiled daemon executable to
 compare. `status().buildCheck` explicitly declares that gap; hashing the Bun interpreter would not prove the script's build.

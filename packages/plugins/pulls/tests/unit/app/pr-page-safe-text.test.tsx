@@ -7,7 +7,7 @@ import type { PullPage, ReviewThread } from '../../../contract/index.ts';
 import { CiTab } from '../../../app/features/pr-page/ci-tab.tsx';
 import { Conversation, ENTRY_STEP } from '../../../app/features/pr-page/conversation.tsx';
 import { PullHeader } from '../../../app/features/pr-page/header.tsx';
-import { hasControls, writtenOut } from '../../../app/features/diff/visible-text.tsx';
+import { hasControls, writtenOut } from '@ferretry/app/ui';
 import { COLLAPSED_CHARS, cutAtGap, SafeProse } from '../../../app/features/pr-page/safe-prose.tsx';
 import { ThreadCard } from '../../../app/features/threads/thread-card.tsx';
 
@@ -426,6 +426,24 @@ describe('a page the wire allows at its limit is drawn in a bounded few nodes', 
       expect(mounted.container.textContent).toContain('r'.repeat(900));
       expect(mounted.container.textContent?.includes('')).toBe(false);
       await mounted.unmount();
+    }
+  });
+
+  it('copies a block of code as it is seen, a letter nobody sees by its mark', async () => {
+    const copied: string[] = [];
+    const before = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    try {
+      const mounted = await mount(<SafeProse sourceUrl={URL} text={'```\nrun\u2060 it\n```'} />);
+      await tap(must(mounted.container.querySelector('.fy-code-copy'), 'Copy'));
+      expect(copied).toEqual(['run⟨U+2060⟩ it']);
+      await mounted.unmount();
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(navigator, 'clipboard');
+      else Object.defineProperty(navigator, 'clipboard', before);
     }
   });
 

@@ -20,7 +20,7 @@ export interface BoardProjectsSubsystem {
   projectOf(ferret: string): Promise<BoardProjectId>;
 }
 
-/** Whether each board is used (`docs/board.md` § The board is opt-in): read by anybody, switched by the owner. */
+/** Whether each board is used (`docs/board.md` § A project's board is on unless you turn it off): read by anybody, switched by the owner. */
 export interface BoardSwitchSubsystem {
   read(projectId: BoardProjectId): Promise<BoardSwitch>;
   set(projectId: BoardProjectId, on: boolean): Promise<BoardSwitch>;

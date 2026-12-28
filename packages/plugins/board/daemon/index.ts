@@ -34,6 +34,9 @@ import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
+import { designCommentRoutes } from './routes/design-comments.ts';
+import { designRoutes } from './routes/designs.ts';
+import { DESIGNS_DB_WORKER_URL } from './design-wiring.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
@@ -86,11 +89,12 @@ const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: str
  */
 export default implementDaemon(manifest, {
   // The cards' database thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
-  workers: { 'board-db': BOARD_DB_WORKER_URL },
+  workers: { 'board-db': BOARD_DB_WORKER_URL, 'designs-db': DESIGNS_DB_WORKER_URL },
   build: ctx => {
     const { kernel } = ctx;
     const defs: BoardDefs = {
       boards: stateOf('boards') as BoardDefs['boards'],
+      defaultOn: stateOf('default-on') as BoardDefs['defaultOn'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
       heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
@@ -355,7 +359,9 @@ export default implementDaemon(manifest, {
       routes: {
         ...boardRoutes(acting),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(workSubsystem(world.work, world.spec, world.answers)),
+        ...designRoutes(world.designs),
+        ...designCommentRoutes(world.designComments),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
@@ -406,6 +412,7 @@ export default implementDaemon(manifest, {
             await workModes
               .forget(ferret)
               .catch(error => kernel.log.warn(`board could not forget the work switch of ${ferret}: ${String(error)}`));
+          if (change === 'stopped') await world.ferretStopped(ferret);
           await world.ferretArchived(payload);
           kickPlanner();
         },

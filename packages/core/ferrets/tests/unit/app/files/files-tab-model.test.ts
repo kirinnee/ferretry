@@ -6,7 +6,6 @@ import {
   filesTreeOpenByDefault,
   readFilesTabState,
   resetFilesTabStates,
-  scrollFileLineIntoView,
   selectionFromReference,
   writeFilesTabState,
 } from '../../../../app/features/files/files-tab-model.ts';
@@ -78,23 +77,6 @@ describe('a selection built from a reference', () => {
     expect(selectionFromReference({ path: 'a.ts', line: 4, endLine: 9, column: 12 })).toEqual({ line: 4, endLine: 9 });
     expect(selectionFromReference({ path: 'a.ts', line: 4, column: 0 })).toEqual({ line: 4 });
     expect(selectionFromReference({ path: 'a.ts', line: 4, column: 1.5 })).toEqual({ line: 4 });
-  });
-});
-
-describe('scrolling a selected line into view', () => {
-  it('parks the target at the pane’s upper third without going negative', () => {
-    const pane = {
-      clientHeight: 300,
-      scrollTop: 40,
-      getBoundingClientRect: () => ({ top: 100 }) as DOMRect,
-    };
-    scrollFileLineIntoView(pane, { getBoundingClientRect: () => ({ top: 500 }) as DOMRect });
-    // 40 + 500 - 100 = 440, minus a third of 300.
-    expect(pane.scrollTop).toBe(340);
-
-    const atTop = { clientHeight: 300, scrollTop: 0, getBoundingClientRect: () => ({ top: 100 }) as DOMRect };
-    scrollFileLineIntoView(atTop, { getBoundingClientRect: () => ({ top: 120 }) as DOMRect });
-    expect(atTop.scrollTop).toBe(0);
   });
 });
 

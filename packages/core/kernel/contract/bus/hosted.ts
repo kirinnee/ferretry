@@ -1,4 +1,6 @@
 import type { Clock, Cancel } from '../ports/clock.ts';
+import type { RootsPort } from '../ports/roots.ts';
+import type { SpawnPort } from '../ports/spawn.ts';
 import type { WorkersPort } from '../ports/workers.ts';
 import type { LinkAllowedFolder, LinkedPanes, LinkedStarted, LinkHostOffer } from '../host-link.ts';
 import type { TailImplementation } from '../kernel.ts';
@@ -87,6 +89,11 @@ export interface HostedProgramContext {
    */
   readonly workers?: WorkersPort;
   /**
+   * Reading the owner's folders with the daemon's own fence, in this process. Absent where the daemon named no places (its
+   * manifest allows it none, or this is no process of the daemon's): a program that needs it says so and refuses to start.
+   */
+  readonly reading?: HostedReading;
+  /**
    * Only in a Tail host that runs on its own linked machine: what that machine offers, read fresh at each call. Absent in
    * the Tail host the daemon launched, which therefore serves no offer.
    */
@@ -95,6 +102,15 @@ export interface HostedProgramContext {
   readonly consent?: LinkConsent;
   /** With `consent`, on a linked machine that can run ferrets. */
   readonly ferrets?: LinkedFerrets;
+}
+
+/** What a hosted process may read a person's folders with: the `imports` root, read-only, and the Git reads of a file list. */
+export interface HostedReading {
+  readonly roots: RootsPort;
+  /** The owner's home folder, as the daemon knows it. */
+  readonly home: () => string;
+  /** Only in a folder held open through `roots`, and only the fixed questions; anything else throws. */
+  readonly spawn: Pick<SpawnPort, 'run' | 'runBytes'>;
 }
 
 /**

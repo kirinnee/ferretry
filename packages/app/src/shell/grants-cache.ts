@@ -19,6 +19,7 @@ import type { Authority, Axis } from './view-place.tsx';
  * - **Stale answers are ignored (R3 m2):** every request notes the client's generation, which each confirm bumps; an
  *   answer or a signal from an older generation changes nothing.
  * - **Offline keeps the last answer:** a read that reaches nothing leaves the state as it was.
+ * - **Never asked is no answer.** A read this device refused before it was sent draws as unreadable, and is remembered as not asked.
  *
  * The grants body is capability names, booleans and refusal reasons only (Gate's guard); nothing secret is held.
  */
@@ -74,11 +75,17 @@ interface Entry {
   state: State;
   reading: boolean;
   again: boolean;
-  /** The state is the remembered one, not yet confirmed by a live answer. */
+  /** What is remembered is not yet confirmed by a live answer: the state is the remembered one, or the machine was never asked. */
   seeded: boolean;
   /** Bumped by every answer set: a read that was sent before a later set is older than it and is dropped. */
   sequence: number;
 }
+
+/**
+ * Told every LIVE answer (its rows, or `undefined` for locked / unreadable) so a reload can start from it. `asked` is false when there
+ * was no answer at all, because the read was refused here before it was sent.
+ */
+type RememberGrants = (daemon: string, rows: ReadonlyMap<string, GrantRow> | undefined, asked: boolean) => void;
 
 const NOTHING_LOCKED: readonly string[] = Object.freeze([]);
 
@@ -87,13 +94,9 @@ export class GrantsCache {
   readonly #changed: () => void;
   #locked: readonly string[] = NOTHING_LOCKED;
 
-  readonly #remember: ((daemon: string, rows: ReadonlyMap<string, GrantRow> | undefined) => void) | undefined;
+  readonly #remember: RememberGrants | undefined;
 
-  /** `remember` is told every LIVE answer (its rows, or `undefined` for locked / unreadable) so a reload can start from it. */
-  constructor(
-    changed: () => void,
-    remember?: (daemon: string, rows: ReadonlyMap<string, GrantRow> | undefined) => void,
-  ) {
+  constructor(changed: () => void, remember?: RememberGrants) {
     this.#changed = changed;
     this.#remember = remember;
   }
@@ -207,7 +210,7 @@ export class GrantsCache {
         },
         () => {
           // The read could not be admitted (the client stopped, or Gate itself is blocked there).
-          if (this.#entries.get(daemon) === entry) this.#set(entry, { kind: 'unreadable' });
+          if (this.#entries.get(daemon) === entry) this.#set(entry, { kind: 'unreadable' }, false);
         },
       )
       .finally(() => {
@@ -224,12 +227,12 @@ export class GrantsCache {
    * refusals re-read the grants: a loop of ~140 requests a minute and a page that flickered. The same answer keeps the
    * held state object (its `stateOf` token too); the sequence still moves, so an older read in flight is still dropped.
    */
-  #set(entry: Entry, state: State): void {
+  #set(entry: Entry, state: State, asked = true): void {
     entry.sequence += 1;
-    // A seeded (remembered) state that the live read confirms is already stored: only a CHANGE is written.
+    // A state a live answer gave is already stored: only a CHANGE is written. One that no answer gave is not: the first answer counts.
     if (sameState(entry.state, state) && !entry.seeded) return;
-    entry.seeded = false;
-    this.#remember?.(entry.daemon, state.kind === 'read' ? state.rows : undefined);
+    entry.seeded = !asked;
+    this.#remember?.(entry.daemon, state.kind === 'read' ? state.rows : undefined, asked);
     if (sameState(entry.state, state)) return;
     entry.state = state;
     this.#publish();

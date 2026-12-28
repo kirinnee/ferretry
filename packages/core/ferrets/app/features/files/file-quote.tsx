@@ -46,20 +46,20 @@ export const linesMarked = (marked: Range): QuotedLines | undefined => {
 /** The rows of a diff the marks cover: their lines in the file as it is now, or the fact that they are gone from it. */
 export const diffLinesMarked = (marked: Range): QuotedLines | 'deleted' | undefined => {
   const around = holder(marked);
-  const one = around?.closest('.kt-fs-diff-line');
-  const rows = one == null ? [...(around?.querySelectorAll('.kt-fs-diff-line') ?? [])] : [one];
+  const one = around?.closest('[data-diff-line]');
+  const rows = one == null ? [...(around?.querySelectorAll('[data-diff-line]') ?? [])] : [one];
   const numbers: number[] = [];
   let deleted = false;
   for (const row of rows) {
-    const words = row.querySelector('.kt-fs-diff-text');
+    const words = row.querySelector('[data-diff-text]');
     if (words === null || !marked.intersectsNode(words) || markedIn(words, marked).text.trim() === '') continue;
-    if (row.getAttribute('data-kind') === 'del') deleted = true;
-    const now = Number(row.querySelectorAll('.kt-fs-gutter')[1]?.textContent ?? '');
+    if (row.getAttribute('data-diff-line') === 'del') deleted = true;
+    const now = Number(row.getAttribute('data-diff-now') ?? '');
     if (now > 0) numbers.push(now);
   }
-  const line = numbers[0];
-  if (line === undefined) return deleted ? 'deleted' : undefined;
-  return { line, endLine: numbers[numbers.length - 1] ?? line };
+  if (numbers.length === 0) return deleted ? 'deleted' : undefined;
+  // In two halves the rows do not come in the order of the file.
+  return { line: Math.min(...numbers), endLine: Math.max(...numbers) };
 };
 
 export const fileQuoteAt = (path: string, marked: Range): QuoteFrom => {

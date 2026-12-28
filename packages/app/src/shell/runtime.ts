@@ -282,13 +282,14 @@ export class ShellRuntime {
         this.#changed();
         for (const [daemon, sync] of this.#syncs) sync.fleetUse(this.#grants.authority(daemon, 'fleet', 'use'));
       },
-      (daemon, rows) => {
+      (daemon, rows, asked) => {
         const connection = this.#connections.get(daemon);
         const inventory = connection?.kind === 'connected' ? connection.client.inventory : undefined;
         if (inventory?.kind === 'unreadable' && inventory.versionUnsupported === true) return;
         // A grants read that failed while the plugin list got no answer either (a daemon restarting, a timeout) is the same
-        // silence: `ShapeMemory` keeps both lists through it, so it must not forget the grants one answer earlier.
-        if (rows === undefined && inventory !== undefined && saidNothing(inventory)) return;
+        // silence: `ShapeMemory` keeps both lists through it, so it must not forget the grants one answer earlier. While the list is
+        // being asked again there is none (`undefined`): then only a read that was never sent is silence, a real answer counts.
+        if (rows === undefined && (inventory === undefined ? !asked : saidNothing(inventory))) return;
         const device = this.daemons.get(daemon)?.deviceId;
         if (device !== undefined) this.#shape?.saveGrants(daemon, device, rows);
       },

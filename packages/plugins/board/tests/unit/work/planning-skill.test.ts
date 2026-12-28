@@ -100,8 +100,10 @@ describe('the planning skill text', () => {
     expect(read.ok).toBe(true);
     const fields = (read.ok ? read.read.value : {}) as { name?: string; description?: string };
     expect(fields.name).toBe(PLANNING_SKILL_NAME);
-    for (const trigger of ['plan', 'split', 'helpers', 'intent', 'parallel', 'merge train', 'test strategy'])
+    for (const trigger of ['plan', 'split', 'helpers', 'parallel', 'merge train', 'test strategy'])
       expect(fields.description).toContain(trigger);
+    // Not every new wish: a small one would read all of it for nothing.
+    expect(fields.description).not.toMatch(/intent|\bask\b/iu);
     // Folded over short lines, so the description is one sentence run together.
     expect(fields.description).not.toContain('\n');
   });
@@ -121,6 +123,17 @@ describe('the planning skill text', () => {
     expect(sections).toHaveLength(PLANNING_SKILL_SECTIONS.length);
     // Sections 2 and 6 give theirs inline; the rest open a line with "Example".
     for (const section of sections) expect(section).toMatch(/\bExample\b/u);
+  });
+  test('it says the same way of work as the start text: triage first, what is unknown is a Discovery task that ends in next tasks', () => {
+    for (const word of [
+      'A plain question and a tiny job need none of this.',
+      'Triage it before you split it.',
+      'Something unknown that changes the work is a Discovery task first, never a guess.',
+      'A Discovery changes nothing. It ends with an answer and the next tasks, and each of them is triaged too.',
+      '`fy task triage <task id>` comes first. `fy task answer <task id>` ends a Discovery and makes the next tasks.',
+    ])
+      expect(PLANNING_SKILL_TEXT).toContain(word);
+    expect(PLANNING_SKILL_TEXT).not.toMatch(/discovery step|scoping|find-out/iu);
   });
   test('it speaks Board’s words and names no project’s own command', () => {
     expect(PLANNING_SKILL_TEXT).not.toMatch(/\b(card|phase)s?\b/iu);

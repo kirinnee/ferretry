@@ -8,9 +8,9 @@ import type {
   TopicBody,
   TopicRead,
 } from '../../../contract/v2/index.ts';
-import { AskDocumentSchema, etagOf } from '../../../contract/v2/index.ts';
+import { AskDocumentSchema, etagOf, TopicBodySchema } from '../../../contract/v2/index.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
-import type { TopicProjection } from './statements.ts';
+import { storedGoal, type TopicProjection } from './statements.ts';
 
 /**
  * EXISTING ITEMS READ AS THE TWO OBJECTS (no row is rewritten; the old rows are read through these parse steps):
@@ -56,6 +56,7 @@ export function existingTopic(
     ...(projection.autonomy === undefined ? {} : { autonomy: projection.autonomy }),
     pinned: projection.pinned,
     title: row.title,
+    ...goalOf(projection),
     premise: row.why,
     context: row.context ?? '',
     tabs: document.tabs.map((tab, at) => {
@@ -68,10 +69,36 @@ export function existingTopic(
   };
 }
 
+const goalOf = (stored: Pick<TopicProjection, 'premise'>): Pick<TopicBody, 'goal'> => {
+  const goal = storedGoal(stored);
+  return goal === undefined ? {} : { goal };
+};
+
+/** The stored document of a topic (its row holds the title, the premise and the context) as the body it was written from. */
+export const storedTopic = (row: Pick<AskDb, 'title' | 'why' | 'context'>, bodyJson: string): TopicBody => {
+  const stored = JSON.parse(bodyJson) as TopicProjection;
+  return TopicBodySchema.parse({
+    ...stored,
+    ...goalOf(stored),
+    title: row.title,
+    premise: row.why,
+    context: row.context ?? '',
+  });
+};
+
+/** A whole write that says nothing of the goal keeps the stored one; an empty goal takes it away. */
+export const keepingGoal = (topic: TopicBody, stored: Pick<TopicProjection, 'premise'>): TopicBody =>
+  topic.goal === undefined ? { ...topic, ...goalOf(stored) } : topic;
+
+/** The body as a read answers it: the goal beside the topic (see `TopicRead.goal`). */
+export const topicAndGoal = ({ goal, ...topic }: TopicBody): Pick<TopicRead, 'topic' | 'goal'> =>
+  goal === undefined ? { topic } : { goal, topic };
+
 /** What a whole write of a topic gives the tabs of an old item: each tab's id, title and type as accepted. */
 export const projectionOfTopic = (topic: TopicBody): TopicProjection => ({
   ...(topic.autonomy === undefined ? {} : { autonomy: topic.autonomy }),
   pinned: topic.pinned,
+  ...(topic.goal === undefined || topic.goal === '' ? {} : { premise: { goal: topic.goal } }),
   tabs: topic.tabs.map(tab => ({ id: tab.id, title: tab.title, type: tab.type })),
 });
 
@@ -167,7 +194,7 @@ export const existingTopicRead = (
   etag: etagOf(idText(row.id), row.version),
   state: 'open',
   ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
-  topic: body,
+  ...topicAndGoal(body),
   agendas,
   updatedAt,
 });

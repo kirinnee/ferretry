@@ -4,6 +4,7 @@
  * never say something the task does not; `null` where the task has nothing of it. Pure.
  */
 import {
+  type CardStage,
   DONE_PREFIX,
   formatTaskRef,
   type InconclusiveOption,
@@ -58,24 +59,43 @@ export const plansText = (task: Pick<TaskView, 'work'>, children: readonly Child
   ].join('\n');
 };
 
-/** What was looked into before the spec, how that ended and what it settled. */
+const REACHED_ITS_END: ReadonlySet<CardStage> = new Set(['built', 'proven', 'done']);
+const STOPPED: ReadonlySet<CardStage> = new Set(['superseded', 'dropped', 'failed']);
+
+/** How a record that nobody closed reads: before answers were stored, a Discovery was ended by a move alone, and what was found stands with that move. */
+const unclosedWords = ({ kind, stage }: Pick<TaskView['work'], 'kind' | 'stage'>): string => {
+  if (kind === 'find-out' && REACHED_ITS_END.has(stage)) return 'It is done. What was found stands in its History.';
+  return REACHED_ITS_END.has(stage) || STOPPED.has(stage) ? 'It ended without an answer.' : 'It is still running.';
+};
+
+/**
+ * What a Discovery found: its answer first, then how it ended, what was looked into and what it settled. A task that is no Discovery and whose own
+ * record is empty (nothing ended, asked or assumed) has none: it never looked into anything.
+ */
 export const discoveryText = (task: Pick<TaskView, 'work'>): string | null => {
-  const { discovery, triage } = task.work ?? {};
-  if (discovery === undefined) return null;
-  const { outcome, assumptions } = discovery;
+  const { discovery, triage, kind } = task.work;
+  const answer = task.work.answer?.text.trim() ?? '';
+  if (discovery === undefined && answer === '') return null;
+  const { outcome, assumptions } = discovery ?? { outcome: null, assumptions: [] };
   const asked = triage?.discovery ?? [];
+  const empty = outcome === null && answer === '' && asked.length === 0 && assumptions.length === 0;
+  if (empty && kind !== 'find-out') return null;
   const settled = assumptions.filter(each => each.status === 'settled');
   const open = assumptions.filter(each => each.status === 'open');
   const ended =
     outcome === null
-      ? 'It is still running.'
+      ? unclosedWords(task.work)
       : outcome.outcome === 'clear'
         ? 'Clear: everything that had to be known is known.'
         : outcome.outcome === 'inconclusive'
           ? 'It ended without a clear answer.'
           : `It was split into tasks of its own:\n\n${bullets(outcome.children.map(id => formatTaskRef({ id })))}`;
   return [
-    section('How it ended', ended),
+    ...(answer === '' ? [] : [section('The answer', answer)]),
+    // The yes to its design was given on the first words: what came after them stands apart.
+    ...(task.work.answer?.later ?? []).map(each => section('Added after the yes to its design', each.text)),
+    // The answer is the end of it: a record that was never closed beside one does not say that it still runs.
+    ...(answer !== '' && outcome === null ? [] : [section('How it ended', ended)]),
     ...(outcome?.outcome === 'inconclusive'
       ? [
           section('What was learned', outcome.learned),

@@ -4,7 +4,7 @@
  * list, what is held and for how long, one read at a time, a sign-in that changes in the middle, and a search.
  */
 import { describe, expect, test } from 'bun:test';
-import { ApiError } from '@ferretry/kernel/contract';
+import type { ApiError } from '@ferretry/kernel/contract';
 import {
   GIT_REPOSITORY_KEEP_MS,
   type GitAccount,

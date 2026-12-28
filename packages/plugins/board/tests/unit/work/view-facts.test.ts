@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
-import { effectiveTopicOf, workViewFacts } from '../../../daemon/lib/work/view-facts.ts';
+import { effectiveTopicOf, goesOnOf, workViewFacts } from '../../../daemon/lib/work/view-facts.ts';
 import { MACHINE, NOW, boardTask } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
@@ -42,6 +42,27 @@ describe('effectiveTopicOf', () => {
     const b = workTask({}, { id: 'F5', parent: { id: 'F4' } });
     const all = index(away, ghost, a, b);
     expect([away, ghost, a, b].map(task => effectiveTopicOf(task, all))).toEqual([null, null, null, null]);
+  });
+});
+
+describe('what an answered Discovery goes on in', () => {
+  const next = (id: string, work: Partial<Task['work']>, over: Partial<Task> = {}) =>
+    workTask(work, { id: id as never, ...over });
+
+  test('counts its next tasks that did not end, whichever way', () => {
+    const wish = workTask({ kind: 'find-out', stage: 'done', next: ['F2', 'F3', 'F4', 'F9'] as never }, { id: 'F1' });
+    const all = [
+      wish,
+      next('F2', { stage: 'work' }),
+      next('F3', { stage: 'done' }),
+      next('F4', { stage: 'triage' }, { dropped: { reason: 'no', at: NOW } }),
+    ];
+    expect(goesOnOf(wish, index(...all))).toEqual({ goesOn: { open: 1, total: 4 } });
+  });
+
+  test('says nothing of a task with no next tasks', () => {
+    const plain = workTask();
+    expect(goesOnOf(plain, index(plain))).toEqual({});
   });
 });
 
