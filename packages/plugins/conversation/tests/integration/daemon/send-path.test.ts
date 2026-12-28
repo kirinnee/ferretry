@@ -2201,7 +2201,24 @@ describe('an answer through the real mailbox is typed once, and only when it was
       );
 
       // "Send again" through the Tail host makes a CHILD with a new id, which that host then proves. The Mailbox does not use that way
-      // now, so what it leaves in the real ledger is laid down here.
+      // now, so what it leaves in the real queue and the real ledger is laid down here.
+      await new StateQueueStore(state).append(F1, {
+        v: 1,
+        kind: 'enqueued',
+        at: START as Instant,
+        message: {
+          v: 1,
+          id: 'child-of-an_11',
+          retryOf: 'deliver:an_11',
+          sender: 'human',
+          text: 'FIXTURE answer',
+          attachmentIds: [],
+          enqueuedAt: START as Instant,
+          state: 'delivered',
+          stateAt: START as Instant,
+          revision: 1,
+        },
+      });
       await ledger.accept(F1, {
         sendId: 'child-of-an_11',
         retryOf: 'deliver:an_11',
