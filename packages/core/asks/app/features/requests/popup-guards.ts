@@ -15,10 +15,20 @@ import { useEffect, useState } from 'react';
 export const POPUP = { pauseMs: 2_000, liveAfterMs: 500 };
 
 let lastKeyAt = Number.NEGATIVE_INFINITY;
+let lastPressAt = Number.NEGATIVE_INFINITY;
 let listening = 0;
 const heardKey = (): void => {
   lastKeyAt = Date.now();
 };
+const heardPress = (): void => {
+  lastPressAt = Date.now();
+};
+
+/** How long after a press here a person's own change still counts as made here. */
+export const OWN_PRESS_WINDOW_MS = 15_000;
+
+/** Whether the person pressed or typed on THIS device within the window before `now`: only then is a change of theirs "made here". */
+export const pressedHere = (now: number): boolean => now - Math.max(lastKeyAt, lastPressAt) <= OWN_PRESS_WINDOW_MS;
 
 /** The time since the last key was typed anywhere in this page (Infinity before any). */
 export const quietFor = (now: number): number => now - lastKeyAt;
@@ -28,11 +38,13 @@ function listenToKeys(): () => void {
   if (listening++ === 0) {
     window.addEventListener('keydown', heardKey, true);
     window.addEventListener('input', heardKey, true);
+    window.addEventListener('pointerdown', heardPress, true);
   }
   return () => {
     if (--listening === 0) {
       window.removeEventListener('keydown', heardKey, true);
       window.removeEventListener('input', heardKey, true);
+      window.removeEventListener('pointerdown', heardPress, true);
     }
   };
 }

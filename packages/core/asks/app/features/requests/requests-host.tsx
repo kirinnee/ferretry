@@ -60,7 +60,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStor
 import { listKind } from './kind-reads.ts';
 import { chooseCard, isStale, orderCards, TAP_WAIT } from './requests-model.ts';
 import { readClosed, writeClosed } from './requests-closed.ts';
-import { useLiveAfter, useTypingPause } from './popup-guards.ts';
+import { pressedHere, useLiveAfter, useTypingPause } from './popup-guards.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
@@ -123,6 +123,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     leftKey: undefined as string | undefined,
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
+    // The person's own changes that were made HERE (they pressed on this device just before): only these open at once; on their other
+    // devices such a change waits in the list. Decided once per card and then kept.
+    ownHere: new Set<string>(),
     // How many cards of this batch the owner has already passed (answered or Next): "2 of 3". Back to 0 when nothing waits.
     passed: 0,
   });
@@ -369,11 +372,17 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const noticeOnly = card === undefined && locked && tappedWait !== undefined;
   // EVERY request opens by itself (owner order, Dec 28), but only after a pause in typing; one the person put off (Later) never again.
   const paused = useTypingPause(card !== undefined && card.pending);
+  const madeHere = (each: RequestCard): boolean => {
+    if (each.own !== true || live.current.ownHere.has(each.key)) return true;
+    if (!pressedHere(Date.now())) return false;
+    live.current.ownHere.add(each.key);
+    return true;
+  };
   const mayOpen =
     card === undefined ||
     card.key === askedKey ||
     card.key === live.current.shownKey ||
-    (paused && card.pending && !live.current.dismissed.has(card.key));
+    (paused && card.pending && !live.current.dismissed.has(card.key) && madeHere(card));
   const wants = (card !== undefined && mayOpen) || noticeOnly;
 
   // Join the queue while there is something to show; leave when there is not (a passive effect, so a closing card has
@@ -408,7 +417,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   }, [shownKey, relist]);
 
   // A card that has just been drawn takes no press for half a second: its content is inert until then.
-  const cardLive = useLiveAfter(open ? card?.key : undefined);
+  const cardLive = useLiveAfter(open && card !== undefined ? `${card.key}@${card.version ?? ''}` : undefined);
   const guard = useCallback(
     (node: HTMLDivElement | null) => {
       node?.toggleAttribute('inert', !cardLive);
@@ -472,7 +481,11 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   }, [askedKey, cards]);
 
   // The quiet bar: cards wait, no window is up, and the owner has not put it away.
-  const barCards = open ? [] : orderCards(cards).filter(each => !live.current.barAway.has(each.key));
+  const barCards = open
+    ? []
+    : orderCards(cards).filter(
+        each => !live.current.barAway.has(each.key) && (each.own !== true || live.current.ownHere.has(each.key)),
+      );
   /** Opens exactly the card the line stands for (the first of it), whatever was closed before or put away. */
   const openFromBar = (): void => {
     const now = live.current;

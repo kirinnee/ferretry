@@ -410,6 +410,8 @@ export interface HeldRequests {
   about(edit: Pick<HeldConfigEdit, 'path' | 'etag'>): {
     readonly ask?: string;
     readonly madeByLine: string;
+    /** True when the edit is the person's OWN save and no ferret's: the Requests window then opens at once on the device they pressed on. */
+    readonly ownSave: boolean;
     /** The maker whose files are asked about together with this one (one item, one touch); absent: this one stands alone. */
     readonly set?: string;
   };
@@ -981,6 +983,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       const set = [...maker].find(([, files]) => files.some(file => claimKey(file) === claimKey(edit)))?.[0];
       const item = set === undefined ? undefined : setTracked.get(set)?.id;
       return {
+        ownSave: author.ferret === undefined && author.withOwnSave === true,
         ...(set === undefined ? {} : { set }),
         ...(item !== undefined ? { ask: item } : entry === undefined ? {} : { ask: entry.id }),
         madeByLine: heldAuthorLine(

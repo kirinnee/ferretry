@@ -351,6 +351,9 @@ export function heldChangeCard(
     key,
     ...(pending.ask === undefined ? {} : { ask: pending.ask }),
     pending: true,
+    ...(pending.ownSave === true ? { own: true as const } : {}),
+    // The key already holds the version (path and etag): a new text under a finger is a new card.
+    version: pending.etag,
     rank: 1,
     raisedAt,
     title: `Held change to ${pending.path}`,

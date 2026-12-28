@@ -307,6 +307,8 @@ export function configStatusView(sources: AgentConfigSources): {
     /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
     readonly ask?: string;
     readonly madeByLine?: string;
+    /** The edit is the person's own save and no ferret's (the Requests window opens at once where they pressed). */
+    readonly ownSave?: boolean;
     /** The maker whose held files are asked about together with this one: one item, one touch. */
     readonly set?: string;
   }[];
