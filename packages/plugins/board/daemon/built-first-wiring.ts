@@ -32,12 +32,15 @@ import { besideWarning, type HisPress, hisPressFor, type SaidBeside, smallAndSaf
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
+import type { Outgrown } from './outgrown-wiring.ts';
 import { changeOf, inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
 const HISTORY = 200;
 
 export interface BuiltFirstNeeds {
+  /** The one question to a tiny task that grew. */
+  readonly outgrown: Pick<Outgrown, 'asks' | 'beforeMove'>;
   readonly asks: AsksApiV2;
   readonly kernel: Pick<KernelPorts, 'spawn' | 'roots' | 'clock'>;
   readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder' | 'list' | 'causes' | 'rosterComplete'>;
@@ -255,6 +258,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           tinyDone: {
             heldBy: needs.heldBy,
             finish: needs.resultTold,
+            outgrown: needs.outgrown.asks,
             watched: needs.openOn,
           },
         }),
@@ -305,6 +309,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       request: WorkStageRequest,
       caller: BoardCaller,
     ): Promise<((task: Task) => Promise<void>) | undefined> => {
+      await needs.outgrown.beforeMove(id, request, caller);
       await needs.unreviewed.beforeMove(id, request, caller);
       const leave =
         caller.kind === 'ferret'

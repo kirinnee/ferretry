@@ -24,6 +24,7 @@ import {
   type Autonomy,
   type AskRef,
   type BoardProjectId,
+  type PrLink,
   type Task,
   type TaskId,
   type TreeNode,
@@ -40,6 +41,7 @@ import {
   approvalInputOf,
   boundMoved,
   formatTaskRef,
+  livePrs,
   specPhaseFacts,
   supersede as planSupersede,
   tinyAndClear,
@@ -68,6 +70,7 @@ import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.
 import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
 import { isBeingBuilt, isFinished } from './fits-judge.ts';
+import { waitsForHisFirstYes } from './threads.ts';
 import {
   decidedOnTheWay,
   type HisPress,
@@ -141,7 +144,15 @@ export interface SpecApprovalDraft {
   readonly after?: string;
   /** What became of a design the owner was asked about and never said yes to; absent when there was none. */
   readonly design?: string;
+  /** The task's pull requests that are open already (a tiny task that grew has them before its plan); absent: none. */
+  readonly pulls?: readonly Pick<PrLink, 'url' | 'number'>[];
 }
+
+/** Its pull requests that are neither merged nor closed. */
+const openPulls = (task: Task): Pick<SpecApprovalDraft, 'pulls'> => {
+  const pulls = livePrs(task).filter(pr => pr.state !== 'merged' && pr.state !== 'closed');
+  return pulls.length === 0 ? {} : { pulls: pulls.map(({ url, number }) => ({ url, number })) };
+};
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
 export interface AutonomyDraft {
@@ -1010,8 +1021,11 @@ export class SpecService {
     const work = task.work as WorkBlock;
     const top = await this.topTask(task);
     const topic = top.work?.topic;
-    const fields =
+    const read =
       topic === undefined ? undefined : await this.topics.fieldsOf(topic, [top.owner, task.assignee ?? task.owner]);
+    // On a topic he named, what he said there before is no word for this task until he said yes to a plan of it.
+    const fields: TopicFields | undefined =
+      read !== undefined && waitsForHisFirstYes(top) ? { ...read, autonomy: 'ask', pinned: [] } : read;
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
     // And a task about one of the four always comes to the owner, whoever had the idea and whatever the topic says. Two do not ask: what stops the
@@ -1289,6 +1303,7 @@ export class SpecService {
           ...(again === undefined ? {} : { after: again.after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
           ...(decided.design === undefined ? {} : { design: decided.design }),
+          ...openPulls(task),
         });
         return true;
       }

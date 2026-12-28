@@ -57,7 +57,7 @@ class FakeWork {
   }
 }
 
-const controller = (files: Record<string, string> = {}, loopsOff = false, agendaOff = false) => {
+const controller = (files: Record<string, string> = {}, loopsOff = false, agendaOff = false, watchesOff = false) => {
   const gateway = new FakeWork();
   const output = new CapturingOutput();
   const work = new WorkController({
@@ -65,6 +65,7 @@ const controller = (files: Record<string, string> = {}, loopsOff = false, agenda
     output,
     binary: 'fy',
     loopsOff: async () => loopsOff,
+    watchesOff: async () => watchesOff,
     agendaOff: async () => agendaOff,
     files: {
       readText: async path => {
@@ -155,6 +156,13 @@ describe('WorkController.triage', () => {
     should(await said({ triage: triage() })).equal(plan + again + next);
     should(await said({ triage: triage({ size: 'medium' }) })).equal(plan + again + next);
     should(await said({ triage: triage() }, {}, {}, { loop: 'no', loopWhy: 'easy to see' })).equal(plan + again + next);
+    // One that was tiny and grew: what is changed stays, and "tiny" is not offered to it again.
+    should(await said({ triage: triage() }, {}, { grew: true })).equal(
+      plan.replace(
+        'Change no file yet.',
+        'It is not tiny any more, so it gets a plan. What you changed stays: leave it where it is, change no file more, and say in the plan what is there already.',
+      ) + next,
+    );
     // Not offered where a tiny task would not go straight to work: a loop, a risk. Whoever asked for it, it is offered.
     should(await said({ triage: triage() }, { askedBy: 'agent' })).equal(plan + again + next);
     should(await said({ triage: triage() }, { parent: { id: 'F1' } })).equal(plan + again + next);
@@ -261,8 +269,8 @@ describe('WorkController.triage', () => {
   });
 
   it('should tell how a Watch starts and never to finish it, and who can switch watches on where they are off', async () => {
-    const said = async (stage: 'work' | 'triage', loopsOff = false, agendaOff = false) => {
-      const { gateway, output, work } = controller({}, loopsOff, agendaOff);
+    const said = async (stage: 'work' | 'triage', loopsOff = false, agendaOff = false, watchesOff = false) => {
+      const { gateway, output, work } = controller({}, loopsOff, agendaOff, watchesOff);
       gateway.reply = moveOf({ kind: 'watch', stage }, { route: 'spec' });
       await work.triage('F7', { ...FLAGS, kind: 'watch' });
       return output.lines[0] ?? '';
@@ -272,12 +280,14 @@ describe('WorkController.triage', () => {
     should(tiny).containEql('never mark it done before');
     should(tiny).not.containEql('task stage F7 done');
     should(await said('triage')).match(/next: spec[\s\S]+\nStart it with `fy watch start F7 /u);
-    const off = await said('work', true);
+    // Loops off says nothing of a Watch: watches are on by themselves.
+    should(await said('work', true)).equal(tiny);
+    const off = await said('work', true, false, true);
     should(off).containEql(
-      'it is off here. Ask the owner on the agenda to switch it on: `fy plugin on loops --with-needs`',
+      'Watches are off here. Ask the owner on the agenda to switch them on: `fy plugin on loops --with-needs`',
     );
     should(off).not.containEql('watch start');
-    should(await said('triage', true, true)).containEql('Ask the owner in your last message');
+    should(await said('triage', true, true, true)).containEql('Ask the owner in your last message');
   });
 
   it('should say how a Discovery ends, and of a task that has to wait only what the daemon says: no plan and no start', async () => {

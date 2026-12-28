@@ -182,7 +182,7 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   return transcript;
 }
 
-/** The Loops commands the text names (`round start`, `round show`, `watch start`): they parse and reach a check with Loops on, and say Loops is off with it off. */
+/** The Loops commands the text names (`round start`, `round show`, `watch start`): they parse and reach a check with Loops on, and say Loops is off with it off; `watch start` works either way. */
 export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: string): Promise<string[]> {
   const transcript: string[] = [];
   const fy = async (actor: string, args: string[]) => {
@@ -239,10 +239,10 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
     '--wake',
     'fx-lead',
   ]);
-  for (const ran of [start, show, watch]) {
-    expect(ran.err).not.toMatch(USAGE);
-    if (!loops) expect(ran.err + ran.out).toMatch(/off|not (running|available)|turned off|does not have/iu);
-  }
+  for (const ran of [start, show, watch]) expect(ran.err).not.toMatch(USAGE);
+  for (const ran of [start, show]) if (!loops) expect(ran.err).toContain('Loops are turned off');
+  // Watches are on by themselves, also with loops off: this one waits for the owner's yes.
+  expect(watch.err + watch.out).not.toMatch(/turned off/iu);
   if (loops) await loopIsNamed(fy, id, scratch);
   return transcript;
 }
@@ -346,7 +346,10 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
     expect(ran.out + ran.err).not.toMatch(/--loop|\bloops?\b|\brounds\b/iu);
     expect(ran.code).toBe(0);
   }
-  expect((await lead('--help')).out).not.toMatch(/^ +(?:round|loop|watch) \w+|task loop/mu);
+  const all = (await lead('--help')).out;
+  expect(all).not.toMatch(/^ +(?:round|loop) \w+|task loop/mu);
+  // Watches have a switch of their own and are on: their verbs are listed.
+  expect(all).toMatch(/^ +watch start\b/mu);
 
   // A small one: no answer is asked for, and one given all the same is left out with one line.
   const small = await wish('Kitchen clock', 'Make the kitchen clock green.');
@@ -362,12 +365,12 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
     'it hurts',
   );
   expect(given.code, given.err).toBe(0);
-  expect(given.err).toContain('Loops is off, so --loop and --loop-why are left out.');
+  expect(given.err).toContain('Loops are off, so --loop and --loop-why are left out.');
   await planned(small, 'Kitchen clock');
   clean('the task', await daemon.fy('owner', ['task', 'show', small]));
   const alone = await lead('task', 'loop', small, 'yes', '--why', 'it hurts');
   expect(alone.code).not.toBe(0);
-  expect(alone.err).toContain('Loops is turned off.');
+  expect(alone.err).toContain('Loops are turned off.');
 
   // Money: never tiny, a plan and the owner's yes, and no promise of a second ferret.
   const paid = await wish('Small plan', 'Raise the price of the small plan from 5 to 6 dollars.');

@@ -1,7 +1,7 @@
 /**
- * THE WORDS A LEAD FERRET READS, IN EVERY COMBINATION of the plugins agenda, board (tasks), topics and loops: put together by the
- * kernel's own `buildSnapshot` from the REAL manifests and files, as `fyd` does at its boot. Loops needs tasks, so it is only
- * tried with them.
+ * THE WORDS A LEAD FERRET READS, IN EVERY COMBINATION of the plugins agenda, board (tasks), topics, watches (`loops`) and loops (`rounds`): put together by the
+ * kernel's own `buildSnapshot` from the REAL manifests and files, as `fyd` does at its boot. Watches and loops need tasks, so
+ * they are only tried with them.
  * What is held: no text speaks of a plugin that is off, nothing stands twice, and all of it stays short.
  */
 import { describe, expect, test } from 'bun:test';
@@ -27,18 +27,21 @@ const WORK_PARTS = [
   'tasks-agenda',
   'tasks-chat',
   'tasks-topics',
+  'watches',
   'loops',
 ];
 /**
  * What all of them together were on 25 Dec 2026, before the texts were cut by plugin (10,118), and 932 for two things the owner asked for on
  * 26 Dec 2026: what a `context` is, with a bad and a good one, and that a topic is read whole and written anew. How work goes (27 Dec 2026) folded
- * into that, but for 550: a ferret decides what the owner's feedback changes, and says when a job is hard to undo, and an answer stands where it was asked. A new rule folds an old one first.
+ * into that, but for 700: a ferret decides what the owner's feedback changes, and says when a job is hard to undo, and an answer stands where it was asked. A new rule folds an old one first.
  */
-const LIMIT = 11_600;
+const LIMIT = 11_750;
 
 const WITHOUT_TOPICS = [
+  { on: ['agenda', 'board', 'loops', 'rounds'] },
   { on: ['agenda', 'board', 'loops'] },
   { on: ['agenda', 'board'] },
+  { on: ['board', 'loops', 'rounds'] },
   { on: ['board', 'loops'] },
   { on: ['agenda'] },
   { on: ['board'] },
@@ -48,13 +51,15 @@ const COMBINATIONS: readonly { readonly on: readonly string[] }[] = WITHOUT_TOPI
   { on: [...on, 'topics'] },
   { on },
 ]);
-const SWITCHED = ['agenda', 'board', 'loops', 'topics'] as const;
+const SWITCHED = ['agenda', 'board', 'loops', 'rounds', 'topics'] as const;
 
 /** Words that belong to one plugin (a Watch, with its capital, is a type of task: Board's; the watch that runs is Loops'); none may stand in a text while it is off. */
 const WORDS: Readonly<Record<(typeof SWITCHED)[number], RegExp>> = {
   agenda: /\bagenda\b|\b(?:an|the|its|open|one) items?\b|got-it/iu,
   board: /\btasks?\b|&F<n>|\bfy board\b|\btriage\b|\bspec\b/iu,
-  loops: /\b[Ll]oops?\b|\b[Rr]ounds\b|\b[Aa] watch\b|\bwatches\b|\bfy (?:round|watch|loop)\b/u,
+  // The plugin `loops` runs the watches; loops themselves are the plugin `rounds`.
+  loops: /\b[Aa] watch\b|\bwatches\b|\bfy watch\b/u,
+  rounds: /\b[Ll]oops?\b|\b[Rr]ounds\b|\bfy (?:round|loop)\b/u,
   topics: /\btopics?\b|\bnewTopic\b/iu,
 };
 

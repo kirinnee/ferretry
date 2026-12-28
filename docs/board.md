@@ -343,8 +343,13 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
   passed by, and the next one above counts. Under one that was **dropped or replaced** nothing begins: drop the piece too, or put it under another task.
 - **A wish that was put off** (parked or stalled before it began) goes back to New with its triage, in the same write.
 - **Its topic comes with the triage**: `fy task triage F12 … --topic T12` puts a top task that stands on no topic on one of the ferret's own open topics, judged as
-  `fy task new --thread` is, never from one topic to another. One it did not raise is refused with the way on: triage without it, and ask in the item. What the owner said on that topic BEFORE is no word for this task ("just do it", a "Build it"): from
+  `fy task new --thread` is, never from one topic to another. What the owner said on that topic BEFORE is no word for this task ("just do it", a "Build it"): from
   before, only an item that names the task counts (`putOnTopicAt`). The same holds for a task that `fy topic move` puts on another topic.
+- **A wish for a topic that is there already** (`daemon/lib/work/named-topic.ts`, `daemon/lib/work/named-topics-service.ts`): `--topic` takes a topic the ferret did not raise only when **the owner's own message names it**: by its number or by its whole title, with the word "topic" or a # beside it. The daemon reads
+  that from the stored messages (`ConversationLedger.ownerFor`), never from the task's own text: the message the task was made from, one that names the task, and their answers on an item about it; and only when one of these names exactly ONE open topic of the task's project. In doubt it is a no, with its reason and the way on: triage without `--topic`, and ask in the item. What cannot be read just now is
+  said as that ("run the same command again in a moment"), never as "no such topic". Being there lends the task nothing: until the owner's first yes to a plan of it the topic's "keep going on its own" reads as "ask" and an idea pinned there counts for nothing; a "Build it" or "just do it" on an item there counts only when the
+  item names the task; its helpers start under the ferret that has the task, not under the topic's lead. It is no way round `fy topic move`: a task that has a topic, or stands under another task, keeps its place. The mark stands on the `topic-at` row (`topicNamed`); a move ends it, and from then on the word of the topic it was moved to counts. GAPs: a message with two wishes in it names the topic
+  for both; a task that landed on the wrong topic cannot be taken off again (a move joins only a topic that holds no other task), so it is dropped and made anew; and a program from before this rule that changes a link of the task drops the mark and the moment.
 - **What was at work before this rule goes on**, with the `quick` mark or with no record, also back from parked or stalled.
 
 Whose ask it is is read on **the task and every task above it** (the stored `askedBy: person`): a child made under his ask is the agent's by its own record, and
@@ -405,7 +410,7 @@ stage <id> work --reason 'the owner said: "…"'`, for a `make` and an `act` tas
 words: "the session list is too narrow", "the login page has two titles" and up to three words in quotes stay tiny. Not in the list, so as small as the ferret says: who may see or do what, making a page public to
 everybody, and how data is stored. GAPs: a deed the list does not know passes ("Make it live.", "Empty the diary."): of 33 plain wishes about the four it stops all, of 41 that another reader wrote to find holes 24. An `act` task has no
 rounds, so it gets the plan and the owner's yes (also on a topic left to run on its own) but no second look. A brief one ferret wrote for another is not read, only its title; a task nobody triaged (a helper's, a quick start) is not held against it;
-and what a tiny task then really changes is not looked at. **The words beside a "Build it" brake in doubt** (`besideWarning`): the press is the yes to a plan only when it is sure which one, but its words count for every task they may be about. Left out is
+and what a tiny task then really changes is only asked about, once ("One question, once, before a tiny task counts as done"). **The words beside a "Build it" brake in doubt** (`besideWarning`): the press is the yes to a plan only when it is sure which one, but its words count for every task they may be about. Left out is
 only what is clearly about another: the item names that one and not this, it was the yes to its plan, or he pressed before this task was made and the ferret made another in between. They are read at the triage, and once
 more when a task called tiny earlier goes to work. When they cannot be read, a tiny task waits and the ferret is told to try again. GAP: words pressed when a tiny task is at work already (one that was parked meanwhile gets its plan first).
 GAP: only a ferret's newest 1,000 items are looked at (by when they were raised): his words on an older one do not hold its tiny task.
@@ -413,7 +418,23 @@ GAP: only a ferret's newest 1,000 items are looked at (by when they were raised)
 For a TINY task everything it says of itself is read, whoever wrote it: title, ask, brief, the line "what it changes", its answer, and the title and ask of
 the tasks above it and of the wish it came out of.
 
-**Not covered:** a second task under a tiny one does not stop it; a ferret that changes the work without a new triage.
+**Not covered:** a second task under a tiny one does not stop it; a ferret that changes the work, is asked about it once, and says that it is still the same.
+
+**A tiny task that grows** (`daemon/lib/work/outgrown.ts`). Tiny is said before a file is changed. When it turns out larger, its ferret runs `fy task triage` again and says so (a larger size, a higher risk, a risk tag, or loop yes): the task
+goes from work back to **triage** in that one write, on its way to a plan, and what was changed stays in the folder. It is never a way to something smaller, or to the same: "tiny" once more is refused in words. A task whose plan has
+the owner's yes, a part and a Discovery are not on this way; they keep the rule they had. Where loop or no loop is asked, a ferret's own "no loop" was one for the tiny task, so it is asked again; the owner's "no loop" stays. A done that was kept for the
+tiny task (an open pull request held it) is dropped. Parts that helpers have of it stay as they are, and so do its links: a pull request that is open already is
+named first on the owner's plan item ("Work on it has begun already and is not merged: …"), for any plan. Something **unknown** in a tiny task at work does not make it a Discovery (it changed something already): the one sentence names `--size small`, and the unknown goes into its plan. GAP: once it went back, it is
+triaged larger a second time only while no helper has a part of it.
+
+**One question, once, before a tiny task counts as done** (`daemon/lib/work/outgrown.ts` holds the numbers, `outgrown-service.ts` asks, `daemon/outgrown-wiring.ts` joins it to the board). The Board counts what git shows was changed since its work began, committed or not, without
+tests, lock files and made files. Its ferret is asked "Is it still the change you triaged?" when that is **more than 1 file and more than 15 lines**, or **more than 60 lines**, or when a file's name speaks of the sign-in, money, going live or how data is stored, or a whole file was deleted, whatever the size. For the sign-in, money, deleting and
+going live the question is sharper ("Does it change who gets in?"); stored data gets the ordinary one, for it is not one of the owner's four. **Done said again goes through**, and the numbers stand in the task's story, with one exception: while the change is **not committed** and the owner's item about it ("Commit it, or leave it?") is open, "done" would be a wrong word on the board. Then done said again is only the answer (`daemon/lib/work/loose-done.ts`): the task ends by itself after the owner's press, and after "Commit it" once there is a commit. The question itself names `fy task note` instead of `done` whenever the task is not about to end. It is asked at its ferret's done, at its
+move to built or done (the refused command shows the question, the same command then works), and after a turn that made it large, half a minute after that turn (never for old tasks at a start of the daemon: the question starts a ferret that ended). It goes to the task's lead. The owner is asked nothing, and a task the owner sized is left alone. The numbers are a first guess from about ten real
+runs in one small shop: the right tiny ones changed 1 file and 2 to 6 lines, one that had grown 2 files and 21 lines.
+
+GAPs: it goes by file names, so it is a net with holes: a file about the sign-in need not say so, a file that says so may hold only a title, and a deleted file counts by its lines (one renamed and not yet committed looks deleted too), but nothing here sees that a program **deletes** something kept. In a folder several ferrets share, the edits of all count. A change nobody
+can count (no git, no folder, git too slow) asks nothing: the done goes through and the story says "not counted". A tiny task whose pull request is merged before its ferret says done is built already and is not asked.
 
 The quick path, of a part and of a tiny task:
 
@@ -1266,7 +1287,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the spec: <title>"). The daemon takes it only while the title is still
     the one it cut from the wish (`isBornTitle`), inside the triage's own write; a title somebody set stays and the answer says so in one line. No `--title` changes nothing.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
-    made counts wherever it sits now).
+    made counts wherever it sits now), or from `work` when it was tiny and grew ("A tiny task that grows"; the answer says `grew`).
   - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored
     list that holds one text twice (written before this rule) is read per text, so one blocking entry makes the text blocking
     and such a task still moves and can still be triaged again.
@@ -1344,6 +1365,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   out of the watch so its repositories stop being polled). The clash settler, a lane relocation and a return to the lead say `maintain`: they keep the queue
   and the roster consistent on any board, so a write on one project never answers 403 about another and the queue is never wedged at an
   archived task. A recorded Work hold whose holder is at a terminal stage holds nothing.
+- **A watch tells one thing once, and once a day while it goes on.** The wake names the way to say "I cured it, tell me again": `fy watch heard F12`
+  (`POST /v1/watches/:task/heard`), for the lead it wakes or the owner. It forgets what was told and nothing else: no check is made, and the command, the approval and
+  the end of the watch stay. The next check that finds something is heard at once.
 - **A quiet watch window proves a make task (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
   guards. When its window ends (the window passes, or somebody stops it) the loops daemon tells the board HOW it ended
   (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the BOARD decides
@@ -1374,13 +1398,16 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 - **The four, with nobody to look** (`daemon/lib/work/unseen.ts`). A task about sign-in, money, deleting or going live (its wish says so, or, for this look alone, its triage says risk medium or high AND the approved plan's own Risk part does: `fourAtTheEnd`; there the deleting is known in other words too, "thrown away for good") that no loop looks at (Loops is off, or a ferret said no loop) is finished by the **owner alone**. A ferret's move to built or done is refused, its done moves nothing, and the Board does not end it by itself either (a tiny task, a kept done, a pull request closed unmerged). Where what changed cannot be read (the folder is gone, no git, or git did not answer twice) the item says so and comes all the same. The owner gets one item, "Nobody else has looked at this yet.": **Accept it** finishes the task as the owner's act, **Leave it open** moves nothing and leaves the item where it is, so the owner never loses sight of it and may accept it later (a new commit or plan asks anew, in its place). The owner's own "no loop" and "just do it" stay through, and so does a merge. A helper's part of such a task is not asked about beside the task itself. Nothing is stored for it: the item's own key (`no-review:<task>:v<plan>:unseen:<commit>`) is the record, and an older build passes over it.
 - **Who else takes part in a task** (hook `board.course`, `contract/course.ts`). The Board knows no plugin by name here. A plugin may say three things: `workers` (its live ferrets, for capacity), `open` (tasks something still runs on, so a tiny one does not end by itself) and `holds` (what keeps a task from built, in its own words with the one next step). A **ferret's** move to built is refused with those words, and its done says them; the owner moves it freely. A source that cannot answer keeps the task where it is; no source holds nothing, and a plugin that is on but failed to start counts as no source: then nothing of it runs, and nothing of it holds. Loops holds only a task whose run is active.
 - **Loops switched off: no word of it (owner, 25 Dec 9:10 AM: "if disabled, the agents dont know loops are an option right?").** One fact, `loopsOn` in `daemon/wiring.ts` (does Loops
-  contribute its rounds), decides every sentence of the Board; with Loops on each is word for word as it was. Off: a lead is not given `loops.md`, the one text that speaks of a loop (`instructions/board.md` speaks of tasks alone, with Loops on too;
+  contribute its rounds), decides every sentence of the Board; with Loops on each is word for word as it was. Off: a lead is not given `loops.md` (the plugin `rounds`'), the one text that speaks of a loop (`instructions/board.md` speaks of tasks alone, with Loops on too;
   [Texts stack](launch-settings.md#where-a-plugins-instruction-words-come-from)); a triage asks for no loop answer
   and writes none; an answer kept from before says nothing; the plan item, the send-back lines and the result item name no loop, round or other ferret's check. A verb or an option that speaks of
   another plugin says so in the manifest (`withPlugin`): while that one is off `--help` does not list it, `fy task loop` answers that Loops is off, and `--loop` given all the
   same is left out with one line. Sign-in, money, deleting and going live keep their plan and the owner's yes. No ferret merges a pull request then (nothing passes its commit); the refusal says to ask the
-  owner. **Loops starts off** (`startsOff` in its manifest): `work: on` alone, also in a home from before, leaves it off until the owner's own line says `loops: on`
-  (`fy plugin on loops`, or Settings). Rounds that were running then stand still, with every row kept, and go on when it is switched on.
+  owner. **Loops start off, watches are on: two plugins, two lines.** Loops are the plugin `rounds` (`startsOff` in its manifest), off until the owner's own line says `rounds: on`
+  (`fy plugin on rounds`, or Settings, Plugins, Loops); that line waits for the owner's yes like any other, and no other line turns them on. The plugin `loops` holds the rows
+  of both and is "Watches" on screen: on by itself, because a watch starts no ferret and its first check waits for the owner's yes. A line `loops: on` from before speaks of
+  watches alone; `loops: off` ends both. While `rounds` is off the loops half is never built (`RoundsHalfPort`): no route, verb, hook or job of it.
+  Rounds that were running then stand still, with every row kept, and go on when it is switched on.
   Nobody waits in silence for that: after the start each task at work that was decided for a loop says so once in its history, and its holder is told to go on without
   (`lib/work/loop-stands.ts`); switched on again, both are told that too.
   A switch restarts the daemon: the next answer of a command follows it, the start text of a running ferret changes at its next start.
@@ -2327,6 +2354,8 @@ You changed code this turn without a task. Create one (fy task new …) or recor
 - **Never a helper's or a round role's turn**: it has a lead, and a message about it would reach that lead, about work it did not do.
 - **An open lane** is any lane whose category is not `closed`, on a task that is not dropped. A focus task that is
   gone counts as none.
+- **The work of a task that just ended is work of a task**: nothing is said when the focus task was set to done in this very turn, or when the turn
+  only commits, pushes or opens the pull request of what a finished one made. A new edit after its end is work without a task.
 - **At most once an hour per session.** The send id carries the hour, so a turn end seen twice is one message.
 - **A turn the check started is never checked**, so answering it cannot loop.
 - **When in doubt it says nothing**: a transcript, session or task it cannot read sends no message.

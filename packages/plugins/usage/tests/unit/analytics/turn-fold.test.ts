@@ -68,6 +68,18 @@ describe('foldAnalyticsTurns', () => {
     });
   });
 
+  test('names the one model beside a turn that names none, and counts that turn', () => {
+    const folded = foldAnalyticsTurns([
+      turn(1, { model: 'claude-opus-5-5' }),
+      turn(2, { inputTokens: 0, outputTokens: 0 }),
+    ]);
+    expect(folded.activity.turns).toBe(2);
+    expect(folded.usage).toMatchObject({
+      kind: 'usage',
+      usage: { pricingModel: 'claude-opus-5-5', inputTokens: 1_000, outputTokens: 100 },
+    });
+  });
+
   test('leaves the pricing model unnamed when the turns span more than one model', () => {
     const folded = foldAnalyticsTurns([turn(1, { model: 'claude-opus-5-5' }), turn(2, { model: 'claude-sonnet-5-5' })]);
     expect(folded.usage).toMatchObject({ kind: 'usage', usage: { pricingModel: null } });

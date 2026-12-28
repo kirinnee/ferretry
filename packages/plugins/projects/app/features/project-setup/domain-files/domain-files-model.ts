@@ -31,7 +31,7 @@ export interface DomainFile {
 export const DOMAIN_FILES: Readonly<Record<DomainFileId, DomainFile>> = {
   loops: {
     id: 'loops',
-    plugin: 'loops',
+    plugin: 'rounds',
     title: 'Loops',
     editor: 'file',
     file: projectId => `config/loop-projects/${projectId}.yaml`,
