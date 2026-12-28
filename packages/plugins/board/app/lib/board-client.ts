@@ -49,6 +49,8 @@ import {
   DesignCommentsAnswerSchema,
   type DesignCommentsSent,
   DesignCommentsSentSchema,
+  type DesignCommentWritten,
+  type DesignUnsent,
   DesignPartSchema,
   DesignStateAnswerSchema,
   type DesignView,
@@ -191,15 +193,18 @@ export interface BoardPort {
 /** What the owner does with the comments of a design. */
 export type CommentAct =
   | { readonly kind: 'say'; readonly comment: DesignCommentRequest }
-  /** Writes back, or says it anew while it is not sent. */
-  | { readonly kind: 'write'; readonly number: number; readonly words: string }
-  /** Takes away what is not sent yet. */
-  | { readonly kind: 'drop'; readonly number: number }
+  /**
+   * Writes back, or says it anew while it is not sent. `unsent` is what waits unsent AS THIS WINDOW SHOWED IT, `null` when it showed none: where
+   * something else waits by now, nothing is changed and the answer says so (`refused`).
+   */
+  | { readonly kind: 'write'; readonly number: number; readonly words: string; readonly unsent: DesignUnsent | null }
+  /** Takes away what is not sent yet, when it still is what this window showed. */
+  | { readonly kind: 'drop'; readonly number: number; readonly unsent: DesignUnsent }
   | { readonly kind: 'settle'; readonly number: number }
   /** Everything that waits, as one message. */
   | { readonly kind: 'send' };
 export type CommentDone =
-  | { readonly kind: 'comment'; readonly comment: DesignComment | null }
+  | ({ readonly kind: 'comment' } & DesignCommentWritten)
   | ({ readonly kind: 'sent' } & DesignCommentsSent);
 
 const commentCall = (
@@ -214,13 +219,13 @@ const commentCall = (
       return {
         route: 'POST /v1/board/tasks/:taskId/design/comments/:number/write',
         params: { number: String(act.number) },
-        body: { words: act.words },
+        body: { words: act.words, unsent: act.unsent },
       };
     case 'drop':
       return {
         route: 'POST /v1/board/tasks/:taskId/design/comments/:number/drop',
         params: { number: String(act.number) },
-        body: {},
+        body: { unsent: act.unsent },
       };
     case 'settle':
       return {
@@ -503,7 +508,7 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
           return sent.success ? { kind: 'sent' as const, ...sent.data } : undefined;
         }
         const one = DesignCommentAnswerSchema.safeParse(answer);
-        return one.success ? { kind: 'comment' as const, comment: one.data.comment } : undefined;
+        return one.success ? { kind: 'comment' as const, ...one.data } : undefined;
       },
       writeError,
       'the daemon answered with a comment this app cannot read',

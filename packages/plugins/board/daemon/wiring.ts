@@ -171,6 +171,7 @@ export interface BoardWorld {
   readonly spec: ReturnType<typeof specWiring>['service'];
   /** What a Discovery can put out: a task's design, its versions and its yes. */
   readonly designs: ReturnType<typeof designWiring>['service'];
+  readonly designComments: ReturnType<typeof designWiring>['comments'];
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   /** What the end of a watch window (E14) and of a round run does to a task. */
@@ -831,6 +832,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     work,
     spec: specs.service,
     designs: designs.service,
+    designComments: designs.comments,
     leadLines,
     outcomes,
     find,

@@ -16,7 +16,7 @@ describe('board manifest', () => {
     expect(keys.some(key => /import|\/sessions\//.test(key))).toBe(false);
     expect(manifest.actions.cli.some(verb => verb.verb.includes('import'))).toBe(false);
     const verbs = manifest.actions.cli.map(verb => verb.verb);
-    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(31);
+    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(32);
     expect(verbs.some(verb => /^card\b/u.test(verb))).toBe(false);
   });
   test('each task route is answered again under its former path, by the same descriptor (same guard, grant and audit)', () => {
@@ -61,6 +61,13 @@ describe('board manifest', () => {
       ['POST /v1/board/tasks/:taskId/design/withdraw', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/design/missing', null],
       ['POST /v1/board/tasks/:taskId/design/read', null],
+      // Comments: what nobody sees yet is no act; sending, settling and answering are.
+      ['POST /v1/board/tasks/:taskId/design/comments', null],
+      ['POST /v1/board/tasks/:taskId/design/comments/send', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/write', null],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/drop', null],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/settle', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/design/comments/:number/say', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/supersede', 'task.acted'],
     ]);
   });

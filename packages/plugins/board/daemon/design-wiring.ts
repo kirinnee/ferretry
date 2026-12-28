@@ -6,14 +6,16 @@ import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-ask
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { DesignsDbFile } from '../contract/designs-db.ts';
-import { type DesignPage, formatTaskRef, type Task, type TaskId } from '../contract/index.ts';
+import { type DesignPage, formatTaskRef, MAX_HELD_LINE, type Task, type TaskId } from '../contract/index.ts';
 import { AsksDesignAsks } from './adapters/design-asks.ts';
 import { SPEC_APPROVE, SPEC_CHANGE, SPEC_NOT_NOW } from './adapters/spec-asks.ts';
 import { SqliteDesignStore } from './adapters/store/design-store.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from './lib/board/index.ts';
 import type { SerialRun } from './lib/projects/serial.ts';
-import type { DesignStore, DesignTold } from './lib/work/design-ports.ts';
+import { commentLines } from './lib/work/design-comment-rules.ts';
+import { DesignComments } from './lib/work/design-comments.ts';
+import type { DesignHeard, DesignStore, DesignTold } from './lib/work/design-ports.ts';
 import { namePages, parseDesignEntry } from './lib/work/design-rules.ts';
 import { DesignService } from './lib/work/design-service.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
@@ -59,6 +61,7 @@ const FEED_REQUEST = /^board\.design-(?:approve|change|park)\.(.+)$/u;
 /** The answer's own id names its line, so the same answer again is the same line. `design-` also says that its version is no spec's. */
 const sendIdOf = (told: DesignTold): string => {
   const answered = told.requestId === undefined ? null : FEED_REQUEST.exec(told.requestId);
+  if (told.verb === 'comments') return `design-comments-${told.task.id}-${told.requestId ?? ''}`;
   return answered?.[1] === undefined
     ? `design-${told.verb}-${told.task.id}-v${String(told.version)}`
     : `design-answer-${answered[1]}`;
@@ -66,8 +69,27 @@ const sendIdOf = (told: DesignTold): string => {
 
 const sentence = (words: string): string => (/[.!?…]$/u.test(words) ? words : `${words}.`);
 
-/** What the task's ferret is told, in one or two plain sentences. */
+/** What the task's ferret is told: one or two plain sentences, then the comments that come with them. */
 export const designLine = (told: DesignTold): string => {
+  const comments = told.comments ?? [];
+  const said = told.verb === 'comments' ? commentsHead(told) : answerLine(told);
+  const left = told.open ?? 0;
+  const open =
+    left === 0
+      ? ''
+      : ` ${left === 1 ? 'A comment they sent before still waits' : `${String(left)} comments they sent before still wait`} for your answer: fy task comments ${told.task.id}`;
+  if (comments.length === 0) return `${said}${open}`;
+  const head =
+    told.verb === 'comments'
+      ? said
+      : `${said} ${comments.length === 1 ? 'They wrote a comment' : `They wrote ${String(comments.length)} comments`} on its pages.${open}`;
+  return `${head}\n${commentLines(told.task.id, comments, MAX_HELD_LINE - head.length - 1)}`;
+};
+
+const commentsHead = ({ task, version, comments = [] }: DesignTold): string =>
+  `The owner wrote ${comments.length === 1 ? 'a comment' : `${String(comments.length)} comments`} on the design of ${formatTaskRef(task)} (version ${String(version)}). What shall change comes in the next version:`;
+
+const answerLine = (told: DesignTold): string => {
   const { id } = told.task;
   const ref = formatTaskRef({ id });
   const design = `the design of ${ref} (version ${String(told.version)})`;
@@ -91,11 +113,11 @@ export const designLine = (told: DesignTold): string => {
 };
 
 export function designWiring(wiring: DesignWiringPorts) {
-  const told = async (event: DesignTold): Promise<void> => {
+  const told = async (event: DesignTold): Promise<DesignHeard> => {
     const line = designLine(event);
     const sendId = sendIdOf(event);
     const lead = event.task.owner;
-    const kept = async (why: string): Promise<void> =>
+    const kept = async (why: string): Promise<DesignHeard> => {
       await wiring.note(
         event.task.id,
         `the board could not tell the lead of this task what the owner decided${why}; write it a line: ${line}`.slice(
@@ -104,19 +126,44 @@ export function designWiring(wiring: DesignWiringPorts) {
         ),
         `board.design-untold.${sendId}`,
       );
+      return 'noted';
+    };
     if (wiring.tell === undefined || !FerretIdSchema.safeParse(lead).success) return await kept('');
     try {
-      if ((await wiring.lines.judge({ ...event, line, sendId, boardStarts: false })) === 'tell')
-        await wiring.tell(lead, line, sendId);
+      const said = {
+        task: event.task,
+        version: event.version,
+        line,
+        sendId,
+        boardStarts: false,
+        // A comment asks for something to change, so it waits and is sent as such an answer does.
+        verb: event.verb === 'comments' ? ('change' as const) : event.verb,
+        ...(event.verb === 'comments'
+          ? {
+              joins: `The owner also wrote comments on the design of ${formatTaskRef(event.task)}: fy task comments ${event.task.id}`,
+            }
+          : {}),
+      };
+      if ((await wiring.lines.judge(said)) !== 'tell') return 'waits';
+      await wiring.tell(lead, line, sendId);
+      return 'told';
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       // An answer that comes through the feed is not finished until the ferret is told: the feed tries it again.
       if (FEED_REQUEST.test(event.requestId ?? '')) throw new BoardUnavailableError(`telling ${lead} failed: ${why}`);
-      await kept(` (${why})`);
+      return await kept(` (${why})`);
     }
   };
 
+  const comments = new DesignComments({
+    work: wiring.ports,
+    host: wiring.host,
+    designs: wiring.designs,
+    told,
+    mint: wiring.mint,
+  });
   const service = new DesignService({
+    comments,
     work: wiring.ports,
     host: wiring.host,
     designs: wiring.designs,
@@ -148,6 +195,7 @@ export function designWiring(wiring: DesignWiringPorts) {
 
   return {
     service,
+    comments,
     /** An answer to a design's item; `undefined` for any other entry. `committed`: Asks has recorded it, so now it is written. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<SpecApplied | undefined> => {
       const design = parseDesignEntry(entry);

@@ -72,3 +72,28 @@ describe('the words a comment stands on', () => {
     expect(findWords(page('<p>Each bed is watered twice.</p>'), 'watered once')).toBeNull();
   });
 });
+
+describe('words that also stand in the source behind a drawing', () => {
+  const FOLDED = '<p>Is it dry?</p><div data-source="folded"></div><p>Then it is dry.</p>';
+  const OPEN = '<p>Is it dry?</p><div data-source="open"><pre>dry --> water</pre></div><p>Then it is dry.</p>';
+
+  it('are counted after the words of the page, so a place in the text stays when the source is folded', () => {
+    const open = page(OPEN);
+    const range = document.createRange();
+    const last = must(open.querySelectorAll('p')[1]?.firstChild, 'the last words');
+    range.setStart(last, 11);
+    range.setEnd(last, 14);
+    expect(wordsAt(open, range)).toEqual({ quote: 'dry', nth: 1 });
+    const folded = page(FOLDED);
+    expect(findWords(folded, 'dry', 1)?.startContainer.textContent).toBe('Then it is dry.');
+  });
+
+  it('can be marked themselves, and marks that run over a drawing keep the words of the page', () => {
+    const root = page(OPEN);
+    expect(wordsAt(root, mark(root, 'dry -->', 'water'))).toEqual({ quote: 'dry --> water', nth: 0 });
+    expect(wordsAt(root, mark(root, 'Is it', 'Then it is dry'))).toEqual({
+      quote: 'Is it dry? Then it is dry',
+      nth: 0,
+    });
+  });
+});

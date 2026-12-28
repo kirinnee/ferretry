@@ -14,9 +14,17 @@ export interface DesignComments {
   /** Said once for the last thing that was refused, or that nobody could be told yet. */
   readonly said: string | null;
   readonly busy: boolean;
-  /** `false` when it was refused. */
-  readonly act: (act: CommentAct) => Promise<boolean>;
+  readonly act: (act: CommentAct) => Promise<CommentOutcome>;
 }
+
+/**
+ * What became of it. `other`: something else waited there than this window showed, so nothing was changed; the comment is shown as it is now.
+ * `failed`: it could not be done, and `said` holds the sentence.
+ */
+export type CommentOutcome =
+  | { readonly kind: 'done' }
+  | { readonly kind: 'failed' }
+  | { readonly kind: 'other'; readonly why: string; readonly comment: DesignComment | null };
 
 export const useDesignComments = (
   store: DaemonBoardStore,
@@ -48,18 +56,25 @@ export const useDesignComments = (
     };
   }, [read, stamp]);
   const act = useCallback(
-    async (wanted: CommentAct): Promise<boolean> => {
+    async (wanted: CommentAct): Promise<CommentOutcome> => {
       setBusy(true);
       setSaid(null);
       const answer = await store.commentDesign(machine, task.id, wanted);
       setBusy(false);
       if (!answer.ok) {
         setSaid(answer.error.message);
-        return false;
+        return { kind: 'failed' };
       }
-      setSaid(sentWords(answer.value));
+      const done = answer.value;
+      // What the machine holds now is on the screen before anybody is told: the reader sees both texts, or what became of the other one.
       await read();
-      return true;
+      if (done.kind === 'comment' && done.refused !== undefined) {
+        // The box that wrote the words says it beside them; a press that has no box says it at the foot.
+        if (wanted.kind !== 'write') setSaid(done.refused);
+        return { kind: 'other', why: done.refused, comment: done.comment };
+      }
+      setSaid(sentWords(done));
+      return { kind: 'done' };
     },
     [store, machine, task.id, read],
   );

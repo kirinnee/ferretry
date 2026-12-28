@@ -2,7 +2,12 @@
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import { DESIGN_PART_BODY_BYTES, type DesignView, type TriageRecord } from '../../../contract/index.ts';
+import {
+  DESIGN_PART_BODY_BYTES,
+  type DesignCommentWritten,
+  type DesignView,
+  type TriageRecord,
+} from '../../../contract/index.ts';
 import { DesignPartsState } from '../../../contract/designs-db.ts';
 import { PNG, shaOf } from '../../support/design-world.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -223,6 +228,76 @@ describe('a design over the wire', () => {
     expect((await view(world, id))?.reads).toEqual([{ ...body, at: expect.any(String) }]);
     const seen = await world.host.request('GET', at(id), { headers: as('ferret:f1') });
     expect(seen.json<Answer>().design.reads).toEqual([]);
+  });
+
+  test('comments: written, sent as one message, answered by its ferret, settled by the owner', async () => {
+    const world = await boot({ through });
+    const id = await inDiscovery(world);
+    await hand(world, id, { start: START });
+    const on = (rest: string) => at(id, `/comments${rest}`);
+    const post = async (rest: string, body: object, who: object = owner) =>
+      await world.host.request('POST', on(rest), { body, ...who });
+    const ferret = { headers: as('ferret:f1') };
+    const place = { page: 'start', sha: shaOf(START), quote: 'How it shall be.', nth: 0 };
+    expect((await post('', { ...place, words: 'say when' })).json()).toMatchObject({
+      comment: { number: 1, state: 'draft' },
+    });
+    expect((await post('', { page: 'start', sha: shaOf(START), nth: 1, words: 'x' })).status).toBe(400);
+    expect((await post('', { ...place, words: 'x' }, ferret)).status).toBe(403);
+    expect((await post('/send', {})).json()).toMatchObject({ sent: 1 });
+    expect((await post('/1/settle', {})).json()).toMatchObject({ comment: { state: 'settled' } });
+    expect((await post('/x/settle', {})).status).toBe(400);
+    const nothing = { words: 'x', at: '2026-12-28T09:00:00.000Z' };
+    expect((await post('/7/drop', { unsent: nothing })).status).toBe(404);
+    expect((await post('/1/drop', {})).status).toBe(400);
+    expect((await post('/1/write', { words: 'one thing more' })).status).toBe(400);
+    const wrote = (await post('/1/write', { words: 'one thing more', unsent: null })).json<DesignCommentWritten>();
+    expect(wrote).toMatchObject({ comment: { state: 'open' } });
+    const { words, at: when } = wrote.comment?.says.at(-1) ?? nothing;
+    const other = await post('/1/write', { words: 'ok', unsent: null });
+    expect([other.status, other.json<DesignCommentWritten>()]).toEqual([
+      200,
+      { comment: wrote.comment, refused: expect.stringContaining('nothing was changed') },
+    ]);
+    expect((await post('/1/drop', { unsent: { words, at: when } })).json()).toEqual({
+      comment: expect.objectContaining({ says: [expect.objectContaining({ words: 'say when', sent: true })] }),
+    });
+    const read = await world.host.request('GET', on(''), owner);
+    expect(read.json<{ comments: object[] }>().comments).toHaveLength(1);
+    const notes = (await world.store.get(id as never))?.history.flatMap(event =>
+      event.type === 'note' ? event.text : [],
+    );
+    expect(notes).toContain('the owner sent 1 comment on the design');
+    expect(notes).toContain('the owner settled comment 1 on the design');
+  });
+
+  test('comments larger together than one read: listed, approved, and its ferret is told', async () => {
+    const told: string[] = [];
+    const hearing = (view: AsksApiV2): AsksApiV2 =>
+      new Proxy(through(view), {
+        get: (target, property) => {
+          if (property === 'tell') return async (_lead: string, line: string) => void told.push(line);
+          const member = Reflect.get(target, property) as unknown;
+          return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
+        },
+      });
+    const world = await boot({ through: hearing });
+    const id = await inDiscovery(world);
+    await hand(world, id, { start: START });
+    for (let nth = 0; nth < 15; nth += 1) {
+      const body = { page: 'start', sha: shaOf(START), words: `${String(nth)} ${'"x" '.repeat(4_900)}` };
+      expect((await world.host.request('POST', at(id, '/comments'), { body, ...owner })).status).toBe(200);
+    }
+    const states = async () =>
+      (await world.host.request('GET', at(id, '/comments'), owner))
+        .json<{ comments: { state: string }[] }>()
+        .comments.map(each => each.state);
+    expect(await states()).toEqual(Array.from({ length: 15 }, () => 'draft'));
+    const said = await world.host.request('POST', at(id, '/approve'), { body: { version: 1 }, ...owner });
+    expect(said.status).toBe(200);
+    expect(await states()).toEqual(Array.from({ length: 15 }, () => 'open'));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('They wrote 15 comments on its pages.');
   });
 
   test('a body over what a picture may be is refused before it is read whole', async () => {

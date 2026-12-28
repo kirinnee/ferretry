@@ -31,6 +31,7 @@ import type { BoardCaller } from '../board/authority.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { writeStamp } from '../board/working-index.ts';
+import type { DesignComments } from './design-comments.ts';
 import type {
   DesignApprovals,
   DesignAsks,
@@ -71,7 +72,8 @@ export interface DesignServicePorts {
   /** Why the task could not leave its Discovery now, a yes given or not; `undefined`: it could. */
   readonly holds: (task: Task) => Promise<string | undefined>;
   /** Tells the task's ferret what the owner decided. It rejects when that has to be tried again. */
-  readonly told: (event: DesignTold) => Promise<void>;
+  readonly told: (event: DesignTold) => Promise<unknown>;
+  readonly comments: Pick<DesignComments, 'waiting' | 'openBeside' | 'markSent' | 'settleAnswered' | 'settleGone'>;
   readonly warn: (message: string) => void;
   readonly mint: () => string;
 }
@@ -237,6 +239,12 @@ export class DesignService {
       await this.ports.designs
         .clearLoose(new Date(Date.parse(this.ports.work.clock.now()) - DAY_MS).toISOString())
         .catch((error: unknown) => this.ports.warn(`old pages nobody uses were not cleared: ${messageOf(error)}`));
+      if (!draft)
+        await this.ports.comments
+          .settleGone(id, new Set(content.pages.map(page => page.id)))
+          .catch((error: unknown) =>
+            this.ports.warn(`the comments on pages that are gone were not settled: ${messageOf(error)}`),
+          );
       return await this.handed(after, written, caller);
     });
   }
@@ -323,6 +331,9 @@ export class DesignService {
       const { version } = request;
       this.requireOwner(await this.requireTask(id), caller);
       if (await this.waitingFor(id, version)) await this.requireWhole(id, version);
+      // Read before anything is written: a comment that cannot be read refuses the press, and never leaves a yes its ferret does not hear of.
+      const comments = await this.ports.comments.waiting(id);
+      const open = await this.ports.comments.openBeside(id, comments);
       const settled = await this.settle(id, caller, version, 'approved', undefined, async standing =>
         standing.inForce === undefined ? [] : [{ version: standing.inForce.version, from: 'approved', to: 'older' }],
       );
@@ -335,10 +346,14 @@ export class DesignService {
         verb: 'approve',
         task: settled.task,
         version,
+        comments,
+        open,
         ...(later || isPastSpec(settled.task) ? { later: true as const } : {}),
         ...(holds === undefined ? {} : { holds }),
         ...(requestId === undefined ? {} : { requestId }),
       });
+      await this.ports.comments.markSent(id, comments, caller);
+      await this.ports.comments.settleAnswered(id);
       return await this.answered(id, version, caller, holds);
     });
   }
@@ -346,9 +361,12 @@ export class DesignService {
   /** "Change it": the task stays in its Discovery, and its ferret gets the words. */
   async change(id: TaskId, version: number, words: string, caller: BoardCaller, requestId: string): Promise<void> {
     await this.ports.work.serial.run(`board:design:${id}`, async () => {
+      const comments = await this.ports.comments.waiting(id);
+      const open = await this.ports.comments.openBeside(id, comments);
       const { task } = await this.settle(id, caller, version, 'changes', words);
       await this.closeItem(id, version, 'changes-asked');
-      await this.ports.told({ verb: 'change', task, version, words, requestId });
+      await this.ports.told({ verb: 'change', task, version, words, comments, open, requestId });
+      await this.ports.comments.markSent(id, comments, caller);
     });
   }
 
@@ -491,7 +509,7 @@ export class DesignService {
         if (!(await this.ports.designs.change(id, [...(await also(standing)), change], now)))
           throw this.notWaiting(held, version);
       }
-      const freed = freeDesignBlock(held, now);
+      const freed = freeDesignBlock(held, now, version);
       if (again && freed === held) return { task: null, result: held };
       const said = to === 'approved' ? 'approved design version' : 'asked for changes to design version';
       const text = `the owner ${said} ${String(version)}${words === undefined || words === '' ? '' : `: ${words}`}`;

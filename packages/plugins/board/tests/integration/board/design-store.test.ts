@@ -8,7 +8,7 @@ import { NEWER_FILE_WORDS, type StateFileDef } from '@ferretry/kernel/contract';
 import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
 import { BoardDbFile } from '../../../contract/board-db.ts';
 import { DesignPartsState, DesignsDbFile } from '../../../contract/designs-db.ts';
-import type { TaskId } from '../../../contract/index.ts';
+import type { DesignComment, TaskId } from '../../../contract/index.ts';
 import { SqliteDesignStore } from '../../../daemon/adapters/store/design-store.ts';
 import { type LazyBoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { DESIGNS_DB_WORKER_URL } from '../../../daemon/design-wiring.ts';
@@ -252,6 +252,74 @@ describe('parts', () => {
     expect((await readdir(world.folder)).toSorted()).toEqual([shared, fresh].toSorted());
     expect((await world.store.part(C2, shared))?.part.bytes).toBe(6);
   });
+  test('a task cannot fill the disk with what no version names: the oldest go, and only its own', async () => {
+    const world = await rig();
+    const large = async (task: TaskId, text: string, at: string): Promise<string> => {
+      const sha = shaOf(text);
+      await world.store.keep(task, { sha, bytes: 30 * 1024 * 1024, kind: 'page' }, bytes(text), at);
+      return sha;
+    };
+    const other = await large(C2, 'other', AT);
+    const named = await large(C1, 'named', AT);
+    await world.store.add(C1, record(1, ['named']), [], request('r1'));
+    const old = await large(C1, 'old', AT);
+    const second = await large(C1, 'second', LATER);
+    expect(await world.store.held(C1, [old, second])).toHaveLength(2);
+    const third = await large(C1, 'third', '2026-12-28T12:00:00.000Z');
+    expect((await world.store.held(C1, [named, old, second, third])).map(part => part.sha).toSorted()).toEqual(
+      [named, second, third].toSorted(),
+    );
+    expect(await world.store.held(C2, [other])).toHaveLength(1);
+    expect((await readdir(world.folder)).toSorted()).toEqual([other, named, second, third].toSorted());
+  });
+});
+
+test('comments are there after a restart, by their number; one that was taken away is gone', async () => {
+  const world = await rig();
+  const comment = (number: number, state: 'draft' | 'open') => ({
+    number,
+    page: 'rain',
+    sha: shaOf('one'),
+    version: 1,
+    quote: 'once "a" day',
+    nth: 1,
+    says: [{ by: 'owner' as const, words: 'twice', at: AT, sent: state === 'open' }],
+    state,
+  });
+  const asked = { page: 'rain' };
+  await world.store.putComments(C1, [{ number: 1, comment: comment(1, 'draft') }], AT, {
+    caller: 'owner',
+    id: 'c1',
+    asked,
+  });
+  await world.store.putComments(C1, [{ number: 2, comment: comment(2, 'draft') }], AT);
+  await world.store.putComments(C1, [{ number: 1, comment: comment(1, 'open') }, { number: 2 }], LATER);
+  await open.pop()?.close();
+  const again = await rig(world.home);
+  expect(await again.store.comments(C1)).toEqual([comment(1, 'open')]);
+  expect(await again.store.comments(C2)).toEqual([]);
+  expect(await again.store.madeBy({ caller: 'owner', id: 'c1', asked })).toBe(1);
+});
+
+test('more comments than one read may answer, and a very large one, are all read', async () => {
+  const world = await rig();
+  const comment = (number: number, words: string, says = 1): DesignComment => ({
+    number,
+    page: 'rain',
+    sha: shaOf('one'),
+    version: 1,
+    says: Array.from({ length: says }, () => ({ by: 'owner' as const, words, at: AT, sent: true })),
+    state: 'open',
+  });
+  const all = [
+    ...Array.from({ length: 130 }, (_, at) => comment(at + 1, `${'"wasser"\n'.repeat(220)}ü`)),
+    // As large as one may be, of signs that take the most room in an answer.
+    comment(131, '\u0001'.repeat(20_000), 2),
+    comment(132, '"'.repeat(20_000), 6),
+    comment(133, 'short'),
+  ];
+  for (const each of all) await world.store.putComments(C1, [{ number: each.number, comment: each }], AT);
+  expect(await world.store.comments(C1)).toEqual(all);
 });
 
 test('what the owner read last of each page is there after a restart, for that task alone', async () => {
@@ -292,4 +360,12 @@ test('a part of a kind this build does not know, and a version whose words are n
   const said = async (look: Promise<unknown>): Promise<string> => await look.then(() => 'read', String);
   expect(await said(again.store.part(C1, sha))).toContain('cannot be read');
   expect(await said(again.store.record(C1, 1))).toContain('cannot be read');
+});
+
+test('a comment this build cannot read is never guessed at', async () => {
+  const world = await rig();
+  const comment = { number: 1, page: 'rain', sha: shaOf('one'), version: 1, says: [], state: 'dreamt' };
+  await world.store.putComments(C1, [{ number: 1, comment: comment as never }], AT);
+  const said = await world.store.comments(C1).then(() => 'read', String);
+  expect(said).toContain('cannot be read');
 });

@@ -5,9 +5,10 @@
 import { WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { type FormEvent, type ReactNode, useState } from 'react';
-import type { DesignComment } from '../../../contract/index.ts';
+import type { DesignComment, DesignUnsent } from '../../../contract/index.ts';
+import type { CommentOutcome } from '../../hooks/use-design-comments.ts';
 import type { CommentAct } from '../../lib/board-client.ts';
-import { commentWords } from '../../lib/doc-comments.ts';
+import { commentWords, unsentOf } from '../../lib/doc-comments.ts';
 
 /** The box a comment is written in. The words stay in it until they are taken. */
 export function CommentBox({
@@ -21,18 +22,21 @@ export function CommentBox({
   readonly first?: string;
   /** The word on the button. */
   readonly done: string;
-  readonly onSay: (words: string) => Promise<boolean>;
+  readonly onSay: (words: string) => Promise<CommentOutcome>;
   readonly onClose: () => void;
 }): ReactNode {
   const [words, setWords] = useState(first);
   const [busy, setBusy] = useState(false);
+  /** Somebody else's words came to stand there meanwhile: why nothing was changed. */
+  const [other, setOther] = useState<string | null>(null);
   const say = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (words.trim() === '' || busy) return;
     setBusy(true);
-    const taken = await onSay(words.trim());
+    const became = await onSay(words.trim());
     setBusy(false);
-    if (taken) onClose();
+    if (became.kind === 'done') onClose();
+    else setOther(became.kind === 'other' ? became.why : null);
   };
   return (
     <form className="fy-doc-comment__box" onSubmit={event => void say(event)}>
@@ -44,6 +48,11 @@ export function CommentBox({
         rows={3}
         value={words}
       />
+      {other === null ? null : (
+        <p className="fy-doc-comment__lost" data-comment-other="" role="alert">
+          {other} Your words are still here: press again to put them in its place.
+        </p>
+      )}
       <div className="fy-doc-comment__acts">
         <Button busy={busy} size="sm" type="submit" variant="primary">
           {done}
@@ -66,11 +75,18 @@ export function CommentThread({
   /** The marked words are not on the page any more. */
   readonly lost: boolean;
   readonly busy: boolean;
-  readonly onAct: (act: CommentAct) => Promise<boolean>;
+  readonly onAct: (act: CommentAct) => Promise<CommentOutcome>;
 }): ReactNode {
-  const [writing, setWriting] = useState(false);
+  // What waited unsent when the box was opened: that is what its writer saw, whatever came to stand there while they wrote.
+  const [writing, setWriting] = useState<{ readonly saw: DesignUnsent | null } | null>(null);
   const { number, quote, says, state } = comment;
-  const waits = says.at(-1)?.sent === false ? says.at(-1) : undefined;
+  const waits = unsentOf(comment);
+  const write = async (words: string): Promise<CommentOutcome> => {
+    const became = await onAct({ kind: 'write', number, words, unsent: writing?.saw ?? null });
+    // The other text stands above the box now: the next press is about that one.
+    if (became.kind === 'other') setWriting({ saw: became.comment === null ? null : unsentOf(became.comment) });
+    return became;
+  };
   return (
     <article aria-label={`Comment ${number}`} className="fy-doc-comment" data-comment={number} data-state={state}>
       <p className="fy-doc-comment__head">
@@ -86,23 +102,23 @@ export function CommentThread({
           <WorkProse docKey={`comment:${number}:${index}`} text={say.words} />
         </div>
       ))}
-      {writing ? (
+      {writing !== null ? (
         <CommentBox
-          done={waits === undefined ? 'Write back' : 'Keep'}
+          done={waits === null ? 'Write back' : 'Keep'}
           first={waits?.words ?? ''}
           label={`Your words to comment ${number}`}
-          onClose={() => setWriting(false)}
-          onSay={words => onAct({ kind: 'write', number, words })}
+          onClose={() => setWriting(null)}
+          onSay={write}
         />
       ) : (
         <div className="fy-doc-comment__acts">
-          <Button onClick={() => setWriting(true)} size="sm" type="button" variant="ghost">
-            {waits === undefined ? 'Write back' : 'Change'}
+          <Button onClick={() => setWriting({ saw: waits })} size="sm" type="button" variant="ghost">
+            {waits === null ? 'Write back' : 'Change'}
           </Button>
-          {waits === undefined ? null : (
+          {waits === null ? null : (
             <Button
               disabled={busy}
-              onClick={() => void onAct({ kind: 'drop', number })}
+              onClick={() => void onAct({ kind: 'drop', number, unsent: waits })}
               size="sm"
               type="button"
               variant="ghost"
@@ -110,7 +126,7 @@ export function CommentThread({
               Take away
             </Button>
           )}
-          {state === 'answered' && waits === undefined ? (
+          {state === 'answered' && waits === null ? (
             <Button disabled={busy} onClick={() => void onAct({ kind: 'settle', number })} size="sm" type="button">
               Fine
             </Button>

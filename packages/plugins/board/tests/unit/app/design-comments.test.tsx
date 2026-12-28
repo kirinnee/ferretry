@@ -8,7 +8,7 @@ import { ensureDom, interact, type Mounted, mount, must, RouterProvider, WithVie
 import type { DesignComment, DesignView } from '../../../contract/index.ts';
 import type { CommentAct } from '../../../app/lib/board-client.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
-import { commentWords } from '../../../app/lib/doc-comments.ts';
+import { commentWords, unsentOf } from '../../../app/lib/doc-comments.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { DesignDocument } from '../../../app/views/design-document.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush } from './board-support.ts';
@@ -70,14 +70,21 @@ const world = (start: readonly DesignComment[] | null) => {
           const says = (one: DesignComment) => one.says.map(say => ({ ...say, sent: true }));
           own.comments = (own.comments ?? []).map(one => ({ ...one, says: says(one), state: 'open' }));
           return { ok: true, value: { kind: 'sent', sent: 1, ...(own.next === undefined ? {} : { next: own.next }) } };
-        } else if (act.kind === 'drop') swap(act.number, () => null);
-        else if (act.kind === 'settle') swap(act.number, one => ({ ...one, state: 'settled' }));
-        else
-          swap(act.number, one => ({
-            ...one,
-            state: 'open',
-            says: [...one.says.filter(say => say.sent), { by: 'owner', words: act.words, at: AT, sent: false }],
-          }));
+        } else if (act.kind === 'settle') swap(act.number, one => ({ ...one, state: 'settled' }));
+        else {
+          // Only what this window shows may be changed: anything else is refused, with the comment as it is.
+          const one = own.comments?.find(each => each.number === act.number) ?? null;
+          const waits = one === null ? null : unsentOf(one);
+          if (JSON.stringify(waits) !== JSON.stringify(act.unsent))
+            return { ok: true, value: { kind: 'comment', comment: one, refused: 'Other words wait there now.' } };
+          if (act.kind === 'drop') swap(act.number, () => null);
+          else
+            swap(act.number, each => ({
+              ...each,
+              state: 'open',
+              says: [...each.says.filter(say => say.sent), { by: 'owner', words: act.words, at: AT, sent: false }],
+            }));
+        }
         return { ok: true, value: { kind: 'comment', comment: null } };
       },
     }),
@@ -196,10 +203,46 @@ describe('comments on a design', () => {
     await press(must(button('Write back', thread(1)), 'write back'));
     await write('Even earlier.');
     await press(must(button('Write back', find('.fy-doc-comment__box')), 'say it'));
-    expect(w.acts).toEqual([{ kind: 'write', number: 1, words: 'Even earlier.' }]);
+    expect(w.acts).toEqual([{ kind: 'write', number: 1, words: 'Even earlier.', unsent: null }]);
     expect(button('Fine', thread(1))).toBeUndefined();
     await press(must(button('Take away', thread(1)), 'take away'));
-    expect(w.acts.at(-1)).toEqual({ kind: 'drop', number: 1 });
+    expect(w.acts.at(-1)).toEqual({ kind: 'drop', number: 1, unsent: { words: 'Even earlier.', at: AT } });
+    expect(all('.fy-doc-comments [data-comment-state]')).toEqual(['Sent']);
+  });
+
+  it('never wipe out words of another window: both texts stand there, and only a second press replaces the other one', async () => {
+    const w = world([comment(1)]);
+    await show(w);
+    await press(must(button('Write back', thread(1)), 'write back'));
+    await write('ok');
+    // Meanwhile, at the desk, a long answer is typed and waits.
+    const LATER = '2026-08-01T10:00:00.000Z';
+    const long = { by: 'owner' as const, words: 'a long answer', at: LATER, sent: false };
+    w.comments = [comment(1, { says: [...comment(1).says, long] })];
+    await press(must(button('Write back', find('.fy-doc-comment__box')), 'say it'));
+    expect(w.acts.at(-1)).toEqual({ kind: 'write', number: 1, words: 'ok', unsent: null });
+    expect(find('[data-comment-other]').textContent).toContain('Other words wait there now.');
+    expect((find('.fy-doc-comment__box textarea') as HTMLTextAreaElement).value).toBe('ok');
+    expect(thread(1).textContent).toContain('a long answer');
+    expect(document.querySelector('[data-comments-said]')).toBeNull();
+    await press(must(button('Keep', find('.fy-doc-comment__box')), 'say it again'));
+    expect(w.acts.at(-1)).toEqual({
+      kind: 'write',
+      number: 1,
+      words: 'ok',
+      unsent: { words: 'a long answer', at: LATER },
+    });
+    expect(document.querySelector('.fy-doc-comment__box')).toBeNull();
+    expect(thread(1).textContent).not.toContain('a long answer');
+  });
+
+  it('are not said to be taken away when they were sent from another window meanwhile', async () => {
+    const mine = { by: 'owner' as const, words: 'x', at: AT, sent: false };
+    const w = world([comment(1, { says: [mine], state: 'draft' })]);
+    await show(w);
+    w.comments = [comment(1, { says: [{ ...mine, sent: true }] })];
+    await press(must(button('Take away', thread(1)), 'take away'));
+    expect(find('[data-comments-said]').textContent).toBe('Other words wait there now.');
     expect(all('.fy-doc-comments [data-comment-state]')).toEqual(['Sent']);
   });
 
