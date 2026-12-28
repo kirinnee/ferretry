@@ -26,7 +26,7 @@
  *
  * CHROMIUM ONLY, a stated limit shared with the sibling file.
  */
-import { afterAll, beforeAll, describe, test } from 'bun:test';
+import { beforeAll, describe, test } from 'bun:test';
 import type { Browser, Page } from 'playwright-core';
 import should from 'should';
 import { sharedChromium } from '@ferretry/app/testing/browser';
