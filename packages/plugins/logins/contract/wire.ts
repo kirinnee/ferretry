@@ -1667,9 +1667,9 @@ export const QuotaHistoryStateSchema = z.strictObject({
 export type QuotaHistoryState = z.infer<typeof QuotaHistoryStateSchema>;
 
 /**
- * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (Claude: points x
- * plan size / 10) or to ONE week of its own (Codex), and the logins whose size is not known (named, never guessed). The viewer's
- * hours and days are drawn from these by the viewer, in the viewer's own zone.
+ * `GET /v1/logins/burn`: per maker, the climbs of its logins' weeks of the last 15 days weighed to ONE Ultra week (points x the
+ * login's size in credits / 10; a credit is a week of Pro, for Codex a week of Plus), and the logins whose size is not known (named,
+ * never guessed). The viewer's quarter hours, hours and days are drawn from these by the viewer, in the viewer's own zone.
  */
 export const LoginBurnSchema = z.strictObject({
   format: z.literal(1),
@@ -1685,7 +1685,7 @@ export const LoginBurnSchema = z.strictObject({
         unknownSize: z.array(NonEmpty).readonly(),
         /** When this computer first read any of this maker's logins (the earliest kept reading). Before it, nothing was read. */
         since: z.number().int().nonnegative().optional(),
-        /** The weeks this maker's counted logins hold, as the unit of its bars (Claude: Ultra weeks; Codex: one each). */
+        /** The weeks this maker's counted logins hold, in Ultra weeks (ten credits each): Claude by plan size, Codex by Plus (a tenth each). */
         held: z.number().nonnegative(),
       }),
     )

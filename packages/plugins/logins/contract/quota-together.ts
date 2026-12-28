@@ -153,6 +153,8 @@ export interface StatusRow {
   readonly five?: number;
   /** "fresh again Thu 3:00 PM". */
   readonly resets?: string;
+  /** When its week is full again, as an instant: what the credits say comes back and when. Only a login that counts. */
+  readonly weekResetsAt?: number;
   /** "fresh again 4:10 PM": when the five hours are full again, where that is known. */
   readonly fiveResets?: string;
   /** Why it does not count, in words ("signed out", "does not tell us"). */
@@ -229,6 +231,23 @@ export const CLAUDE_PLAN_SIZES: Readonly<Record<string, number>> = { pro: 1, max
 /** The size of a Claude plan word, or `undefined` for a word that is not one of ours (never a lookup through the prototype). */
 const planSizeOf = (planType: string | undefined): number | undefined =>
   planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, planType) ? CLAUDE_PLAN_SIZES[planType] : undefined;
+/**
+ * How big a Codex plan is, in the unit OpenAI itself uses: 1 = one week of PLUS. SOURCE: https://developers.openai.com/codex/pricing
+ * states Pro as "5x or 20x" of Plus, and nothing a login says tells which, so Pro (and every other word) has NO size here: the
+ * person says it, and until then the login is counted apart. Read 28 Dec 2026.
+ */
+export const CODEX_PLAN_SIZES: Readonly<Record<string, number>> = { plus: 1 };
+
+/**
+ * What one login is worth in CREDITS, the unit a kind is counted in (Claude: 1 credit = one week of Pro; Codex: 1 credit = one week
+ * of Plus), from the plan word its own tool or maker states; `undefined` where there is none. A name is never turned into a size.
+ */
+export function creditSizeOf(kindId: string, planWord: string | undefined): number | undefined {
+  const word = planWord?.toLowerCase();
+  const table = kindId === 'claude' ? CLAUDE_PLAN_SIZES : kindId === 'chatgpt' ? CODEX_PLAN_SIZES : undefined;
+  return table !== undefined && word !== undefined && Object.hasOwn(table, word) ? table[word] : undefined;
+}
+
 /** The plan sizes in the order they are said: the biggest first. */
 const PLAN_WORDS: readonly (readonly [string, string])[] = [
   ['ultra', 'Ultra'],
@@ -549,17 +568,14 @@ function fiveStopOf(
 
 /**
  * What a login that COUNTS in the page's own blocks weighs in the spending bars: the one owner of "whose block is it" is this file
- * (`kindOfLogin`), so the bars never sort logins again by program. Claude's is its plan's size (`undefined` where the plan is not
- * known); ChatGPT has no plan table, so each login is one week of its own, the same unit as one Ultra week (10 of 10). A kind with no
- * bars (another maker's key, whichever program runs it) answers nothing.
+ * (`kindOfLogin`), so the bars never sort logins again by program. The size is the login's worth in credits (`creditSizeOf`:
+ * Claude by its plan word, ChatGPT by Plus; `undefined` where its plan does not say). A kind with no bars (another maker's key,
+ * whichever program runs it) answers nothing.
  */
 function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'size'>): { readonly size: number | undefined } | undefined {
-  if (row.kindId === 'claude') return { size: planSizeOf(row.size?.toLowerCase()) };
-  if (row.kindId === 'chatgpt') return { size: BURN_OWN_WEEK_SIZE };
+  if (row.kindId === 'claude' || row.kindId === 'chatgpt') return { size: creditSizeOf(row.kindId, row.size) };
   return undefined;
 }
-/** One week of a maker with no plan table, in the unit of an Ultra week. */
-const BURN_OWN_WEEK_SIZE = 10;
 
 /** One login that COUNTS in a block of the page that has bars, and what it weighs there. */
 export interface BurnRow {
@@ -642,6 +658,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         ...(why !== undefined || facts.left === undefined ? {} : { week: facts.left }),
         ...(why !== undefined || facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),
         ...(why !== undefined || facts.resetsAt === undefined ? {} : { resets: freshWords(facts.resetsAt, now, zone) }),
+        ...(why !== undefined || facts.resetsAt === undefined ? {} : { weekResetsAt: facts.resetsAt }),
         ...(why !== undefined || facts.fiveResetsAt === undefined
           ? {}
           : { fiveResets: freshWords(facts.fiveResetsAt, now, zone) }),
