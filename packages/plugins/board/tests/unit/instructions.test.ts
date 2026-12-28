@@ -57,7 +57,8 @@ describe('the Board instruction', () => {
       // A cure asked for after the answer comes out of that Discovery too, so the work still says why it is done.
       'a `--next` for each task, also later ("then fix it").',
       '`fy task unknown F12 "<question>"`; it waits.',
-      '`fy task design F12 --from <folder>`',
+      // Never required.
+      'If it needs a design: `fy task design F12 --from <folder>`',
       'No answer, nothing next: ask the owner (wider, another way, park, drop).',
     ])
       expect(BOARD_RULE).toContain(word);
