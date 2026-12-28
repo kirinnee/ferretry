@@ -30,18 +30,17 @@ test('a person who steps back by hand: the older release says the file is from a
   expect(JSON.parse(onDisk).format).toBe(2);
   expect(onDisk).toContain('my-claude');
 
-  // The older release's own reader (format 1): no error page, no empty catalog (which would read as free), no write.
-  const before = new StatePricingConfiguration(folder.port([PRICING_STATE_BEFORE]));
-  const back = await before.readPricing();
-  expect(back.kind).toBe('unavailable');
-  if (back.kind !== 'unavailable') return;
-  expect(back.message).toContain('state/usage/pricing.json was written by a newer Ferretry (format 2)');
-  expect(back.message).toContain('Update Ferretry to read it.');
-  const wrote = await before.writePricing({
-    catalog: [],
-    expectedCatalogFingerprint: 'x',
-  } as never);
-  expect(wrote.kind).toBe('unavailable');
+  // The older release's own reader (format 1): what its state port answers is what `StatePricingConfiguration.readPricing` turns into
+  // "unavailable" (no error page, no empty catalog, which would read as free) and what its write turns into "unavailable" too.
+  const before = folder.port([PRICING_STATE_BEFORE]);
+  const back = await before.read(PRICING_STATE_BEFORE);
+  expect(back.ok).toBe(false);
+  if (back.ok) return;
+  expect(back.error.reason).toBe('higher_format');
+  expect(back.error.sentence).toContain('state/usage/pricing.json was written by a newer Ferretry (format 2)');
+  expect(back.error.sentence).toContain('Update Ferretry to read it.');
+  const wrote = await before.update(PRICING_STATE_BEFORE, () => ({ catalog: [], sources: [] }));
+  expect(wrote.ok).toBe(false);
   // Nothing was changed: the file is byte for byte what it was, so going forward again reads the owner's price whole.
   expect(folder.raw(PRICING_STATE)).toBe(onDisk);
   const again = await new StatePricingConfiguration(folder.port([PRICING_STATE])).readPricing();
