@@ -130,6 +130,7 @@ import {
 import { usePlanAsk } from '../../hooks/use-plan-ask.ts';
 import { isPlanCopy, PLAN_YES } from '../../lib/plan-ask.ts';
 import { AskHead } from './ask-head.tsx';
+import { AnswersBelow } from './answers-below.tsx';
 import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
@@ -572,6 +573,7 @@ export function AskPage({
   /** The card over a spec that holds the note to read before the yes, and whether it is in sight. */
   const noteCard = useRef<HTMLDivElement | null>(null);
   const [noteSeen, setNoteSeen] = useState(false);
+  const [answersBelow, setAnswersBelow] = useState<number>();
   /** The keys an open round keeps its half-filled answers under. */
   const roundKeys = (held: AgendaRound): readonly string[] => [
     itemDraftKey(daemon, id, currentRound(held)),
@@ -1445,6 +1447,7 @@ export function AskPage({
         hasAsk={hasAskWords}
         afterInside={program && needBoxDrawn}
         becausePrefix={!program}
+        onBelow={setAnswersBelow}
         // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
         choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
         asWords={asWords}
@@ -1641,6 +1644,7 @@ export function AskPage({
         </button>
       </div>
     );
+  const belowLine = answersBelow === undefined || askedLine !== null ? null : <AnswersBelow below={answersBelow} />;
   const footAnswers =
     atFoot === null
       ? null
@@ -1933,6 +1937,7 @@ export function AskPage({
           <PageStripPlace />
           {/* What the press did, or what it still needs, right over the buttons that were pressed. */}
           {inDock ? <div className="fy-dock-note">{note}</div> : null}
+          {belowLine}
           {askedLine}
           {onBox ? (
             <DockAnswers
@@ -1947,6 +1952,7 @@ export function AskPage({
         // No message box here: what the page says at its foot stands at the foot of the item.
         <div className="fy-ask-foot">
           <PageStripPlace />
+          {belowLine}
           {askedLine}
         </div>
       )}
