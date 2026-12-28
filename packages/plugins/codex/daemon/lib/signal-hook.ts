@@ -1,7 +1,7 @@
 /**
  * Native Codex readings for Warden (pieces 25/21), carried by the same caller-authenticated core route as Claude.
  * These are per-launch config overrides: no runtime component, owner home or project file is rewritten.
- * Codex runs a hook only once it is trusted, so the same override carries the trust entry of these four texts and of nothing
+ * Codex runs a hook only once it is trusted, so the same override carries the trust entry of these six texts and of nothing
  * else (owner's yes, 2026-12-22; docs/harness-dialogs.md). Ordinary Codex hook review still applies to every other hook.
  * Sources: codex rust-v0.170.0 hooks/src/lib.rs, hooks/src/engine/discovery.rs, hooks/src/config_rules.rs and learn.chatgpt.com/docs/hooks.
  * Codex has no Notification/idle hook. Stop means turn-done, never a fabricated waiting-idle reading. Its PostCompact
@@ -12,6 +12,7 @@ import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
 import { launchFlagsKept } from '../../contract/index.ts';
 import { tomlInline } from './toml.ts';
 import { compareVersions } from './update/version.ts';
+import { taskAskCommand } from './task-hook.ts';
 
 /**
  * The only folders the report takes `curl` from: those only the system's own administrator can write. A hook runs outside the sandbox
@@ -45,6 +46,9 @@ export const CODEX_SIGNAL_HOOKS = {
   PermissionRequest: [report('waiting-permission')],
   PreCompact: [report('compaction-start')],
   PostCompact: [report('compaction-done')],
+  UserPromptSubmit: [{ hooks: [{ type: 'command', command: taskAskCommand('prompt', SYSTEM_FOLDERS.join(':')) }] }],
+  // core/src/tools/hook_names.rs (0.170–0.174): exec_command and legacy shell use the canonical hook name Bash.
+  PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: taskAskCommand('hand-over', SYSTEM_FOLDERS.join(':')) }] }],
 } as const;
 
 type SignalEvent = keyof typeof CODEX_SIGNAL_HOOKS;
@@ -55,6 +59,8 @@ const EVENT_LABELS: Readonly<Record<SignalEvent, string>> = {
   PermissionRequest: 'permission_request',
   PreCompact: 'pre_compact',
   PostCompact: 'post_compact',
+  UserPromptSubmit: 'user_prompt_submit',
+  PreToolUse: 'pre_tool_use',
 };
 
 /** Where Codex says a hook given on the command line was declared. */
@@ -69,6 +75,7 @@ const trustedHash = (event: SignalEvent, command: string): string => {
   const definition = {
     event_name: EVENT_LABELS[event],
     hooks: [{ async: false, command, timeout: 600, type: 'command' }],
+    ...(event === 'PreToolUse' ? { matcher: 'Bash' } : {}),
   };
   return `sha256:${createHash('sha256').update(JSON.stringify(definition), 'utf8').digest('hex')}`;
 };
@@ -77,7 +84,7 @@ const commandOf = (event: SignalEvent): string => CODEX_SIGNAL_HOOKS[event][0].h
 
 const signalEvents = Object.keys(CODEX_SIGNAL_HOOKS) as SignalEvent[];
 
-/** The four trust entries, given how many hook groups of the person's stand before ours on each event. */
+/** The six trust entries, given how many hook groups of the person's stand before ours on each event. */
 const signalHookTrust = (
   groupsBefore: (event: SignalEvent) => number,
 ): Readonly<Record<string, { readonly trusted_hash: string }>> =>
@@ -157,7 +164,7 @@ export const codexSignalCheckArguments = (version: string): readonly string[] =>
   codexSignalArguments(version, ['-c', `hooks.Stop=${tomlInline([STRANGER])}`]);
 
 /**
- * Whether this Codex reads {@link codexSignalCheckArguments} as meant, from its answer to `hooks/list`: our four trusted and on,
+ * Whether this Codex reads {@link codexSignalCheckArguments} as meant, from its answer to `hooks/list`: our six trusted and on,
  * each at its place with our text, and the stranger's hook not trusted. Anything else, an answer in another shape included, is a no.
  */
 export const codexSignalHooksTrusted = (result: unknown): boolean => {

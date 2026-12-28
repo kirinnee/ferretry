@@ -130,6 +130,7 @@ export function launchWorld({
     unix: join(root, 'fy-home', 'run', 'fyd.sock'),
     async fetch(request) {
       const known = request.headers.get('authorization') === `Bearer ${SIT_TOKEN}`;
+      if (known && new URL(request.url).pathname === '/v1/ferrets/hook-ask') return new Response('{}');
       const { kind } = (await request.json()) as { kind: string };
       reports.push(known && new URL(request.url).pathname === '/v1/ferrets/hook-event' ? kind : `refused: ${kind}`);
       return new Response('{}');
