@@ -184,6 +184,17 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
       await interact(() => flush());
       expect(field().value).toBe('Loo');
     }
+    // Typing and taking back: L, Lo, then back to L, all before the host draws; its echoes come in the same order and change nothing.
+    await interact(() => set.current(''));
+    await interact(() => flush());
+    await type(field(), 'L');
+    await type(field(), 'Lo');
+    await type(field(), 'L');
+    for (const echo of ['L', 'Lo', 'L']) {
+      await interact(() => set.current(echo));
+      await interact(() => flush());
+      expect(field().value).toBe('L');
+    }
     // A change that is NOT one of the words told (the host replaced them) still goes in.
     await interact(() => set.current('Fresh'));
     await interact(() => flush());

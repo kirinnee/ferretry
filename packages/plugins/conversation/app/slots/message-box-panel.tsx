@@ -147,15 +147,13 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
   const onTheirWay = useRef<string[]>([]);
   const [outside, setOutside] = useState({ clear: 0, restore: undefined as string | undefined });
   useEffect(() => {
-    if (words === told.current) {
-      onTheirWay.current = [];
-      return;
-    }
+    // The list first: typing "L", "Lo" and taking one back to "L" tells L, Lo, L, and the host's first L equals the LAST words told.
     const echo = onTheirWay.current.indexOf(words);
     if (echo >= 0) {
       onTheirWay.current.splice(0, echo + 1);
       return;
     }
+    if (words === told.current) return;
     told.current = words;
     onTheirWay.current = [];
     setOutside(before => ({ clear: before.clear + 1, restore: words === '' ? undefined : words }));
