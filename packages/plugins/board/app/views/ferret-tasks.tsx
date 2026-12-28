@@ -7,7 +7,7 @@
  * A phone has no column: a press there goes to the task's own page (`navigateTo`).
  */
 
-import { usePanelIntent, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
+import { usePanelIntent, useVisitState, useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -43,8 +43,10 @@ export const createFerretTasks = (runtime: BoardRuntime): AppComponent<PanelProp
     const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
     const projectName = useProjectNames(runtime);
     const now = useNow();
-    const [agents, setAgents] = useState(() => readChatTasksUrl(globalThis.location?.search ?? '').agents);
-    const [expanded, setExpanded] = useState(() => readChatTasksUrl(globalThis.location?.search ?? '').expanded);
+    // How the reader arranged the list is there again on Back from a task's own page.
+    const asked = (): string => globalThis.location?.search ?? '';
+    const [agents, setAgents] = useVisitState(`tasks-private:${ferret}`, () => readChatTasksUrl(asked()).agents);
+    const [expanded, setExpanded] = useVisitState(`tasks-wide:${ferret}`, () => readChatTasksUrl(asked()).expanded);
     const chat = useChatTask({
       store: runtime.store,
       connection: THIS_MACHINE,
