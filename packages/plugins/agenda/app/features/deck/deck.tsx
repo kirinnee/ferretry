@@ -226,7 +226,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
         free();
       },
       onUndone: id => {
-        setOpened(known => [...known.filter(each => each !== id), id]);
+        setOpened(known => [...known.filter(each => each !== id), ...known.filter(each => each === id)]);
         pass(id, false);
         setNotice('It is back. It comes again at the end.');
       },

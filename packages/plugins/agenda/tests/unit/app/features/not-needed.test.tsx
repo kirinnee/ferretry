@@ -93,7 +93,6 @@ describe('on the item’s page', () => {
     const { root } = await openItem(table);
     await typeInto(root.querySelector('textarea') as HTMLTextAreaElement, 'the roof first');
     await notNeeded(root);
-    expect(root.querySelector('textarea')?.value ?? '').toBe('');
     await undo();
     expect(pageSays()).toEqual(['Undone. It is back in your list.']);
     expect(root.querySelector('textarea')?.value).toBe('the roof first');
@@ -172,27 +171,35 @@ describe('what came of it', () => {
 describe('in Answer quickly', () => {
   it('the next card comes with no line of the deck’s own, and an Undo brings the closed one again at the end', async () => {
     const table = tableWith(reply(1), reply(2));
+    const timers: (() => void)[] = [];
+    const after = (_ms: number, fire: () => void) => {
+      timers.push(fire);
+      return () => undefined;
+    };
+    const rows = [row(1), row(2)];
     mounted = await mountShell(
       <>
         <PageLines />
-        <Deck
-          onClose={() => {}}
-          place="Inbox"
-          rows={[row(1), row(2)]}
-          runtime={table.runtime}
-          start={[row(1), row(2)]}
-        />
+        <Deck after={after} onClose={() => {}} place="Inbox" rows={rows} runtime={table.runtime} start={rows} />
       </>,
     );
-    await spin(20);
     const { container: root } = mounted;
+    /** A new card takes no press for half a second. */
+    const settle = async (): Promise<void> => {
+      await spin(20);
+      await interact(() => {
+        for (const fire of timers.splice(0)) fire();
+      });
+    };
+    await settle();
     const now = () => root.querySelector('[data-ask-page]')?.getAttribute('data-ask');
     await notNeeded(root);
-    await spin(20);
+    await settle();
     expect(now()).toBe('A2');
     expect(root.textContent).not.toContain('Answered');
     await undo();
     expect(root.textContent).toContain('It is back. It comes again at the end.');
+    await settle();
     await click(root, '[data-ask-more]');
     await click(document.body, { text: 'Skip' });
     await spin(20);

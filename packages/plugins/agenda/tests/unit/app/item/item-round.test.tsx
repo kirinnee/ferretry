@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { deviceControls } from '@ferretry/app';
-import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, forgetPageLines, interact, type Mounted, pageSays } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
@@ -577,7 +577,8 @@ describe('no empty bar under the item parts', () => {
     await interact(() => (notNeeded as HTMLElement | undefined)?.click());
     await spin();
     expect(root.textContent).not.toContain('Close it without an answer?');
-    expect(root.querySelector('[data-ask-sent], [data-ask-away]')).not.toBeNull();
+    expect(pageSays().map(line => line.split(':')[0])).toEqual(['Closed as not needed']);
+    forgetPageLines();
   });
 });
 
