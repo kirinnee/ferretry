@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "launchId": "1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+  "omittedMcpNames": ["garden"],
+  "rollout": {
+    "position": 0
+  },
+  "sections": {
+    "permission-mode": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "fixed-layer": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "settings": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "hooks": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "runtime": "codex-default",
+  "sqlite": "pooled",
+  "channel": "typed"
+}

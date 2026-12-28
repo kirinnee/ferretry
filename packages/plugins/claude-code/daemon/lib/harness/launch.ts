@@ -48,6 +48,8 @@ export interface HomeInputs {
    * (Claude reads that variable BEFORE the descriptor); the rest of the pins are {@link TOKEN_LAUNCH_SETTINGS_ENV}. `--settings` beating project AND local settings is measured (`token-settings-probe.test.ts`).
    */
   readonly tokenLogin?: boolean | undefined;
+  /** The address the login names itself: what a token launch pins in place of the maker's. */
+  readonly loginAddress?: string | undefined;
   readonly permissionMode: HarnessConfig['permissionMode'];
   /** Instructions already filtered by `when` and ordered by Ferrets. */
   readonly instructions: readonly { readonly id: string; readonly text: string }[];
@@ -150,6 +152,10 @@ export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
   NODE_EXTRA_CA_CERTS: '',
 };
 
+/** {@link TOKEN_LAUNCH_SETTINGS_ENV} for a login that names its address, or goes to its maker. */
+const tokenPins = (address: string | undefined): Readonly<Record<string, string>> =>
+  address === undefined ? TOKEN_LAUNCH_SETTINGS_ENV : { ...TOKEN_LAUNCH_SETTINGS_ENV, ANTHROPIC_BASE_URL: address };
+
 /** The top-level keys a token launch's overlay pins besides `env`: a repo's `apiKeyHelper` would replace the token with its own key. */
 export const TOKEN_LAUNCH_SETTINGS_KEYS: Readonly<Record<string, string>> = { apiKeyHelper: '' };
 
@@ -191,7 +197,7 @@ export function homeText(inputs: HomeInputs): HomeText {
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const ownOverlay = {
     ...fixed.overlay,
-    ...(inputs.tokenLogin === true ? { ...TOKEN_LAUNCH_SETTINGS_KEYS, env: { ...TOKEN_LAUNCH_SETTINGS_ENV } } : {}),
+    ...(inputs.tokenLogin === true ? { ...TOKEN_LAUNCH_SETTINGS_KEYS, env: tokenPins(inputs.loginAddress) } : {}),
     ...(inputs.fast === undefined ? {} : { fastMode: inputs.fast }),
     ...(compactAt === undefined ? {} : { autoCompactWindow: compactAt }),
   };

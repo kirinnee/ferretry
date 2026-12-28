@@ -82,6 +82,7 @@ import {
   credentialLaunchEnvironment,
   resolveCredentialStore,
 } from './credentials.ts';
+import { type BesideLogin, besideLogin, type HomePair, homePairOf } from './one-pair.ts';
 import { pinGoneSentence } from './derived-runtimes.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
 import {
@@ -209,6 +210,7 @@ export class FleetMaterialiseError extends Error {
 
 /** One runtime as the rest of the plan needs it. */
 interface PlannedRuntime {
+  readonly beside?: BesideLogin;
   readonly name: string;
   readonly id: string;
   readonly harness: HarnessKind;
@@ -392,7 +394,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       });
       continue;
     }
-    const resolved = resolution.resolved;
+    // An address of the profile never takes the login's key with it: what does not count beside this login is left out here, once.
+    const { resolved, beside } = besideLogin(resolution.resolved, credential, kit);
     if (!resolved.availability.available) {
       reasons.push(
         resolved.availability.reason === 'empty'
@@ -533,6 +536,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
               ),
             kit,
           ),
+          ...(beside === undefined ? {} : { onePair: homePairOf(harness, beside, resolved) }),
           overlay: fixed?.claudeSettingsOverlay,
           codexRules: fixed?.codexRules,
           layout,
@@ -602,6 +606,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       ...(Object.keys(plainLaunchEnv).length === 0 ? {} : { launchEnv: sorted(plainLaunchEnv) }),
       ...(blocked === undefined ? {} : { blocked }),
       ...(autoRefusal === undefined ? {} : { autoRefusal }),
+      ...(beside === undefined ? {} : { beside }),
     });
   }
 
@@ -643,6 +648,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         secretEnv: runtime.secretEnv,
         ...(runtime.launchEnv === undefined ? {} : { launchEnv: runtime.launchEnv }),
         ...(runtime.autoRefusal === undefined ? {} : { autoRefusal: runtime.autoRefusal }),
+        ...(runtime.beside === undefined ? {} : { beside: runtime.beside }),
       };
     }),
     runtimes: planned.map(runtime => ({
@@ -676,6 +682,8 @@ interface ConfigDirectoryInput {
   readonly entries: readonly AdaptedEntry[];
   readonly absent: readonly string[];
   readonly settings: ReturnType<typeof adaptProfile>['settings'];
+  /** What of the home's settings does not count beside the login; absent for a harness with no such rule. */
+  readonly onePair?: HomePair;
   readonly claudeJson: SettingsObject | undefined;
   /** The machine's MCP servers the profile in effect does not have, as they would be written. */
   readonly priorServers: Readonly<Record<string, SettingsObject>>;
@@ -754,6 +762,7 @@ function configDirectoryOperations(input: ConfigDirectoryInput): readonly FleetW
     mode: PRIVATE_FILE_MODE,
     // The harness writes its own keys there (`/effort`), and a re-apply must not reset them.
     preserveExisting: true,
+    ...(input.onePair === undefined ? {} : { onePair: input.onePair, record }),
   });
   if (input.claudeJson !== undefined) {
     operations.push({

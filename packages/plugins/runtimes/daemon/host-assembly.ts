@@ -551,6 +551,7 @@ export function fileAssembly(
     claudeStatusline: claudeStatuslineFor(CLIENT_NAME),
     configDirectory,
     publication,
+    kits: () => harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)),
     say: sentence => {
       ctx.kernel.log.warn(sentence);
     },

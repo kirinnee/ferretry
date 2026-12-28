@@ -36,6 +36,7 @@ import {
 } from '../account/layering.ts';
 import { componentPartialSupport, describePartialSupport, runtimeKitRefusal } from '../account/adapt.ts';
 import { freeName } from '../account/import.ts';
+import { type BesideLogin, besideLogin, type HomeLines } from '../account/one-pair.ts';
 import {
   hiddenValue,
   looksSecret,
@@ -74,7 +75,7 @@ import type {
   StackView,
 } from '../../../contract/index.ts';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/core-vault/contract';
-import { WITHHELD_WORDS_TEXT } from '../../../contract/index.ts';
+import { type RuntimeView, WITHHELD_WORDS_TEXT } from '../../../contract/index.ts';
 import { fastSupportOf, harnessKey, scopeKey } from './foreign.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
 import { noModelReason, runtimeModels, ownModelsOf } from '../models/runtime.ts';
@@ -184,6 +185,8 @@ export interface CatalogFacts {
   readonly runtimeIds?: Readonly<Record<string, string>>;
   /** What the last apply left as it was, by runtime id: paths inside that runtime's folder (kept in memory until the next apply). */
   readonly skipped?: Readonly<Record<string, readonly string[]>>;
+  /** What the last apply did with the lines of each home that are not the profile's, by runtime id. */
+  readonly homeLines?: Readonly<Record<string, HomeLines>>;
   /** Each settings component's parsed file, by component name, so conflicts are real ones. */
   readonly settingsBodies?: Readonly<Record<string, SettingsObject>>;
   /** Instructions text and skill frontmatter, for partial support (K5). */
@@ -1126,6 +1129,15 @@ function conflictView(conflict: Conflict): LayerConflict {
   };
 }
 
+/** What of the profile, and of the lines that stood in the home, does not count beside the login. Names only; nothing to say says nothing. */
+function besideView(beside: BesideLogin | undefined, lines: HomeLines | undefined): Pick<RuntimeView, 'beside'> {
+  if (beside === undefined) return {};
+  const { place, leftOut } = beside;
+  const { takenOut, kept, copy } = lines ?? { takenOut: [], kept: [] };
+  if (leftOut.length + takenOut.length + kept.length === 0) return {};
+  return { beside: { place, leftOut, takenOut, kept, ...(copy === undefined ? {} : { copy }) } };
+}
+
 /** A profile resolved for one harness, or `undefined` when it cannot be (a document the schema refused). */
 function resolvedFor(
   model: AccountModel,
@@ -1330,6 +1342,8 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
         // A login that drives both CLIs runs the one this runtime is for.
         const harness = runtimeHarness(model, runtime) as HarnessKind;
         const resolved = resolvedFor(model, runtime.profile, harness, facts, partial);
+        const beside =
+          resolved === undefined ? undefined : besideLogin(resolved, credential, facts.kits?.get(harness)).beside;
         const stack = stackView(resolved, harness);
         const fixed = fixedLayerView(harness, resolved, facts);
         const status = facts.credentialStatus?.[runtime.credential];
@@ -1387,6 +1401,7 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
               .map(([other]) => other)
               .toSorted(byName),
             ...(skipped.length === 0 ? {} : { skipped }),
+            ...besideView(beside, facts.homeLines?.[id]),
           },
         ];
       }),

@@ -281,6 +281,23 @@ test('launchStores names the same store a ferret launches with, for a runtime wr
   }
 });
 
+test('signInAddresses names the signed-in logins that say their own address, and no other', async () => {
+  const address = 'https://gateway.example.test';
+  const env = { ANTHROPIC_API_KEY: '${secret:MADE_UP_KEY}', ANTHROPIC_BASE_URL: 'https://own.example.test' };
+  const f = await boot({
+    work: { harness: 'claude-code', store: 'ferretry', address },
+    team: { harness: 'codex', store: 'host', address: `${address}/v1` },
+    mine: { harness: 'claude-code', store: 'host' },
+    // Its variables name one: the login has that, and the second is refused.
+    keyed: { harness: 'claude-code', store: 'environment', env, address },
+  });
+  try {
+    expect(await f.host.provided(LoginsPort).signInAddresses()).toEqual({ work: address, team: `${address}/v1` });
+  } finally {
+    await f.host.stop();
+  }
+});
+
 test('a host-kept Claude login reads Ready and launches when the terminal sign-in exists, without Ferretry ever reading that file', async () => {
   const f = await boot({ mine: { harness: 'claude-code', store: 'host' } });
   // A fake terminal sign-in in its own temp folder, never the person's real one. Its bytes are a canary: nothing may carry them.

@@ -31,9 +31,9 @@ export const launchSettingsPart: HarnessPart<'launchSettings'> = ({
         if (size === undefined || size > MAX_LAUNCH_RECORD_BYTES) return UNKNOWN_LAUNCH;
         const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
         if (!recorded.ok || recorded.value === undefined) return UNKNOWN_LAUNCH;
-        const items = await settingsNow(recorded.value.runtime);
+        const items = await settingsNow(recorded.value.runtime, recorded.value.login);
         // The login's own provider, as a launch would build it now: an unreadable one is unknown, never "current".
-        const login = await options.loginProvider?.(undefined, recorded.value.runtime);
+        const login = await options.loginProvider?.(recorded.value.login, recorded.value.runtime);
         const provider =
           login?.kind === 'provider' || login?.kind === 'secrets'
             ? providerFlags(login, { document: settingsDocument(items), flags: settingsFlags(items) }, undefined)

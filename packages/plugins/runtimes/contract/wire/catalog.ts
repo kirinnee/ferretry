@@ -629,6 +629,21 @@ export const RuntimeViewSchema = z.strictObject({
    * every device sees it. Absent when nothing was skipped.
    */
   skipped: z.array(NonEmptyStringSchema).readonly().optional(),
+  /** What does not count beside this runtime's login, by name and never by value. Absent when there is nothing to say. */
+  beside: z
+    .strictObject({
+      /** Where the login sends its key by itself. */
+      place: z.enum(['signed-in', 'own-address', 'open']),
+      /** Names the profile sets that are not used with this login. */
+      leftOut: z.array(NonEmptyStringSchema).readonly(),
+      /** Names an apply took out of the runtime's own settings file. */
+      takenOut: z.array(NonEmptyStringSchema).readonly(),
+      /** Names that stand in the runtime's own settings file and in no profile. */
+      kept: z.array(NonEmptyStringSchema).readonly(),
+      /** Where that file lies on the machine as it was before names were taken out: a value there may be kept nowhere else. */
+      copy: NonEmptyStringSchema.optional(),
+    })
+    .optional(),
 });
 export type RuntimeView = z.infer<typeof RuntimeViewSchema>;
 

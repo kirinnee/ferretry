@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { FleetManifestSchema } from '../lib/manifest.ts';
+import type { KitOnePair } from '../../contract/index.ts';
+import { FleetManifestSchema, type HarnessKind } from '../lib/manifest.ts';
 import {
   keptAsideName,
   keptAsideText,
@@ -32,6 +33,7 @@ import {
   type SettingsObject,
   serializeSettings,
 } from '../lib/settings.ts';
+import { type HomeLines, type HomePair, homeBesideLogin } from '../lib/account/one-pair.ts';
 import { AlreadyExistsError, type FleetDisk } from './fleet-disk.ts';
 import { FileMutationJournal, isMutationReservedName, STAGE_PREFIX } from './mutation-journal.ts';
 import type { ApplyLock, MutationJournal, SharedHistoryPooling } from './ports.ts';
@@ -164,6 +166,9 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/** How the record names a line of the settings file beside the `<key>.<member>` ones. */
+const HOME_LINE = 'settings:';
+
 const isPlainRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -172,6 +177,8 @@ interface ApplyState {
   /** Evidence of OUR writes, captured from private copies or planned bytes, never from a published directory listing. */
   readonly written: Map<string, Observed>;
   readonly skipped: SkippedDestination[];
+  /** The lines of a home that name a place or bring a key and are not the profile's, by settings file. */
+  readonly homeLines: Map<string, HomeLines>;
   /** Entries this apply left as found, per record: a record is ONE runtime's, so a name is never shared between two. */
   readonly declined: Map<string, Set<string>>;
   /** The `replaceKeys` members this apply wrote, per record, as `<key>.<member>` to the hash of the value. */
@@ -267,6 +274,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
     private readonly say?: (sentence: string) => void,
     /** The time an aside file records as `keptAt`. */
     private readonly now: () => Date = () => new Date(),
+    /** What a harness says of the lines that name a place or bring a key, asked at the write. */
+    private readonly onePair: (harness: HarnessKind) => KitOnePair | undefined = () => undefined,
   ) {}
 
   async preview(plan: FleetApplyPlan): Promise<FleetApplyPreview> {
@@ -335,6 +344,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const prunedWrappers: string[] = [];
     const state: ApplyState = {
       skipped: [],
+      homeLines: new Map(),
       declined: new Map(),
       members: new Map(),
       records: new Map(),
@@ -383,6 +393,9 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const residue = () => ({
       ...(backupResidue.length === 0 ? {} : { backupResidue }),
       ...(skipped.length === 0 ? {} : { skipped: [...skipped] }),
+      ...(state.homeLines.size === 0
+        ? {}
+        : { homeLines: [...state.homeLines].map(([file, lines]) => ({ path: file, ...lines })) }),
     });
 
     const committed = (sharedHistory: FleetApplyPreview['sharedHistory']): FleetApplyCommittedState => ({
@@ -698,6 +711,9 @@ export class FileFleetProvisioner implements FleetProvisioner {
         priorMembers: operation.priorMembers ?? {},
         path: operation.path,
         ...(operation.record === undefined ? {} : { record: operation.record }),
+        ...(operation.onePair === undefined ? {} : { onePair: operation.onePair }),
+        ...(existing === undefined ? {} : { before: existing.text }),
+        journal,
         state,
       });
       await this.writeFileAtomically(operation.path, content, operation.mode);
@@ -1194,6 +1210,10 @@ export class FileFleetProvisioner implements FleetProvisioner {
       readonly priorMembers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
       readonly path: string;
       readonly record?: string;
+      readonly onePair?: HomePair;
+      /** The file as it stood, word for word. */
+      readonly before?: string;
+      readonly journal: MutationJournal;
       readonly state: ApplyState;
     },
   ): Promise<string> {
@@ -1210,8 +1230,13 @@ export class FileFleetProvisioner implements FleetProvisioner {
       );
     }
     const merged = mergeSettingsLayers(resolved);
-    if (options.replaceKeys.length === 0) return serializeSettings(merged, format);
     const previous = options.record === undefined ? NO_RECORD : await this.recordView(options.record, options.state);
+    if (options.onePair !== undefined) {
+      const planned = mergeSettingsLayers(existing === undefined ? resolved : resolved.slice(1));
+      const sources = { standing: existing ?? {}, planned, merged };
+      return serializeSettings(await this.besideLogin(options.onePair, sources, previous, options), format);
+    }
+    if (options.replaceKeys.length === 0) return serializeSettings(merged, format);
     const written: Record<string, string> = {};
     const result: Record<string, unknown> = { ...merged };
     for (const key of options.replaceKeys) {
@@ -1274,6 +1299,75 @@ export class FileFleetProvisioner implements FleetProvisioner {
   }
 
   /**
+   * The home's settings without what does not count beside its login; what this apply wrote of such lines goes into the record. A line it
+   * did not write may be the only place a key is kept, so the file goes aside as it stood before one is taken out.
+   */
+  private async besideLogin(
+    onePair: HomePair,
+    sources: Parameters<typeof homeBesideLogin>[2],
+    previous: RecordView,
+    {
+      record,
+      path: target,
+      before,
+      journal,
+      state,
+    }: {
+      readonly record?: string;
+      readonly path: string;
+      readonly before?: string;
+      readonly journal: MutationJournal;
+      readonly state: ApplyState;
+    },
+  ): Promise<SettingsObject> {
+    const member = (name: string): string => `${HOME_LINE}${name}`;
+    const hash = (value: unknown): string => sha256Text(stableJson(value));
+    const pair = this.onePair(onePair.harness);
+    // Its plugin was there when the plan was made. Without it nobody can say which line would take a key away: nothing is written.
+    if (pair === undefined)
+      throw new Error(`the settings of ${onePair.harness} could not be checked against its login; try again`);
+    const home = homeBesideLogin(
+      pair,
+      onePair,
+      sources,
+      (name, value) => previous.members[member(name)] === hash(value),
+    );
+    if (record !== undefined) {
+      const written = Object.fromEntries(
+        Object.entries(home.planned).map(([name, value]) => [member(name), hash(value)]),
+      );
+      state.members.set(record, { ...state.members.get(record), ...written });
+    }
+    const { takenOut, kept } = home.lines;
+    const copy =
+      takenOut.length === 0 || before === undefined ? undefined : await this.keepSettings(target, before, journal);
+    if (copy !== undefined)
+      this.say?.(
+        `took ${takenOut.join(', ')} out of ${target}: its login does not go there. The file as it was is kept at ${copy}`,
+      );
+    if (takenOut.length + kept.length > 0)
+      state.homeLines.set(target, { ...home.lines, ...(copy === undefined ? {} : { copy }) });
+    return home.settings;
+  }
+
+  /**
+   * The settings file as it stood, beside itself, for its owner alone and under a name of its own: an earlier copy is never replaced. An
+   * apply that fails takes the copy it made away again, for the file itself is put back.
+   */
+  private async keepSettings(target: string, before: string, journal: MutationJournal): Promise<string> {
+    const copy = `${target}.before-${this.now().toISOString().replace(/[-:.]/gu, '')}`;
+    if ((await this.disk.lstat(copy)) !== undefined)
+      throw new Error(`refusing to replace ${copy}: it holds an earlier copy`);
+    const mark = journal.beginOperation();
+    await journal.capture(copy);
+    // A copy that cannot be made refuses the apply: the line would be gone for good.
+    await this.disk.create(copy, Buffer.from(before), 0o600);
+    // Known as this apply's own at once: the very next write may be the one that fails.
+    await journal.sealOperation(mark);
+    return copy;
+  }
+
+  /**
    * The file the harness has been writing to, folded back in as the base layer so a re-apply keeps runtime keys. A link
    * is answered as one, never followed: it is somebody's, and the caller leaves it. An unreadable or unparseable file is
    * refused, because an apply that merged without it would replace what the person has.
@@ -1284,7 +1378,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
   ): Promise<
     | { readonly kind: 'link' }
     | { readonly kind: 'oversized' }
-    | { readonly kind: 'settings'; readonly settings: SettingsObject }
+    | { readonly kind: 'settings'; readonly settings: SettingsObject; readonly text: string }
     | undefined
   > {
     const stats = await this.disk.lstat(backup);
@@ -1303,7 +1397,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
       throw new Error(`refusing to merge settings over ${backup}: it could not be read (${reasonOf(error)})`);
     }
     try {
-      return { kind: 'settings', settings: parseSettings(document, format) };
+      return { kind: 'settings', settings: parseSettings(document, format), text: document };
     } catch (error) {
       throw new Error(`refusing to merge settings over ${backup}: it could not be parsed (${reasonOf(error)})`);
     }

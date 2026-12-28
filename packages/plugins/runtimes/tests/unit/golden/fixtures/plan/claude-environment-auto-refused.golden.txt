@@ -10,6 +10,9 @@
       {
         "autoRefusal": "Claude Code on this machine does not accept Auto mode (--permission-mode auto), so Ferretry won't launch this agent runtime. Update Claude Code, or switch this machine's Agent permissions to Skip all permission checks."
         "available": true
+        "beside":
+          "leftOut": []
+          "place": "own-address"
         "defaultModel": "claude-opus-5-5"
         "displayName": "claude-golden"
         "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
@@ -176,8 +179,13 @@
           }
         ]
       "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "claude"
+        "place": "own-address"
       "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json"
       "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
     }
     {
       "format": "json"
