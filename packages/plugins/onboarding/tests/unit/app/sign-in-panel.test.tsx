@@ -58,7 +58,6 @@ describe('the sign-in panel of the setup', () => {
     await interact(() => view?.container.querySelector<HTMLElement>('[data-sign-in-way="key"]')?.click());
     await settle();
     const keys = view.container.querySelector('[data-sign-in-keys="kiro"]');
-    if (keys === null) throw new Error(view.container.innerHTML.slice(0, 2500));
     expect(keys).not.toBeNull();
   });
 });
