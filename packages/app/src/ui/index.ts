@@ -40,6 +40,7 @@ export * from './underline-tabs.tsx';
 export { PageTabs, type PageTabSpec, pagePanelId, pageTabId } from './page-tabs.tsx';
 export * from './hooks/use-app-viewport.ts';
 export * from './hooks/use-back-dismiss.ts';
+export { scrollerOf } from './lib/scroller-of.ts';
 export * from './hooks/use-dialog-focus.ts';
 // Named, not `export *`: the lazy ferret shares these two hook files, and Bun (the visual scenes' builder, 1.4.4) then drops their set-up
 // behind a star export, so React is undefined in every page that uses them.

@@ -13,7 +13,7 @@ import './resize-handle.css';
 
 /**
  * THE GRAB STRIP ON A PANEL'S EDGE (r10 S3): a 2 px line in an 18 px hit area. Drag it with a pointer, or focus it and use
- * ←/→ (16 px a press), Home to put the panel back, a double-click likewise. The width is the panel's, saved per device
+ * ←/→ (16 px a press), End for the widest there is room for, Home to put the panel back, a double-click likewise. The width is the panel's, saved per device
  * (`shell/panel-widths.ts`); this component only moves it. It always starts from the width the panel is DRAWN at (a saved width
  * can be wider than the window allows, and the drawn one is what a reader sees and a screen reader must hear), and it announces
  * the real room there is, not only the panel's range.
@@ -86,6 +86,11 @@ export function ResizeHandle({ panel, edge, label }: ResizeHandleProps) {
     if (event.key === 'Home') {
       event.preventDefault();
       panelWidths.reset(panel);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      panelWidths.set(panel, measureMax(panel));
       return;
     }
     const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;

@@ -60,6 +60,8 @@ const mount = (
     readonly items?: readonly SharedDraftItem[];
     readonly uploads?: readonly SharedDraftRemoteUpload[];
     readonly call?: CallHandler;
+    readonly onAlready?: (existingName: string) => void;
+    readonly onMoved?: (moved: { readonly name: string; readonly from: number; readonly to: number }) => void;
   } = {},
 ) => {
   const client = fakeClient(options.call);
@@ -111,6 +113,8 @@ const mount = (
       },
       location,
       setLocation,
+      ...(options.onAlready === undefined ? {} : { onAlready: options.onAlready }),
+      ...(options.onMoved === undefined ? {} : { onMoved: options.onMoved }),
       urls: {
         create: () => `blob:preview-${++urls.made}`,
         revoke: url => urls.revoked.push(url),
@@ -125,6 +129,9 @@ const mount = (
   };
   return { world, items, changes, reported, removedLocally, urls, root };
 };
+
+const mountWithAlready = (told: string[], options: Parameters<typeof mount>[0] = {}) =>
+  mount({ ...options, onAlready: name => told.push(name) });
 
 const download = (id: string) => ({ attachment: view(id), base64: 'aGk=' });
 
@@ -174,6 +181,136 @@ describe('useSharedComposerItems', () => {
     expect(urls.revoked).toEqual(['blob:preview-1']);
     expect(items().entries.some(each => each.objectUrl !== undefined)).toBe(false);
     run(() => root.unmount());
+  });
+
+  test('a send names its files by the numbers the box shows, only when the store knows one by another name; two files of one number are settled the same way on every device', async () => {
+    // The store gave back its FIRST name (picture-3-lamp.jpg) for a file this box calls picture-4-lamp.jpg.
+    const lamp = entry('l1', 'ready', view('lamp', 'picture-3-lamp.jpg'));
+    const asFour = { ...lamp, file: new File([new Uint8Array([1])], 'picture-4-lamp.jpg', { type: 'image/png' }) };
+    const { items } = mount({ entries: [asFour], items: [photo('lamp', 'picture-4-lamp.jpg')] });
+    await settle();
+    expect(items().attachmentIds).toEqual(['lamp']);
+    expect(items().attachmentNames).toEqual(['picture-4-lamp.jpg']);
+    // Nothing to say when every name is the store's own.
+    const same = mount({ entries: [entry('s1', 'ready', view('shed', 'picture-1-shed.png'))], items: [] });
+    await settle();
+    expect(same.items().attachmentNames).toBeUndefined();
+    // Two devices added at once, both as 1: the draft's order decides, so the later file is 2 here and on the other device.
+    const both = mount({
+      entries: [entry('g', 'ready', view('gate', 'picture-1-gate.png'))],
+      items: [photo('shed', 'picture-1-shed.png'), photo('gate', 'picture-1-gate.png')],
+    });
+    await settle();
+    expect(
+      both
+        .items()
+        .entries.map(each => each.file.name)
+        .sort(),
+    ).toEqual(['picture-1-shed.png', 'picture-2-gate.png']);
+    expect(both.items().attachmentIds.length).toBe(2);
+    expect(both.items().attachmentNames).toContain('picture-2-gate.png');
+    // A fact once settled: the first picture is taken out and the other stays number 2 (the words may already say so), in the chip and in the send.
+    both.world.setItems?.([photo('gate', 'picture-2-gate.png')]);
+    await settle();
+    expect(both.items().entries.map(each => each.file.name)).toEqual(['picture-2-gate.png']);
+    expect(both.items().attachmentNames).toEqual(['picture-2-gate.png']);
+  });
+
+  test('the same file added again some seconds later, once the first is up and in the draft, is dropped as well', async () => {
+    const told: string[] = [];
+    const first = entry('v1', 'ready', view('clip', 'file-1-clip.mp4', 'video/mp4'));
+    const m = mountWithAlready(told, { entries: [], items: [] });
+    m.world.setEntries?.([first]);
+    await settle();
+    await settle();
+    // The second copy goes up for a while (not ready), then is ready with the same content.
+    const again = entry('v2', 'uploading');
+    m.world.setEntries?.([first, again]);
+    await settle();
+    m.world.setEntries?.([first, entry('v2', 'ready', view('clip', 'file-2-clip.mp4', 'video/mp4'))]);
+    await settle();
+    await settle();
+    expect(m.removedLocally).toEqual(['v2']);
+    expect(told).toEqual(['file-1-clip.mp4']);
+    expect(m.items().entries.length).toBe(1);
+  });
+
+  test('the same file twice while both go up: whichever ends first stays, the other goes, in either order; one chip, one number', async () => {
+    const told: string[] = [];
+    const m = mountWithAlready(told, { entries: [], items: [] });
+    const up = (id: string) => entry(id, 'uploading');
+    const done = (id: string, name: string) => entry(id, 'ready', view('clip', name, 'video/mp4'));
+    // The SECOND ends first.
+    m.world.setEntries?.([up('v1'), up('v2')]);
+    await settle();
+    m.world.setEntries?.([up('v1'), done('v2', 'file-2-clip.mp4')]);
+    await settle();
+    m.world.setEntries?.([done('v1', 'file-1-clip.mp4'), done('v2', 'file-2-clip.mp4')]);
+    await settle();
+    await settle();
+    expect(m.removedLocally).toEqual(['v1']);
+    expect(m.items().entries.length).toBe(1);
+    expect(m.items().attachmentIds).toEqual(['clip']);
+    // The FIRST ends first.
+    const n = mountWithAlready([], { entries: [], items: [] });
+    n.world.setEntries?.([up('w1'), up('w2')]);
+    await settle();
+    n.world.setEntries?.([done('w1', 'file-1-clip.mp4'), up('w2')]);
+    await settle();
+    n.world.setEntries?.([done('w1', 'file-1-clip.mp4'), done('w2', 'file-2-clip.mp4')]);
+    await settle();
+    await settle();
+    expect(n.removedLocally).toEqual(['w2']);
+    expect(n.items().entries.length).toBe(1);
+    expect(n.items().attachmentIds).toEqual(['clip']);
+  });
+
+  test('a file this device already held when the chat is opened is its own, never "added again", even though the draft shows it', async () => {
+    const told: string[] = [];
+    const { removedLocally } = mountWithAlready(told, {
+      entries: [entry('m1', 'ready', view('mine'))],
+      items: [photo('mine')],
+    });
+    await settle();
+    expect(removedLocally).toEqual([]);
+    expect(told).toEqual([]);
+  });
+
+  test('a number settled before the chat was left is still that number when it is opened again: the draft names the file, the shelf may say an older number', async () => {
+    const moved: string[] = [];
+    // The shelf still says picture-1-gate (this device's file), the draft says it is number 2 beside picture-1-lamp.
+    const { items } = mount({
+      entries: [entry('g', 'ready', view('gate', 'picture-1-gate.png'))],
+      items: [photo('lamp', 'picture-1-lamp.png'), photo('gate', 'picture-2-gate.png')],
+      onMoved: change => moved.push(change.name),
+    });
+    await settle();
+    expect(
+      items()
+        .entries.map(each => each.file.name)
+        .sort(),
+    ).toEqual(['picture-1-lamp.png', 'picture-2-gate.png']);
+    expect(items().attachmentNames).toContain('picture-2-gate.png');
+    expect(moved).toEqual([]);
+  });
+
+  test('the same picture added again is ONE chip: the new one is dropped and the number the first already has is reported; one added when another device already put it in the draft too', async () => {
+    const told: string[] = [];
+    const first = entry('a1', 'ready', view('lamp', 'picture-1-lamp.png'));
+    const again = entry('a2', 'ready', view('lamp', 'picture-2-lamp.png'));
+    const { removedLocally } = mountWithAlready(told, { entries: [first, again], items: [] });
+    await settle();
+    expect(removedLocally).toEqual(['a2']);
+    expect(told).toEqual(['picture-1-lamp.png']);
+    // Another device already put it in the draft as number 3: this device's copy of it is dropped and 3 is what its words need.
+    const told2: string[] = [];
+    const mine = entry('b1', 'ready', view('shed', 'picture-4-shed.png'));
+    const other = mountWithAlready(told2, { entries: [], items: [photo('shed', 'picture-3-shed.png')] });
+    await settle();
+    other.world.setEntries?.([mine]);
+    await settle();
+    expect(other.removedLocally).toEqual(['b1']);
+    expect(told2).toEqual(['picture-3-shed.png']);
   });
 
   test('removing a chip removes it on every device; a file removed elsewhere goes from here too', async () => {

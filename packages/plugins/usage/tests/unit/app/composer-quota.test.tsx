@@ -38,11 +38,17 @@ describe('the composer quota: three rings', () => {
     ).toBe('warn');
   });
 
+  test('the words are "5h 34%" and "1w 92%"', () => {
+    const tree = render(<ComposerQuota now={NOW} quota={{ fiveHourPercent: 34, weeklyPercent: 92 }} />);
+    expect(ringOf(tree, '5h')?.props['aria-label']).toBe('5h 34%');
+    expect(ringOf(tree, 'week')?.props['aria-label']).toBe('1w 92%');
+  });
+
   test('a window with no number is an empty ring marked unknown, never 0', () => {
     for (const quota of [null, {}, { fiveHourPercent: Number.NaN }]) {
       const tree = render(<ComposerQuota now={NOW} quota={quota} />);
       expect(ringOf(tree, '5h')?.props['data-unknown']).toBe('');
-      expect(ringOf(tree, 'week')?.props['aria-label']).toBe('week unknown');
+      expect(ringOf(tree, 'week')?.props['aria-label']).toBe('1w unknown');
     }
   });
 

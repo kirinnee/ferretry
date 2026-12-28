@@ -20,6 +20,8 @@ export interface AskChoice {
   readonly held?: boolean;
   /** `danger`: this press cannot be taken back; `calm`: the harmless answer beside it. */
   readonly tone?: 'danger' | 'calm' | undefined;
+  /** In a list: shares its line with the short answer next to it. */
+  readonly half?: boolean;
   readonly onPress: () => void;
 }
 
@@ -241,6 +243,7 @@ export function AskNeed({
                 busy={pressed === choice.key}
                 className="fy-ask-choice"
                 data-answer={choice.key}
+                data-half={listed && choice.half === true ? '' : undefined}
                 data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
                 data-recommended={choice.recommended === true ? '' : undefined}
                 data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
@@ -292,17 +295,16 @@ export function AskNeed({
       {note}
     </>
   );
+  // A line over nothing is not drawn: "For you to know" stands only where there are words under it.
   const know =
-    asksNothing && choices.length > 0 ? (
+    asksNothing && choices.length > 0 && knowWords !== undefined ? (
       <>
         <p className="fy-ask-need__know" data-ask-know="">
           For you to know
         </p>
-        {knowWords === undefined ? null : (
-          <div className="fy-ask-need__know-words" data-ask-know-words="">
-            {knowWords}
-          </div>
-        )}
+        <div className="fy-ask-need__know-words" data-ask-know-words="">
+          {knowWords}
+        </div>
       </>
     ) : null;
   const sectionProps = {

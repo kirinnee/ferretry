@@ -35,6 +35,8 @@ export interface PlanItemInput {
   readonly fits?: string | undefined;
   /** Whether the work is checked in a loop, and why, in one line: it stands under the goals. */
   readonly loop?: string | undefined;
+  /** What became of a design the owner never said yes to: it stands first, because this plan is asked about for that reason. */
+  readonly design?: string | undefined;
 }
 
 export interface PlanItemWords {
@@ -221,6 +223,7 @@ export const planItemWords = (input: PlanItemInput): PlanItemWords => {
   return {
     premise: goal === '' ? `The plan for ${name} waits for your yes.` : `${lead}${asWritten(goal)}`,
     whereWeAre: [
+      ...(input.design === undefined ? [] : [asWritten(input.design)]),
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),
       whatWillBeDone(input.markdown),
       ...(input.loop === undefined ? [] : [asWritten(input.loop)]),

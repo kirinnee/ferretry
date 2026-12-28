@@ -6,7 +6,7 @@ import { type NextPlan, findNextPlan } from '../lib/next-plan.ts';
 import { newerThan, type PlanAsk, planAskOf, planCanBeApproved, type PlanShown, planShown } from '../lib/plan-ask.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 
-/** How long the Board's view may take to name its text before the item shows its own copy: a yes never waits for a page that does not come. */
+/** How long the Board's view may take to name its text before a plan's item shows its own copy: a yes never waits for a page that does not come. */
 const PANEL_WAIT_MS = 6_000;
 /** The newer item is raised right after the old one closes: it is looked for again a few times, then the person is told plainly. */
 const LOOK_AGAIN_MS = [0, 1_500, 4_000, 10_000] as const;
@@ -61,7 +61,8 @@ export function usePlanAsk(
   );
   const [copied, setCopied] = useState<string | undefined>();
   const onCopy = useCallback((whole: boolean) => setCopied(whole ? key : undefined), [key]);
-  const silent = panel && plan !== undefined && shown.by === 'panel' && shown.seen === undefined;
+  const silent =
+    panel && plan !== undefined && plan.kind !== 'design' && shown.by === 'panel' && shown.seen === undefined;
   useEffect(() => {
     if (!silent) return undefined;
     const timer = setTimeout(() => onSeen(null), waits.panel);
