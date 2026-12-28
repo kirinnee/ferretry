@@ -490,10 +490,12 @@ describe('a task’s design', () => {
   });
 
   const COMMENTS = 'POST /v1/board/tasks/:taskId/design/comments';
+  const SAW = { words: 'earlier', at: '2026-08-01T09:00:00.000Z' };
   it.each([
     [{ kind: 'say', comment: { page: 'rain', sha: SHA, words: 'x' } }, '', { page: 'rain', sha: SHA, words: 'x' }],
-    [{ kind: 'write', number: 4, words: 'x' }, '/:number/write', { words: 'x' }],
-    [{ kind: 'drop', number: 4 }, '/:number/drop', {}],
+    [{ kind: 'write', number: 4, words: 'x', unsent: null }, '/:number/write', { words: 'x', unsent: null }],
+    [{ kind: 'write', number: 4, words: 'x', unsent: SAW }, '/:number/write', { words: 'x', unsent: SAW }],
+    [{ kind: 'drop', number: 4, unsent: SAW }, '/:number/drop', { unsent: SAW }],
     [{ kind: 'settle', number: 4 }, '/:number/settle', {}],
     [{ kind: 'send' }, '/send', {}],
   ])('sends %j to its own route', async (act, end, body) => {

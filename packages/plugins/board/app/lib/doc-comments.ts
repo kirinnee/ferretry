@@ -1,5 +1,5 @@
 /** THE COMMENTS OF A DESIGN, PURE: which page they stand on, what waits to be sent, and how each stands in words. */
-import type { DesignComment } from '../../contract/index.ts';
+import type { DesignComment, DesignUnsent } from '../../contract/index.ts';
 
 /** How many of the owner's words wait: "Send 3 comments". */
 export const waitingToGo = (comments: readonly DesignComment[]): number =>
@@ -22,4 +22,10 @@ export const commentWords = (comment: DesignComment): string => {
   return last?.version !== undefined && last.version > comment.version
     ? `Changed in version ${last.version}`
     : 'Answered';
+};
+
+/** The owner's words that wait unsent on this comment, as they are shown. */
+export const unsentOf = (comment: DesignComment): DesignUnsent | null => {
+  const last = comment.says.at(-1);
+  return last?.sent === false ? { words: last.words, at: last.at } : null;
 };

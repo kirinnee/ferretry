@@ -39,7 +39,7 @@ const all = (
     ? manyPages(count)
     : GARDEN.filter(({ id }) => params.get('single') !== '1' || id === 'when').map(each =>
         was && each.id === 'when' ? { ...each, was: WHEN_BEFORE ?? '' } : each,
-      );
+      )
 ).map(each => ({ ...each, approved: true }));
 const AT = '2026-08-01T16:00:00.000Z';
 const when = GARDEN.find(({ id }) => id === 'when');
@@ -92,7 +92,7 @@ const useSceneComments = (): DesignComments => {
         const one: DesignComment = { ...at, number: 5, version: 3, says: [said(words, false)], state: 'draft' };
         setComments(old => [...(old ?? []), one]);
       }
-      return true;
+      return { kind: 'done' };
     },
   };
 };
