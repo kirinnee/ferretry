@@ -456,6 +456,7 @@ export function RemoveZone({
               type="button"
               data-login-remove-keep=""
               onClick={() => {
+                void changes.discard(staged);
                 changes.clear();
                 setStaged(null);
                 onKeep?.();

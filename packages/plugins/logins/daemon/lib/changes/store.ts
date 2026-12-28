@@ -36,6 +36,8 @@ export interface HeldChange<Payload> {
   /** A fingerprint of the logins this change was derived from. */
   readonly revision: string;
   readonly payload: Payload;
+  /** The paired device that staged it, when a device did: only that device (or the machine itself) gives it back over the route. */
+  readonly by?: string | undefined;
   state: 'pending' | 'consumed';
 }
 
@@ -43,7 +45,11 @@ export class LoginChangeStore<Payload> {
   readonly #held = new Map<string, HeldChange<Payload>>();
   constructor(private readonly options: { readonly now: () => number; readonly mintId: () => string }) {}
 
-  open(input: { readonly revision: string; readonly payload: Payload }): HeldChange<Payload> {
+  open(input: {
+    readonly revision: string;
+    readonly payload: Payload;
+    readonly by?: string | undefined;
+  }): HeldChange<Payload> {
     this.#retireExpired();
     const open = [...this.#held.values()].filter(held => held.state === 'pending').length;
     if (open >= MAX_OPEN_CHANGES) {
@@ -91,9 +97,21 @@ export class LoginChangeStore<Payload> {
     return held;
   }
 
-  /** Forget a change that is still waiting. Quietly nothing for one already applied, expired or never held. */
-  discard(id: string): void {
-    if (this.#held.get(id)?.state === 'pending') this.#held.delete(id);
+  /** The change that is still waiting under this id, without using it. */
+  peek(id: string): HeldChange<Payload> | undefined {
+    const held = this.#held.get(id);
+    return held?.state === 'pending' && held.expiresAt > this.options.now() ? held : undefined;
+  }
+
+  /**
+   * Forget a change that is still waiting. Quietly nothing for one already applied, expired or never held, and for one a DIFFERENT device
+   * staged: `by` is the device asking (none: the machine itself or an in-process caller).
+   */
+  discard(id: string, by?: string): void {
+    const held = this.#held.get(id);
+    if (held?.state !== 'pending') return;
+    if (by !== undefined && held.by !== undefined && held.by !== by) return;
+    this.#held.delete(id);
   }
 
   /** Put a consumed change back, when the apply it authorised never reached the host. */

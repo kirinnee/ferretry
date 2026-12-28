@@ -401,6 +401,81 @@ describe('changeRoutes', () => {
     should(unknown).containDeep({ status: 404, code: 'login_change_unknown' });
     should(invalid).containDeep({ status: 400, code: 'invalid_request' });
   });
+
+  it('should give a staged change back at once, so a cancelled passkey window holds nothing', async () => {
+    const { service } = world();
+    const routes = changeRoutes(service);
+    const staged = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } });
+    const id = (JSON.parse(String((staged as { body: unknown }).body)) as { id: string }).id;
+
+    const discarded = await call(routes, 'DELETE /v1/logins/changes/:changeId', {
+      path: `/v1/logins/changes/${id}`,
+    });
+    const applied = await call(routes, 'POST /v1/logins/changes/:changeId/apply', {
+      path: `/v1/logins/changes/${id}/apply`,
+    }).catch(caught => caught);
+    const again = await call(routes, 'DELETE /v1/logins/changes/:changeId', { path: `/v1/logins/changes/${id}` });
+
+    should(JSON.parse(String((discarded as { body: unknown }).body))).deepEqual({ discarded: true });
+    should(applied).containDeep({ status: 404, code: 'login_change_unknown' });
+    should(JSON.parse(String((again as { body: unknown }).body))).deepEqual({ discarded: true });
+  });
+
+  it('should let a ninth change be staged once one of eight is given back, and not before', async () => {
+    const minted = { count: 0 };
+    const { service } = world({
+      mintId: () => {
+        minted.count += 1;
+        return `chg${String(minted.count)}`;
+      },
+    });
+    const routes = changeRoutes(service);
+    const ids: string[] = [];
+    for (let at = 0; at < 8; at += 1) {
+      const staged = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } });
+      ids.push((JSON.parse(String((staged as { body: unknown }).body)) as { id: string }).id);
+    }
+    const full = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } }).catch(
+      caught => caught,
+    );
+    await call(routes, 'DELETE /v1/logins/changes/:changeId', { path: `/v1/logins/changes/${ids[0] ?? ''}` });
+    const ninth = await call(routes, 'POST /v1/logins/changes', { body: { kind: 'login.enable', id: 'work' } });
+
+    should(full).containDeep({ status: 409 });
+    should(JSON.parse(String((ninth as { body: unknown }).body))).have.property('id');
+  });
+
+  it('should let only the device that staged a change, or the machine itself, give it back', async () => {
+    const { service } = world();
+    const view = await service.stage({ kind: 'login.enable', id: 'work' }, { by: 'device-a' });
+
+    service.discard(view.id, 'route', 'device-b');
+    const stillThere = await service.apply(view.id, 'route', 'device-a');
+    const second = await service.stage({ kind: 'login.enable', id: 'work' }, { by: 'device-a' });
+    service.discard(second.id, 'route', 'device-a');
+    const third = await service.stage({ kind: 'login.enable', id: 'work' }, { by: 'device-a' });
+    service.discard(third.id, 'route');
+
+    should(stillThere).deepEqual({ outcome: 'applied' });
+    should(await service.apply(second.id, 'route').catch(caught => caught)).containDeep({
+      code: 'login_change_unknown',
+    });
+    should(await service.apply(third.id, 'route').catch(caught => caught)).containDeep({
+      code: 'login_change_unknown',
+    });
+  });
+
+  it('should not let the route give back a removal that waits for runtimes to move off the login, while the port may', async () => {
+    const { service } = world();
+    const view = await service.stage({ kind: 'login.remove', id: 'work' }, { usersMovedFirst: ['a-runtime'] });
+
+    service.discard(view.id, 'route');
+    const stillHeld = service.view(view.id);
+    service.discard(view.id, 'port');
+
+    should(stillHeld.id).equal(view.id);
+    should(() => service.view(view.id)).throw();
+  });
 });
 
 // ── Removing a login that runtimes use (C10) — Logins asks `logins.used-by` and fails closed ─────────────────────
@@ -808,6 +883,7 @@ describe('LoginChangeService: a change that sends the key to another address', (
     ({
       harness: 'claude-code',
       store: 'environment',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference, not a template
       env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: url },
     }) as LoginFile;
 
