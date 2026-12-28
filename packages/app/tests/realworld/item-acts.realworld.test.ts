@@ -296,6 +296,8 @@ test('one spec: the bottom button leads to it, then it is the yes; words press n
   await desk.locator('[data-open-task]').filter({ visible: true }).first().click();
   await sleep(3_000);
   await shot(desk, '7-task-beside');
+  // The chat under it offers no Got it: that would put the item away with its yes unanswered.
+  expect(await desk.getByRole('button', { name: 'Got it' }).count()).toBe(0);
   await desk.goto(itemUrl(item));
   // Words to the item: it rests at once on every window, and a yes is refused by the machine too.
   const read = (await call('GET', `/v1/agendas/${item}`)) as { etag: string };

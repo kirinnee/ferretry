@@ -13,7 +13,7 @@ import { actStands, type ItemAct, type ItemActs, itemActsOf } from '../lib/item-
 /** How long a button that has just become the yes stays off: a finger that was on its way to another word presses nothing. */
 const STILL_MS = 500;
 
-export type ActPress = 'approve' | 'not-now' | 'show';
+type ActPress = 'approve' | 'not-now' | 'show';
 
 /** What the page knows of one act beside what the machine says. */
 export interface ActState {
@@ -44,7 +44,7 @@ const CHANGED = 'It changed while you read it. Look again, then press.';
 const UNKNOWN = 'No answer from the machine, so nobody knows whether it arrived. Look again before you press.';
 
 /** The sentence a press that came to nothing leaves beside its button. */
-export const actRefusal = (failure: unknown): string => {
+const actRefusal = (failure: unknown): string => {
   if (!(failure instanceof DaemonResponseError) || failure.status < 400) return UNKNOWN;
   return failure.code === 'ask_changed' || failure.code === 'closed' ? CHANGED : failure.message;
 };
