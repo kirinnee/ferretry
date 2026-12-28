@@ -32,6 +32,33 @@ describe('a long file, part by part', () => {
     expect(filePart('````\n```\n```` x\n\na\n\nb', 0, undefined, 18).fence).toBe('````');
   });
 
+  /** The first part of `head` and enough lines behind it that one is needed. */
+  const first = (head: string): string =>
+    filePart(`${head}\n\n${'word\n\n'.repeat(20)}`, 0, undefined, head.length + 20).text;
+
+  it('is not misled by what only looks like code: four spaces, or a mark with another one in its line', () => {
+    for (const head of ['Text\n\n    ```\n    shown as it is', '```one``` in a line', 'a\n\n> ```\n> quoted\n> ```']) {
+      const text = first(head);
+      expect({ head, text }).toEqual({ head, text: expect.stringMatching(/word\n\n$/u) });
+    }
+  });
+
+  it('knows code that begins right behind the mark of a list, and that it ends with the list', () => {
+    for (const head of ['- ```js\n  a\n  ```', '1.  ~~~\n    a\n    ~~~', '- ```\n  a\n\nnot in the list'])
+      expect({ head, text: first(head) }).toEqual({ head, text: expect.stringMatching(/word\n\n$/u) });
+    // Longer than a part: closed and opened again inside the list.
+    const [one, two] = fileParts(`- ~~~\n${'  line\n'.repeat(6)}  ~~~\nend`, 2, 24);
+    expect(one?.text).toBe('- ~~~\n  line\n  line\n  ~~~');
+    expect(two?.text.startsWith('- ~~~\n  line\n')).toBe(true);
+  });
+
+  it('never begins with an indented line while there is another place: it would be drawn as code', () => {
+    const file = `Before.\n\n1. One\n\n   more of one\n\n    ${'x'.repeat(20)}\n\nAfter.\n`;
+    expect(fileParts(file, 2, 40).map(part => part.text)[1]).toMatch(/^1\. One\n\n {3}more/u);
+    // Nothing but indented lines: an empty line is still better than the middle of one.
+    expect(filePart(`  a\n\n${'  b\n\n'.repeat(20)}`, 0, undefined, 12).text).toBe('  a\n\n  b\n\n');
+  });
+
   it('holds every character in exactly one part, a line without an end and a pair of halves too', () => {
     const files = [
       'x'.repeat(100),
