@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { ItemBelow } from '../../../app/features/agenda/item/item-below.tsx';
 import { parseTalk } from '../../../app/features/agenda/item/item-talk-shape.ts';
-import { mountShell } from '../../support/app/agenda-mount.tsx';
+import { mountShell, Shell } from '../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
@@ -225,6 +225,98 @@ describe('History', () => {
     expect(chat).toHaveLength(1);
     chat[0]?.click();
     expect(shown).toEqual([{ kind: 'answer', round: 0, at: AT, by: 'f1', words: 'Hello.' }]);
+  });
+});
+
+describe('History, what a reader found', () => {
+  const open = async (round: unknown, runtime: unknown) => {
+    await draw(round, runtime);
+    toggles(mounted?.container as HTMLElement)[0]?.click();
+    await wait();
+    await wait();
+    return mounted?.container as HTMLElement;
+  };
+
+  it('asks "held" of the round: a code asked in round 2 does not hold round 1, and the route can say a round is held', async () => {
+    const now = item(
+      [answered('wait', 'plain words'), answered('merge', 'code-7391'), OPEN],
+      {},
+      { request: { cause: 'code' } },
+    );
+    const { runtime } = runtimeOf({
+      entries: [
+        { kind: 'reply', round: 1 },
+        { kind: 'reply', round: 2, held: true },
+      ],
+      left: 0,
+    });
+    const root = await open(now, runtime);
+    const cards = [...root.querySelectorAll('[data-item-talk-entry="reply"]')].map(each => each.textContent);
+    expect(cards[0]).toContain('plain words');
+    expect(cards[1]).toContain('You answered');
+    expect(root.textContent).not.toContain('code-7391');
+  });
+
+  it('says a reply whose round is not among the item\u2019s rounds was not kept, and a ferret\u2019s answer by name', async () => {
+    const { runtime } = runtimeOf({
+      entries: [
+        { kind: 'reply', round: 9 },
+        { kind: 'not-kept', round: 1, by: 'f1' },
+        { kind: 'not-kept', round: 1 },
+      ],
+      left: 0,
+    });
+    const root = await open(item([answered('wait'), OPEN], {}, { talk: 3 }), runtime);
+    expect([...root.querySelectorAll('[data-item-talk-not-kept]')].map(each => each.textContent)).toEqual([
+      'Your answer was not kept.',
+      'Pia\u2019s answer was not kept.',
+      'The answer was not kept.',
+    ]);
+  });
+
+  it('names a ferret that is gone "The ferret", never its raw id', async () => {
+    const { runtime } = runtimeOf({
+      entries: [
+        { kind: 'answer', round: 0, at: AT, by: 'my6abc-0001', words: 'Gone now.' },
+        { kind: 'not-kept', round: 1, by: 'my6abc-0001' },
+      ],
+      left: 0,
+    });
+    const root = await open(item([answered('wait'), OPEN], {}, { talk: 2 }), runtime);
+    expect(root.textContent).toContain('The ferret');
+    expect(root.textContent).toContain('The ferret’s answer was not kept.');
+    expect(root.textContent).not.toContain('my6abc');
+  });
+
+  it('reads again when the item moves and keeps what stands meanwhile, with no reading line', async () => {
+    let words = 'First.';
+    const { runtime, calls } = runtimeOf(() => ({
+      entries: [{ kind: 'answer', round: 0, at: AT, by: 'f1', words }],
+      left: 0,
+    }));
+    const names = new Map([['f1', { callsign: 'Pia' }]]);
+    const view = (etag: string) => (
+      <ItemBelow
+        daemon="fy_d"
+        names={names}
+        round={item([answered('wait'), OPEN], {}, { etag }) as never}
+        runtime={runtime as never}
+      />
+    );
+    mounted = await mountShell(view('e1'));
+    const root = mounted.container;
+    toggles(root)[0]?.click();
+    await wait();
+    await wait();
+    expect(root.textContent).toContain('First.');
+    words = 'Second.';
+    await mounted.render(<Shell>{view('e2')}</Shell>);
+    expect(root.querySelector('[data-item-talk-reading]')).toBeNull();
+    expect(root.textContent).toContain('First.');
+    await wait();
+    await wait();
+    expect(calls).toHaveLength(2);
+    expect(root.textContent).toContain('Second.');
   });
 });
 

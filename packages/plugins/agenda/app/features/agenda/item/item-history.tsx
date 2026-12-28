@@ -40,8 +40,12 @@ const answeredOf = (rounds: Rounds, round: number): Rounds[number] | undefined =
 export const answeredCount = (round: AgendaRound): number =>
   round.agenda.rounds.filter((_, at) => answeredOf(round.agenda.rounds, at + 1) !== undefined).length;
 
-/** A Request for a code: what was typed is never drawn, whatever a stored round holds. */
-const heldWords = (round: AgendaRound): boolean => round.request?.cause === 'code';
+/**
+ * Whether what was typed in that reply is never drawn: the route says so (`held`, the same for the page, show and MCP), and the item's own Request for a code
+ * covers the round it is on NOW. An earlier round is not held by what the item asks for now.
+ */
+const heldWords = (round: AgendaRound, entry: Extract<ItemTalkEntry, { kind: 'reply' }>): boolean =>
+  entry.held === true || (entry.round === round.agenda.rounds.length && round.request?.cause === 'code');
 
 export function ItemHistory({
   runtime,
@@ -58,24 +62,28 @@ export function ItemHistory({
   const [again, setAgain] = useState(0);
   const id = round.id;
   const client = runtime.client;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is the press of Try again, which reads once more
+  const version = round.etag;
+  // The talk is read again when the item moves (an answer that comes while History is open), and what stands is kept meanwhile: a read that fails
+  // then changes nothing on screen, and "Reading the talk" shows only before the first one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is the press of Try again and `version` the item's own move: each reads once more
   useEffect(() => {
     let live = true;
-    setRead({ kind: 'reading' });
     agendaCall(client, AGENDA_TALK, { params: { id } }).then(
       body => {
         if (!live) return;
         const talk = parseTalk(body);
-        setRead(talk === undefined ? { kind: 'failed' } : { kind: 'ready', talk });
+        setRead(held =>
+          talk !== undefined ? { kind: 'ready', talk } : held.kind === 'ready' ? held : { kind: 'failed' },
+        );
       },
       () => {
-        if (live) setRead({ kind: 'failed' });
+        if (live) setRead(held => (held.kind === 'ready' ? held : { kind: 'failed' }));
       },
     );
     return () => {
       live = false;
     };
-  }, [client, id, again]);
+  }, [client, id, again, version]);
 
   if (read.kind === 'reading')
     return (
@@ -87,15 +95,21 @@ export function ItemHistory({
     return (
       <div className="fy-item-talk__note" data-item-talk-failed="" role="alert">
         <span>The talk couldn’t be read.</span>{' '}
-        <button className="fy-item-talk__again" onClick={() => setAgain(count => count + 1)} type="button">
+        <button
+          className="fy-item-talk__again"
+          onClick={() => {
+            setRead({ kind: 'reading' });
+            setAgain(count => count + 1);
+          }}
+          type="button"
+        >
           Try again
         </button>
       </div>
     );
   const { entries, left } = read.talk;
-  const held = heldWords(round);
   const drawn = entries.flatMap((entry, at) => {
-    const node = entryNode(entry, at, round, names, held);
+    const node = entryNode(entry, at, round, names);
     return node === null ? [] : [{ entry, at, node }];
   });
   return (
@@ -130,22 +144,19 @@ export function ItemHistory({
   );
 }
 
-const entryNode = (
-  entry: ItemTalkEntry,
-  at: number,
-  round: AgendaRound,
-  names: ReadonlyMap<string, FerretName>,
-  held: boolean,
-) => {
+/** A ferret by the name the machine knows it by: one that ended and is gone stands by its raw id, which says nothing to a reader, so it is "The ferret". */
+const whoOf = (by: string, names: ReadonlyMap<string, FerretName>): string => names.get(by)?.callsign ?? 'The ferret';
+
+const entryNode = (entry: ItemTalkEntry, at: number, round: AgendaRound, names: ReadonlyMap<string, FerretName>) => {
   if (entry.kind === 'not-kept')
     return (
       <p className="fy-item-talk__note" data-item-talk-not-kept="">
-        The answer was not kept.
+        {entry.by === undefined ? 'The answer was not kept.' : `${whoOf(entry.by, names)}’s answer was not kept.`}
       </p>
     );
   if (entry.kind === 'answer') {
     const when = Number.isNaN(new Date(entry.at).getTime()) ? undefined : pacificMoment(entry.at);
-    const who = names.get(entry.by)?.callsign ?? entry.by;
+    const who = whoOf(entry.by, names);
     return (
       <section aria-label={who} className="fy-item-talk__ferret" data-item-talk-ferret="">
         <p className="fy-item-talk__head">
@@ -157,8 +168,15 @@ const entryNode = (
     );
   }
   const each = answeredOf(round.agenda.rounds, entry.round);
-  if (each === undefined) return null;
-  if (held)
+  if (each === undefined) {
+    // A round that is not among the item's (cut, or an older program wrote it) is said, never left out without a word. A round he put away is no answer.
+    return entry.round > round.agenda.rounds.length ? (
+      <p className="fy-item-talk__note" data-item-talk-not-kept="">
+        Your answer was not kept.
+      </p>
+    ) : null;
+  }
+  if (heldWords(round, entry))
     return (
       <section aria-label="Your answer" className="fy-your-answer" data-ask-given="" data-ask-part="yours" data-held="">
         <div className="fy-your-answer__head">

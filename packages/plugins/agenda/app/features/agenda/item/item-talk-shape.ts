@@ -9,7 +9,7 @@ export const AGENDA_TALK = 'GET /v1/agendas/:id/talk';
 
 export type ItemTalkEntry =
   /** The owner's answer of that round (1-based): drawn with `YourAnswer`, from the round the item carries. */
-  | { readonly kind: 'reply'; readonly round: number }
+  | { readonly kind: 'reply'; readonly round: number; readonly held?: true }
   /** What a ferret wrote after reply `round` (0: before the first reply). */
   | {
       readonly kind: 'answer';
@@ -19,7 +19,7 @@ export type ItemTalkEntry =
       readonly words: string;
     }
   /** The ferret's answer after that reply was not kept. */
-  | { readonly kind: 'not-kept'; readonly round: number };
+  | { readonly kind: 'not-kept'; readonly round: number; readonly by?: string };
 
 export interface ItemTalk {
   readonly entries: readonly ItemTalkEntry[];
@@ -42,9 +42,12 @@ export const parseTalk = (body: unknown): ItemTalk | undefined => {
     const entry = each as Record<string, unknown>;
     const round = count(entry.round);
     if (round === undefined) continue;
-    if (entry.kind === 'reply' && round >= 1) kept.push({ kind: 'reply', round });
-    else if (entry.kind === 'not-kept') kept.push({ kind: 'not-kept', round });
-    else if (entry.kind === 'answer') {
+    if (entry.kind === 'reply' && round >= 1)
+      kept.push(entry.held === true ? { kind: 'reply', round, held: true } : { kind: 'reply', round });
+    else if (entry.kind === 'not-kept') {
+      const by = text(entry.by);
+      kept.push(by === undefined ? { kind: 'not-kept', round } : { kind: 'not-kept', round, by });
+    } else if (entry.kind === 'answer') {
       const at = text(entry.at);
       const by = text(entry.by);
       const words = text(entry.words);
