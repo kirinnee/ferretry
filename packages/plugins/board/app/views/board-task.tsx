@@ -18,6 +18,7 @@
 
 import { taskFerretNamer } from '../lib/board-present.ts';
 import { formatTaskRef, type LaneCategory } from '../../contract/index.ts';
+import { taskNumberFacts } from '../lib/number-facts.ts';
 import { MessageSquarePlus } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { type BoardSegment, taskSegments, type FerretNames } from '../lib/board-present.ts';
@@ -107,7 +108,7 @@ export function BoardTask({
       >
         <span className="fy-board-card__head">
           <span className="fy-board-card__title">{task.title}</span>
-          <ItemNumber kind="task" text={formatTaskRef({ id: task.id })} />
+          <ItemNumber facts={taskNumberFacts(task, lane)} kind="task" text={formatTaskRef({ id: task.id })} within />
         </span>
         {task.loopNow === undefined ? null : (
           <span className="fy-board-card__now" data-now="">

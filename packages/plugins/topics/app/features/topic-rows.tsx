@@ -22,7 +22,7 @@ export function TopicRows({
             <TopicMark size={16} />
             <span className="fy-topics__head">
               <span className="fy-topics__title">{row.title}</span>
-              <ItemNumber kind="topic" text={topicReference(row.id)} />
+              <ItemNumber facts={{ stands: 'Open' }} kind="topic" text={topicReference(row.id)} within />
             </span>
             <span className="fy-topics__meta">{startedAgo(row.at, now ?? Date.now())}</span>
           </button>

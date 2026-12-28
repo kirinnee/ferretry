@@ -54,7 +54,12 @@ export function TopicCardList({
           <span className="fy-topic-card__head">
             <TopicMark size={16} />
             <span className="fy-topic-card__title">{card.title}</span>
-            <ItemNumber className="fy-topic-card__ref" kind="topic" text={topicReference(card.id)} />
+            <ItemNumber
+              facts={{ stands: 'Open', needsYou: card.waiting > 0 }}
+              kind="topic"
+              text={topicReference(card.id)}
+              within
+            />
           </span>
           {card.line === null ? null : (
             <span className="fy-topic-card__line" data-line={card.line.kind}>

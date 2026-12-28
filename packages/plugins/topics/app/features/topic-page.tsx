@@ -265,7 +265,11 @@ function ReadyTopic({
         <TitleLine onList={onList}>
           <div className="fy-topic__headline">
             <h1 className="fy-topic__title">{topic.topic.title}</h1>
-            <ItemNumber kind="topic" text={topicReference(id)} />
+            <ItemNumber
+              facts={{ stands: topic.state === 'archived' ? 'Archived' : 'Open' }}
+              kind="topic"
+              text={topicReference(id)}
+            />
           </div>
         </TitleLine>
         <div className="fy-topic__meta">

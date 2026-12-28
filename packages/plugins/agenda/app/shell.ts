@@ -23,6 +23,7 @@ export {
   pageLines,
   GroupArrow,
   ItemNumber,
+  type ItemNumberFacts,
   type ItemNumberKind,
   PageGroupList,
   PageTabs,

@@ -5,6 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 import { type ProseTerm, WorkProse } from '@ferretry/app';
 import { ItemNumber, Loading, TextLink } from '@ferretry/app/ui';
@@ -250,7 +251,13 @@ export function ChildrenList({
       {lines.map(({ task, laneName }) => (
         <li key={task.id}>
           <button className="fy-board-detail__link" onClick={() => onOpen(task.id)} type="button">
-            {task.title} <ItemNumber kind="task" text={formatTaskRef({ id: task.id })} />
+            {task.title}{' '}
+            <ItemNumber
+              facts={taskNumberFacts(task, laneName)}
+              kind="task"
+              text={formatTaskRef({ id: task.id })}
+              within
+            />
           </button>
           <span className="fy-board-detail__quiet">
             {' '}

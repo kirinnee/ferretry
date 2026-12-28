@@ -10,6 +10,7 @@ import { ItemNumber, PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } f
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import { taskNumberFacts } from '../../lib/number-facts.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
 import { useDesignAsked } from '../../hooks/use-doc-place.ts';
@@ -87,7 +88,13 @@ function TaskHead({
     <header className="fy-board-detail__head" data-section="header">
       <div className="fy-board-detail__headline">
         <h2 className="fy-board-detail__title">
-          {task.title} <ItemNumber className="fy-board-detail__id" kind="task" text={formatTaskRef({ id: task.id })} />
+          {task.title}{' '}
+          <ItemNumber
+            className="fy-board-detail__id"
+            facts={taskNumberFacts(task)}
+            kind="task"
+            text={formatTaskRef({ id: task.id })}
+          />
         </h2>
         <div className="fy-board-detail__tools">
           <button

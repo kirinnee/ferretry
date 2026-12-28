@@ -69,6 +69,7 @@ import {
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
+import { askNumberFacts } from '../../lib/number-facts.ts';
 import { answerEnd, answerTone, askReference, topicReference } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
@@ -1562,7 +1563,7 @@ export function AskPage({
           number={
             subject.type === 'topic'
               ? { kind: 'topic', text: topicReference(subject.id) }
-              : { kind: 'ask', text: askReference(subject.id) }
+              : { kind: 'ask', text: askReference(subject.id), facts: askNumberFacts(subject) }
           }
           onClose={onBack}
           title={title}
