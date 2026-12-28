@@ -5,15 +5,24 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 const ledger = ledgerNames(
-  'id\tkind\nboard:answers.json\tfile\nboard:boards/*.json\tfile\nasks:asks.sqlite#ask_objects.x\tcolumn\n',
+  'id\tkind\nboard:answers.json\tfile\nboard:boards/*.json\tfile\nupdates:update/latest.json\tfile\nasks:asks.sqlite#ask_objects.x\tcolumn\n',
 );
 const at = (path: string) => [{ path, file: 'packages/x.ts' }];
 
 describe('a file kept under state/ is a ledger row or an allowed line with its reason', () => {
-  test('a file the ledger names is green, whichever folder spells it', () => {
+  test('a file the ledger names is green at ITS place: plugin and path', () => {
     expect(judge(at('state/board/answers.json'), ledger, new Map())).toEqual([]);
     expect(judge(at('state/board/cards/x.json'), ledger, new Map())).toHaveLength(1);
     expect(judge(at('state/board/boards/*.json'), ledger, new Map())).toEqual([]);
+    expect(judge(at('state/board/boards/${id}.json'), ledger, new Map())).toEqual([]);
+    expect(judge(at('state/update/latest.json'), ledger, new Map())).toEqual([]);
+  });
+
+  test('a NEW file with the name of a known one in the wrong folder is red: the name alone makes nothing known', () => {
+    const found = judge(at('state/kernel/answers.json'), ledger, new Map());
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('state/kernel/answers.json (spelled in packages/x.ts)');
+    expect(judge(at('state/board/boards/deep/x.json'), ledger, new Map())).toHaveLength(1);
   });
 
   test('a new file with neither a record nor a line is red, with the place that spells it', () => {

@@ -24,18 +24,24 @@ export interface Spelled {
   readonly file: string;
 }
 
-/** The ledger's file names: `plugin:name` ids (the part after the first colon, before any `#`), and their last segments. */
-export const ledgerNames = (
-  tsv: string,
-): { readonly full: ReadonlySet<string>; readonly last: ReadonlySet<string> } => {
-  const names = tsv
+/**
+ * The ledger's file places as patterns over the WHOLE path. An id is `<plugin>:<name>`; the file lies at `state/<plugin>/<name>`, or at
+ * `state/<name>` when the name already carries its folder (`updates:update/latest.json` is `state/update/latest.json`). A `*` in an id
+ * is one path piece. The PLUGIN is part of the place: `board:answers.json` does not make `state/kernel/answers.json` known.
+ */
+export const ledgerNames = (tsv: string): readonly RegExp[] =>
+  tsv
     .split('\n')
     .slice(1)
     .map(line => (line.split('\t')[0] ?? '').split('#')[0] ?? '')
     .filter(id => id.includes(':'))
-    .map(id => id.split(':').slice(1).join(':'));
-  return { full: new Set(names), last: new Set(names.map(name => name.split('/').pop() ?? name)) };
-};
+    .flatMap(id => {
+      const [plugin = '', ...rest] = id.split(':');
+      const name = rest.join(':');
+      const source = (path: string): RegExp =>
+        new RegExp(`^${path.replace(/[.+?^$()|[\]\\{}]/gu, '\\$&').replace(/\*/gu, '[^/]+')}$`, 'u');
+      return [source(`state/${plugin}/${name}`), ...(name.includes('/') ? [source(`state/${name}`)] : [])];
+    });
 
 export const allowedOf = (text: string): ReadonlyMap<string, string> =>
   new Map(
@@ -51,17 +57,16 @@ export const allowedOf = (text: string): ReadonlyMap<string, string> =>
 /** Pure: the findings, one sentence each. */
 export const judge = (
   spelled: readonly Spelled[],
-  ledger: { readonly full: ReadonlySet<string>; readonly last: ReadonlySet<string> },
+  ledger: readonly RegExp[],
   allowed: ReadonlyMap<string, string>,
 ): readonly string[] => {
   const found: string[] = [];
   const paths = new Map<string, string>();
   for (const each of spelled) if (!paths.has(each.path)) paths.set(each.path, each.file);
   for (const [path, file] of paths) {
-    const inside = path.replace(/^state\//u, '');
-    const rest = inside.split('/').slice(1).join('/') || inside;
-    const known = ledger.full.has(rest) || ledger.full.has(inside) || ledger.last.has(rest.split('/').pop() ?? rest);
-    if (known) continue;
+    // A text with a variable or a star in it stands for one path piece there.
+    const place = path.replace(/\$\{[^}]*\}/gu, 'x').replace(/\*/gu, 'x');
+    if (ledger.some(each => each.test(place))) continue;
     const reason = allowed.get(path);
     if (reason === undefined)
       found.push(

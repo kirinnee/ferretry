@@ -11,3 +11,7 @@ state/vault/holds.jsonl	the vault's journal of holds, the vault's own line form;
 state/vault/vault.json	the sealed store itself (spine D16): bytes under the vault key, no JSON schema
 state/kernel/plugins-accepted.json	the last enabled set the daemon accepted, a kernel form with its own reader; a schema record is owed (24)
 state/kernel/identity.json	the daemon identity (an Ed25519 key, 0600): a secret, its own form
+state/chatgpt-signin/tokens.json	the refresh and ID tokens, this plugin's OWN sealed document under the vault key: a secret, no JSON schema
+state/git-accounts/tokens.json	the OAuth tokens of the git accounts, sealed (0600, the vault key): a secret, no JSON schema
+state/tunnel.json	named in a comment as the file a held tunnel forgets once the signed release is in; the kept form is connections:tunnel.json in the ledger
+state/board/cards/*.json	named in a comment as a stored name that never comes through the words helper; the board's own files are board:boards/*.json in the ledger
