@@ -1883,7 +1883,7 @@ describe('c58-16 an explicit retry types a send again only when the daemon prove
 
     expect(await api().retrySend(F1, 's-none')).toMatchObject({
       ok: false,
-      error: { code: 'send_refused', message: expect.stringContaining('has no send s-none') },
+      error: { code: 'send_refused', message: expect.stringContaining('this ferret has no such message') },
     });
     expect(await api().retrySend(F1, 's-seen')).toMatchObject({
       ok: false,
