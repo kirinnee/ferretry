@@ -42,6 +42,9 @@ const MAKERS_WITHOUT_OPENCODE_KEY: ReadonlySet<string> = new Set([
   'fireworks',
   'novita',
   'synthetic',
+  'together',
+  'deepinfra',
+  'friendli',
 ]);
 
 /**
