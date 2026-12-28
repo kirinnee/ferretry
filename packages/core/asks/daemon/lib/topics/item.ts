@@ -6,12 +6,18 @@ import {
   type ItemDocument,
   type ItemFact,
   type ItemPage,
+  MAX_NOW,
+  aboutLine,
   MAX_PART,
   NOT_NEEDED,
   itemOfRead,
+  itemWords,
+  needOf,
+  paragraphs,
 } from '../../../contract/v2/index.ts';
 import type { AgendaRound } from '../../../contract/v2/index.ts';
 import type { Compared } from '../unchanged.ts';
+import { clipAtWord } from './clip-at-word.ts';
 
 /** The request id the TOPIC of a `newTopic` item is made under: derived from the item's own, so one request makes both and a repeat finds the topic. */
 export const itemTopicRequestId = (requestId: string): string =>
@@ -24,13 +30,14 @@ export const optionsOf = (action: AgendaAction): readonly unknown[] | undefined 
 const ownText = (item: Omit<ItemDocument, 'urgency' | 'newTopic'>) =>
   item.tabs === NOT_NEEDED ? [] : item.tabs.flatMap(tab => ('body' in tab ? [{ name: tab.id, body: tab.body }] : []));
 
+/** The lines over the tabs as one text, a line each. */
+export const overviewText = (item: Pick<ItemDocument, 'overview'>): string =>
+  item.overview.map(({ label, text }) => `${label}: ${text}`).join('\n');
+
 /** What is compared of an item written as a file: a part left out is never compared and never named. */
 export const comparedOfItem = (item: Omit<ItemDocument, 'urgency' | 'newTopic'>): Compared => ({
-  premise: item.about === NOT_NEEDED ? undefined : item.about,
-  whereWeAre: item.where === NOT_NEEDED ? undefined : item.where,
-  context: item.need === NOT_NEEDED ? undefined : item.need,
-  basis: item.basis === NOT_NEEDED ? undefined : item.basis,
-  around: item.context === NOT_NEEDED ? undefined : item.context,
+  premise: overviewText(item),
+  whereWeAre: item.now,
   recommendation: item.why,
   options: item.options?.map(option => ({ label: option.label, detail: option.detail })),
   fields: item.steps ?? item.fields ?? item.sections?.filter(section => section.field !== undefined),
@@ -65,61 +72,54 @@ export function comparedOfStored(
 }
 
 const TO_COMPARED: Readonly<Record<string, string>> = {
-  about: 'premise',
-  where: 'whereWeAre',
-  need: 'context',
-  context: 'around',
+  overview: 'premise',
+  now: 'whereWeAre',
   steps: 'fields',
   sections: 'fields',
   recommended: 'recommendation',
 };
 
-/** An item's own name for a part, as the compare knows it (`about` is the premise, `where` is whereWeAre, `need` is the context, `context` is around). */
+/** An item's own name for a part, as the compare knows it (`overview` is the premise, `now` is whereWeAre). */
 export const toCompared = (name: string): string => TO_COMPARED[name] ?? name;
 
 /** The compare's sentence said back in the item's words. */
 export const inItemWords = (sentence: string, fieldsName: 'fields' | 'steps' | 'sections' = 'fields'): string =>
   sentence
-    .replace(/(?<!tab:)\bpremise\b/gu, 'about')
-    .replace(/(?<!tab:)\bwhereWeAre\b/gu, 'where')
-    .replace(/(?<!tab:)\bcontext\b/gu, 'need')
-    .replace(/(?<!tab:)\baround\b/gu, 'context')
+    .replace(/(?<!tab:)\bpremise\b/gu, 'overview')
+    .replace(/(?<!tab:)\bwhereWeAre\b/gu, 'now')
     .replace(/(?<!tab:)\brecommendation\b/gu, 'recommended')
     .replace(/(?<!tab:)\bfields\b/gu, fieldsName);
 
 type Written = Omit<ItemDocument, 'urgency' | 'newTopic'>;
 
-/** An agenda written before items had a page, as one: what does not fit a part stands whole in a tab. */
+/** An agenda written before items had a page, as one: what does not fit the first tab stands whole in a tab of its own. */
 const asItem = (read: AgendaRead): Written => {
   const { title, premise, whereWeAre, context, links } = read.agenda;
-  const long = [premise, whereWeAre].filter(words => words.length > MAX_PART);
-  const body = [...long, ...(context === '' ? [] : [context])].join('\n\n');
+  const { overview, now } = itemWords({ premise, whereWeAre, context });
+  const fits = now.length <= MAX_NOW;
   return {
-    ...{ topic: read.topic, title, type: 'got-it', need: NOT_NEEDED, after: 'Nothing more.', links },
-    about: premise.length > MAX_PART ? NOT_NEEDED : premise,
-    where: whereWeAre.length > MAX_PART ? NOT_NEEDED : whereWeAre,
-    tabs: body === '' ? NOT_NEEDED : [{ id: 'more', title: 'More', body }],
+    ...{ topic: read.topic, title, type: 'got-it', after: 'Nothing more.', links },
+    overview: overview.length === 0 ? [aboutLine(title)] : [...overview],
+    now: fits ? now : clipAtWord(now, MAX_PART, '…'),
+    tabs: fits ? NOT_NEEDED : [{ id: 'more', title: 'More', body: now }],
   };
 };
 
-/** `words` with `line` before them; `undefined` when a part cannot hold both. */
-const before = (line: string, words: string): string | undefined => {
-  const both = words === NOT_NEEDED ? line : `${line} ${words}`;
-  return both.length > MAX_PART ? undefined : both;
+/** The words without the sentence for the press that is gone now ("Look at the page. Press Got it."). */
+const withoutGotIt = (now: string): string => {
+  const parts = [...paragraphs(now)];
+  const last = parts.pop();
+  if (last === undefined || needOf(now) === undefined) return now;
+  const kept = last
+    .split(/(?<=[.!?])\s+/u)
+    .filter(sentence => !/\bgot it\b/iu.test(sentence))
+    .join(' ');
+  return [...parts, ...(kept === '' ? [] : [kept])].join('\n\n');
 };
 
-/** What a Got it still asked for besides the press that is gone now ("Look at the page. Press Got it."). */
-const withoutGotIt = (need: string): string =>
-  need === NOT_NEEDED
-    ? ''
-    : need
-        .split(/(?<=[.!?])\s+/u)
-        .filter(sentence => !/\bgot it\b/iu.test(sentence))
-        .join(' ');
-
 /**
- * An item with a fact the program knows (`AsksApiV2.addFact`): the line first, in "where" or, when that is full, in "need"; and a Got it asks for the offer.
- * What the ferret told is never cut; its Got it sentence and its `after` give way to the question. `undefined`: it is closed, being answered, a Request, answered with more than a Got it, or has no room.
+ * An item with a fact the program knows (`AsksApiV2.addFact`): the line first in "Now", and a Got it asks for the offer in its last paragraph. What the ferret
+ * told is never cut; its Got it sentence and its `after` give way to the question. `undefined`: it is closed, being answered, a Request, answered with more than a Got it, or has no room for it.
  */
 export function itemWithFact(read: AgendaRead, fact: ItemFact): Written | undefined {
   const { line } = fact;
@@ -131,22 +131,13 @@ export function itemWithFact(read: AgendaRead, fact: ItemFact): Written | undefi
   if (offer === undefined && (line === undefined || read.state === 'answered')) return undefined;
   const item =
     read.page === undefined ? asItem(read) : itemOfRead({ topic: read.topic, agenda: read.agenda, page: read.page });
-  let { where, need } = item;
-  if (offer !== undefined) {
-    const kept = `${offer.need} ${withoutGotIt(need)}`.trim();
-    if (kept.length > MAX_PART) return undefined;
-    need = kept;
-  }
-  if (line !== undefined) {
-    const first = before(line, where);
-    const second = first === undefined ? before(line, need) : undefined;
-    if (first === undefined && second === undefined) return undefined;
-    where = first ?? where;
-    need = second ?? need;
-  }
-  if (offer === undefined) return { ...item, where, need };
+  const now = [line, offer === undefined ? item.now : withoutGotIt(item.now), offer?.need]
+    .filter(part => part !== undefined && part !== '')
+    .join('\n\n');
+  if (now.length > MAX_NOW) return undefined;
+  if (offer === undefined) return { ...item, now };
   return {
-    ...{ ...item, where, need, type: 'choice', why: offer.why, after: offer.after },
+    ...{ ...item, now, type: 'choice', why: offer.why, after: offer.after },
     options: offer.options.map(option => ({ ...option })),
     recommended: offer.options[0]?.label,
   };

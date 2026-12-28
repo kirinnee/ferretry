@@ -1,9 +1,19 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { topicReference } from '../snapshot/ask-reference.ts';
+import { COMMIT_LABEL } from './commit-press.ts';
 import { AskIdSchema } from './ids.ts';
 import { MAX_CONTEXT, MAX_OPTION, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
+import {
+  aboutLine,
+  MAX_OVERVIEW_LABEL,
+  MAX_OVERVIEW_LINES,
+  MAX_OVERVIEW_TEXT,
+  itemWords,
+  needOf,
+  paragraphs,
+} from './item-words.ts';
 import {
   type AgendaAction,
   type AgendaBody,
@@ -27,10 +37,10 @@ import {
 
 /** The word a ferret writes for a part that is not useful this time. It is never stored as his text and no app prints it. */
 export const NOT_NEEDED = 'not-needed';
-/** The longest `about`, `where` or `need`: past it the words belong in a tab. Characters, not sentences ("5.0" and file names break a sentence count). */
+/** The longest result the program writes into `now` by itself: past it the words stand whole in a tab. */
 export const MAX_PART = 320;
-/** The longest `context`: two or three short sentences for somebody who knows nothing of it, with room for a file from before. */
-export const MAX_ITEM_CONTEXT = 600;
+/** The longest `now`: about 80 words (`daemon/lib/topics/first-tab-words.ts`), with room for the owner's words quoted in it. */
+export const MAX_NOW = 2_400;
 export const MAX_ITEM_TABS = 8;
 export const MAX_ITEM_TAB_BODY = 20_000;
 export const MAX_ITEM_STEPS = 12;
@@ -57,26 +67,18 @@ const oneLine = (max: number) =>
 
 const prose = (max: number) => z.string().trim().min(1).max(max).refine(storableText, UNSTORABLE_TEXT_MESSAGE);
 
-/** What to write into a part. An item that asks may not say `not-needed` for its context, so that word is not offered there. */
-const howMuch = (name: string): string =>
-  name === 'context' ? 'write 2 to 3 short sentences' : `write 1 to 3 sentences, or the word ${NOT_NEEDED}`;
+/** The parts an item had before `overview` and `now`: a file that still has one is told where its words go. */
+const GONE_PARTS = ['about', 'context', 'around', 'where', 'need', 'basis', 'idea'] as const;
+const WHERE_THEY_GO =
+  'an item has `overview` and `now` instead: overview is 1 to 3 lines like {label: "You wanted", text: "Open in under 2 seconds"}, now is one text whose last paragraph says what they do (`fy agenda guide`)';
 
-/** `about`, `where`, `need`, `basis`, `context`: 1 to 320 characters (`context`: 600) or the word; each refusal names the field and the word to write. */
-const part = (name: 'about' | 'where' | 'need' | 'basis' | 'context', max = MAX_PART) =>
-  z
-    .string({ error: () => `${name} is missing: ${howMuch(name)}` })
-    .trim()
-    .superRefine((value, context) => {
-      if (value === NOT_NEEDED) return;
-      if (value.length === 0)
-        context.addIssue({
-          code: 'custom',
-          message: `${name} is empty: ${howMuch(name)}`,
-        });
-      else if (value.length > max)
-        context.addIssue({ code: 'custom', message: `${name} is over ${max} characters: put it in a tab` });
-      else if (!storableText(value)) context.addIssue({ code: 'custom', message: UNSTORABLE_TEXT_MESSAGE });
-    });
+const OverviewLineSchema = z.strictObject(
+  {
+    label: oneLine(MAX_OVERVIEW_LABEL),
+    text: oneLine(MAX_OVERVIEW_TEXT),
+  },
+  { error: 'a line of overview is {label, text}' },
+);
 
 const TabIdSchema = z.string().regex(SLUG, 'a tab id is lowercase letters, digits and - (up to 40)');
 
@@ -149,19 +151,18 @@ const ItemShape = {
   newTopic: oneLine(MAX_TITLE).optional(),
   title: oneLine(MAX_TITLE),
   type: ItemTypeSchema,
-  /** What the owner wanted ("What you wanted"), or with `idea` the ferret's own idea. */
-  about: part('about'),
-  /** What this rests on ("Based on"), written only when it says something. */
-  basis: part('basis').optional(),
-  /**
-   * "Context": what somebody who knows nothing of it has to know first. A ferret's item that asks is refused without it
-   * (`daemon/lib/topics/context-needed.ts`). It is stored as `page.around`, and a file may still call it `around`.
-   */
-  context: part('context', MAX_ITEM_CONTEXT).optional(),
-  /** The owner did not ask for this: it is the ferret's own idea. A fact, so no reader guesses it from how `about` begins. */
-  idea: z.literal(true, { error: 'idea is true (your own idea), or left out (they asked for it)' }).optional(),
-  where: part('where'),
-  need: part('need'),
+  /** The lines over the tabs: what the ferret picks of what they wanted, where it stands, what it is. */
+  overview: z
+    .array(OverviewLineSchema, { error: `overview is 1 to ${MAX_OVERVIEW_LINES} lines of {label, text}` })
+    .min(1, `overview is empty: write 1 to ${MAX_OVERVIEW_LINES} lines of {label, text}`)
+    .max(MAX_OVERVIEW_LINES, `overview has at most ${MAX_OVERVIEW_LINES} lines: pick the ones that count`),
+  /** The first tab: one text for somebody who knows nothing of it. Its last paragraph says what they do. */
+  now: z
+    .string({ error: 'now is missing: write what it is, how it stands, and in the last paragraph what they do' })
+    .trim()
+    .min(1, 'now is empty: write what it is, how it stands, and in the last paragraph what they do')
+    .max(MAX_NOW, `now is over ${MAX_NOW} characters: put the rest in a tab`)
+    .refine(storableText, UNSTORABLE_TEXT_MESSAGE),
   tabs: z.union(
     [
       z.literal(NOT_NEEDED),
@@ -193,7 +194,7 @@ const ItemShape = {
   urgency: z.number().int().min(0).max(3).optional(),
 } as const;
 
-/** What `part` left out, in the order a page names them. */
+/** The parts an item stored before could leave out; now only `tabs` can. */
 export const LEFT_OUT_PARTS = ['about', 'where', 'need', 'tabs'] as const;
 export type LeftOut = (typeof LEFT_OUT_PARTS)[number];
 
@@ -214,8 +215,16 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
   const problems: (readonly [string, string])[] = [];
   const both = item.topic !== undefined && item.newTopic !== undefined;
   if (both) problems.push(['newTopic', 'name `topic: T12` or `newTopic: "<title>"`, not both']);
-  if (item.about === NOT_NEEDED && item.where === NOT_NEEDED && item.need === NOT_NEEDED)
-    problems.push(['about', `about, where and need are all ${NOT_NEEDED}: say at least one`]);
+  const labels = item.overview.map(line => line.label.toLowerCase());
+  if (new Set(labels).size !== labels.length) problems.push(['overview', 'each line of overview has its own label']);
+  // An item that asks says first what it is about, and then, in words of its own, what they do.
+  if (item.type !== 'got-it' && !item.options?.some(option => option.label === COMMIT_LABEL)) {
+    const parts = paragraphs(item.now);
+    if (parts.length < 2)
+      problems.push(['now', 'now has one paragraph: say first what this is and how it stands, then an empty line, then what they do']);
+    else if (needOf(item.now) === undefined)
+      problems.push(['now', 'now ends in a list, a quote or a drawing: end it with one plain sentence that says what they do']);
+  }
   const owned = TYPE_OWNS[item.type];
   for (const key of ['options', 'steps', 'fields', 'sections'] as const) {
     const has = item[key] !== undefined;
@@ -274,18 +283,18 @@ const TICKS_REFUSAL = 'ticks are his: a file never carries them (they are printe
 
 export const ItemDocumentSchema = z
   .custom<Record<string, unknown>>(value => typeof value === 'object' && value !== null && !Array.isArray(value), {
-    error: 'an item is a file of keys: topic, title, type, about, where, need, tabs, after …',
+    error: 'an item is a file of keys: topic, title, type, overview, now, tabs, after …',
   })
   .superRefine((value, context) => {
     if ('ticks' in value) context.addIssue({ code: 'custom', path: ['ticks'], message: TICKS_REFUSAL });
-    if ('around' in value && 'context' in value)
+    const gone = GONE_PARTS.filter(name => name in value);
+    if (gone.length > 0)
       context.addIssue({
         code: 'custom',
-        path: ['context'],
-        message: 'context and around are the same part: write only context',
+        path: [gone[0] as string],
+        message: `${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone: ${WHERE_THEY_GO}`,
       });
   })
-  .transform(({ around, ...item }) => (around === undefined ? item : { ...item, context: around }))
   .pipe(ItemBaseSchema)
   .superRefine((item, context) => {
     const problems = itemProblems(item);
@@ -333,10 +342,11 @@ export type PageTicks = z.infer<typeof PageTicksSchema>;
 export const ItemPageBodySchema = z.strictObject({
   v: z.literal(1),
   type: ItemTypeSchema,
-  /** The words of `need`, verbatim (the plain version holds them inside Markdown). Absent when `need` is left out. */
-  need: z.string().optional(),
+  /** The lines over the tabs. With them `whereWeAre` holds the whole of `now`; without them the item is one of before (`itemWords` reads both). */
+  overview: z.array(z.strictObject({ label: z.string(), text: z.string() })).optional(),
   leftOut: z.array(z.enum(LEFT_OUT_PARTS)),
-  /** `basis`, `context` (stored as `around`) and `idea` as the item says them; a part not written has no key here (never named in `leftOut`, which older builds read). */
+  /** Only on an item stored before: the parts `now` took the place of. */
+  need: z.string().optional(),
   basis: z.string().optional(),
   around: z.string().optional(),
   idea: z.literal(true).optional(),
@@ -402,15 +412,9 @@ const sectionField = (section: ItemSection) => {
   };
 };
 
-/** Whether an optional part says something: written, and not the word for "of no use now". */
-const said = (words: string | undefined): words is string => words !== undefined && words !== NOT_NEEDED;
-
-/** The Markdown of the plain version's `context`: everything he must be able to read after going back, in one fixed order. */
+/** The Markdown of the plain version's `context`: what an older build must be able to show beside `now`, in one fixed order. */
 export function plainContext(item: ItemDocument, projection: ProjectionContext): string {
   const blocks: string[] = [];
-  if (item.need !== NOT_NEEDED) blocks.push(`**What I need from you:** ${item.need}`);
-  if (said(item.basis)) blocks.push(`**Based on:** ${item.basis}`);
-  if (said(item.context)) blocks.push(`**Context:** ${item.context}`);
   if (item.steps !== undefined)
     blocks.push(
       [
@@ -514,30 +518,22 @@ const firstLine = (text: string, max: number): string => {
 
 /**
  * THE ONE PROJECTION (pure and total): the plain version of an item that the build before this one reads, answers and rewrites, and the
- * page the new app reads. Total means every item that passes {@link ItemDocumentSchema} projects, and always to words: a part left out
- * is the words of `need`, else the title, and the page's `leftOut` names it.
+ * page the new app reads. Total means every item that passes {@link ItemDocumentSchema} projects: the first line over the tabs is its premise (what a list shows), `now` stands whole where it stood.
  */
 export function projectItem(item: ItemDocument, projection: ProjectionContext): Projection {
-  const stand = item.need !== NOT_NEEDED ? item.need : item.title;
-  const leftOut = LEFT_OUT_PARTS.filter(name =>
-    name === 'tabs' ? item.tabs === NOT_NEEDED : item[name] === NOT_NEEDED,
-  );
   const steps = item.steps;
   const sections = item.sections;
   return {
-    premise: item.about !== NOT_NEEDED ? item.about : stand,
-    whereWeAre: item.where !== NOT_NEEDED ? item.where : stand,
+    premise: item.overview[0]?.text ?? item.title,
+    whereWeAre: item.now,
     context: plainContext(item, projection),
     rounds: [{ action: actionOf(item), after: item.after }],
     links: item.links,
     page: {
       v: 1,
       type: item.type,
-      ...(item.need === NOT_NEEDED ? {} : { need: item.need }),
-      ...(said(item.basis) ? { basis: item.basis } : {}),
-      ...(said(item.context) ? { around: item.context } : {}),
-      ...(item.idea === undefined ? {} : { idea: item.idea }),
-      leftOut,
+      overview: item.overview,
+      leftOut: item.tabs === NOT_NEEDED ? ['tabs'] : [],
       tabs: item.tabs === NOT_NEEDED ? [] : item.tabs.map(tab => storedTab(tab)),
       ...(steps === undefined ? {} : { steps }),
       ...(sections === undefined ? {} : { sections }),
@@ -561,18 +557,15 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
   const { agenda, page } = read;
   const round = agenda.rounds.at(-1) as AgendaRoundWrite;
   const action = round.action;
-  const out = (name: 'about' | 'where' | 'need'): boolean => page.leftOut.includes(name);
+  // An item of before is printed in today's two parts, so its ferret goes on with a file that is taken back.
+  const { overview, now } = itemWords({ premise: agenda.premise, whereWeAre: agenda.whereWeAre, page });
   const choice = action.type === 'choice' ? action : undefined;
   return {
     ...(read.topic === read.id ? {} : { topic: read.topic as never }),
     title: agenda.title,
     type: page.type,
-    about: out('about') ? NOT_NEEDED : agenda.premise,
-    ...(page.idea === undefined ? {} : { idea: page.idea }),
-    ...(page.basis === undefined ? {} : { basis: page.basis }),
-    ...(page.around === undefined ? {} : { context: page.around }),
-    where: out('where') ? NOT_NEEDED : agenda.whereWeAre,
-    need: page.need ?? NOT_NEEDED,
+    overview: overview.length === 0 ? [aboutLine(agenda.title)] : [...overview],
+    now: now === '' ? agenda.title : now,
     tabs: page.leftOut.includes('tabs') ? NOT_NEEDED : page.tabs.map(tab => itemTab(tab)),
     ...(page.type === 'choice' && choice !== undefined
       ? {
@@ -639,16 +632,15 @@ export interface TickResult {
 export const NOTHING_FOLLOWS = 'Nothing follows.';
 
 /**
- * EVERY PART MAY BE NULL: `null` is the word `not-needed` for `about`, `where`, `need` and `tabs`, no part for `basis` and `context`, and "nothing follows" for
- * `after` (which stays stored as words, so an older reader still reads the item). `after: not-needed` says the same. A null part is not drawn; an item stored before reads as it did.
+ * What may be null: `tabs` (the word `not-needed`) and `after` ("nothing follows", stored as words). `after: not-needed` says the same. The command and the
+ * daemon both ask this first, so a file the guide teaches is never refused by one of them.
  */
 export function nullsAsWords(value: unknown): unknown {
   if (typeof value !== 'object' || value === null || !('item' in value)) return value;
   const item = (value as { readonly item: unknown }).item;
   if (typeof item !== 'object' || item === null) return value;
   const next: Record<string, unknown> = { ...(item as Record<string, unknown>) };
-  for (const key of ['about', 'where', 'need', 'tabs'] as const) if (next[key] === null) next[key] = NOT_NEEDED;
-  for (const key of ['basis', 'context'] as const) if (next[key] === null) delete next[key];
+  if (next.tabs === null) next.tabs = NOT_NEEDED;
   if (next.after === null || next.after === NOT_NEEDED) next.after = NOTHING_FOLLOWS;
   return { ...(value as Record<string, unknown>), item: next };
 }
