@@ -19,7 +19,7 @@
 }
 
 /* THE THREE RINGS (app/src/compose/rings.tsx): 16px, stroke 2.4, track --border-strong, arc --accent, amber from 70 %, red from 90 %.
-   Big screen: ring, word, number ("5h 34%"). Phone: ring and the short word (5h, 1w, ctx). */
+   Big screen and phone: ring, word, number ("5h 34%", "1w 68%"; the phone says ctx for context). No usage data at all: no window rings. */
 .fy-rings {
   align-items: center;
   display: inline-flex;
@@ -69,29 +69,29 @@
 .fy-ring__word--short {
   display: none;
 }
-.fy-composer[data-composer-layout='phone'] .fy-ring__word--long,
-.fy-composer[data-composer-layout='phone'] .fy-ring__number {
+.fy-composer[data-composer-layout='phone'] .fy-ring__word--long {
   display: none;
 }
 .fy-composer[data-composer-layout='phone'] .fy-ring__word--short {
   display: inline;
 }
-/* UNDER 380 PX OF ROW (the row's container, `fy-composer-actions` in chat.css; never the window): the ring alone, 16 px in a 28 px key, three of them 84 px
-   instead of 148. Colour and arc say it, a press opens the sheet with the numbers, and the spoken name keeps "5h 12%". Gaps are 4 px, so the finger
-   areas (key + 4 px) touch and never lie over each other. */
+/* TIGHT ROWS (the row's container, `fy-composer-actions` in chat.css; never the window): the words "5h 3%" and "1w 68%" always stand (Kirin asked for them), only the
+   ring gives way: under 380 px of row the gaps close to 4 px, under 330 px the little ring is left out and the words keep the tone's colour. The model's name is
+   what is cut first (chat.css), so a 100 % and a long name still fit. The press area stays the word's own. */
 @container fy-composer-actions (max-width: 379.98px) {
-  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring {
-    justify-content: center;
-    min-width: 28px;
-  }
-  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring .fy-ring__word--short {
-    display: none;
-  }
-  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring::after {
-    width: calc(100% + 4px);
-  }
   .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-rings {
     gap: 4px;
+  }
+}
+@container fy-composer-actions (max-width: 329.98px) {
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring .fy-ring__mark {
+    display: none;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring[data-tone='warn'] {
+    color: var(--warn);
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-ring[data-tone='err'] {
+    color: var(--err);
   }
 }
 .fy-ring__alert {
