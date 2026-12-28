@@ -5,7 +5,7 @@
  * jobs, each cut with an ellipsis, then "+N more" (a link to the PR's CI tab); the whole strip has a height cap and scrolls
  * inside it, so a red main never pushes the conversation or the composer off a phone.
  */
-import { hasSidePanelListener, requestSidePanel, useFerretWorkspace, useScreenHref } from '@ferretry/app';
+import { useScreenHref } from '@ferretry/app';
 import { Badge, RouteLink } from '@ferretry/app/ui';
 import type { BadgeTone } from '@ferretry/app/ui';
 import { GitPullRequest } from 'lucide-react';
@@ -14,7 +14,8 @@ import type { CiState, FerretPull } from '../../../contract/index.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { CiStatus } from '../../../contract/wire.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
-import { setOpenPull } from '../project-side/open-pr.ts';
+import { pageOfThing } from '../../lib/open-thing.ts';
+import type { PullThing } from '../../lib/thing.ts';
 import { CI_ROW_WORDS } from '../list/model.ts';
 import { REVIEW_WORDS } from '../pr-page/format.ts';
 
@@ -49,49 +50,38 @@ export interface FerretPrStripProps {
 
 export function FerretPrStrip({ daemon, ferret, pull, onOpen }: FerretPrStripProps) {
   const hrefOf = useScreenHref();
-  const to =
-    daemon === undefined
-      ? undefined
-      : hrefOf(daemon, 'pulls', 'pull', {
-          project: pull.project,
-          repo: repoSegment(pull.repo),
-          number: String(pull.number),
-        });
-  const ciTab =
-    daemon === undefined
-      ? undefined
-      : hrefOf(daemon, 'pulls', 'pull-ci', {
-          project: pull.project,
-          repo: repoSegment(pull.repo),
-          number: String(pull.number),
-        });
+  const pageOf = (screen: 'pull' | 'pull-ci'): string | undefined => {
+    if (daemon === undefined) return undefined;
+    const { project, repo, number } = pull;
+    const page = hrefOf(daemon, 'pulls', screen, { project, repo: repoSegment(repo), number: String(number) });
+    // Under a chat the whole page's way back is that chat.
+    return page === undefined || ferret === undefined ? page : `${page}?from=link`;
+  };
+  const to = pageOf('pull');
+  const ciTab = pageOf('pull-ci');
   const ci = CI_STATUS[pull.ci];
   const { checks } = pull;
   /** Red jobs the line does not name: past the first {@link SHOWN_RED}, and past the ones the answer carried. */
   const unnamed = Math.max(checks.failed, pull.failedJobs.length) - Math.min(pull.failedJobs.length, SHOWN_RED);
   /**
-   * A plain press opens the PR beside the chat, where a side panel (or the phone's sheet) listens. A new-tab press, a middle
-   * press, a copied address, or a page with no side panel stays the link it is and goes to the whole page.
+   * A plain press opens the PR as a tab beside the chat. A new-tab press, a middle press, a copied address, or a place with no such
+   * column (a phone, a layout that leaves the panel out) stays the link it is and goes to the whole page.
    */
-  // The press is taken only where this workspace HAS the panel in its layout; a layout without it keeps the link.
-  const workspace = useFerretWorkspace();
-  const openBeside = (event: MouseEvent<HTMLAnchorElement>): void => {
-    if (daemon === undefined || ferret === undefined || !hasSidePanelListener(daemon, ferret)) return;
-    if (workspace === null || !workspace.shows('project-side')) return;
-    event.preventDefault();
-    setOpenPull(
-      daemon,
-      ferret,
-      {
-        project: pull.project,
-        owner: pull.repo.owner,
-        name: pull.repo.name,
-        number: pull.number,
-      },
-      { byPress: true },
-    );
-    requestSidePanel({ daemon, ferret, panelId: 'project-side' });
-  };
+  const openBeside =
+    (tab?: PullThing['tab']) =>
+    (event: MouseEvent<HTMLAnchorElement>): void => {
+      if (daemon === undefined || ferret === undefined) return;
+      const { project, repo, number } = pull;
+      const thing: PullThing = {
+        kind: 'pull',
+        project,
+        owner: repo.owner,
+        name: repo.name,
+        number,
+        ...(tab === undefined ? {} : { tab }),
+      };
+      if (pageOfThing(daemon, thing).here()) event.preventDefault();
+    };
   const label = (
     <>
       <GitPullRequest aria-hidden="true" size={14} />
@@ -109,7 +99,7 @@ export function FerretPrStrip({ daemon, ferret, pull, onOpen }: FerretPrStripPro
       ) : (
         <RouteLink
           className="inline-flex items-center gap-1 text-fg no-underline hover:underline"
-          {...(onOpen === undefined ? { onClick: openBeside } : { onNavigate: onOpen })}
+          {...(onOpen === undefined ? { onClick: openBeside() } : { onNavigate: onOpen })}
           to={to}
         >
           {label}
@@ -152,7 +142,12 @@ export function FerretPrStrip({ daemon, ferret, pull, onOpen }: FerretPrStripPro
             (ciTab === undefined ? (
               <span data-ferret-pr-more="">+{unnamed} more</span>
             ) : (
-              <RouteLink className="text-err underline" data-ferret-pr-more="" onNavigate={onOpen} to={ciTab}>
+              <RouteLink
+                className="text-err underline"
+                data-ferret-pr-more=""
+                {...(onOpen === undefined ? { onClick: openBeside('ci') } : { onNavigate: onOpen })}
+                to={ciTab}
+              >
                 +{unnamed} more
               </RouteLink>
             ))}

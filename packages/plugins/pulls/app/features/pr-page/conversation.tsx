@@ -5,7 +5,9 @@ import { timeline } from '../../lib/timeline.ts';
 import { OpenComment, QuoteScope } from '../compose/index.ts';
 import { initial, localTime, VERDICT_WORDS } from './format.ts';
 import { trimSpace } from './prose-model.ts';
+import { COMMENT_AT, commentName } from './place.ts';
 import { SafeProse } from './safe-prose.tsx';
+import type { ThingPlace } from '../../lib/thing.ts';
 
 /**
  * Entries drawn at first, and added by each "Show more". The wire allows 500 comments and 500 reviews of 65,536 characters
@@ -39,7 +41,7 @@ export function Entry({
   readonly children: ReactNode;
 }) {
   return (
-    <article className="kt-panel grid gap-xs p-panel" data-pull-entry="">
+    <article className="kt-panel grid gap-xs p-panel" data-pull-entry="" {...{ [COMMENT_AT]: commentName(url) }}>
       <header className="flex items-start gap-xs text-meta text-muted">
         <Who login={login} />
         <p className="m-0 min-w-0 break-words">
@@ -85,11 +87,17 @@ function ReviewEntry({ review }: { readonly review: PullReview }) {
 }
 
 /** The description, then every comment and review in the order they happened. */
-export function Conversation({ page }: { readonly page: PullPage }) {
+export function Conversation({ page, at }: { readonly page: PullPage; readonly at?: ThingPlace | undefined }) {
   const pull: PullDetail = page.pull;
   const all = useMemo(() => timeline(page.comments, page.reviews), [page.comments, page.reviews]);
   const [limit, setLimit] = useState(ENTRY_STEP);
-  const entries = all.slice(0, limit);
+  // The comment a link led to is drawn, however far down it is.
+  const wanted = at === undefined || !('comment' in at) ? undefined : at.comment;
+  const place =
+    wanted === undefined
+      ? -1
+      : all.findIndex(each => commentName(each.kind === 'comment' ? each.comment.url : each.review.url) === wanted);
+  const entries = all.slice(0, Math.max(limit, place + 1));
   const left = all.length - entries.length;
   return (
     <QuoteScope>
