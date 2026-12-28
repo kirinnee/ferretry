@@ -23,9 +23,8 @@ import {
 import { BoardViewSwitch } from './board-view-switch.tsx';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
 import { useNow } from '@ferretry/app/ui';
-import { useWayBack } from '../hooks/use-way-back.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
-import type { DaemonId, FerretScope } from '../lib/machine.ts';
+import type { FerretScope } from '../lib/machine.ts';
 import {
   type BoardFilters,
   boardFiltersToSearch,
@@ -49,13 +48,12 @@ import {
   unnamedProjects,
   laneNames,
 } from '../lib/board-view.ts';
-import { boardTaskPath } from '../lib/paths.ts';
+import { taskBesidePath, taskPagePath } from '../lib/paths.ts';
 import { BoardCountsBar } from './board-counts.tsx';
 import { BoardFilterPanel, BoardFilterSheet, BoardFilterToggle } from './board-filters.tsx';
 import { BoardNotice } from './board-notice.tsx';
 import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
 import { PhoneKanban } from './board-phone.tsx';
-import { BoardDetail } from './detail/board-detail.tsx';
 import { BoardList } from './board-list.tsx';
 import { ArchiveView, type BoardTaskEnv, DependenciesView, KanbanView, TreeView } from './board-views.tsx';
 
@@ -72,8 +70,6 @@ export interface BoardPageProps {
   readonly onNavigate: (to: string) => void;
   /** A fixed clock for the age labels; the live page re-reads the time every 30 seconds. */
   readonly now?: number;
-  /** The task the address names (`/d/<id>/board/<taskId>`); it opens as a drawer, or a page on a phone. */
-  readonly openCard?: { readonly daemonId: DaemonId; readonly taskId: string } | null;
   /** A phone: one lane at a time under a chip strip, the filters in a bottom sheet, rows sized for a thumb. */
   readonly phone?: boolean;
   /** Where this device's Board | List choice is kept; absent: the one the app shares. */
@@ -136,7 +132,6 @@ export function BoardPage({
   onSearch,
   onNavigate,
   now: fixedNow,
-  openCard: openTask = null,
   phone = false,
   viewMemory = boardViewMemory,
   origin = null,
@@ -315,12 +310,18 @@ export function BoardPage({
         closed.loadMoreAll();
       },
       moreAny: model.groups.some(group => group.lanes.some(lane => lane.more)),
-      hrefFor: task => boardTaskPath(task.daemonId, task.task.id),
+      // The Board has no side column: a wide press goes to the chat of the task's ferret with the task open beside it. A phone, and a task
+      // whose ferret this machine no longer lists, get the task's own page.
+      hrefFor: ({ task }) => {
+        const ferret = task.assignee ?? task.owner;
+        return phone || !callsigns.has(ferret) ? taskPagePath(task.id) : taskBesidePath(task.id, ferret);
+      },
       onNavigate,
       places,
     }),
     [
       names,
+      callsigns,
       now,
       model.multiMachine,
       model.groups,
@@ -361,31 +362,6 @@ export function BoardPage({
       lanes: laneNames(model),
     };
   }, [model, projects, machines, names]);
-
-  const detailMachine =
-    openTask === null ? undefined : machines.find(machine => machine.connection.daemonId === openTask.daemonId);
-  // The open task's sub-cards are in its detail whether or not the board shows them, open or closed: a read of its
-  // machine with every state and every sub-card in, which only an open task pays for.
-  const detailMachines = useMemo(() => (detailMachine === undefined ? NO_MACHINES : [detailMachine]), [detailMachine]);
-  const detailFilters = useMemo<BoardFilters>(() => ({ ...NO_BOARD_FILTERS, state: 'all', agents: true }), []);
-  const detailScope = useMemo(() => (openTask === null ? {} : { parent: openTask.taskId }), [openTask]);
-  const detailRead = useBoard(store, detailMachines, detailFilters, { beat: false, scope: detailScope });
-  const detailPlaces = useMemo(() => taskPlaces(detailRead.model), [detailRead.model]);
-  const siblings = useMemo(() => {
-    if (openTask === null) return [];
-    // The open task's children, and the task itself when a page the board has read holds it (its "running on" comes from there).
-    const own = [...model.cards, ...closed.model.cards, ...dropped.model.cards].find(
-      task => task.daemonId === openTask.daemonId && task.task.id === openTask.taskId,
-    );
-    return [...(own === undefined ? [] : [own]), ...detailRead.model.cards]
-      .filter(task => task.daemonId === openTask.daemonId)
-      .map(task => ({
-        task: task.task,
-        laneName: (places.get(task.key) ?? detailPlaces.get(task.key))?.laneName ?? task.task.laneId,
-        runningOn: task.runningOn,
-      }));
-  }, [model.cards, closed.model.cards, dropped.model.cards, detailRead.model.cards, detailPlaces, places, openTask]);
-  const closeDetail = useWayBack();
 
   // A count pressed on a phone opens the matching tasks as a list (pressed again, it lifts the filter).
   const pressCount = (activity: BoardActivityFilter | null): void => {
@@ -635,20 +611,6 @@ export function BoardPage({
           remaining={archiveShown.remaining}
           shown={archiveShown.shown}
           total={archiveAll.length}
-        />
-      )}
-      {openTask === null || detailMachine === undefined ? null : (
-        <BoardDetail
-          machine={detailMachine}
-          names={names}
-          now={now}
-          onClose={closeDetail}
-          onNavigate={onNavigate}
-          phone={phone}
-          projectName={id => projectNames.get(id) ?? id.slice(0, 8)}
-          siblings={siblings}
-          store={store}
-          taskId={openTask.taskId}
         />
       )}
     </section>

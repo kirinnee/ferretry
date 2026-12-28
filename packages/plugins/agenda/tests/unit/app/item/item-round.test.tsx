@@ -11,6 +11,7 @@ import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import type { AskDeckSeam } from '../../../../app/features/deck/deck-seam.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
@@ -26,6 +27,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // A page that opens right after an answer takes no press and no focus for half a second: no row may leave that to the next one.
+  answeredNotice.clear();
 });
 
 const STEPS = [
@@ -63,15 +66,24 @@ const agendaOf = (page: unknown, action: unknown = STEPS_FORM) => ({
 });
 const open = async (
   agenda: unknown,
-  extra: { readonly deck?: AskDeckSeam; readonly onBack?: () => void; readonly title?: string } = {},
+  extra: {
+    readonly deck?: AskDeckSeam;
+    readonly onBack?: () => void;
+    readonly title?: string;
+    /** Who raised the ask: the default row says a ferret did; a program's own item says `daemon`. */
+    readonly raisedBy?: 'agent' | 'daemon';
+    readonly routes?: NonNullable<ReturnType<typeof askWorld>['daemon']['routes']>;
+  } = {},
 ) => {
   const world = askWorld();
+  if (extra.routes !== undefined) world.daemon.routes = extra.routes;
   world.daemon.asks.A9 = full(9, {
     type: 'agenda',
     from: undefined,
     about: { kind: 'machine' },
     raiser: 'board',
     ...(extra.title === undefined ? {} : { title: extra.title }),
+    ...(extra.raisedBy === undefined ? {} : { raisedBy: extra.raisedBy }),
   });
   world.daemon.agendas.A9 = agenda;
   const table = tableOf(world);
@@ -166,12 +178,13 @@ describe('an item on the ask page', () => {
   it('stands in ONE column in one order: what it is about, what is needed with its answers, then what is looked up', async () => {
     const { root } = await open(saying(choicePage(), {}));
     // The cards stand in one order in every item: what I need first, then what it is about, then where we are.
+    // The ANSWERS stand under the last top card, in the whole width: never a button inside a top card.
     expect(order(root).slice(0, 5)).toEqual([
       'What I need from you',
-      'answers',
       'What happens after your answer',
       'What you wanted',
       'Where we are',
+      'answers',
     ]);
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
     for (const below of ['[data-agenda-tasks]', '[data-item-looked-up]'])
@@ -183,7 +196,7 @@ describe('an item on the ask page', () => {
     await mounted?.unmount();
     const old = await open(saying(undefined, {}));
     const parts = order(old.root);
-    expect(parts.indexOf('answers')).toBeLessThan(parts.indexOf('Where we are'));
+    expect(parts.indexOf('answers')).toBeGreaterThan(parts.indexOf('Where we are'));
     expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
   });
 
@@ -198,11 +211,11 @@ describe('an item on the ask page', () => {
     );
     expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
     expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
-    // The title and the need card (words that say what the title says: the card is there and says them): twice, never a third time.
-    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(3);
+    // The title says it once: a need that only says the title is no ask, so there is no card for it.
+    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
-    // The box of the answers keeps its heading, and the answers are there.
-    expect(order(root).slice(0, 2)).toEqual(['What I need from you', 'answers']);
+    // No card for the need; the answers stand right under the cards, before the links and the tabs.
+    expect(order(root)).toEqual(['What happens after your answer', 'answers', 'Links', 'Notes']);
   });
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
@@ -223,8 +236,9 @@ describe('an item on the ask page', () => {
   it('never folds the question away: with no need in words of its own the about part is shown whole', async () => {
     const asks = `The party is in May. ${'Forty neighbours come. '.repeat(20)}Where do we go when it rains?`;
     const { root } = await open(saying(undefined, { premise: asks }));
+    // A top card is short: the words are all there, two or three lines of them, and "More" opens the rest.
     expect(root.querySelector('[data-ask-part="about"]')?.textContent).toContain('Where do we go when it rains?');
-    expect(root.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
+    expect(root.querySelector('[data-ask-more-words]')).not.toBeNull();
   });
 
   it('never folds what a press allows: a yes with a word to type, a Request with a yes', async () => {
@@ -246,7 +260,10 @@ describe('an item on the ask page', () => {
       const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
       return Boolean(answers.compareDocumentPosition(basis) & Node.DOCUMENT_POSITION_PRECEDING);
     };
-    expect(before((await open(page())).root), 'plain choices: below the buttons').toBe(false);
+    expect(
+      before((await open(page())).root),
+      'plain choices: above the buttons too, the answers stand under every card',
+    ).toBe(true);
     for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
       await mounted?.unmount();
       const { root } = await open({ ...page(), request });
@@ -296,12 +313,83 @@ describe('an item on the ask page', () => {
     expect(headings(root, 'What I need from you')).toBe(1);
   });
 
-  it('never stands without "What I need from you" while open: with the need left out the title is the need', async () => {
+  it('has no "What I need from you" card when the need is left out: the title is never made the need', async () => {
     const todo = await open(agendaOf(todoPage({ leftOut: ['need'], need: undefined })));
-    expect(headings(todo.root, 'What I need from you')).toBe(1);
+    expect(headings(todo.root, 'What I need from you')).toBe(0);
     await mounted?.unmount();
     const long = await open(agendaOf(longPage({ leftOut: ['need'], need: undefined }), LONG_FORM));
-    expect(headings(long.root, 'What I need from you')).toBe(1);
+    expect(headings(long.root, 'What I need from you')).toBe(0);
+  });
+
+  it('a Got it with a need of its own says its words once, over its button, under "For you to know"', async () => {
+    const { root } = await open(
+      agendaOf(choicePage({ type: 'got-it', need: 'Check the lamp before Friday.', tabs: [] }), { type: 'got-it' }),
+    );
+    expect(root.textContent?.split('Check the lamp before Friday.').length).toBe(2);
+    expect(root.querySelectorAll('[data-ask-know]')).toHaveLength(1);
+    expect(headings(root, 'What I need from you')).toBe(0);
+  });
+
+  it('the words of a Got it are read as words: a link stands to press, a list stands as a list', async () => {
+    const { root } = await open(
+      agendaOf(
+        choicePage({
+          type: 'got-it',
+          need: 'Read [the lamp list](https://example.test/lamps) first.\n\n- one lamp\n- two lamps',
+          tabs: [],
+        }),
+        { type: 'got-it' },
+      ),
+    );
+    expect(root.querySelectorAll('[data-ask-know-words] a[href]')).toHaveLength(1);
+    expect(root.querySelectorAll('[data-ask-know-words] li')).toHaveLength(2);
+    expect(root.textContent).not.toContain('](https://');
+  });
+
+  it('words that begin with a quote are marked, so the quote and the lines after it are shown; a Got it never folds its where', async () => {
+    const quote =
+      '> Which bus?\n\nBus 12, every 20 minutes. It stops at the garden gate and the lamp house on the way.';
+    const asked = await open(saying(choicePage(), { whereWeAre: quote }));
+    const where = asked.root.querySelector('[data-ask-part="where"] .fy-ask-part__text') as HTMLElement;
+    expect(where.getAttribute('data-quoted')).toBe('');
+    expect(where.textContent).toContain('Bus 12');
+    await mounted?.unmount();
+    const told = await open(
+      saying(choicePage({ type: 'got-it', need: 'Check the lamp before Friday.', tabs: [] }), { whereWeAre: quote }),
+    );
+    const answer = told.root.querySelector('[data-ask-part="where"] .fy-ask-part__text') as HTMLElement;
+    expect(answer.hasAttribute('data-top')).toBe(false);
+    expect(told.root.textContent).toContain('Bus 12');
+  });
+
+  /**
+   * ONE ROW FOR A WHOLE KIND OF FAULT: every kind of item x a ferret or a program that raised it x an ask in words, no ask, or an ask that only says the title.
+   * Each part has its own made-up words, and every part that is not left out stands on the page EXACTLY ONCE (a program's words never vanish, nothing is drawn twice).
+   */
+  describe('every word stands exactly once', () => {
+    const kinds: readonly (readonly [string, (over: Record<string, unknown>) => unknown, unknown])[] = [
+      ['a choice', over => choicePage(over), CHOICE],
+      ['a to-do', over => todoPage(over), STEPS_FORM],
+      ['a long form', over => longPage(over), LONG_FORM],
+      ['a Got it', over => choicePage({ type: 'got-it', tabs: [], ...over }), { type: 'got-it' }],
+    ];
+    const needs: readonly (readonly [string, Record<string, unknown>, string | undefined])[] = [
+      ['an ask in words', { need: 'Look at the lamp rail first.' }, 'Look at the lamp rail first.'],
+      ['no ask', { need: undefined, leftOut: ['need'] }, undefined],
+      ['an ask that only says the title', { need: 'Garden chores' }, undefined],
+    ];
+    const count = (root: HTMLElement, words: string): number => (root.textContent ?? '').split(words).length - 1;
+    for (const [kind, make, action] of kinds)
+      for (const raisedBy of ['agent', 'daemon'] as const)
+        for (const [ask, over, needWords] of needs)
+          it(`${kind}, raised by ${raisedBy === 'agent' ? 'a ferret' : 'a program'}, with ${ask}`, async () => {
+            const { root } = await open(agendaOf(make(over), action), { raisedBy });
+            // the about words, the where words and the "Then" line: one each
+            expect(count(root, 'The garden needs two chores.'), 'about').toBe(1);
+            expect(count(root, 'Both are open.'), 'where').toBe(1);
+            expect(count(root, 'Then it is done.'), 'then').toBe(1);
+            if (needWords !== undefined) expect(count(root, needWords), 'the ask').toBe(1);
+          });
   });
 
   it('draws no about and no where for the parts the item leaves out', async () => {
@@ -674,5 +762,35 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
     flushKept();
     expect(left).toBe(1);
     expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').not.toContain('photos');
+  });
+});
+
+describe('Escape beside the list of pages under a group tab, on the real item page', () => {
+  const pages = [
+    { id: 'plan', title: 'Plan', type: 'status', body: 'The plan.' },
+    { id: 'costs', title: 'Plan / Costs', type: 'summary', body: 'Forty a night.' },
+    { id: 'dates', title: 'Plan / Dates', type: 'summary', body: 'First boat 3 June.' },
+    // A page outside the group: a topic whose pages all lie in one group draws them flat, with no list to press.
+    { id: 'other', title: 'Other', type: 'summary', body: 'Elsewhere.' },
+  ];
+  const press = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+
+  it('the first Escape closes only the list and puts the focus on the tab; the second one closes the item', async () => {
+    const backs: number[] = [];
+    const topic = topicRead({ topic: { ...topicRead().topic, tabs: pages } });
+    const { root } = await open(agendaOf(todoPage()), {
+      onBack: () => void backs.push(1),
+      routes: { 'GET /v1/topics/:id': () => topic },
+    });
+    await spin();
+    await click(root, '[data-item-tab="topic:plan"]');
+    await spin();
+    expect(root.querySelector('[data-pagelist]')).not.toBeNull();
+    await interact(() => void root.querySelector('[data-pagelist-page]')?.dispatchEvent(press()));
+    expect(root.querySelector('[data-pagelist]')).toBeNull();
+    expect(backs).toEqual([]);
+    expect(document.activeElement?.getAttribute('data-item-tab')).toBe('topic:plan');
+    await interact(() => void document.activeElement?.dispatchEvent(press()));
+    expect(backs).toEqual([1]);
   });
 });

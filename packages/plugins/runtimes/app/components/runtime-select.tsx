@@ -35,8 +35,8 @@ import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
 import { quotaParts } from '../lib/quota-text.ts';
-import { blockedReason, noneCanStartLine, readingIsOld, tileOrder } from '../lib/runtime-tile-model.ts';
-import { currentDaemon, followInApp } from '../features/fleet/shell/machine-route.ts';
+import { blockedReason, needsSetup, noneCanStartWords, readingIsOld, tileOrder } from '../lib/runtime-tile-model.ts';
+import { currentDaemon, followInApp, goInApp } from '../features/fleet/shell/machine-route.ts';
 import { supportedHarnessKeys } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
 import { Button, cn } from '../ui.ts';
@@ -394,9 +394,25 @@ export function RuntimeSelect({
   return (
     <div className="grid gap-xs">
       {tiles && offered.every(option => !option.available) ? (
-        <p className="m-0 text-ui leading-base text-fg-soft" data-runtime-none-can-start="" role="status">
-          {noneCanStartLine(offered, now, at => liftTime(at, now))}
-        </p>
+        <div
+          className="flex flex-wrap items-center justify-between gap-sm"
+          data-runtime-none-can-start=""
+          role="status"
+        >
+          <p className="m-0 min-w-[12rem] flex-1 text-ui leading-base text-fg-soft">
+            {noneCanStartWords(offered, now, at => liftTime(at, now))}
+          </p>
+          {daemon !== null && offered.some(needsSetup) ? (
+            <Button
+              data-runtime-sign-in=""
+              onClick={() => goInApp(daemonSettingsHref(daemon, 'runtimes', 'runtimes'))}
+              type="button"
+              variant="primary"
+            >
+              Sign in
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {tiles ? (
         <RuntimeTiles

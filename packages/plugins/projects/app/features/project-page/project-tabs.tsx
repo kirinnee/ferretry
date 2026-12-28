@@ -1,5 +1,5 @@
 import { Settings } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { PROJECT_TABS, type ProjectTab, prCountWord, SETTINGS_TAB, TAB_LABEL } from './tabs-model.ts';
 
 /**
@@ -25,11 +25,26 @@ export function ProjectTabList({
 }) {
   const row = tabs.filter(tab => PROJECT_TABS.some(each => each === tab));
   const number = prCount === undefined ? undefined : prCountWord(prCount, prCountMore);
+  const list = useRef<HTMLDivElement>(null);
+  const drawn = row.join(' ');
+  // ONLY the list moves, sideways, and only when another tab opens or the list itself changes (Board, PRs and CI come a moment later).
+  // `scrollIntoView` moves the page too: asked at every drawing, it pulled a person who had scrolled down back to the top whenever a
+  // read landed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `selected` and `drawn` are what make it look again.
+  useLayoutEffect(() => {
+    const box = list.current;
+    const open = box?.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+    if (box === null || open === undefined) return;
+    const { left, right } = box.getBoundingClientRect();
+    if (open.left < left) box.scrollLeft -= left - open.left;
+    else if (open.right > right) box.scrollLeft += open.right - right;
+  }, [selected, drawn]);
   return (
     <div
       aria-label="Project sections"
       className="flex min-w-0 flex-1 gap-[6px] overflow-x-auto pr-[40%] sm:pr-xs max-[359px]:gap-0 max-[359px]:[--fy-tab-px:5px]"
       data-project-tabs=""
+      ref={list}
       role="tablist"
       style={{ scrollbarWidth: 'none' }}
     >
@@ -41,9 +56,6 @@ export function ProjectTabList({
           data-project-tab={tab}
           id={`project-tab-${tab}`}
           key={tab}
-          ref={node => {
-            if (tab === selected) node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-          }}
           role="tab"
           style={{ paddingInline: 'var(--fy-tab-px, 6px)' }}
           type="button"

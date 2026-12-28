@@ -94,22 +94,18 @@ const store = new DaemonBoardStore(
   fakeEnvironment(),
 );
 
-const phone = window.innerWidth < 700;
 const scene = params.get('scene') ?? 'task';
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <WithRegisteredSurfaces>
     {scene === 'task' ? (
       <BoardDetail
-        inline
         machine={{ connection: laptop, name: 'Laptop' }}
         names={ferretNamer(new Map())}
         now={Date.parse('2026-08-01T12:00:00.000Z')}
         onClose={() => undefined}
         onNavigate={() => undefined}
-        phone={phone}
         projectName={id => id}
-        siblings={[]}
         store={store}
         taskId="F3"
       />

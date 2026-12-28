@@ -1,4 +1,5 @@
 import {
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   requestSidePanel,
   useAppHook,
@@ -21,7 +22,7 @@ import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import { useTaskReferenceProof } from '../hooks/use-board.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
-import { boardTaskPath } from '../lib/paths.ts';
+import { taskPagePath } from '../lib/paths.ts';
 import { boardClientOf } from './runtime.ts';
 
 const NO_SUBSCRIBE = (): (() => void) => () => undefined;
@@ -34,8 +35,8 @@ const fleetPortsOf = (client: object): FleetPorts => ({
 
 /**
  * WHAT A TASK'S WORDS MAY LINK TO. Syntax is not proof: `&F12` in a task's text links only when that task is one this
- * machine holds (`useTaskReferenceProof`, the same proof the agenda's reference renderer uses), and a tap opens it in the
- * Board. The link is a real address, `/d/<daemon>/board/F4`, so a new tab or a middle click opens the task itself; a plain
+ * machine holds (`useTaskReferenceProof`, the same proof the agenda's reference renderer uses), and a press goes to
+ * the task (`navigateTo`: a tab beside the chat, else its page). The link is a real address, `/d/<daemon>/task/F4`, so a new tab or a middle click opens the task itself; a plain
  * click is taken after the task is proved again. Every other kind of reference keeps what the surrounding shell already proved, so the one Work prose view reads a
  * task's text as it reads the chat's.
  */
@@ -102,10 +103,14 @@ export function TaskReferences({
       referenceAnswers: proofs.answers,
       ...outer,
       taskReferenceResolver: proves,
-      taskHref: (id: string) => boardTaskPath(undefined, id.toUpperCase(), daemon),
-      onTaskOpen: (id: string) => onNavigate(boardTaskPath(undefined, id.toUpperCase(), daemon)),
+      taskHref: (id: string) => taskPagePath(id.toUpperCase(), daemon),
+      onTaskOpen: (id: string) => onNavigate(taskPagePath(id.toUpperCase(), daemon)),
     }),
     [outer, proves, proofs, fleetFields, onNavigate, daemon],
   );
-  return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
+  return (
+    <ReferenceSurfaceProvider surface={surface}>
+      <LinkPlaceProvider ferret={ferret}>{children}</LinkPlaceProvider>
+    </ReferenceSurfaceProvider>
+  );
 }

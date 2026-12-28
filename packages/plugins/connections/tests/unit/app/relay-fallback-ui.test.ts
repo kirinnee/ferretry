@@ -38,10 +38,13 @@ test('the selector offers the unchosen Default AND a strict "Relay only" as two 
   );
   expect(html).toContain('data-carrier-preference="default"');
   expect(html).toContain('Default (tunnel, then relay)');
-  expect(html).toContain('If neither answers, the address this device paired over.');
+  expect(html).toContain('Its tunnel if it has one, else a relay.');
   expect(html).toContain('data-carrier-preference-option="relay"');
   expect(html).toContain('Relay only');
-  expect(html).toContain('even when it can’t be reached');
+  expect(html).toContain('Through a relay server.');
+  // The reasons (what happens when neither answers; that nothing else is tried) stand behind "More", not on the cards.
+  expect(html).not.toContain('even when it can’t be reached');
+  expect(html).not.toContain('If neither answers, the address this device paired over.');
   // Exactly one is selected, and it is the Default while nothing is chosen.
   expect(html.match(/checked=""/gu)).toHaveLength(1);
   expect(html).toMatch(/value="default"[^>]*checked=""|checked=""[^>]*value="default"/u);

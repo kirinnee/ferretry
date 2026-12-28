@@ -274,6 +274,31 @@ interface DetachedComposer {
   readonly attachable: boolean;
   /** How many files one send takes; more are left out when they are added. */
   readonly maxAttachments?: number;
+  /**
+   * A box that starts something with a cost (a first message starts a ferret): Enter, with or without Shift, is a new line and only the
+   * button or ⌘/Ctrl+Enter sends.
+   */
+  readonly sendsOnlyWithModifier?: true;
+  /** A sentence saying why nothing can be sent yet: while it is set, neither the key nor the button sends. */
+  readonly blocked?: string;
+  /** A send with no words and no files is allowed (an interactive start). */
+  readonly allowEmpty?: true;
+  /**
+   * Limits checked at the moment a file is added, refused with a sentence in the box (never silently left out): how many files, and
+   * how many bytes together.
+   */
+  readonly limits?: { readonly max: number; readonly maxTotalBytes: number };
+  /**
+   * The host has a Start of its own and raises this counter each time it is pressed: the box then sends exactly as its own button would
+   * (the same blocked rule, the same promise). Set, even at 0, the box draws no send button of its own, so there is ONE Start.
+   */
+  readonly sendFromHost?: number;
+  /** A first message is long: at least four lines high when empty, growing to half the screen, then it scrolls. */
+  readonly roomy?: true;
+  /** Told the ids of the files that are ready, at first and on every change (a host that keeps the bytes drops the ones no longer here). */
+  readonly onHeld?: (ids: readonly string[]) => void;
+  /** Told the files the box holds, at first and on every change. */
+  readonly onFiles?: (files: readonly { readonly name: string; readonly size: number }[]) => void;
 }
 
 /**
@@ -307,6 +332,8 @@ const COMPACT_KEYBOARD_MAX_TEXTAREA_PX = 144;
  *  drift. The touch target is the row around it (36px controls plus its padding, 44px tall), not the
  *  bare line, which is what lets an idle composer be a single compact line. */
 const MIN_TEXTAREA_PX = 22;
+/** A first message: four lines of 22px. */
+const ROOMY_MIN_TEXTAREA_PX = 88;
 
 /**
  * The compact reference strip — every reference-shaped token in the draft, in
@@ -495,9 +522,42 @@ export function Composer({
   // A detached composer that takes no files ignores a paste, a drop and a picked file alike.
   const addFiles = (files: readonly File[]): void => {
     if (!canAttach) return;
+    const limits = detached?.limits;
+    if (limits !== undefined) {
+      let count = attachments.entries.length;
+      let total = attachments.entries.reduce((sum, entry) => sum + (entry.size ?? entry.file.size), 0);
+      const taken: File[] = [];
+      let refused: string | undefined;
+      for (const file of files) {
+        if (count + 1 > limits.max) refused = `Up to ${limits.max} files can go with a first message.`;
+        else if (total + file.size > limits.maxTotalBytes)
+          refused = `${file.name} is too big: the files together can be at most ${Math.floor(limits.maxTotalBytes / (1024 * 1024))} MB.`;
+        else {
+          taken.push(file);
+          count += 1;
+          total += file.size;
+        }
+      }
+      attachments.add(taken);
+      if (refused !== undefined) setError({ text: refused, outage: false });
+      return;
+    }
     const room = Math.max(0, (detached?.maxAttachments ?? Number.POSITIVE_INFINITY) - attachments.entries.length);
     attachments.add(files.slice(0, room));
   };
+  const filesTold = useRef(detached?.onFiles);
+  filesTold.current = detached?.onFiles;
+  const heldTold = useRef(detached?.onHeld);
+  heldTold.current = detached?.onHeld;
+  const heldFiles = attachments.entries.map(entry => `${entry.localId}:${entry.size ?? entry.file.size}`).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told when the held files change, by what names them
+  useEffect(() => {
+    filesTold.current?.(
+      attachments.entries.map(entry => ({ name: entry.file.name, size: entry.size ?? entry.file.size })),
+    );
+    // Only while nothing is still being taken in: a file on its way has its bytes held but no id on the shelf yet.
+    if (!attachments.uploading) heldTold.current?.(attachments.readyIds);
+  }, [heldFiles]);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const photoInput = useRef<HTMLInputElement | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -686,11 +746,15 @@ export function Composer({
     inputModality.enterSends ? enterKeyPreference : phoneEnterKeyPreference,
     inputModality.enterSends,
   );
-  const maxTextareaPx = !compact
-    ? MAX_TEXTAREA_PX
-    : keyboardOpen
-      ? COMPACT_KEYBOARD_MAX_TEXTAREA_PX
-      : COMPACT_MAX_TEXTAREA_PX;
+  const roomy = detached?.roomy === true;
+  const minTextareaPx = roomy ? ROOMY_MIN_TEXTAREA_PX : MIN_TEXTAREA_PX;
+  const maxTextareaPx = roomy
+    ? Math.max(ROOMY_MIN_TEXTAREA_PX, Math.round((typeof window === 'undefined' ? 800 : window.innerHeight) / 2))
+    : !compact
+      ? MAX_TEXTAREA_PX
+      : keyboardOpen
+        ? COMPACT_KEYBOARD_MAX_TEXTAREA_PX
+        : COMPACT_MAX_TEXTAREA_PX;
 
   // Measured BEFORE paint, so the box never flashes at the wrong height, and
   // reset to `auto` first because `scrollHeight` of an already-tall textarea
@@ -710,7 +774,7 @@ export function Composer({
     const input = textareaRef.current;
     if (input === null) return;
     input.style.height = 'auto';
-    const next = Math.min(maxTextareaPx, Math.max(MIN_TEXTAREA_PX, input.scrollHeight));
+    const next = Math.min(maxTextareaPx, Math.max(minTextareaPx, input.scrollHeight));
     input.style.height = `${next}px`;
     input.style.overflowY = input.scrollHeight > maxTextareaPx ? 'auto' : 'hidden';
   }, [draft, formatting, maxTextareaPx]);
@@ -864,9 +928,11 @@ export function Composer({
   // A file still going up, or one that failed, holds the send: either way the message would leave without
   // a file the person attached, and "see the attached" would reach the agent with nothing attached.
   const canSubmit =
+    detached?.blocked === undefined &&
     !attachments.uploading &&
     attachments.failed.length === 0 &&
     (canSubmitComposer(draft, disabled, sending) ||
+      (detached?.allowEmpty === true && !disabled && !sending) ||
       (onFormSend !== undefined && formFields !== undefined && formFields !== 'empty' && !disabled && !sending) ||
       (!isDetached &&
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
@@ -968,8 +1034,12 @@ export function Composer({
       // Typed but never shown: the person's text, files and location stay exactly as they were, so the
       // notice's taps — or an edit — start from what they wrote.
       if (unconfirmedId !== undefined) setUnconfirmed({ sendId: unconfirmedId, busy: false });
-      else if (held === undefined) setError(sendFailure(end.cause));
-      else setOccupied({ draft: held, busy: false });
+      // A host with a Start of its own says a refusal beside that Start; the promise still rejects, words and files stay.
+      else if (held === undefined) {
+        // Only the host's refusal is left to the host; one that is the box's own (a file gone from the page) is said here.
+        if (detached?.sendFromHost === undefined || (end.cause as { boxOwn?: unknown } | null)?.boxOwn === true)
+          setError(sendFailure(end.cause));
+      } else setOccupied({ draft: held, busy: false });
     };
     if (instant) {
       // The row is drawn and the words are in the outbox: the box empties NOW. The lock holds until it has emptied, so a
@@ -997,6 +1067,15 @@ export function Composer({
     setResubmit(null);
     void submit(resubmit.interrupt);
   }, [resubmit]);
+
+  // The host's own Start was pressed: the same send as this box's button.
+  const hostPress = useRef(detached?.sendFromHost);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `submit` is this render's, which is the point
+  useEffect(() => {
+    if (detached?.sendFromHost === undefined || detached.sendFromHost === hostPress.current) return;
+    hostPress.current = detached.sendFromHost;
+    void submit();
+  }, [detached?.sendFromHost]);
 
   const resolvingLock = useRef(false);
   /**
@@ -1148,6 +1227,7 @@ export function Composer({
     readonly ctrlKey: boolean;
   }) => {
     if (event.metaKey || event.ctrlKey) return true;
+    if (detached?.sendsOnlyWithModifier === true) return false;
     const enterSends = readInputModality().enterSends;
     const action = composerEnterAction(enterSends ? enterKeyPreference : phoneEnterKeyPreference, enterSends);
     return event.shiftKey ? shiftedComposerEnterAction(action) === 'send' : action === 'send';
@@ -1265,6 +1345,9 @@ export function Composer({
     onChange: (event: { readonly currentTarget: ComposerFieldSelection & { readonly value: string } }) => {
       const input = event.currentTarget;
       setDraft(input.value);
+      // The host hears a typed change IN the event, so its update and this box's are ONE draw: told from the effect below, every key drew twice
+      // and a chain of such draws at a machine's typing speed ended in React error 185. The effect still tells every other change (a restore).
+      draftChange.current?.(input.value);
       autocomplete.syncSelection({ start: input.selectionStart, end: input.selectionEnd });
     },
     onCompositionEnd: (event: { readonly currentTarget: ComposerFieldSelection }) => {
@@ -1318,9 +1401,13 @@ export function Composer({
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
   const sendLabel = sending ? 'Sending…' : (detached?.sendLabel ?? 'Send');
   const placeholder = placeholderProp ?? (busy ? 'Add to the queue' : 'Message this ferret');
-  const sendTitle = busy
-    ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
-    : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
+  const sendTitle = detached?.blocked
+    ? detached.blocked
+    : detached?.sendsOnlyWithModifier === true
+      ? `${sendLabel} (${modifierLabel}↵)`
+      : busy
+        ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
+        : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
   const interruptTitle = `Interrupt & send — stops the agent's turn and sends now (${modifierLabel}⇧↵)`;
   const fieldDisabled = disabled || sending;
   const newLineChip = inputModality.touchAffected && bareEnterAction === 'send';
@@ -1412,7 +1499,9 @@ export function Composer({
       data-composer-dropping={dropping ? '' : undefined}
       data-composer-empty={draft.trim() === '' ? '' : undefined}
       data-composer-layout={compact ? 'phone' : undefined}
-      data-composer-size={size}
+      data-composer-roomy={roomy ? '' : undefined}
+      // A first message is the Large shape (the words over the whole width, the keys in a row of their own under them), whatever size the reader chose for the chat.
+      data-composer-size={roomy ? 'large' : size}
       data-composer-tall={tall ? '' : undefined}
       data-composer-style={editorStyle}
       onDragLeave={() => setDropping(false)}
@@ -1628,22 +1717,24 @@ export function Composer({
             // Hold the interrupt slot while idle so Send stays in place.
             <span aria-hidden="true" className="fy-composer-slot" data-composer-interrupt-slot="" />
           ) : null}
-          <button
-            aria-busy={sending ? true : undefined}
-            aria-label={sendLabel}
-            className="fy-composer-send"
-            data-composer-send=""
-            data-sending={sending ? '' : undefined}
-            disabled={!canSubmit}
-            title={sendTitle}
-            type="submit"
-          >
-            {sending ? (
-              <Spinner className="fy-spinner--on-accent" size={18} />
-            ) : (
-              <ArrowUp aria-hidden="true" size={18} strokeWidth={2.5} />
-            )}
-          </button>
+          {detached?.sendFromHost !== undefined ? null : (
+            <button
+              aria-busy={sending ? true : undefined}
+              aria-label={sendLabel}
+              className="fy-composer-send"
+              data-composer-send=""
+              data-sending={sending ? '' : undefined}
+              disabled={!canSubmit}
+              title={sendTitle}
+              type="submit"
+            >
+              {sending ? (
+                <Spinner className="fy-spinner--on-accent" size={18} />
+              ) : (
+                <ArrowUp aria-hidden="true" size={18} strokeWidth={2.5} />
+              )}
+            </button>
+          )}
         </div>
       </div>
       {hasStatusRow ? (
