@@ -1,15 +1,24 @@
 /**
- * HIS OWN ASK IS TRIAGED BEFORE A HELPER STARTS ON IT (docs/board.md "A task nobody triaged"). The quick path writes a "tiny, low
- * risk, clear" triage record nobody sized; for a task the OWNER asked for that skipped the one step where the size, the risk and the
- * clarity are said out loud. So a ferret that hands on, claims or starts under his untriaged ask is refused with the command to run,
- * and the quick mark is earned instead: the Board gives it itself when a triage says the ask is tiny, low risk, clear and carries no
- * owner trigger ({@link tinyAskPromotion}). Everything else of his asks keeps the normal spec and his yes.
+ * NO WORK WITHOUT TRIAGE (docs/board.md "Everything goes through triage"; the owner, 27 Dec 2026). A task nobody triaged is not begun: a
+ * move to work, a claim and a hand-over are refused with one sentence that holds the command. Nothing else is: a ferret starts, a task is
+ * made, a pull request is recorded, a turn ends.
  *
- * Whose ask it is is read on the task AND every task above it (`fy new` and a handover make children whose own `askedBy` is the
- * agent's, and his ask can be put under an agent's task: reading one task alone would let either go round the rule). Pure and
- * total: no store, no clock.
+ * ONE exception, the PART ({@link partOf}): a sub-task a ferret made under a task that IS triaged was triaged there, by its lead. It goes to
+ * work with a record that says so, because a helper never triages. The owner's own ask is never a part: whose ask it is is read on the task
+ * AND every task above it, so his untriaged wish holds everything under it.
+ *
+ * A triage that says tiny, low risk and clear sends the task to work at once ({@link tinyPromotion}), and a Discovery goes to work whatever
+ * its size ({@link discoveryPromotion}): it changes nothing. Pure and total: no store, no clock.
  */
-import { formatTaskRef, type Task, type TaskActor, type TaskId, workLaneOfTask } from '../../../contract/index.ts';
+import {
+  clarityBucket,
+  formatTaskRef,
+  isTerminalStage,
+  type Task,
+  type TaskActor,
+  type TaskId,
+  workLaneOfTask,
+} from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
 import type { BoardIndex } from '../board/graph.ts';
 import type { BoardStore } from '../board/ports.ts';
@@ -17,19 +26,14 @@ import { taskAskedBy } from '../board/origin.ts';
 import type { Waiting } from './dependencies.ts';
 import { isUntriaged, type QuickChange } from './quick-path.ts';
 import { stagedWork, type TriagedWork } from './stage-rules.ts';
-
-/**
- * THE ONE SWITCH of the tiny path. `true`: a triage of his own ask that says tiny, low risk, clear and no owner trigger goes straight
- * to work (the Board marks it `quick`). `false`: his ask never takes it, so every one of his asks gets a spec and his yes first
- * (his Dec 16 rule "their spec or intent, before they go on"). The triage-first refusal does not depend on it.
- */
-const TINY_ASK_PATH = true;
+import { rank, standsAt } from './step-back.ts';
 
 /** How many parents the climb to the top task follows: a deeper chain is read as the task it reached. */
 const MAX_CLIMB = 64;
 
-/** Why the Board moved his triaged ask to work with no spec step, as its history says it. */
-const TINY_ASK_REASON = 'his ask, triaged tiny, low risk and clear: no spec step';
+/** Why the Board moved a triaged task to work with no spec step, as its history says it. */
+const TINY_REASON = 'triaged tiny, low risk and clear: no spec step';
+const DISCOVERY_REASON = 'a Discovery changes nothing: it needs no plan and no yes';
 
 /** `task` and every task above it, the top task last (a parent that cannot be read ends the chain). */
 export const chainOf = (task: Task, find: (id: TaskId) => Task | undefined): readonly Task[] => {
@@ -46,23 +50,97 @@ export const chainOf = (task: Task, find: (id: TaskId) => Task | undefined): rea
 /** Whether the owner asked for this task: the stored `askedBy`, else what its ask's source says (as the board reads it everywhere). */
 export const isHisAsk = (top: Pick<Task, 'ask' | 'askedBy'>): boolean => (top.askedBy ?? taskAskedBy(top)) === 'person';
 
-/** The task of `chain` (itself or one above it) that is the owner's own ask nobody triaged, the nearest first. */
-const needingTriage = (chain: readonly Task[]): Task | undefined => chain.find(each => topNeedsTriage(each));
-
-/** Whether a task made under `top` would be held for its triage: `top` is open, the owner's own ask, and nobody triaged it. */
-const topNeedsTriage = (top: Pick<Task, 'ask' | 'askedBy' | 'dropped' | 'work'>): boolean =>
+/** Whether the owner's own ask `top` was never triaged: it is open, and it holds every task under it too. */
+const hisUntriaged = (top: Pick<Task, 'ask' | 'askedBy' | 'dropped' | 'work'>): boolean =>
   top.dropped === null && top.work.stage === 'triage' && top.work.triage === undefined && isHisAsk(top);
 
-/** The refusal: one sentence, with the command to run (on the top task: that is the one that is his ask). */
+/** Whether somebody triaged `task`, or it was at work before a triage was asked of everything. */
+const isTriaged = (task: Task): boolean =>
+  task.dropped === null && (task.work.triage !== undefined || rank(standsAt(task)) >= rank('work'));
+
+/** Whether a task ran its course (it is done, or failed after it had begun): it asks nothing any more, so it holds nothing under it, and nothing new is a part of it. */
+const isOver = (task: Task): boolean =>
+  task.dropped === null &&
+  (task.work.stage === 'done' || (task.work.stage === 'failed' && rank(standsAt(task)) >= rank('work')));
+
+/** Whether somebody said no to a task, or another one took its place: what stands under it does not begin. */
+const isGone = (task: Task): boolean => task.dropped !== null || isTerminalStage(task.work.stage);
+
+/** The triaged task an untriaged sub-task is a part of, and what the part may do. */
+export interface PartOf {
+  readonly of: TaskId;
+  /** That task is not at work (it waits for its yes, or is a Discovery): its parts read and change nothing until it is. */
+  readonly reads: boolean;
+}
+
+/** A task that came out of a Discovery and that nobody has judged yet: nothing under it is a part of what stands further up. */
+const isUnjudgedNext = (task: Task): boolean => isUntriaged(task) && task.work.origin?.kind === 'discovery';
+
+/** Whether a triaged task is at work on a change, so that what stands under it may change things too. */
+const changesNow = ({ work }: Task): boolean =>
+  work.kind !== 'find-out' && (['work', 'built', 'proven'] as const).some(at => at === work.stage);
+
+/**
+ * The task above that keeps a TRIAGED sub-task from going to work without a yes of its own; `undefined`: nothing above it waits for one. Under a task that waits for its yes, that nobody
+ * triaged, or that is a Discovery, it stays in New: else a big wish would be built in tiny steps before anybody said yes to it. One that ran its
+ * course is passed by; one that was dropped or replaced holds, or the pieces of what the owner said no to would be built.
+ */
+export const heldAbove = (above: readonly Task[]): Task | undefined => {
+  const his = above.find(hisUntriaged);
+  if (his !== undefined) return his;
+  const lead = above.find(each => !isOver(each));
+  return lead === undefined || (isTriaged(lead) && changesNow(lead)) ? undefined : lead;
+};
+
+/** What the ferret of a tiny task reads while `above` holds it, with the way on. */
+export const heldAboveSentence = (task: Pick<Task, 'id'>, above: Task): string => {
+  const [ref, over] = [formatTaskRef(task), formatTaskRef(above)];
+  return isGone(above)
+    ? `${over} was ${above.dropped === null ? 'replaced' : 'dropped'}, so what is under it does not begin. Drop ${ref} too: \`fy task drop ${task.id} --reason "<why>"\`. Or, if it is wanted for itself, put it under another task: \`fy task reparent ${task.id} --parent <id>\``
+    : `${ref} is tiny and waits in New: ${over} is not at work yet, and nothing under it changes anything before that. After that: \`fy task stage ${task.id} work\``;
+};
+
+/**
+ * The triaged task an untriaged sub-task is a PART of: the nearest one above it. `undefined`: it is nobody's part (it has no triaged task above it, it is
+ * the owner's own ask, or his untriaged ask stands above it), so it is triaged itself. So is every task that came out of a Discovery, wherever it stands:
+ * nobody has judged it yet. `chain` is the task and every task above it.
+ */
+export const partOf = (chain: readonly Task[]): PartOf | undefined => {
+  const [task, ...above] = chain;
+  if (task === undefined || !isUntriaged(task) || chain.some(hisUntriaged) || isHisAsk(task)) return undefined;
+  if (task.work.origin?.kind === 'discovery') return undefined;
+  const lead = above.find(each => !isOver(each) && (isGone(each) || isTriaged(each) || isUnjudgedNext(each)));
+  if (lead === undefined || isGone(lead) || isUnjudgedNext(lead)) return undefined;
+  return { of: lead.id, reads: !changesNow(lead) };
+};
+
+/** The task of `chain` that has to be triaged before work on the first of it: his untriaged ask, the nearest first, else the task itself. */
+const needingTriage = (chain: readonly Task[]): Task | undefined => {
+  const his = chain.find(hisUntriaged);
+  if (his !== undefined) return his;
+  const [task] = chain;
+  if (task === undefined || !isUntriaged(task) || partOf(chain) !== undefined) return undefined;
+  const open = chain.filter(each => !isOver(each));
+  return open.slice(0, open.findIndex(isTriaged) + 1 || undefined).find(isUnjudgedNext) ?? task;
+};
+
+/** The refusal: one sentence, with the command to run. */
 export const triageFirstSentence = (top: Pick<Task, 'id'>, loops = true): string =>
-  `${formatTaskRef(top)} is the owner's own ask, so it is triaged before a helper starts on it: run \`fy task triage ${top.id} --kind <find-out|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\` (a \`--no <question>\` answer needs \`--discovery <inquiry>\`; a helper asks its lead to run it).`;
+  `${formatTaskRef(top)} is not triaged yet, and work starts with triage: run \`fy task triage ${top.id} --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2 to 5 words that name it>"${loops ? ' [--loop <yes|no> --loop-why "<one line>" for a make task]' : ''}\`, then go on.`;
+
+/** What a helper reads instead: a triage is its lead's to write. */
+const askLeadSentence = (top: Pick<Task, 'id'>): string =>
+  `${formatTaskRef(top)} is not triaged yet: ask your lead to triage it. Your own work goes on.`;
 
 /** Why a task is still in New, and what the reader does about it. */
 export interface NewHold {
-  /** `triage`: his ask nobody triaged. `waits`: held by a ferret under his triaged ask, it could not start (it waits on another task). `spec`: triaged, but not at work: it needs its spec and a yes. */
+  /** `triage`: nobody triaged it, or the owner's ask above it. `waits`: a part a ferret holds that could not start (it waits on another task). `spec`: triaged, but not at work: it needs its spec and a yes. */
   readonly kind: 'triage' | 'waits' | 'spec';
   /** One sentence for the ferret, its lead or the owner: why, and the command to run when there is one. */
   readonly sentence: string;
+  /** The task that has to be triaged (`triage`), and whether it is the owner's own ask. */
+  readonly task?: TaskId;
+  readonly his?: boolean;
 }
 
 /**
@@ -73,12 +151,13 @@ export interface NewHold {
 export const heldInNew = (task: Task, chain: readonly Task[], loops = true): NewHold | undefined => {
   if (task.dropped !== null || task.work.stage !== 'triage') return undefined;
   const asked = needingTriage(chain);
-  if (asked !== undefined) return { kind: 'triage', sentence: triageFirstSentence(asked, loops) };
-  if (!chain.some(isHisAsk)) return undefined;
+  if (asked !== undefined)
+    return { kind: 'triage', sentence: triageFirstSentence(asked, loops), task: asked.id, his: isHisAsk(asked) };
   if (isUntriaged(task))
     return task.assignee === null
       ? undefined
       : { kind: 'waits', sentence: waitsSentence(task, 'it was never started') };
+  if (!chain.some(isHisAsk)) return undefined;
   return {
     kind: 'spec',
     sentence: `${formatTaskRef(task)} is triaged but not at work: it needs its spec and a yes before work starts, so a PR or a done does not move it.`,
@@ -89,10 +168,26 @@ export const heldInNew = (task: Task, chain: readonly Task[], loops = true): New
 export const waitsSentence = (task: Pick<Task, 'id'>, why: string): string =>
   `${formatTaskRef(task)} stays in New: ${why}. Start it with \`fy new --task ${task.id} …\` once what it waits for is finished.`;
 
-/** Why a start or claim on an UNTRIAGED `task` is held (his ask nobody triaged, above it or itself), else `undefined`. */
-export const holdSentence = (task: Task, chain: readonly Task[], loops = true): string | undefined => {
+/** Why a start or claim on an UNTRIAGED `task` is held (nobody triaged it, nor a task it is a part of), else `undefined`. */
+export const holdSentence = (task: Task, chain: readonly Task[], loops = true, helper = false): string | undefined => {
   const held = isUntriaged(task) ? heldInNew(task, chain, loops) : undefined;
-  return held?.kind === 'triage' ? held.sentence : undefined;
+  if (held?.kind !== 'triage') return undefined;
+  return helper && held.task !== undefined ? askLeadSentence({ id: held.task }) : held.sentence;
+};
+
+/** Where a wish stands that somebody put off, or that lay too long. */
+const PUT_OFF: readonly string[] = ['parked', 'stalled'];
+
+/**
+ * The task as its triage takes it: one that never began and has no record goes back to New first, so the command every refusal names works from there
+ * too. One that is held for the owner stays where it is.
+ */
+export const readyForTriage = (task: Task): Task => {
+  const { stage, triage, ownerHold, spec } = task.work;
+  if (task.dropped !== null || triage !== undefined || ownerHold !== undefined || spec !== undefined) return task;
+  if (!PUT_OFF.includes(stage) || rank(standsAt(task)) >= rank('work')) return task;
+  const { resumeTo: _from, ...work } = task.work;
+  return { ...task, work: { ...work, stage: 'triage' } };
 };
 
 /** {@link heldInNew} for a task read from the store: its chain by parent. */
@@ -113,47 +208,96 @@ export const heldInNewIn = async (
 };
 
 /**
- * The admission of a start or claim on `task` (`admitQuickStart`): `true` when it is held (his own untriaged ask, above it or itself),
- * so it takes no quick start and stays in New. A ferret is REFUSED with the sentence instead of being let by; the owner's own start
- * goes on.
+ * The admission of a start or claim on `task` (`admitQuickStart`): `held` when nobody triaged it, so it stays in New; else the triaged task it is a
+ * part of, when it is one. A ferret is REFUSED with the sentence instead of being let by; the owner's own start goes on (a throw there would stop the ferret).
  */
 export const triageFirstHold = (
   task: Task,
-  context: { readonly index: BoardIndex; readonly actor: TaskActor; readonly loops?: boolean },
-): boolean => {
-  const sentence = holdSentence(
-    task,
-    chainOf(task, id => context.index.get({ id })),
-    context.loops,
-  );
-  if (sentence === undefined) return false;
+  context: {
+    readonly index: BoardIndex;
+    readonly actor: TaskActor;
+    readonly loops?: boolean;
+    /** The ferret that asks has a lead. */
+    readonly helper?: boolean;
+  },
+): { readonly held: boolean; readonly part?: PartOf } => {
+  const chain = chainOf(task, id => context.index.get({ id }));
+  const sentence = holdSentence(task, chain, context.loops, context.helper);
+  if (sentence === undefined) {
+    const part = partOf(chain);
+    return { held: false, ...(part === undefined ? {} : { part }) };
+  }
   if (context.actor.kind === 'ferret') throw new BoardError('invalid', sentence);
-  return true;
+  return { held: true };
 };
 
-/**
- * The move the Board makes after a triage of his own ask: to work, marked `quick`, when the record says tiny, low risk, clear (the
- * route is the spec) and carries nothing that asks the owner (no risk tag, no emergency, no discovery, no blocking assumption), and
- * the stage rules agree (a task that waits on something does not move). `null` otherwise, and with {@link TINY_ASK_PATH} off:
- * the task then takes the normal spec.
- */
-export const tinyAskPromotion = (
+/** The move to work, marked `quick` (no spec step), when the stage rules agree: a task that waits on something does not move. */
+const toWork = (
   held: Task,
   decided: TriagedWork,
-  top: Task,
+  reason: string,
   now: string,
   waiting: readonly Waiting[],
-  /** The switch; a test passes `false` to read the path turned off. */
-  enabled: boolean = TINY_ASK_PATH,
 ): QuickChange | null => {
   const record = decided.work.triage;
-  if (!enabled || record === undefined || held.id !== top.id || !isHisAsk(top)) return null;
-  if (decided.route !== 'spec') return null;
-  if (record.size !== 'tiny' || record.risk.level !== 'low' || record.risk.tags.length > 0) return null;
-  if (record.emergency || record.discovery !== null || record.assumptions.some(assumption => assumption.blocking))
-    return null;
+  if (record === undefined) return null;
   const marked: Task = { ...held, work: { ...decided.work, triage: { ...record, quick: true } } };
-  const moved = stagedWork(marked, { stage: 'work', reason: TINY_ASK_REASON }, now, waiting);
+  const moved = stagedWork(marked, { stage: 'work', reason }, now, waiting);
   if (!moved.ok) return null;
   return { ...moved.value, lane: workLaneOfTask({ work: moved.value.work, assignee: held.assignee }) };
 };
+
+/**
+ * The move the Board makes after a triage that says tiny, low risk and clear, with nothing that asks the owner (no risk tag, no emergency, no blocking
+ * assumption): to work, whoever asked for it. `null` otherwise: the task then takes the normal spec.
+ */
+export const tinyPromotion = (
+  held: Task,
+  decided: TriagedWork,
+  now: string,
+  waiting: readonly Waiting[],
+  /** The tasks above it, the nearest first: {@link heldAbove}. */
+  above: readonly Task[],
+): QuickChange | null => {
+  const record = decided.work.triage;
+  if (
+    heldAbove(above) !== undefined ||
+    record === undefined ||
+    decided.route !== 'spec' ||
+    clarityBucket(record.clarity) !== 'clear'
+  )
+    return null;
+  if (record.size !== 'tiny' || record.risk.level !== 'low' || record.risk.tags.length > 0) return null;
+  if (record.emergency || record.discovery !== null || record.assumptions.some(assumption => assumption.blocking))
+    return null;
+  return toWork(held, decided, TINY_REASON, now, waiting);
+};
+
+/** Whether a task was triaged tiny and clear and only waited in New for the task above it: then it needs no plan of its own. */
+export const isTinyReady = (task: Task): boolean => {
+  const record = task.work.triage;
+  return (
+    task.dropped === null &&
+    task.parent !== null &&
+    task.work.stage === 'triage' &&
+    task.work.spec === undefined &&
+    record !== undefined &&
+    record.size === 'tiny' &&
+    record.risk.level === 'low' &&
+    record.risk.tags.length === 0 &&
+    !record.emergency &&
+    record.discovery === null &&
+    clarityBucket(record.clarity) === 'clear'
+  );
+};
+
+/** A triaged Discovery goes to work at once, whatever its size: finding out changes nothing, so there is no plan to say yes to. An emergency stops the harm first. */
+export const discoveryPromotion = (
+  held: Task,
+  decided: TriagedWork,
+  now: string,
+  waiting: readonly Waiting[],
+): QuickChange | null =>
+  decided.work.kind !== 'find-out' || decided.route === 'mitigate-first'
+    ? null
+    : toWork(held, decided, DISCOVERY_REASON, now, waiting);

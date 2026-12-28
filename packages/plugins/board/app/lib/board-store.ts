@@ -43,6 +43,10 @@ import {
   type TaskResponse,
   type TaskStartResponse,
   type TaskView,
+  type DesignComment,
+  type DesignPart,
+  type DesignView,
+  type DesignWriteAnswer,
   type WorkSpecResponse,
   type WorkSpecState,
   boardErr,
@@ -50,7 +54,7 @@ import {
   safeReadChanged,
   WORK_LANES,
 } from '../../contract/index.ts';
-import type { BoardPort, BoardWriteError, KeptProjectNames } from './board-client.ts';
+import type { BoardPort, BoardWriteError, CommentAct, CommentDone, KeptProjectNames } from './board-client.ts';
 import { isPrivateTask } from './board-human.ts';
 import { showsCategory } from './board-work-lanes.ts';
 import {
@@ -1207,6 +1211,44 @@ export class DaemonBoardStore {
     version?: number,
   ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> {
     return this.#port.approveSpec(machine, id, version);
+  }
+
+  /** One version of a task's design, read from the machine that owns it; it throws when the design cannot be read. */
+  designOf(machine: DaemonConnection, id: TaskId, version?: number): Promise<DesignView | null> {
+    return this.#port.designOf(machine, id, version);
+  }
+
+  /** One page or picture of a task's design. */
+  designPart(machine: DaemonConnection, id: TaskId, sha: string): Promise<DesignPart> {
+    return this.#port.designPart(machine, id, sha);
+  }
+
+  /** The comments on a task's design; `null` where the machine keeps none. */
+  designComments(machine: DaemonConnection, id: TaskId): Promise<readonly DesignComment[] | null> {
+    return this.#port.designComments(machine, id);
+  }
+
+  /** One thing the owner does with the comments of a design. */
+  commentDesign(
+    machine: DaemonConnection,
+    id: TaskId,
+    act: CommentAct,
+  ): Promise<BoardResult<CommentDone, BoardWriteError>> {
+    return this.#port.commentDesign(machine, id, act);
+  }
+
+  /** The reader had the end of this text of this page on the screen. */
+  readDesignPage(machine: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void> {
+    return this.#port.readDesignPage(machine, id, page, sha);
+  }
+
+  /** The owner's yes to a version of a task's design; the task itself moves when the feed says so. */
+  approveDesign(
+    machine: DaemonConnection,
+    id: TaskId,
+    version: number,
+  ): Promise<BoardResult<DesignWriteAnswer, BoardWriteError>> {
+    return this.#port.approveDesign(machine, id, version);
   }
 
   /** Starts a new ferret on the task on the machine that holds it; the task itself moves when the feed says so. */

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider, useRouter } from '@ferretry/app';
-import { interact, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { type ReactNode, useState } from 'react';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
 import {
@@ -10,6 +10,9 @@ import {
 } from '../../../app/features/overview/overview-parts.tsx';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { NOW, overview, PROJECT, pull, view } from '../../fixtures/pulls-list-views.ts';
+
+// These rows need a page's window; alone, no other file has made one yet.
+ensureDom();
 
 const DEMO = { provider: 'github', owner: 'octo', name: 'demo' } as const;
 const OTHER_REPO = { provider: 'github', owner: 'octo', name: 'garden' } as const;

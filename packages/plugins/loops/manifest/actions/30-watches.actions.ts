@@ -65,7 +65,10 @@ export default manifestFragment({
           flag: '--until <instant>',
           help: 'stop after this time (an ISO instant); without it the watch runs until stopped',
         },
-        { flag: '--wake <ferret>', help: 'the ferret that hears it: a name or an id', required: true },
+        {
+          flag: '--wake <ferret>',
+          help: 'the ferret that hears it: a name or an id; without it the lead of the topic the task is on',
+        },
         {
           flag: '--rule <rule>',
           help: 'exit-nonzero | above:N | below:N | contains:TEXT | icontains:TEXT | not-contains:TEXT | inot-contains:TEXT | changed (repeatable)',

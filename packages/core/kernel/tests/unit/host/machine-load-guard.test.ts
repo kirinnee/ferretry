@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { MachineLoadGuard } from '../../../host/lib/machine-load-guard.ts';
-import type { LoopPort, MachinePressure } from '../../../contract/ports.ts';
+import type { DiskSpace, LoopPort, MachinePressure } from '../../../contract/ports.ts';
 import { armMachineLoadGuard } from '../../../host/machine-load-guard.ts';
+import { shareFree } from '../../support/disk-space.ts';
 
 const healthy = { loadPerCpu: 0.5, freeMemoryRatio: 0.5, daemonRssBytes: 1024 ** 3 };
 
@@ -88,7 +89,9 @@ describe('machine pressure', () => {
     expect(guard.sample(1000, 0, { ...unsupported, daemonRssBytes: 4 * 1024 ** 3 }).reason).toBe('daemon-memory');
     expect(guard.sample(2000, 0, { ...unsupported, loadPerCpu: 2 }).reason).toBe('load');
     expect(guard.sample(3000, 2001, unsupported).reason).toBe('delay');
-    expect(guard.sample(4000, 0, unsupported, 0.01)).toEqual({ shedOptional: true, holdStarts: true, reason: 'disk' });
+    expect(guard.sample(4000, 0, unsupported, shareFree(0.01))).toMatchObject({
+      ...{ shedOptional: true, holdStarts: true, reason: 'disk' },
+    });
   });
 
   test('limits are injected without borrowing a global clock', () => {
@@ -111,24 +114,24 @@ describe('machine strain (what the hold stands on, and how full)', () => {
     expect(guard.strain()).toEqual({});
     guard.sample(0, 0, healthy);
     expect(guard.strain()).toEqual({ diskUnread: true });
-    guard.sample(1000, 0, healthy, 0.5);
+    guard.sample(1000, 0, healthy, shareFree(0.5));
     expect(guard.strain()).toEqual({});
   });
 
   test('a nearly full disk and low memory are both named, with how much is free, whichever reason wins the hold', () => {
     const guard = new MachineLoadGuard();
-    const hold = guard.sample(0, 0, { ...healthy, freeMemoryRatio: 0.03, loadPerCpu: 3 }, 0.02);
+    const hold = guard.sample(0, 0, { ...healthy, freeMemoryRatio: 0.03, loadPerCpu: 3 }, shareFree(0.02));
     expect(hold.reason).toBe('memory');
     expect(guard.strain()).toEqual({ disk: 0.02, memory: 0.03, load: 3 });
   });
 
   test('the disk stays named through its 5%-to-6% hysteresis and is dropped once released', () => {
     const guard = new MachineLoadGuard();
-    guard.sample(0, 0, healthy, 0.04);
+    guard.sample(0, 0, healthy, shareFree(0.04));
     expect(guard.strain()).toEqual({ disk: 0.04 });
-    guard.sample(1000, 0, healthy, 0.055);
+    guard.sample(1000, 0, healthy, shareFree(0.055));
     expect(guard.strain()).toEqual({ disk: 0.055 });
-    guard.sample(2000, 0, healthy, 0.06);
+    guard.sample(2000, 0, healthy, shareFree(0.06));
     expect(guard.strain()).toEqual({});
   });
 
@@ -140,7 +143,7 @@ describe('machine strain (what the hold stands on, and how full)', () => {
 
   test('an unreadable pressure sample still names a known full disk and says nothing about memory', () => {
     const guard = new MachineLoadGuard();
-    guard.sample(0, 0, undefined, 0.01);
+    guard.sample(0, 0, undefined, shareFree(0.01));
     expect(guard.strain()).toEqual({ disk: 0.01 });
     guard.sample(1000, 0, undefined, undefined);
     expect(guard.strain()).toEqual({ diskUnread: true });
@@ -148,7 +151,7 @@ describe('machine strain (what the hold stands on, and how full)', () => {
 
   test('a missing, invalid or out-of-range disk reading is named unread, and ends nothing on its own', () => {
     const guard = new MachineLoadGuard();
-    guard.sample(0, 0, healthy, 0.02);
+    guard.sample(0, 0, healthy, shareFree(0.02));
     expect(guard.strain()).toEqual({ disk: 0.02 });
     for (const [at, bad] of [
       [1000, undefined],
@@ -156,7 +159,7 @@ describe('machine strain (what the hold stands on, and how full)', () => {
       [3000, -0.1],
       [4000, 1.5],
     ] as const) {
-      guard.sample(at, 0, healthy, bad);
+      guard.sample(at, 0, healthy, bad === undefined ? undefined : shareFree(bad));
       expect(guard.strain()).toEqual({ diskUnread: true });
     }
     guard.sample(5000, 0, { ...healthy, freeMemoryRatio: 0.03 }, undefined);
@@ -165,7 +168,7 @@ describe('machine strain (what the hold stands on, and how full)', () => {
 
   test('a caller cannot change the shared strain through a returned snapshot', () => {
     const guard = new MachineLoadGuard();
-    guard.sample(0, 0, healthy, 0.01);
+    guard.sample(0, 0, healthy, shareFree(0.01));
     Reflect.set(guard.strain(), 'disk', 0.9);
     expect(guard.strain()).toEqual({ disk: 0.01 });
   });
@@ -248,10 +251,13 @@ describe('what the strain names, whichever reason wins', () => {
 
 describe('machine pressure: when ONLY the CPU holds starts', () => {
   const ok = { ...healthy, freeMemoryRatio: 0.5 };
-  const fine = 0.5; // free disk fraction
+  const fine = shareFree(0.5);
   const busy = { ...ok, loadPerCpu: 4 };
-  const sample = (pressure: Parameters<MachineLoadGuard['sample']>[2], lag = 0, ...disk: [] | [number | undefined]) =>
-    new MachineLoadGuard().sample(0, lag, pressure, disk.length === 0 ? fine : disk[0]);
+  const sample = (
+    pressure: Parameters<MachineLoadGuard['sample']>[2],
+    lag = 0,
+    ...disk: [] | [DiskSpace | undefined]
+  ) => new MachineLoadGuard().sample(0, lag, pressure, disk.length === 0 ? fine : disk[0]);
 
   test.each([
     ['a high load average', { ...ok, loadPerCpu: 4.97 }],
@@ -277,7 +283,7 @@ describe('machine pressure: when ONLY the CPU holds starts', () => {
   });
 
   test('is not flagged with a nearly full disk, or a disk that cannot be read', () => {
-    expect(sample({ ...ok, loadPerCpu: 4 }, 0, 0.01).cpuOnly).toBeUndefined();
+    expect(sample({ ...ok, loadPerCpu: 4 }, 0, shareFree(0.01)).cpuOnly).toBeUndefined();
     expect(sample({ ...ok, loadPerCpu: 4 }, 0, undefined).cpuOnly).toBeUndefined();
   });
 
@@ -306,9 +312,9 @@ describe('machine pressure: when ONLY the CPU holds starts', () => {
 
   test('CPU and disk hysteresis: 4.9% closes, 5.5% stays closed, 6% opens', () => {
     const guard = new MachineLoadGuard();
-    expect(guard.sample(0, 0, busy, 0.049).cpuOnly).toBeUndefined();
-    expect(guard.sample(1_000, 0, busy, 0.055).cpuOnly).toBeUndefined();
-    expect(guard.sample(2_000, 0, busy, 0.06).cpuOnly).toBe(true);
+    expect(guard.sample(0, 0, busy, shareFree(0.049)).cpuOnly).toBeUndefined();
+    expect(guard.sample(1_000, 0, busy, shareFree(0.055)).cpuOnly).toBeUndefined();
+    expect(guard.sample(2_000, 0, busy, shareFree(0.06)).cpuOnly).toBe(true);
   });
 
   test.each([
@@ -336,7 +342,7 @@ test('the arm logs each changed CPU-only blocker once, including changes hidden 
   let at = 0;
   let lagObserver: ((lag: number) => void) | undefined;
   let reading: MachinePressure | undefined = { ...healthy, loadPerCpu: 4 };
-  let disk: number | undefined = 0.5;
+  let disk: DiskSpace | undefined = shareFree(0.5);
   const messages: unknown[] = [];
   const loop: Pick<LoopPort, 'observe'> = {
     observe: fn => {
@@ -386,16 +392,16 @@ test('the arm logs each changed CPU-only blocker once, including changes hidden 
     expect(messages).toHaveLength(before + 1);
   }
   reading = busy;
-  disk = 0.049;
+  disk = shareFree(0.049);
   await look(); // completes the preceding disk read and requests the new fraction
   await look();
   expect(messages.at(-1)).toEqual({ reason: 'disk' });
   const diskCount = messages.length;
-  disk = 0.055;
+  disk = shareFree(0.055);
   await look();
   await look();
   expect(messages).toHaveLength(diskCount);
-  disk = 0.06;
+  disk = shareFree(0.06);
   await look();
   await look();
   expect(guard.view().cpuOnly).toBe(true);

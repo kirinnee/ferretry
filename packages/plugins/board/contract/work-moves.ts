@@ -11,19 +11,25 @@ import { LoopAnswerSchema } from './loops-file.ts';
 import { CardResponseSchema } from './wire.ts';
 import { CardTitleSchema } from './card-vocabulary.ts';
 import { AskIdTextSchema as AskIdSchema, CardRefSchema } from './refs.ts';
-import { MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
+import { MAX_ANSWER_LENGTH, MAX_NEXT_CHANGE, MAX_NEXT_TASKS, MAX_WORK_SPEC_BYTES, specBytes } from './work-wire.ts';
 import { APPROVERS } from './work/approval.ts';
 import { WORK_REASON_MAX, WorkReasonSchema } from './work-events.ts';
 import { AssumptionSchema, DiscoveryOutcomeSchema, MAX_ASSUMPTIONS } from './work/discovery.ts';
 import { CardStageSchema } from './work/phases.ts';
-import { TRIAGE_ROUTES, TriageRecordSchema } from './work/triage.ts';
+import { GivenTriageSchema, TRIAGE_ROUTES } from './work/triage.ts';
+import { TypedKindSchema, WorkSizeSchema } from './work/kinds.ts';
 
 /** `fy task triage`: the record, whole. The six clarity answers are fixed questions, so a record is never half-given. */
 export const WorkTriageRequestSchema = z
   .strictObject({
-    triage: TriageRecordSchema.optional(),
+    /** The answers as they were typed: what they mean together is judged by the daemon, on the task (`daemon/lib/work/triage-given.ts`), never by the schema that reads every stored task. */
+    triage: GivenTriageSchema.optional(),
+    /** Why the risk is less than the triage of the wish said, for a task that came out of a Discovery. */
+    lessRisk: WorkReasonSchema.optional(),
     /** Loop or no loop (`loops-file.ts`): a make task is triaged with it while Loops is live; the daemon says what is missing. Alone (no record) it is `fy task loop`: the answer of a make task that is past triage. */
     loop: LoopAnswerSchema.optional(),
+    /** The open topic of the ferret's own that the task is put on, with its record; only while it stands on none. */
+    topic: AskIdSchema.optional(),
     /** A name for the task, with its record. The daemon takes it only while the title is still the one it cut from the wish itself. */
     title: CardTitleSchema.optional(),
   })
@@ -32,6 +38,9 @@ export const WorkTriageRequestSchema = z
   })
   .refine(request => request.title === undefined || request.triage !== undefined, {
     message: 'a title goes with the triage record',
+  })
+  .refine(request => request.topic === undefined || request.triage !== undefined, {
+    message: 'a topic goes with the triage record',
   });
 export type WorkTriageRequest = z.infer<typeof WorkTriageRequestSchema>;
 export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;
@@ -62,6 +71,34 @@ export const WorkStageRequestSchema = z.strictObject({
 });
 export type WorkStageRequest = z.infer<typeof WorkStageRequestSchema>;
 export type WorkStageRequestInput = z.input<typeof WorkStageRequestSchema>;
+
+/** One next task of a Discovery, as it is asked for: what it is, its name, and the one line that says what it changes. */
+export const NextTaskSchema = z.strictObject({
+  kind: TypedKindSchema,
+  title: CardTitleSchema,
+  change: z.string().trim().min(1).max(MAX_NEXT_CHANGE),
+});
+export type NextTask = z.infer<typeof NextTaskSchema>;
+
+/** `POST /v1/board/tasks/:taskId/answer` (`fy task answer`): what the Discovery found and the tasks that come out of it, in one write. */
+export const WorkAnswerRequestSchema = z
+  .strictObject({
+    answer: z.string().trim().min(1).max(MAX_ANSWER_LENGTH).optional(),
+    next: z.array(NextTaskSchema).max(MAX_NEXT_TASKS).default([]),
+  })
+  .refine(request => request.answer !== undefined || request.next.length > 0, {
+    message: 'say what was found (answer), name a next task (next), or both',
+  });
+export type WorkAnswerRequest = z.infer<typeof WorkAnswerRequestSchema>;
+export type WorkAnswerRequestInput = z.input<typeof WorkAnswerRequestSchema>;
+
+/** `POST /v1/board/tasks/:taskId/unknown` (`fy task unknown`): something unknown came up on the way: a Discovery under the task, and the task waits for it. */
+export const WorkUnknownRequestSchema = z.strictObject({
+  question: z.string().trim().min(1).max(1_000),
+  size: WorkSizeSchema.default('small'),
+});
+export type WorkUnknownRequest = z.infer<typeof WorkUnknownRequestSchema>;
+export type WorkUnknownRequestInput = z.input<typeof WorkUnknownRequestSchema>;
 
 /** What the owner can choose on a stop the rounds made (the Loops item's three buttons). Split is not offered. */
 export const WORK_HOLD_CHOICES = ['more-rounds', 'new-spec', 'drop'] as const;

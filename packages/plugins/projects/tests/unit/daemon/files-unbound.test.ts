@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { absentWhileUnbound } from '../../../daemon/features/files/unbound.ts';
 import { FilesRefresh } from '../../../daemon/features/files/refresh.ts';
-import type { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
 
 /**
  * While the kernel is still building plugins, `ctx.uses.<name>.current()` THROWS ("an optional port is unbound during
@@ -22,7 +21,7 @@ describe('a port read while the kernel is still building', () => {
 
   test('a stopped ferret announced in that window refreshes nothing and does not throw', async () => {
     const invalidated: string[] = [];
-    const cache = { invalidate: (id: string) => void invalidated.push(id) } as unknown as ProjectIndexCache;
+    const cache = { invalidate: (id: string) => void invalidated.push(id), evict: () => undefined };
     const folders = absentWhileUnbound(unboundDuringBuild);
     const refresh = new FilesRefresh(cache, {
       projects: async () => [{ id: 'p', path: '/work/a' }],

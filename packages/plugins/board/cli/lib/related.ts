@@ -74,15 +74,19 @@ export class RelatedCheck {
     private readonly own: string | undefined,
   ) {}
 
-  /** The daemon's related matches for a new title and ask, or `undefined` when it cannot say (said once on stderr). */
-  async matches(title: string, ask: string | undefined): Promise<RelatedResponse | undefined> {
+  /**
+   * The daemon's related matches for a new title and ask, or `undefined` when it cannot say (said once on stderr). `thread` is the ask or topic
+   * the task is made for: it is about the same thing by its nature, so it is no match.
+   */
+  async matches(title: string, ask: string | undefined, thread?: string): Promise<RelatedResponse | undefined> {
     const trimmedAsk = ask?.trim() ?? '';
     try {
-      return await this.gateway.related({
+      const { matches } = await this.gateway.related({
         kind: 'card',
         title: title.trim().slice(0, MAX_TEXT_LENGTH),
         ...(trimmedAsk === '' ? {} : { ask: trimmedAsk.slice(0, MAX_TEXT_LENGTH) }),
       });
+      return { matches: matches.filter(({ hit }) => hit.kind !== 'ask' || hit.id !== thread) };
     } catch (error) {
       this.out.diagnostic(`related check skipped: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;

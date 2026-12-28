@@ -103,6 +103,8 @@ export async function timerRig(
   const taskEnds = new Map<string, TaskRead>();
   let board: 'on' | 'off' | 'throws' = 'on';
   const boardAsked: string[] = [];
+  /** The tasks whose topic is closed. */
+  const closed = new Set<string>();
   const deps: TimerDeps = {
     store,
     runner,
@@ -122,6 +124,7 @@ export async function timerRig(
       if (board === 'throws') throw new Error('the Board is not running');
       return board === 'off' ? undefined : taskEnds.get(task);
     },
+    topicClosed: async task => closed.has(task),
     settings: () => options.settings ?? { brokenAfter: 3, maxProbes: 4 },
     warn: what => warnings.push(what),
   };
@@ -168,6 +171,7 @@ export async function timerRig(
       board = mode;
     },
     boardAsked,
+    closed,
     ran,
     woke,
     warnings,

@@ -159,7 +159,7 @@ export function contextTooPoor(item: Reading): string | undefined {
 
   if (lines.length < 2 || count < 14)
     return say(
-      'it is one short line; write what this is, what happened until now and why it comes up now, in 2 to 5 sentences',
+      'it is one short line; write what this is, what happened until now and why it comes up now, in 2 to 3 short sentences',
     );
   if (POINTS_AWAY.test(context))
     return say('it points at something the reader never saw ("as discussed", "see above"); write that thing out');

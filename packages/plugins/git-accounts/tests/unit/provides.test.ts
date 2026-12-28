@@ -15,6 +15,7 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     list: said('list'),
     api: said('api'),
     jobLog: said('jobLog'),
+    picture: said('picture'),
     run: said('run'),
     mergePull: said('mergePull'),
     enqueuePull: said('enqueuePull'),
@@ -29,6 +30,7 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
   expect(await got(provided.list())).toBe('list');
   expect(await got(provided.api('a' as never, call))).toBe('api');
   expect(await got(provided.jobLog('a' as never, 'j' as never, {} as never))).toBe('jobLog');
+  expect(await got(provided.picture('a' as never, 'f' as never))).toBe('picture');
   expect(await got(provided.run('a' as never, {} as never))).toBe('run');
   expect(await got(provided.mergePull('a' as never, {} as never))).toBe('mergePull');
   expect(await got(provided.enqueuePull('a' as never, {} as never))).toBe('enqueuePull');
@@ -39,6 +41,7 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     'list',
     'api',
     'jobLog',
+    'picture',
     'run',
     'mergePull',
     'enqueuePull',

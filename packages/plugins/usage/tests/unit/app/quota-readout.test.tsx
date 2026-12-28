@@ -75,10 +75,10 @@ describe('QuotaReadout', () => {
 
   it('shows both windows with a separator, and only the ones that exist', () => {
     const both = render(<QuotaReadout quota={{ fiveHourPercent: 30, weeklyPercent: 62 } as Quota} now={NOW} />).root;
-    expect(texts(both)).toEqual(['5h ', '30', '%', '·', 'wk ', '62', '%']);
+    expect(texts(both)).toEqual(['5h ', '30', '%', '·', '1w ', '62', '%']);
 
     const weekOnly = render(<QuotaReadout quota={{ weeklyPercent: 62 } as Quota} now={NOW} />).root;
-    expect(texts(weekOnly)).toEqual(['wk ', '62', '%']);
+    expect(texts(weekOnly)).toEqual(['1w ', '62', '%']);
 
     const fiveOnly = render(<QuotaReadout quota={{ fiveHourPercent: 30 } as Quota} now={NOW} />).root;
     expect(texts(fiveOnly)).toEqual(['5h ', '30', '%']);

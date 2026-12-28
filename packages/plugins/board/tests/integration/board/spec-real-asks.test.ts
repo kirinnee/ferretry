@@ -417,7 +417,7 @@ describe('a spec’s yes, through real Asks', () => {
     await wiring.service.write(id(8), { markdown: text('green') }, OWNER);
     const first = await read(1);
     expect(first.where).toContain('- the badge is green in badge_list\\_');
-    expect(first.tab).toMatchObject({ id: 'plan', title: 'Plan' });
+    expect(first.tab).toMatchObject({ id: 'plan', title: 'Spec' });
     expect(first.tab?.body).toContain('the badge is green in badge_list\\_');
 
     await wiring.service.write(id(8), { markdown: text('blue') }, OWNER);

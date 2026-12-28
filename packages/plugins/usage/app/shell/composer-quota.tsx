@@ -59,11 +59,11 @@ export interface ComposerQuotaProps {
 }
 
 /**
- * THE THREE RINGS of the composer's row: 5 hours, week, context (`RingsGroup` draws them and the one sheet).
+ * THE RINGS of the composer's row: `5h 3%`, `1w 68%`, and context only while a live number for it exists (`RingsGroup` draws them and the one sheet).
  *
  * The two windows come from the quota the usage store resolved, the very numbers Settings and Logins show: this
- * reads nothing. A window with no number is an EMPTY ring and the word "unknown", never 0. A login that needs the
- * person says so in the row. The context ring is the composer's (`useComposerRings`); this claims its place so the
+ * reads nothing. A window with no number, beside one that has, is an EMPTY ring and the word "unknown", never 0; with no
+ * number at all neither window is drawn. A login that needs the person says so in the row. The context ring is the composer's (`useComposerRings`); this claims its place so the
  * composer's own is not drawn twice.
  */
 export function ComposerQuota({ quota, pending = false, login, now = Date.now() }: ComposerQuotaProps) {
@@ -77,15 +77,15 @@ export function ComposerQuota({ quota, pending = false, login, now = Date.now() 
   const windows: RingSpec[] = [
     {
       key: '5h',
-      word: '5 h',
+      word: '5h',
       short: '5h',
       percent: known(five) ? five : undefined,
       free: ringFreeWords(quota?.fiveHourResetAt, now),
     },
     {
       key: 'week',
-      word: 'week',
-      short: 'wk',
+      word: '1w',
+      short: '1w',
       percent: known(week) ? week : undefined,
       free: ringFreeWords(quota?.weeklyResetAt, now),
     },
@@ -104,7 +104,10 @@ export function ComposerQuota({ quota, pending = false, login, now = Date.now() 
   const alert = authFailed ? 'login needs you' : quota?.atLimit === true ? 'at limit' : undefined;
   const age = usageReadAgo(quota?.readAt, now);
   const note = [login, money, age].filter((part): part is string => part !== undefined && part !== null).join(' · ');
-  const all = context === undefined ? windows : [...windows, context];
+  // NO USAGE DATA AT ALL (nothing read yet, or a login that reports none): the two windows are not drawn, never two empty rings. The row is the
+  // context ring alone (when it has a live number) and, on a computer once a read has answered, the words "no usage data".
+  const shown = nothingKnown ? [] : windows;
+  const all = context === undefined ? shown : [...shown, context];
   return (
     <span
       className="fy-composer-quota"

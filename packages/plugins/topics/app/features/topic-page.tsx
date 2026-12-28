@@ -47,6 +47,7 @@ import {
   ChangesSince,
   changeReads,
   GroupArrow,
+  ItemNumber,
   PageGroupList,
   PageTabs,
   PanelSlot,
@@ -262,8 +263,20 @@ function ReadyTopic({
     <TopicFrame daemon={daemon} id={id} onBack={onBack} state={topic.state}>
       <header className="fy-topic__head">
         <TitleLine onList={onList}>
-          <h1 className="fy-topic__title">{topic.topic.title}</h1>
+          <div className="fy-topic__headline">
+            <h1 className="fy-topic__title">{topic.topic.title}</h1>
+            <ItemNumber
+              facts={{ stands: topic.state === 'archived' ? 'Archived' : 'Open' }}
+              kind="topic"
+              text={topicReference(id)}
+            />
+          </div>
         </TitleLine>
+        {topic.goal === undefined ? null : (
+          <p className="fy-topic__goal" data-topic-goal="">
+            <span className="fy-topic__goalWord">Goal:</span> {topic.goal}
+          </p>
+        )}
         <div className="fy-topic__meta">
           {topic.state === 'archived' ? <span data-topic-archived="">archived</span> : null}
           {updated === '' ? null : <span>{updated}</span>}

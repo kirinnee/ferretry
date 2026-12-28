@@ -29,6 +29,8 @@ export const TopicReadSchema = z.object({
   etag: z.string(),
   state: z.enum(['open', 'archived']),
   lead: z.string().optional(),
+  /** What the topic is for; absent when it has none, and from a daemon of before. */
+  goal: z.string().optional(),
   topic: TopicBodySchema,
   agendas: z.array(AgendaSummaryReadSchema),
   /** When the topic last changed: its own write, or the last change of an item it lists (a rewrite, a new round, an answer). */

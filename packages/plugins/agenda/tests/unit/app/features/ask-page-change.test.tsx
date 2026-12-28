@@ -112,7 +112,7 @@ describe('Change on the Board’s plan and spec question', () => {
     };
     const table = setup('board', round({ page }));
     const root = await open(table);
-    expect(root.querySelector('[data-item-looked-up] h2')?.textContent).toBe('Plan');
+    expect(root.querySelector('[data-item-tab="plan"]')?.textContent).toBe('Plan');
     await click(root, '[data-answer="change"]');
     await typeInto(box(root) as HTMLTextAreaElement, 'Loop: yes, please.');
     await click(root, '[data-ask-change-send]');

@@ -114,6 +114,8 @@ export interface SessionSendSubsystem {
 interface SendInput {
   readonly message: string;
   readonly attachmentIds?: readonly string[] | undefined;
+  /** The name each attached file goes by in THIS message, in the order of `attachmentIds` (the number a person wrote: `picture-4-lamp.jpg`). Absent: each file's stored name. Used at the intake only. */
+  readonly attachmentNames?: readonly string[] | undefined;
   readonly now?: boolean | undefined;
   readonly replyExpected?: boolean | undefined;
   /** A ferret's label for the message (`fy send --kind`); set only when a ferret made the call. */
@@ -218,6 +220,7 @@ async function send(
       message: request.message,
       sendId: requestId,
       ...(request.attachmentIds === undefined ? {} : { attachmentIds: request.attachmentIds }),
+      ...(request.attachmentNames === undefined ? {} : { attachmentNames: request.attachmentNames }),
       ...(request.now === undefined ? {} : { now: request.now }),
       ...(request.replyExpected === undefined ? {} : { replyExpected: request.replyExpected }),
       // A label is a ferret's: the owner's and the daemon's messages are never held, so one is not honoured.

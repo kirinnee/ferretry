@@ -65,6 +65,9 @@ export const TopicTabSchema = z.strictObject({
 });
 export type TopicTab = z.infer<typeof TopicTabSchema>;
 
+/** The longest goal of a topic. */
+export const MAX_TOPIC_GOAL = 200;
+
 export const TopicPinSchema = z.strictObject({
   id: z.string().regex(SLUG, 'a pin id is lowercase letters, digits and - (up to 40)'),
   text: oneLine(200),
@@ -74,6 +77,17 @@ export const TopicPinSchema = z.strictObject({
 export const TopicBodySchema = z
   .strictObject({
     title: oneLine(MAX_TITLE),
+    /**
+     * What the topic is for, in one line; none is fine. A whole write that leaves it out KEEPS the stored one (a file written before the field
+     * was there cannot erase it), and an empty one takes it away.
+     */
+    goal: z
+      .string()
+      .trim()
+      .max(MAX_TOPIC_GOAL)
+      .regex(/^[^\r\n]*$/u, 'one line')
+      .refine(storableText, UNSTORABLE_TEXT_MESSAGE)
+      .optional(),
     premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
     context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
     tabs: z.array(TopicTabSchema).max(MAX_TOPIC_TABS),
@@ -430,7 +444,9 @@ export interface TopicRead {
   readonly previous?: PreviousVersion;
   readonly state: 'open' | 'archived';
   readonly lead?: string;
-  readonly topic: TopicBody;
+  /** What the topic is for. It stands BESIDE `topic`: an app of before reads `topic` strictly and would refuse the whole read for a key it does not know. */
+  readonly goal?: string;
+  readonly topic: Omit<TopicBody, 'goal'>;
   /** Its agendas, the open ones first (newest first), then the closed ones: "open agendas on top, then the tabs". */
   readonly agendas: readonly AgendaSummary[];
   /** When the topic last changed: the newest of its own write and the last change of any agenda listed (a rewrite, a new round, an answer). */
@@ -512,7 +528,8 @@ export interface AgendaRead {
 export interface TopicPreviousRead extends PreviousVersion {
   readonly id: AskId;
   readonly of: string;
-  readonly topic: TopicBody;
+  readonly goal?: string;
+  readonly topic: Omit<TopicBody, 'goal'>;
 }
 
 /** The body of the version an agenda's last whole write replaced (its rounds as they stood, replies stamped). */

@@ -17,6 +17,9 @@ import { ProjectController } from './lib/project-board.ts';
 import { ClientProjectHistoryGateway, ProjectHistoryCommand } from './lib/project-history.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
+import { NodeDesignDisk } from './adapters/design-disk.ts';
+import { ClientDesignCommentGateway, DesignCommentController } from './lib/design-comment-commands.ts';
+import { ClientDesignGateway, DesignController } from './lib/design-commands.ts';
 import { ClientSpecGateway, SpecController } from './lib/spec-commands.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
 
@@ -62,6 +65,17 @@ export default implementCli(manifest, {
     const projects = new ProjectController(new ClientProjectGateway(client), output);
     const history = new ProjectHistoryCommand(new ClientProjectHistoryGateway(client), output, BINARY);
     const own = ownFerretOf(extras);
+    const design = new DesignController({
+      gateway: new ClientDesignGateway(client),
+      output,
+      disk: new NodeDesignDisk(),
+      binary: BINARY,
+    });
+    const comments = new DesignCommentController({
+      gateway: new ClientDesignCommentGateway(client),
+      output,
+      binary: BINARY,
+    });
     const board = new BoardController({
       gateway,
       output,
@@ -70,6 +84,7 @@ export default implementCli(manifest, {
       ownFerret: own,
       environment: extras.env !== undefined,
       related: new RelatedCheck(gateway, output, own),
+      designLine: async id => await design.line(id),
     });
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const { pluginOff } = extras;
@@ -218,6 +233,8 @@ export default implementCli(manifest, {
             loopWhy: text(invocation, 'loopWhy'),
             loopSaid: text(invocation, 'loopSaid'),
             title: text(invocation, 'title'),
+            lessRisk: text(invocation, 'lessRisk'),
+            topic: text(invocation, 'topic'),
           });
         }),
         'task loop': verb(async invocation => {
@@ -225,6 +242,20 @@ export default implementCli(manifest, {
             json: json(invocation),
             why: text(invocation, 'why'),
             said: text(invocation, 'said'),
+          });
+        }),
+        'task answer': verb(async invocation => {
+          await work.answer(first(invocation), {
+            text: text(invocation, 'text'),
+            next: list(invocation, 'next'),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
+            json: json(invocation),
+          });
+        }),
+        'task unknown': verb(async invocation => {
+          await work.unknown(first(invocation), rest(invocation).join(' '), {
+            size: text(invocation, 'size'),
+            json: json(invocation),
           });
         }),
         'task stage': verb(async invocation => {
@@ -244,6 +275,24 @@ export default implementCli(manifest, {
             // `--open-work all`: the shell cannot know the flag takes a value, so `all` may arrive as its value or as a second word.
             openWork: on(invocation, 'openWork') || text(invocation, 'openWork') !== undefined,
             all: text(invocation, 'openWork') === 'all' || rest(invocation).includes('all'),
+          });
+        }),
+        'task design': verb(async invocation => {
+          await design.design(first(invocation), {
+            from: text(invocation, 'from'),
+            draft: on(invocation, 'draft'),
+            check: text(invocation, 'check'),
+            get: text(invocation, 'get'),
+            version: text(invocation, 'version'),
+            withdraw: text(invocation, 'withdraw'),
+            json: json(invocation),
+          });
+        }),
+        'task comments': verb(async invocation => {
+          await comments.comments(first(invocation), invocation.args[1], {
+            answer: text(invocation, 'answer'),
+            all: on(invocation, 'all'),
+            json: json(invocation),
           });
         }),
         'task approve': verb(async invocation => {

@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DAEMON_RUNTIME_TUNING } from '../../../../cli/src/lib/daemon/runtime-tuning.ts';
 
 export interface CompiledDaemon {
   readonly home: string;
@@ -51,6 +52,8 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
   const parent = mkdtempSync(join(tmpdir(), 'fyd-'));
   const home = join(parent, 'h');
   const environment: Record<string, string> = {
+    // The engine options `fy` starts every real daemon with, from their one place: what is measured here is a real daemon's.
+    ...DAEMON_RUNTIME_TUNING,
     PATH: options.path,
     HOME: join(parent, 'user-home'),
     FY_HOME: home,

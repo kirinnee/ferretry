@@ -8,7 +8,7 @@ const FAILED = 1;
 const USAGE = 2;
 
 const BINARY = 'fy';
-const DEFAULT_REASON = 'tidy: the board is opt-in and this only tracked work';
+const DEFAULT_REASON = 'tidy: the board is off here and this only tracked work';
 
 const wantsJson = (invocation: VerbInvocation): boolean => invocation.options.json === true;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

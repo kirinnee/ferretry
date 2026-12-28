@@ -406,7 +406,7 @@
                             "additionalProperties": false,
                             "properties": {
                               "fromWork": {
-                                "enum": ["spec", "cards"],
+                                "enum": ["spec", "cards", "design", "discovery", "plans", "result"],
                                 "type": "string"
                               },
                               "id": {

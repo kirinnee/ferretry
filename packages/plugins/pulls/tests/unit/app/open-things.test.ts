@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom } from '@ferretry/app/testing';
 import {
   askedThing,
   askThing,
@@ -12,6 +13,9 @@ import {
   subscribeOpenThings,
 } from '../../../app/features/project-side/open-things.ts';
 import { type PullThing, thingId } from '../../../app/lib/thing.ts';
+
+// These rows need a page's window; alone, no other file has made one yet.
+ensureDom();
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const pull = (number: number): PullThing => ({ kind: 'pull', project: PROJECT, owner: 'octo', name: 'demo', number });

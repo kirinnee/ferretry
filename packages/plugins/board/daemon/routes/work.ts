@@ -3,6 +3,8 @@ import {
   parseTaskRef,
   type OpenWorkWire,
   type TaskId,
+  type WorkAnswerRequest,
+  WorkAnswerRequestSchema,
   type WorkApproveRequest,
   WorkApproveRequestSchema,
   type WorkHoldRequest,
@@ -18,6 +20,8 @@ import {
   WorkSupersedeRequestSchema,
   type WorkTriageRequest,
   WorkTriageRequestSchema,
+  type WorkUnknownRequest,
+  WorkUnknownRequestSchema,
   workWire,
 } from '../../contract/index.ts';
 import type { BoardCaller } from '../lib/board/index.ts';
@@ -27,6 +31,10 @@ import { ApiError } from '@ferretry/kernel/contract';
 /** The Work writes of a task over HTTP: triage and stage moves (E2), and its spec, its yes and a change of mind (E3'). */
 export interface WorkSubsystem {
   triage(id: TaskId, request: WorkTriageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
+  /** The end of a Discovery: what was found and the tasks that come out of it. */
+  answer(id: TaskId, request: WorkAnswerRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
+  /** Something unknown on the way: a Discovery under the task, which waits for it. */
+  unknown(id: TaskId, request: WorkUnknownRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   /** The owner's disposition of a stop the rounds made (more rounds, a new spec, drop it): one guarded write. */
   hold(id: TaskId, request: WorkHoldRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
@@ -47,6 +55,8 @@ export interface WorkSubsystem {
 type WorkRoutes = {
   readonly [Key in
     | 'POST /v1/board/tasks/:taskId/triage'
+    | 'POST /v1/board/tasks/:taskId/answer'
+    | 'POST /v1/board/tasks/:taskId/unknown'
     | 'POST /v1/board/tasks/:taskId/stage'
     | 'POST /v1/board/tasks/:taskId/hold'
     | 'PUT /v1/board/tasks/:taskId/spec'
@@ -55,13 +65,13 @@ type WorkRoutes = {
     | 'POST /v1/board/tasks/:taskId/supersede']: RouteHandler;
 };
 
-const pathTaskId = (call: Parameters<RouteHandler>[0]): TaskId => {
+export const pathTaskId = (call: Parameters<RouteHandler>[0]): TaskId => {
   const parsed = parseTaskRef(pathParameter(call, 'taskId', 'task id'));
   if (!parsed.ok) throw new ApiError(400, 'the task id in the path is not usable', 'invalid');
   return parsed.value.id;
 };
 
-const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
+export const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
   const key = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
   return key === '' ? undefined : key;
 };
@@ -77,6 +87,7 @@ export const workSubsystem = (
     /** The task's open-work list; `undefined` for a task whose plan is not asked how it fits. */
     openWork(id: TaskId, options?: { readonly all?: boolean }): Promise<OpenWorkWire | undefined>;
   },
+  answers: Pick<WorkSubsystem, 'answer' | 'unknown'>,
 ): WorkSubsystem => ({
   triage: async (id, request, caller, requestId) => {
     const moved = await work.triage(id, request, caller, requestId);
@@ -84,6 +95,8 @@ export const workSubsystem = (
     const openWork = moved.route === 'spec' ? await spec.openWork(id) : undefined;
     return openWork === undefined ? moved : { ...moved, openWork };
   },
+  answer: (id, request, caller, requestId) => answers.answer(id, request, caller, requestId),
+  unknown: (id, request, caller, requestId) => answers.unknown(id, request, caller, requestId),
   move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
   hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
@@ -104,6 +117,18 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkTriageRequestSchema);
       return await answer(async () => workWire(await work.triage(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/answer': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkAnswerRequestSchema);
+      return await answer(async () => workWire(await work.answer(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/unknown': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkUnknownRequestSchema);
+      return await answer(async () => workWire(await work.unknown(id, request, caller, requestIdOf(call))));
     },
     'POST /v1/board/tasks/:taskId/stage': async call => {
       const caller = boardCaller(call);

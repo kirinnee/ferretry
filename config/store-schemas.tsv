@@ -30,9 +30,9 @@ agenda:seen.json	json	1	0	16f320c853bb853835f02703df91f6b41b8a186f044edc3ffd64e7
 asks:asks.sqlite	sqlite	1	39	f3f25a8419af4bd0f4be18c79f12085cbcad5bf24b3bcb2fbb35cd6d432db713	initial
 asks:asks.sqlite#ask_acts.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#ask_objects.answering	uncovered	0	0	-	an interface only (PendingAnswer): no schema on either side
-asks:asks.sqlite#ask_objects.body_json	column	1	0	6a72c66f86d11889c94730e5c25b52a99685e83894d14ab1fa76ae3b63a3d244	wider
+asks:asks.sqlite#ask_objects.body_json	column	1	0	df18636249af9cfea4d80b2c575a82c68787decdb3c2ad7fb110b1f4b1096a25	wider
 asks:asks.sqlite#ask_requests.request_json	column	1	0	f9961bf0dd1c8bb0cee57325e974a059a2303b16dd04d83b7864ebafed45c0b4	initial
-asks:asks.sqlite#ask_versions.content_json	column	1	0	00eb90d6c894df21396dc4d9f71527e650a5dfe1124459808c344d63bd3aaaed	wider
+asks:asks.sqlite#ask_versions.content_json	column	1	0	a2c640d5815be677413f819e2c12079cf691b2df8d0bc76c084f071c693c70ae	wider
 asks:asks.sqlite#asks.answer_json	column	1	0	fd9baa8c6eaa1254fc250e2194241f33c82574bf22ad46c9b5cc87e7b7186b30	wider
 asks:asks.sqlite#asks.fields_json	column	1	0	1578e3d702ab84501093f066dc172b59ea468bd1c3214301394c673e29b31ff4	initial
 asks:asks.sqlite#asks.options_json	column	1	0	6fae93d1b891211698c7b87990e22c89a49b0c87d7bb0f426de87374f5026563	initial
@@ -40,8 +40,12 @@ asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial
-board:board.sqlite#tasks.body	column	1	0	a78006346622bf20dda5e0b5469b215e40c757900ea5fe9bb897a99472faa85d	initial
+board:board.sqlite#tasks.body	column	1	0	167c568a40e187b94605399648590e586050229d1d4cba29f864ee5e31d5644e	wider
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
+board:default-on.json	json	1	0	b86fafd3dee6829ef64fd435c980975564429f87430d51b344c936133fc38362	initial
+board:designs.sqlite	sqlite	1	6	f507496bf6d756322b153dc9b68d1588350ea461edecd76294b67e1df69451ea	initial
+board:designs.sqlite#design_comments.body	column	1	0	5ddbba13cf2f0fd78e48e634643e043708e599b484af1bd47b127cda3a5bfdf5	initial
+board:designs.sqlite#designs.body	column	1	0	fe3dc7257c235ff42bb02c7ca3eaf866690167f77de523cf685013c9eaaa64a0	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
 board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
 board:loops.json	json	1	0	ace27de0e689efccf8779cd00c9ec6c6ffa1ebf06284061fa2bc0e6369caf4b6	initial

@@ -2,6 +2,7 @@ import {
   FerretsChanged,
   FerretsPort,
   FerretStarted,
+  LaunchParts,
   LaunchRoots,
   StartDecide,
   NEW_FERRET_PROJECT_SLOT,
@@ -60,6 +61,8 @@ export default definePlugin({
   hooks: {
     takes: [
       { hook: LaunchRoots, key: 'projects' },
+      // One instruction for a ferret in a project folder with no repository of its own, or in a linked worktree.
+      { hook: LaunchParts },
       { hook: FerretStarted },
       { hook: StartDecide },
       // The `+` menu of a ferret's composer: the machine's projects, by handle (Conversation reads it back through its one references route).
@@ -493,6 +496,9 @@ export default definePlugin({
     conversation: ConversationPort,
     logins: LoginsPort,
   },
+
+  // The list program (`fyd work`): a large project's files are listed and searched beside the daemon, never in it.
+  tail: { entry: 'tail/hosted.ts', hosts: 'work' },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is
   // only ever `ssh -G <nickname>` (prints the resolved ssh config, connects to nothing): it tells a GitHub nickname from a host.

@@ -58,6 +58,8 @@
 }
 /* A page of its own is as wide as a text is read well, with room for the list of a document's pages beside it. */
 .fy-board-detail[data-mode='page'] .fy-board-detail__content {
+  /* The page itself scrolls: a box that could scroll here would hold on to the row that stays in sight and never move. */
+  overflow-y: visible;
   width: 100%;
   max-width: 64rem;
   margin-inline: auto;
@@ -91,12 +93,10 @@
   line-height: var(--leading-tight);
   overflow-wrap: anywhere;
 }
+/* The small pale number after the title (the shared ItemNumber): a gap before it, and it rides the title's baseline. */
 .fy-board-detail__id {
-  margin-inline-end: var(--gap-xs);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-normal);
+  margin-inline-start: var(--gap-xs);
+  vertical-align: baseline;
 }
 /* The summary: the one line under the title, in the page's ink, a step larger than the sections. */
 .fy-board-detail__summary {
@@ -543,4 +543,10 @@ fieldset.fy-board-detail__chiprow {
     min-width: 44px;
     overflow-wrap: anywhere;
   }
+}
+
+/* The Discovery a task came from: its name and where it stands, then its answer, with air between the two. */
+.fy-from-discovery {
+  display: grid;
+  gap: 1rem;
 }

@@ -4,7 +4,9 @@
  * to look at, so a file somebody writes opens nothing.
  */
 import {
+  dayEndMark,
   GH_FOR_HOUR,
+  GH_FOR_TODAY,
   GH_HOUR_MS,
   GH_LEAVE_QUESTION_KEY,
   GH_QUESTION_KEY,
@@ -16,7 +18,7 @@ import { Reader, type ReadRepository, take } from './reader.ts';
 
 /** Its words and its length are the agenda's too: the page says the end on the button. */
 export const FOR_HOUR = GH_FOR_HOUR;
-export const FOR_TODAY = 'For today';
+export const FOR_TODAY = GH_FOR_TODAY;
 
 /**
  * THE CLOSED LIST. A command that is not here is asked every time, so a new one is closed until somebody adds it; with one of the flags
@@ -71,9 +73,13 @@ export async function leaveFor(
 }
 
 /** What a question that can give this leave has right after `gh-ask:`. The agenda keeps it with the question, where no ferret writes. */
-export const leaveMark = (ferret: string, { project, account, repo, seenBy, row }: GhLeave): string =>
+const leaveMark = (ferret: string, { project, account, repo, seenBy, row }: GhLeave): string =>
   `${GH_LEAVE_QUESTION_KEY.slice(GH_QUESTION_KEY.length)}${hashOf(['gh-leave', ferret, project, account, repo, seenBy, row])}:`;
 export const leaveKey = (ferret: string, leave: GhLeave): string => `${GH_QUESTION_KEY}${leaveMark(ferret, leave)}`;
+
+/** What such a question carries in its raise key: the leave, then when this computer's day ends. */
+export const askedMark = (ferret: string, leave: GhLeave, midnight: number): string =>
+  `${leaveMark(ferret, leave)}${dayEndMark(midnight)}`;
 
 /** The next midnight on this computer's clock. */
 export const midnightAfter = (ms: number): number => new Date(ms).setHours(24, 0, 0, 0);
@@ -99,6 +105,6 @@ export function leaveScope({ row, seenBy }: GhLeave, repo: string): string {
 /** What the long buttons open, for who wants to read more. */
 export const leaveLines = ({ row }: GhLeave, buttons: readonly string[], repo: string): readonly string[] => [
   `- **${buttons.join('** or **')}** also lets through what this ferret does later in “${GH_ROWS[row].name}” in ${repo}, without asking.${EVERY_TIME[row] ?? ''}`,
-  ...(buttons.includes(FOR_TODAY) ? ['- **For today** ends at the next midnight of this computer.'] : []),
+  ...(buttons.includes(FOR_TODAY) ? ['- **For today** ends at the next midnight of the ferret’s computer.'] : []),
   '- You can take it back at any time: Settings, GitHub.',
 ];
