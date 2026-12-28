@@ -14,6 +14,7 @@ import {
   expiryOf,
   ferretExpiry,
   requestProblem,
+  requireRaiserForRight,
   type StoredRequest,
   isOwner,
   requestFlag,
@@ -225,6 +226,8 @@ export async function replacedOf(
       const row = await store.ask(numberOf(ref));
       if (row === undefined || row.kind !== kind) throw new AskNotFoundError(ref);
       const decided = await decide(row);
+      // After the writer's own checks, before anything is stored: every whole write of an agenda or a topic comes through here.
+      requireRaiserForRight(by, { raiser: row.raiser, raiseKey: row.raise_key });
       const { write, reopen, turn, pageChanged } = decided;
       let wake = decided.wake;
       // A topic the owner closed: only a ferret's own item without a Request is refused; the owner's write and a part's or a Request's next
