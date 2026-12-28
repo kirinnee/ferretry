@@ -239,10 +239,7 @@ describe('the text of a pull request and of an issue', () => {
         await open(page, run.goto, CHAT, scheme);
         await durianStyles(page);
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
-        await page
-          .getByRole('tab', { name: /^Files/u })
-          .first()
-          .click();
+        await page.locator('[data-pull-tab="files"]').first().click();
         const file = page.locator('[data-diff-file="docs/beds.md"]').first();
         await file.locator('[data-diff-view="rendered"]').click();
         const sides = file.locator('[data-pull-file-text]');
