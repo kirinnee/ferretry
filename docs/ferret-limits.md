@@ -21,7 +21,7 @@ ancestor cgroups)`, read once at boot from `/proc/self/cgroup` and `/sys/fs/cgro
 fleet sized from 61 GiB would fill a 48 GiB cap and the daemon would stall again. The status says what set
 it. Nothing is hard-coded: if the owner raises the user slice's cap, the next daemon start sees it.
 
-The daemon keeps a **fixed 4 GiB reserve** (owner decision) for itself and the system; never more than half
+The daemon keeps a **fixed 4 GiB reserve** (owner decision) for itself, its helper processes (`fyd tails`, at most 2 GiB; `fyd work`, at most 1 GiB) and the system; never more than half
 of a small budget.
 
 ## What is enforced

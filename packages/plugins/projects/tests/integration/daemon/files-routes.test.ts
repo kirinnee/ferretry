@@ -4,6 +4,7 @@ import type { Instant } from '@ferretry/std';
 import { type ProjectFilesAnswer, type ProjectFilesStatus, type ProjectInfo } from '../../../contract/index.ts';
 import { implementProjects } from '../../../daemon/index.ts';
 import type { ProjectIndex } from '../../../daemon/features/files/build.ts';
+import { EVERYTHING } from '../../unit/daemon/files-lists-support.ts';
 import { fakeMachine } from '../../unit/daemon/support.ts';
 
 const entry = (path: string) => ({ path, name: path.split('/').at(-1) ?? path });
@@ -33,6 +34,7 @@ const start = async () => {
         },
         // `/work/alpha` is a fake machine's folder, not one on this disk: inside a home of `/work`, resolving to itself.
         place: { home: async () => '/work', resolve: async path => path },
+        look: EVERYTHING,
       }),
     ],
   });

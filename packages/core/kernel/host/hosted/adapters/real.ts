@@ -107,6 +107,8 @@ export function realHostedAdapters(options: {
   readonly environment: Readonly<Record<string, string>>;
   /** The harness homes the Tail host may read transcripts from. */
   readonly transcriptRoots: readonly string[];
+  /** The names a `git` child is given (`toolEnvironment`). */
+  readonly tools?: Readonly<Record<string, string>>;
 }): HostedAdapters {
   const compiled = Bun.main.startsWith('/$bunfs/');
   return {
@@ -121,6 +123,7 @@ export function realHostedAdapters(options: {
         environment: { ...options.environment, ...environment },
       }),
     transcriptRoots: options.transcriptRoots,
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
     build: releaseBuild(options.release),
     makeFolder: makePrivateFolder,
   };
