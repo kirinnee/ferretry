@@ -49,4 +49,6 @@ test('what git-accounts lends forwards every call, with its arguments, to the se
     'agentSocket',
     'knownHostsFile',
   ]);
+  // The one setting it lends reads the person's choice and holds nothing secret.
+  expect(await provided.lookSetting?.()).toBe('unknown');
 });
