@@ -1,0 +1,36 @@
+{
+  "name": "@ferretry/plugin-rounds",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Loops as the owner switches them: rounds that build and review a task, and the loop files. The rows and the runner are the loops plugin's",
+  "type": "module",
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/app": "workspace:*",
+    "@ferretry/core-asks": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-agenda": "workspace:*",
+    "@ferretry/plugin-board": "workspace:*",
+    "@ferretry/plugin-loops": "workspace:*",
+    "@ferretry/plugin-pulls": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "react": "^19.0.0",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0"
+  },
+  "sideEffects": false,
+  "ferretry": {
+    "id": "rounds",
+    "manifest": "./manifest.ts"
+  }
+}

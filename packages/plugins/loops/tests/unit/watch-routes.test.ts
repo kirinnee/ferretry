@@ -66,6 +66,22 @@ describe('start, approve, stop and show over the routes', () => {
     await w.host.stop();
   });
 
+  test('only the lead it wakes, or the owner, says that a watch was heard; and nothing of the watch moves', async () => {
+    const w = await world();
+    const before = (await w.call<WatchRow>('POST', '/v1/watches/F1', { spec: SPEC })).json;
+    w.as(w.other);
+    expect((await w.call('POST', '/v1/watches/F1/heard')).status).toBe(403);
+    for (const who of [w.lead, ownerStanding()]) {
+      w.as(who);
+      const heard = await w.call<WatchRow>('POST', '/v1/watches/F1/heard');
+      expect([heard.status, heard.json]).toEqual([200, before]);
+    }
+    expect((await w.call('POST', '/v1/watches/F9/heard')).status).toBe(404);
+    await w.call('POST', '/v1/watches/F1/stop', {});
+    expect((await w.call('POST', '/v1/watches/F1/heard')).status).toBe(409);
+    await w.host.stop();
+  });
+
   test('a spec is refused with its sentence: blank target, unknown wake, github before its reader exists, bad task id', async () => {
     const w = await world();
     const blank = await w.call('POST', '/v1/watches/F1', {
