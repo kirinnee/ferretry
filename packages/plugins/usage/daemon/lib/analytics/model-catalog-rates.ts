@@ -138,6 +138,22 @@ function pickCandidate(
   return { kind: 'one', chosen: first, maker };
 }
 
+/**
+ * The models no catalog prices, each with its maker's own reason in one sentence (the catalog's `noPrice`), keyed by model identity.
+ * A model any catalog DOES price is not here: its price decides, and a reason beside a price would contradict it.
+ */
+export function modelCatalogNoPriceReasons(catalogs: readonly ModelPriceCatalog[]): ReadonlyMap<string, string> {
+  const halves = catalogs.flatMap(catalog => PRICED_HALVES.flatMap(name => catalog[name] ?? []));
+  const priced = new Set(halves.flatMap(half => half.models.map(model => identityOf(model.id))));
+  const reasons = new Map<string, string>();
+  for (const half of halves)
+    for (const { id, why } of half.unpriced ?? []) {
+      const key = identityOf(id);
+      if (!priced.has(key) && !reasons.has(key)) reasons.set(key, why);
+    }
+  return reasons;
+}
+
 /** Every catalog model's price as an analytics rate, one per model identity. */
 export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[]): readonly AnalyticsPricingRate[] {
   const byIdentity = new Map<string, Candidate[]>();

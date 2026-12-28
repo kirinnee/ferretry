@@ -1,10 +1,19 @@
 import { describe, expect, test } from 'bun:test';
-import { costGapSentence, costOfLoginWords, listPriceWorth } from '../../../contract/index.ts';
+import { costGapSentence, costOfLoginWords, listPriceWorth, noListPriceGap } from '../../../contract/index.ts';
 
 describe('costGapSentence', () => {
   test('names the model a price is missing for', () => {
     expect(costGapSentence('unknown_pricing_model', { model: 'grok-9' })).toBe('No list price for grok-9');
     expect(costGapSentence('unknown_pricing_model')).toBe('No list price for its model');
+  });
+
+  test('says the maker own reason after the model, whole, even when the reason holds a bar', () => {
+    const gap = noListPriceGap('gpt-oss:20b', 'Runs on your own computer: there is no price | per token.');
+    expect(costGapSentence(gap)).toBe(
+      'No list price for gpt-oss:20b. Runs on your own computer: there is no price | per token.',
+    );
+    // The model the gap names wins over the one the row says: the gap was made for that model.
+    expect(costGapSentence(gap, { model: 'other' })).toContain('No list price for gpt-oss:20b.');
   });
 
   test('says what an agent tells only where it was measured, and never claims more', () => {

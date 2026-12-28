@@ -39,8 +39,20 @@ const FIXED: Readonly<Record<string, string>> = {
   unknown: 'no reason was recorded',
 };
 
+const NO_LIST_PRICE = 'no_list_price|';
+
+/**
+ * The gap of a model whose maker's catalog states WHY it has no list price: one string that carries the model and the reason, so the
+ * ordinary count per reason keeps two such models apart and an older page still shows something readable.
+ */
+export const noListPriceGap = (model: string, why: string): string => `${NO_LIST_PRICE}${model}|${why}`;
+
 /** The sentence for a gap `reason`, with `about` naming the model and the agent. Never empty. */
 export function costGapSentence(reason: string, about: CostGapAbout = {}): string {
+  if (reason.startsWith(NO_LIST_PRICE)) {
+    const [model = '', ...why] = reason.slice(NO_LIST_PRICE.length).split('|');
+    return `No list price for ${named(model)}. ${why.join('|')}`;
+  }
   switch (reason) {
     case 'unknown_pricing_model':
       return `No list price for ${named(about.model)}`;

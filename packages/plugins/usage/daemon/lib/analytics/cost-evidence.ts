@@ -11,6 +11,7 @@
 import {
   type AnalyticsCostFloor,
   type AnalyticsRawSession,
+  noListPriceGap,
   normalizeAnalyticsModelIdentity,
 } from '../../../contract/index.ts';
 import { type AnalyticsPricingRate, snapshotAnalyticsUsagePricing } from './pricing.ts';
@@ -105,17 +106,32 @@ export function costFloorOf(
   return overSize ? { reason: 'long_prompt', usdMicros } : null;
 }
 
+/**
+ * "No list price" with the maker's own reason when its catalog gave one (`noPrice`: "Runs on your own computer"), so a missing price
+ * reads as the fact it is and never as a zero or a mystery. Any other gap, and a model with no stated reason, is left as it is.
+ */
+export function costGapWithReason(
+  gap: string | null,
+  raw: AnalyticsRawSession,
+  noPrice: ReadonlyMap<string, string> | undefined,
+): string | null {
+  if (gap !== 'unknown_pricing_model' || raw.pricingModel === null || noPrice === undefined) return gap;
+  const why = noPrice.get(normalizeAnalyticsModelIdentity(raw.pricingModel)?.modelId ?? raw.pricingModel);
+  return why === undefined ? gap : noListPriceGap(raw.pricingModel, why);
+}
+
 /** The wire row for a stored one: the stored figures, plus the gap and today's cost. */
 export function withCostEvidence(
   stored: AnalyticsStoredSession,
   catalog: readonly AnalyticsPricingRate[] | undefined,
   now: string,
+  noPrice?: ReadonlyMap<string, string>,
 ): AnalyticsRawSession {
   const floor = costFloorOf(stored, catalog);
   return {
     ...stored.raw,
     ...(floor === null ? {} : { equivalentApiCostUsdMicros: floor.usdMicros, costFloor: floor.reason }),
-    costGap: costGapOf(stored),
+    costGap: costGapWithReason(costGapOf(stored), stored.raw, noPrice),
     equivalentApiCostCurrentUsdMicros: currentRateCost(stored.raw, catalog, now),
   };
 }
