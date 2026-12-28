@@ -1222,6 +1222,11 @@ export class DaemonBoardStore {
     return this.#port.designPart(machine, id, sha);
   }
 
+  /** The reader had the end of this text of this page on the screen. */
+  readDesignPage(machine: DaemonConnection, id: TaskId, page: string, sha: string): Promise<void> {
+    return this.#port.readDesignPage(machine, id, page, sha);
+  }
+
   /** The owner's yes to a version of a task's design; the task itself moves when the feed says so. */
   approveDesign(
     machine: DaemonConnection,

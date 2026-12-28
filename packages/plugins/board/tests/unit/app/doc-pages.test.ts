@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { groupPages, MOST_HITS, pageOfLink, readingOrder, searchPages } from '../../../app/lib/doc-pages.ts';
+import {
+  changedParts,
+  groupPages,
+  MOST_HITS,
+  pageOfLink,
+  readingOrder,
+  searchPages,
+} from '../../../app/lib/doc-pages.ts';
 import { GARDEN, manyPages } from '../../support/app/garden-pages.ts';
 
 /** The pages of a document as plain values: their order, the links between them and what a search finds. */
@@ -118,5 +125,29 @@ describe('searchPages', () => {
     const text = Array.from({ length: 90 }, (_, index) => `## Part ${String(index)}\n\nwater\n`).join('\n');
     expect(searchPages([page('a', text)], 'water')).toHaveLength(MOST_HITS);
     expect(searchPages(manyPages(40), 'lantern').map(hit => hit.page)).toEqual(['page-40']);
+  });
+});
+
+describe('the parts of a page that changed', () => {
+  const at = (id: string, nth = 0) => ({ id, nth });
+
+  it('run from their heading to the next one, neighbours as one', () => {
+    const before = '# Rain\n\nOne.\n\n## A\n\nOne.\n\n## B\n\nOne.\n\n## C\n\nOne.';
+    expect(changedParts(before, before)).toEqual([]);
+    expect(changedParts(before, before.replace('## B\n\nOne', '## B\n\nTwo'))).toEqual([
+      { from: at('B'), to: at('C') },
+    ]);
+    expect(
+      changedParts(before, '# Rain\n\nOne.\n\n## A\n\nTwo.\n\n## New\n\nOne.\n\n## B\n\nOne.\n\n## C\n\nTwo.'),
+    ).toEqual([
+      { from: at('A'), to: at('B') },
+      { from: at('C'), to: null },
+    ]);
+  });
+
+  it('begin at the top where the page has no heading yet, and tell the second of two alike', () => {
+    expect(changedParts('One.\n\n## A\n\nOne.', 'Two.\n\n## A\n\nOne.')).toEqual([{ from: null, to: at('A') }]);
+    const twice = '# X\n\n## A\n\nOne.\n\n# Y\n\n## A\n\nOne.';
+    expect(changedParts(twice, `${twice} Two.`)).toEqual([{ from: at('A', 1), to: null }]);
   });
 });

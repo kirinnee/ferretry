@@ -26,8 +26,10 @@ import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
 import { type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatTaskRef } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
+import { useEndSeen } from '../../hooks/use-end-seen.ts';
 import { pageOfLink, readingOrder } from '../../lib/doc-pages.ts';
 import { Prose } from './board-detail-sections.tsx';
+import { ChangedLines } from './changed-lines.tsx';
 import { PageList } from './page-list.tsx';
 
 export interface WorkDocumentPage {
@@ -39,6 +41,8 @@ export interface WorkDocumentPage {
   readonly mark?: 'new' | 'changed';
   /** The page's text; absent while it is still being read. */
   readonly markdown?: string;
+  /** The text the reader read last, when it was another one: a line stands beside each part that changed. */
+  readonly was?: string;
   /** Drawn in place of the plain text, by a host that marks something in it (what changed since the last version read). */
   readonly body?: ReactNode;
 }
@@ -51,6 +55,11 @@ export interface WorkDocumentProps {
   readonly state: 'draft' | 'waits' | 'approved' | null;
   /** The words after the version ("waiting for your yes"); absent: the version and the task alone. */
   readonly stateText?: string | undefined;
+  /**
+   * The document's own title, first at the top; the version then goes on as a sentence, `stateText` its end ("Version 3 waits for your yes").
+   * `null`: the host has the title above it already. Absent: the version names the task ("version 3 of &C12: waiting for your yes").
+   */
+  readonly title?: string | null;
   readonly pages: readonly WorkDocumentPage[];
   /** The page on show; absent: the first. */
   readonly page?: string;
@@ -59,6 +68,8 @@ export interface WorkDocumentProps {
   readonly before?: DocPlace['before'];
   /** The address of a page. Given, a link written in one page to another (`rain.md#why`) opens that page here; absent, it is its words. */
   readonly pageHref?: (id: string) => string;
+  /** Told when the end of a page's text was on the screen. */
+  readonly onEnd?: (page: string) => void;
   readonly terms?: readonly ProseTerm[];
   /** The host's own buttons. */
   readonly actions?: ReactNode;
@@ -87,11 +98,13 @@ export function WorkDocument({
   version,
   state,
   stateText,
+  title,
   pages,
   page,
   onPage,
   before,
   pageHref,
+  onEnd,
   terms,
   actions,
   headRef,
@@ -147,6 +160,7 @@ export function WorkDocument({
     onSettled: () => setLanding(null),
     scroll: (_pane, target) => bring(target, false),
   });
+  const end = useRef<HTMLSpanElement>(null);
   const surface = useReferenceSurface();
   const opening = useRef(go);
   opening.current = go;
@@ -174,6 +188,11 @@ export function WorkDocument({
     [surface, names, pageHref],
   );
   const docKey = `task:${task}:${open ?? ''}:${String(version ?? 0)}`;
+  useEndSeen(
+    end,
+    shown?.markdown === undefined ? undefined : docKey,
+    onEnd === undefined || open === undefined ? undefined : () => onEnd(open),
+  );
   const step = (to: WorkDocumentPage | undefined, words: string, Arrow: typeof ArrowLeft): ReactNode =>
     to === undefined ? (
       <span />
@@ -195,13 +214,19 @@ export function WorkDocument({
     >
       <div className="fy-work-doc__grid">
         {version === null ? null : (
-          <p className="fy-work-state fy-work-doc__head" data-state={state ?? 'none'} ref={headRef} tabIndex={-1}>
-            <span className="kt-badge" data-tone={state === null ? undefined : TONE[state]}>
-              version {version}
-            </span>{' '}
-            of {formatTaskRef({ id: task })}
-            {stateText === undefined ? '' : `: ${stateText}`}
-          </p>
+          <div className="fy-work-doc__head">
+            {typeof title === 'string' ? <h2 className="fy-work-doc__title">{title}</h2> : null}
+            <p className="fy-work-state" data-state={state ?? 'none'} ref={headRef} tabIndex={-1}>
+              <span className="kt-badge" data-tone={state === null ? undefined : TONE[state]}>
+                version {version}
+              </span>
+              {title === undefined
+                ? ` of ${formatTaskRef({ id: task })}${stateText === undefined ? '' : `: ${stateText}`}`
+                : stateText === undefined
+                  ? null
+                  : ` ${stateText}`}
+            </p>
+          </div>
         )}
         {note === undefined || note === null ? null : <div className="fy-work-doc__note">{note}</div>}
         {several ? (
@@ -271,6 +296,10 @@ export function WorkDocument({
                     </div>
                   </ReferenceSurfaceProvider>
                 )))}
+            {onEnd === undefined ? null : <span aria-hidden="true" className="fy-work-doc__end" ref={end} />}
+            {shown?.was === undefined || shown.markdown === undefined ? null : (
+              <ChangedLines before={shown.was} end={end} now={shown.markdown} text={text} />
+            )}
             {children}
           </div>
           {several ? (
