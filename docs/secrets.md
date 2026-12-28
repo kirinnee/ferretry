@@ -3238,6 +3238,9 @@ could not apply. The write it gets is **create-only**, and nothing wider:
   (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
   Proxies declares it too, for `PROXY_POOL_<NAME>_USER` / `PROXY_POOL_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
   effect (never replacing an existing write). Its prefix-restricted grant has no take-back or stored-value comparison member. Removing a proxy keeps the credentials unless the owner explicitly selects their deletion through the existing Secrets route ([proxies.md](proxies.md)).
+- **Logins declares it too**, for the one new key a person pastes while setting up a tool of a login (`login.half` with `fresh`). The key comes
+  with the apply of that change, from a caller asked for `secrets.configure` as well as `fleet.configure`; it is filed under a free name before
+  the login is written, and taken back when the login is not. A held name is refused and kept. No staged change, answer or record carries it.
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
   this caller's own, reads nothing out and records `import-take-back`. This existing import-only grant is not handed to prefix-restricted filing callers such as Proxies. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter

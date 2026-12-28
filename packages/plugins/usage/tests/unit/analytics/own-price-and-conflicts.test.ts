@@ -1,7 +1,7 @@
 /** A person's own price keeps the spellings they claimed, and two different prices with no maker's row give no price at all. */
 import { describe, expect, test } from 'bun:test';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { costGapSentence, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
+import { costGapSentence, isPriceAllThatIsMissing, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
 import { analyticsCatalogAliasGroups, snapshotAnalyticsUsagePricing } from '../../../daemon/lib/analytics/pricing.ts';
 import { callGapCode, priceCall } from '../../../daemon/lib/context/call-cost.ts';
 import {
@@ -111,6 +111,15 @@ describe('two different prices for one model', () => {
     expect(costGapSentence('conflicting_list_prices', { model: 'm-1' })).toBe(
       'No list price for m-1: two lists state different prices and its maker states none to settle it',
     );
+  });
+
+  test('a price the owner types settles it: it stands before every list, so a price is all that such a ferret lacks', () => {
+    const own = [
+      { ...modelCatalogPricingRates(shops(1, 2))[0], pricingKey: 'operator:m-1', source: { kind: 'manual' } },
+    ] as unknown as Parameters<typeof effectiveAnalyticsPricing>[0];
+    const rates = effectiveAnalyticsPricing(own, modelCatalogPricingRates(shops(1, 2)));
+    expect(snapshotAnalyticsUsagePricing(at, rates).kind).toBe('priced');
+    expect(isPriceAllThatIsMissing('conflicting_list_prices')).toBe(true);
   });
 
   test('a reason that is none of the known ones is the unknown model', () => {

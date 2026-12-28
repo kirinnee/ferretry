@@ -1,4 +1,4 @@
-import { interact, mount } from '@ferretry/app/testing';
+import { ARRIVING, arrived, interact, mount } from '@ferretry/app/testing';
 import type { AppHalf, PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, test } from 'bun:test';
 import { type ReactNode, Suspense } from 'react';
@@ -42,10 +42,11 @@ describe('Layouts’ app half', () => {
     const Tab = halfOf(calls).settings?.layout as (() => ReactNode) | undefined;
     if (Tab === undefined) throw new Error('the layout tab is missing');
     const view = await mount(
-      <Suspense fallback={<p>loading</p>}>
+      <Suspense fallback={ARRIVING}>
         <Tab />
       </Suspense>,
     );
+    await arrived(view, 'the layout tab');
     await settle();
     expect([...calls].sort()).toEqual(['GET /v1/layouts', 'GET /v1/layouts/current']);
     expect(view.container.textContent).toContain('Navigation');

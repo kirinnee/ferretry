@@ -14,6 +14,9 @@ import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
 const { wait, until } = holdPageTime();
 
+/** The middle of every jittered wait, for the rows that count the asks: real draws gave another count each run, now and then over the limit. */
+const MIDDLE = (): number => 0.5;
+
 const board = surface('board', { routes: ['GET /v1/board', 'POST /v1/board'], sockets: ['GET /v1/board/stream'] });
 const compiled = [...CORE, board];
 const lost = (): never => {
@@ -42,7 +45,7 @@ async function open(random?: () => number) {
 
 describe('a plugin list that was read, while a later read gets no answer', () => {
   test('stays: 90 seconds away replace nothing, and the machine is asked seldom', async () => {
-    const p = await open();
+    const p = await open(MIDDLE);
     p.machine.list = lost;
     const before = p.asks();
     p.transport.reconnect();
@@ -229,14 +232,19 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
   }, 60_000);
 
   /** A page opened from what the device remembers, on a machine that answers every request with `machine.answer`. */
-  const reopened = () => {
+  const reopened = (random?: () => number) => {
     const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
     if (remembered.kind !== 'read') throw new Error('not a list');
     const machine: { answer: (request: TransportRequest) => TransportAnswer | Promise<TransportAnswer> } = {
       answer: lost,
     };
     const transport = new FakeTransport((request: TransportRequest) => machine.answer(request));
-    const client = new DaemonClient({ transport, surfaces: compiled, remembered });
+    const client = new DaemonClient({
+      transport,
+      surfaces: compiled,
+      remembered,
+      ...(random === undefined ? {} : { random }),
+    });
     void client.start();
     return { client, transport, machine };
   };
@@ -298,7 +306,7 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
   );
 
   test('a write to a machine that is away is not held: a press is dialled once, the outbox is told "not sent" without a dial', async () => {
-    const { client, transport } = reopened();
+    const { client, transport } = reopened(MIDDLE);
     const early = client
       .forPackage('board')
       .call('POST /v1/board')

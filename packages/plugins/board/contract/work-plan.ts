@@ -15,10 +15,11 @@ const TaskIdList = z.array(CardIdSchema);
  * this one, so a code the scheduler emits can never be one the route refuses.
  *   capacity     a project or machine cap is full
  *   spend        a spend limit would be passed
+ *   no-price     a spend limit applies and a ferret of today has no known price, so the limit cannot be checked
  *   no-capacity  the project has no capacity entry
  *   lead         nothing here can start its rounds or timer yet (a make or watch task nobody holds): it takes no place
  */
-export const StalledCodeSchema = z.enum(['capacity', 'spend', 'no-capacity', 'lead', 'unit', 'start']);
+export const StalledCodeSchema = z.enum(['capacity', 'spend', 'no-price', 'no-capacity', 'lead', 'unit', 'start']);
 export type StalledCode = z.infer<typeof StalledCodeSchema>;
 
 export const WorkPlanSchema = z.strictObject({
@@ -35,6 +36,17 @@ export const WorkPlanSchema = z.strictObject({
 });
 export type WorkPlanWire = z.infer<typeof WorkPlanSchema>;
 
+/** The ferrets of today, under a limit that applies, whose cost nobody can state: `ferrets` names the first of them, `count` counts them all. */
+export const NoPriceTodaySchema = z.strictObject({
+  count: z.number().int().positive(),
+  ferrets: z.array(z.strictObject({ ferret: z.string().min(1), model: z.string().min(1).optional() })),
+  /** A price for its model is all that every one of them lacks: prices typed in by the owner end it. */
+  onlyPricesMissing: z.literal(true).optional(),
+  /** How many others are known only as "at least" and count as the most they can be. */
+  uncertain: z.number().int().nonnegative(),
+});
+export type NoPriceToday = z.infer<typeof NoPriceTodaySchema>;
+
 export const WorkPlanReportSchema = z.strictObject({
   /** When the plan was made (the daemon's clock). */
   at: z.string(),
@@ -45,6 +57,8 @@ export const WorkPlanReportSchema = z.strictObject({
   problem: z.string().optional(),
   /** A spend limit is set and today's spend could not be read: the plan was made without that figure. */
   spendUnread: z.literal(true).optional(),
+  /** Dispatch is on, a spend limit applies and a ferret has no known price: nothing starts by itself there until the owner says go on for today. */
+  noPrice: NoPriceTodaySchema.optional(),
   /** Stalled tasks left stalled because a spend limit applies and today's spend is unknown (a stall is never cleared on a guess). Said by a tick and by a preview alike. */
   kept: TaskIdList.default([]),
   /** The rows the sweep fails: written by a tick, the dry run of it in a preview ("would fail"). */

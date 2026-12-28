@@ -4,7 +4,7 @@
  * through the existing POST, and draws nothing for a ferret that is stopped on nothing. Fixed fake data only.
  */
 import { harnessPromptCardsOf, reportHarnessPromptCard } from '@ferretry/app';
-import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ARRIVING, arrived, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -104,10 +104,11 @@ const draw = async (client: PluginClient, id: 'permission-request' | 'harness-di
   view = await mount(
     createElement(
       Suspense,
-      { fallback: null },
+      { fallback: ARRIVING },
       createElement(panel(client, id) as never, { subject: FERRET } satisfies PanelProps),
     ),
   );
+  await arrived(view, `the ${id} panel`);
   await settle();
   return view.container;
 };
@@ -333,8 +334,9 @@ describe('both panels', () => {
   it('draw nothing without a ferret to read, and read nothing', async () => {
     const client = daemon([{ turnState: 'needs-input', permissionRequest: PERMISSION }]);
     view = await mount(
-      createElement(Suspense, { fallback: null }, createElement(panel(client, 'permission-request') as never, {})),
+      createElement(Suspense, { fallback: ARRIVING }, createElement(panel(client, 'permission-request') as never, {})),
     );
+    await arrived(view, 'the permission-request panel');
     await settle();
 
     expect(view.container.textContent).toBe('');

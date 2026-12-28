@@ -17,6 +17,7 @@ import { realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon, type Needer, perNeeder } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { silentLog } from './fixtures.ts';
+import { unwatched } from './no-watcher.ts';
 
 const OwnedPort = definePort<{ readonly for: string }>('owned-references');
 
@@ -83,7 +84,7 @@ test('S12 S62 a real boot counts a reference in a credential record, not one in 
     let who: Needer | undefined;
     let config: { write(...args: never[]): Promise<{ readonly kind: string }> } | undefined;
     const adapters: HostOptions['adapters'] = {
-      ...realAdapters(home, () => {}, { binary: 'fy' }),
+      ...unwatched(realAdapters(home, () => {}, { binary: 'fy' })),
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
     };

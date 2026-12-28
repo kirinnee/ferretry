@@ -37,6 +37,13 @@ import qwen from '../../data/models/qwen.yaml' with { type: 'text' };
 import vercelAiGateway from '../../data/models/vercel-ai-gateway.yaml' with { type: 'text' };
 import xai from '../../data/models/xai.yaml' with { type: 'text' };
 import zai from '../../data/models/zai.yaml' with { type: 'text' };
+import baseten from '../../data/models/baseten.yaml' with { type: 'text' };
+import deepinfra from '../../data/models/deepinfra.yaml' with { type: 'text' };
+import fireworks from '../../data/models/fireworks.yaml' with { type: 'text' };
+import friendli from '../../data/models/friendli.yaml' with { type: 'text' };
+import novita from '../../data/models/novita.yaml' with { type: 'text' };
+import synthetic from '../../data/models/synthetic.yaml' with { type: 'text' };
+import together from '../../data/models/together.yaml' with { type: 'text' };
 import type { LocalModels } from '../../../contract/index.ts';
 import type { ModelDiscovery } from '../../../contract/index.ts';
 import type { Credential } from '../shared/credential.ts';
@@ -64,6 +71,13 @@ export const BUILT_IN_MODEL_CATALOG_TEXTS: Readonly<Record<string, string>> = Ob
   'azure-openai': azureOpenai,
   ollama,
   'mistral-codex': mistralCodex,
+  baseten,
+  deepinfra,
+  fireworks,
+  friendli,
+  novita,
+  synthetic,
+  together,
   'google-gemini': googleGemini,
   'github-copilot': githubCopilot,
   kiro,

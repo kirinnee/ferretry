@@ -5,6 +5,7 @@ import {
   type ChosenFerretAccount,
   NEW_FERRET_ACCOUNT_SLOT,
 } from '@ferretry/core-ferrets/contract';
+import { ARRIVING, arrived } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ComponentType, Suspense, useState } from 'react';
 import half from '../../../app/index.ts';
@@ -36,19 +37,6 @@ const settle = async (): Promise<void> => {
   await interact(async () => {
     for (let turn = 0; turn < 12; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
   });
-};
-
-/** Drawn while the panel's own module is on its way: the half loads it at its first draw, and a busy computer needs a while for that. A name of its own: the panel says `data-loading` itself while it reads. */
-const LOADING = <i data-module-on-its-way="" />;
-
-/** Until the panel itself is drawn and at rest: its module is there, however long that took. */
-const arrived = async (view: Mounted): Promise<void> => {
-  await settle();
-  for (let look = 0; view.container.querySelector('[data-module-on-its-way]') !== null; look += 1) {
-    if (look === 1_000) throw new Error('the panel’s module never arrived');
-    await settle();
-  }
-  await settle();
 };
 
 const READS = {
@@ -103,16 +91,17 @@ const props = (page: Page, extra: Record<string, unknown> = {}) => ({
 const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Record<string, unknown> = {}) => {
   const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
   const element = (
-    <Suspense fallback={LOADING}>
+    <Suspense fallback={ARRIVING}>
       <Panel {...props(page, extra)} />
     </Suspense>
   );
   const view = await mount(element);
   mounted.push(view);
-  await arrived(view);
+  await arrived(view, 'the account panel');
+  await settle();
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(
-    <Suspense fallback={LOADING}>
+    <Suspense fallback={ARRIVING}>
       <Panel {...props(page, extra)} />
     </Suspense>,
   );
@@ -302,12 +291,13 @@ describe('the new-ferret account slot, Usage on', () => {
   it('draws nothing for props that are not the slot’s, rather than a half-wired picker', async () => {
     const Panel = panelFor(NEW_FERRET_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={LOADING}>
+      <Suspense fallback={ARRIVING}>
         <Panel subject="f1" />
       </Suspense>,
     );
     mounted.push(view);
-    await arrived(view);
+    await arrived(view, 'the account panel');
+    await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
 });
@@ -447,12 +437,13 @@ describe('the move account slot', () => {
   it('draws nothing without the harness the move page owes it', async () => {
     const Panel = panelFor(MOVE_ACCOUNT_SLOT, READS) as unknown as ComponentType<Record<string, unknown>>;
     const view = await mount(
-      <Suspense fallback={LOADING}>
+      <Suspense fallback={ARRIVING}>
         <Panel {...props({ value: '', chosen: undefined })} />
       </Suspense>,
     );
     mounted.push(view);
-    await arrived(view);
+    await arrived(view, 'the account panel');
+    await settle();
     expect(view.container.querySelector('[data-runtime-select]')).toBeNull();
   });
 });
@@ -470,7 +461,7 @@ describe('the move account slot on a page that keeps the chosen account in state
       const [, setChosen] = useState<ChosenFerretAccount | null>(null);
       renders += 1;
       return (
-        <Suspense fallback={LOADING}>
+        <Suspense fallback={ARRIVING}>
           <Panel
             fallbackId="agent-fallback"
             fallbackPlaceholder="runtime"
@@ -491,7 +482,8 @@ describe('the move account slot on a page that keeps the chosen account in state
     // Act: a render loop throws React's "maximum update depth" out of the act scope
     const view = await mount(<Page />);
     mounted.push(view);
-    await arrived(view);
+    await arrived(view, 'the account panel');
+    await settle();
 
     // Assert
     expect(proposals).toBeGreaterThan(0);

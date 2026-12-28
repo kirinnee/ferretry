@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { AntigravitySignInSchema, AntigravityUsageSchema } from '../contract/index.ts';
+import { AntigravityLeftSchema, AntigravitySignInSchema, AntigravityUsageSchema } from '../contract/index.ts';
+import { AntigravityLeftPanel } from './features/left-panel.tsx';
 import { AntigravitySignInPanel, type AntigravitySignInApi } from './features/sign-in-panel.tsx';
 
 export default implementApp(manifest, {
@@ -23,6 +24,20 @@ export default implementApp(manifest, {
           const given: Readonly<Record<string, unknown>> = { ...props };
           const onSignedIn = typeof given.onSignedIn === 'function' ? (given.onSignedIn as () => void) : undefined;
           return createElement(AntigravitySignInPanel, { api, onSignedIn });
+        },
+        // The Logins list and Status: what is left, or nothing at all where nobody can say that this machine is signed in.
+        left: props => {
+          const given: Readonly<Record<string, unknown>> = { ...props };
+          return createElement(AntigravityLeftPanel, {
+            read: async look =>
+              AntigravityLeftSchema.parse(
+                await client.call('GET /v1/antigravity/usage', { query: { look }, quiet: true }),
+              ),
+            look: given.look === 'status' ? 'status' : 'list',
+            ...(typeof given.onShown === 'function'
+              ? { onShown: given.onShown as (tool: string, shown: boolean) => void }
+              : {}),
+          });
         },
       },
     };

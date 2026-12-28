@@ -51,6 +51,14 @@ describe('renderTable', () => {
 });
 
 describe('renderAnalytics', () => {
+  test('says how many matched sessions are not counted again yet, and nothing once none is left', () => {
+    const base = rawResponse([rawRow({ id: 'a' })]);
+    const waiting = (countedOldWay: number): string =>
+      renderAnalytics({ ...base, scope: { ...base.scope, countedOldWay } });
+    expect(waiting(3)).toContain('3 sessions are not counted again yet, so these numbers will still change.');
+    expect(waiting(0)).not.toContain('not counted again yet');
+  });
+
   test('marks legacy token rankings incomplete, including when the returned page was not truncated', () => {
     const base = rawResponse([
       rawRow({

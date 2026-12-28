@@ -128,12 +128,34 @@ const world = async (): Promise<TestHost> => {
   });
 };
 
+/** Awaits `work` while turning the test clock: the background reads sleep on it, so a restart or a stop would wait on them forever. */
+const driven = async <T>(h: TestHost, work: Promise<T>): Promise<T> => {
+  let done = false;
+  const running = work.finally(() => {
+    done = true;
+  });
+  for (let turn = 0; turn < 3_000 && !done; turn += 1) {
+    await h.clock.advance(0);
+    await Bun.sleep(1);
+  }
+  return await running;
+};
+
 const settle = async (h: TestHost): Promise<void> => {
   for (let turn = 0; turn < 40; turn += 1) {
     await h.clock.advance(0);
     await Bun.sleep(0);
   }
-  await h.settle();
+  // The background reads (the budget's and the Insights index's) sleep on the test clock: keep it turning until they have settled.
+  let done = false;
+  const settled = h.settle().finally(() => {
+    done = true;
+  });
+  for (let turn = 0; turn < 3_000 && !done; turn += 1) {
+    await h.clock.advance(0);
+    await Bun.sleep(1);
+  }
+  await settled;
 };
 
 const endedFerret = async (h: TestHost, name: string): Promise<FerretId> => {
@@ -214,7 +236,7 @@ describe('the budget looks through the archive after a restart', () => {
     try {
       await archivedFiveThisWeek(h);
       // The restart empties the meter: the past is read again, the archived ferrets of the week too.
-      h = await h.restart();
+      h = await driven(h, h.restart());
       await settle(h);
       let view = await budgetOf(h);
       for (let round = 0; round < 40 && !(view?.measured === true && view.partial !== true); round += 1) {
@@ -228,7 +250,7 @@ describe('the budget looks through the archive after a restart', () => {
       expect(view?.requests).toBe(5);
       expect({ archived: await archivedCount(h), live: await liveIds(h) }).toEqual(nothingBack);
     } finally {
-      await h.stop();
+      await driven(h, h.stop());
     }
   }, 120_000);
 });

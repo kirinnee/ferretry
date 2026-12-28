@@ -9,6 +9,7 @@ import {
   readyFrame,
   relayCrypto,
   ScriptedDaemon,
+  settle,
   testDevice,
   testSessionId,
 } from '../../support/relay.ts';
@@ -19,7 +20,6 @@ import {
  */
 
 const device = await testDevice('fy_dev_moves');
-const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 40));
 
 type Script = 'answers' | 'dead' | 'late';
 
