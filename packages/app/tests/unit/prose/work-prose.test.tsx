@@ -37,11 +37,12 @@ const provider = (): SurfaceEntry => {
   return entryOf(
     manifest,
     provideToShell(implementApp(manifest, { build: () => ({}) }), {
-      prose: function Durian({ text, className, terms }) {
+      prose: function Durian({ text, className, terms, illustrations }) {
         return (
           <section
             className={className}
             data-mark="durian"
+            data-illustrations={String(illustrations === true)}
             data-terms={terms?.map(entry => entry.term).join(',') ?? 'none'}
             {...(text.startsWith('wait:') ? { [PENDING_PROSE_ATTRIBUTE]: '' } : {})}
           >
@@ -159,6 +160,23 @@ describe('WorkProse draws', () => {
       inShell([provider()], <WorkProse terms={[{ term: 'cache', meaning: 'saved work' }]} text="hi" />),
     );
     expect(root().querySelector('section')?.getAttribute('data-terms')).toBe('cache');
+  });
+
+  test('asks Conversation’s view for illustrations only when the page says so', async () => {
+    view = await mount(
+      inShell(
+        [provider()],
+        <>
+          <WorkProse docKey="a" text="plain page" />
+          <WorkProse docKey="b" illustrations text="drawing page" />
+        </>,
+      ),
+    );
+    const marks = [...root().querySelectorAll('section[data-mark="durian"]')];
+    expect(marks.map(item => [item.textContent, item.getAttribute('data-illustrations')])).toEqual([
+      ['plain page', 'false'],
+      ['drawing page', 'true'],
+    ]);
   });
 
   test('never inherits the chat’s fence door, in place or through a portal, and keeps what the reader proved', async () => {

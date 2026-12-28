@@ -19,6 +19,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // The next test is a new visit of the page, not Back to this one.
+  window.history.replaceState(null, '');
 });
 
 const NOW = Date.parse('2026-01-02T12:00:00.000Z');
@@ -121,6 +123,21 @@ describe('the tab', () => {
     expect(root.querySelector('[data-topic="A1"]')).not.toBeNull();
     await click(root, '[data-ferret-topics-list]');
     expect(rowsOf(root)).toEqual(['A2', 'A1']);
+  });
+
+  it('stands on the page the reader left when Back draws it anew, and on Now on a new visit', async () => {
+    const { client } = machine([row(1), row(2)]);
+    const root = await draw(client);
+    await click(root, '[data-topic-row="A2"]');
+    await click(root, '[data-tab="page:status"]');
+    await mounted?.unmount();
+    const back = await draw(client);
+    expect(back.querySelector('[data-topic="A2"] [data-tab="page:status"]')?.getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    await mounted?.unmount();
+    window.history.pushState(null, '', window.location.href);
+    expect(rowsOf(await draw(client))).toEqual(['A1', 'A2']);
   });
 
   it('lists more than one first, opens the one pressed, and goes back to the list', async () => {

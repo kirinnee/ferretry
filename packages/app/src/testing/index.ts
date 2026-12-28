@@ -37,6 +37,8 @@ export { WithAppHooks } from './app-hooks.tsx';
 export { type PlacedPanel, WithSlotPanels } from './slot-panels.tsx';
 /** A per-daemon view's place (shell contract S1) set by hand, for a plugin suite that draws a view outside the shell. */
 export { WithViewPlace } from '../shell/view-place.tsx';
+/** The frame's one Quote button, for a plugin suite that proves which machine and reference its surface names. */
+export { QuoteSelection } from '../shared/quote-selection.tsx';
 /** A plugin's device view drawn as the shell draws it, over the real fragment taker (shell contract S3). */
 export { type DeviceViewHarness, deviceViewHarness, fakeReachRow } from './device-view.tsx';
 export { manualScheduler } from './live-scheduler.ts';

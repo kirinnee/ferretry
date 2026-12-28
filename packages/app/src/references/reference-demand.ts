@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { type Reference, findReferences } from './grammar.ts';
+import { type PullReference, type Reference, findReferences, formatReference } from './grammar.ts';
 import type { ReferenceProof, ReferenceProofKind, ReferenceProofScope } from './reference-proof.ts';
 
 /** The proofs a surface holds, by kind. A kind with no entry is not proved: its tokens stay text. */
@@ -29,6 +29,9 @@ export interface ReferenceAnswers {
   /** Starts the reads the kinds in `text` need, kept until the returned release. */
   readonly demand: (text: string | readonly ProofToken[]) => () => void;
 }
+
+/** A pull request as its proof names it: the token behind `%pull:`, so its file and lines come along. */
+export const pullKeyOf = (reference: PullReference): string => formatReference(reference).slice('%pull:'.length);
 
 /** A token as the proofs name it: which proof, and the key as typed. `undefined` for a kind no proof hook carries. */
 export const proofTokenOf = (
@@ -47,6 +50,8 @@ export const proofTokenOf = (
       return { kind: 'project', key: reference.handle };
     case 'surface':
       return { kind: reference.surface, key: reference.key };
+    case 'pull':
+      return { kind: 'pull', key: pullKeyOf(reference) };
     default:
       return undefined;
   }

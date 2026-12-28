@@ -131,6 +131,7 @@ it('a card opened from a card goes back to that one, then to the page the first 
   setWidth(1280);
   await start(TALK);
   await open();
+  await interact(() => must(q('[data-task-tab="related"]'), 'the tab Related').click());
   await until(() => q('[data-kind="children"] button') !== null, 'the child in the first card');
   await interact(() => must(q('[data-kind="children"] button'), 'the child').click());
   await until(() => q('.fy-board-detail__id')?.textContent === '&F2', 'the child card');

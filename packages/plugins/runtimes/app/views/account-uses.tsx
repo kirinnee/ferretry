@@ -58,6 +58,9 @@ export function AccountUses({ machine, runtimes, loginId, name, harnesses, planL
   const used = (runtimes ?? []).filter(runtime => runtime.credential.id === loginId);
   const offered = tools.filter(tool => offeredWith(machine, loginId, harnesses, tool.harness));
   const left = tools.filter(tool => !offered.includes(tool));
+  /** Why one agent is not offered: the daemon does not take this kind of login for it, or it has no model for this one. */
+  const why = (harness: string): string =>
+    harnesses.includes(harness) ? 'no model for it yet' : 'cannot use this kind of login';
   const button = 'kt-btn relative min-h-[44px] no-underline hover:no-underline';
   return (
     <div className="flex min-w-0 flex-col gap-4" data-login-uses="">
@@ -135,7 +138,7 @@ export function AccountUses({ machine, runtimes, loginId, name, harnesses, planL
         )}
         {left.length === 0 ? null : (
           <p className="m-0 text-cell text-muted" data-login-not-with="">
-            Not with {left.map(tool => tool.label).join(', ')}: they cannot start on this account.
+            Not with {left.map(tool => `${tool.label} (${why(tool.harness)})`).join(', ')}.
           </p>
         )}
       </section>

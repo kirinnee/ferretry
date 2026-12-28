@@ -16,12 +16,18 @@
 
  *   - `terminal` and `browser` .. per ferret, two proofs combined into the one surface answer: open, proved closed (a
  *     tombstone), or no evidence (plain text). The provider opens that tab.
+ *   - `pull` ....... per ferret; opens the pull request's tab beside the chat, at its file and lines, else its own page.
  */
 
 import { useMemo } from 'react';
 import { useAppHook } from '../shell/app-hooks.ts';
 import { useOpenBeside } from './open-beside.ts';
-import { createReferenceAnswers, type ReferenceAnswers, type ReferenceProofSet } from './reference-demand.ts';
+import {
+  createReferenceAnswers,
+  pullKeyOf,
+  type ReferenceAnswers,
+  type ReferenceProofSet,
+} from './reference-demand.ts';
 import {
   isReferenceProof,
   type ReferenceProof,
@@ -49,6 +55,9 @@ export type ReferenceProofProps = Pick<
   | 'onSkillOpen'
   | 'surfaceReferenceResolver'
   | 'onSurfaceOpen'
+  | 'pullReferenceResolver'
+  | 'pullHref'
+  | 'onPullOpen'
 >;
 
 export interface ReferenceProofPropsInput {
@@ -149,6 +158,14 @@ export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceP
     };
     props.onSurfaceOpen = (target, opener) => open(target.surface, target.key, opener);
   }
+  if (proofs.pull !== undefined) {
+    props.pullReferenceResolver = reference => provedBy('pull', pullKeyOf(reference)) !== undefined;
+    props.pullHref = reference => {
+      const proved = provedBy('pull', pullKeyOf(reference));
+      return proved?.proof.href?.(proved.key, scope);
+    };
+    props.onPullOpen = (reference, opener) => open('pull', pullKeyOf(reference), opener);
+  }
   return props;
 }
 
@@ -179,6 +196,7 @@ export function useReferenceProofs(
   const terminal = providedProof(useAppHook(daemon, referenceProofHookName('terminal')));
   const browser = providedProof(useAppHook(daemon, referenceProofHookName('browser')));
   const attachment = providedProof(useAppHook(daemon, referenceProofHookName('attachment')));
+  const pull = providedProof(useAppHook(daemon, referenceProofHookName('pull')));
   return useMemo(() => {
     const proofs: ReferenceProofSet = {
       ...(task === undefined ? {} : { task }),
@@ -189,10 +207,11 @@ export function useReferenceProofs(
       ...(terminal === undefined ? {} : { terminal }),
       ...(browser === undefined ? {} : { browser }),
       ...(attachment === undefined ? {} : { attachment }),
+      ...(pull === undefined ? {} : { pull }),
     };
     return {
       props: referenceProofProps({ daemonId: daemon ?? '', ferret, proofs, onNavigate, beside }),
       answers: createReferenceAnswers(proofs, ferret),
     };
-  }, [daemon, ferret, onNavigate, beside, task, attention, topic, skill, project, terminal, browser, attachment]);
+  }, [daemon, ferret, onNavigate, beside, task, attention, topic, skill, project, terminal, browser, attachment, pull]);
 }

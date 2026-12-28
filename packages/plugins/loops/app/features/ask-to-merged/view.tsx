@@ -1,5 +1,5 @@
 /**
- * THE "ASK TO MERGED" SECTION of a task's page (`card.detail`): how long the task took from the day it was made to its merge,
+ * THE "FROM ASK TO MERGE" SECTION of a task's page (`card.detail`): how long the task took from the day it was made to its merge,
  * where that time went, one timeline of the work, and the three longest waits. One shared `Fold`, closed until it is opened (its
  * body is not mounted, so a closed one reads nothing); the reads happen once, when it opens (nothing is polled). It has no closed
  * line: the figure is only known by reading. Something that jumps into it calls `revealFold('task-detail', 'ask-to-merged')`.
@@ -149,7 +149,7 @@ export const createAskToMergedPanel = (client: Client) =>
     if (subject === undefined) return null;
     return (
       <FoldPage page={ASK_TO_MERGED_PAGE}>
-        <Fold className="fy-a2m" id="ask-to-merged" level={3} title="Ask to merged">
+        <Fold className="fy-a2m" id="ask-to-merged" level={3} title="From ask to merge">
           <Opened client={client} task={subject} />
         </Fold>
       </FoldPage>

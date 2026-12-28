@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { installManualClock, type ManualClock } from '../../../src/testing/manual-clock.ts';
 import { pageSays } from '../../../src/testing/page-says.ts';
 import { forgetPageLines, noteFerretName, PAGE_ANSWER_MS, pageLines } from '../../../src/ui/page-line-store.ts';
+import { PageStripPlace } from '../../../src/shell/page-strip.tsx';
 import { Dialog } from '../../../src/ui/dialog.tsx';
 import { PageLines } from '../../../src/ui/page-lines.tsx';
 import { interact, type Mounted, mount, must } from '../../support/dom.ts';
@@ -47,6 +48,62 @@ describe('what the page says', () => {
     expect(drawn()).toEqual(['A ferret was not stopped: no.']);
     await interact(() => must(region().querySelector<HTMLElement>('[aria-label="Dismiss"]'), 'Dismiss').click());
     expect(drawn()).toEqual([]);
+  });
+
+  it('holds one button that leaves the line where it is, and leaves by its own time', async () => {
+    clock = installManualClock();
+    let pressed = 0;
+    mounted = await mount(<PageLines />);
+    await interact(() =>
+      pageLines.say(
+        { daemon: 'dm1', act: 'close' },
+        { kind: 'answer', says: 'Closed.', leavesAfterMs: 500, press: { label: 'Undo', run: () => (pressed += 1) } },
+      ),
+    );
+    const undo = must(region().querySelector<HTMLElement>('[data-page-line-press]'), 'the button');
+    expect(undo.textContent).toBe('Undo');
+    await interact(() => undo.click());
+    expect(pressed).toBe(1);
+    await interact(() => clock?.advance(499));
+    expect(drawn()).toEqual(['Closed.']);
+    await interact(() => clock?.advance(1));
+    expect(drawn()).toEqual([]);
+  });
+
+  it('stands at the foot of the page that offers a place there, is still read out, and does not start again when it moves', async () => {
+    clock = installManualClock();
+    const act = { daemon: 'dm1', act: 'close' };
+    const words = { kind: 'answer', says: 'Closed.', at: 'foot', leavesAfterMs: 500 } as const;
+    const at = (place: string | null) => (
+      <>
+        <PageLines />
+        {place === null ? null : <PageStripPlace key={place} />}
+      </>
+    );
+    const view = await mount(at('one'));
+    mounted = view;
+    const foot = () =>
+      [...document.querySelectorAll('[data-page-strip] [data-page-line-words]')].map(each => each.textContent);
+    await interact(() => pageLines.say(act, words));
+    expect(foot()).toEqual(['Closed.']);
+    // Nothing is drawn under the title; the region there says it to a screen reader, whose line it is with it.
+    expect(drawn()).toEqual([]);
+    expect(region().querySelector('.sr-only')?.textContent).toBe('Closed.');
+    await interact(() => pageLines.say(stop, { kind: 'answer', name: 'zoe', says: ' stopped.', at: 'foot' }));
+    expect(region().querySelector('.sr-only')?.textContent).toBe('zoe stopped.');
+    await interact(() => pageLines.drop(stop));
+    // Any other line keeps its place under the title.
+    await interact(() => pageLines.say(stop, { kind: 'refused', name: 'zoe', says: ' was not stopped: no.' }));
+    expect(drawn()).toEqual(['zoe was not stopped: no.']);
+    await interact(() => clock?.advance(400));
+    await view.render(at('two'));
+    expect(foot()).toEqual(['Closed.']);
+    await interact(() => clock?.advance(100));
+    expect(foot()).toEqual([]);
+    // With no place it stands where every line does.
+    await view.render(at(null));
+    await interact(() => pageLines.say(act, words));
+    expect(drawn()).toEqual(['Closed.', 'zoe was not stopped: no.']);
   });
 
   it('has one line for one act on one ferret, the newest on top', async () => {

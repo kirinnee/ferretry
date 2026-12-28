@@ -223,6 +223,8 @@ export interface ConversationSendAcceptance {
  * attachment, no pack or sent-message record.
  */
 export interface ConversationAboveComposerProps {
+  /** The agenda item this box answers, where it stands on an item's page; absent in the ferret's own chat. */
+  readonly item?: string;
   /** The transcript rows on screen, in the same redacted shape the row slots get. */
   readonly rows: readonly ConversationRowEntry[];
   /**

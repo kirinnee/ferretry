@@ -1,0 +1,191 @@
+/**
+ * `‹ 3 of 8 ›` over an open item (owner, 27 Dec 2026: "moving between agendas < > is gone? that existed in v4"), and the arrow keys that do the
+ * same: never while a person types, and what they typed stays with its item.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import type { ScreenProps } from '@ferretry/kernel/manifest';
+import { AskHead } from '../../../../app/features/agenda/ask-head.tsx';
+import { AskStepsContext } from '../../../../app/features/agenda/ask-steps.tsx';
+import { DeckHeadContext } from '../../../../app/features/deck/deck-head.ts';
+import { createAgendaAskScreen } from '../../../../app/views/agenda-ask-screen.tsx';
+import { createAgendaScreen } from '../../../../app/views/agenda-screen.tsx';
+import { useRouter } from '../../../../app/shell.ts';
+import {
+  AGENDA_SCREENS,
+  click,
+  goTo,
+  here,
+  mountShell,
+  spin,
+  tableOf,
+  typeInto,
+} from '../../../support/app/agenda-mount.tsx';
+import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
+
+ensureDom();
+parkLongWaits();
+
+const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+let mounted: Mounted | null = null;
+beforeEach(() => globalThis.localStorage?.clear());
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  for (const each of document.querySelectorAll('[data-test-extra]')) each.remove();
+});
+
+/** Four items that need an answer: the second one is of another ferret. */
+const open = async (path: string, next: string | null = null): Promise<HTMLElement> => {
+  const from = (n: number) => (n === 2 ? 'ferret-2' : 'ferret-1');
+  const numbers = [1, 2, 3, 4];
+  const world = askWorld({ '': page(numbers.map(n => row(n, { type: 'reply', from: from(n) }))) });
+  if (next !== null)
+    world.daemon.pages[''] = page(
+      numbers.map(n => row(n, { type: 'reply', from: from(n) })),
+      next,
+    );
+  for (const n of numbers) world.daemon.asks[`A${n}`] = full(n, { type: 'reply', from: from(n) });
+  const table = tableOf(world, DAEMON);
+  const AskScreen = createAgendaAskScreen(table.runtime);
+  const ListScreen = createAgendaScreen(table.runtime);
+  const Pages = () => {
+    useRouter();
+    const [, ferret, ask] = /\/agenda\/([^/]+)\/([^/]+)$/u.exec(window.location.pathname) ?? [];
+    return ask === undefined ? (
+      <ListScreen {...({ params: {} } as unknown as ScreenProps)} />
+    ) : (
+      <AskScreen {...({ params: { ferret, ask } } as unknown as ScreenProps)} />
+    );
+  };
+  goTo(path);
+  mounted = await mountShell(<Pages />, AGENDA_SCREENS);
+  await spin();
+  return mounted.container;
+};
+const place = (root: ParentNode) => root.querySelector('[data-ask-place]')?.textContent;
+const shown = (root: ParentNode) => root.querySelector('[data-ask-page]')?.getAttribute('data-ask');
+const press = async (key: string, over: KeyboardEventInit = {}, target: EventTarget = document.body): Promise<void> => {
+  await interact(() =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...over })),
+  );
+  await spin();
+};
+
+describe('the way to the items beside it', () => {
+  it('walks the Inbox over every ferret, in place, and stops at the ends', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
+    expect(place(root)).toBe('1 of 4');
+    expect(root.querySelector<HTMLButtonElement>('[data-ask-before]')?.disabled).toBe(true);
+    const steps = window.history.length;
+    await click(root, '[data-ask-after]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2`);
+    expect(shown(root)).toBe('A2');
+    expect(place(root)).toBe('2 of 4');
+    await click(root, '[data-ask-after]');
+    await click(root, '[data-ask-after]');
+    expect(place(root)).toBe('4 of 4');
+    expect(root.querySelector<HTMLButtonElement>('[data-ask-after]')?.disabled).toBe(true);
+    await click(root, '[data-ask-before]');
+    expect(shown(root)).toBe('A3');
+    // Back is the way out, not the last item.
+    expect(window.history.length).toBe(steps);
+  });
+
+  it('from a ferret’s chat it is that ferret’s list, and the chat stays the way back', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
+    expect(place(root)).toBe('1 of 3');
+    await click(root, '[data-ask-after]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat&chat=ferret-1`);
+    expect(place(root)).toBe('2 of 3');
+  });
+
+  it('stands on the page a buzz opens too', async () => {
+    const root = await open(`/d/${DAEMON}/agenda?ask=A3`);
+    expect(place(root)).toBe('3 of 4');
+    await click(root, '[data-ask-before]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2`);
+  });
+
+  it('keeps the words that were typed with their item', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A3`);
+    await typeInto(root.querySelector('textarea') as HTMLTextAreaElement, 'the roof first');
+    await click(root, '[data-ask-after]');
+    expect(root.querySelector('textarea')?.value).toBe('');
+    await click(root, '[data-ask-before]');
+    expect(root.querySelector('textarea')?.value).toBe('the roof first');
+  });
+});
+
+describe('the arrow keys', () => {
+  it('step too, again and again, though no part of the new page has the focus', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
+    await press('ArrowRight');
+    await press('ArrowRight');
+    expect(shown(root)).toBe('A3');
+    await press('ArrowLeft');
+    expect(shown(root)).toBe('A2');
+    await press('ArrowLeft');
+    await press('ArrowLeft');
+    expect(shown(root)).toBe('A1');
+    await press('Enter');
+    expect(shown(root)).toBe('A1');
+  });
+
+  it('do nothing while a person types, with another key held, under an open menu or window, or on a table that scrolls sideways', async () => {
+    const root = await open(`/d/${DAEMON}/agenda/ferret-1/A1`);
+    await press('ArrowRight', {}, root.querySelector('textarea') as HTMLTextAreaElement);
+    for (const held of [{ altKey: true }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }])
+      await press('ArrowRight', held);
+    const table = document.createElement('div');
+    table.tabIndex = 0;
+    table.setAttribute('data-test-extra', '');
+    Object.defineProperty(table, 'scrollWidth', { value: 900 });
+    Object.defineProperty(table, 'clientWidth', { value: 300 });
+    document.body.append(table);
+    await press('ArrowRight', {}, table);
+    table.remove();
+    for (const [name, value] of [
+      ['role', 'menu'],
+      ['aria-modal', 'true'],
+    ] as const) {
+      const over = document.createElement('div');
+      over.setAttribute(name, value);
+      over.setAttribute('data-test-extra', '');
+      document.body.append(over);
+      await press('ArrowRight');
+      over.remove();
+    }
+    expect(shown(root)).toBe('A1');
+    await press('ArrowRight');
+    expect(shown(root)).toBe('A2');
+  });
+});
+
+describe('the head', () => {
+  const steps = { at: 3, of: 25, more: true, before: () => undefined, after: undefined };
+  const draw = async (deck?: unknown, given: typeof steps | undefined = steps) => {
+    mounted = await mountShell(
+      <AskStepsContext.Provider value={given}>
+        <DeckHeadContext.Provider value={deck as never}>
+          <AskHead closeLabel="Close" onClose={() => undefined} title="A title" />
+        </DeckHeadContext.Provider>
+      </AskStepsContext.Provider>,
+    );
+    return mounted.container;
+  };
+
+  it('says that more items wait behind what was read', async () => {
+    expect(place(await draw())).toBe('3 of 25+');
+  });
+
+  it('has none in Answer quickly, whose own count stands there, and none without a list', async () => {
+    const root = await draw({ at: 1, of: 2 });
+    expect(root.querySelector('[data-ask-steps]')).toBeNull();
+    expect(root.querySelector('[data-deck-count]')).not.toBeNull();
+    await mounted?.unmount();
+    mounted = await mountShell(<AskHead closeLabel="Close" onClose={() => undefined} title="A title" />);
+    expect(mounted.container.querySelector('[data-ask-steps]')).toBeNull();
+  });
+});

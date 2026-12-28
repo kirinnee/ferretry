@@ -68,11 +68,15 @@ export class Reader {
     return SHA.test(sha) ? sha : refuse(UNREADABLE);
   }
 
-  async repository(): Promise<{ readonly branch: string; readonly seenBy: string }> {
+  async repository(): Promise<{ readonly branch: string; readonly seenBy: string; readonly owner: string }> {
     const found = (await this.find('')) ?? refuse(UNREADABLE);
     const branch = text(found['default_branch']) || refuse(UNREADABLE);
     const visibility = text(found['visibility']) || (found['private'] === false ? 'public' : 'private');
-    return { branch, seenBy: visibility === 'public' ? 'everybody' : `who may see this ${visibility} repository` };
+    return {
+      branch,
+      seenBy: visibility === 'public' ? 'everybody' : `who may see this ${visibility} repository`,
+      owner: text(json(found['owner'])['login']),
+    };
   }
 
   /** The commit a `--target` or `--ref` names, and that name written so that it can mean nothing else. */
@@ -172,6 +176,7 @@ export function take(argv: readonly string[]): Taken {
   const known = commandFlags(`${argv[0]} ${argv[1]}`);
   const values = new Map<string, string>();
   const places = new Map<string, number>();
+  const switches = new Set<string>();
   for (let at = 2; at < argv.length; at++) {
     const arg = argv[at] as string;
     if (!arg.startsWith('-')) continue;
@@ -180,18 +185,23 @@ export function take(argv: readonly string[]): Taken {
     // `gh` reads 0, f, F, False and more as off: the question would say one thing and GitHub get another.
     if (known?.boolean.has(name) === true && inline !== undefined && inline !== 'true' && inline !== 'false')
       return refuse(`${name} is a switch: write it alone, or with =true or =false.`);
+    // The seam takes a short flag only alone: refused here, before a yes is used up for it.
+    if (inline !== undefined && !name.startsWith('--'))
+      return refuse(`Write ${name} without "=": its value stands after a space, and a switch stands alone.`);
     const value = known?.value.has(name) === true ? (inline ?? argv[++at] ?? '') : (inline ?? 'true');
     const flag = longOf(argv, name);
     if (values.has(flag) && !REPEATS.test(flag)) return refuse(`${flag} stands twice in this command. Name it once.`);
     values.set(flag, value);
     places.set(flag, place);
+    if (known?.value.has(name) !== true) switches.add(flag);
   }
   return {
     argv,
     words: positionals(argv) ?? [],
     value: flag => values.get(flag),
     at: flag => places.get(flag),
-    has: flag => values.has(flag) && values.get(flag) !== 'false',
+    // A switch can be off; a text may be the word "false".
+    has: flag => values.has(flag) && !(switches.has(flag) && values.get(flag) === 'false'),
   };
 }
 

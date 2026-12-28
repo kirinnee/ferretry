@@ -8,6 +8,7 @@ export interface CiServices {
   readonly nowMs: () => number;
   readonly projects: CiRouteDeps['projects'];
   readonly accounts: CiRouteDeps['accounts'];
+  readonly redaction: CiRouteDeps['redaction'];
 }
 
 export { JobLogCache };
@@ -18,6 +19,7 @@ export function ciHandlers(services: CiServices, logs: JobLogCache = new JobLogC
     reader: new CiReader(services.github, services.nowMs),
     projects: services.projects,
     accounts: services.accounts,
+    redaction: services.redaction,
   };
   return { runs: runsHandler(deps), run: runHandler(deps), jobLog: jobLogHandler(deps, logs) };
 }

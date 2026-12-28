@@ -1,5 +1,6 @@
 import { AntigravitySignInFlow } from '../../daemon/lib/sign-in.ts';
 import { antigravitySignInRoutes } from '../../daemon/lib/sign-in-routes.ts';
+import { antigravityUsageRoutes } from '../../daemon/lib/usage-routes.ts';
 import { describe, expect, test } from 'bun:test';
 import { dirname } from 'node:path';
 import { definePort, type KernelPorts, type SpawnOptions } from '@ferretry/kernel/contract';
@@ -241,8 +242,8 @@ async function launched(f: Awaited<ReturnType<typeof fixture>>, how: 'start' | '
 }
 
 /** The sign-in routes over a flow that can run nothing: these tests are about the harness, not the sign-in. */
-const inertSignInRoutes = () =>
-  antigravitySignInRoutes(
+const inertSignInRoutes = () => ({
+  ...antigravitySignInRoutes(
     new AntigravitySignInFlow({
       program: async () => undefined,
       spawn: async () => {
@@ -251,7 +252,9 @@ const inertSignInRoutes = () =>
       nowMs: () => 0,
       after: () => () => undefined,
     }),
-  );
+  ),
+  ...antigravityUsageRoutes({ read: () => Promise.reject(new Error('no usage here')) }),
+});
 
 describe('Antigravity on one machine sign-in', () => {
   test('it declares a machine sign-in, accepts no login kind, and discovers the binary by its version', async () => {

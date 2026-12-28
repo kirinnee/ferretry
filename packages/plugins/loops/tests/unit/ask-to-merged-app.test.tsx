@@ -46,13 +46,14 @@ const open = async (root: HTMLElement) => {
   await flush();
 };
 
-describe('the Ask to merged section', () => {
+describe('the "From ask to merge" section', () => {
   test('is closed and asks the daemon nothing until it is opened', async () => {
     const { client, asked } = daemon();
     const Panel = createAskToMergedPanel(client);
     mounted = await mount(<Panel subject="F7" />);
     await flush();
     expect(asked).toEqual([]);
+    expect(mounted.container.textContent).toContain('From ask to merge');
     await open(mounted.container);
     expect(asked).toContain('GET /v1/board/tasks/:taskId');
   });

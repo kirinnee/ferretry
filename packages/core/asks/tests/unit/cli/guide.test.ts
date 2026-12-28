@@ -58,13 +58,22 @@ describe('the guide to pages: tabs, links and what a page draws', () => {
     expect(WRITING_GUIDE).toContain('`fy render guide references`');
   });
 
-  test('teaches only the parts a page draws: a flow is never a mermaid fence there', () => {
-    for (const drawn of ['`filetree`', '`terminal`', '`tierlist`', '`alignment`', '`editor`'])
+  test('teaches the parts a page draws, and the ones it shows as plain text', () => {
+    for (const drawn of [
+      '`mermaid`',
+      '`chart`',
+      '`filetree`',
+      '`terminal`',
+      '`tierlist`',
+      '`alignment`',
+      '`editor`',
+      '`svg`',
+    ])
       expect(WRITING_GUIDE).toContain(drawn);
+    expect(WRITING_GUIDE).toContain('A page draws those');
     expect(WRITING_GUIDE).toContain(
-      '`fy-render` blocks, `mermaid`, `chart`, `animation`, `:::tabs`, raw HTML and images stay plain text there',
+      'It does not draw a picture or video named by `src:`, a `map`, `html` with script, a `task` pointer, `animation`, `:::tabs`, a Markdown image or raw HTML: they show as plain text.',
     );
-    expect(WRITING_GUIDE).not.toContain('a `mermaid` fence, top to bottom');
   });
 });
 
