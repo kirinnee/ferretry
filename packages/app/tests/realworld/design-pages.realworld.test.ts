@@ -177,6 +177,10 @@ test('forty pages and twenty pictures: the first page is there at once, the last
   await page.locator('[data-doc-page="bed-1"] h1, [data-doc-page="bed-1"] h2').first().waitFor({ timeout: 60_000 });
   say(`press to the first page: ${Math.round(performance.now() - pressed)} ms`);
   await shot(page, 'first-390');
+  // All of the page stands there as a page, with its link to the next one, and only then the yes takes a press.
+  await page.getByRole('button', { name: 'Approve version 1' }).and(page.locator(':enabled')).waitFor();
+  expect(await page.locator('[data-shown-whole]').getAttribute('data-shown-whole')).toBe('page');
+  expect(await page.locator('[data-doc-page="bed-1"] a.fy-page-link', { hasText: 'bed 2' }).count()).toBe(1);
   await page.getByRole('button', { name: 'All pages' }).click();
   await page.locator('[role="dialog"] input').fill('lantern');
   await page.locator('[role="dialog"] .fy-doc-hit').first().waitFor({ timeout: 120_000 });

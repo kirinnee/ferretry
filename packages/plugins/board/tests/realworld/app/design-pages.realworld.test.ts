@@ -19,6 +19,9 @@ describe('a document of several pages', () => {
           await page.waitForSelector('.fy-work-doc__text .fy-hm h2');
           await settled(page);
           await run.shot(page, `page-${view.name}-${mode}`);
+          // The reader's own drawing holds every sign of an approved text, with its links to other pages as links.
+          await page.waitForSelector('[data-shown-whole="page"]');
+          expect(await page.locator('[data-doc-page="when"] a.fy-page-link').count()).toBe(2);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           const list = narrow ? page.locator('[role="dialog"]') : page.locator('nav.fy-work-doc__pages');
           expect(await page.locator('nav.fy-work-doc__pages').isVisible()).toBe(!narrow);
