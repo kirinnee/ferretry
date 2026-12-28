@@ -83,7 +83,9 @@ function LogPage({
     const element = box.current;
     if (goal === null || element === null) return;
     // By arithmetic, not by reading the browser back: the box may not be laid out (or may clamp).
-    const end = Math.max(0, (lines.length - rows) * rowPx);
+    // `rows` is rounded up and the box has a padding, so the end is asked for two rows further: the browser stops at the true end, and the
+    // last line, which says what failed, is whole.
+    const end = Math.max(0, (lines.length - rows + 2) * rowPx);
     const at = goal.line === 'end' ? end : Math.min(end, Math.max(0, (goal.line - offset - rows / 2) * rowPx));
     element.scrollTop = at;
     setTop(at);
