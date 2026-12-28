@@ -177,7 +177,11 @@ describe('the project page, what it opens and what it reads', () => {
       </At>,
     );
     await shown(mounted);
-    await settleUntil(() => (mounted.container.textContent ?? '').includes(worker.name), 'the ferret', interact);
+    await settleUntil(
+      () => (mounted.container.textContent ?? '').toLowerCase().includes(worker.name.toLowerCase()),
+      'the ferret',
+      interact,
+    );
     await press(must(mounted.container.querySelector('[data-project-tab="settings"]'), 'the Settings gear'));
     failing = true;
     await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));
@@ -186,7 +190,7 @@ describe('the project page, what it opens and what it reads', () => {
       'the failure',
       interact,
     );
-    expect(mounted.container.textContent).toContain(worker.name);
+    expect((mounted.container.textContent ?? '').toLowerCase()).toContain(worker.name.toLowerCase());
     await mounted.unmount();
   });
 

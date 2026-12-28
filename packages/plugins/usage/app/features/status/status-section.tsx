@@ -7,9 +7,14 @@
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
 import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
-import { ActionButton, readAgoWords, RouteLink, StatusMakers } from '@ferretry/app/ui';
+import { ActionButton, readAgoWords, RouteLink, type StatusBurnView, StatusMakers } from '@ferretry/app/ui';
 import {
+  barsOf,
   checkTogetherKind,
+  firstRead,
+  type LoginBurn,
+  LoginBurnSchema,
+  ultrasNeeded,
   type LoginList,
   LoginListSchema,
   type LoginView,
@@ -28,6 +33,45 @@ type LoginsRequest = (connection: DaemonConnection) => Promise<LoginList>;
 export const fetchLogins = async (client: UsageClient): Promise<LoginList> =>
   LoginListSchema.parse(await client.call('GET /v1/logins'));
 
+/** The default read of how fast the weeks are spent: this daemon's own `GET /v1/logins/burn`. */
+export const fetchBurn = async (client: UsageClient): Promise<LoginBurn> =>
+  LoginBurnSchema.parse(await client.call('GET /v1/logins/burn'));
+
+/** What the bars say for each maker, in the viewer's own hours and days (the daemon sends the climbs, not the bars). */
+export function burnViews(burn: LoginBurn, now: number, zone?: string): ReadonlyMap<string, StatusBurnView> {
+  const views = new Map<string, StatusBurnView>();
+  for (const maker of burn.makers) {
+    const { hours, days } = barsOf(maker.rises, now, zone);
+    const claude = maker.kind === 'claude';
+    // Nothing was read before `since`: those bars are drawn as not read, and the speed waits for 7 whole days that were read.
+    const read = firstRead(maker.since, now, zone);
+    const speed = ultrasNeeded(days, maker.held, read.day);
+    const needed = speed === undefined ? undefined : Math.round(speed.needed * 10) / 10;
+    const sinceWords =
+      maker.since === undefined
+        ? 'Counting starts with the next reading.'
+        : `Counted since ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', ...(zone === undefined ? {} : { timeZone: zone }) }).format(maker.since)}. The speed comes after 7 days.`;
+    const line =
+      needed === undefined
+        ? sinceWords
+        : needed === 0 || maker.held <= 0
+          ? undefined
+          : claude
+            ? `At this speed the week needs ${String(needed)} ${needed === 1 ? 'Ultra' : 'Ultras'}; you have ${String(Math.round(maker.held * 10) / 10)}.`
+            : `At this speed the week needs ${String(needed)} ${needed === 1 ? 'week' : 'weeks'}; you have ${String(maker.held)}.`;
+    views.set(maker.kind, {
+      hours,
+      days,
+      hourFrom: read.hour,
+      dayFrom: read.day,
+      unit: claude ? 'one Ultra week' : 'one week',
+      unknown: maker.unknownSize,
+      ...(line === undefined ? {} : { line }),
+    });
+  }
+  return views;
+}
+
 /** A person's "Check now" on one login of one computer: `POST /v1/logins/:loginId/check`. Only a press calls it. */
 type LoginCheck = (connection: DaemonConnection, loginId: string) => Promise<LoginView>;
 
@@ -45,13 +89,16 @@ export interface StatusSectionProps {
   readonly connection: DaemonConnection;
   readonly request: LoginsRequest;
   readonly checkLogin: LoginCheck;
+  /** Reads how fast the weeks are spent; absent: no bars. A failed read draws none and says nothing else. */
+  readonly readBurn?: (connection: DaemonConnection) => Promise<LoginBurn>;
   readonly now: () => Date;
   /** The zone times are said in. */
   readonly timeZone?: string;
 }
 
-export function StatusSection({ connection, request, checkLogin, now, timeZone }: StatusSectionProps) {
+export function StatusSection({ connection, request, checkLogin, readBurn, now, timeZone }: StatusSectionProps) {
   const [read, setRead] = useState<Read>({ status: 'reading' });
+  const [burn, setBurn] = useState<LoginBurn | undefined>(undefined);
   const [said, setSaid] = useState<ReactNode>(undefined);
   const daemonId = connection.daemonId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: another computer starts the read over
@@ -67,6 +114,21 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
       live = false;
     };
   }, [daemonId, request]);
+
+  // The spending is read once with the page, and again when a person presses Check now: a failed read draws no bars.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another computer starts the read over
+  useEffect(() => {
+    if (readBurn === undefined) return;
+    let live = true;
+    setBurn(undefined);
+    readBurn(connection).then(
+      value => live && setBurn(value),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [daemonId, readBurn]);
 
   // An app left open does not keep an old number: when the tab is shown again, or the computer comes back, what was read before that
   // moment is read again. The old list stays on screen meanwhile, with its time on it.
@@ -110,9 +172,14 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
     if (fresh !== undefined) {
       const at = now().getTime();
       setRead({ status: 'answered', list: fresh, leftAt: at });
+      // The week may have moved: the spending is read once more, and a failed read keeps the bars that were.
+      readBurn?.(connection).then(
+        value => setBurn(value),
+        () => undefined,
+      );
     }
     if (result.kind !== 'number') setSaid(result.words);
-  }, [checkIds, checkLogin, connection, now, request, signedOut]);
+  }, [checkIds, checkLogin, connection, now, readBurn, request, signedOut]);
 
   if (read.status === 'reading')
     return (
@@ -137,6 +204,7 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
     );
   return (
     <StatusMakers
+      burn={burn === undefined ? undefined : burnViews(burn, now().getTime(), timeZone)}
       action={
         checkIds === undefined || checkIds.length === 0 ? undefined : (
           <ActionButton busyLabel="Checking…" onAction={check} variant="secondary">
