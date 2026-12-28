@@ -106,6 +106,41 @@ describe('prompt → tool → answer', () => {
     }
   });
 
+  it('says beside its question what Auto found, asks for a call Auto would ask for, and reads the reason after a no', async () => {
+    const looked: unknown[] = [];
+    const tools = fakeTools([spec('bash', 'execute'), spec('read', 'read')], async () => ({ ok: true, text: 'done' }));
+    const w = open(
+      world({
+        model: fakeModel([
+          callTool('bash', { command: 'ls' }),
+          callTool('read', { filePath: 'a' }),
+          callTool('read', { filePath: '.env' }),
+          callTool('bash', { command: 'fail' }),
+          say('ok'),
+        ]),
+        tools,
+        permission: frame => (frame.params.toolCall.kind === 'read' ? 'reject_once' : 'allow_once'),
+        autoFor: session => async call => {
+          looked.push([session.id, session.cwd, call.name, call.kind]);
+          const { command, filePath } = call.input as Record<string, string>;
+          if (command === 'fail') throw new Error('no disk');
+          return filePath === '.env' ? { asks: 'keys' } : { goes: true, folders: ['/work-2'] };
+        },
+      }),
+    );
+    const sid = await start(w);
+    await prompt(w, sid, 'go');
+    const said = w.pipe.frames
+      .filter(frame => frame.method === 'session/request_permission')
+      .map(frame => frame.params.toolCall._meta['ferretry.dev'].auto);
+    should(said).eql([{ goes: true, folders: ['/work-2'] }, { asks: 'keys' }, { asks: 'unread' }]);
+    should(looked[0]).eql([sid, '/work', 'bash', 'execute']);
+    should(tools.calls).eql(['bash', 'read', 'bash']);
+    should(w.updates().find(update => update.status === 'failed')?.rawOutput).containEql(
+      'did not allow this tool call. It may show a key or a sign-in.',
+    );
+  });
+
   it('answers a call to a tool it was not offered with a failed result and carries on', async () => {
     const w = open(
       world({

@@ -150,6 +150,8 @@ export function world(options: {
   readonly tools: ToolHost;
   readonly driver?: ModeDriver;
   readonly limits?: AgentDeps['limits'];
+  /** Auto's look at the calls. */
+  readonly autoFor?: AgentDeps['autoFor'];
   /** The ferret's own hand-off folders. */
   readonly handoffs?: readonly string[];
   /** Replaces the default tool opening (a test that needs the `note` it is handed). */
@@ -176,6 +178,7 @@ export function world(options: {
       facts: async () => ({ skills: [], readableRoots: [home] }),
       instructions: async () => [],
       openTools: options.openTools ?? (async () => ({ host: options.tools, dispose: async () => undefined })),
+      ...(options.autoFor === undefined ? {} : { autoFor: options.autoFor }),
       limits: options.limits ?? { maxSteps: 20 },
       now: () => new Date(Date.UTC(2026, 11, 8, 12, 0, n++)),
       newId: () => 'sess-1',

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { META_NS } from './ids.ts';
+import type { AutoMeta } from './auto.ts';
 import { AppRefSchema } from './mcp.ts';
 import {
   AppCallResponseSchema,
@@ -65,6 +66,6 @@ export function readMeta<T>(meta: unknown, schema: z.ZodType<T>): T | undefined 
 }
 
 /** Wraps a Ferretry extension as an ACP `_meta`. */
-export const metaOf = (value: UpdateMeta | ResumeMeta): { readonly [META_NS]: UpdateMeta | ResumeMeta } => ({
+export const metaOf = <T extends UpdateMeta | ResumeMeta | AutoMeta>(value: T): { readonly [META_NS]: T } => ({
   [META_NS]: value,
 });
