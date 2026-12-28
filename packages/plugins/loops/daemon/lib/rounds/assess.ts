@@ -326,7 +326,7 @@ export interface Judgement {
 }
 
 /** A short stable digest: a stored snapshot stays small whatever long paths and ids the findings carry. */
-export const digestOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const digestOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /** What the step back compares of the open needs: each issue and each file once, as digests. */
 export const marksOf = (needs: readonly Finding[]): NeedMarks => ({
