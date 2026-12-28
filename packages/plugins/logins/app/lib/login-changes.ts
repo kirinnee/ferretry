@@ -31,8 +31,10 @@ const stageLoginChange = async (client: LoginsClient, change: LoginChange): Prom
   LoginChangeViewSchema.parse(await client.call(STAGE_ROUTE, { body: LoginChangeSchema.parse(change) }));
 
 /** Apply exactly the change that was previewed. */
-const applyLoginChange = async (client: LoginsClient, changeId: string): Promise<LoginChangeOutcome> =>
-  LoginChangeOutcomeSchema.parse(await client.call(APPLY_ROUTE, { params: { changeId }, body: {} }));
+const applyLoginChange = async (client: LoginsClient, changeId: string, key?: string): Promise<LoginChangeOutcome> =>
+  LoginChangeOutcomeSchema.parse(
+    await client.call(APPLY_ROUTE, { params: { changeId }, body: key === undefined ? {} : { key } }),
+  );
 
 type ChangeResult =
   | { readonly kind: 'applied'; readonly staged: LoginChangeView; readonly outcome: LoginChangeOutcome }
@@ -71,8 +73,8 @@ export interface LoginChanges {
   readonly busy: boolean;
   /** The last refusal, as one sentence, or `null`. */
   readonly refusal: string | null;
-  /** Stage and apply one change. */
-  readonly apply: (change: LoginChange) => Promise<ChangeResult>;
+  /** Stage and apply one change. `key`: the new key it names, sent with the apply alone and kept nowhere. */
+  readonly apply: (change: LoginChange, key?: string) => Promise<ChangeResult>;
   /** Stage only, for a confirm card that shows the daemon's consequences first. */
   readonly stage: (change: LoginChange) => Promise<StageResult>;
   /** Apply a change {@link stage} returned. */
@@ -127,10 +129,10 @@ export function useLoginChanges(client: LoginsClient): LoginChanges {
     authority,
     busy,
     refusal,
-    apply: change =>
+    apply: (change, key) =>
       run(async () => {
         const staged = await stageLoginChange(client, change);
-        return changeResult(staged, await applyLoginChange(client, staged.id));
+        return changeResult(staged, await applyLoginChange(client, staged.id, key));
       }),
     stage: change => run(async () => ({ kind: 'staged', staged: await stageLoginChange(client, change) }) as const),
     applyStaged,

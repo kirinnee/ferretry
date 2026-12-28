@@ -132,6 +132,13 @@
   min-width: 0;
 }
 
+/* An open part with another one under it: a hairline between them. */
+:not(:last-child) > .fy-lg-between {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 16px;
+  margin-bottom: 8px;
+}
+
 /* Usage meters: label, bar and words share one line only when the PANEL is 480px wide; narrower, the bar drops under the words. */
 @container (min-width: 480px) {
   .fy-lg .fy-lg-meter {

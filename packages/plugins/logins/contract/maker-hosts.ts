@@ -41,6 +41,13 @@ const MAKERS: Readonly<Record<string, MakerRow>> = {
   minimax: { maker: 'MiniMax', hosts: ['api.minimax.io', 'api.minimaxi.com'], words: ['MINIMAX'] },
   mistral: { maker: 'Mistral', hosts: ['api.mistral.ai'], words: ['MISTRAL'] },
   openrouter: { maker: 'OpenRouter', hosts: ['openrouter.ai'], words: ['OPENROUTER'] },
+  baseten: { maker: 'Baseten', hosts: ['inference.baseten.co', 'api.baseten.co'], words: ['BASETEN'] },
+  fireworks: { maker: 'Fireworks', hosts: ['api.fireworks.ai'], words: ['FIREWORKS'] },
+  novita: { maker: 'Novita', hosts: ['api.novita.ai'], words: ['NOVITA'] },
+  synthetic: { maker: 'Synthetic', hosts: ['api.synthetic.new'], words: ['SYNTHETIC'] },
+  together: { maker: 'Together AI', hosts: ['api.together.ai', 'api.together.xyz'], words: ['TOGETHER'] },
+  deepinfra: { maker: 'DeepInfra', hosts: ['api.deepinfra.com'], words: ['DEEPINFRA'] },
+  friendli: { maker: 'FriendliAI', hosts: ['api.friendli.ai'], words: ['FRIENDLI', 'FRIENDLIAI'] },
 };
 
 const rowOf = (preset: string | undefined) => (preset === undefined ? undefined : MAKERS[preset]);
@@ -81,6 +88,17 @@ export function loginAddressHosts(
     .filter(address => address === null || address.trim() !== '')
     .map(address => (address === null ? null : (hostOfAddress(address, plain) ?? null)));
 }
+
+/**
+ * Whether a saved key is named after the maker of this preset (`DEEPSEEK_API_KEY_2`), so a page may offer it for that maker without a
+ * word of warning. A maker with no words of its own in the table is asked by its name. No maker: nothing is.
+ */
+export const namedAfterMaker = (name: string, preset: string | undefined): boolean => {
+  const row = rowOf(preset);
+  if (row === undefined) return false;
+  const words = row.words.length > 0 ? row.words : [(row.maker.split(' ')[0] ?? '').toUpperCase()];
+  return words.includes((name.split('_')[0] ?? '').toUpperCase());
+};
 
 /** How a sentence names the maker of a preset. */
 export const makerName = (preset: string | undefined): string => rowOf(preset)?.maker ?? 'the maker';

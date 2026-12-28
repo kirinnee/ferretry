@@ -30,6 +30,8 @@ export class WorkPlanJob {
     private readonly deadlines: DeadlineSweep,
     private readonly planner: WorkPlanner,
     private readonly reconciler?: Reconciler,
+    /** Asks the owner about a limit nobody can check (`day-limit.ts`); it never rejects. */
+    private readonly dayLimit?: { readonly look: (report: WorkPlanReport) => Promise<void> },
   ) {}
 
   preview(): Promise<JobReport> {
@@ -50,6 +52,7 @@ export class WorkPlanJob {
       dispatch = merged(dispatch, await this.reconciler.run());
       report = followed(report, again);
     }
+    await this.dayLimit?.look(report);
     return { ...report, dispatch };
   }
 

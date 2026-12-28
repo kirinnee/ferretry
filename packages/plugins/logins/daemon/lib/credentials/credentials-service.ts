@@ -97,6 +97,8 @@ import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import { opencodeKeyAnswer } from '../../../contract/opencode-provider.ts';
 import { credentialEnvironmentView } from '../provider-probe/environment-view.ts';
 import type { ProviderProbeSubject } from '../provider-probe/service.ts';
+import { halfAlone } from '../provider-probe/half-alone.ts';
+import type { AddressedHalf } from '../../../contract/resting-halves.ts';
 import { disabledUntilMs } from '../shared/disabled.ts';
 import { credentialOf } from '../shared/credential.ts';
 
@@ -988,7 +990,7 @@ export class FleetCredentialsService {
    */
   async test(
     id: string,
-    consent: { readonly allowInference: boolean },
+    consent: { readonly allowInference: boolean; readonly half?: AddressedHalf | undefined },
     governance: CallerGovernance | undefined,
   ): Promise<LoginTestResult> {
     if (governance === undefined) {
@@ -1008,7 +1010,14 @@ export class FleetCredentialsService {
     const presets = await environment.presets();
     const preset =
       entry.credential.preset === undefined ? undefined : presets.find(p => p.id === entry.credential.preset);
-    return await environment.test({ id, credential: entry.credential, preset }, consent);
+    if (consent.half === undefined)
+      return await environment.test({ id, credential: entry.credential, preset }, consent);
+    const alone = halfAlone(entry.credential, consent.half, preset);
+    if (alone === undefined)
+      throw new FleetCredentialRefusal('fleet_credential_unavailable', 'This login has no part for that tool.');
+    if (typeof alone === 'string')
+      return await environment.test({ id, credential: entry.credential, preset, part: true, noKey: alone }, consent);
+    return await environment.test({ id, credential: alone, preset, part: true }, consent);
   }
 
   /** The provider presets this machine offers (docs/provider-presets.md); none on a daemon without them. */

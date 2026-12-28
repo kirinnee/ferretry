@@ -223,7 +223,11 @@ function lastAtOrBefore(starts: readonly number[], end: number): number {
   return -1;
 }
 
-/** How the last one ended: its report, or, when its process is gone and left none, that it was cut off. */
+/**
+ * How the last one ended: its report, or, when its process is gone and left none, that it was cut off. After a way back this says
+ * `ok: false` of an update that went well: the copy is made in the middle of it, with its note and without its report, and nothing in
+ * the folder tells the two apart. The app shows an end only to a page that followed that update, so nobody reads it there.
+ */
 function lastOf(run: PreviewRun | undefined, report: UpdateReport | undefined): UpdateDoor['last'] {
   if (report !== undefined) return { ok: report.outcome === 'succeeded', ended: report.finishedAt };
   return run === undefined || run.alive ? null : { ok: false, ended: run.at };

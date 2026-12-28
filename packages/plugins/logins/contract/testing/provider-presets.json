@@ -1099,6 +1099,582 @@
       }
     },
     {
+      "id": "baseten",
+      "label": "Baseten",
+      "harness": "claude-code",
+      "summary": "Open models with one Baseten key.",
+      "docs": "https://docs.baseten.co/reference/inference-api/messages",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "kind": "plain",
+          "value": "https://inference.baseten.co",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "kind": "secret",
+          "secret": "BASETEN_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_SMALL_FAST_MODEL",
+          "kind": "plain",
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker",
+          "harnesses": ["claude-code"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Reads one model's rate limits for your key. Sends no tokens."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Baseten shows spend in its console; cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "Baseten accepts the key only as a bearer token, so Claude Code sends it that way.",
+        "No Codex: Baseten's Responses side refuses previous_response_id (HTTP 501) and nobody has tried Codex on it.",
+        "Baseten's own Claude Code route is a local gateway (Baseten Switch); this login sends Claude Code straight to the Messages address its reference gives. No real Claude Code run was made.",
+        "OpenCode's own Baseten entry (models.dev) uses the same address, https://inference.baseten.co/v1."
+      ],
+      "verified": "2026-12-26",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "claude-code",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://docs.baseten.co/inference/model-apis/coding-agents",
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["inference.baseten.co", "api.baseten.co"],
+        "variables": ["BASETEN_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "deepinfra",
+      "label": "DeepInfra",
+      "harness": "claude-code",
+      "summary": "Open models with one DeepInfra key.",
+      "docs": "https://docs.deepinfra.com/integrations/anthropic",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "kind": "plain",
+          "value": "https://api.deepinfra.com/anthropic",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "kind": "secret",
+          "secret": "DEEPINFRA_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_SMALL_FAST_MODEL",
+          "kind": "plain",
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a resold Claude",
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "DEEPINFRA_API_KEY",
+          "kind": "secret",
+          "secret": "DEEPINFRA_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["codex"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": false,
+        "reason": "DeepInfra's model lists answer without a key, so they cannot show that a key works, and no read that asks for the key and spends nothing is documented. Add the login, then try a message."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "DeepInfra shows its balance in its dashboard only; cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "DeepInfra also resells Claude models at /anthropic: a Claude Code slot left empty would run one. Every slot (opus, sonnet, haiku, the small model, the helpers) is set to a DeepInfra open model here.",
+        "DeepInfra's Responses side takes function tools only and is stateless. No real Claude Code or Codex run was made against DeepInfra.",
+        "DeepInfra keys have scopes: make this one an inference-only key.",
+        "OpenCode is not offered: models.dev gives DeepInfra's entry no address to compare."
+      ],
+      "verified": "2026-12-26",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "claude-code",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        },
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://docs.deepinfra.com/apis/responses",
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.deepinfra.com"],
+        "variables": ["DEEPINFRA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "fireworks",
+      "label": "Fireworks",
+      "harness": "claude-code",
+      "summary": "Open models with one Fireworks key. A Fire Pass key does not work; it takes a platform key.",
+      "docs": "https://docs.fireworks.ai/tools-sdks/anthropic-compatibility",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "kind": "plain",
+          "value": "https://api.fireworks.ai/inference",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "kind": "secret",
+          "secret": "FIREWORKS_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_SMALL_FAST_MODEL",
+          "kind": "plain",
+          "value": "accounts/fireworks/models/glm-5p3-flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker",
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "FIREWORKS_API_KEY",
+          "kind": "secret",
+          "secret": "FIREWORKS_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["codex"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Lists the coding models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Fireworks shows credits in its console; cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "A Fire Pass key does not work in Codex: Fireworks says the Responses API is not supported with Fire Pass keys. This login takes a Fireworks platform key.",
+        "A Nexus account has its own keys and plan; its key is not a platform key. This login is for the platform's pay-per-token key.",
+        "No real Claude Code, Codex or OpenCode run was made against Fireworks when this was written.",
+        "OpenCode's own Fireworks entry (models.dev) uses the same address, https://api.fireworks.ai/inference/v1."
+      ],
+      "verified": "2026-12-26",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "claude-code",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        },
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://docs.fireworks.ai/nexus/harnesses/codex",
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.fireworks.ai"],
+        "variables": ["FIREWORKS_*"],
+        "keyPrefixes": ["fw_"]
+      }
+    },
+    {
+      "id": "friendli",
+      "label": "Friendli",
+      "harness": "claude-code",
+      "summary": "GLM models with one Friendli key. The Messages and Responses routes are in beta.",
+      "docs": "https://friendli.ai/docs/examples/agents/claude-code",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "kind": "plain",
+          "value": "https://api.friendli.ai/serverless",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "kind": "secret",
+          "secret": "FRIENDLIAI_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_SMALL_FAST_MODEL",
+          "kind": "plain",
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker",
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "FRIENDLIAI_API_KEY",
+          "kind": "secret",
+          "secret": "FRIENDLIAI_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["codex"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": false,
+        "reason": "Friendli's model list answers without a key, so it cannot show that a key works, and its only key-checking reads (cost and usage) need a date range. Add the login, then try a message."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Friendli shows credits in its console only; cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "Friendli's own pages call its Messages and Responses routes Beta and say they may not be supported by every model; no real Claude Code or Codex run was made against them.",
+        "GLM-5.3 is left out: its docs page and its live model list show two different prices.",
+        "OpenCode is not offered: its own Friendli entry names the key in a form this build's OpenCode half does not take."
+      ],
+      "verified": "2026-12-26",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "claude-code",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        },
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://friendli.ai/docs/examples/agents/codex",
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.friendli.ai"],
+        "variables": ["FRIENDLIAI_*"],
+        "keyPrefixes": ["flp_"]
+      }
+    },
+    {
+      "id": "novita",
+      "label": "Novita",
+      "harness": "claude-code",
+      "summary": "Open models with one Novita key.",
+      "docs": "https://docs.novita.ai/guides/claude-code",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "kind": "plain",
+          "value": "https://api.novita.ai/anthropic",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "kind": "secret",
+          "secret": "NOVITA_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_SMALL_FAST_MODEL",
+          "kind": "plain",
+          "value": "zai-org/glm-5.3-flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker",
+          "harnesses": ["claude-code"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Reads your account balance. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Novita reports a balance but this build does not read it yet; cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "No Codex: Novita's model list marks a Responses route but no page gives its address.",
+        "Novita's own page writes its OpenAI-compatible address as https://api.novita.ai/openai/v1; models.dev (OpenCode) writes https://api.novita.ai/openai. Both answered the same way when read without a key (the model list byte for byte, and a chat request refused for the key on both), so they are one place: OpenCode is offered.",
+        "No real Claude Code or OpenCode run was made against Novita when this was written."
+      ],
+      "verified": "2026-12-26",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "claude-code",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://opencode.ai/docs/providers/",
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.novita.ai"],
+        "variables": ["NOVITA_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "synthetic",
+      "label": "Synthetic",
+      "harness": "claude-code",
+      "summary": "Open models with one Synthetic key. A monthly subscription with weekly credits.",
+      "docs": "https://dev.synthetic.new/docs/guides/claude-code",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "kind": "plain",
+          "value": "https://api.synthetic.new/anthropic",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "kind": "secret",
+          "secret": "SYNTHETIC_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_SMALL_FAST_MODEL",
+          "kind": "plain",
+          "value": "hf:zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker",
+          "harnesses": ["claude-code"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Reads your subscription's quota. Synthetic says this read does not count against the limits."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Synthetic's quota read is not used yet; cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "Synthetic is a subscription (plans from $9 a month, credits that come back over the week), with extra use billed at API prices. The prices shown here are its API prices; a plan uses them at a discount.",
+        "No Codex: Synthetic has no Responses page.",
+        "How much of the weekly credit is left (its /v2/quotas read) is not shown yet.",
+        "OpenCode's own Synthetic entry (models.dev) uses the same address, https://api.synthetic.new/openai/v1.",
+        "No real Claude Code or OpenCode run was made against Synthetic when this was written."
+      ],
+      "verified": "2026-12-26",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "claude-code",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        },
+        {
+          "harness": "opencode",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://dev.synthetic.new/docs/guides/opencode",
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.synthetic.new"],
+        "variables": ["SYNTHETIC_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
+      "id": "together",
+      "label": "Together AI",
+      "harness": "claude-code",
+      "summary": "Open models with one Together key. A first purchase of 15 dollars is needed before it gives out a key.",
+      "docs": "https://docs.together.ai/docs/inference/messages-api",
+      "origin": "built-in",
+      "variables": [
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "kind": "plain",
+          "value": "https://api.together.ai",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "kind": "secret",
+          "secret": "TOGETHER_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "ANTHROPIC_SMALL_FAST_MODEL",
+          "kind": "plain",
+          "value": "zai-org/GLM-5.3-Flash",
+          "required": false,
+          "allowEmpty": false,
+          "description": "the small model, set so no request falls back to a model of another maker",
+          "harnesses": ["claude-code"]
+        },
+        {
+          "name": "TOGETHER_API_KEY",
+          "kind": "secret",
+          "secret": "TOGETHER_API_KEY",
+          "required": true,
+          "allowEmpty": false,
+          "harnesses": ["codex"]
+        }
+      ],
+      "models": [],
+      "test": {
+        "available": true,
+        "spends": "nothing",
+        "note": "Lists the models the key can use. Spends nothing."
+      },
+      "quota": {
+        "source": "transcript-pricing",
+        "note": "Together shows credits in its console only; cost is counted from the transcript where the model has a price."
+      },
+      "unverified": [
+        "Together gives out no key until a first credit purchase of at least $15 (free promo credit does not count).",
+        "Together supports Messages and Responses for five named models only (GLM-5.2, GLM-5.3, GLM-5.3 Flash, DeepSeek V4.1 Flash 1017, Kimi K3.1 Pro); this login offers four of them. Other models 'may return malformed output'.",
+        "Together's Responses side is stateless (no stored responses). No real Claude Code or Codex run was made against Together.",
+        "OpenCode is not offered: models.dev gives Together's entry no address to compare."
+      ],
+      "verified": "2026-12-26",
+      "offered": {
+        "available": true
+      },
+      "halves": [
+        {
+          "harness": "claude-code",
+          "offered": {
+            "available": true
+          },
+          "models": []
+        },
+        {
+          "harness": "codex",
+          "offered": {
+            "available": true
+          },
+          "docs": "https://docs.together.ai/docs/inference/responses-api",
+          "models": []
+        }
+      ],
+      "detect": {
+        "hosts": ["api.together.ai", "api.together.xyz"],
+        "variables": ["TOGETHER_*"],
+        "keyPrefixes": []
+      }
+    },
+    {
       "id": "custom-gateway",
       "label": "Custom gateway",
       "harness": "claude-code",

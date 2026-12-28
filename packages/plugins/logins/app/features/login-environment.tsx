@@ -10,6 +10,7 @@ import type { LoginsClient } from '../lib/client.ts';
 import type { LoginChanges } from '../lib/login-changes.ts';
 import { Button } from '../ui.ts';
 import { EnvironmentEditor } from './environment-editor.tsx';
+import { HalfSetups } from './half-setup.tsx';
 import { LoginTest } from './login-test.tsx';
 import { SecretPill } from './secret-pill.tsx';
 
@@ -109,11 +110,15 @@ export function LoginEnvironmentSection({
           )}
         </p>
       )}
-      {environment.resting?.map(sentence => (
-        <p key={sentence} className="m-0 text-cell leading-base text-warn" data-login-resting="">
-          {sentence}
-        </p>
-      ))}
+      <HalfSetups
+        key={loginId}
+        loginId={loginId}
+        environment={environment}
+        client={client}
+        online={online}
+        machineName={machineName}
+        reload={reload}
+      />
       {environment.missingSecrets.length === 0 ? null : (
         <p className="m-0 text-cell font-semibold text-warn" data-login-needs="">
           needs: {environment.missingSecrets.join(', ')} — add {environment.missingSecrets.length === 1 ? 'it' : 'them'}{' '}

@@ -61,6 +61,24 @@ const PRESET_NATIVE_KEY: Readonly<Record<string, NativeKeyRow>> = {
     variable: 'ALIBABA_CODING_PLAN_API_KEY',
     from: ['ALIBABA_CODING_PLAN_API_KEY', 'DASHSCOPE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
   },
+  // The makers whose own OpenCode half spends the SAME secret as their Claude half: each needs its row, or a login at another address
+  // would hand the other address's key to the maker (OpenCode always talks to the maker's own address). A test reads ALL presets.
+  baseten: {
+    variable: 'BASETEN_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'BASETEN_API_KEY'],
+  },
+  fireworks: {
+    variable: 'FIREWORKS_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'FIREWORKS_API_KEY'],
+  },
+  novita: {
+    variable: 'NOVITA_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'NOVITA_API_KEY'],
+  },
+  synthetic: {
+    variable: 'SYNTHETIC_API_KEY',
+    from: ['ANTHROPIC_AUTH_TOKEN', 'SYNTHETIC_API_KEY'],
+  },
 };
 
 /** The fields of a login this module reads (a login file, or the template Runtimes and OpenCode read). */

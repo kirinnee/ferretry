@@ -6,6 +6,8 @@
  */
 import { ACTIONS_ROW_SLOT, type ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import {
+  ARRIVING,
+  arrived,
   dialogSeen,
   focusBackOnMenuButton,
   interact,
@@ -106,10 +108,11 @@ const drawSide = async (client: PluginClient, subject: string): Promise<HTMLElem
   view = await mount(
     createElement(
       Suspense,
-      { fallback: null },
+      { fallback: ARRIVING },
       createElement(panel(client, 'ferret-warden') as never, { subject } satisfies PanelProps),
     ),
   );
+  await arrived(view, 'the ferret-warden panel');
   await settle();
   return view.container;
 };
@@ -169,10 +172,11 @@ describe('the ask-warden-row panel', () => {
       view = await mount(
         createElement(
           Suspense,
-          { fallback: null },
+          { fallback: ARRIVING },
           createElement(panel(client, 'ask-warden-row') as never, { ferret: MINE, name: 'denisha', canControl, offer }),
         ),
       );
+      await arrived(view, 'the ask-warden-row panel');
       await settle();
     };
     return { offers, mounted };
@@ -258,7 +262,8 @@ describe('the ask-warden-row panel', () => {
       notify: (sentence: string) => said.push(sentence),
     };
     const row = createElement(panel(client, 'ask-warden-row') as never, props);
-    view = await mount(createElement(ShuttingMenu, null, createElement(Suspense, { fallback: null }, row)));
+    view = await mount(createElement(ShuttingMenu, null, createElement(Suspense, { fallback: ARRIVING }, row)));
+    await arrived(view, 'the ask-warden-row panel');
     await settle();
     const open = async (): Promise<void> => {
       await runMenuRow(() => must(offers.at(-1), 'the row').run());

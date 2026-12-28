@@ -37,6 +37,21 @@ export interface LoginMeterSlotProps {
 }
 
 /**
+ * THE SLOT LOGINS OFFERS FOR A SIGN-IN THE MACHINE ITSELF HOLDS (Google Antigravity): it has no login record, so neither the list nor
+ * `quotaTogether` knows it. The tool's own plugin draws what is left on it, on the Logins list and under Status, and nothing where it
+ * cannot say that the machine is signed in.
+ */
+export const MACHINE_LEFT_SLOT = 'logins.machine-left' as const;
+
+/** What the machine-left slot hands its panels. */
+export interface MachineLeftSlotProps {
+  /** Where it stands: a card among the logins, or a block among the makers of Status. */
+  readonly look: 'list' | 'status';
+  /** Told the tool's key and whether its panel draws anything now: the page counts it, and names it nowhere as one without numbers. */
+  readonly onShown: (tool: string, shown: boolean) => void;
+}
+
+/**
  * THE SLOT LOGINS OFFERS ON A SIGN-IN WHOSE TOOL IS NOT ON THE MACHINE: the panel that installs it. The install is Runtimes'
  * (its plan, its route, its step-up), and Logins cannot import Runtimes, so the ended sign-in OFFERS this slot and mounts
  * whatever is contributed; with none, "Look again" stands alone. The props are plain data and one callback.
