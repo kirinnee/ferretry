@@ -6,7 +6,6 @@
 import type { LinkPlace, OwnPage, OwnPages } from '@ferretry/app';
 import type { PullsClient } from './client.ts';
 import { type GithubLink, githubLink } from './github-link.ts';
-import { linkNamesOf } from './link-names.ts';
 import { pageOfThing } from './open-thing.ts';
 import { projectReposOf, repoKey } from './project-repos.ts';
 import type { Thing } from './thing.ts';
@@ -43,39 +42,18 @@ function thingOfLink(
 
 export function ownPagesFor({ client, daemon }: { readonly client: PullsClient; readonly daemon: string }): OwnPages {
   const places = projectReposOf(client);
-  const names = linkNamesOf(client);
   const make = (href: string, place: LinkPlace): OwnPage | undefined => {
     const link = githubLink(href);
     const { answer } = places.known(place);
     const repo = link === undefined ? undefined : answer?.repos.get(repoKey(link));
     return link === undefined || answer === undefined || repo === undefined
       ? undefined
-      : pageOfThing(daemon, thingOfLink(link, answer.project, repo), names);
+      : pageOfThing(daemon, thingOfLink(link, answer.project, repo));
   };
   return {
     claims: href => githubLink(href) !== undefined,
-    version: place => `${String(places.known(place).version)}.${String(names.version)}`,
+    version: place => places.known(place).version,
     find: make,
-    watch: (place, listener) => {
-      let project: string | undefined;
-      let stopNames: (() => void) | undefined;
-      // The names of the project the place turned out to be in.
-      const name = (): void => {
-        const found = places.known(place).answer?.project;
-        if (found === project) return;
-        stopNames?.();
-        project = found;
-        stopNames = found === undefined ? undefined : names.watch(found, listener);
-      };
-      const stop = places.watch(place, () => {
-        name();
-        listener();
-      });
-      name();
-      return () => {
-        stop();
-        stopNames?.();
-      };
-    },
+    watch: (place, listener) => places.watch(place, listener),
   };
 }

@@ -442,14 +442,6 @@
 .fy-ask-sheet > .fy-ask-page__line {
   padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
 }
-/* This plan was rewritten: the words, and the way to the new version beside them (under them where the page is narrow). */
-.fy-plan-newer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gap-sm);
-  color: var(--fg);
-}
 .fy-ask-page__after:empty {
   display: none;
 }
@@ -483,10 +475,6 @@
   z-index: 3;
   flex: none;
   min-width: 0;
-  margin-top: auto;
-}
-.fy-ask-foot {
-  flex: none;
   margin-top: auto;
 }
 /* ONE TO THREE ANSWERS RIGHT ON THE BOX: a phone shares its width between them, a big screen gives each the width of its words, at the left. */

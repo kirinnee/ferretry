@@ -5,7 +5,7 @@
  * only where `TaskReferences` (`task-references.tsx`) proved it.
  */
 
-import { AddressesStay, type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
+import { type ProseTerm, ShownWhole, WorkProse } from '@ferretry/app';
 import { everySignSeen } from '@ferretry/std';
 import { type ReactNode, useMemo } from 'react';
 import { letterForLetter } from '../../contract/index.ts';
@@ -54,11 +54,9 @@ export function ApprovedProse({
     <WorkProse className="fy-seg" key={at} terms={terms} text={piece} {...(docKey === undefined ? {} : { docKey })} />
   ));
   return (
-    <AddressesStay>
-      <ShownWhole onShown={onShown} plain={everySignSeen(text)} written={written}>
-        {children === undefined ? drawn : children(drawn)}
-      </ShownWhole>
-    </AddressesStay>
+    <ShownWhole onShown={onShown} plain={everySignSeen(text)} written={written}>
+      {children === undefined ? drawn : children(drawn)}
+    </ShownWhole>
   );
 }
 

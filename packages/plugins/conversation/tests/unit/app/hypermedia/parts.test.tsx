@@ -7,7 +7,7 @@ import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
-import { HypermediaProse, ProvidedProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
+import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 const FENCE = '`'.repeat(3);
@@ -177,8 +177,8 @@ describe('only the strict entry of Durian reaches the app', () => {
   });
 });
 
-// A page that does NOT ask for illustrations is drawn with no door (`WorkProse` removes `fences`): this is the surface it has, and
-// what `fy agenda guide` says such text shows as plain text stands on these rows. A page that asks is the describe at the end.
+// The page guide (`fy agenda guide`) says a topic page or agenda tab shows these as plain text: Work text lends no door
+// (`WorkProse` removes `fences`), so this is the surface it draws with. The sentence in the guide stands on these rows.
 describe('a surface with no door draws no diagram, chart, picture or HTML', () => {
   const noDoor = (): ReferenceSurface => {
     const { fences: _door, ...rest } = surfaceWith([]);
@@ -214,60 +214,6 @@ describe('a surface with no door draws no diagram, chart, picture or HTML', () =
     expect(container.querySelector('img, b, script')).toBeNull();
     expect(container.textContent).toContain('a pie');
     expect(container.textContent).toContain('<b>');
-    await unmount();
-  });
-});
-
-// A page that asks (`illustrations`) is lent the narrower door by Conversation's view: a diagram draws there, and every other
-// kind of page keeps it as code (the rows above).
-describe('a page that asks to draw illustrations', () => {
-  const noDoor = (): ReferenceSurface => {
-    const { fences: _door, ...rest } = surfaceWith([]);
-    return rest;
-  };
-  const page = async (text: string, illustrations: boolean) => {
-    const tree = inShell(
-      <ReferenceSurfaceProvider surface={noDoor()}>
-        <ProvidedProse text={text} {...(illustrations ? { illustrations } : {})} />
-      </ReferenceSurfaceProvider>,
-    ) as ReactNode;
-    const mounted = await mount(tree as never);
-    await interact(() => Promise.resolve());
-    return mounted;
-  };
-  const diagram = fence('mermaid', 'flowchart LR', '  A --> B');
-  const picture = fence('fy-render', 'type: image', 'alt: tracker', 'src: https://example.com/p.png', '---');
-
-  it('draws a mermaid fence through the page door', async () => {
-    const { container, unmount } = await page(diagram, true);
-    expect(container.querySelector('.fy-hm-mermaid-source')).toBeNull();
-    expect(container.querySelector('[data-fy-render-type="mermaid"]')).not.toBeNull();
-    await unmount();
-  });
-
-  it('keeps it as source in a text of strangers, also when the page asks', async () => {
-    const tree = inShell(
-      <ReferenceSurfaceProvider surface={noDoor()}>
-        <ProvidedProse illustrations strangers={{ standIn: <em>by itself</em> }} text={diagram} />
-      </ReferenceSurfaceProvider>,
-    ) as ReactNode;
-    const { container, unmount } = await mount(tree as never);
-    await interact(() => Promise.resolve());
-    expect(container.querySelector('.fy-hm-mermaid-source code')).not.toBeNull();
-    expect(container.querySelector('[data-fy-render-type]')).toBeNull();
-    await unmount();
-  });
-
-  it('keeps a mermaid fence as source on a page that did not ask', async () => {
-    const { container, unmount } = await page(diagram, false);
-    expect(container.querySelector('.fy-hm-mermaid-source code')).not.toBeNull();
-    await unmount();
-  });
-
-  it('keeps a picture named by an https address as code even when it asks', async () => {
-    const { container, unmount } = await page(picture, true);
-    expect(container.querySelector('img')).toBeNull();
-    expect(container.textContent).toContain('src: https://example.com/p.png');
     await unmount();
   });
 });

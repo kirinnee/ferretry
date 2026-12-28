@@ -68,19 +68,6 @@ const PULL_PAGE = {
       '- a stop when it rains',
       '',
       `Closes ${LINKS.issue}. The failed run is [this one](${LINKS.job}).`,
-      '',
-      '| Bed | Hour | Litres |',
-      '| --- | ---: | ---: |',
-      '| Roses | 6:00 | 12 |',
-      '| Beans | 7:30 | 9 |',
-      '',
-      '```ts',
-      'const next = beds.find(bed => bed.hour > now) ?? beds[0];',
-      '```',
-      '',
-      'Read [the pump’s book](https://example.com/pump-book), and ask :zoe or see &F12.',
-      '',
-      '![the plan of the beds](https://example.com/beds.png)',
     ].join('\n'),
     requestedReviewers: ['bob-fake'],
     commits: 3,
@@ -122,13 +109,6 @@ const FILES = {
         '@@ -0,0 +1,260 @@',
         ...Array.from({ length: 260 }, (_, index) => `+const bed${String(index + 1)} = ${String(index % 24)};`),
       ].join('\n'),
-    },
-    {
-      path: 'docs/beds.md',
-      status: 'modified',
-      additions: 1,
-      deletions: 1,
-      patch: '@@ -1,1 +1,1 @@\n-# The beds\n+# The beds and their hours',
     },
   ],
   truncated: false,
@@ -238,8 +218,7 @@ const ISSUE_PAGE = {
     createdAt: at(-2000),
     updatedAt: at(-900),
     url: LINKS.issue,
-    state: 'open',
-    body: 'A small pool each morning.\n\n1. open the tap\n2. wait a minute\n3. look at the second bed',
+    body: 'A small pool each morning.',
   },
   comments: [
     {
@@ -253,25 +232,6 @@ const ISSUE_PAGE = {
   truncated: false,
 };
 
-/** A page of the repository, before and after: a table, code, and what a file may hold that must stay words. */
-const BEDS = [
-  '# The beds and their hours',
-  '',
-  '| Bed | Hour |',
-  '| --- | ---: |',
-  '| Roses | 6:00 |',
-  '',
-  'Ask :zoe or see &F12, read [the pump’s book](https://example.com/pump-book) and [the next page](../next.md).',
-  '',
-  '![the plan of the beds](https://example.com/beds.png)',
-  '',
-  '<!-- the hours are of summer -->',
-  '',
-  '```fy-render html',
-  '<p>drawn</p><script>document.title = "ran"</script>',
-  '```',
-].join('\n');
-
 const REPO_AT = `/v1/pulls/${PROJECT}/octo-fake~garden`;
 const ANSWERS: Readonly<Record<string, unknown>> = {
   '/v1/pulls/for-ferret/zoe/project': {
@@ -282,12 +242,6 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
     repos: [{ repo: REPO, ci: 'failing', word: 'CI fails' }],
     elsewhere: [],
   },
-  [`/v1/pulls/names/${PROJECT}`]: {
-    pulls: [
-      { repo: { owner: REPO.owner, name: REPO.name }, number: 42, title: 'Water the beds by a timer', ci: 'failing' },
-    ],
-    runs: [{ repo: { owner: REPO.owner, name: REPO.name }, id: 1002, name: 'Garden checks', ci: 'failing' }],
-  },
   [`${REPO_AT}/42`]: PULL_PAGE,
   [`${REPO_AT}/42/files`]: FILES,
   [`${REPO_AT}/42/threads`]: THREADS,
@@ -295,7 +249,6 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
   [`${REPO_AT}/runs/1002`]: RUN,
   [`${REPO_AT}/jobs/5/log`]: LOG,
   [`${REPO_AT}/issues/12`]: ISSUE_PAGE,
-  [`${REPO_AT}/12/poster`]: { id: 'github-1', login: 'dora-fake' },
 };
 
 /** What the machine's own list says of the project: a link in the pull request's own words is looked up here. */
@@ -308,8 +261,6 @@ const linked = (words: string): string => `${words} ${LINKS.pull}`;
 
 export const githubAnswer = (request: TransportRequest): TransportAnswer | undefined => {
   if (request.method === 'GET') {
-    if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
-      return json({ kind: 'text', text: BEDS, sha: 'c'.repeat(40) });
     const answer = ANSWERS[request.path];
     if (answer !== undefined) return json(answer);
     const under = base(request);
@@ -327,7 +278,5 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
       });
     return under;
   }
-  if (request.method === 'POST' && request.path === `${REPO_AT}/issues/12/comment`)
-    return json({ kind: 'posted', id: '10', url: `${LINKS.issue}#issuecomment-10`, replayed: false }, 201);
   return base(request);
 };

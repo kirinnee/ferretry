@@ -1,5 +1,5 @@
 /**
- * Issues (Projects design, step 5): a project's open GitHub issues, one issue's page, and "make a card" from one. Its reads are read-only
+ * Issues (Projects design, step 5): a project's open GitHub issues, one issue's page, and "make a card" from one. Read-only
  * on GitHub: nothing here comments, closes or labels.
  *
  * AN ENTRY IS ONE OF TWO THINGS. `read`: GitHub answered for this repository (it may hold no open issue). `unread`: no usable
@@ -74,13 +74,7 @@ export const IssuesAnswerSchema = z.strictObject({
 });
 export type IssuesAnswer = z.infer<typeof IssuesAnswerSchema>;
 
-/** Whether an issue is still open; a closed one says when it was closed as not planned (or as a duplicate of another). */
-export const ISSUE_STATES = ['open', 'closed', 'not-planned', 'duplicate'] as const;
-export type IssueState = (typeof ISSUE_STATES)[number];
-
 export const IssueDetailSchema = IssueSummarySchema.extend({
-  /** Absent when it is not known (a computer whose Ferretry is older): the page then says nothing, never "open". */
-  state: z.enum(ISSUE_STATES).optional(),
   /** The description as the author wrote it. Never GitHub's rendered HTML. */
   body: z.string().max(MAX_TEXT),
 });
@@ -89,7 +83,7 @@ export type IssueDetail = z.infer<typeof IssueDetailSchema>;
 export const IssuePageSchema = z.strictObject({
   kind: z.literal('page'),
   issue: IssueDetailSchema,
-  /** Comments, oldest first. */
+  /** Comments, oldest first. Read-only. */
   comments: z.array(PullCommentSchema).max(MAX_ISSUE_COMMENTS),
   truncated: z.boolean(),
 });

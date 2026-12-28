@@ -102,29 +102,6 @@ describe('raising an item', () => {
     expect((await send('POST', '/v1/agendas', lead, { item: item(topic, 'The orchard has plums') })).status).toBe(200);
   });
 
-  test('that only sends the owner to another approval is given back, when it is made and when it is rewritten', async () => {
-    const lead = agentIn('f-ref-21');
-    const topic = await topicOf(lead, 'Shed approvals');
-    const todo = (steps: string[]) =>
-      item(topic, 'The shed', {
-        type: 'todo',
-        need: 'Do these two.',
-        steps: steps.map((text, at) => ({ id: `s${at}`, text })),
-      });
-    const pointer = 'Approve the plan of the shed on your agenda, then tick this';
-    const refused = await send('POST', '/v1/agendas', lead, { item: todo(['Buy green paint', pointer]) });
-    expect(refused.status).toBe(400);
-    expect(textOf(refused)).toBe(
-      `"${pointer}" only sends the owner to another item, and the Approve on that item is the approval: leave it out and wait for the answer there.`,
-    );
-    const id = await raise(lead, todo(['Buy green paint', 'Clear the shelf']));
-    const rewritten = await send('PUT', `/v1/agendas/${id}`, lead, {
-      item: todo(['Buy green paint', 'Go and approve ^A3']),
-      etag: await etagOf(id),
-    });
-    expect([rewritten.status, textOf(rewritten)]).toEqual([400, expect.stringContaining('leave it out')]);
-  });
-
   test('on a topic that is neither yours nor your lead’s is forbidden', async () => {
     const lead = agentIn('f-ref-1');
     const topic = await topicOf(lead, 'Fence plans');

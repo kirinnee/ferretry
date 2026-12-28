@@ -92,8 +92,6 @@ function LogPage({
     const at = goal.line === 'end' ? end : Math.min(end, Math.max(0, (goal.line - offset - rows / 2) * rowPx));
     element.scrollTop = at;
     setTop(at);
-    // Somebody asked for this line (a search, "Go to the end"): the box itself may reach out of the window.
-    if (goal.ask > 0) element.scrollIntoView?.({ block: 'nearest' });
   }, [goal, lines.length, offset, rows, rowPx]);
   const start = Math.max(0, Math.floor(top / rowPx) - OVERSCAN);
   const stop = Math.min(lines.length, start + rows + OVERSCAN * 2);
@@ -104,7 +102,6 @@ function LogPage({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region has to take the keyboard to be scrolled by it
       tabIndex={0}
       aria-label={label}
-      data-ci-log-box=""
       onScroll={onScroll}
       style={{ maxHeight: BOX_MAX }}
       className="mono overflow-auto rounded-control border border-border-soft bg-sunken p-1 text-meta"

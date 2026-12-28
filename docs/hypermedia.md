@@ -111,7 +111,7 @@ A message is Markdown (GitHub flavour: headings, lists, tables, task lists, code
 
 Charts, pictures, media, maps, live tasks and static or interactive pages are a different fence: its info string is exactly `fy-render`, line 1 `type: <type>`, line 2 `alt: <one-line description>`, then a line `---`, then the payload. Types: `chart`, `svg`, `html`, `map`, `image`, `video`, `audio`, `pdf`, `lottie`, `task`, `board`. A broken block renders as an ordinary code fence with no warning, so run `fy render check` on the message first.
 
-Raw HTML in Markdown is shown as text. A Markdown image is not drawn (use an `image` block); a link may go to `https://`, `mailto:` or a heading of the same message, and nothing else. A message has no front matter: a first line `---` is just a line. A message over 300,000 bytes is shown as text. Never write any of this into files, docs, commits or PRs: it is for chat messages and for the tabs of a topic or an agenda item, where a page draws only `mermaid`, a `chart`, an `svg`, `lottie`, an inline `image` and a static `html` fragment (no `src:` picture, map, script or task pointer: those stay code).
+Raw HTML in Markdown is shown as text. A Markdown image is not drawn (use an `image` block); a link may go to `https://`, `mailto:` or a heading of the same message, and nothing else. A message has no front matter: a first line `---` is just a line. A message over 300,000 bytes is shown as text. Never write any of this into files, docs, commits or PRs: it is for chat messages and agenda items only.
 
 Reference things as plain text, never as links: see `### references`. For an explainer, show the idea: a `mermaid` flow, an `animation`, a `chart`, a `tierlist` or `alignment` grid, an interactive `html` page, a `terminal` session, a `filetree` — and keep the words short.
 
@@ -440,16 +440,10 @@ shell's Markdown is drawn until it loads). Four rules keep a Work surface from b
 - **An unknown `:::name` block keeps its words, everywhere Durian draws** (the chat too). Durian refuses a container it does not know (`:::note`,
   `:::warning`: a documentation site's own) with an error block that hid the words. `holdFences` puts a backslash before its opening and closing line, so
   the block is ordinary text; `:::human`, `:::llm`, `:::tabs` and `:::accordion` are untouched.
-- **The chat's door is never lent; a page may ask for a narrower one.** A fence that needs a door (`fy-render`, a diagram)
-  stays code unless the page asked (`WorkProse illustrations`): then Conversation's view lends the PAGE door
-  (`render/page-fences.ts`), which draws `mermaid`, `chart`, `svg`, `lottie`, an inline `image` and a static `html` fragment through the
-  chat's own sandbox frame and `<img>` sink, and leaves a `src:` picture, video, recording or PDF (an https one would tell that server who
-  read the page; `media:` and `@path` are read as a ferret, which a page has not), a `map` (tiles from another server), `html` that runs
-  script and a `task`/`board` pointer as code. Blocks draw when near the screen and keep their height (`fy-render-height-memory.ts`), so a page
-  of ten costs nothing at opening. Today topic tabs and agenda tabs ask; task text, Markdown files and pull requests do not yet.
-  [fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot). `WorkProse` sets its OWN reference surface: what the reader above
-  it proved and may open, with the chat's fence door removed. That holds in the ferret-side drawer too, where a React portal carries the
-  chat's context into the Board.
+- **No door, wherever it sits.** A fence that needs a door (`fy-render`, a chart, a diagram) stays code, because a Work
+  surface lends none ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). `WorkProse` sets its OWN
+  reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the
+  ferret-side drawer too, where a React portal carries the chat's context into the Board.
 - **The text is read in the chat's worker, and its box does not move on a revisit.** No Durian parser is on the page, for Work
   text as for the chat (r12 H11; `durian-worker-bundle.test.ts` holds it for every built chunk, first-load or lazy). A Work text is
   read by the same worker as a chat message, so a document arrives after the first paint, and the plain text drawn meanwhile is

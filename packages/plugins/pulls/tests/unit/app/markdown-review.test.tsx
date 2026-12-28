@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ensureDom, interact, mount, must, settleUntil } from '@ferretry/app/testing';
-import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
-import { PART_CHARS } from '../../../app/features/diff/file-parts.ts';
 import { PullFilesView, CommittedMarkdown } from '../../../app/features/diff/index.ts';
 import { RenderedDiff } from '../../../app/features/diff/rendered-diff.tsx';
 import type { PullsClient } from '../../../app/lib/client.ts';
@@ -251,7 +249,7 @@ describe('Markdown in the Files tab', () => {
     const guide = card(container, 'docs/guide.md');
     await settleUntil(() => guide.querySelector('[data-rendered-diff]') !== null, 'rendered', interact);
     const side = must(guide.querySelector('[data-rendered-side="new"]'), 'new side');
-    expect(side.querySelector('strong')?.textContent).toBe('Hi');
+    expect(side.querySelector('h1')?.textContent).toBe('Hi');
     const link = must(side.querySelector('a[href="https://example.com/x"]'), 'the link');
     expect(link.getAttribute('rel')).toContain('noopener');
     expect(link.getAttribute('rel')).toContain('noreferrer');
@@ -259,85 +257,6 @@ describe('Markdown in the Files tab', () => {
     expect(side.querySelector('[onclick]')).toBeNull();
     expect((window as unknown as { __ran?: number }).__ran).toBeUndefined();
     await unmount();
-  });
-});
-
-describe('a file of a pull request is drawn like its comments', () => {
-  const FILE = [
-    'Ask :lead about &F12 and [the book](https://example.com/book), then [the next page](../next.md) and [home](/d/desk).',
-    '',
-    '![a boat](https://example.com/boat.png) and a \u202Eword\u2060',
-    '',
-    '<!-- a note for whoever reads the file -->',
-    '',
-    '```fy-render html',
-    '<script>window.__ran = 1</script>',
-    '```',
-  ].join('\n');
-  /** A chat around the page, with doors of its own. */
-  const doors: ReferenceSurface = {
-    agentReferenceResolver: () => ({ daemonId: 'd1', sessionId: 's1', name: 'lead' }),
-    taskReferenceResolver: () => true,
-    onTaskOpen: () => undefined,
-    onNavigate: () => undefined,
-    fences: { draw: () => <iframe title="drawn" /> },
-  };
-  const read = (root: Element): void => {
-    const said = root.textContent ?? '';
-    expect(root.querySelector('img, iframe, script, a[data-fy-reference]')).toBeNull();
-    // The one link is the outside one, and its address stands beside its words; the other two are words.
-    expect([...root.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([
-      'https://example.com/book',
-    ]);
-    for (const words of [
-      ':lead about &F12',
-      'the book (https://example.com/book)',
-      'the next page',
-      'home',
-      'a boat',
-      '<!-- a note for whoever reads the file -->',
-      '<script>window.__ran = 1</script>',
-      'U+202E',
-      'U+2060',
-    ])
-      expect(said).toContain(words);
-    expect(said).not.toMatch(/[\u202E\u2060]/u);
-  };
-
-  it('in both versions of a changed file, and in one that did not change', async () => {
-    const both = await mount(
-      <ReferenceSurfaceProvider surface={doors}>
-        <RenderedDiff newText={FILE} oldText={FILE} width={1000} />
-      </ReferenceSurfaceProvider>,
-    );
-    for (const name of ['old', 'new'])
-      read(must(both.container.querySelector(`[data-rendered-side="${name}"] [data-pull-file-text]`), name));
-    await both.unmount();
-    const whole = await mount(
-      <ReferenceSurfaceProvider surface={doors}>
-        <CommittedMarkdown contentOf={async () => text(FILE)} path="README.md" />
-      </ReferenceSurfaceProvider>,
-    );
-    await settleUntil(() => whole.container.querySelector('[data-pull-file-text]') !== null, 'the file', interact);
-    read(must(whole.container.querySelector('[data-pull-file-text]'), 'the file'));
-    await whole.unmount();
-  });
-
-  it('says how much of a long one stands there, and goes on to its last word by a press', async () => {
-    const line = 'watered\n\n';
-    const long = `${line.repeat(Math.ceil((PART_CHARS * 2) / line.length))}the end`;
-    const all = long.length.toLocaleString('en-US');
-    const shown = await mount(<RenderedDiff newText={long} oldText="short" width={1000} />);
-    const more = () => shown.container.querySelectorAll('[data-pull-file-more]');
-    expect(more()).toHaveLength(1);
-    expect(more()[0]?.textContent).toBe(`The first 29,997 of ${all} characters of this file.Show more`);
-    expect(shown.container.textContent).not.toContain('the end');
-    for (const last of [false, true]) {
-      await interact(() => must(more()[0]?.querySelector('button'), 'Show more').click());
-      expect(shown.container.textContent?.includes('the end')).toBe(last);
-    }
-    expect(more()).toHaveLength(0);
-    await shown.unmount();
   });
 });
 
@@ -366,8 +285,8 @@ describe('a Markdown file the PR does not change', () => {
       return path === 'README.md' ? text('# Readme\n\nHello.') : { kind: 'absent' };
     };
     const shown = await mount(<CommittedMarkdown contentOf={contentOf} path="README.md" />);
-    await settleUntil(() => shown.container.querySelector('strong') !== null, 'the heading', interact);
-    expect(shown.container.querySelector('strong')?.textContent).toBe('Readme');
+    await settleUntil(() => shown.container.querySelector('h1') !== null, 'the heading', interact);
+    expect(shown.container.querySelector('h1')?.textContent).toBe('Readme');
     expect(asked).toEqual([{ side: 'head', path: 'README.md' }]);
     await shown.unmount();
     const missing = await mount(<CommittedMarkdown contentOf={contentOf} path="gone.md" />);

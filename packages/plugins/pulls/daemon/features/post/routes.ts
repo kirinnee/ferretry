@@ -227,8 +227,6 @@ export function postHandlers(services: PostServices) {
 
   return {
     comment: post<PostCommentRequest>('comment', bodyOnly),
-    // GitHub keeps the comments of an issue and of a pull request in one place, so this is the same post.
-    issueComment: post<PostCommentRequest>('comment', bodyOnly),
     reply: post<PostReplyRequest>('reply', bodyOnly),
     lineComment: post<PostLineRequest>('line', bodyOnly),
     // P5: a review with its saved-up line comments; GitHub refuses an author's own approval, and so do we, in words.

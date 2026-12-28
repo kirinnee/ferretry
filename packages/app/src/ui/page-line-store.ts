@@ -32,11 +32,6 @@ export interface PageLineWords {
   readonly stays?: boolean;
   /** How long this answer stays before it leaves by itself, when that is not {@link PAGE_ANSWER_MS}. */
   readonly leavesAfterMs?: number;
-  /**
-   * `foot`: over a page that has a place at its foot (`PageStripPlace`), right above its message box, the line stands there and leaves the page's
-   * head free: for an act that is done many times in a row from the head. Without such a place it stands under the title as every line.
-   */
-  readonly at?: 'foot';
   /** One button in the line (an Undo). The line stays: whoever said it says what came of the press, in the same place. */
   readonly press?: { readonly label: string; readonly run: () => void };
   /** Runs when the person dismisses the line, never when it leaves by itself or is replaced. */

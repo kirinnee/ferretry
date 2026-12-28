@@ -16,12 +16,10 @@ import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rende
  * that chunk loads or where it may not draw. There is no second grammar: a surface that shows Work text imports this
  * and nothing else.
  *
- * THE CHAT'S DOOR IS NEVER LENT, WHEREVER IT SITS (docs/fy-render.md): the door belongs to the chat's own surface, and a React
- * context reaches every descendant, a portal included, so a Work text drawn inside the ferret-side drawer would otherwise
- * inherit the chat's. This view therefore sets its OWN surface: what the reader above proved and may open, with the fence
- * capability removed. A page that asks (`illustrations`) is lent a NARROWER door by Conversation's view
- * (`render/page-fences.ts`): a diagram, a chart, an inline picture; no `src:` picture, map, script or task pointer. A page
- * that does not ask keeps every such fence as code, never a hole.
+ * NO DOOR IS LENT, WHEREVER IT SITS (docs/fy-render.md): a fence that needs one (`fy-render`, a chart, a diagram) stays
+ * code, never a hole. The door belongs to the chat's own surface, and a React context reaches every descendant, a portal
+ * included, so a Work text drawn inside the ferret-side drawer would otherwise inherit the chat's. This view therefore
+ * sets its OWN surface: what the reader above proved and may open, with the fence capability removed.
  *
  * THE BOX HOLDS ITS HEIGHT WHILE THE TEXT IS READ. The text is read in the Durian worker, as the chat's is (no parser on the
  * page), so a document arrives after the first paint and the plain text drawn meanwhile is another height. The box remembers per
@@ -57,7 +55,6 @@ export function WorkProse({
   terms,
   docKey,
   fileKey,
-  illustrations,
   heights = deviceHeights,
   postProcessing,
 }: {
@@ -69,8 +66,6 @@ export function WorkProse({
   readonly docKey?: string;
   /** The text is a FILE's (see `ProseProps.fileKey`): read without the chat's pre-parse limits, and its last drawing kept while a rewrite of the same key is read. */
   readonly fileKey?: string;
-  /** The page may draw diagrams, charts and inline pictures through Conversation's narrower page door (`ProseProps.illustrations`). Absent: such a block stays code. */
-  readonly illustrations?: boolean;
   /** Where this device remembers heights. Absent: the browser's own storage. */
   readonly heights?: RenderedHeights;
   /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
@@ -91,13 +86,7 @@ export function WorkProse({
   useHeldHeight(box, memoryKey, heights);
   useKeptFocus(box);
   return (
-    <div
-      className="flow-root min-w-0 max-w-full"
-      {...{ [WORK_PROSE_ATTRIBUTE]: '' }}
-      {...(illustrations === true ? { 'data-work-illustrations': '' } : {})}
-      ref={box}
-      tabIndex={-1}
-    >
+    <div className="flow-root min-w-0 max-w-full" {...{ [WORK_PROSE_ATTRIBUTE]: '' }} ref={box} tabIndex={-1}>
       <FocusTargetContext.Provider value={box}>
         <ReferenceSurfaceProvider surface={surface}>
           <ProseView
@@ -105,7 +94,6 @@ export function WorkProse({
             {...(terms === undefined ? {} : { terms })}
             {...(postProcessing === undefined ? {} : { postProcessing })}
             {...(fileKey === undefined ? {} : { fileKey })}
-            {...(illustrations === true ? { illustrations } : {})}
             text={text}
           />
         </ReferenceSurfaceProvider>

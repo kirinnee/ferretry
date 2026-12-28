@@ -1,13 +1,7 @@
 /** Which answers may stand on a message box: the one rule of the item's page and of the chat (`lib/plain-answers.ts`). */
 import { describe, expect, it } from 'bun:test';
 import type { AgendaRound } from '../../../app/lib/agenda-round.ts';
-import {
-  allowsSomething,
-  answeredInParts,
-  ownTabsDraw,
-  plainAnswers,
-  saysHeavy,
-} from '../../../app/lib/plain-answers.ts';
+import { allowsSomething, answeredInParts, plainAnswers, saysHeavy } from '../../../app/lib/plain-answers.ts';
 
 const round = (over: Record<string, unknown> = {}): AgendaRound =>
   ({
@@ -99,19 +93,5 @@ describe('what is written about an answer', () => {
       expect(saysHeavy([detail]), detail).toBe(false);
     expect(saysHeavy([])).toBe(false);
     expect(saysHeavy([undefined])).toBe(false);
-  });
-});
-
-describe('which item draws illustrations in its own tabs', () => {
-  const own = { raisedBy: 'agent', raiser: 'ferret-1', raiseKey: undefined, request: undefined } as const;
-
-  it('a ferret’s own item does', () => {
-    expect(ownTabsDraw(own as never, undefined)).toBe(true);
-  });
-
-  it('an item of the program does not: the plan the person approves, a right it gives, or a Request it carries', () => {
-    expect(ownTabsDraw({ ...own, raisedBy: 'plugin', raiser: 'board' } as never, undefined)).toBe(false);
-    expect(ownTabsDraw({ ...own, raiser: 'board', raiseKey: 'board.autonomy:F1' } as never, undefined)).toBe(false);
-    expect(ownTabsDraw(own as never, { kind: 'login' })).toBe(false);
   });
 });

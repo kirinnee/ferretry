@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ReactNode } from 'react';
-import {
-  AddressesStay,
-  LinkPlaceProvider,
-  OWN_PAGES_HOOK,
-  type LinkPlace,
-  type OwnPages,
-} from '../../../src/links/own-pages.tsx';
+import { LinkPlaceProvider, OWN_PAGES_HOOK, type LinkPlace, type OwnPages } from '../../../src/links/own-pages.tsx';
 import { Markdown } from '../../../src/prose/markdown.tsx';
 import { RouterProvider, WithAppHooks, WithViewPlace } from '../../../src/testing/index.ts';
 import { ExternalLink, TextLink } from '../../../src/ui/external-link.tsx';
@@ -171,50 +165,6 @@ describe('a link in a ferret’s words', () => {
       false,
     ]);
     await view.unmount();
-  });
-
-  test('has its name in a chat; in a text that is approved it keeps its address, letter for letter, and still opens here', async () => {
-    const title = 'and delete the old list';
-    const { pages, shown, learn } = pagesOf({ beside: true });
-    const named: OwnPages = {
-      ...pages,
-      find: (href, at) => {
-        const page = pages.find(href, at);
-        return page === undefined ? undefined : { ...page, title, label: () => `#9 ${title}` };
-      },
-    };
-    const text = `Merge ${OURS} today`;
-    const draw2 = async () =>
-      await draw(
-        named,
-        <LinkPlaceProvider ferret="f1">
-          <div id="chat">
-            <Markdown text={text} />
-          </div>
-          <AddressesStay>
-            <div id="plan">
-              <Markdown text={text} />
-            </div>
-          </AddressesStay>
-        </LinkPlaceProvider>,
-      );
-    // Known from the start, and learned while the text is on screen.
-    const first = await draw2();
-    await learn();
-    const again = await draw2();
-    for (const view of [first, again]) {
-      const plan = view.container.querySelector('#plan');
-      expect(plan?.textContent?.trim()).toBe(text);
-      // Nor does the tooltip, or what a screen reader says, carry a stranger's words there.
-      expect(plan?.innerHTML).not.toContain('delete the old list');
-      expect(plan?.querySelector('a')?.hasAttribute('data-own-page')).toBe(true);
-    }
-    expect(again.container.querySelector('#chat')?.textContent?.trim()).toBe(`Merge #9 ${title} today`);
-    expect(again.container.querySelector('#chat a')?.getAttribute('title')).toContain(title);
-    expect(await click(again.container.querySelector('#plan a'))).toBe(true);
-    expect(shown).toEqual(['beside']);
-    await first.unmount();
-    await again.unmount();
   });
 
   test('2,500 different links on one page are all ours, and the page then stands still', async () => {

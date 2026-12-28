@@ -4662,22 +4662,6 @@
     },
     {
       "table": "route",
-      "key": "GET /v1/pulls/names/:project",
-      "minimum": "operator",
-      "caller": "person",
-      "capability": {
-        "capability": "filesystem",
-        "axis": "use"
-      },
-      "noStore": true,
-      "guard": "none",
-      "demand": {
-        "capability": "filesystem",
-        "axis": "use"
-      }
-    },
-    {
-      "table": "route",
       "key": "GET /v1/pulls/watch",
       "minimum": "operator",
       "caller": "any",
@@ -10378,22 +10362,6 @@
     {
       "table": "route",
       "key": "POST /v1/pulls/:project/:repo/:number/review",
-      "minimum": "operator",
-      "caller": "person",
-      "capability": {
-        "capability": "secrets",
-        "axis": "use"
-      },
-      "noStore": true,
-      "guard": "none",
-      "demand": {
-        "capability": "secrets",
-        "axis": "use"
-      }
-    },
-    {
-      "table": "route",
-      "key": "POST /v1/pulls/:project/:repo/issues/:number/comment",
       "minimum": "operator",
       "caller": "person",
       "capability": {

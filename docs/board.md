@@ -1522,9 +1522,10 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   when it was (`links.prs[].specVersion`; none reads as version 1), so only a PR of the version that stands can build it. The branch and
   the old PRs stay. Rulings made under the old version are void: the loops plugin reads the spec version (a declared gap until the
   round runner reads it).
-- **One call for the yes.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
-  sentences. A row of a topic's Decisions names the version and leads to the plan ("Read the plan"): Approve stands only where the text does.
-- **Declared gaps.** A spec yes that
+- **Approve in place.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
+  sentences, so a button on the topic page's Decisions row is one line over them. The button itself is a declared gap: it is wired
+  once E16 (#3775, the topic page) lands.
+- **Declared gaps.** The Approve-in-place button waits for E16; a spec yes that
   waits only because the topic had no word is not re-read when the owner later answers `own` (the next write is).
 
 **The topic's word is also the merge grant (D18).** A topic that runs on its own lets the lead holding a task there merge its

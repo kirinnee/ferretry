@@ -124,16 +124,6 @@ describe('mapping GitHub issues', () => {
     expect(mapDetail(raw(9, { body: null }), repo, none)?.body).toBe('');
     expect(mapDetail(raw(10, { pull_request: {} }), repo, none)).toBeUndefined();
   });
-
-  test('the detail says whether it is still open, and nothing for a state GitHub never named before', () => {
-    const stateOf = (over: Record<string, unknown>) => mapDetail(raw(11, over), repo, none)?.state;
-    expect(stateOf({ state: 'open', state_reason: 'reopened' })).toBe('open');
-    expect(stateOf({ state: 'closed', state_reason: 'completed' })).toBe('closed');
-    expect(stateOf({ state: 'closed', state_reason: null })).toBe('closed');
-    expect(stateOf({ state: 'closed', state_reason: 'not_planned' })).toBe('not-planned');
-    expect(stateOf({ state: 'closed', state_reason: 'duplicate' })).toBe('duplicate');
-    expect(stateOf({ state: 'resting' })).toBeUndefined();
-  });
 });
 
 describe('the open issues of repositories', () => {

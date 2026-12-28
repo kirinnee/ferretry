@@ -47,7 +47,6 @@ import {
   toCompared,
 } from './item.ts';
 import { clipAtWord } from './clip-at-word.ts';
-import { pointerProblem } from './pointer-step.ts';
 import { idNumber, idText } from '../store/rows.ts';
 import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { COUNTS_AS_OPEN, MAX_OPEN_PER_FERRET } from '../store/statements.ts';
@@ -90,11 +89,6 @@ import {
 const SAY_THE_NEED = 'if there is an answer or a result to read, say it in need ("Press Got it.")';
 const ASKS_NOTHING = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: ${SAY_THE_NEED}.`;
 const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_THE_NEED}.`;
-
-const refusePointer = (item: Parameters<typeof pointerProblem>[0]): void => {
-  const problem = pointerProblem(item);
-  if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
-};
 
 /**
  * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
@@ -162,7 +156,6 @@ async function itemCreatedOf(
     (item.need === NOT_NEEDED || item.ack === false)
   )
     throw new AskRefusedError(off ? ASKS_NOTHING : ASKS_NOTHING_BUT_A_TOPIC, 'invalid');
-  if (who.raisedBy === 'agent' && !isOwner(by)) refusePointer(item);
   if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
   if (newTopic !== undefined) {
     // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
@@ -469,7 +462,6 @@ export async function replaceItem(
     parsed.etag,
     async row => {
       requireOwnerOrRaiser(by, row.raiser);
-      if (!isOwner(by)) refusePointer(item);
       if (!off && item.newTopic !== undefined) throw new AskRefusedError(unnamed, 'invalid');
       if (row.state !== 'open' && row.state !== 'answered')
         throw new AskRefusedError(`${ref} is ${row.state}: it takes no further rounds`, 'closed');

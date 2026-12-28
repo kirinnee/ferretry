@@ -1,23 +1,32 @@
 /**
  * THE SPEC GATE OF A DECISIONS ROW (Work E16), the panel Board puts in the Agenda's `agenda.decision-action` slot: on the ONE row whose
- * agenda is the owner's yes to a task's spec, it shows "Spec version N" and leads to that plan. The yes is said THERE, under the text: what is
- * approved is shown, so no Approve stands on a row that shows none of it. The Agenda hands the row's agenda id and tasks and a way to say
- * "this option is mine", which the panel says, so the row draws no Approve of its own either.
+ * agenda is the owner's yes to a task's spec, it shows "Spec version N" and an Approve that makes the same call the task's own page makes
+ * (`approveSpec`), so the yes has one owner. The Agenda hands the row's agenda id and tasks and a way to say "this option is mine"; it
+ * hears back only that the yes was taken (`onDone`), then reads the topic again, and the agenda the spec raised has closed.
  *
  * WHICH ROW IS THE GATE is the daemon's word, not a guess: `GET .../spec` names the open agenda it raised for the version the task holds
  * (`agenda`), and the panel draws only when that is THIS row's agenda, for a task whose yes is awaited (`waiting-owner`) and whose yes THIS
  * caller may say (`canApprove`). Any other agenda about the same task (a plain Yes/No about it, one with an option that happens to be
  * called `approve`), an agenda of a replaced version, or a state that says no yes is awaited, draws nothing and claims nothing: the row
  * keeps its own actions.
+ *
+ * A refusal (a newer version, already approved, no authority) is the daemon's sentence in Board's words. The panel does NOT hold it: it hands
+ * it to the Decisions tab (`outcome`), which outlives the row, so it is still read when a live refresh closed this agenda while the press
+ * was in flight and the row (this panel with it) is gone.
  */
 
-import { RouteLink } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
-import { formatTaskRef, isDecisionActionSlotProps, SPEC_APPROVE } from '../../contract/index.ts';
+import {
+  type BoardResult,
+  formatTaskRef,
+  isDecisionActionSlotProps,
+  SPEC_APPROVE,
+  type WorkSpecResponse,
+} from '../../contract/index.ts';
+import type { BoardWriteError } from '../lib/board-client.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
-import { navigateTo } from '../lib/navigate.ts';
-import { taskPagePath } from '../lib/paths.ts';
+import { ApproveSpec } from './detail/work-sections.tsx';
 import type { BoardRuntime } from './runtime.ts';
 
 interface Gate {
@@ -42,26 +51,34 @@ const gateOf = async (runtime: BoardRuntime, agenda: string, tasks: readonly str
   return null;
 };
 
-/** `agenda.decision-action` — the version a task's spec waits on, and the way to it, on the agenda that is its yes. */
+/** `agenda.decision-action` — the version a task's spec waits on, and the owner's Approve, on the agenda that is its yes. */
 export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
   function SpecGate(props: PanelProps): ReactNode {
     const slot = isDecisionActionSlotProps(props) ? props : null;
     const [gate, setGate] = useState<Gate | null>(null);
+    const [turn, setTurn] = useState(0);
     const agenda = slot?.agenda ?? '';
     const tasks = slot?.tasks.join(' ') ?? '';
     const stamp = slot?.stamp ?? '';
     const claim = slot?.claim;
-    // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` reads the spec again: the topic moved
+    const outcome = slot?.outcome;
+    // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` and `turn` read the spec again: the topic moved, or a refusal said the version did
     useEffect(() => {
       let live = true;
       gateOf(runtime, agenda, tasks === '' ? [] : tasks.split(' ')).then(found => live && setGate(found));
       return () => {
         live = false;
       };
-    }, [agenda, tasks, stamp]);
+    }, [agenda, tasks, stamp, turn]);
     const claiming = gate !== null;
     useEffect(() => claim?.(claiming ? [SPEC_APPROVE] : []), [claim, claiming]);
     if (slot === null) return null;
+    const approve = async (version: number): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> => {
+      const answer = await runtime.store.approveSpec(THIS_MACHINE, gate?.task ?? '', version);
+      if (answer.ok) slot.onDone();
+      else setTurn(value => value + 1);
+      return answer;
+    };
     return (
       <>
         {gate === null ? null : (
@@ -69,9 +86,13 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
             <p className="fy-board-topic__muted">
               Spec version {gate.version} of {formatTaskRef({ id: gate.task })}
             </p>
-            <RouteLink className="kt-btn" onNavigate={navigateTo} to={taskPagePath(gate.task)}>
-              Read the plan
-            </RouteLink>
+            <ApproveSpec
+              onApprove={approve}
+              onRefusal={sentence => outcome?.(gate.task, sentence)}
+              version={gate.version}
+              // The row draws no text, so there is none to wait for.
+              waits={false}
+            />
           </div>
         )}
       </>

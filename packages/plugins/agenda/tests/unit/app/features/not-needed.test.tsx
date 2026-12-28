@@ -84,9 +84,6 @@ describe('on the item’s page', () => {
     await notNeeded(root);
     expect(left()).toBe(1);
     expect(pageSays()).toEqual(['Closed as not needed.']);
-    // At the foot of the item that is open: nothing lies over the arrows of its head.
-    expect(root.querySelector('[data-page-strip] [data-page-line-press]')?.textContent).toBe('Undo');
-    expect(document.querySelector('[data-page-lines] [data-page-line-press]')).toBeNull();
     // One line, not two: "Answered" is not said beside it.
     expect(answeredNotice.snapshot()).toBeNull();
     expect(posts(table)).toEqual([]);
