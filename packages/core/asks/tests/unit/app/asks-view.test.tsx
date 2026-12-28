@@ -133,6 +133,7 @@ describe("a ferret's own asks, above its composer", () => {
     expect(posted?.body).toEqual({
       action: 'resolve',
       id: 'A1',
+      askVersion: 1,
       response: { kind: 'multiple-choice', choice: 'main' },
     });
     expect(await w.answers('f1')).toEqual([{ kind: 'multiple-choice', choice: 'main' }]);
