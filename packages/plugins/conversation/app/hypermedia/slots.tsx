@@ -7,7 +7,7 @@ import {
   revalidateReference,
   useHighlight,
 } from '@ferretry/app';
-import { ExternalLink } from '@ferretry/app/ui';
+import { TextLink } from '@ferretry/app/ui';
 import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-hypermedia/react/strict';
 import type { MouseEvent, ReactNode } from 'react';
 import { type ReferenceProof, referenceClick, useReferenceProof } from './reference-proof.tsx';
@@ -78,9 +78,9 @@ function HypermediaLink({ href, title, external, children }: LinkSlotProps) {
   const proof = useReferenceProof();
   if (external)
     return (
-      <ExternalLink href={href} title={title}>
+      <TextLink href={href} title={title}>
         {children}
-      </ExternalLink>
+      </TextLink>
     );
   // The URL policy lets through only `#anchor` besides the outside web (and, in a file, a relative path); anything else is text.
   if (!href.startsWith('#'))

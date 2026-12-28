@@ -200,7 +200,7 @@ describe('createReadAloud', () => {
   test('the rate is clamped before it reaches the speaker', () => {
     const scripts = scripted();
     createReadAloud({ speaker: scripts.port, rate: () => 50 }).read('a', 'Hi.');
-    expect(scripts.requests[0]?.rate).toBe(2);
+    expect(scripts.requests[0]?.rate).toBe(4);
   });
 
   test('an unsubscribed listener is not called again', () => {

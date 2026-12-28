@@ -123,6 +123,23 @@ describe('an ask page that is a deck card', () => {
     expect(mounted.container.querySelector('[data-primary]')).toBeNull();
   });
 
+  it('draws a yes that cannot be taken back as a danger where the answers stand in the item, and its no as every option', async () => {
+    const table = worldOf(
+      choice(1, {
+        raisedBy: 'daemon',
+        raiser: 'git-accounts',
+        raiseKey: 'gh-ask:final:1',
+        options: [{ label: 'Allow once' }, { label: 'No' }],
+      }),
+    );
+    const { seam } = seamOf();
+    mounted = await mountShell(<AskPage ask="A1" deck={seam} onBack={() => {}} runtime={table.runtime} />);
+    await spin();
+    const drawn = [...mounted.container.querySelectorAll<HTMLElement>('.fy-ask-choice')];
+    // A plain secondary button carries no variant.
+    expect(drawn.map(each => each.dataset.variant)).toEqual(['destructive', undefined]);
+  });
+
   it("has no Later menu of its own in a deck: the deck's one Later is the only way", async () => {
     const table = worldOf(choice(1));
     const { seam } = seamOf();
@@ -275,6 +292,66 @@ describe('the deck', () => {
       root.removeAttribute('role');
     } finally {
       restore();
+    }
+  });
+
+  it('a question whose yes gives a right (a merge, a gh command) is never answered by a swipe or a key, only by its button', async () => {
+    for (const over of [
+      { raiseKey: 'merge-press:1', options: [{ label: 'Merge' }, { label: 'No' }] },
+      { raiseKey: 'gh-ask:1', options: [{ label: 'Allow once' }, { label: 'No' }] },
+      { raiseKey: 'gh-ask:final:1', options: [{ label: 'Allow once' }, { label: 'No' }] },
+    ]) {
+      const answered = (table: ReturnType<typeof tableOf>) =>
+        posts(table).filter(
+          each => !each.route.includes('snooze') && (each.body as { action?: string }).action !== 'snooze',
+        );
+      const asked = (n: number) => choice(n, { ...over, raisedBy: 'daemon', raiser: 'git-accounts' });
+      const restore = wide();
+      try {
+        for (const name of ['ArrowLeft', 'ArrowRight', 'Enter', ' ', 'y', 'a', '1', 'ArrowUp', 'ArrowDown']) {
+          const table = worldOf(asked(1), asked(2));
+          const root = await open(table);
+          await key(root, name);
+          await settle();
+          // Where the focus stands when the card arrives: a key there is no press of an answer either.
+          expect(
+            (document.activeElement as HTMLElement | null)?.dataset.answer,
+            `${over.raiseKey} ${name}`,
+          ).toBeUndefined();
+          expect(answered(table), `${over.raiseKey} ${name}`).toEqual([]);
+          await mounted?.unmount();
+          mounted = null;
+        }
+      } finally {
+        restore();
+      }
+      for (const to of [-600, 900]) {
+        const table = worldOf(asked(1), asked(2));
+        const root = await open(table);
+        const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+        for (const [type, x] of [
+          ['pointerdown', 200],
+          ['pointermove', 200 + to / 10],
+          ['pointermove', to],
+          ['pointerup', to],
+        ] as const)
+          await interact(
+            () =>
+              void stage?.dispatchEvent(
+                Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                  pointerType: 'touch',
+                  pointerId: 1,
+                  clientX: x,
+                  clientY: 200,
+                }),
+              ),
+          );
+        await spin();
+        await settle();
+        expect(answered(table), `${over.raiseKey} swiped to ${to}`).toEqual([]);
+        await mounted?.unmount();
+        mounted = null;
+      }
     }
   });
 

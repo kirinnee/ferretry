@@ -25,7 +25,8 @@ import {
 } from './ferret-workspace-model.ts';
 import { useSidePanelRequests } from './side-panel-request.ts';
 import { SideTabRow } from './side-tab-row.tsx';
-import { usePanelReveal } from './panel-reveal.ts';
+import { ownTabOf, usePanelReveal } from './panel-reveal.ts';
+import { usePhoneTabPlace } from './phone-tab-place.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { sideColumnId } from './side-pane-toggle.tsx';
 import { sideExpand, useSideExpand } from './side-expand.ts';
@@ -253,9 +254,13 @@ function FerretWorkspaceBody({
     shown: open ? activeTab : undefined,
     onShow: useCallback(
       (panel, request) => {
-        reveal(panel.id);
-        if (request.target !== undefined && !isStandingPanel(panel))
-          store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) reveal(panel.id);
+        else {
+          store.select(own);
+          sidePaneOpen.set(true);
+          setWanted(panel.id);
+        }
         ask(request);
       },
       [reveal, ask, store],
@@ -357,6 +362,8 @@ function PhoneWorkspace({
   const active = shown === '' ? CHAT_TAB : shown;
   const tabs = [{ key: CHAT_TAB, label: 'Chat' }, ...instances];
   const { intent, choose, ask } = usePanelIntent(setChosen);
+  const listTabs = useMemo(() => panels.filter(panel => !INSTANCE_PANELS.includes(panel.id)).map(panelKey), [panels]);
+  usePhoneTabPlace({ workspace: `${daemon}:${subject}`, shown: active, tabs: listTabs, select: setChosen });
 
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(
@@ -384,9 +391,9 @@ function PhoneWorkspace({
     shown: active === CHAT_TAB ? undefined : active,
     onShow: useCallback(
       (panel, request) => {
-        showPanel(panel.id);
-        if (request.target !== undefined && !isStandingPanel(panel))
-          store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) showPanel(panel.id);
+        else store.select(own);
         ask(request);
       },
       [showPanel, ask, store],

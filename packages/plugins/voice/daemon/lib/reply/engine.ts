@@ -27,6 +27,7 @@ import type { EnginePathsPort, HttpPort, LetGo, ReplyThread } from '../engine/po
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
+import { KeepUp } from './keep-up.ts';
 import { REPLY_FILES, REPLY_LABEL, REPLY_NATIVE_MODEL, REPLY_SHARED_ROLES, type ReplyFile } from './catalog.ts';
 
 /** The voice leaves memory this long after the last use. */
@@ -44,6 +45,8 @@ export interface ReplyEngineParts {
   readonly clock: Pick<Clock, 'after'>;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
   readonly machine: () => string;
+  /** How fast the voice speaks (`replyVoice.speed` of `voice.yaml`), read at each line so a change is heard from the next sentence. Absent: 1.0. */
+  readonly speed?: () => number;
   /** Starts one reply thread. */
   readonly start: (kind: RuntimeKind) => ReplyThread;
   readonly log: {
@@ -141,6 +144,9 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   private readonly stops = new StopLedger();
   /** What an install in flight is fetching, so the progress bar's total follows a fall to WebAssembly. */
   private installKind: RuntimeKind | undefined;
+
+  /** The highest speed this computer makes speech at without holes, measured over the latest lines. */
+  private readonly keepUp = new KeepUp();
 
   constructor(private readonly parts: ReplyEngineParts) {}
 
@@ -270,6 +276,8 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
       kind === 'wasm' && this.parts.native?.target !== undefined && this.nativeFailure === undefined
         ? (await missingOf(this.parts.files, this.nativeSet)).reduce((sum, file) => sum + file.bytes, 0) || undefined
         : undefined;
+    const asked = this.parts.speed?.() ?? 1;
+    const keeps = this.keepUp.speedFor(asked);
     return {
       state,
       machine: this.parts.machine(),
@@ -282,6 +290,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
         ? { selfTest: this.selfTest }
         : {}),
       ...(kind !== undefined && state === 'ready' ? { runtime: this.noted(this.runtimeOf(kind, upgradable)) } : {}),
+      ...(state === 'ready' && keeps < asked ? { keepsUpTo: keeps } : {}),
     };
   }
 
@@ -548,12 +557,15 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   async speak(text: string): Promise<ReplySpeech> {
     const loaded = await this.ensureLoaded();
     try {
-      const spoken = await this.speakOn(loaded, text);
+      const speed = this.keepUp.speedFor(this.parts.speed?.() ?? 1);
+      const spoken = await this.speakOn(loaded, text, speed);
+      this.keepUp.note(spoken.speakMs, (spoken.samples.length / 16) * speed);
       // Which voice spoke and for how many seconds, numbers only: what was said never reaches a log.
       this.parts.log.info('voice.reply.spoke', {
         engine: loaded.kind,
         seconds: Math.round(spoken.speakMs / 10) / 100,
         audioSeconds: Math.round((spoken.samples.length / 16_000) * 100) / 100,
+        speed,
       });
       return spoken;
     } finally {
@@ -561,8 +573,17 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     }
   }
 
-  private async speakOn(loaded: Loaded, text: string): Promise<ReplySpeech> {
-    const reply = await loaded.thread.call({ kind: 'speak', text, speaker: REPLY_SPEAKER_ID });
+  /**
+   * `speed` is 1.0 for the install's own proof: its measured "× the time it lasts" is the voice's, whatever the setting. Slower than normal is
+   * the model's own speed; faster is the finished sound made shorter, because the model leaves words out (`stretch.ts`).
+   */
+  private async speakOn(loaded: Loaded, text: string, speed = 1): Promise<ReplySpeech> {
+    const reply = await loaded.thread.call({
+      kind: 'speak',
+      text,
+      speaker: REPLY_SPEAKER_ID,
+      ...(speed < 1 ? { speed } : speed > 1 ? { stretch: speed } : {}),
+    });
     if (reply.kind !== 'speak') throw new VoiceEngineError('load_failed', SENTENCES.load_failed);
     this.stops.clear();
     // A count and a reason only: what was said never reaches a log.

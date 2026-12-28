@@ -43,6 +43,11 @@ import { useItemTicks } from './use-item-ticks.ts';
 import './item-parts.css';
 
 export interface ItemAskProps {
+  /**
+   * Which part this draws: the NEED card with its "Then" line (stands with the top cards), the ANSWERS (a to-do's steps, a long form's sections: under the last top card, in the whole
+   * width), or both in one place (the default).
+   */
+  readonly part?: 'need' | 'answers' | 'both';
   readonly read: AgendaRound;
   /** The ask in words, as far as it is not said already (`saidOnce`); absent: the page's own. `null`: said already. */
   readonly need?: string | null | undefined;
@@ -139,6 +144,7 @@ function WorkTab({
 }
 
 export function ItemAsk({
+  part = 'both',
   read,
   need: said,
   notice,
@@ -181,8 +187,8 @@ export function ItemAsk({
   const need = said === undefined && partShown(page, 'need') ? page.need : said;
   return (
     <div className="fy-item" data-item-type={page.type}>
-      {notice}
-      {need === undefined || need === null ? null : (
+      {part === 'answers' ? null : notice}
+      {part === 'answers' || need === undefined || need === null ? null : (
         <AskSection
           docKey={`agenda:${read.id}:need`}
           label={open ? 'What I need from you' : 'What I needed from you'}
@@ -191,7 +197,7 @@ export function ItemAsk({
           text={need}
         />
       )}
-      {page.type === 'todo' ? (
+      {part !== 'need' && page.type === 'todo' ? (
         <ItemTodo
           canTick={canTick}
           disabled={sendDisabled ?? disabled}
@@ -207,7 +213,7 @@ export function ItemAsk({
           onReply={onReply}
         />
       ) : null}
-      {page.type === 'long-form' ? (
+      {part !== 'need' && page.type === 'long-form' ? (
         <ItemSections
           answeredLead={answeredLead}
           daemon={daemon}
@@ -223,7 +229,9 @@ export function ItemAsk({
           onReply={onReply}
         />
       ) : null}
-      {after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : <AfterLine words={after} />}
+      {part === 'answers' || after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : (
+        <AfterLine words={after} />
+      )}
     </div>
   );
 }

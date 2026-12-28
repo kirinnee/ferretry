@@ -75,7 +75,7 @@ export function headlineSentence(view: DaemonUpdateView): string {
   if (view.previewBehind === false) return 'This computer has the newest version of the preview.';
   if (view.previewBehind === null) return 'Could not see yet whether a newer version of the preview is there.';
   const { check } = view;
-  if (check.state === 'never') return 'This daemon has not checked for a newer release yet.';
+  if (check.state === 'never') return 'This computer has not looked for a newer version yet.';
   if (isNoReleaseYet(view)) return noReleaseYetSentence(view.current);
   if (check.state === 'failed') {
     return check.lastKnown === undefined
