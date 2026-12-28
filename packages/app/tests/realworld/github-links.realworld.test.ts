@@ -232,6 +232,49 @@ describe('the text of a pull request and of an issue', () => {
         expect(run.errors).toEqual([]);
       }));
 
+    it(`a Markdown file of it is read like its comments, at ${String(width)}, ${scheme}`, () =>
+      scene.open({ width, scheme }, async (page, run) => {
+        const asked: string[] = [];
+        page.on('request', request => asked.push(request.url()));
+        await open(page, run.goto, CHAT, scheme);
+        await durianStyles(page);
+        await press(page, `${HOME}/pull/42`, '[data-pull-header]');
+        await page.locator('[data-pull-tab="files"]').first().click();
+        const file = page.locator('[data-diff-file="docs/beds.md"]').first();
+        await file.locator('[data-diff-view="rendered"]').click();
+        const sides = file.locator('[data-pull-file-text]');
+        await sides.nth(1).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
+        await sides.nth(0).locator('.dh-doc table td').first().waitFor({ timeout: 20_000 });
+        for (const side of [sides.nth(0), sides.nth(1)]) {
+          expect(await side.locator('img, iframe, a[data-fy-reference]').count()).toBe(0);
+          // One link leads out; the only others are the headings' own, to a place in this same text.
+          const leads = await side.evaluate(root =>
+            [...root.querySelectorAll('a')].map(link => {
+              const to = link.getAttribute('href') ?? '';
+              return to.startsWith('#') && root.querySelector(`[id="${to.slice(1)}"]`) !== null
+                ? 'its own heading'
+                : to;
+            }),
+          );
+          expect(leads).toEqual(['its own heading', 'https://example.com/pump-book']);
+          const said = await side.innerText();
+          for (const words of [
+            '(https://example.com/pump-book)',
+            'the next page',
+            'the plan of the beds',
+            '<!-- the hours are of summer -->',
+            '<script>',
+          ])
+            expect(said).toContain(words);
+        }
+        expect(await page.title()).not.toBe('ran');
+        expect(asked.filter(url => url.includes('example.com'))).toEqual([]);
+        await sides.nth(0).scrollIntoViewIfNeeded();
+        await run.shot(page, `${String(width)}-${scheme}-file`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(run.errors).toEqual([]);
+      }));
+
     it(`an issue takes a comment as the account on the button, at ${String(width)}, ${scheme}`, () =>
       scene.open({ width, scheme }, async (page, run) => {
         await open(page, run.goto, CHAT, scheme);
