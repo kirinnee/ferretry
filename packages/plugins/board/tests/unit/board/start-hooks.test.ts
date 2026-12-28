@@ -92,6 +92,17 @@ test('a start with a brief and no task makes one and tells the notes; a pack sta
   ]);
 });
 
+test('a seat of a round works on the round’s task and gets none of its own; a task it is handed is still taken over', async () => {
+  const { ports, calls, said } = rig();
+  await ferretStartedTask(
+    ports,
+    started({ by: 'loop', brief: 'review it', parent: 'lead' as FerretId, role: 'helper' }),
+  );
+  expect({ calls, said }).toEqual({ calls: [], said: [] });
+  await ferretStartedTask(ports, started({ by: 'loop', brief: 'review it', card: 'F2' }));
+  expect(calls).toEqual(['takeOver']);
+});
+
 test("Board's own start, a daemon worker and a start with no brief make no task", async () => {
   const { ports, calls, said } = rig();
   await ferretStartedTask(ports, started({ by: 'board', card: 'F2' }));
