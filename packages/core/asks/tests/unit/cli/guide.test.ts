@@ -66,3 +66,11 @@ describe('the guide to pages: tabs, links and what a page draws', () => {
     expect(WRITING_GUIDE).not.toContain('a `mermaid` fence, top to bottom');
   });
 });
+
+describe('the guide holds a writer to what it knows', () => {
+  test('forbids unmarked sums and guesses, and prefers one table less', () => {
+    expect(WRITING_GUIDE).toContain(
+      'Only what you know: no sums or guesses of your own unless you mark them; one table less rather than one more.',
+    );
+  });
+});

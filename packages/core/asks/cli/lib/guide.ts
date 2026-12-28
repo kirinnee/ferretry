@@ -89,5 +89,5 @@ A page shows only those two fences and \`tierlist\`, \`alignment\` and \`editor\
 
 ## Before you send
 
-Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide.
+Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide. Only what you know: no sums or guesses of your own unless you mark them; one table less rather than one more.
 `;
