@@ -301,6 +301,10 @@ describe('the text of a pull request and of an issue', () => {
               { cause: error },
             );
           });
+        // The change is SEEN: the word taken out and the words put in are marked, and the viewer does not say there is none.
+        expect(await viewer.locator('.dh-del').first().innerText()).toContain('old');
+        expect(await viewer.locator('.dh-ins').first().innerText()).toContain('hours');
+        expect(await viewer.innerText()).not.toMatch(/no changes/iu);
         // A stranger's text: nothing is drawn that asks, runs or presses.
         expect(await viewer.locator('img, iframe, a[data-fy-reference], video, audio, form, input').count()).toBe(0);
         // The links that lead out are OUR link (it says where it goes); the others are the headings' own, to a place in this same text.
