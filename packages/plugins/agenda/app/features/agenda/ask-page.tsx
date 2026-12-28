@@ -31,7 +31,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useRequestComing, useRequestHeld, useRequestOnScreenTitle, viewerClock } from '@ferretry/app';
+import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import { flushSync } from 'react-dom';
 import {
@@ -72,6 +72,7 @@ import { pacificMoment } from '../../lib/ask-time.ts';
 import { answerEnd, answerTone } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
+import { yesWords } from '../../lib/yes-end.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
 import {
   backgroundOf,
@@ -845,14 +846,7 @@ export function AskPage({
     answers.map(answer => answer.label),
   );
   const right = { raiser: subject.raiser, raiseKey: shown?.raiseKey };
-  /** A yes that lasts from the press says its end as of now, not as of the question, before what it opens. */
-  const detailOf = ({ label, description }: { readonly label: string; readonly description?: string | undefined }) => {
-    const end = answerEnd(right, label, now);
-    // The device's own clock, so without the name of its zone.
-    const clock = end === undefined ? undefined : viewerClock(end).replace(/ \S+$/u, '');
-    return clock === undefined ? description : [`Until ${clock}.`, description].filter(Boolean).join(' ');
-  };
-  const details = new Map((shown?.options ?? []).map(option => [option.label, detailOf(option)]));
+  const details = new Map((shown?.options ?? []).map(option => [option.label, yesWords(right, option, now)]));
   /** A question whose yes can last: its two short answers, the plain yes and the no, share one line, so that all are seen at once on a phone. */
   const lasting = answers.some(answer => answerEnd(right, answer.label, now) !== undefined);
   const readyRound = agenda && round.kind === 'ready' ? round.round : undefined;
@@ -1556,7 +1550,7 @@ export function AskPage({
       onKeyDown={onKeyDown}
     >
       {/* Flat, from edge to edge, and the same in Sort quickly. */}
-      <article className="fy-ask-sheet">
+      <article className="fy-ask-sheet" data-lasting={lasting ? '' : undefined}>
         <AskHead closeLabel={closeLabel} onClose={onBack} title={title} tools={tools} whole={once.inTitle} />
         {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
         <div className="fy-ask-state">
