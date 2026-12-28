@@ -290,7 +290,7 @@ every reply had gaps. The native engine described above is now built for both en
 - **The reply voice** speaks with the fp32 Kokoro model (326 MB): natively the int8 file is 1.7–3.3× slower on the measured CPU.
   **Parakeet** decodes with the native recognizer; **Silero stays on onnxruntime-web** (20 s of audio: 195 ms there, 107 ms in
   sherpa's detector, which also does not expose the per-chunk probabilities the pause decision reads).
-- **Threads:** four at most, never more than the cores less one (`nativeThreads`).
+- **Threads:** four at most, never more than the processors less one, and half of them on Intel and AMD (`nativeThreads`); none waits by spinning (`docs/voice/host.md`, "Threads that rest").
 - **Each native engine runs in its own child process, the speech host** (`daemon/worker/speech-host.ts`, `daemon/adapters/child-speech-thread.ts`).
   The daemon starts one per loaded native engine (the reply voice and the speech engine each have theirs) through its spawn port: the
   daemon's own executable (`$daemon` in the manifest's `permissions.spawn`; a compiled `fyd` runs it as `fyd --plugin-child speech-host
