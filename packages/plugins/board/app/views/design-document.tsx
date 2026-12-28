@@ -28,6 +28,8 @@ import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { designPagePath } from '../lib/paths.ts';
 import { discoveryText } from '../lib/task-documents.ts';
+import { OlderDesign } from './detail/older-design.tsx';
+import { PagesMissing, ReadCount } from './detail/read-count.tsx';
 import { WorkDocument, type WorkDocumentPage } from './detail/work-document.tsx';
 import { ApproveSpec } from './detail/work-sections.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from './spec-document.tsx';
@@ -185,7 +187,7 @@ function DesignReading({
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
   const found = useMemo(() => discoveryText(task), [task]);
   const open = place.page ?? (found === null ? pages[0]?.id : FOUND_PAGE);
-  const { markOf, was, read, onEnd } = usePageReads(store, machine, design, open);
+  const { markOf, was, unread, onEnd } = usePageReads(store, machine, design, open);
   const words = useMemo(() => pages.find(page => page.id === open), [pages, open]);
   const changes = useMemo<ChangeReads | null>(() => {
     if (was === undefined || words?.markdown === undefined) return null;
@@ -237,8 +239,8 @@ function DesignReading({
   }, [version]);
   // A version that waits is newer than the one on screen: a yes would say something about pages nobody opened.
   // And a page nobody could read is no part of a yes: its own sentence and Try again stand in its place.
-  const unread = pages.find(page => page.failed !== undefined);
-  const canApprove = design.canApprove && settled && now.version === version && unread === undefined;
+  const missing = pages.filter(page => page.failed !== undefined);
+  const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
@@ -272,38 +274,35 @@ function DesignReading({
   const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
   const mine = approve === 'here';
   const button =
-    !mine || !design.canApprove || now.version !== version || unread !== undefined ? null : settled ? (
+    !mine || !design.canApprove || now.version !== version || missing.length > 0 ? null : settled ? (
       <ApproveSpec onApprove={say} version={version} />
     ) : (
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
   // Said beside the yes, whoever draws its button. How much was read never holds the yes back; a page that could not be read does.
-  const count =
-    design.state === 'waits' && unread !== undefined ? (
-      <p className="fy-board-detail__quiet" data-approve-held="" role="status">
-        The page “{unread.title}” could not be read, so you cannot approve yet.{' '}
-        <button className="kt-btn" onClick={retry} type="button">
-          Read it again
-        </button>
-      </p>
-    ) : design.state !== 'waits' || pages.length < 2 ? null : (
-      <p className="fy-board-detail__quiet" data-read-count={read}>
-        You have read {read === pages.length ? `all ${pages.length}` : `${read} of ${pages.length}`} pages.
-      </p>
+  const counted = design.state === 'waits' && (missing.length > 0 || pages.length > 1);
+  const count = (go: (page: string) => void): ReactNode =>
+    !counted ? null : missing.length > 0 ? (
+      <PagesMissing onRetry={retry} pages={missing} />
+    ) : (
+      <ReadCount onOpen={go} total={pages.length} unread={unread} />
     );
   return (
     <div className="fy-item-work" data-design={design.state} data-task={task.id}>
       <WorkDocument
         actions={
-          button === null && count === null ? undefined : (
-            <div className="fy-work-doc__yes">
-              {count}
-              {button}
-            </div>
-          )
+          button === null && !counted
+            ? undefined
+            : go => (
+                <div className="fy-work-doc__yes">
+                  {count(go)}
+                  {button}
+                </div>
+              )
         }
         before={place.before}
         headRef={line}
+        note={now.specOnOlder === undefined ? undefined : <OlderDesign design={now} />}
         onPage={place.open}
         page={place.page}
         onEnd={onEnd}

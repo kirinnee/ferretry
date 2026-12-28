@@ -72,7 +72,7 @@ export interface WorkDocumentProps {
   readonly onEnd?: (page: string) => void;
   readonly terms?: readonly ProseTerm[];
   /** The host's own buttons. */
-  readonly actions?: ReactNode;
+  readonly actions?: ReactNode | ((open: (page: string) => void) => ReactNode);
   /** The version line, for a host that moves the focus to it. */
   readonly headRef?: Ref<HTMLParagraphElement>;
   /** Drawn between the head and the text. */
@@ -309,7 +309,9 @@ export function WorkDocument({
             </div>
           ) : null}
         </div>
-        {actions === undefined ? null : <div className="fy-work-doc__actions">{actions}</div>}
+        {actions === undefined ? null : (
+          <div className="fy-work-doc__actions">{typeof actions === 'function' ? actions(go) : actions}</div>
+        )}
       </div>
     </div>
   );
