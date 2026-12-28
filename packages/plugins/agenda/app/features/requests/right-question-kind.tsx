@@ -9,7 +9,13 @@
  * A press goes out the way every answer of this device goes: the same answer door, under the version this card SHOWED, so a question that has
  * been rewritten or has ended is refused and says so, and the daemon takes a yes that gives a right from a paired device alone.
  */
-import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
+import {
+  type BackgroundViewProps,
+  Markdown,
+  type RequestCard,
+  type RequestKind,
+  useRegisterRequestKind,
+} from '@ferretry/app';
 import { Button, ReadToEnd } from '@ferretry/app/ui';
 import { answerTone, AsksChangedV2, isRightQuestionRow } from '@ferretry/core-asks/contract/v2';
 import { useMemo, useRef, useState } from 'react';
@@ -60,10 +66,12 @@ export const allowedText = (ask: AskFull, tabs: readonly AskTabText[]): string =
 
 /** One question's text, whole, in the app's ONE box that says when its end was in sight. */
 function Words({
+  ask,
   text,
   tabs,
   onRead,
 }: {
+  readonly ask: AskFull;
   readonly text: string;
   readonly tabs: readonly AskTabText[];
   readonly onRead: (isRead: boolean) => void;
@@ -71,7 +79,22 @@ function Words({
   return (
     <div className="flex min-w-0 flex-col gap-2" data-right-question-text="">
       {/* One box per text: a new text is a new box, so it is read again. */}
-      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} text={text} />
+      <ReadToEnd key={text} label="What you are asked to allow" onRead={onRead} text={text}>
+        {/* The question's words are Markdown, drawn as the page draws them; only a command and its files stand in plain letters. */}
+        <div className="flex min-w-0 flex-col gap-2 whitespace-normal font-sans text-ui">
+          <Markdown text={ask.why} />
+          {tabs
+            .filter(tab => !isMoreTab(tab))
+            .map(tab => (
+              <section className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
+                <h4 className="m-0 text-cell text-muted">{tab.name}</h4>
+                <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg-soft">
+                  {tab.body}
+                </pre>
+              </section>
+            ))}
+        </div>
+      </ReadToEnd>
       {tabs.filter(isMoreTab).map(tab => (
         <details className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
           <summary className="cursor-pointer text-cell text-muted">{tab.name}</summary>
@@ -115,6 +138,7 @@ export function RightQuestionCard({ ask, tabs, tabsRead = true, give, onDone, on
   return (
     <div className="flex min-w-0 flex-col gap-3" data-right-question={ask.id}>
       <Words
+        ask={ask}
         onRead={isRead => setReadText(before => (isRead ? text : before === text ? null : before))}
         tabs={tabs}
         text={text}

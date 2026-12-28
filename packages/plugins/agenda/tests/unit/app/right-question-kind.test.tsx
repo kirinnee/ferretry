@@ -346,3 +346,25 @@ describe('how a yes is drawn', () => {
     expect(strong).toEqual(['Allow once']);
   });
 });
+
+describe('the words are drawn as words', () => {
+  it('Markdown in the question is drawn, not shown as stars and back-ticks; the command stays plain letters in the same box', async () => {
+    mounted = await mount(
+      <RightQuestionCard
+        ask={{ ...(WHOLE.A4 as AskFull), why: '**The command is long.**\n\n- On `acme/web`' }}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[{ name: 'The command', body: 'gh pr close 12 --comment "**done**"' }]}
+      />,
+    );
+    const box = mounted.container.querySelector('[data-read-to-end]') as HTMLElement;
+    expect(box.textContent).toContain('The command is long.');
+    expect(box.textContent).not.toContain('**The command');
+    expect(box.textContent).not.toContain('`acme/web`');
+    expect(box.querySelector('strong')?.textContent).toBe('The command is long.');
+    expect(box.querySelector('[data-right-question-tab="The command"] pre')?.textContent).toBe(
+      'gh pr close 12 --comment "**done**"',
+    );
+  });
+});
