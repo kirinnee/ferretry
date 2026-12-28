@@ -67,7 +67,8 @@ mq-deadline by class only, and on `none` (most NVMe) or kyber it does **nothing*
 best-effort class at the lowest level (`-c2 -n7`), not idle: idle can starve a ferret outright under BFQ.
 
 If the user's systemd manager does not answer (a system service, a container, a plain `su`) or the host is not
-cgroup v2, ferrets launch without a limit (their place in the end order stays, below) and the status says **`limits not enforced: <reason>`**. A launch
+cgroup v2, ferrets launch without a limit (their place in the end order stays, below) and the computer's first page, Settings › Ferret limits and
+`fy daemon status` say **`Ferrets are not held back on this computer: <reason>`**, the last two with what to do. A launch
 that fails re-checks (at most every 30 s). If you wrote `enabled: true` yourself, a ferret that cannot be limited
 **fails to start** instead — you asked for a guarantee.
 

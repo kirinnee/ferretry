@@ -9,6 +9,7 @@ import {
   EnforcementRuntime,
   type EnforcementState,
   formatBytes,
+  type LimitsViewInput,
   probeEnforcement,
   REPROBE_INTERVAL_MS,
   type ServiceWeights,
@@ -341,8 +342,36 @@ describe('saying it in plain words', () => {
 
     // Assert
     should(view.enforcement).equal('none');
-    should(view.lines[0]).equal('limits not enforced: the user’s systemd manager does not answer');
+    should(view.lines.slice(0, 3)).deepEqual([
+      'Ferrets are not held back on this computer: the user’s systemd manager does not answer',
+      'What to do: Start fewer ferrets at once.',
+      'If memory runs out, ferrets are ended first and the daemon last.',
+    ]);
     should(view.notEnforcedBecause).match(/does not answer/u);
+  });
+
+  it('should hand the first page one plain line and what to do, and only when limits are on and cannot be kept', () => {
+    // Arrange
+    const direct = {
+      kind: 'direct',
+      reason: 'the user’s systemd manager does not answer (Failed to connect to bus: No medium found)',
+      todo: 'Sign in.',
+      ionice: false,
+    } as const;
+    const said = (over: Partial<LimitsViewInput>) => buildLimitsView({ ...base, ...over }).notHeldBack;
+
+    // Act / Assert: the system's own words stay in Settings.
+    should(said({ enforcement: direct })).deepEqual({
+      because: 'the user’s systemd manager does not answer',
+      todo: 'Sign in.',
+    });
+    should(said({ launchFailure: 'Failed to connect to bus' })?.because).equal('the last ferret could not be limited');
+    should(said({ enforcement: { kind: 'priority', wrapper: 'none' } })?.because).match(/this Mac/u);
+    // All is well, not looked yet, switched off by a person, a Mac that lowers priority: nothing.
+    should(said({})).equal(undefined);
+    should(said({ enforcement: undefined })).equal(undefined);
+    should(said({ enforcement: direct, config: { enabled: false } })).equal(undefined);
+    should(said({ enforcement: { kind: 'priority', wrapper: 'nice' } })).equal(undefined);
   });
 
   it('should say a launch that could not be limited, until a later one is', () => {

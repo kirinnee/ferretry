@@ -119,6 +119,31 @@ function ferretsAgainst(
   return { shown, stale: stale.length };
 }
 
+/**
+ * Limits are ON and this computer cannot keep them: what a person has to see on the computer's first page. Not said while the first look
+ * is still out, nor when somebody switched the limits off (their own choice stands in Settings), nor on a Mac that lowers priority.
+ */
+function notHeldBack(
+  input: LimitsViewInput,
+  switchedOn: boolean,
+  kind: LimitsView['enforcement'],
+): LimitsView['notHeldBack'] {
+  const state = input.enforcement;
+  if (!switchedOn || state === undefined || kind !== 'none') return undefined;
+  if (state.kind === 'direct')
+    // The words of the system's own error stand in Settings; the first page has room for one plain line.
+    return {
+      because: state.reason.replace(/ \(.*$/su, ''),
+      todo: state.todo ?? 'Start fewer ferrets at once.',
+    };
+  if (input.launchFailure !== undefined)
+    return {
+      because: 'the last ferret could not be limited',
+      todo: 'Start a ferret again. If this line stays, run: fy daemon restart',
+    };
+  return { because: 'this Mac has neither taskpolicy nor nice', todo: 'Start fewer ferrets at once.' };
+}
+
 export function buildLimitsView(input: LimitsViewInput): LimitsView {
   const { host, enforcement } = input;
   const resolved = resolveLimits(input.config, { memoryCeilingBytes: host.memoryCeilingBytes });
@@ -135,6 +160,7 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
     if (enforcement.wrapper === 'none') because = 'this Mac has neither taskpolicy nor nice';
   } else kind = 'cgroups';
 
+  const unheld = notHeldBack(input, resolved.enabled, kind);
   const lines: string[] = [];
   const memory = (bytes: number | null | undefined): string =>
     bytes === undefined ? 'unknown' : bytes === null ? 'no limit' : formatBytes(bytes);
@@ -209,7 +235,13 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
       `each ferret is watched against ${memory(resolved.perFerret.memoryHigh)} of memory`,
     );
   } else {
-    lines.push(`limits not enforced: ${because ?? 'unknown'}`);
+    if (unheld === undefined) lines.push(`limits not enforced: ${because ?? 'unknown'}`);
+    else
+      lines.push(
+        `Ferrets are not held back on this computer: ${because ?? unheld.because}`,
+        `What to do: ${unheld.todo}`,
+        ...(host.platform === 'linux' ? ['If memory runs out, ferrets are ended first and the daemon last.'] : []),
+      );
     if (resolved.enabled && explicit && host.platform === 'linux')
       lines.push(`${input.file} says enabled: true, so a ferret that cannot be limited will not start`);
   }
@@ -251,6 +283,7 @@ export function buildLimitsView(input: LimitsViewInput): LimitsView {
     switchedOn: resolved.enabled,
     enforcement: kind,
     ...(because === undefined ? {} : { notEnforcedBecause: because }),
+    ...(unheld === undefined ? {} : { notHeldBack: unheld }),
     explicit,
     platform: host.platform,
     budget: {

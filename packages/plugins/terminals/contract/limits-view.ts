@@ -13,5 +13,7 @@ export const LimitsPanelViewSchema = z.looseObject({
   file: z.string().min(1),
   lines: z.array(z.string().min(1)),
   warnings: z.array(z.string()),
+  /** Limits are on and this computer cannot keep them: why, and what to do. Absent when all is well (and from an older daemon). */
+  notHeldBack: z.object({ because: z.string().min(1), todo: z.string().min(1) }).optional(),
 });
 export type LimitsPanelView = z.infer<typeof LimitsPanelViewSchema>;

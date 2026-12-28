@@ -619,6 +619,8 @@ export default definePlugin({
       panel('ferret.side', { id: 'terminals', order: 20 }),
       panel('ferret.side', { id: 'console', order: 21 }),
       panel('ferret.side', { id: 'processes', order: 22 }),
+      // A computer's first page, only while ferret limits are on and cannot be kept: why, and the way to what to do.
+      panel('home.foot', { id: 'limits-foot', order: 25 }),
     ],
     settings: [
       settingsTab('terminals', { icon: 'terminal', group: 'advanced', label: 'Terminals', order: 50 }),

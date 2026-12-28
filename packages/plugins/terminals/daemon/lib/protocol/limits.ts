@@ -272,6 +272,8 @@ const FerretLimitsViewFields = z.object({
   cpuPercent: z.number().finite().nullable().optional(),
 });
 
+const LimitsNotHeldBackSchema = z.object({ because: z.string().min(1), todo: z.string().min(1) });
+
 export const LimitsViewSchema = z.object({
   /** Limits are on, off by `enabled: false`, or cannot be applied here. */
   switchedOn: z.boolean(),
@@ -279,6 +281,8 @@ export const LimitsViewSchema = z.object({
   enforcement: LimitsEnforcementSchema,
   /** Why nothing (or less than usual) is enforced, in plain words; absent when all is well. */
   notEnforcedBecause: z.string().min(1).optional(),
+  /** Limits are on and this computer cannot keep them: the one line a person must see, and what to do. */
+  notHeldBack: LimitsNotHeldBackSchema.optional(),
   /** The owner wrote `enabled: true` themselves, so a launch that cannot be limited fails. */
   explicit: z.boolean(),
   platform: z.string().min(1),

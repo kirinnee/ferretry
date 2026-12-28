@@ -5,6 +5,7 @@ import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import * as hostFacts from '../../../daemon/adapters/cgroups/host-facts.ts';
+import * as hostFs from '../../../daemon/adapters/host/fs.ts';
 import { ProcCgroupPlacements } from '../../../daemon/adapters/cgroups/proc-placements.ts';
 import { RunnerCgroupPaneLedger } from '../../../daemon/adapters/cgroups/runner-pane-ledger.ts';
 import { SpawnCgroupCommands } from '../../../daemon/adapters/cgroups/spawn-cgroup-commands.ts';
@@ -130,6 +131,8 @@ describe('production Terminals resource composition', () => {
   });
 
   it('keeps person-opened shells exempt from the planner', async () => {
+    // A `choom` that works; no real program is asked.
+    spyOn(SpawnCgroupCommands.prototype, 'execute').mockResolvedValue({ code: 0, stdout: '', stderr: '' });
     const command = spyOn(CgroupLaunchPlanner.prototype, 'command');
     const { host, tmux, asOwner } = await subject();
     asOwner();
@@ -217,27 +220,19 @@ describe('production Terminals resource composition', () => {
     await host.stop();
   });
 
-  it.skipIf(process.platform !== 'linux')(
-    'gives ferrets that ran before this daemon their place in the end order, once',
-    async () => {
-      const running = Bun.spawn(['sleep', '60']);
-      const live = spyOn(RunnerCgroupPaneLedger.prototype, 'live')
-        .mockResolvedValueOnce({ panes: [], unproven: [], incomplete: 'the list could not be read' })
-        .mockResolvedValue({ panes: [{ sessionId: FERRET, pid: running.pid }], unproven: [] });
-      const { host } = await subject();
-      try {
-        for (let look = 0; look < 4; look += 1) await host.runJob('ferret-end-order');
+  it('gives ferrets that ran before this daemon their place in the end order, once', async () => {
+    const raise = spyOn(hostFs, 'raiseEndNumber').mockResolvedValue(undefined);
+    const live = spyOn(RunnerCgroupPaneLedger.prototype, 'live')
+      .mockResolvedValueOnce({ panes: [], unproven: [], incomplete: 'the list could not be read' })
+      .mockResolvedValue({ panes: [{ sessionId: FERRET, pid: 4242 }], unproven: [] });
+    const { host } = await subject();
+    for (let look = 0; look < 4; look += 1) await host.runJob('ferret-end-order');
 
-        expect((await Bun.file(`/proc/${running.pid}/oom_score_adj`).text()).trim()).toBe('800');
-        // One look that could not be made, one that was: then never again.
-        expect(live).toHaveBeenCalledTimes(2);
-      } finally {
-        running.kill('SIGKILL');
-        await running.exited;
-        await host.stop();
-      }
-    },
-  );
+    expect(raise.mock.calls[0]).toEqual([4242, 800]);
+    // One look that could not be made, one that was: then never again.
+    expect(live).toHaveBeenCalledTimes(2);
+    await host.stop();
+  });
 
   it('moves the terminal server into a scope of its own on its tick, once, whatever the limits say', async () => {
     const daemon = '/user.slice/user-1000.slice/user@1000.service/app.slice/fyd.service';
