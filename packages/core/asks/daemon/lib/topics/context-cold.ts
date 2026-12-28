@@ -131,12 +131,16 @@ export function neverHeld(item: Pick<Reading, 'urgency' | 'title' | 'need' | 'ab
  * How many things stand only by a number or a short code. A number with a plain word right before it ("the frame (task F1234)") is explained: it counts only
  * when no plain word stands before it other than task, item, PR (and the small words of a sentence).
  */
-function bareReferences(context: string): number {
+function bareReferences(text: string): number {
+  // References are read in one pass: every run of spaces and new lines is one space first, and only the last 60 signs before a number are looked at.
+  const context = text.replace(/\s+/gu, ' ');
   let bare = 0;
   for (const found of context.matchAll(BARE_REFERENCE)) {
     const word = found[0];
     if (isShaLike(word) && !isCommit(word)) continue;
-    const before = context.slice(0, found.index).replace(/\s*\(?\s*(?:task|item|ticket|ask|pr|pull request)\s*$/iu, '');
+    const before = context
+      .slice(Math.max(0, (found.index ?? 0) - 60), found.index)
+      .replace(/\s*\(?\s*(?:task|item|ticket|ask|pr|pull request)\s*$/iu, '');
     const last = before.match(/([\p{L}]+)\s*\(?\s*$/u)?.[1]?.toLowerCase();
     const explained = last !== undefined && !STOP.has(last) && !/[.!?]\s*$/u.test(before);
     if (!explained) bare += 1;
