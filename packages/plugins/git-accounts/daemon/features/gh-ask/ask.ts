@@ -410,9 +410,8 @@ export class GhAsk {
   /** What stands under a long button: right whenever it is pressed, for a question can wait for hours. The page puts the end of the hour before it. */
   #opens(label: string, leave: GhLeave, repo: string): string | undefined {
     if (label === FOR_HOUR) return leaveScope(leave, repo);
-    return label === FOR_TODAY
-      ? `The same, until ${zonedWords(this.deps.midnight(this.deps.nowMs()), zoneHere()).replace(/^\w+ /u, '')}`
-      : undefined;
+    // No clock here: this computer can stand in another zone than the device that reads it, and the question may stay open past midnight.
+    return label === FOR_TODAY ? 'The same, until midnight on its computer.' : undefined;
   }
 
   #when({ until }: Standing): string {
@@ -513,7 +512,8 @@ export class GhAsk {
       title: clipAtWord(`${who} wants to ${plan.deed}`, TITLE_CHARS),
       why: inside ? whole : `${facts}\n- **The command is long. It stands whole under “${TAB}”.**`,
       tabs: [...(inside ? [] : [{ name: TAB, body: text }]), { name: MORE, body: more }],
-      options: ['Allow once', ...long, 'No'].map(label => {
+      // The no stands beside the plain yes, before the long ones: it is seen without a scroll whatever stands above it.
+      options: ['Allow once', 'No', ...long].map(label => {
         const description = leave === undefined ? undefined : this.#opens(label, leave, repo);
         return description === undefined ? { label } : { label, description };
       }),

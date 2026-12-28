@@ -9,6 +9,7 @@ import {
   draftWithQuote,
   MAX_QUOTE_CHARS,
   quoteBoxInFront,
+  quotedFirstWords,
   quoteSelectionIntoComposer,
   registerComposerQuoteTarget,
   sourcedQuote,
@@ -55,6 +56,31 @@ describe('toBlockquote', () => {
   test('should preserve indentation inside a line after the marker', () => {
     // Assert
     should(toBlockquote('  indented')).equal('>   indented');
+  });
+});
+
+describe('quotedFirstWords', () => {
+  const words = (text: string, token = '^A1', from = 0): string => {
+    const start = text.indexOf(token, from);
+    return quotedFirstWords(text, start, start + token.length);
+  };
+
+  test('should read the first line with words of the quote its reference heads, as sourcedQuote writes it', () => {
+    should(words(sourcedQuote('the bench\nis short', { token: '^A1' }))).equal('the bench');
+    should(words(sourcedQuote('    const a = 1;', { token: '^A1', note: '(not an order)' }))).equal('const a = 1;');
+    should(words('my words\n\n^A1\n>\n> after an empty line\n\nwhy?')).equal('after an empty line');
+    const two = '^A1\n> one\n\n^A1\n> two\n\n';
+    should([words(two), words(two, '^A1', 1)]).deepEqual(['one', 'two']);
+  });
+
+  test('should say nothing for a reference that heads no quote', () => {
+    for (const text of ['^A1', 'see ^A1\n> one', '^A1\nmy words', '^A1\n\n> one', '^A1\n>\n>', '> ^A1\n> one'])
+      should(words(text)).equal('');
+  });
+
+  test('should cut a long line at whole signs', () => {
+    should(words(`^A1\n> ${'🙂'.repeat(61)}`)).equal(`${'🙂'.repeat(60)}…`);
+    should(words(`^A1\n> ${'a'.repeat(60)}`)).equal('a'.repeat(60));
   });
 });
 

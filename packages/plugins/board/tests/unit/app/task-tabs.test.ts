@@ -10,12 +10,17 @@ describe('the tab a task opens on', () => {
   it('is the one that matters at its stage', () => {
     expect(
       ['discovery', 'spec', 'plans', 'work', 'built', 'proven', 'done'].map(stage => firstTab(stage, ALL)),
-    ).toEqual(['discovery', 'spec', 'plans', 'plans', 'result', 'result', 'result']);
+    ).toEqual(['design', 'spec', 'plans', 'plans', 'result', 'result', 'result']);
   });
 
   it('is where the work stands when the task has not got it, and at any other stage', () => {
     const plain = ['task', 'spec', 'history', 'fields'] as const;
+    expect(firstTab('discovery', ['task', 'discovery'])).toBe('discovery');
     expect(firstTab('work', plain)).toBe('task');
+    // At work a design is behind: it never comes before the spec made from it.
+    expect(firstTab('work', ['task', 'design', 'spec'])).toBe('task');
+    expect(firstTab('work', ['design', 'spec'])).toBe('spec');
+    for (const stage of ['built', 'proven', 'done']) expect(firstTab(stage, ['design', 'spec'])).toBe('spec');
     expect(firstTab('plans', plain)).toBe('spec');
     expect(firstTab('done', plain)).toBe('task');
     expect(firstTab('triage', ALL)).toBe('task');

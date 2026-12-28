@@ -83,6 +83,31 @@ describe('what stands in the tab, and whether the yes can be pressed', () => {
   });
 });
 
+describe('the item of a design, which holds no text of its own', () => {
+  const DESIGN = { kind: 'design', task: 'F12', version: 4 } as const;
+
+  it('stays with the Board’s view when a read fails, first or later; the yes waits for the very version', () => {
+    expect(planShown(DESIGN, START, null)).toEqual(START);
+    const read = planShown(DESIGN, START, seen(4));
+    expect(planCanBeApproved(DESIGN, read, false)).toBe(true);
+    const lost = planShown(DESIGN, read, null);
+    expect(lost.by).toBe('panel');
+    expect(planCanBeApproved(DESIGN, lost, false)).toBe(false);
+    expect(planCanBeApproved(DESIGN, planShown(DESIGN, lost, seen(4)), false)).toBe(true);
+    // What was known of a newer version is not forgotten with a read that failed.
+    expect(newerThan(DESIGN, planShown(DESIGN, planShown(DESIGN, read, seen(4, 5)), null))).toBe(5);
+  });
+
+  it('gives no yes for another version that stands there, older or newer', () => {
+    for (const version of [3, 5]) {
+      const other = planShown(DESIGN, START, seen(version));
+      expect(other.by).toBe('panel');
+      expect(planCanBeApproved(DESIGN, other, false)).toBe(false);
+    }
+    expect(newerThan(DESIGN, planShown(DESIGN, START, seen(5)))).toBe(5);
+  });
+});
+
 describe('the item of the newer version', () => {
   const find = async (keys: Record<number, string>) => {
     const world = askWorld();

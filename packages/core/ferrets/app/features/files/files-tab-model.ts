@@ -133,21 +133,6 @@ export const selectionFromReference = (reference: ColumnCodeReference): FileLine
 };
 
 /**
- * Scrolls a target line to the pane's upper third. Deliberately NOT
- * `scrollIntoView`: that walks every scrollable ancestor and drags the
- * transcript (or the page) behind the side pane along with it.
- */
-export const scrollFileLineIntoView = (
-  pane: Pick<HTMLDivElement, 'clientHeight' | 'scrollTop' | 'getBoundingClientRect'>,
-  target: Pick<HTMLSpanElement, 'getBoundingClientRect'>,
-): void => {
-  const paneTop = pane.getBoundingClientRect().top;
-  const targetTop = target.getBoundingClientRect().top;
-  const targetOffset = pane.scrollTop + targetTop - paneTop;
-  pane.scrollTop = Math.max(0, targetOffset - Math.floor(pane.clientHeight / 3));
-};
-
-/**
  * Spoken and tooltip copy for the condensed change marker. Colour and the dot
  * are deliberately redundant: the row's accessible name carries the status word
  * and the exact counts too, so a monochrome or colour-blind reading loses

@@ -15,10 +15,10 @@ describe('how a runtime’s quota reads', () => {
   });
 
   it('reads the two windows as percent used, and tones them as they run out', () => {
-    expect(texts(row({ fiveHourPercent: 30, weeklyPercent: 62 }))).toEqual(['5h 30%', 'wk 62%']);
+    expect(texts(row({ fiveHourPercent: 30, weeklyPercent: 62 }))).toEqual(['5h 30%', '1w 62%']);
     const tone = (percent: number) => quotaParts(row({ fiveHourPercent: percent }), NOW)[0]?.tone;
     expect([tone(30), tone(75), tone(90)]).toEqual(['muted', 'warn', 'err']);
-    expect(texts(row({ weeklyPercent: 62 }))).toEqual(['wk 62%']);
+    expect(texts(row({ weeklyPercent: 62 }))).toEqual(['1w 62%']);
   });
 
   it('says when a window resets, on hover', () => {

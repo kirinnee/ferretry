@@ -168,13 +168,20 @@ export const boot = async (
     by = 'host',
     /** The app's own key for the click: sent again on a retry, so the answer keeps its id. */
     requestId?: string,
+    /** The version of the item that was read: a yes that gives a right is refused without it. */
+    version?: number,
   ): Promise<void> => {
     requests += 1;
     await agenda.answer(
       ask as AskId,
       choice === undefined
         ? { effect: 'done', ...(text === undefined ? {} : { text }) }
-        : { effect: 'choose', choice, ...(text === undefined ? {} : { text }) },
+        : {
+            effect: 'choose',
+            choice,
+            ...(text === undefined ? {} : { text }),
+            ...(version === undefined ? {} : { version }),
+          },
       { requestId: requestId ?? `owner-${String(requests)}`, by },
     );
   };

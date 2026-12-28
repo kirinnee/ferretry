@@ -65,7 +65,7 @@ describe('the words that hand files to the agent', () => {
     const two = { path: '/s/att_c/c.png', mime: 'image/png' };
     const ordered = inTheOrderGiven(
       ['att_a', 'att_b', 'att_c'],
-      { byId: new Map([['att_b', big]]), rest: ['att_a', 'att_c'] },
+      { largeAt: new Map([[1, big]]), rest: ['att_a', 'att_c'] },
       [one, two],
     );
     expect(ordered).toEqual([one, big, two]);
@@ -100,6 +100,27 @@ describe('files above 32 MiB are handed over by path, never copied', () => {
     expect(answer.delivered).toEqual([{ path: '/s/F1/attachments/large/att_big/clip.mov', mime: 'video/quicktime' }]);
     expect(answer.rest).toEqual(['att_small']);
     expect(calls).toEqual([]);
+  });
+
+  test('a large file called by another number in this message says so on its line; the same video twice gives two lines', async () => {
+    const answer = await splitLarge(
+      source([]),
+      ferrets('/s/F1/attachments/large/att_big/clip.mov'),
+      'F1',
+      ['att_big', 'att_big'],
+      ['clip.mov', 'file-2-clip.mov'],
+    );
+    expect(answer.delivered).toEqual([
+      { path: '/s/F1/attachments/large/att_big/clip.mov', mime: 'video/quicktime' },
+      { path: '/s/F1/attachments/large/att_big/clip.mov', mime: 'video/quicktime', named: 'file-2-clip.mov' },
+    ]);
+    const text = messageWithAttachments('see', answer.delivered);
+    expect(text).toContain('(video/quicktime) — In this message it is file-2-clip.mov — You cannot look');
+    // The line still reads back as two files by path.
+    expect(parseMessageAttachments(text).files.map(file => file.path)).toEqual([
+      '/s/F1/attachments/large/att_big/clip.mov',
+      '/s/F1/attachments/large/att_big/clip.mov',
+    ]);
   });
 
   test('a large file that is not there any more refuses the send in one sentence', async () => {
@@ -171,6 +192,26 @@ describe('a file that is only named by a token is handed over by its path', () =
     expect(fileOfToken(await twins.list(), 'abababab1', 'clip.mov')?.id).toBe(idB);
     // Fewer than eight digits is no token at all; text that only looks like one names nothing.
     expect(namedTokens(`%attachment:abcdef/x.bin and attachment:${short('a')}/x.bin`)).toEqual([]);
+  });
+
+  test('a message may call a file by another number than the store: a whole id proves it alone, a short start needs the same name without the number', () => {
+    const lamp = { id: `att_${'a'.repeat(64)}`, filename: 'picture-3-lamp.jpg' };
+    const list = [lamp, { id: `att_${'b'.repeat(64)}`, filename: 'gate.jpg' }];
+    // the number of the token is not the store's: same content (whole id), the name is what is shown
+    expect(fileOfToken(list, 'a'.repeat(64), 'picture-4-holiday.jpg')?.id).toBe(lamp.id);
+    // a short start: the name must be the same once the number's prefix is off
+    expect(fileOfToken(list, 'a'.repeat(10), 'picture-4-lamp.jpg')?.id).toBe(lamp.id);
+    expect(fileOfToken(list, 'a'.repeat(10), 'lamp.jpg')?.id).toBe(lamp.id);
+    expect(fileOfToken(list, 'a'.repeat(10), 'picture-4-holiday.jpg')).toBeUndefined();
+  });
+
+  test('the same file twice stands twice in the order given, each with its own copy', () => {
+    const copies = [
+      { path: '/f/a/picture-1-x.jpg', mime: 'image/jpeg' },
+      { path: '/f/b/y.jpg', mime: 'image/jpeg' },
+      { path: '/f/a/picture-2-x.jpg', mime: 'image/jpeg' },
+    ];
+    expect(inTheOrderGiven(['a', 'b', 'a'], { largeAt: new Map(), rest: ['a', 'b', 'a'] }, copies)).toEqual(copies);
   });
 
   test('a file that cannot be handed over takes no other file with it', async () => {

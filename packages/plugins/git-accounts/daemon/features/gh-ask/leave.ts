@@ -99,6 +99,6 @@ export function leaveScope({ row, seenBy }: GhLeave, repo: string): string {
 /** What the long buttons open, for who wants to read more. */
 export const leaveLines = ({ row }: GhLeave, buttons: readonly string[], repo: string): readonly string[] => [
   `- **${buttons.join('** or **')}** also lets through what this ferret does later in “${GH_ROWS[row].name}” in ${repo}, without asking.${EVERY_TIME[row] ?? ''}`,
-  ...(buttons.includes(FOR_TODAY) ? ['- **For today** ends at the next midnight of this computer.'] : []),
+  ...(buttons.includes(FOR_TODAY) ? ['- **For today** ends at the next midnight of the ferret’s computer.'] : []),
   '- You can take it back at any time: Settings, GitHub.',
 ];
