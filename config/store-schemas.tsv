@@ -105,7 +105,7 @@ ferrets:*/over-asked.json	json	1	0	cc50a191ffa0d96c5e93c86d3e6ac6a38a523c1bbe3ab
 ferrets:*/owner-stop.json	json	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/pins.json	json	1	0	6f86fe1f2f41c6f6f1fc2dd752e43e343cba79e020506ae5ff75424b3738f6bd	initial
 ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31cd23aff88d4bc28b6de1d	initial
-ferrets:*/state.json	json	1	0	5de4c255a0ddd2a9ac015bb506e577a3a485cb420eeca1f62e018a40b297039c	initial
+ferrets:*/state.json	json	2	0	c9262359a541999ed8ecb784793870e4f8e533fb557752229e2db0309ec00acc	step 1→2
 ferrets:*/waiting.json	json	1	0	db7e5fb6264c889521a94fd7fa2a7b54f8cebc2c663c1ce0da6b7202d6993c88	initial
 ferrets:agent-pins.json	json	1	0	59e3fd5f17bd31119f379345c981c1c88a900812510200ee3f98bd03b6315ca8	initial
 ferrets:auto-resume-summary.json	json	1	0	7c54c4e24361d97c51df4a359fde7513d0950f517094923e46fbfdd14963fa35	initial

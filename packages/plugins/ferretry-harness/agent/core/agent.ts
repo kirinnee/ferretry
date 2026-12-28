@@ -5,6 +5,7 @@
  */
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { AutoLook } from '../auto/index.ts';
 import { summarizeWith } from './summarize.ts';
 import { handleAppCall } from './app-call.ts';
 import { openHandoff, withNote } from './handoff.ts';
@@ -90,6 +91,8 @@ export interface AgentDeps {
     /** A short note for the journal; never a secret. */
     readonly note: (text: string) => void;
   }) => Promise<ToolSession>;
+  /** Auto's look at the calls of one session, for its folder. */
+  readonly autoFor?: (session: { readonly id: string; readonly cwd: string }) => AutoLook;
   readonly limits: TurnLimits;
   readonly now: () => Date;
   readonly newId: () => string;
@@ -337,6 +340,7 @@ export class AcpAgent implements RpcHandlers {
           provider: this.deps.provider,
           tools,
           limits: this.deps.limits,
+          ...(this.deps.autoFor === undefined ? {} : { auto: this.deps.autoFor(live) }),
           ...(this.deps.flushMs === undefined ? {} : { flushMs: this.deps.flushMs }),
           now: () => this.deps.now().getTime(),
           ask: (toolCall, signal) =>

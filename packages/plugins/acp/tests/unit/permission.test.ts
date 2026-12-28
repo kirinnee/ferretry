@@ -65,6 +65,41 @@ describe('the kind of a request', () => {
   });
 });
 
+describe('why Auto asks', () => {
+  const WHY = 'It deletes many files at once.';
+  const view = (toolCall: Record<string, unknown>) =>
+    holdRequest(
+      7,
+      'req-1',
+      { ...params(['allow_once', 'reject_once']), toolCall: { toolCallId: 't', ...toolCall } } as PermissionParams,
+      'fake-acp',
+      text => text,
+      'tool-key',
+      WHY,
+    ).view as { detail?: string; action?: string };
+
+  test('stands first beside the request, and where the harness speaks for a command', () => {
+    expect(view({ title: 'Run', kind: 'execute', rawInput: 'rm -r x' }).detail).toBe(`\n\n${WHY}`);
+    expect(view({ title: 'Run', kind: 'execute', rawInput: 'rm -r x', content: [{ type: 'terminal' }] }).detail).toBe(
+      `\n\n${WHY} also sent: a terminal (not shown)`,
+    );
+    expect(view({ title: 'edit', kind: 'edit', rawInput: { path: 'a.ts' } }).detail).toBe(`${WHY} Tool: edit`);
+    expect(view({ title: 'Plan', kind: 'other', rawInput: { a: 1 } }).detail).toBe(`${WHY} Tool: Plan`);
+  });
+
+  test('stands on a card that can only be denied', () => {
+    const long = view({ title: 'Run', kind: 'execute', rawInput: 'x'.repeat(16_001) });
+    expect(long).toMatchObject({ action: 'other', detail: WHY });
+  });
+
+  test('goes before anything the program sent is cut for it', () => {
+    const mode = 'm'.repeat(70);
+    const full = view({ title: 'e'.repeat(110), kind: 'edit', rawInput: { path: 'a.ts', one: mode, two: mode } });
+    expect(full.detail).toStartWith('Tool: e');
+    expect(full.detail).toContain(`two: ${mode}`);
+  });
+});
+
 describe('the card id', () => {
   test('is the one the caller gave this request, never a digest of what the request says', () => {
     const first = holdRequest(7, 'req-a', params(['allow_once', 'reject_once']), 'fake-acp', text => text, 'tool-key');

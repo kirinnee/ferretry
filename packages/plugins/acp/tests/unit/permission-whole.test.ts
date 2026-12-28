@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { PermissionRequestSchema } from '@ferretry/plugin-claude-code/contract';
 import type { PermissionParams } from '../../contract/index.ts';
-import { choiceOf, holdRequest, outcomeOf } from '../../daemon/lib/permission.ts';
+import { answerTo, choiceOf, holdRequest, outcomeOf } from '../../daemon/lib/permission.ts';
 
 const ID = '0123456789abcdef';
 const asked = (
@@ -31,8 +31,8 @@ const allowRows = (request: ReturnType<typeof held>) => view(request).options.fi
 const NO_TERMINAL = /terminal/iu;
 
 describe('a command: the whole input in `what`, or no allow', () => {
-  test('500 characters are shown whole, exactly, and Allow stays; the wire reads it', () => {
-    const command = `echo ${'a'.repeat(495)}`;
+  test('16,000 characters are shown whole, exactly, and Allow stays; the wire reads it', () => {
+    const command = `echo ${'a'.repeat(15_995)}`;
     const request = held({ rawInput: command });
     expect(view(request).what).toBe(command);
     expect(allowRows(request)).toHaveLength(1);
@@ -40,8 +40,8 @@ describe('a command: the whole input in `what`, or no allow', () => {
     expect(PermissionRequestSchema.safeParse(request.view).success).toBe(true);
   });
 
-  test('501 characters are never cut with Allow: no allow row, an allow sent by hand is refused, the agent can only be refused', () => {
-    const request = held({ rawInput: `echo ${'a'.repeat(496)}` });
+  test('16,001 characters are never cut with Allow: no allow row, an allow sent by hand is refused, the agent can only be refused', () => {
+    const request = held({ rawInput: `echo ${'a'.repeat(15_996)}` });
     expect(request.denyOnly).toBe(true);
     expect(allowRows(request)).toEqual([]);
     expect(view(request).action).toBe('other');
@@ -54,8 +54,20 @@ describe('a command: the whole input in `what`, or no allow', () => {
     }
   });
 
+  test('the no to it carries the sentence the person read; a no a person chose carries none', () => {
+    const over = held({ rawInput: `echo ${'a'.repeat(15_996)}` });
+    const no = choiceOf(over, { kind: 'deny' }) as never;
+    expect(answerTo(over, no)).toEqual({
+      ...(outcomeOf(no) as object),
+      _meta: { 'ferretry.dev': { refused: String(view(over).question) } },
+    });
+    const whole = held({ rawInput: 'ls' });
+    const chosen = choiceOf(whole, { kind: 'deny' }) as never;
+    expect(answerTo(whole, chosen)).toEqual(outcomeOf(chosen));
+  });
+
   test('a mask that hides a part (a secret) is no cut: what is left fits, so Allow stays', () => {
-    const secret = `sk-${'z'.repeat(700)}`;
+    const secret = `sk-${'z'.repeat(17_000)}`;
     const request = held({ rawInput: `curl -H "key: ${secret}" https://example.test` }, text =>
       text.replaceAll(secret, '‹secret›'),
     );
@@ -96,13 +108,62 @@ describe('a character nobody sees is only denied, and shown as text', () => {
   });
 });
 
+describe('a command an agent sends as fields', () => {
+  test('is shown bare, as it runs: its lines kept, what the agent says about it and its time left out', () => {
+    const request = held({ rawInput: { command: 'echo a\necho "b"', description: 'Two words', timeout: 1000 } });
+    expect(view(request).what).toBe('echo a\necho "b"');
+    expect(view(request).detail).toBeUndefined();
+    expect(allowRows(request)).toHaveLength(1);
+  });
+
+  test('600 characters, one row of a request that could only be denied before: Allow stays', () => {
+    const command = `kubectl apply -f a.yaml # ${'a'.repeat(600)}`;
+    const request = held({ rawInput: { command } });
+    expect(view(request).what).toBe(command);
+    expect(allowRows(request)).toHaveLength(1);
+  });
+
+  test('every other short field is named beside it, where the harness speaks', () => {
+    const request = held({
+      rawInput: { command: 'ls', workdir: '/work', background: true },
+      locations: [{ path: '/a' }],
+    });
+    expect(view(request).what).toBe('ls');
+    expect(view(request).detail).toBe('\n\nworkdir: /work, background: true; also sent: locations /a');
+  });
+
+  test('a field that is long, or holds more, and an input with no command stay the whole input', () => {
+    for (const rawInput of [
+      { command: 'ls', env: { A: 'b' } },
+      { command: 'ls', timeout: { command: 'rm x' } },
+      { command: 'ls', stdin: 'x'.repeat(300) },
+      { command: 'ls', workdir: '/work\nrm x' },
+      { command: ['ls'] },
+      { command: ' ' },
+      { cmd: 'ls' },
+    ])
+      expect(view(held({ rawInput })).what).toBe(JSON.stringify(rawInput));
+  });
+
+  test('a hidden character in it, or in the name of a field, is only denied', () => {
+    expect(held({ rawInput: { command: 'echo a\u200Bb' } }).denyOnly).toBe(true);
+    expect(held({ rawInput: { command: 'ls', ['a\u200Bb']: 1 } }).denyOnly).toBe(true);
+  });
+
+  test('its title is not on the card, so a long one takes no Allow away', () => {
+    const request = held({ title: `bash: ${'T'.repeat(200)}`, rawInput: { command: 'ls' } });
+    expect(allowRows(request)).toHaveLength(1);
+    expect(PermissionRequestSchema.safeParse(request.view).success).toBe(true);
+  });
+});
+
 describe('a title that does not fit is only denied', () => {
-  test('121 characters; the sentence is the "does not fit" one and names no terminal', () => {
-    const request = held({ title: 'T'.repeat(121), rawInput: 'ls' });
+  test('121 characters; the sentence is the "too long" one and names no terminal', () => {
+    const request = held({ kind: 'other', title: 'T'.repeat(121), rawInput: 'ls' });
     expect(request.denyOnly).toBe(true);
     expect(allowRows(request)).toEqual([]);
     expect(String(view(request).question)).toBe(
-      'The whole request does not fit here, so it can only be denied. Ask the ferret to do it in smaller steps.',
+      'The whole request is too long to show here, so it can only be denied. Ask the ferret to put it into a file, or to do it in smaller steps.',
     );
     expect(JSON.stringify(request.view)).not.toMatch(NO_TERMINAL);
   });
@@ -141,7 +202,7 @@ describe('an edit: the path whole, every short field shown, a long text named wi
   test('more paths than fit, a hidden character in a path, or more fields than the detail holds: no allow', () => {
     const many = held({
       kind: 'delete',
-      rawInput: { paths: Array.from({ length: 30 }, (_, i) => `/work/dir/${'x'.repeat(20)}-${i}`) },
+      rawInput: { paths: Array.from({ length: 600 }, (_, i) => `/work/dir/${'x'.repeat(20)}-${i}`) },
     });
     expect(many.denyOnly).toBe(true);
     expect(allowRows(many)).toEqual([]);
@@ -159,7 +220,7 @@ describe('an edit: the path whole, every short field shown, a long text named wi
 
 describe('a refused allow never reaches the agent', () => {
   test('even a request whose offer holds an allow: choiceOf refuses an allow row of a deny-only request', () => {
-    const request = held({ rawInput: `echo ${'a'.repeat(600)}` });
+    const request = held({ rawInput: `echo ${'a'.repeat(16_000)}` });
     const forged = {
       ...request,
       choices: [{ kind: 'option', optionId: 'yes', label: 'Allow once', mapped: 'allow' } as const, ...request.choices],
@@ -237,7 +298,7 @@ describe('R3: a long field nobody knows is not whole', () => {
     const request = held({ kind: 'edit', rawInput: { path: '/work/a.txt', notes: 'c'.repeat(200) } });
     expect(request.denyOnly).toBe(true);
     expect(allowRows(request)).toEqual([]);
-    expect(String(view(request).question)).toContain('does not fit');
+    expect(String(view(request).question)).toContain('too long');
   });
 
   test('a long TEXT field (new_string) is only named by its length and Allow stays', () => {
@@ -281,7 +342,7 @@ describe('R5: content sent beside the input is named', () => {
 
 describe('the deny-only card keeps its detail', () => {
   test('a too-long command keeps the tool note, escaped', () => {
-    const request = held({ kind: 'other', title: 'Save', rawInput: `x${'a'.repeat(600)}` });
+    const request = held({ kind: 'other', title: 'Save', rawInput: `x${'a'.repeat(16_000)}` });
     expect(request.denyOnly).toBe(true);
     expect(view(request).detail).toBe('Tool: Save');
   });
@@ -356,7 +417,7 @@ describe('A: a path kind with a field that is a command or an address is a tool 
   });
 
   test('a long command beside the path: the whole input or only Deny, never a length', () => {
-    const request = held({ kind: 'read', rawInput: { path: '/work/a.txt', command: 'c'.repeat(600) } });
+    const request = held({ kind: 'read', rawInput: { path: '/work/a.txt', command: 'c'.repeat(16_000) } });
     expect(request.denyOnly).toBe(true);
     expect(allowRows(request)).toEqual([]);
   });

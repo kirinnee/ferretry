@@ -19,6 +19,7 @@ import {
   type ProviderPlan,
   ProviderPlanSchema,
 } from '../contract/index.ts';
+import { createAuto } from './auto/index.ts';
 import { AcpAgent, type ToolSession } from './core/agent.ts';
 import { mergeHosts } from './core/merge-hosts.ts';
 import { RpcPeer } from './core/rpc.ts';
@@ -185,6 +186,12 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
           dispose: async () => mcp.close(),
         };
       },
+      autoFor: ({ id, cwd }) =>
+        createAuto({
+          cwd,
+          vars: shellEnv,
+          ...(mode === 'free' ? { transcript: join(home, 'sessions', id, 'transcript.json') } : {}),
+        }),
       limits: {
         maxSteps: config.maxSteps,
         ...(config.maxCostUsd === undefined ? {} : { maxCostUsd: config.maxCostUsd }),

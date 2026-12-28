@@ -4,9 +4,27 @@
     "additionalProperties": false,
     "properties": {
       "permissions": {
-        "default": "default",
-        "enum": ["default", "ask", "allow-once"],
-        "type": "string"
+        "anyOf": [
+          {
+            "default": "default",
+            "enum": ["default", "ask", "auto", "allow-once"],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "free": {
+                "enum": ["ask", "auto", "allow-once"],
+                "type": "string"
+              },
+              "strict": {
+                "enum": ["ask", "auto", "allow-once"],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ]
       },
       "resumeCutTurn": {
         "default": "auto",

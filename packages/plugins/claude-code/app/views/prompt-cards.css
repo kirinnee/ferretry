@@ -60,6 +60,15 @@
   margin-top: 8px;
   padding: 8px;
 }
+/* A long request scrolls in its box: the answers under it stay in sight, on a phone too. */
+.fy-prompt-card__whole {
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+  max-height: min(40dvh, 20rem);
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .fy-prompt-card__options {
   display: flex;
   flex-wrap: wrap;

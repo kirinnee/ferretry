@@ -8,3 +8,4 @@ export * from './meta.ts';
 export * from './mcp.ts';
 export * from './apps.ts';
 export * from './agent.ts';
+export * from './auto.ts';

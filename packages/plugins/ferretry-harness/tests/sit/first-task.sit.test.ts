@@ -322,6 +322,41 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
   });
 });
 
+describe('a command longer than a person can be shown (SIT)', () => {
+  it('stands as a question with its reason and only a no; the ferret reads why and goes on by itself', async () => {
+    // One that Auto asks about: a harmless one of any length goes without a question.
+    shell = `kubectl delete pod ${'a'.repeat(16_000)}`;
+    const from = asked.length;
+    const started = await post(
+      '/v1/ferrets',
+      { folder: daemon.project, mode: 'auto', prompt: 'Say something long.', runtime: await runtimeOf('strict') },
+      201,
+    );
+    const at = `/v1/ferrets/${started.id as string}`;
+    const until = Date.now() + 45_000;
+    const heldNow = async () => (await daemon.call('GET', `${at}/prompt`)).json?.permissionRequest;
+    let held = await heldNow();
+    while (Date.now() < until && held == null) {
+      await Bun.sleep(200);
+      held = await heldNow();
+    }
+    expect(held?.question).toContain('too long to show here');
+    expect(new Set(held.options.map((option: { kind: string }) => option.kind))).toEqual(new Set(['deny']));
+    await daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: held.id, number: 1 });
+    const told = () =>
+      wordsOf(
+        asked
+          .slice(from + 1)
+          .at(-1)
+          ?.messages.at(-1),
+      );
+    while (Date.now() < until && !told().includes('did not allow')) await Bun.sleep(200);
+    expect(told()).toContain('put it into a file');
+    while (Date.now() < until && (await heldNow()) != null) await Bun.sleep(200);
+    expect(await heldNow()).toBeUndefined();
+  });
+});
+
 describe('what a strict ferret may read with its tools (SIT)', () => {
   it('its own turns, and neither its own launch files nor another ferret’s turns', async () => {
     const runtime = await runtimeOf('strict');
@@ -343,5 +378,83 @@ describe('what a strict ferret may read with its tools (SIT)', () => {
     expect(results[0]).toContain('My own task.');
     for (const refused of results.slice(1)) expect(refused).toContain('Refusing to read');
     expect(results.join('\n')).not.toContain('private task');
+  });
+});
+
+describe('a strict ferret on Auto (SIT)', () => {
+  interface Question {
+    readonly id: string;
+    readonly what?: string;
+    readonly detail?: string;
+    readonly options: readonly { readonly number: number; readonly kind: string }[];
+  }
+  let at = '';
+  /** Questions answered before: the prompt may still show the last one for a moment. */
+  const met = new Set<string>();
+  /** Has the model run one command; answers the question a person got for it, if any, and what the model read afterwards. */
+  const runsIt = async (command: string, press: 'allow' | 'deny' = 'deny') => {
+    const from = asked.length;
+    shell = command;
+    await post(`${at}/send`, { message: `Go on: ${from}.` });
+    let question: Question | undefined;
+    const until = Date.now() + 45_000;
+    while (Date.now() < until) {
+      const held = (await daemon.call('GET', `${at}/prompt`)).json?.permissionRequest as Question | undefined;
+      if (held != null && !met.has(held.id)) {
+        met.add(held.id);
+        question = held;
+        const option = held.options.find(each => each.kind === press);
+        expect(option, JSON.stringify(held)).toBeDefined();
+        await post(`${at}/permission`, { kind: 'choice', requestId: held.id, number: option?.number });
+      }
+      const state = (await daemon.call('GET', at)).json?.state;
+      if (asked.length > from + 1 && state === 'idle') break;
+      await Bun.sleep(100);
+    }
+    return { question, read: wordsOf(asked[from + 1]?.messages.at(-1)) };
+  };
+  const setting = async (words: string): Promise<void> => {
+    await writeFile(path.join(daemon.home, 'config/harness-ferretry.yaml'), words);
+    const until = Date.now() + 20_000;
+    while (Date.now() < until) {
+      const status = await daemon.call('GET', '/v1/config/status');
+      const held = ((status.json?.pending ?? []) as { path: string; etag: string }[]).filter(
+        item => item.path === 'harness-ferretry.yaml',
+      );
+      for (const item of held) await post('/v1/config/confirm', { path: item.path, etag: item.etag });
+      if (held.length > 0) return;
+      await Bun.sleep(200);
+    }
+  };
+
+  it('goes on by itself with local work, and asks with its reason for what may show a key', async () => {
+    at = `/v1/ferrets/${(await start(await runtimeOf('strict'), 'Look after the beds.')).id}`;
+    const local = await runsIt('mkdir -p beds && echo "three rows" > beds/a.txt && cat beds/a.txt && rm -rf beds');
+    expect(local.question).toBeUndefined();
+    expect(local.read).toContain('three rows');
+    const key = await runsIt('cat .env');
+    expect(key.question?.what).toContain('cat .env');
+    expect(key.question?.detail).toContain('It may show a key or a sign-in.');
+    // After a no the model reads why.
+    expect(key.read).toContain('It may show a key or a sign-in.');
+    // After a yes the command runs.
+    const allowed = await runsIt('kill -0 1; cat .env; echo "and on"', 'allow');
+    expect(allowed.question).toBeDefined();
+    expect(allowed.read).toContain('and on');
+  });
+
+  it('follows the setting at the next question, without a restart', async () => {
+    await writeFile(path.join(daemon.home, 'config/harness-ferretry.yaml'), 'permissions: ask\n');
+    const until = Date.now() + 20_000;
+    let every = await runsIt('echo one');
+    while (every.question === undefined && Date.now() < until) every = await runsIt('echo one');
+    expect(every.question?.what).toContain('echo one');
+    // Nobody looked: there is no reason to give.
+    expect(every.question?.detail ?? '').not.toContain('It may');
+    // Asking less waits for the owner's yes.
+    await setting('permissions: { free: allow-once, strict: auto }\n');
+    const again = await runsIt('echo two');
+    expect(again.question).toBeUndefined();
+    expect(again.read).toContain('two');
   });
 });

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "20260806-zelda",
+  "permissionRequest": {
+    "action": "run",
+    "harness": "acp:garden",
+    "id": "0123456789abcdef",
+    "options": [
+      { "kind": "allow", "label": "Allow once", "number": 1 },
+      { "kind": "deny", "label": "Deny", "number": 2 }
+    ],
+    "question": "Allow bash: make?",
+    "selected": 1,
+    "tool": "bash: make",
+    "what": "make beds"
+  },
+  "status": "running",
+  "turn": 3,
+  "turnState": "needs-input"
+}
