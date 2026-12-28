@@ -53,12 +53,12 @@ test('death cause: signal done ends the ferret as completed', async () => {
   expect((await f.service.get(f.id))?.cause).toEqual({ kind: 'completed' });
 });
 
-test('death cause: a launch that failed ends as start_failed', async () => {
+test('death cause: a launch that failed ends as start_failed, with the sentence it was answered with', async () => {
   const f = additivesFixture();
   f.ports.runner = () => undefined;
   const failed = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
-  expect(failed.ok).toBe(false);
-  expect((await f.service.get(f.id))?.cause).toEqual({ kind: 'start_failed' });
+  expect(failed).toEqual({ ok: false, error: { code: 'runner_unavailable', reason: 'no runner plugin is on' } });
+  expect((await f.service.get(f.id))?.cause).toEqual({ kind: 'start_failed', explained: 'no runner plugin is on' });
 });
 
 test('death cause: the summary schema carries it, and a later cause replaces the earlier one', async () => {
