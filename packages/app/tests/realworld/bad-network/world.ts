@@ -145,6 +145,8 @@ export const startWorld = async (options: {
         );
       }
       await plantFerrets(home);
+      await mkdir(join(home, 'state/ferrets'), { recursive: true });
+      await writeFile(join(home, 'state/ferrets/tokens.json'), '{"format":1,"tokens":[]}\n', { mode: 0o600 });
       if (harness !== undefined) await plantTalk(home);
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
