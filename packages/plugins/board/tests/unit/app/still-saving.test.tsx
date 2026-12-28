@@ -37,7 +37,10 @@ describe('a save that takes long', () => {
       view = await mount(<ApproveSpec onApprove={approve} version={2} waits={false} />);
       const root = view.container;
       const button = must(root.querySelector('button'), 'the yes');
+      button.getBoundingClientRect = () => new DOMRect(16, 794, 358, 44);
       await interact(() => button.click());
+      // The shorter words leave it as wide as it was, or it moves into the row above.
+      expect(button.style.minWidth).toBe('358px');
       expect(button.textContent).toContain('Saving…');
       await pass(STILL_SAVING_MS - 1);
       expect(button.textContent).toContain('Saving…');
@@ -50,6 +53,7 @@ describe('a save that takes long', () => {
       );
       expect(root.querySelector('[role="alert"]')?.textContent).toBe(BOARD_UNSURE_MESSAGE);
       expect(button.textContent).toContain('Approve version 2');
+      expect(button.style.minWidth).toBe('');
     } finally {
       jest.useRealTimers();
     }

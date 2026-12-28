@@ -99,7 +99,10 @@ export function ApproveSpec({
     refusal: null,
   });
   const still = useStillSaving(state.pending);
-  const press = (): void => {
+  /** As wide as it was when it was pressed: "Saving…" is shorter, and a narrower button moves up into the row above. */
+  const [width, setWidth] = useState(0);
+  const press = (event: { readonly currentTarget: HTMLElement }): void => {
+    setWidth(event.currentTarget.getBoundingClientRect().width);
     setState({ pending: true, refusal: null });
     const refused = (sentence: string | null): void => setState({ pending: false, refusal: sentence });
     onApprove(version).then(
@@ -109,7 +112,14 @@ export function ApproveSpec({
   };
   return (
     <div className="fy-work-approve">
-      <button className="kt-btn" data-variant="primary" disabled={state.pending || waits} onClick={press} type="button">
+      <button
+        className="kt-btn"
+        data-variant="primary"
+        disabled={state.pending || waits}
+        onClick={press}
+        style={state.pending ? { minWidth: width } : undefined}
+        type="button"
+      >
         <Check aria-hidden="true" size={12} />{' '}
         {state.pending ? (still ? STILL_SAVING : 'Saving…') : `Approve version ${String(version)}`}
       </button>

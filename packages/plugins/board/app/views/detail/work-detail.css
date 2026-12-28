@@ -78,6 +78,7 @@
   }
   .fy-work-doc[data-foot] .fy-work-doc__next {
     display: inline-flex;
+    min-width: max-content;
   }
   /* Not the host's own buttons: they keep the look they have in the item. */
   .fy-work-doc[data-foot] .fy-work-doc__yes > .kt-btn,
