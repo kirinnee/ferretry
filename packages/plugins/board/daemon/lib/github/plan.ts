@@ -20,6 +20,7 @@ import {
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import { taskCategory } from '../board/graph.ts';
+import { backAtWork } from '../work/slot-wait.ts';
 import { livePrs, prHistory, prIdentity } from '../../../contract/pr-selection.ts';
 
 /** About once a minute while a repository has an open PR linked. */
@@ -73,7 +74,7 @@ export const needsPoll = (pr: PrLink): boolean =>
  * leaves `work`.
  */
 export const needsPollFor = (task: Task, pr: PrLink): boolean =>
-  needsPoll(pr) || (pr.state === 'merged' && task.work.kind === 'make' && task.work.stage === 'work');
+  needsPoll(pr) || (pr.state === 'merged' && task.work.kind === 'make' && backAtWork(task).work.stage === 'work');
 
 /** The tasks the watcher may still write: not dropped, and not in a closed lane. */
 export const isWatched = (task: Task): boolean => task.dropped === null && taskCategory(task) !== 'closed';
