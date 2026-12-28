@@ -102,6 +102,29 @@ describe('an item that asks needs its context', () => {
     expect((await add(owner, human)).status).toBe(200);
   });
 
+  test('a first tab of too many words is refused, new or anew; what was stored before reads and stays', async () => {
+    const long = `${CONTEXT} ${'The door has a lock and a handle. '.repeat(10)}`.trim();
+    const item = choice({ context: long, newTopic: 'Long shed' });
+    const refused = await add(item);
+    expect(refused.status).toBe(400);
+    expect(sentence(refused)).toMatch(/^the first tab has \d+ words \(context \d+, about 6, where 5, need 2\)/u);
+    // As an item stored before the limit: written by a part of the daemon.
+    const old = await topics.createItem('asks', ItemCreateSchema.parse({ item, newItem: { reason: 'fixture' } }), {
+      requestId: 'long-before',
+      by: LEAD,
+    });
+    const read = await topics.readAgenda(old.id as never, { existing: false });
+    expect(read?.page?.around).toBe(long);
+    const { newTopic: _made, ...rest } = item;
+    const put = async (next: object, who: object) =>
+      await send('PUT', `/v1/agendas/${old.id}`, who, {
+        ...{ etag: read?.etag, item: { ...rest, topic: old.topic, ...next } },
+        stillTrue: ['about', 'need', 'where', 'options', 'recommendation'],
+      });
+    expect(sentence(await put({ title: 'The door' }, agentIn(LEAD)))).toStartWith('the first tab has ');
+    expect((await put({ context: CONTEXT }, agentIn(LEAD))).status).toBe(200);
+  });
+
   test('never held against the owner, nor a part of the daemon that raises through the service', async () => {
     expect((await add(choice(), human)).status).toBe(200);
     const own = await topics.createItem(
