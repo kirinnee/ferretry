@@ -11,6 +11,8 @@ import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
+import { useDesign } from '../../hooks/use-design.ts';
+import { useDesignAsked } from '../../hooks/use-doc-place.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
 import { useTaskFamily } from '../../hooks/use-task-family.ts';
 import { activityText, hasLinks, laneCategoryOf, laneNameOf, written } from '../../lib/board-detail.ts';
@@ -22,6 +24,7 @@ import { taskFields } from '../../lib/task-fields.ts';
 import { firstTab, TASK_TABS, type TaskTabKey } from '../../lib/task-tabs.ts';
 import { triageView } from '../../lib/work-detail.ts';
 import { BoardIcon } from '../board-icons.tsx';
+import { DesignDocument } from '../design-document.tsx';
 import { taskProse, termedProse } from '../prose.tsx';
 import { SpecDocument } from '../spec-document.tsx';
 import { documentText, WrittenDocument } from '../task-document.tsx';
@@ -150,6 +153,7 @@ export function TaskPage({
   now,
   projectName,
   onNavigate,
+  tab: beside = false,
 }: BoardDetailProps & { readonly task: TaskView }): ReactNode {
   const names = useMemo(() => taskFerretNamer(task, liveNames), [task, liveNames]);
   const { daemonId } = machine.connection;
@@ -168,6 +172,11 @@ export function TaskPage({
     ? { onOpen: (ferret: string, id: string) => onNavigate(agendaAskPath(ferret, id)) }
     : {};
 
+  const design = useDesign(store, machine.connection, task);
+  const { asked, leave } = useDesignAsked(!beside);
+  // One that cannot be read has its tab too: it says so there, and never looks like a task without a design.
+  const designed = design.kind === 'here' || design.kind === 'failed' || (asked && design.kind === 'reading');
+
   const triage = useMemo(() => triageView(task.work), [task.work]);
   const texts = useMemo(
     () => ({
@@ -182,9 +191,11 @@ export function TaskPage({
   const there: Readonly<Record<TaskTabKey, boolean>> = {
     // Always there: Loops draws the rounds of the work in it, and only Loops knows whether there are any.
     task: true,
+    design: designed,
     spec: task.work.spec !== undefined,
     plans: texts.plans !== null,
-    discovery: texts.discovery !== null,
+    // A design begins with what its Discovery found.
+    discovery: texts.discovery !== null && !designed,
     result: texts.result !== null,
     triage: triage !== null,
     related: task.parent !== null || children.length > 0 || depends || hasLinks(task) || asks.resolved.length > 0,
@@ -195,7 +206,12 @@ export function TaskPage({
   const keys = tabs.map(tab => tab.key);
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
   const [picked, setPicked] = useState<TaskTabKey>(() => firstTab(task.work.stage, keys));
-  const current = keys.includes(picked) ? picked : firstTab(task.work.stage, keys);
+  const wanted = asked || (picked === 'discovery' && designed) ? 'design' : picked;
+  const current = keys.includes(wanted) ? wanted : firstTab(task.work.stage, keys);
+  const pick = (key: TaskTabKey): void => {
+    setPicked(key);
+    if (key !== 'design') leave();
+  };
   const base = useId();
 
   const bodies: Readonly<Record<TaskTabKey, () => ReactNode>> = {
@@ -232,6 +248,19 @@ export function TaskPage({
           </DetailSection>
         )}
       </>
+    ),
+    design: () => (
+      <div data-section="design">
+        <DesignDocument
+          inAddress={!beside}
+          key={task.id}
+          machine={machine.connection}
+          none={null}
+          store={store}
+          task={task}
+          titled
+        />
+      </div>
     ),
     spec: () => (
       <div data-section="spec">
@@ -341,7 +370,7 @@ export function TaskPage({
         current={current}
         label="Parts of this task"
         marker="data-task-tab"
-        onPick={key => setPicked(key as TaskTabKey)}
+        onPick={key => pick(key as TaskTabKey)}
         tabs={tabs}
       />
       <div

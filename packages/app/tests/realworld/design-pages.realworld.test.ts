@@ -1,0 +1,224 @@
+/**
+ * A LARGE DESIGN, FOR REAL: a design of forty pages and twenty pictures on the real daemon, read on a phone and on a wide window over the relay
+ * (`bad-network/world.ts` starts all of it on this machine).
+ *
+ * - from the press to the first page on screen, and until the last page can be searched: the two numbers are printed;
+ * - the search finds the word that stands only on the last page;
+ * - two windows press Approve on one version: one yes counts, the other window says how it stands;
+ * - a page read to its end on the phone is no longer new on the other window.
+ *
+ * Every word is made up. With FY_DESIGN_REAL_SHOTS_DIR set it saves pictures.
+ */
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import { deflateSync } from 'node:zlib';
+import type { BrowserContext, Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+
+setDefaultTimeout(600_000);
+process.env.FY_BROWSER_LOOPBACK_ONLY ??= '1';
+
+const PAGES = 40;
+const PICTURES = 20;
+const shots = process.env.FY_DESIGN_REAL_SHOTS_DIR;
+const say = (line: string): void => void process.stderr.write(`[design] ${line}\n`);
+const shaOf = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+/** A picture of noise, so nothing on the way can make it small: 160 by 120, about 58 KB. */
+const picture = (): Uint8Array => {
+  const [width, height] = [160, 120];
+  const chunk = (type: string, data: Uint8Array): Buffer => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(Bun.hash.crc32(body));
+    return Buffer.concat([size, body, crc]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.concat(
+    Array.from({ length: height }, () => Buffer.concat([Buffer.from([0]), randomBytes(width * 3)])),
+  );
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', new Uint8Array()),
+  ]);
+};
+const texts = Array.from({ length: PAGES }, (_, index) => {
+  const number = index + 1;
+  return [
+    `# Bed ${number}`,
+    '',
+    ...(number <= PICTURES ? [`![Bed ${number}](pictures/bed-${number}.png)`, ''] : []),
+    ...Array.from(
+      { length: 30 },
+      (_each, line) => `Line ${line + 1} of bed ${number}: it is watered before sunrise.\n`,
+    ),
+    number === PAGES ? 'Only this bed has a lantern.' : `Next is [bed ${number + 1}](bed-${number + 1}.md).`,
+  ].join('\n');
+});
+
+let world: World;
+let task = '';
+const windows: { readonly context: BrowserContext; readonly page: Page }[] = [];
+
+const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+  const answer = await world.adminCall(method, path, body);
+  if (answer.status < 200 || answer.status > 299)
+    throw new Error(`${method} ${path} answered ${answer.status}: ${answer.text.slice(0, 300)}`);
+  return JSON.parse(answer.text);
+};
+
+const send = async (pages: readonly string[], pictures: readonly Uint8Array[]): Promise<void> => {
+  const at = `/v1/board/tasks/${task}/design`;
+  for (const text of pages) await call('PUT', `${at}/parts/${shaOf(text)}`, { kind: 'page', text });
+  for (const bytes of pictures)
+    await call('PUT', `${at}/parts/${shaOf(bytes)}`, {
+      kind: 'picture',
+      base64: Buffer.from(bytes).toString('base64'),
+    });
+  await call('PUT', at, {
+    content: {
+      pages: pages.map((text, index) => ({
+        id: `bed-${index + 1}`,
+        title: `Bed ${index + 1}`,
+        group: `Row ${Math.floor(index / 8) + 1}`,
+        sha: shaOf(text),
+        bytes: Buffer.byteLength(text),
+      })),
+      pictures: pictures.map((bytes, index) => ({
+        path: `pictures/bed-${index + 1}.png`,
+        sha: shaOf(bytes),
+        bytes: bytes.byteLength,
+        type: 'png',
+      })),
+    },
+  });
+};
+
+/** One more window of the owner's, paired with the machine. */
+const paired = async (width: number): Promise<Page> => {
+  const target = await world.pairTarget();
+  const { context, page } = await world.phone();
+  await page.setViewportSize({ width, height: 844 });
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible())
+    await page
+      .locator('[data-step-quiet]')
+      .first()
+      .evaluate(button => (button as HTMLElement).click());
+  await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
+  windows.push({ context, page });
+  return page;
+};
+const taskUrl = (): string => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/task/${task}`;
+const shot = async (page: Page, name: string): Promise<void> => {
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
+};
+
+beforeAll(async () => {
+  if (shots !== undefined) await mkdir(shots, { recursive: true });
+  world = await startWorld({ seed: 27, relay: true, board: false });
+  task = ((await call('POST', '/v1/board/tasks', { title: 'How shall the garden be watered?' })) as { id: string }).id;
+  await call('POST', `/v1/board/tasks/${task}/triage`, {
+    triage: {
+      kind: 'make',
+      size: 'large',
+      clarity: {
+        answers: {
+          doneCheckable: true,
+          placeKnown: true,
+          approachKnown: false,
+          inputsReachable: true,
+          noBlockingUnknowns: true,
+          easyToUndo: true,
+        },
+        goalUnclear: false,
+      },
+      assumptions: [],
+      discovery: ['survey'],
+      risk: { level: 'low', tags: [] },
+      emergency: false,
+    },
+  });
+  await call('POST', `/v1/board/tasks/${task}/stage`, { stage: 'discovery' });
+  await send(
+    texts,
+    Array.from({ length: PICTURES }, () => picture()),
+  );
+});
+afterAll(async () => {
+  await world?.stop().catch(() => undefined);
+});
+
+test('forty pages and twenty pictures: the first page is there at once, the last one soon, and the search finds it', async () => {
+  const page = await paired(390);
+  await page.goto(taskUrl());
+  const tab = page.getByRole('tab', { name: 'Design' });
+  await tab.waitFor({ timeout: 90_000 });
+  world.resetCounters();
+  const pressed = performance.now();
+  await tab.click();
+  await page.locator('[data-doc-page="bed-1"] h1, [data-doc-page="bed-1"] h2').first().waitFor({ timeout: 60_000 });
+  say(`press to the first page: ${Math.round(performance.now() - pressed)} ms`);
+  await shot(page, 'first-390');
+  await page.getByRole('button', { name: 'All pages' }).click();
+  await page.locator('[role="dialog"] input').fill('lantern');
+  await page.locator('[role="dialog"] .fy-doc-hit').first().waitFor({ timeout: 120_000 });
+  say(`press to a hit on the last page: ${Math.round(performance.now() - pressed)} ms`);
+  await page.locator('[role="dialog"] .fy-doc-hit').first().click();
+  await page.locator('[data-doc-page="bed-40"]').getByText('Only this bed has a lantern.').waitFor();
+  await shot(page, 'found-390');
+});
+
+test('what was read on the phone is no longer new on the computer', async () => {
+  const phone = windows[0]?.page;
+  if (phone === undefined) throw new Error('no phone');
+  await phone.locator('[data-doc-page="bed-40"]').getByText('Only this bed has a lantern.').scrollIntoViewIfNeeded();
+  const read = async (): Promise<readonly { readonly page: string }[]> =>
+    ((await call('GET', `/v1/board/tasks/${task}/design`)) as { design: { reads: { page: string }[] } }).design.reads;
+  for (let wait = 0; wait < 30 && (await read()).length === 0; wait += 1) await sleep(500);
+  expect((await read()).map(each => each.page)).toEqual(['bed-40']);
+  const desk = await paired(1280);
+  await desk.goto(`${taskUrl()}?tab=design`);
+  const list = desk.locator('nav.fy-work-doc__pages');
+  await list.getByRole('button', { name: /^Bed 40/u }).waitFor({ timeout: 90_000 });
+  expect(await list.getByRole('button', { name: /^Bed 40/u }).innerText()).not.toContain('new');
+  expect(await list.getByRole('button', { name: /^Bed 39/u }).innerText()).toContain('new');
+  await shot(desk, 'list-1280');
+});
+
+test('Approve in two windows at once: one yes counts, and both say that it is approved', async () => {
+  const [phone, desk] = windows.map(each => each.page);
+  if (phone === undefined || desk === undefined) throw new Error('two windows are needed');
+  await phone.goto(`${taskUrl()}?tab=design`);
+  const button = (page: Page) => page.getByRole('button', { name: 'Approve version 1' });
+  await Promise.all([button(phone).waitFor({ timeout: 90_000 }), button(desk).waitFor()]);
+  await Promise.all([button(phone).click(), button(desk).click()]);
+  for (const page of [phone, desk]) {
+    await page.locator('[data-design="approved"]').waitFor({ timeout: 60_000 });
+    expect(await button(page).count()).toBe(0);
+  }
+  await shot(phone, 'approved-390');
+  await shot(desk, 'approved-1280');
+  const answered = (await call('GET', `/v1/board/tasks/${task}`)) as {
+    card: { history: { type: string; text?: string }[] };
+  };
+  const yes = answered.card.history.filter(event => event.text?.includes('approved design version'));
+  expect(yes).toHaveLength(1);
+});

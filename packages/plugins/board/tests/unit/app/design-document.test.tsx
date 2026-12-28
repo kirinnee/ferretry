@@ -24,12 +24,15 @@ import {
   DesignDocument,
   type DesignDocumentProps,
   designWords,
+  FOUND_PAGE,
   otherVersion,
 } from '../../../app/views/design-document.tsx';
+import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { itemWork } from '../../../app/views/item-work.tsx';
 import { APPROVE_SETTLE_MS, type SpecSeen } from '../../../app/views/spec-document.tsx';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { boardTask, fakeEnvironment, fakePort, flush } from './board-support.ts';
+import { openTab, specTask, tabsOf, TRIAGE } from './work-detail-support.ts';
 
 ensureDom();
 let view: Mounted | null = null;
@@ -76,6 +79,8 @@ interface World {
   /** Parts are answered at once, or by `release`. */
   hold: boolean;
   readonly release: () => Promise<void>;
+  /** The task the board answers with. */
+  readonly shows: (task: TaskView) => void;
   broken: Set<string>;
   refuse: boolean;
   readonly versions: Map<number, DesignView>;
@@ -87,7 +92,11 @@ const world = (now: World['now'], texts: readonly string[]): World => {
   const read: string[] = [];
   const waiting: (() => void)[] = [];
   const known = new Map(texts.map(text => [sha(text), text]));
+  let card = task;
   const own: World = {
+    shows: next => {
+      card = next;
+    },
     parts,
     approved,
     read,
@@ -103,7 +112,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
       }),
     store: new DaemonBoardStore(
       fakePort({
-        card: async () => ({ card: task }),
+        card: async () => ({ card }),
         designOf: async (_daemon, _id, version) => {
           if (version !== undefined) return own.versions.get(version) ?? null;
           if (own.now instanceof Error) throw own.now;
@@ -458,6 +467,96 @@ describe('what is new for the reader', () => {
     await again(w, { stamp: 's2' });
     await press(must(button('Read version 4'), 'read it'));
     expect(marks()).toEqual(['changed', 'new']);
+  });
+});
+
+describe('the design on the page of its task', () => {
+  const DISCOVERY = {
+    outcome: { outcome: 'clear' },
+    assumptions: [{ text: 'the tank is full', blocking: false, status: 'settled' }],
+  };
+  const discovered = specTask({}, { stage: 'discovery', spec: undefined, discovery: DISCOVERY }) as TaskView;
+  const page = async (
+    w: World,
+    over: { readonly tab?: boolean; readonly search?: string; readonly task?: TaskView },
+  ) => {
+    window.history.replaceState(null, '', `/d/garden/task/F1${over.search ?? ''}`);
+    const shown = over.task ?? discovered;
+    w.shows(shown);
+    view = await mount(
+      <WithViewPlace place={{ daemon: 'daemon/laptop', machine: 'Durian' } as never}>
+        <RouterProvider>
+          <BoardDetail
+            machine={{ connection: THIS_MACHINE, name: 'Laptop' }}
+            names={ferretNamer(new Map())}
+            now={Date.parse('2026-08-01T10:00:00.000Z')}
+            onClose={() => undefined}
+            onNavigate={() => undefined}
+            projectName={() => 'Garden shed'}
+            store={w.store}
+            tab={over.tab ?? false}
+            taskId="F1"
+          />
+        </RouterProvider>
+      </WithViewPlace>,
+    );
+    await settle();
+    return tabsOf(view.container);
+  };
+
+  it('stands in the place of Discovery, whose answers are its first page; the title is said once', async () => {
+    const w = world(design(1, { a: 'the pages' }), ['the pages']);
+    const { there, open } = await page(w, {});
+    expect(open).toBe('design');
+    expect(there).not.toContain('discovery');
+    expect(find('.fy-work-doc').dataset.docPage).toBe(FOUND_PAGE);
+    expect(document.querySelector('.fy-work-doc__title')).toBeNull();
+    expect(find('.fy-work-state').textContent).toBe('version 1 waits for your yes');
+  });
+
+  it('is not there for a task without one, however large: Discovery stands as it did', async () => {
+    const large = specTask(
+      {},
+      {
+        stage: 'discovery',
+        spec: undefined,
+        discovery: DISCOVERY,
+        triage: { ...TRIAGE, size: 'large' },
+      },
+    ) as TaskView;
+    const { there, open } = await page(world(null, []), { task: large });
+    expect(there).toContain('discovery');
+    expect(there).not.toContain('design');
+    expect(open).toBe('discovery');
+  });
+
+  it('says that it cannot be read, and never looks like a task without one', async () => {
+    const { there } = await page(world(new Error('the designs of this machine are damaged'), []), {});
+    expect(there).toContain('design');
+    expect(find('[data-design="failed"]').textContent).toContain('are damaged');
+  });
+
+  it('opens at the page its address names, at any stage; another tab takes the address back', async () => {
+    const w = world(design(1, { a: 'first words', b: 'second words' }), ['first words', 'second words']);
+    const at = { task: specTask() as TaskView };
+    expect((await page(w, { ...at, search: '?tab=design&page=b' })).open).toBe('design');
+    expect(find('.fy-work-doc').dataset.docPage).toBe('b');
+    await openTab(document, 'history');
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(tabsOf(document).open).toBe('history');
+  });
+
+  it('beside a chat reads no address and writes none', async () => {
+    const w = world(design(1, { a: 'first words', b: 'second words' }), ['first words', 'second words']);
+    const { open } = await page(w, { task: specTask() as TaskView, tab: true, search: '?tab=design&page=b' });
+    expect(open).toBe('spec');
+    await openTab(document, 'design');
+    await settle();
+    await press(find('[data-step="Next"]'));
+    expect(find('.fy-work-doc').dataset.docPage).toBe('b');
+    expect(window.location.search).toBe('?tab=design&page=b');
+    expect(find('.fy-work-doc__back').textContent).toContain('Back to');
   });
 });
 
