@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, settleUntil } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { needsBadge, spokenPart } from '../../../app/lib/chip-count.ts';
@@ -117,8 +117,8 @@ describe('the badge on the button', () => {
     expect(line.badge()?.textContent).toBe('1');
     line.world.daemon.pages[''] = page([]);
     line.world.changed();
-    await spin();
-    await spin();
-    expect(line.key(), 'the last one answered elsewhere: no button, no badge').toBeNull();
+    // The list is read at most once a second, so the fall to nothing may take that long.
+    await settleUntil(() => line.key() === null, 'the button goes with the last item', interact);
+    expect(line.badge()).toBeNull();
   });
 });
