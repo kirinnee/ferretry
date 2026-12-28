@@ -95,6 +95,15 @@ export function AddressesStay({ children }: { readonly children: ReactNode }) {
 }
 
 /** Whether the links here keep their addresses. */
+const Shown = createContext(false);
+
+/** Text of strangers: a link in it says its real address beside its words, on the page, so a phone (no tooltip) shows it before the press. */
+export function AddressesShown({ children }: { readonly children: ReactNode }) {
+  return <Shown.Provider value>{children}</Shown.Provider>;
+}
+
+export const useAddressesShown = (): boolean => useContext(Shown);
+
 export const useAddressesStay = (): boolean => useContext(Stay);
 
 const never = (): (() => void) => () => undefined;
