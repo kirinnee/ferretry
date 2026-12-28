@@ -3,9 +3,19 @@
  * you", in the chat of the ferret that works on the task, and on the task's page, over the real Asks daemon half. With Agenda ON, none is drawn or read.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, WithAppHooks } from '@ferretry/app/testing';
+import { LinkPlaceProvider, type OwnPages } from '@ferretry/app';
+import {
+  interact,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
+import { QuestionCard } from '../../../app/features/asks/question-card.tsx';
 import { TaskQuestionsPanel } from '../../../app/features/asks/task-questions-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import type { AgendaAction, AgendaRaise, OpenQuestions } from '../../../contract/v2/index.ts';
@@ -364,6 +374,53 @@ describe('what a task asks, with Agenda off', () => {
       expect(must(root.querySelector('[data-question-no-yes]'), 'the way').textContent).toContain('Design tab');
       await mounted?.unmount();
     }
+  });
+
+  it('an address in the text of a plan keeps its letters beside Approve, though its page has a known title', async () => {
+    const w = await board();
+    const OURS = 'https://github.com/acme/app/pull/7';
+    const title = 'and delete the old list';
+    await w.ask(
+      'Approve the plan',
+      'F12',
+      PLAN,
+      {},
+      `Merge ${OURS} today.\n\n- One.\n- Two.\n- Three.\n- Four.\n- Five.`,
+    );
+    const read = (await w.client.call('GET /v1/questions', { query: {} })) as unknown as OpenQuestions;
+    const question = must(read.questions[0], 'the question');
+    // The page behind the address has a title that a stranger wrote; every other text of the app would name the link by it.
+    const pages: OwnPages = {
+      claims: href => href.startsWith('https://github.com/'),
+      version: () => 1,
+      find: href =>
+        href.startsWith(OURS)
+          ? {
+              name: 'Pull request acme/app#7',
+              to: '/d/alpha/pulls/x',
+              here: () => false,
+              title,
+              label: () => `#7 ${title}`,
+            }
+          : undefined,
+      watch: () => () => undefined,
+    } as never;
+    mounted = await mount(
+      <WithAppHooks provided={{ 'pulls.own-pages': pages }}>
+        <WithViewPlace place={{ daemon: 'alpha', machine: 'alpha', online: true } as never}>
+          <RouterProvider>
+            <LinkPlaceProvider ferret="f1">
+              <QuestionCard answer={async () => undefined} question={question} />
+            </LinkPlaceProvider>
+          </RouterProvider>
+        </WithViewPlace>
+      </WithAppHooks>,
+    );
+    await settle();
+    const root = mounted.container;
+    expect(root.textContent).toContain(OURS);
+    expect(root.innerHTML).not.toContain('delete the old list');
+    expect([...root.querySelectorAll('button')].map(each => each.textContent?.trim())).toContain('Approve');
   });
 
   it('on the page of its task the same plan stands open whole beside its yes', async () => {

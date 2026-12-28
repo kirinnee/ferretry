@@ -5,7 +5,7 @@
  * open, and in the chat's small scrolling view, where it cannot be seen whole beside the answers, the yes is not offered: the way to the task is. A choice takes the owner's words with it, and a risky yes counts only with
  * its word typed. It holds no copy: the list reads again after an answer and the card goes with it.
  */
-import { ShownWhole, WorkProse } from '@ferretry/app';
+import { AddressesStay, ShownWhole, WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
 import { ferretSaysOf, type OpenQuestion } from '../../../contract/v2/index.ts';
@@ -117,121 +117,124 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       data-question={id}
       data-question-kind={action.type}
     >
-      <header className="min-w-0 text-cell text-muted">
-        <span className="font-semibold text-fg-soft">{isToRead ? 'For you to read' : 'Question for you'}</span>
-        {since === '' ? null : <time dateTime={question.at}> · {since}</time>}
-      </header>
-      <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
-        {agenda.title}
-      </h3>
-      {/* A result: what the ferret said stands FIRST under the title, before the sentences about it: the buttons stick to the lower edge of a phone. */}
-      {isResultOfTask ? <WorkProse docKey={`question:${id}:rest`} text={rest} /> : null}
-      <WorkProse docKey={`question:${id}:why`} text={agenda.premise} />
-      {now === '' ? null : <WorkProse docKey={`question:${id}:now`} text={now} />}
-      {question.howTo === undefined ? null : (
-        <WorkProse docKey={`question:${id}:how`} text={`What to do: ${question.howTo}`} />
-      )}
-      {onTask || agenda.links.tasks.length === 0 ? null : (
-        <WorkProse
-          docKey={`question:${id}:tasks`}
-          text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
-        />
-      )}
-      {rest === '' || isResultOfTask ? null : decides ? (
-        <ShownWhole onShown={setShown} written={rest}>
+      {/* What a person says yes to names every link by its address: a title is written by whoever opened the page behind it. */}
+      <AddressesStay when={decides}>
+        <header className="min-w-0 text-cell text-muted">
+          <span className="font-semibold text-fg-soft">{isToRead ? 'For you to read' : 'Question for you'}</span>
+          {since === '' ? null : <time dateTime={question.at}> · {since}</time>}
+        </header>
+        <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
+          {agenda.title}
+        </h3>
+        {/* A result: what the ferret said stands FIRST under the title, before the sentences about it: the buttons stick to the lower edge of a phone. */}
+        {isResultOfTask ? <WorkProse docKey={`question:${id}:rest`} text={rest} /> : null}
+        <WorkProse docKey={`question:${id}:why`} text={agenda.premise} />
+        {now === '' ? null : <WorkProse docKey={`question:${id}:now`} text={now} />}
+        {question.howTo === undefined ? null : (
+          <WorkProse docKey={`question:${id}:how`} text={`What to do: ${question.howTo}`} />
+        )}
+        {onTask || agenda.links.tasks.length === 0 ? null : (
+          <WorkProse
+            docKey={`question:${id}:tasks`}
+            text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
+          />
+        )}
+        {rest === '' || isResultOfTask ? null : decides ? (
+          <ShownWhole onShown={setShown} written={rest}>
+            <WorkProse docKey={`question:${id}:rest`} text={rest} />
+          </ShownWhole>
+        ) : isToRead || isShort(rest) ? (
           <WorkProse docKey={`question:${id}:rest`} text={rest} />
-        </ShownWhole>
-      ) : isToRead || isShort(rest) ? (
-        <WorkProse docKey={`question:${id}:rest`} text={rest} />
-      ) : (
-        <details className="min-w-0">
-          <summary className="min-h-[44px] cursor-pointer content-center text-cell font-semibold text-fg-soft">
-            Read all of it
-          </summary>
-          <WorkProse docKey={`question:${id}:rest`} text={rest} />
-        </details>
-      )}
-      {!held ? null : (
-        <p className={LINE} data-question-no-yes="">
-          {elsewhere
-            ? 'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. Open the task to read it and say yes there.'
-            : 'This text is too long to read whole in this small view, so there is no yes here. Open the task to read it and say yes there.'}
-        </p>
-      )}
-      {pinned && !held && action.type === 'choice'
-        ? action.options.map(option =>
-            option.detail === undefined ? null : (
-              <p className={LINE} key={option.id}>
-                {option.label}: {option.detail}
-              </p>
-            ),
-          )
-        : null}
-      <div className={pinned ? FOOT : 'contents'} data-question-foot={pinned ? '' : undefined}>
-        {cost === '' ? null : <WorkProse docKey={`question:${id}:cost`} text={cost} />}
-        {answering === true ? (
-          <p className={LINE}>Your answer is being put in place.</p>
-        ) : held ? null : action.type === 'choice' ? (
-          <>
-            {match === undefined ? null : (
-              <label htmlFor={`${headingId}-word`} className="flex min-w-0 flex-col gap-1 text-cell text-fg-soft">
-                Type “{match.text}” to say yes
-                <input
-                  className="kt-input"
-                  data-warn-confirm=""
-                  id={`${headingId}-word`}
-                  disabled={busy !== null}
-                  onChange={event => setTyped(event.target.value)}
-                  value={typed}
-                />
-              </label>
-            )}
-            {pinned ? wordsBox : null}
-            <ul
-              aria-label="Your options"
-              className={`m-0 flex min-w-0 list-none gap-2 p-0 ${pinned ? 'flex-wrap' : 'flex-col'}`}
-            >
-              {action.options.map(option => (
-                <li className="min-w-0" key={option.id}>
-                  <Button
-                    busy={busy === option.id}
-                    className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
-                    data-warn-confirm={match?.yes === option.id ? '' : undefined}
-                    disabled={busy !== null || reading || (match?.yes === option.id && typed.trim() !== match.text)}
-                    onClick={() => pick(option.id)}
-                    type="button"
-                    variant={option.id === action.recommended ? 'primary' : 'outline'}
-                  >
-                    {option.label}
-                  </Button>
-                  {pinned || option.detail === undefined ? null : <p className={`${LINE} mt-1`}>{option.detail}</p>}
-                </li>
-              ))}
-            </ul>
-            {pinned ? null : wordsBox}
-          </>
-        ) : action.type === 'form' ? (
-          <p className={LINE}>
-            This one has several fields. Turn the Agenda on to fill it in, or tell its ferret in the chat.
-          </p>
         ) : (
-          <Button
-            busy={busy === 'got-it'}
-            className="min-h-[44px] w-full"
-            disabled={busy !== null}
-            onClick={() => send('got-it', action.type === 'later' ? { type: 'later' } : { type: 'got-it' })}
-            type="button"
-            variant="primary"
-          >
-            {action.type === 'later' ? 'Later' : 'Got it'}
-          </Button>
+          <details className="min-w-0">
+            <summary className="min-h-[44px] cursor-pointer content-center text-cell font-semibold text-fg-soft">
+              Read all of it
+            </summary>
+            <WorkProse docKey={`question:${id}:rest`} text={rest} />
+          </details>
         )}
-        {failure === null ? null : (
-          <p className="m-0 min-w-0 break-words text-cell leading-base text-err" role="alert">
-            {failure}
+        {!held ? null : (
+          <p className={LINE} data-question-no-yes="">
+            {elsewhere
+              ? 'The text of this one is read on the task’s page (a design’s pages in its Design tab), not here, so there is no yes here. Open the task to read it and say yes there.'
+              : 'This text is too long to read whole in this small view, so there is no yes here. Open the task to read it and say yes there.'}
           </p>
         )}
-      </div>
+        {pinned && !held && action.type === 'choice'
+          ? action.options.map(option =>
+              option.detail === undefined ? null : (
+                <p className={LINE} key={option.id}>
+                  {option.label}: {option.detail}
+                </p>
+              ),
+            )
+          : null}
+        <div className={pinned ? FOOT : 'contents'} data-question-foot={pinned ? '' : undefined}>
+          {cost === '' ? null : <WorkProse docKey={`question:${id}:cost`} text={cost} />}
+          {answering === true ? (
+            <p className={LINE}>Your answer is being put in place.</p>
+          ) : held ? null : action.type === 'choice' ? (
+            <>
+              {match === undefined ? null : (
+                <label htmlFor={`${headingId}-word`} className="flex min-w-0 flex-col gap-1 text-cell text-fg-soft">
+                  Type “{match.text}” to say yes
+                  <input
+                    className="kt-input"
+                    data-warn-confirm=""
+                    id={`${headingId}-word`}
+                    disabled={busy !== null}
+                    onChange={event => setTyped(event.target.value)}
+                    value={typed}
+                  />
+                </label>
+              )}
+              {pinned ? wordsBox : null}
+              <ul
+                aria-label="Your options"
+                className={`m-0 flex min-w-0 list-none gap-2 p-0 ${pinned ? 'flex-wrap' : 'flex-col'}`}
+              >
+                {action.options.map(option => (
+                  <li className="min-w-0" key={option.id}>
+                    <Button
+                      busy={busy === option.id}
+                      className={pinned ? 'min-h-[44px]' : 'min-h-[44px] w-full justify-start text-left'}
+                      data-warn-confirm={match?.yes === option.id ? '' : undefined}
+                      disabled={busy !== null || reading || (match?.yes === option.id && typed.trim() !== match.text)}
+                      onClick={() => pick(option.id)}
+                      type="button"
+                      variant={option.id === action.recommended ? 'primary' : 'outline'}
+                    >
+                      {option.label}
+                    </Button>
+                    {pinned || option.detail === undefined ? null : <p className={`${LINE} mt-1`}>{option.detail}</p>}
+                  </li>
+                ))}
+              </ul>
+              {pinned ? null : wordsBox}
+            </>
+          ) : action.type === 'form' ? (
+            <p className={LINE}>
+              This one has several fields. Turn the Agenda on to fill it in, or tell its ferret in the chat.
+            </p>
+          ) : (
+            <Button
+              busy={busy === 'got-it'}
+              className="min-h-[44px] w-full"
+              disabled={busy !== null}
+              onClick={() => send('got-it', action.type === 'later' ? { type: 'later' } : { type: 'got-it' })}
+              type="button"
+              variant="primary"
+            >
+              {action.type === 'later' ? 'Later' : 'Got it'}
+            </Button>
+          )}
+          {failure === null ? null : (
+            <p className="m-0 min-w-0 break-words text-cell leading-base text-err" role="alert">
+              {failure}
+            </p>
+          )}
+        </div>
+      </AddressesStay>
     </article>
   );
 }
