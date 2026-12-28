@@ -3,7 +3,7 @@
  * branch" to Ask me. What they write is a text or a small change, so what decides is which thing it goes to and what stands there now.
  */
 import { code, short } from './text.ts';
-import { json, type Json, many, type Make, type Reader, refuse, SHA, type Taken, text, withFlag } from './reader.ts';
+import { AT_ONCE, json, type Json, many, type Make, type Reader, refuse, SHA, type Taken, text, withFlag } from './reader.ts';
 
 const NUMBERED = /^(?:#|https:\/\/github\.com\/[^/]+\/[^/]+\/(?:pull|issues)\/)?([1-9][0-9]{0,9})\/?$/u;
 
@@ -102,7 +102,7 @@ const labelLine = (now: Json): string =>
 const labelSeen = (now: Json): readonly unknown[] => [now['id'], now['name'], now['color'], now['description']];
 
 const run =
-  (verb: string): Make =>
+  (verb: string, first: { readonly first?: string }): Make =>
   async (command, github) => {
     const job = command.value('--job');
     const [id = '', ...more] = command.words;
@@ -119,6 +119,7 @@ const run =
     const now = (await github.find(`/actions/runs/${of}`)) ?? refuse(`There is no run ${of} here.`);
     return {
       deed: `${verb} run ${of}`,
+      ...first,
       facts: [
         `- Run: ${short(text(now['name']))}, ${code(text(now['conclusion']) || text(now['status']))}, on ${code(text(now['head_branch']))} at commit ${code(text(now['head_sha']))}`,
         ...(work === undefined ? [] : [`- Only the job ${short(text(work['name']))}`]),
@@ -197,8 +198,8 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
   'issue unlock': simple(issue, 'unlock'),
   'issue pin': simple(issue, 'pin'),
   'issue unpin': simple(issue, 'unpin'),
-  'run rerun': run('repeat'),
-  'run cancel': run('stop'),
+  'run rerun': run('repeat', { first: AT_ONCE }),
+  'run cancel': run('stop', {}),
   'label create': async (command, github) => {
     const [name = '', ...more] = command.words;
     if (name === '' || more.length > 0) return refuse('Name one label.');

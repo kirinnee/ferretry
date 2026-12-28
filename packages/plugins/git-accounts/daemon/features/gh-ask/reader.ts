@@ -19,8 +19,12 @@ export type Planned = Plan | { readonly refused: string };
 /** One GET as the account, under `/repos/OWNER/REPO`. */
 export type ReadRepository = (path: string) => Promise<{ readonly status: number; readonly body: unknown }>;
 
+/** The most pages of a hundred releases that are looked through for a draft. */
+const RELEASE_PAGES = 10;
 export const UNREADABLE =
   'Ferretry could not read on GitHub what this command would change, so the person was not asked. Try again in a moment.';
+/** Said first of a workflow that runs, started or repeated. */
+export const AT_ONCE = 'It runs at once. What it publishes or costs cannot be taken back.';
 /** A plan that ends with a sentence for the ferret. */
 export class Refused extends Error {}
 export const refuse = (sentence: string): never => {
@@ -46,6 +50,17 @@ export class Reader {
     return refuse(UNREADABLE);
   }
 
+  /** Whether a draft release has this tag. `gh` takes a draft and a published release of one tag for the same, so the shown one might not be meant. */
+  async draftOf(tag: string): Promise<boolean> {
+    for (let page = 1; page <= RELEASE_PAGES; page++) {
+      const answer = await this.get(`/releases?per_page=100&page=${page}`);
+      if (answer.status !== 200 || !Array.isArray(answer.body)) return refuse(UNREADABLE);
+      if (answer.body.some(each => json(each)['draft'] === true && json(each)['tag_name'] === tag)) return true;
+      if (answer.body.length < 100) return false;
+    }
+    return refuse('This repository has too many releases to look for a draft with the same tag, so nobody was asked.');
+  }
+
   async commit(ref: string): Promise<string | undefined> {
     const found = await this.find(`/commits/${enc(ref)}`);
     if (found === undefined) return undefined;
@@ -60,18 +75,27 @@ export class Reader {
     return { branch, seenBy: visibility === 'public' ? 'everybody' : `who may see this ${visibility} repository` };
   }
 
-  /** The commit a `--target` or `--ref` names. */
-  async named(name: string): Promise<string> {
-    const plain = name.replace(/^refs\//u, '');
-    if (SHA.test(plain))
-      return (await this.commit(plain)) ?? refuse(`GitHub has no commit ${plain} in this repository.`);
-    if (/^(?:heads|tags)\//u.test(plain))
-      return (await this.commit(plain)) ?? refuse(`GitHub has no ${name} in this repository.`);
-    const branch = await this.commit(`heads/${plain}`);
-    const tag = await this.commit(`tags/${plain}`);
+  /** The commit a `--target` or `--ref` names, and that name written so that it can mean nothing else. */
+  async named(name: string): Promise<{ readonly sha: string; readonly ref: string }> {
+    if (SHA.test(name)) {
+      const sha = (await this.commit(name)) ?? refuse(`GitHub has no commit ${name} in this repository.`);
+      return { sha, ref: name };
+    }
+    // A branch may itself be called "heads/main": without "refs/" in front nobody can say which one is meant.
+    if (/^(?:heads|tags)\//u.test(name))
+      return refuse(`"${name}" can mean two things. Write refs/${name}, or the full name with refs/ in front.`);
+    if (name.startsWith('refs/')) {
+      if (!/^refs\/(?:heads|tags)\/./u.test(name)) return refuse('Name a branch or a tag.');
+      const sha =
+        (await this.commit(name.slice('refs/'.length))) ?? refuse(`GitHub has no ${name} in this repository.`);
+      return { sha, ref: name };
+    }
+    const branch = await this.commit(`heads/${name}`);
+    const tag = await this.commit(`tags/${name}`);
     if (branch !== undefined && tag !== undefined)
-      return refuse(`"${plain}" is a branch and a tag here. Write refs/heads/${plain} or refs/tags/${plain}.`);
-    return branch ?? tag ?? refuse(`GitHub has no branch or tag "${plain}" in this repository.`);
+      return refuse(`"${name}" is a branch and a tag here. Write refs/heads/${name} or refs/tags/${name}.`);
+    const sha = branch ?? tag ?? refuse(`GitHub has no branch or tag "${name}" in this repository.`);
+    return { sha, ref: `refs/${branch === undefined ? 'tags' : 'heads'}/${name}` };
   }
 }
 

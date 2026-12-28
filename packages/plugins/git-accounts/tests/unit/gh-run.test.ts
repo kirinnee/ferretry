@@ -283,7 +283,7 @@ describe('a row at Ask me on the mounted route', () => {
       const [ask] = [...store.asks.keys()];
       await store.view('agenda').answer(
         ask as never,
-        { effect: 'choose', choice: 'Allow once' },
+        { effect: 'choose', choice: 'Allow once', version: 1 },
         {
           requestId: 'y1',
           by: 'device:phone',

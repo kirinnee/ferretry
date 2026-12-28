@@ -22,7 +22,8 @@ const ACCOUNT = 'github-4242';
 const PROJECT = '00000000-0000-4000-8000-000000000001';
 const HEAD = 'a'.repeat(40);
 /** What a person's press on the question stores: it is raised as a yes-or-no, so the label they pressed, never `approve` (that hid once that no yes was heard). */
-const YES = { effect: 'choose', choice: 'Yes' } as const;
+/** As the app sends it: with the version of the words it was given to. */
+const YES = { effect: 'choose', choice: 'Yes', version: 1 } as const;
 const NO = { effect: 'choose', choice: 'No' } as const;
 const BASE_MS = Date.parse('2026-12-08T12:00:00.000Z');
 
@@ -433,7 +434,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
       const w = world();
       await w.consent.decide(target());
       const [ask] = [...w.store.asks.values()];
-      await owner(w).answer(ask!.full.id, said, { requestId: 'a1', by: 'device:phone' });
+      await owner(w).answer(ask!.full.id, { ...said, version: 1 }, { requestId: 'a1', by: 'device:phone' });
       const verdict = await w.consent.decide(target());
       expect(verdict.allowed).toBe(allowed);
       if (!verdict.allowed) expect(verdict.sentence).toContain('The owner said no to merging');
@@ -450,7 +451,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
-    await owner(w).answer(ask!.full.id, said, { requestId: 'a1', by: 'device:phone' });
+    await owner(w).answer(ask!.full.id, { ...said, version: 1 }, { requestId: 'a1', by: 'device:phone' });
     expect(await w.consent.decide(target())).toMatchObject({
       allowed: false,
       sentence: expect.stringContaining('Still waiting'),
@@ -466,7 +467,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     const w = world();
     await w.consent.decide(target());
     const [first] = [...w.store.asks.values()];
-    await owner(w).answer(first!.full.id, said, { requestId: 'a1', by: 'device:phone' });
+    await owner(w).answer(first!.full.id, { ...said, version: 1 }, { requestId: 'a1', by: 'device:phone' });
     expect(await w.consent.decide(target())).toMatchObject({
       allowed: false,
       sentence: expect.stringContaining('They said: “yes, but first fix the title”'),
@@ -514,7 +515,11 @@ describe('without a grant the owner is asked, once, for this merge', () => {
       allowed: false,
       sentence: expect.stringContaining('Still waiting'),
     });
-    await owner(w).answer(ask!.full.id, YES, { requestId: 'a1', by: 'device:phone' });
+    // The question asked back moved the version: the page reads the item again, then sends that one.
+    const answer = async (version: number, requestId: string) =>
+      await owner(w).answer(ask!.full.id, { ...YES, version }, { requestId, by: 'device:phone' });
+    await expect(answer(1, 'a0')).rejects.toMatchObject({ code: 'ask_changed' });
+    await answer(2, 'a1');
     expect(await w.consent.decide(target())).toMatchObject({
       allowed: true,
       source: { kind: 'owner-yes', ask: ask!.full.id },

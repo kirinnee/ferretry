@@ -3814,7 +3814,7 @@ repository, `secret set`, and `gh api` (the sentence names the plain command: on
 - **Nobody is asked about what is refused anyway**: folder, account, project, repository, flags and Vault values are judged first, and all of
   them again right before the send.
 - **Shown = bound = sent.** The final command is made before the question: the repository, a release's target as a full commit, a workflow's
-  branch. That list is shown whole (a long text in a tab of its own; what cannot be shown whole is refused, never cut), and the yes is bound
+  branch by its full name (`refs/heads/…`; `heads/…` alone can mean two things and is refused). A release is refused while a draft has the same tag. That list is shown whole (a long text in a tab of its own; what cannot be shown whole is refused, never cut), and the yes is bound
   to its hash together with what GitHub had then: the commit of the branch or tag, the release and its files, the value and time of a
   variable, the label, the issue. It is read again right before the send; a difference is a new question. What a ferret wrote, and every name
   from GitHub, stands in code it cannot close, with unseen signs written out.

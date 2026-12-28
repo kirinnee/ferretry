@@ -5,6 +5,7 @@
  */
 import { EVERYDAY, numberIn } from './everyday.ts';
 import {
+  AT_ONCE,
   enc,
   json,
   type Make,
@@ -26,12 +27,12 @@ export type { Plan } from './reader.ts';
 
 const GONE = { first: 'This cannot be undone.', final: true } as const;
 
-/** Where a tag stands, or would be made. GitHub ignores the target of a tag that exists, so then the tag's own commit is what counts. */
+/** Where a tag stands, or would be made. GitHub ignores the target of a tag that exists; its own commit is sent all the same, should it go meanwhile. */
 async function tagPlan(tag: string, target: string, github: Reader) {
   const there = await github.commit(`tags/${tag}`);
   if (there !== undefined)
     return { sha: there, there: true, line: `- Tag: ${code(tag)}, which stands at commit ${code(there)}` };
-  const sha = await github.named(target);
+  const { sha } = await github.named(target);
   const from = SHA.test(target) ? '' : ` (${code(target)})`;
   return { sha, there: false, line: `- New tag: ${code(tag)} at commit ${code(sha)}${from}` };
 }
@@ -42,6 +43,10 @@ async function release(tag: string, github: Reader) {
     (await github.find(`/releases/tags/${enc(tag)}`)) ??
     refuse(
       `GitHub has no published release with the tag "${tag}" here (a draft is not found by its tag), so nobody was asked.`,
+    );
+  if (await github.draftOf(tag))
+    return refuse(
+      `A draft release has the tag "${tag}" too, so nobody can say which one the command would change. Give the draft another tag first.`,
     );
   const assets = many(found['assets']).map(json);
   return {
@@ -81,11 +86,9 @@ const PLANS: Readonly<Record<string, Make>> = {
   'workflow run': async (command, github) => {
     const [name = ''] = command.words;
     const { branch } = await github.repository();
-    const ref = command.value('--ref') ?? branch;
     const flow = await workflow(name, github);
-    const sha = await github.named(ref);
-    if (SHA.test(ref.replace(/^refs\//u, '')))
-      return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
+    const { sha, ref } = await github.named(command.value('--ref') ?? branch);
+    if (SHA.test(ref)) return refuse('GitHub starts a workflow on a branch or a tag, not on a commit.');
     const versions = await Promise.all(
       [sha, branch].map(async at =>
         text((await github.find(`/contents/${enc(flow.path)}?ref=${encodeURIComponent(at)}`))?.['sha']),
@@ -94,7 +97,7 @@ const PLANS: Readonly<Record<string, Make>> = {
     return {
       argv: withFlag(command, '--ref', ref),
       deed: `start workflow ${name}`,
-      first: 'It runs at once. What it publishes or costs cannot be taken back.',
+      first: AT_ONCE,
       facts: [
         flow.line,
         `- Runs on ${code(ref)}, now at commit ${code(sha)}`,
@@ -126,7 +129,7 @@ const PLANS: Readonly<Record<string, Make>> = {
     const { branch, seenBy } = await github.repository();
     const at = await tagPlan(tag, command.value('--target') ?? branch, github);
     return {
-      argv: at.there ? command.argv : withFlag(command, '--target', at.sha),
+      argv: withFlag(command, '--target', at.sha),
       deed: `make release ${tag}`,
       ...(command.has('--draft')
         ? { first: 'A draft: only who may write here sees it.' }
@@ -145,12 +148,12 @@ const PLANS: Readonly<Record<string, Make>> = {
     const target = command.value('--target');
     const next = command.value('--tag');
     const moved = next === undefined || next === tag ? undefined : await tagPlan(next, target ?? now.target, github);
-    const sha = target === undefined ? undefined : await github.named(target);
-    const pinned = moved === undefined ? sha : moved.there ? undefined : moved.sha;
+    const sha = target === undefined ? undefined : (await github.named(target)).sha;
+    const pinned = moved === undefined ? sha : moved.sha;
     return {
       argv: pinned === undefined ? command.argv : withFlag(command, '--target', pinned),
       deed: `change release ${tag}`,
-      first: `Seen by ${seenBy}.`,
+      first: command.has('--draft') ? 'It is hidden: only who may write here sees it.' : `Seen by ${seenBy}.`,
       facts: [now.line, ...(moved === undefined ? [] : [moved.line])],
       seen: [now.seen, moved?.sha ?? null, sha ?? null, seenBy],
     };

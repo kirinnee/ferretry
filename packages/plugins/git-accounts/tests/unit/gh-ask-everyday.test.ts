@@ -165,7 +165,10 @@ const COMMANDS: readonly (readonly [readonly string[], readonly string[], string
     ['run', 'rerun', '900', '--failed'],
     ['run', 'rerun', ...R, '900', '--failed'],
     'repeat run 900',
-    [`Run: \`Tests\`, \`failure\`, on \`bench\` at commit \`${NEXT}\``],
+    [
+      '**It runs at once. What it publishes or costs cannot be taken back.**',
+      `Run: \`Tests\`, \`failure\`, on \`bench\` at commit \`${NEXT}\``,
+    ],
   ],
   [['run', 'rerun', '-j', '77'], ['run', 'rerun', ...R, '-j', '77'], 'repeat run 900', ['Only the job `unit`']],
   [['run', 'cancel', '901'], ['run', 'cancel', ...R, '901'], 'stop run 901', ['`queued`']],
@@ -227,6 +230,7 @@ describe('an everyday command at Ask me', () => {
       ['pr', 'close', '41'],
       ['issue', 'reopen', '12'],
       ['issue', 'pin', '12'],
+      ['run', 'cancel', '901'],
     ])
       expect(await first(argv), argv.join(' ')).toStartWith('Allow once lets only this one command through');
   });
