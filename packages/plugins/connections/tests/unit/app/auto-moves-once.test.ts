@@ -10,6 +10,7 @@ import { FELL_AGAIN_MS, LOOK_AGAIN_MS, SETTLE_MS } from '../../../app/carriers/a
 import { KEEPALIVE_INTERVAL_MS } from '../../../app/carriers/carrier-socket.ts';
 import { BETTER_WAY_ANSWERS_MS, STRAGGLERS_MS } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
+import { cryptoSteps } from '../../support/crypto-steps.ts';
 import { carriedOver, rig } from '../../support/router-rig.ts';
 import { PEER_HOST, scriptedDialer } from '../../support/scripted-dialer.ts';
 
@@ -19,9 +20,9 @@ const RELAY_HOST = new URL(RELAY).host;
 const TUNNEL = { kind: 'tunnel', url: 'https://k3x9.tunnels.example.com' };
 const TUNNEL_HOST = new URL(TUNNEL.url).host;
 
-const settle = async (): Promise<void> => {
-  for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 2));
-};
+/** Until nothing is sealed, opened or signed any more, at both ends: never a time, which a busy computer needs more of. */
+const quiet = cryptoSteps();
+const settle = (): Promise<void> => quiet(12);
 
 /** A page under Auto on a machine that only the relay reaches at first; the peer-to-peer path is there unless `peer` says no. */
 async function page(

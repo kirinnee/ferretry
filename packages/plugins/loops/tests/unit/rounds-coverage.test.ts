@@ -12,7 +12,7 @@ import {
   wakeAdapter,
 } from '../../daemon/lib/rounds/adapters.ts';
 import { builderPrompt, fixerPrompt, reviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
-import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
+import { buildRunVerbs } from '../../../rounds/cli/lib/run-commands.ts';
 import type { CommandResult, RoundCommands } from '../../daemon/lib/rounds/ports.ts';
 import { HEAD_A, SPEC, digestOf, facts, pr } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';

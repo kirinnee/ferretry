@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import { buildWatchVerbs, parseRuleFlag, printable } from '../../cli/lib/watch-commands.ts';
-import { heldTask } from './app/ask-cards-rig.ts';
+import { heldTask, watchRow } from './app/ask-cards-rig.ts';
 
 function rig(answer: unknown = {}) {
   const sent: {
@@ -237,6 +237,22 @@ describe('fy watch show, stop: the rest of the verbs', () => {
       init: { params: { task: 'F2' }, body: {}, headers: { 'x-fy-request-id': expect.any(String) } },
     });
     expect(r.out.join('')).toContain('F2  active  approved');
+  });
+
+  test('heard sends the heard route for the task and says what it did, in one line; --json prints the row', async () => {
+    const row = watchRow();
+    const r = rig(row);
+    expect(await r.run('watch heard', ['&F1'])).toBe(0);
+    expect(r.sent[0]?.route).toBe('POST /v1/watches/:task/heard');
+    expect(r.sent[0]?.init.params).toEqual({ task: 'F1' });
+    expect(r.sent[0]?.init.headers?.['x-fy-request-id']).toBeDefined();
+    expect(r.out.join('')).toBe(
+      `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
+    );
+    await r.run('watch heard', ['F1'], { json: true });
+    expect(JSON.parse(r.out.at(-1) ?? '')).toEqual(row);
+    expect(await r.run('watch heard', [])).toBe(2);
+    expect(r.sent).toHaveLength(2);
   });
 
   test('stop and show without a task are usage errors and send nothing', async () => {
