@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, type Mounted } from '@ferretry/app/testing';
-import { rightQuestionKind, RightQuestionCard } from '../../../app/features/requests/right-question-kind.tsx';
+import { RightQuestionCard, rightQuestionKind, unfenced } from '../../../app/features/requests/right-question-kind.tsx';
 import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import type { AskFull } from '../../../contract/index.ts';
 
@@ -365,6 +365,29 @@ describe('the words are drawn as words', () => {
     expect(box.querySelector('strong')?.textContent).toBe('The command is long.');
     expect(box.querySelector('[data-right-question-tab="The command"] pre')?.textContent).toBe(
       'gh pr close 12 --comment "**done**"',
+    );
+  });
+});
+
+describe('a tab that carries its own fence', () => {
+  it('shows the command without the three back-ticks above and below it; any other text stays as written', async () => {
+    expect(unfenced('```sh\ngh pr close 12\n```')).toBe('gh pr close 12');
+    expect(unfenced('```\na\nb\n```')).toBe('a\nb');
+    expect(unfenced('gh pr close 12')).toBe('gh pr close 12');
+    // Only the outer pair goes: a fence inside the command is part of what is run.
+    expect(unfenced('```\necho "```"\n```')).toBe('echo "```"');
+    expect(unfenced('```sh\nno closing line')).toBe('```sh\nno closing line');
+    mounted = await mount(
+      <RightQuestionCard
+        ask={WHOLE.A4 as AskFull}
+        give={async () => 'sent'}
+        onDone={never}
+        onRefresh={never}
+        tabs={[{ name: 'The command', body: '```sh\ngh pr close 12\n```' }]}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-right-question-tab="The command"] pre')?.textContent).toBe(
+      'gh pr close 12',
     );
   });
 });

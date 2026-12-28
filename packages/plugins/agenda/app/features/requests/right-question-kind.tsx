@@ -61,6 +61,19 @@ export const TEXT_UNREAD_WORDS = 'The whole text could not be read. Try again.';
 /** A tab that only tells more about the question stays folded; every other tab holds what is allowed and stands open, inside the text. */
 const isMoreTab = (tab: AskTabText): boolean => /^more\b/iu.test(tab.name.trim());
 
+/**
+ * A tab's text carries its own fence (three back-ticks above and below the command): for the eye only that first and last line go, so the
+ * command stands as written. A text without both lines is shown as it is.
+ */
+export const unfenced = (body: string): string => {
+  const lines = body.split('\n');
+  const first = lines[0] ?? '';
+  const last = lines[lines.length - 1] ?? '';
+  return lines.length >= 2 && /^\s*```/u.test(first) && /^\s*```\s*$/u.test(last)
+    ? lines.slice(1, -1).join('\n')
+    : body;
+};
+
 /** What a person must have seen before a yes: the words, then every tab that holds what is allowed (More about this may stay folded). */
 export const allowedText = (ask: AskFull, tabs: readonly AskTabText[]): string =>
   [ask.why, ...tabs.filter(tab => !isMoreTab(tab)).map(tab => `${tab.name}\n${tab.body}`)].join('\n\n');
@@ -90,7 +103,7 @@ function Words({
               <section className="min-w-0" data-right-question-tab={tab.name} key={tab.name}>
                 <h4 className="m-0 text-cell text-muted">{tab.name}</h4>
                 <pre className="m-0 mt-1 min-w-0 whitespace-pre-wrap break-words font-mono text-cell text-fg-soft">
-                  {tab.body}
+                  {unfenced(tab.body)}
                 </pre>
               </section>
             ))}
