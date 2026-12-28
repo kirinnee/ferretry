@@ -315,6 +315,15 @@ describe('an item on the ask page', () => {
     expect(headings(long.root, 'What I need from you')).toBe(0);
   });
 
+  it('a Got it with a need of its own says its words once, over its button, under "For you to know"', async () => {
+    const { root } = await open(
+      agendaOf(choicePage({ type: 'got-it', need: 'Check the lamp before Friday.', tabs: [] }), { type: 'got-it' }),
+    );
+    expect(root.textContent?.split('Check the lamp before Friday.').length).toBe(2);
+    expect(root.querySelectorAll('[data-ask-know]')).toHaveLength(1);
+    expect(headings(root, 'What I need from you')).toBe(0);
+  });
+
   it('draws no about and no where for the parts the item leaves out', async () => {
     const { root } = await open(agendaOf(todoPage({ leftOut: ['about', 'where'] })));
     expect(root.textContent).not.toContain('The garden needs two chores.');

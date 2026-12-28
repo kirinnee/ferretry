@@ -2210,11 +2210,11 @@ and items and are not kept twice. A ferret writes it down so that it is read aga
   the id; no hook removes the file when a ferret is purged (the file is small and `0600`); a program on this computer that holds the owner's token
   can write as `owner`, as it can on every page today; text the owner PASTED into a message counts as the owner's words (the daemon cannot tell it from typing); "Remove, and forget the words" is not built. The secret check is built: a rule whose words the vault's redaction would mask, or whose check fails, is refused with the same sentence.
 
-## The cards of an item are short, and the answers stand under them
+## The boxes of an item are short, and the answers stand under them
 
-- **No ask, no card.** "What I need from you" is drawn only with words of an ask that are not the title again; it is never filled from the title (`saidOnce` in `lib/ask-view.ts`). An item that only tells something (a Got it, a notice) says so in one small line, "For you to know", over its button.
-- **The label stands above its words, at every width**, as one quiet line; the words have the whole width. There is no label column at 1280. A card is about half the height it was.
-- **Short top cards.** A named card shows two lines at 1280 and three at 390; more opens with "More", and nothing is cut without it (`ask-section.tsx`, `data-top`).
-- **The answers stand under the last top card, in the whole width.** The need is drawn in two places (`AskNeed` with `part`): its card, with the ask in a few words and "3 questions below" (a press jumps to them), and its answers: the options, the buttons, a form. Never a field, a list or a button inside a top card.
+- **No ask, no box.** "What I need from you" is drawn only with words of an ask that are not the title again; it is never filled from the title (`saidOnce` in `lib/ask-view.ts`). An item that only tells something (a Got it, a notice) says so in one small line, "For you to know", over its button.
+- **The label stands above its words, at every width**, as one quiet line; the words have the whole width. There is no label column at 1280. A box is about half the height it was.
+- **Short top boxes.** A named box shows two lines at 1280 and three at 390; more opens with "More", and nothing is cut without it (`ask-section.tsx`, `data-top`).
+- **The answers stand under the last top box, in the whole width.** The need is drawn in two places (`AskNeed` with `part`): its box, with the ask in a few words and "3 questions below" (a press jumps to them), and its answers: the options, the buttons, a form. Never a field, a list or a button inside a top box.
 - **Every part may be null** (`nullsAsWords` in `contract/v2/item-page.ts`): `null` is the word `not-needed` for about, where, need and tabs, no part for basis and context, and "Nothing follows." for after (which stays stored as words, so an older reader still reads it). A null part is not drawn.
-- **An ask that only says the title again** comes back to the ferret once with one sentence; sent again it goes through without that part (`daemon/lib/topics/need-title.ts`). The memory of "once" is the daemon's own; a restart forgets it.
+- **An ask that only says the title again draws no box.** The page alone decides it (`saidOnce` in `app/lib/ask-view.ts`): a need equal to the title, or only a start of it, is no ask; a need that begins like the title and says more is drawn whole. The daemon refuses nothing and leaves nothing out of what a ferret wrote.

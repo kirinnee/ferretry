@@ -1347,6 +1347,8 @@ export function AskPage({
         after={itemAnswers ? undefined : after}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={shown.type === 'notice' || itemPage?.type === 'got-it'}
+        // A Got it's own words (the need that says more than the title) stand once, over its button.
+        knowWords={shown.type === 'notice' || itemPage?.type === 'got-it' ? once.need : undefined}
         // No words of an ask (never the title again, never made up): no card; the answers stand by themselves.
         hasAsk={once.need !== undefined || factsInside || owned}
         afterInside={program}

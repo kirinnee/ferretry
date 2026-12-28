@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
-import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
+import { agentIn, jsonBody, routeDispatcher } from '../routes/support.ts';
 
-/** An ask that only says the title comes back once; the second time it goes through without that part. */
+/** Every part of an item may be null; the daemon refuses nothing for an ask that says the title again and leaves nothing out of what a ferret wrote. */
 const NOW = () => new Date().toISOString();
 let rig: AsksRig;
 let topics: TopicsService;
@@ -51,28 +51,16 @@ const add = async (item: object, who: object = agentIn('need-lead')) =>
     body: JSON.stringify({ item, newItem: { reason: 'fixture' } }),
   });
 
-describe('an ask that only says the title', () => {
-  test('goes back once with one sentence, then goes through without the ask', async () => {
+describe('every part may be null', () => {
+  test('an ask that says the title again is written as it stands', async () => {
     const item = choice('Pick the colour of the new gate', 'Pick the colour of the new gate.');
-    const back = await add(item);
-    expect(back.status).toBe(400);
-    expect((jsonBody(back) as { error: string }).error).toStartWith('need says what the title says');
     const through = await add(item);
     expect(through.status).toBe(200);
     const { id } = jsonBody(through) as { id: string };
     const read = await topics.readAgenda(id as never, { existing: false });
-    expect(read?.page?.leftOut).toContain('need');
+    expect(read?.page?.leftOut ?? []).not.toContain('need');
   });
 
-  test('an ask of its own, and the owner, are never held', async () => {
-    const own = choice('Pick the colour of the other gate', 'Green or grey? The painter comes on Monday.');
-    expect((await add(own)).status).toBe(200);
-    const owners = choice('Pick the colour of the third gate', 'Pick the colour of the third gate');
-    expect((await add(owners, human)).status).toBe(200);
-  });
-});
-
-describe('every part may be null', () => {
   test('null is the word not-needed (about, where, need, tabs), no part (basis, context) and nothing follows (after)', async () => {
     const item = {
       ...choice('Pick the colour of the fourth gate', 'Green or grey? The painter comes on Monday.'),
