@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { ensureDom, forgetDeviceBusy, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { holdDeviceBusy } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useState } from 'react';
@@ -23,6 +23,7 @@ const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const CHAT = `${daemonHomeHref(DAEMON)}/agenda`;
 let mounted: Mounted | null = null;
 beforeEach(() => {
+  forgetDeviceBusy();
   resetSpoken();
   goTo(CHAT);
 });
