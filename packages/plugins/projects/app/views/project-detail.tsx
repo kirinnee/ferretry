@@ -26,6 +26,7 @@ import { ProjectNotices } from '../features/project-page/project-notices.tsx';
 import { ProjectGear, ProjectTabList, ProjectTabPanel } from '../features/project-page/project-tabs.tsx';
 import { useFerretRoster } from '../features/project-page/roster-store.ts';
 import { type ProjectTab, settingsCardHref, tabHref } from '../features/project-page/tabs-model.ts';
+import { useTabOpensAtTop } from '../features/project-page/use-tab-opens-at-top.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { projectsStoreFor } from './context.ts';
 
@@ -58,6 +59,8 @@ function ProjectDetailView({
    * board".
    */
   const offered = useOfferedTabs(daemon);
+  const page = useRef<HTMLElement>(null);
+  useTabOpensAtTop(page, offered.selected);
   // The roster is read when a tab that needs it opens (Ferrets, or Files for its link into a ferret), never for the others.
   const read = useFerretRoster(client, ['ferrets', 'files', 'overview'].includes(offered.selected));
   const reading: FerretsPhase =
@@ -104,6 +107,7 @@ function ProjectDetailView({
     <main
       className="grid h-full min-h-0 content-start gap-sm overflow-y-auto p-0 pb-3 md:p-panel"
       data-project-detail={project.id}
+      ref={page}
     >
       <ProjectHeader
         client={client}
