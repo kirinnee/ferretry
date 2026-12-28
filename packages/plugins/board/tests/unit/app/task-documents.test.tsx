@@ -1,0 +1,141 @@
+/** The documents of a task, made from what it holds, and the one view that draws them. Every word is invented. */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { specBytes } from '../../../contract/index.ts';
+import { discoveryText, plansText, resultText } from '../../../app/lib/task-documents.ts';
+import { WorkDocument } from '../../../app/views/detail/work-document.tsx';
+import { boardTask } from './board-support.ts';
+import { CREATED, specTask, TRIAGE } from './work-detail-support.ts';
+
+ensureDom();
+let view: Mounted | null = null;
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+});
+
+const withSpec = (markdown: string) => specTask({}, { spec: { version: 1, bytes: specBytes(markdown), markdown } });
+const finding = (discovery: unknown) =>
+  boardTask('F1', { work: { kind: 'make', stage: 'spec', triage: TRIAGE, discovery } });
+const note = (seq: number, text: string) => ({ seq, at: CREATED.at, actor: CREATED.actor, type: 'note', text });
+
+describe('the plans', () => {
+  it('are the parts a spec splits into, with the tasks made from them; work in one piece has none', () => {
+    const task = withSpec(
+      '# Kettle\n\n## Goal\n\nHot water.\n\n## Plans\n\n- the lid\n- the handle\n\n## Risk\n\nNone.\n',
+    );
+    expect(plansText(task, [])).toBe('## The parts\n\n- the lid\n- the handle\n');
+    expect(plansText(task, [{ task: { id: 'F2', title: 'The lid' }, laneName: 'Doing' }])).toContain(
+      '## The tasks made from them\n\n- &F2 The lid · Doing\n',
+    );
+    expect(plansText(withSpec('# Kettle\n\n## Goal\n\nHot water.\n'), [])).toBeNull();
+    expect(plansText(boardTask('F1'), [])).toBeNull();
+  });
+});
+
+describe('the discovery', () => {
+  it('says how it ended, what it settled and what is still open', () => {
+    const text = discoveryText(
+      finding({
+        outcome: { outcome: 'clear' },
+        assumptions: [
+          { text: 'water is there', blocking: true, status: 'settled' },
+          { text: 'the lid fits', blocking: true, status: 'open' },
+          { text: 'blue is liked', blocking: false, status: 'open' },
+        ],
+      }),
+    );
+    expect(text).toContain('## How it ended\n\nClear: everything that had to be known is known.');
+    expect(text).toContain('## What was looked into\n\n- what is there today');
+    expect(text).toContain('## Settled\n\n- water is there');
+    expect(text).toContain('## Still open\n\n- the lid fits (the work waits for this)\n- blue is liked');
+  });
+
+  it('says what was learned and what can be done next when there was no clear answer, which tasks it was split into, and that it still runs', () => {
+    const unclear = discoveryText(
+      finding({
+        outcome: { outcome: 'inconclusive', learned: 'Two kettles are alike.', options: ['widen-bound', 'park'] },
+        assumptions: [],
+      }),
+    );
+    expect(unclear).toContain('It ended without a clear answer.');
+    expect(unclear).toContain('## What was learned\n\nTwo kettles are alike.');
+    expect(unclear).toContain('- look longer or wider\n- put it aside for now');
+    expect(discoveryText(finding({ outcome: { outcome: 'fanned-out', children: ['F7'] }, assumptions: [] }))).toContain(
+      '- &F7',
+    );
+    expect(discoveryText(finding({ outcome: null, assumptions: [] }))).toContain('It is still running.');
+    expect(discoveryText(boardTask('F1'))).toBeNull();
+  });
+});
+
+describe('the result', () => {
+  const progress = { now: '', doneSoFar: 'The lid is on.', next: '' };
+  it('is what the ferret finished with, the newest time, then what its status says was done', () => {
+    const task = boardTask('F1', {
+      progress,
+      work: { kind: 'make', stage: 'done' },
+      history: [CREATED, note(2, 'done: a first try'), note(3, 'done: It boils in a minute.'), note(4, 'a later word')],
+    });
+    expect(resultText(task)).toBe('## What came out\n\nIt boils in a minute.\n\n## What was done\n\nThe lid is on.\n');
+  });
+
+  it('is not there while the task is at work, and never says the same words twice', () => {
+    expect(resultText(boardTask('F1', { progress }))).toBeNull();
+    const same = boardTask('F1', {
+      progress,
+      work: { kind: 'make', stage: 'built' },
+      history: [CREATED, note(2, 'done: The lid is on.')],
+    });
+    expect(resultText(same)).toBe('## What came out\n\nThe lid is on.\n');
+  });
+});
+
+describe('the document view', () => {
+  const pages = [
+    { id: 'why', title: 'Why', markdown: 'Because of tea.' },
+    { id: 'look', title: 'How it looks', group: 'Pages', mark: 'new', markdown: 'It is blue.' },
+    { id: 'late', title: 'Later', group: 'Pages' },
+  ] as const;
+
+  it('draws one page as its text, with no list, no version line and no place for buttons it was not given', async () => {
+    view = await mount(<WorkDocument pages={[pages[0]]} state={null} task="F1" version={null} />);
+    const root = view.container;
+    expect(root.textContent).toBe('Because of tea.');
+    expect(root.querySelector('nav, .fy-work-state, .fy-work-doc__actions')).toBeNull();
+  });
+
+  it('lists several pages in their groups, opens and closes the list, says which page is shown and which is still read', async () => {
+    const opened: string[] = [];
+    const draw = (page?: string) => (
+      <WorkDocument
+        actions={<button type="button">Yes</button>}
+        onPage={id => opened.push(id)}
+        pages={pages}
+        state="waits"
+        stateText="waiting for your yes"
+        task="F1"
+        version={4}
+        {...(page === undefined ? {} : { page })}
+      />
+    );
+    view = await mount(draw());
+    const root = view.container;
+    expect(root.querySelector('.fy-work-state')?.textContent).toBe('version 4 of &F1: waiting for your yes');
+    expect(root.querySelector('.fy-work-doc__actions')?.textContent).toBe('Yes');
+    expect(root.querySelector('.fy-work-doc__group-name')?.textContent).toBe('Pages');
+    expect(root.querySelector('.fy-work-doc__mark')?.textContent).toBe('new');
+    const here = must(root.querySelector<HTMLButtonElement>('.fy-work-doc__here'), 'the row that opens the list');
+    expect([here.textContent, here.getAttribute('aria-expanded')]).toEqual(['Why', 'false']);
+    await interact(() => here.click());
+    expect(here.getAttribute('aria-expanded')).toBe('true');
+    const look = [...root.querySelectorAll<HTMLButtonElement>('.fy-work-doc__page')][1];
+    await interact(() => look?.click());
+    expect([opened, here.getAttribute('aria-expanded')]).toEqual([['look'], 'false']);
+    await view.render(draw('look'));
+    expect(root.querySelector('.fy-work-doc__text')?.textContent).toBe('It is blue.');
+    expect(root.querySelector('[aria-current="page"]')?.textContent).toContain('How it looks');
+    await view.render(draw('late'));
+    expect(root.querySelector('.fy-work-doc__text')?.textContent).toBe('Reading Later…');
+  });
+});

@@ -51,9 +51,16 @@
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: calc(var(--space-unit) * 4);
+  gap: calc(var(--space-unit) * 3);
   padding: var(--gap-md) var(--gap-md) var(--gap-md);
   overflow-y: auto;
+  container: task-page / inline-size;
+}
+/* A page of its own is as wide as a text is read well, with room for the list of a document's pages beside it. */
+.fy-board-detail[data-mode='page'] .fy-board-detail__content {
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
 }
 .fy-board-detail__empty {
   margin: 0;
@@ -108,6 +115,21 @@
   flex: none;
   align-items: center;
   gap: var(--gap-xs);
+}
+/* Beside a chat and on a phone the two are their signs, on the title's own line: the tabs then stand on the first screen. */
+@container task-page (max-width: 639.98px) {
+  .fy-board-detail__headline {
+    flex-wrap: nowrap;
+  }
+  .fy-board-detail__title {
+    flex: 1 1 0;
+  }
+  .fy-board-detail__tools {
+    gap: 0;
+  }
+  .fy-board-detail__tool-word {
+    display: none;
+  }
 }
 .fy-board-detail__meta {
   display: flex;

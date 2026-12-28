@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { TaskView } from '../../../contract/index.ts';
 import {
+  AskOrigin,
   AskSection,
   Avatar,
   ChildrenList,
   DependencyChips,
-  DependsLine,
   DetailSection,
   HistorySection,
   HowToTest,
@@ -119,10 +119,26 @@ describe('HowToTest', () => {
   });
 });
 
+/** The ask as the page draws it: who said it, then the words. */
+const Ask = ({
+  names: who,
+  onOpenSession = () => undefined,
+  task,
+}: {
+  readonly names: (id: string) => string;
+  readonly onOpenSession?: (id: string) => void;
+  readonly task: TaskView;
+}) => (
+  <>
+    <AskOrigin names={who} now={NOW} onOpenSession={onOpenSession} task={task} />
+    <AskSection names={who} task={task} />
+  </>
+);
+
 describe('S-0033 AskSection', () => {
   it('quotes the ask and where it was said, without a clarification list when there are none', async () => {
     const task = boardTask('F1', { ask: { text: 'Ship the board', source: 'chat' } });
-    const root = await show(<AskSection names={names} now={NOW} onOpenSession={() => undefined} task={task} />);
+    const root = await show(<Ask names={names} task={task} />);
     expect(root.querySelector('blockquote')?.textContent).toBe('Ship the board');
     expect(text(root, '[data-kind="ask-origin"]')).toMatch(/^from Denisha via chat · \d+/u);
     expect(root.querySelector('ul')).toBeNull();
@@ -130,7 +146,7 @@ describe('S-0033 AskSection', () => {
 
   it('draws the ask and nothing that asks from it: no form, field or answer button', async () => {
     const task = boardTask('F1', { ask: { text: 'Ship the board', source: 'chat' } });
-    const root = await show(<AskSection names={names} now={NOW} onOpenSession={() => undefined} task={task} />);
+    const root = await show(<Ask names={names} task={task} />);
     expect(root.querySelector('form, input, textarea, button')).toBeNull();
   });
 
@@ -140,9 +156,7 @@ describe('S-0033 AskSection', () => {
       createdBy: { kind: 'owner' },
       ask: { text: 'Ship the board', source: 'session:mvuc7tsf-0c3d50df' },
     });
-    const root = await show(
-      <AskSection names={() => 'denisha'} now={NOW} onOpenSession={id => void opened.push(id)} task={task} />,
-    );
+    const root = await show(<Ask names={() => 'denisha'} onOpenSession={id => void opened.push(id)} task={task} />);
     expect(text(root, '[data-kind="ask-origin"]')).toMatch(/^from you · \d+\w* · denisha's chat$/u);
     await interact(() =>
       (must(root.querySelector('[data-kind="ask-origin"] button'), 'the chat link') as HTMLElement).click(),
@@ -155,7 +169,7 @@ describe('S-0033 AskSection', () => {
       ...boardTask('F1', { createdBy: { kind: 'owner' }, ask: { text: 'Ship the board', source: 'owner (board)' } }),
       createdAt: 'never' as TaskView['createdAt'],
     };
-    const root = await show(<AskSection names={names} now={NOW} onOpenSession={() => undefined} task={task} />);
+    const root = await show(<Ask names={names} task={task} />);
     expect(text(root, '[data-kind="ask-origin"]')).toBe('from you');
   });
 
@@ -178,7 +192,7 @@ describe('S-0033 AskSection', () => {
         },
       ],
     });
-    const root = await show(<AskSection names={names} now={NOW} onOpenSession={() => undefined} task={task} />);
+    const root = await show(<Ask names={names} task={task} />);
     const lines = [...root.querySelectorAll('li')].map(item => item.textContent);
     expect(lines).toEqual([
       'Clarified by you: Only on phones',
@@ -191,7 +205,7 @@ describe('S-0033 AskSection', () => {
 describe('S-0033 AskSection quote', () => {
   it('drops the raw note a ferret left in front of the words', async () => {
     const task = boardTask('F1', { ask: { text: '(sada, found live) Fix the login', source: 'chat' } });
-    const root = await show(<AskSection names={names} now={NOW} onOpenSession={() => undefined} task={task} />);
+    const root = await show(<Ask names={names} task={task} />);
     expect(root.querySelector('blockquote')?.textContent).toBe('Fix the login');
   });
 });
@@ -290,25 +304,6 @@ describe('DependencyChips', () => {
     await view?.render(<DependencyChips onOpen={() => undefined} task={waiting} />);
     expect(root.querySelector('.fy-board-chip__x')).toBeNull();
     expect(root.querySelector('[aria-label="Blocks"]')).toBeNull();
-  });
-});
-
-describe('DependsLine', () => {
-  const line = (task: TaskView) => <DependsLine onOpen={() => undefined} task={task} />;
-
-  it('says "Nothing." and offers no way to add a dependency', async () => {
-    const root = await show(line(boardTask('F1')));
-    expect(root.textContent).toBe('Nothing.');
-    expect(root.querySelector('button, form, input, [data-action="add-dependency"]')).toBeNull();
-  });
-
-  it('draws the chips of what it already waits for, and still no way to add or stop one', async () => {
-    const waiting = boardTask('F1', { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
-    const root = await show(line(waiting));
-    expect(root.textContent).not.toContain('Nothing.');
-    expect(root.querySelector('.fy-board-chip')).not.toBeNull();
-    expect(root.querySelector('form, input, [data-action="add-dependency"], .fy-board-chip__x')).toBeNull();
-    expect(root.textContent).not.toContain('Add dependency');
   });
 });
 

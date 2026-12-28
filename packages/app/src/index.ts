@@ -241,6 +241,7 @@ export {
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
 export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
+export { useVisitState } from './shell/visit-memory.ts';
 export { hasSidePanelListener, requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
 export { SidePaneToggle } from './shell/side-pane-toggle.tsx';
@@ -482,6 +483,7 @@ export {
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
 export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { type LiveOnPage, ShownWhole } from './prose/shown-whole.tsx';
 export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
 export { type ChangeBlock, type ChangeSegment, changeSegments } from './prose/change-segments.ts';
 export { ChangesSince } from './prose/changes-since.tsx';
