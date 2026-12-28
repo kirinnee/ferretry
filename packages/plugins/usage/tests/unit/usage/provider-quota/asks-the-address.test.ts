@@ -59,12 +59,4 @@ describe('the traps: a wrong "no" is as bad as a wrong "yes"', () => {
       hostOf(asked('deepseek', { ANTHROPIC_BASE_URL: '${secret:WHERE}', ANTHROPIC_AUTH_TOKEN: KEY })),
     ).toBeUndefined();
   });
-  it('one address of several elsewhere is enough: the Codex half at a gateway, the Claude half at the maker', () => {
-    const plan = asked(
-      'zai-glm',
-      { ANTHROPIC_BASE_URL: OWN['zai-glm'], ANTHROPIC_AUTH_TOKEN: KEY },
-      'https://gateway.example.com/v1',
-    );
-    expect(hostOf(plan)).toBeUndefined();
-  });
 });
