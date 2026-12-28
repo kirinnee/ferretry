@@ -6,10 +6,10 @@
  * source are fixed here, in code. A preset file of this machine's own can therefore only pick one of
  * these, never name an address. The key still only goes where it belongs:
  *
- * - **to the login's own provider.** The endpoint's host must be a host the login already sends to
- *   (its base URL, its Codex provider), or share that host's parent domain (`www.minimax.io` beside
- *   `api.minimax.io`), unless the preset is a built-in one, whose pairing of source and key Ferretry
- *   ships and vouches for. A machine preset that pointed an OpenAI key at DeepSeek's balance is refused.
+ * - **to the login's own provider.** EVERY address the login holds (its base URLs, its Codex provider)
+ *   must be at the endpoint's host or share its parent domain (`www.minimax.io` beside
+ *   `api.minimax.io`), or be the maker's own for a built-in preset, whose pairing of source and key
+ *   Ferretry ships and vouches for (`keyMayGoTo` in Logins' contract). A machine preset that pointed an OpenAI key at DeepSeek's balance is refused.
  * - **as one whole `${secret:NAME}`.** The value is put on the request by the Vault's `authorizeFetch`
  *   (docs/secrets.md); nothing here ever holds it.
  *
@@ -18,6 +18,7 @@
 import type { CredentialPlacement, OutboundHttpRequest, SecretName } from '@ferretry/core-vault/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
 import type { ProviderQuotaSource } from '../../../../contract/index.ts';
+import { keyMayGoTo, sameDomain } from '@ferretry/plugin-logins/contract';
 import {
   type ProviderQuotaParse,
   parseDeepseekBalance,
@@ -75,6 +76,10 @@ export interface ProviderQuotaLogin {
   readonly codexBaseUrl?: string;
   /** Whether the preset ships with Ferretry, so its pairing of quota source and key is vouched for. */
   readonly builtIn: boolean;
+  /** The hosts the maker is at, read from its preset (its detection hosts and its written addresses): a login at one of these asks the maker. */
+  readonly makerHosts: readonly string[];
+  /** The host of every address it holds, in every half; `null` for one that cannot be read (it counts as another address). */
+  readonly addresses: readonly (string | null)[];
   /** Whether the preset says its quota facts are not from the provider's own docs. */
   readonly unverified: boolean;
   /** The ferret-visible name a usage-feed row carries for it. */
@@ -210,12 +215,6 @@ function sameSecretElsewhere(login: ProviderQuotaLogin): string | undefined {
   return name === undefined ? undefined : Object.values(login.variables).find(value => value === `\${secret:${name}}`);
 }
 
-/** `api.minimax.io` → `minimax.io`; a host of two labels or fewer is its own parent. */
-const parentDomain = (host: string): string => {
-  const labels = host.split('.');
-  return labels.length > 2 ? labels.slice(1).join('.') : host;
-};
-
 /** The hosts this login sends its key to on its own: its plain URLs and its Codex provider. */
 function ownHosts(login: ProviderQuotaLogin): ReadonlySet<string> {
   const hosts = new Set(loginHosts(login.variables));
@@ -251,8 +250,12 @@ export function planProviderQuota(login: ProviderQuotaLogin): ProviderQuotaPlan 
   if (typeof url !== 'string') return url;
   const host = new URL(url).host.toLowerCase();
   const own = ownHosts(login);
-  const related = own.has(host) || [...own].some(candidate => parentDomain(candidate) === parentDomain(host));
-  if (!related && !login.builtIn) {
+  if (!keyMayGoTo(host, { ...login, ownHosts: own }, sameDomain)) {
+    if ([...own].some(candidate => sameDomain(candidate, host)))
+      return {
+        reason:
+          'This login names more than one address, so Ferretry cannot tell which one its key belongs to and does not read a quota.',
+      };
     return {
       reason: `Reading this quota would send the key to ${host}, which is not where this login sends it, so it is not read.`,
     };

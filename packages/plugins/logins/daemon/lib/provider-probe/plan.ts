@@ -5,9 +5,10 @@
  * exactly one request, or a sentence saying why there is none — and it is the only place that decides
  * WHERE a key may be sent:
  *
- * - **A key goes only where the login already sends it, or where a built-in preset says.** The host
- *   of the request must be the host of one of the login's own `https://` values (its base URL), or a
- *   host the built-in preset wrote literally. A preset file of this machine's own cannot name a new
+ * - **A key goes only where the login already sends it, or where a built-in preset says — and a login that
+ *   has an address of its own is asked ONLY at that address.** The host of the request must be the host of
+ *   one of the login's own `https://` values (its base URL), or a host the built-in preset wrote literally
+ *   while EVERY address the login holds is the maker's (`contract/maker-address.ts`). A preset file of this machine's own cannot name a new
  *   host for a key: it is configuration an agent may be able to edit, and the Test must never be the
  *   way a key reaches somewhere the CLI would not send it.
  * - **A placeholder in the host is a host name, nothing more.** `https://{RESOURCE}.services.ai.azure.com`
@@ -20,11 +21,20 @@
  * Pure.
  */
 import type { Credential } from '../shared/credential.ts';
-import { credentialVariables } from '../shared/halves.ts';
+import { credentialCodexProvider, credentialEnvironments, credentialVariables } from '../shared/halves.ts';
 import { isCredentialSafeUrl, templatePlaceholders } from '../shared/environment.ts';
 import type { PresetTest, ProviderPreset } from '../presets/schema.ts';
 import { isLoopbackHost } from '../shared/address.ts';
-import { SECRET_REFERENCE_SOURCE, type SecretName } from '@ferretry/core-vault/contract';
+import {
+  type KeyRoute,
+  keyMayGoTo,
+  loginAddressHosts,
+  makerHostsOf,
+  plainValuesOf,
+  standsAtMaker,
+} from '../../../contract/maker-address.ts';
+import { SECRET_REFERENCE_SOURCE, type SecretName, secretReferencesIn } from '@ferretry/core-vault/contract';
+import type { LoginEnvironmentVariable } from '../../../contract/index.ts';
 import type { CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 
 /** How long a Test waits for the provider. */
@@ -139,6 +149,34 @@ function sameSecretElsewhere(
   return name === undefined ? undefined : Object.values(env).find(value => value === `\${secret:${name}}`);
 }
 
+/** The hosts a preset is at, read from the preset itself: its detection hosts and every address it writes out. */
+export function presetMakerHosts(
+  preset: ProviderPreset,
+  plain: Readonly<Record<string, string>> = {},
+): readonly string[] {
+  const halves = Object.values(preset.halves);
+  const variables = [preset.env, ...halves.map(half => half?.env), preset.copilot?.env, preset.opencode?.env];
+  const written = [
+    ...variables.flatMap(env => Object.values(env ?? {}).map(variable => variable.value)),
+    preset.codexProvider?.baseUrl,
+    ...halves.map(half => half?.codexProvider?.baseUrl),
+    preset.test.kind === 'none' || preset.test.kind === 'local' ? undefined : preset.test.url,
+  ];
+  return makerHostsOf(preset.detect.hosts, written, plain);
+}
+
+/**
+ * Every variable of every half, row by row, by its REAL value. Not the rows the login's page shows: those hide a long plain value (a
+ * resource name, a gateway's path), and a Test would then take the right address for one it cannot read.
+ */
+const rowsOf = (credential: Credential): readonly LoginEnvironmentVariable[] =>
+  credentialEnvironments(credential).flatMap(env =>
+    Object.entries(env).map(([name, value]): LoginEnvironmentVariable => {
+      const secrets = secretReferencesIn(value);
+      return secrets.length > 0 ? { name, kind: 'secret', secrets, set: false } : { name, kind: 'plain', value };
+    }),
+  );
+
 /** The one request a Test of this login sends, or why it sends none. */
 export function planProviderProbe(
   preset: ProviderPreset,
@@ -177,7 +215,26 @@ export function planProviderProbe(
   const url = resolveUrl(test.url, env);
   if (isRefusal(url)) return url;
   const host = new URL(url.url).host.toLowerCase();
-  const allowed = loginHosts(env).has(host) || (url.hostFromPreset && preset.origin === 'built-in');
+  const rows = rowsOf(credential);
+  const route: KeyRoute = {
+    builtIn: preset.origin === 'built-in',
+    makerHosts: presetMakerHosts(preset, plainValuesOf(rows)),
+    addresses: loginAddressHosts(rows, credentialCodexProvider(credential)?.baseUrl),
+    ownHosts: loginHosts(env),
+  };
+  const allowed = keyMayGoTo(host, route);
+  if (!allowed && url.hostFromPreset && route.builtIn && !standsAtMaker(route)) {
+    return refusal(
+      'not_testable',
+      `This login sends its key to its own address, not to ${preset.label}'s, so Ferretry does not Test it at ${preset.label}.`,
+    );
+  }
+  if (!allowed && route.ownHosts.has(host)) {
+    return refusal(
+      'not_testable',
+      'This login names more than one address, so Ferretry cannot tell which one its key belongs to and does not Test it.',
+    );
+  }
   if (!allowed) {
     return refusal(
       'refused',
