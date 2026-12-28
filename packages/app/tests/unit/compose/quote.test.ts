@@ -2,11 +2,16 @@ import { describe, test } from 'bun:test';
 import should from 'should';
 import { clearForegroundPinScope, setForegroundPinScope } from '../../../src/compose/ferret-scope.ts';
 import {
+  cleanQuotedText,
   type ComposerQuoteTarget,
   composeQuotedDraft,
   composerQuoteTarget,
+  draftWithQuote,
+  MAX_QUOTE_CHARS,
+  quoteBoxInFront,
   quoteSelectionIntoComposer,
   registerComposerQuoteTarget,
+  sourcedQuote,
   toBlockquote,
 } from '../../../src/compose/quote.ts';
 
@@ -48,6 +53,79 @@ describe('toBlockquote', () => {
   test('should preserve indentation inside a line after the marker', () => {
     // Assert
     should(toBlockquote('  indented')).equal('>   indented');
+  });
+});
+
+describe('sourcedQuote', () => {
+  test('should put the reference on a line of its own, outside the quoted words', () => {
+    // Assert
+    should(sourcedQuote('one\ntwo', { token: '^A12' })).equal('^A12\n> one\n> two');
+  });
+
+  test('should put the note after the reference', () => {
+    // Assert
+    should(sourcedQuote('ok', { token: '%terminal:dev', note: '(not my words)' })).equal(
+      '%terminal:dev (not my words)\n> ok',
+    );
+  });
+
+  test('should quote alone without a source, and nothing at all without words', () => {
+    // Assert
+    should(sourcedQuote('hi')).equal('> hi');
+    should(sourcedQuote(' \n\t', { token: '^A12' })).equal('');
+  });
+
+  test('should drop blank lines around the words and keep the indentation of the first one', () => {
+    // Assert
+    should(sourcedQuote('\n  \n  if (a)\n    b\n\n')).equal('>   if (a)\n>     b');
+  });
+
+  test('should cut a very long quote, say so, and never leave half a character', () => {
+    // Arrange
+    const long = `${'a'.repeat(MAX_QUOTE_CHARS - 1)}😀 the rest`;
+
+    // Act
+    const quote = sourcedQuote(long);
+
+    // Assert
+    should(quote).equal(`> ${'a'.repeat(MAX_QUOTE_CHARS - 1)}\n> …(quote shortened)`);
+  });
+});
+
+describe('cleanQuotedText', () => {
+  test('should take out what nobody sees and can mislead, and keep line breaks, tabs and joined emoji', () => {
+    // Assert
+    should(cleanQuotedText('a\u202eb\u0007c\u{e0041}\r\nd\re\tf')).equal('abc\nd\ne\tf');
+    should(cleanQuotedText('👨\u200d👩')).equal('👨\u200d👩');
+  });
+});
+
+describe('draftWithQuote', () => {
+  test('should put a second quote under the first and leave the draft alone for none', () => {
+    // Arrange
+    const first = draftWithQuote('my words', '^A1\n> one');
+
+    // Assert
+    should(draftWithQuote(first, '#T2\n> two')).equal('my words\n\n^A1\n> one\n\n#T2\n> two\n\n');
+    should(draftWithQuote(first, '')).equal(first);
+  });
+});
+
+describe('quoteBoxInFront', () => {
+  test('should answer the box in front only when it is mounted and on the same machine', () => {
+    // Arrange
+    const target = fakeTarget('daemon-front', 'ferret-1');
+    const scope = { daemonId: target.daemonId, ferretId: 'ferret-1' };
+    should(quoteBoxInFront('daemon-front')).equal(null);
+    setForegroundPinScope(scope);
+
+    // Assert
+    should(quoteBoxInFront('daemon-front')).equal(null);
+    const dispose = registerComposerQuoteTarget(target);
+    should(quoteBoxInFront('daemon-front')).equal(scope);
+    should(quoteBoxInFront('another-machine')).equal(null);
+    dispose();
+    clearForegroundPinScope(scope);
   });
 });
 

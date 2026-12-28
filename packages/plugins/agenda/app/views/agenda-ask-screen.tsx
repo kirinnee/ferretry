@@ -15,9 +15,9 @@ import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { chatOpenedFrom, searchForNext, useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
-import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema, askReference } from '@ferretry/core-asks/contract/v2';
 import { placeFromSearch, placeHref } from '../lib/places.ts';
-import { topicAddress, useCloseOverlay, useOwnOverlayHead, useRouter } from '../shell.ts';
+import { QuoteSource, topicAddress, useCloseOverlay, useOwnOverlayHead, useRouter } from '../shell.ts';
 
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
   const daemon = runtime.connection.daemonId;
@@ -73,24 +73,28 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
       <AgendaClientContext.Provider value={runtime.client}>
         {itemOpened.host}
         {/* One page per ask: what was pressed or typed on one never stands on the next. */}
-        <AskPage
-          ask={ask.data}
-          closeLabel={
-            closeOverlay !== undefined
-              ? previousPath === links.agenda(daemon)
-                ? 'Back to the agenda'
-                : 'Close'
-              : chat !== undefined
-                ? 'Back to the chat'
-                : 'Back to the agenda'
-          }
-          key={ask.data}
-          ofRequest={ofRequest}
-          onAnswering={onAnswering}
-          onTopic={topic => navigate(topicAddress({ daemon, ferret: topic.from, topic: topic.id }), { replace: true })}
-          onBack={back}
-          runtime={runtime}
-        />
+        <QuoteSource daemon={daemon} token={askReference(ask.data)}>
+          <AskPage
+            ask={ask.data}
+            closeLabel={
+              closeOverlay !== undefined
+                ? previousPath === links.agenda(daemon)
+                  ? 'Back to the agenda'
+                  : 'Close'
+                : chat !== undefined
+                  ? 'Back to the chat'
+                  : 'Back to the agenda'
+            }
+            key={ask.data}
+            ofRequest={ofRequest}
+            onAnswering={onAnswering}
+            onTopic={topic =>
+              navigate(topicAddress({ daemon, ferret: topic.from, topic: topic.id }), { replace: true })
+            }
+            onBack={back}
+            runtime={runtime}
+          />
+        </QuoteSource>
       </AgendaClientContext.Provider>
     );
   };

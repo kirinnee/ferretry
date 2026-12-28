@@ -2266,6 +2266,33 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     current: null,
   }),
   ...cardRoutes(),
+  // `?topic=1`: the machine keeps the one invented topic the invented agenda item stands in.
+  ...(new URLSearchParams(globalThis.location?.search ?? '').get('topic') === '1'
+    ? {
+        'GET /v1/topics/A7': () => ({
+          id: 'A7',
+          etag: 'e1',
+          state: 'open',
+          lead: 'zoe',
+          topic: {
+            title: 'A quieter badge',
+            premise: 'The badge in the corner should inform and not alarm.',
+            context: 'Two colours were tried in spring.',
+            tabs: [
+              {
+                id: 'status',
+                title: 'Status',
+                type: 'status',
+                body: 'The new colour is chosen.\n\nThe badge is drawn in the menu and on the home page.',
+              },
+            ],
+            pinned: [],
+          },
+          agendas: [],
+          updatedAt: ago(30),
+        }),
+      }
+    : {}),
 };
 
 const FERRET_PATH = /^\/v1\/ferrets\/([^/]+)(\/.*)?$/u;

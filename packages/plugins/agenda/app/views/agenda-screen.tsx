@@ -5,6 +5,7 @@
  * ask's own page.
  */
 
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { useCallback } from 'react';
 import { AnsweredLine } from '../components/answered-line.tsx';
@@ -21,7 +22,7 @@ import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
 import { askFromSearch } from '../lib/ask-link.ts';
 import { type Place, placeHref } from '../lib/places.ts';
-import { useRouter } from '../shell.ts';
+import { QuoteSource, useRouter } from '../shell.ts';
 
 export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
   const daemon = runtime.connection.daemonId;
@@ -73,14 +74,16 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
             runtime={runtime}
           />
         ) : (
-          <AskPage
-            ask={asked}
-            key={asked}
-            ofRequest={ofRequest}
-            onAnswering={onAnswering}
-            onBack={back}
-            runtime={runtime}
-          />
+          <QuoteSource daemon={daemon} token={askReference(asked)}>
+            <AskPage
+              ask={asked}
+              key={asked}
+              ofRequest={ofRequest}
+              onAnswering={onAnswering}
+              onBack={back}
+              runtime={runtime}
+            />
+          </QuoteSource>
         )}
       </AgendaClientContext.Provider>
     );

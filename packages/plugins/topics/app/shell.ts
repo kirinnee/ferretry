@@ -27,6 +27,7 @@ export {
   useLiveRead,
   useOverlayOwnChat,
   usePluginOff,
+  useQuoteSource,
   useRouter,
   useScreenHref,
   useSlotHasUsablePanels,

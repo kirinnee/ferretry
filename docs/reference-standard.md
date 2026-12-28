@@ -324,6 +324,25 @@ mode, so a skill and a live terminal always have a way in.
 still proves and still links, "Add to chat" still inserts one, and a skill may still be written
 either way. Turning a menu off removes an offer, never a capability.
 
+### A quote carries the reference of what it is from
+
+Words marked on a surface are quoted into the message box in front of the reader by ONE button (`packages/app/src/shared/quote-selection.tsx`),
+and the reference of the thing they were marked in stands on a line of its own above them, outside the quoted lines, so it is an ordinary
+reference of the person's own message:
+
+```text
+^A12
+> the words that were marked
+```
+
+- **A surface says what it shows** with `useQuoteSource({ daemon, token })` on its element (or `<QuoteSource>` around a part that belongs to
+  somebody else); the token is written by the kind's own formatter, never by hand. The innermost surface that holds ALL the marked words is the
+  source: a topic's page inside an agenda item quotes as `#T7`. Words that leave every surface offer nothing.
+- **Today:** the chat (no reference: the words go back to the ferret that has them), an agenda item `^A12`, a topic `#T12`, a task `&F12`.
+- **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
+  With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
+- **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
+
 ## 6. Proof before link
 
 **Syntax is never existence proof.** A token becomes a link only when a live resolver says its target

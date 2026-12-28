@@ -22,7 +22,7 @@ import {
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
-import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
+import { PanelSlot, usePluginOffered, useQuoteSource, useViewPlace } from '@ferretry/app';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
@@ -140,6 +140,7 @@ export function BoardDetail(props: BoardDetailProps) {
   const known = useMemo(() => props.siblings.map(sibling => sibling.task), [props.siblings]);
   const ref = parseTaskRef(taskId);
   const label = ref.ok ? formatTaskRef(ref.value) : taskId;
+  const quoted = useQuoteSource(ref.ok ? { daemon: machine.connection.daemonId, token: label } : undefined);
   return (
     <div className="fy-board-detail__scrim" data-mode={inline ? 'inline' : phone ? 'page' : 'drawer'}>
       {inline ? null : <div aria-hidden="true" className="fy-board-detail__backdrop" onClick={onClose} />}
@@ -150,6 +151,7 @@ export function BoardDetail(props: BoardDetailProps) {
         onKeyDown={event => {
           if (event.key === 'Escape') onClose();
         }}
+        ref={quoted}
       >
         <div className="fy-board-detail__bar">
           <button
