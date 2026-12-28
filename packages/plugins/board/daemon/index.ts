@@ -359,7 +359,7 @@ export default implementDaemon(manifest, {
       routes: {
         ...boardRoutes(acting),
         ...workModeRoutes(workMode, ctx.needs.ferrets, () => undefined),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(workSubsystem(world.work, world.spec, world.answers)),
         ...designRoutes(world.designs),
         ...designCommentRoutes(world.designComments),
         ...findRoutes({

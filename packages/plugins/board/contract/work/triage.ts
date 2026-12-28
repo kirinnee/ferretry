@@ -19,6 +19,7 @@ import {
   RiskLevelSchema,
   RiskTagSchema,
   type RiskLevel,
+  TypedKindSchema,
   WorkKindSchema,
   type WorkSize,
   WorkSizeSchema,
@@ -134,7 +135,12 @@ const ASSUMPTIONS_PATH = ['assumptions'] as const;
 export const triageDisagreements = (record: z.infer<typeof TriageRecordShape>): readonly TriageDisagreement[] => {
   const found: TriageDisagreement[] = [];
   const bucket = clarityBucket(record.clarity);
-  if (bucket === 'partly' && record.discovery === null) {
+  // Only a Discovery has a discovery (27 Dec 2026): another kind whose "no" blocks nothing goes to its spec, which answers it.
+  if (
+    bucket === 'partly' &&
+    record.discovery === null &&
+    (record.kind === 'find-out' || !record.clarity.answers.noBlockingUnknowns)
+  ) {
     found.push({
       path: DISCOVERY_PATH,
       message: 'a partly clear task needs discovery: name at least one inquiry kind',
@@ -181,6 +187,10 @@ export const triageDisagreements = (record: z.infer<typeof TriageRecordShape>): 
 export const triageDisagreement = (record: z.infer<typeof TriageRecordShape>): string | null =>
   triageDisagreements(record)[0]?.message ?? null;
 
+/** The answers of a triage as somebody typed them: the shape alone, with `discovery` for `find-out`. */
+export const GivenTriageSchema = TriageRecordShape.extend({ kind: TypedKindSchema });
+export type GivenTriage = z.infer<typeof GivenTriageSchema>;
+
 export const TriageRecordSchema = TriageRecordShape.superRefine((record, ctx) => {
   for (const { path, message } of triageDisagreements(record))
     ctx.addIssue({ code: 'custom', path: [...path], message });
@@ -225,8 +235,9 @@ export type TriageRoute = (typeof TRIAGE_ROUTES)[number];
 export const routeAfterTriage = (record: TriageRecord): TriageRoute => {
   if (record.emergency) return 'mitigate-first';
   const bucket = clarityBucket(record.clarity);
+  if (record.kind === 'find-out') return 'discovery';
   if (bucket === 'vague') return 'scoping-with-owner';
-  return bucket === 'partly' ? 'discovery' : 'spec';
+  return bucket === 'partly' && record.discovery !== null ? 'discovery' : 'spec';
 };
 
 /** What the spec and the task's history add to a triage record to make the context every phase move reads. */
@@ -262,10 +273,13 @@ export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): Transit
   const tracked = facts.assumptions ?? (started.ok ? started.value : undefined);
   // A list the store would refuse is never taken as settled: no cut list stands in for the whole.
   const assumptionsSettled = tracked !== undefined && discoveryDone(tracked);
+  // A Discovery at work IS the finding out: what it does not know yet is its job, and holds nothing back.
+  const itsJob = record.kind === 'find-out' && record.quick === true;
   return {
     kind: record.kind,
     needsDiscovery,
-    discoveryCleared: assumptionsSettled && (!needsDiscovery || facts.discoveryOutcome?.outcome === 'clear'),
+    discoveryCleared:
+      itsJob || (assumptionsSettled && (!needsDiscovery || facts.discoveryOutcome?.outcome === 'clear')),
     splits: facts.splits,
     hasProvenCheck: facts.hasProvenCheck,
     resumeTo: facts.resumeTo,

@@ -98,6 +98,7 @@ import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
+import { AnswerService } from './lib/work/answer-service.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
@@ -170,6 +171,7 @@ export interface BoardWorld {
   readonly ferretTaskIds: (ferret: string) => Promise<readonly string[]>;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  readonly answers: AnswerService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
   /** What a Discovery can put out: a task's design, its versions and its yes. */
@@ -364,7 +366,20 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
   const loops = new KernelLoopDecisions(kernel.state, defs.loops, loopsOn, diagnostics);
   // One of the four and nobody to look: every way to the end asks this one question.
-  const unseen = unseenRead({ loopsOn, kept: async id => await loops.kept(id), get: async id => await store.get(id) });
+  const nobodyLooked = unseenRead({
+    loopsOn,
+    kept: async id => await loops.kept(id),
+    get: async id => await store.get(id),
+  });
+  // A Discovery with a design before the owner is not ended by a "done" either: their yes ends it.
+  const unseen = async (task: Task): Promise<boolean> =>
+    (await nobodyLooked(task)) ||
+    (task.work.kind === 'find-out' &&
+      task.work.stage === 'work' &&
+      (await designs.service.requireGo(task, 'done', false).then(
+        () => false,
+        () => true,
+      )));
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
@@ -387,6 +402,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks: askLinks,
     reviews,
     unseen,
+    answered: async task => await answers.judgeAgain(task),
     loopsOn,
     rounds,
     changes: {
@@ -483,6 +499,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       arrived: async (id, caller) => await specs.service.arrived(id, caller),
     },
   );
+  const answers = new AnswerService(workPorts, service, work, async (task, sentence) => {
+    await messages.send(effectiveAssignee(task), sentence, `board-not-tiny-${task.id}`, {
+      task: task.id,
+      start: false,
+    });
+  });
   const designs = designWiring({
     designs: designStoreOf(kernel, serial),
     ports: workPorts,
@@ -840,6 +862,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     service,
     store,
     work,
+    answers,
     spec: specs.service,
     designs: designs.service,
     designComments: designs.comments,

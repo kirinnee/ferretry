@@ -8,6 +8,9 @@
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
+  type WorkAnswerRequestInput,
+  WorkAnswerRequestSchema,
+  type WorkUnknownRequestInput,
   CLARITY_QUESTIONS,
   type ClarityQuestion,
   formatTaskRef,
@@ -32,6 +35,8 @@ import { taskTitleIssue } from './task-title.ts';
 interface WorkGateway {
   triage(id: string, request: WorkTriageRequestInput): Promise<WorkMoveResponse>;
   stage(id: string, request: WorkStageRequestInput): Promise<WorkMoveResponse>;
+  answer(id: string, request: WorkAnswerRequestInput): Promise<WorkMoveResponse>;
+  unknown(id: string, request: WorkUnknownRequestInput): Promise<WorkMoveResponse>;
 }
 
 export class ClientWorkGateway implements WorkGateway {
@@ -40,6 +45,21 @@ export class ClientWorkGateway implements WorkGateway {
   async triage(id: string, request: WorkTriageRequestInput) {
     return readWorkMove(
       await this.client.call<unknown>('POST /v1/board/tasks/:taskId/triage', { params: { taskId: id }, body: request }),
+    );
+  }
+
+  async answer(id: string, request: WorkAnswerRequestInput) {
+    return readWorkMove(
+      await this.client.call<unknown>('POST /v1/board/tasks/:taskId/answer', { params: { taskId: id }, body: request }),
+    );
+  }
+
+  async unknown(id: string, request: WorkUnknownRequestInput) {
+    return readWorkMove(
+      await this.client.call<unknown>('POST /v1/board/tasks/:taskId/unknown', {
+        params: { taskId: id },
+        body: request,
+      }),
     );
   }
 
@@ -80,6 +100,8 @@ export interface TriageFlags {
   readonly loopSaid?: string | undefined;
   /** A name for the task; the Board takes it only while the title is still cut from the wish. */
   readonly title?: string | undefined;
+  /** Why it risks less than the triage of the wish it came out of said. */
+  readonly lessRisk?: string | undefined;
 }
 
 export interface StageFlags {
@@ -107,7 +129,7 @@ const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
   for (const name of flags.no) {
     if (!isQuestion(name)) refuse(`"${name}" is not a clarity question; --no takes one of ${clarityQuestionNames()}`);
   }
-  if (flags.kind === undefined) refuse('say what kind of task it is: --kind find-out | make | act | watch');
+  if (flags.kind === undefined) refuse('say what kind of task it is: --kind discovery | make | act | watch');
   if (flags.size === undefined) refuse('say how big it is: --size tiny | small | medium | large');
   if (flags.risk === undefined) refuse('say how risky it is: --risk low | medium | high');
   const answers = Object.fromEntries(QUESTIONS.map(question => [question, !flags.no.includes(question)]));
@@ -133,6 +155,7 @@ const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
       emergency: flags.emergency === true,
       ...perf,
     },
+    ...(flags.lessRisk === undefined ? {} : { lessRisk: flags.lessRisk }),
     ...(flags.loop === undefined
       ? {}
       : {
@@ -188,6 +211,42 @@ const stageRequestFrom = (stage: string, flags: StageFlags, file: string | undef
   const parsed = WorkStageRequestSchema.safeParse(request);
   if (!parsed.success) return refuse(patchProblems(parsed.error, ['stage', 'reason', 'discovery']).join('\n'));
   return request as WorkStageRequestInput;
+};
+
+export interface AnswerFlags {
+  readonly json?: boolean | undefined;
+  readonly text?: string | undefined;
+  /** `<kind> | <title> | <what it changes>`, one for each next task. */
+  readonly next: readonly string[];
+  readonly file?: string | undefined;
+}
+
+export interface UnknownFlags {
+  readonly json?: boolean | undefined;
+  readonly size?: string | undefined;
+}
+
+/** One `--next`: three parts with a `|` between them; the last may hold more of them. */
+const nextFrom = (typed: string): { kind: string; title: string; change: string } => {
+  const [kind = '', title = '', ...change] = typed.split('|').map(part => part.trim());
+  if (kind === '' || title === '' || change.join('').trim() === '')
+    refuse(`"${typed}" is not a next task: --next "make | <title of 2 to 5 words> | <what it changes>"`);
+  return { kind: kind.toLowerCase(), title, change: change.join(' | ') };
+};
+
+/** The end of a Discovery from flags, or from a file (`answer:` and `next:`). */
+const answerRequestFrom = (flags: AnswerFlags, file: string | undefined): WorkAnswerRequestInput => {
+  if (file !== undefined && (flags.text !== undefined || flags.next.length > 0))
+    refuse('give the answer either with --file or with --text and --next, not both');
+  const read = file === undefined ? undefined : readPatchText(file, flags.file ?? 'the answer');
+  if (read !== undefined && !read.ok) return refuse(read.problem);
+  const request = read?.value ?? {
+    ...(flags.text === undefined ? {} : { answer: flags.text }),
+    next: flags.next.map(nextFrom),
+  };
+  const parsed = WorkAnswerRequestSchema.safeParse(request);
+  if (!parsed.success) return refuse(patchProblems(parsed.error, ['answer', 'next']).join('\n'));
+  return request as WorkAnswerRequestInput;
 };
 
 const asJson = (value: unknown): string => JSON.stringify(value, null, 2);
@@ -300,6 +359,10 @@ export class WorkController {
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;
+    if (response.card.work.stage === 'work' && response.card.work.kind === 'find-out')
+      return this.deps.output.success(
+        `${formatTaskRef(response.card)} is a Discovery and at work: find it out, change nothing. It ends with its answer: \`${this.deps.binary} task answer ${response.card.id} --text "<what you found>"\`, with \`--next "<make|act|watch|discovery> | <title> | <what it changes>"\` for each task that comes out of it${made}.${titleStays(response, title)}`,
+      );
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
       const agendaOff = (await this.deps.agendaOff?.()) === true;
@@ -323,6 +386,38 @@ export class WorkController {
         ? moveLine
         : `${moveLine}\n\n${openWorkText(response.openWork, formatTaskRef(response.card), this.deps.binary)}`,
     );
+  }
+
+  /** `fy task answer F12 --text "…" --next "make | <title> | <what it changes>"`: the end of a Discovery. */
+  async answer(idText: string, flags: AnswerFlags): Promise<void> {
+    const ref = requireTaskRef(idText);
+    const file = flags.file === undefined ? undefined : await this.deps.files.readText(flags.file);
+    const request = answerRequestFrom(flags, file);
+    const response = await explainingRefusals(async () => await this.deps.gateway.answer(ref.id, request));
+    if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
+    const { goesOn } = response.card;
+    const made =
+      response.made.length === 0
+        ? ''
+        : ` New next task${response.made.length === 1 ? '' : 's'}: ${response.made.map(formatTaskRef).join(', ')}.`;
+    const open =
+      goesOn === undefined || goesOn.open === 0
+        ? ''
+        : ` It goes on: ${String(goesOn.open)} of ${String(goesOn.total)} next tasks open.`;
+    this.deps.output.success(
+      `${formatTaskRef(response.card)} is answered and done.${made}${open}${response.next === undefined ? '' : `\n${response.next}`}`,
+    );
+  }
+
+  /** `fy task unknown F12 "<question>"`: a Discovery for something nobody knows, which the task waits for. */
+  async unknown(idText: string, question: string, flags: UnknownFlags): Promise<void> {
+    const ref = requireTaskRef(idText);
+    if (question.trim() === '')
+      refuse(`ask the question: ${this.deps.binary} task unknown ${ref.id} "<what nobody knows yet>"`);
+    const request = { question, ...(flags.size === undefined ? {} : { size: flags.size }) } as WorkUnknownRequestInput;
+    const response = await explainingRefusals(async () => await this.deps.gateway.unknown(ref.id, request));
+    if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
+    this.deps.output.success(response.next ?? `${formatTaskRef(response.card)} waits for its Discovery.`);
   }
 
   async stage(idText: string, stageText: string, flags: StageFlags): Promise<void> {

@@ -48,6 +48,8 @@ import {
   requireStanding,
 } from './task-actions.ts';
 import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
+import { doneWithWords } from '../work/answer-rules.ts';
+import { isQuick } from '../work/quick-path.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
 import { requireHandable } from './hand-over-rules.ts';
@@ -135,6 +137,8 @@ export interface BoardServiceDependencies {
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
   /** One of the four that nobody else has looked at (`unseen.ts`): no done finishes it, only the owner's answer. Absent: none is. */
   readonly unseen?: (task: Task) => Promise<boolean>;
+  /** Told of a Discovery that is done, after every write of it (`AnswerService.judgeAgain`). Never rejects. */
+  readonly answered?: (task: Task) => Promise<unknown>;
   /** Whether Loops is on: a sentence names a loop only then. Absent: on. */
   readonly loopsOn?: () => boolean;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
@@ -677,7 +681,15 @@ export class BoardService {
         // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
         // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
         const unseen = (await this.ports.unseen?.(noted)) === true;
-        const finished = unseen ? noted : doneSignalled(noted, context, this.ports.githubWatching?.() ?? true);
+        const answered = doneWithWords(noted, message, context.now, ferret);
+        // A Discovery ends by the word of the ferret that holds it, with what it found.
+        const silent =
+          isQuick(noted) &&
+          noted.work.kind === 'find-out' &&
+          noted.work.origin?.kind !== 'part' &&
+          (answered.work.answer === undefined || (noted.assignee ?? noted.owner) !== ferret);
+        const finished =
+          unseen || silent ? noted : doneSignalled(answered, context, this.ports.githubWatching?.() ?? true);
         return { task: requireValidTask(finished), result: { task: finished } };
       });
       // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
@@ -1243,6 +1255,8 @@ export class BoardService {
         .catch((error: unknown) => this.warn(`could not publish board.changed for ${formatTaskRef(task)}`, error));
     }
     await this.recorded.settled(task);
+    // A Discovery that ended (by its answer, a plain done or a move) may say that the tiny task it was made for is not tiny.
+    if (task.work.kind === 'find-out' && task.work.stage === 'done') await this.ports.answered?.(task);
   }
 
   /**

@@ -58,7 +58,7 @@ const OWNER_ASK_SOURCE = 'owner';
 const PACK_ASK_SOURCE = 'fy new';
 
 /** The source an ask carries when a ferret's brief said it. */
-const ferretAskSource = (ferret: string): string => `session:${ferret}`;
+export const ferretAskSource = (ferret: string): string => `session:${ferret}`;
 
 /** The board's name as the owner reads it. */
 interface BoardProjectNames {
@@ -475,6 +475,7 @@ export class FerretTasks {
         !(await this.ports.switches.takesStarts(await this.ports.projectBoards.projectOf(start.ferret)))
       )
         return { notes: [] };
+      if (delegation === undefined && start.parent !== undefined) return await this.openPart(start, start.parent);
       const placed = await this.place(start.ferret);
       // The board the child landed on is the one asked: a guess at start time that came out otherwise makes no task.
       if (delegation !== undefined && !(await this.licensed(placed.projectId, delegation.parent))) {
@@ -518,6 +519,39 @@ export class FerretTasks {
       this.ports.diagnostics.warn(note);
       return { notes: [note] };
     }
+  }
+
+  /**
+   * A helper a ferret started: its task is a PART of the triaged task its lead works on (the task the brief names, else the one in focus), private,
+   * the lead's, and at work with this start. Without such a task the helper has none, and nobody is told: its work is on its lead's task.
+   */
+  private async openPart(start: StartedFerret, lead: string): Promise<OpenedTask> {
+    const { parent } = await this.parentFor(lead, start.brief);
+    const over =
+      parent === null
+        ? undefined
+        : (await this.ports.board.snapshotOf([parent.id])).cards.find(task => task.id === parent.id);
+    if (over === undefined || over.work.triage === undefined) return { notes: [] };
+    if (!(await this.ports.switches.takesStarts(over.projectId))) return { notes: [] };
+    const task = await this.ports.board.spawn(
+      await this.ports.board.reserve('feature'),
+      startRequest({
+        title: bornTitle(start.brief, start.title),
+        brief: start.brief,
+        ask: askOf(start.brief, ferretAskSource(lead)),
+        parent: { id: over.id },
+        assignee: start.ferret,
+      }),
+      { owner: lead, by: lead, focus: start.ferret, projectId: over.projectId },
+    );
+    const card = await this.workStarted(task, start.ferret);
+    const triage = await this.heldSaid(card);
+    return {
+      card,
+      project: await this.ports.projects.nameOf(over.projectId),
+      notes: triage === undefined ? [] : [triage],
+      ...(triage === undefined ? {} : { triage }),
+    };
   }
 
   /**

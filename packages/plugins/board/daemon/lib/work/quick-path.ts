@@ -1,9 +1,8 @@
 /**
- * THE QUICK PATH of a task nobody triaged (docs/board.md "A task nobody triaged"). A helper's task, or one a person asked a
- * ferret for, is born at `triage` and no one writes its triage record: left alone it would sit in New for good. So when a
- * ferret STARTS work on it (or claims it) the Board writes the smallest triage record that is true ("started without
- * triage", marked `quick`) and moves the task to `work` with NO spec step; a merged PR moves it to `built` (github-moves);
- * `fy signal done` moves a built task to `done`. A task someone triaged keeps its spec: this never touches it.
+ * THE QUICK PATH: work with NO spec step (docs/board.md "Everything goes through triage"). Three kinds of task are on it, all with the mark `quick` on
+ * their triage record: one its triage called tiny, a Discovery, and a PART (a sub-task under a triaged task: its lead's triage covers it, so when a ferret
+ * starts on it the Board writes the smallest record that is true and where it was triaged, `work.origin`). A merged PR moves it to `built`
+ * (github-moves); `fy signal done` moves a built task to `done`. Tasks at work from before, "started without triage", carry the same mark and go on.
  *
  * It keeps the SAME dependency rule an explicit stage move keeps: every move here is `stagedWork` handed what the task still
  * waits on (`waitingOn`, asked by the caller of the task its write holds), so a quick start is refused and a quick task is never
@@ -13,6 +12,7 @@
  * Every function here is pure and total: it answers the change, or `null` when the task is not one this path serves.
  */
 import {
+  formatTaskRef,
   livePrs,
   type PrLink,
   type Task,
@@ -21,10 +21,12 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
+import type { PartOf } from './triage-first.ts';
 import { type StageChange, stagedWork, type WorkRefusal } from './stage-rules.ts';
 
-/** Why a quick start moved the task, as its history says it. */
-const QUICK_START_REASON = 'started without triage';
+/** Why the start of a part moved it, as its history says it. */
+const partReason = ({ of, reads }: PartOf): string =>
+  `part of ${formatTaskRef({ id: of })}, triaged there${reads ? ': it finds out and changes nothing, for that task is not at work' : ''}`;
 const QUICK_FINISH_REASON = 'its helper signalled done';
 
 /** What a quick path writes: the block, the move it made and the lane it now shows in. */
@@ -32,7 +34,7 @@ export interface QuickChange extends StageChange {
   readonly lane: ReturnType<typeof workLaneOfTask>;
 }
 
-/** The smallest triage record that is true of a task nobody triaged: tiny, clear, low risk, no discovery. */
+/** The smallest triage record that is true of a part of a triaged task: tiny, clear, low risk, no discovery. */
 export const quickRecord = (kind: WorkBlock['kind']): TriageRecord => ({
   kind,
   size: 'tiny',
@@ -57,41 +59,73 @@ export const quickRecord = (kind: WorkBlock['kind']): TriageRecord => ({
 /** A task that carries the quick mark: it has no spec step. */
 export const isQuick = (task: Pick<Task, 'work'>): boolean => task.work.triage?.quick === true;
 
+/**
+ * A Discovery with a pull request on it changed something after all, and nobody said yes to that: it does not end by a word. It takes a plan
+ * (what it changed) and its yes, like every other change.
+ */
+export const changedUnasked = (task: Task): boolean =>
+  isQuick(task) &&
+  task.work.kind === 'find-out' &&
+  task.work.spec?.approved === undefined &&
+  livePrs(task).some(pr => pr.state !== 'closed');
+
+export const changedUnaskedSentence = (task: Pick<Task, 'id'>): string =>
+  `${formatTaskRef(task)} is a Discovery, and a pull request hangs on it, so it changed something: it ends with a yes like every change. Say what it changed in its plan (\`fy task stage ${task.id} spec --reason "it changed something"\`, then \`fy task spec ${task.id} --file <plan>\`), or put the pull request on a task of its own.`;
+
 /** The task nobody has triaged: at `triage` with no record, and still open. */
 export const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
   task.work.stage === 'triage' && task.work.triage === undefined && task.dropped === null;
+
+/** A Watch goes on after its ferret said done: it ends by its window, by whoever leads it or by the owner. A Discovery that changed something needs its yes. */
+const endsByWord = (task: Task): boolean =>
+  isQuick(task) && task.dropped === null && task.work.kind !== 'watch' && !changedUnasked(task);
 
 const changed = (task: Task, change: StageChange): QuickChange => ({
   ...change,
   lane: workLaneOfTask({ work: change.work, assignee: task.assignee }),
 });
 
-/** The stage rules' answer to the quick start of an untriaged task, with what it waits on; `null` when it is not untriaged. */
-const startMove = (task: Task, now: string, waiting: readonly Waiting[]): ReturnType<typeof stagedWork> | null => {
-  if (!isUntriaged(task)) return null;
-  const triaged: Task = {
+/** `task` as a part of a triaged one: the smallest record, and where it was triaged. A part that only reads is a Discovery. A task a triage made keeps its origin. */
+export const asPart = (task: Task, part: PartOf): Task => {
+  const kind = part.reads ? 'find-out' : task.work.kind;
+  return {
     ...task,
     work: {
       ...task.work,
-      triage: quickRecord(task.work.kind),
+      kind,
+      triage: quickRecord(kind),
       discovery: task.work.discovery ?? { outcome: null, assumptions: [] },
+      origin: task.work.origin ?? { kind: 'part', of: part.of },
     },
   };
-  return stagedWork(triaged, { stage: 'work', reason: QUICK_START_REASON }, now, waiting);
 };
 
+/** The stage rules' answer to the start of a part, with what it waits on; `null` when it is not untriaged. */
+const startMove = (
+  task: Task,
+  now: string,
+  waiting: readonly Waiting[],
+  part: PartOf,
+): ReturnType<typeof stagedWork> | null =>
+  isUntriaged(task) ? stagedWork(asPart(task, part), { stage: 'work', reason: partReason(part) }, now, waiting) : null;
+
 /**
- * A ferret started work on, or claimed, the task: the quick triage record and the move to `work`. `null` when it is not untriaged,
+ * A ferret started work on, or claimed, a part of a triaged task: its record and the move to `work`. `null` when it is not untriaged,
  * and while it waits on a dependency ({@link quickStartRefusal} says why): the task stays where it is.
  */
-export const quickStart = (task: Task, now: string, waiting: readonly Waiting[] = []): QuickChange | null => {
-  const moved = startMove(task, now, waiting);
+export const quickStart = (
+  task: Task,
+  now: string,
+  waiting: readonly Waiting[],
+  part: PartOf | undefined,
+): QuickChange | null => {
+  const moved = part === undefined ? null : startMove(task, now, waiting, part);
   return moved?.ok === true ? changed(task, moved.value) : null;
 };
 
 /** Why a quick start of this untriaged task is refused: the stage rules' own `blocked-by` while it waits on something. `null` otherwise. */
 export const quickStartRefusal = (task: Task, now: string, waiting: readonly Waiting[]): WorkRefusal | null => {
-  const moved = startMove(task, now, waiting);
+  const moved = startMove(task, now, waiting, { of: task.id, reads: false });
   return moved !== null && !moved.ok && moved.error.code === 'blocked-by' ? moved.error : null;
 };
 
@@ -120,7 +154,7 @@ export const quickRecordDone = (
   watching = true,
   waiting: readonly Waiting[] = [],
 ): WorkBlock | null => {
-  if (!isQuick(task) || task.dropped !== null || task.work.doneSignalledAt !== undefined) return null;
+  if (!endsByWord(task) || task.work.doneSignalledAt !== undefined) return null;
   if (task.work.stage !== 'work' && task.work.stage !== 'built') return null;
   if (!holdsDone(task, watching) && waiting.length === 0) return null;
   return { ...task.work, doneSignalledAt: now };
@@ -128,8 +162,7 @@ export const quickRecordDone = (
 
 /** A quick task whose helper's done is recorded and is still to finish: the watcher and a settling dependency both ask it. */
 export const quickDoneRecorded = (task: Task): boolean =>
-  isQuick(task) &&
-  task.dropped === null &&
+  endsByWord(task) &&
   task.work.doneSignalledAt !== undefined &&
   (task.work.stage === 'work' || task.work.stage === 'built');
 
@@ -147,7 +180,7 @@ export const quickFinish = (
   watching = true,
   waiting: readonly Waiting[] = [],
 ): QuickChange[] | null => {
-  if (!isQuick(task) || task.dropped !== null) return null;
+  if (!endsByWord(task)) return null;
   if (task.work.stage !== 'work' && task.work.stage !== 'built') return null;
   if (holdsDone(task, watching)) return null;
   const steps: QuickChange[] = [];
