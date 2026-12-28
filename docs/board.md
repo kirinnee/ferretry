@@ -470,7 +470,8 @@ The quick path, of a part and of a tiny task:
 In a full project the planner puts a task nobody works on into "waiting for a slot" (`stalled`, on its way back to `work`), and it may do that in the seconds
 between a ferret's end and its done. A done of the ferret that holds the task counts there as at work (`daemon/lib/work/slot-wait.ts`): the same write ends the
 wait, and then every rule of a done applies, the ones that hold it back too. The same goes for a done that was recorded while a pull request or another task held it.
-A task without a done goes on waiting, and one the owner holds is not touched by a done.
+A green merge builds a `make` task that waits there, and a tiny task whose result the owner has ends by itself there, as both do at work.
+A task without any of that goes on waiting, and one the owner holds is not touched.
 
 ### A done the Board missed
 

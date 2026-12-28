@@ -8,9 +8,10 @@ import { isHisJob, isTiny, type OwnItem } from './job-result.ts';
 import { isQuick } from './quick-path.ts';
 import { isChanged } from './not-committed.ts';
 import type { RealChange } from './real-change.ts';
+import { backAtWork } from './slot-wait.ts';
 
 /**
- * His own tiny ask that makes something, at work with no plan: the only kind that ends so. Small and larger ones have their plan, their loop or their ferret's word;
+ * His own tiny ask that makes something, at work (or waiting for a slot to go on there) with no plan: the only kind that ends so. Small and larger ones have their plan, their loop or their ferret's word;
  * a watch, a find-out or a thing to do shows nothing in git, so "I look into it" would end it before its answer.
  */
 export const endsByItself = (task: Task): boolean =>
@@ -18,7 +19,7 @@ export const endsByItself = (task: Task): boolean =>
   isTiny(task) &&
   isQuick(task) &&
   task.work.kind === 'make' &&
-  task.work.stage === 'work' &&
+  backAtWork(task).work.stage === 'work' &&
   task.work.doneSignalledAt === undefined;
 
 /** When its last work began. */
