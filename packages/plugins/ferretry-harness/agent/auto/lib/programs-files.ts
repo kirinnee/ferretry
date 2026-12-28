@@ -1,5 +1,6 @@
 /** What writes, moves, removes and unpacks files: judged by where they lie. */
 import type { Arg } from './judge.ts';
+import { DEEP } from './pattern.ts';
 import { isPrecious, UNKNOWN } from './places.ts';
 import { leads, long, operands, operandsFrom, short, type Check, type Run, valuesOf } from './run.ts';
 
@@ -29,6 +30,7 @@ export const copies: Check = run => {
     else for (const from of sources) run.judge.replaces(to, from);
     // Into a folder it keeps its name there.
     for (const from of sources) {
+      run.judge.handsOn(to, from);
       if (isPrecious(from.text))
         run.judge.replaces(
           { ...to, text: `${to.text}/${from.text.slice(from.text.lastIndexOf('/') + 1)}` },
@@ -111,7 +113,9 @@ function found(all: readonly Arg[]): {
     whole: parts.some(part => part.length === 0),
     follows: all.some(arg => /^-(?:[HP]*L[HLP]*|H|follow)$/u.test(arg.text)),
     each: root =>
-      name === undefined || parts.length > 1 ? under(root) : { text: `${under(root).text}/${name.text}`, known: false },
+      name === undefined || parts.length > 1
+        ? under(root)
+        : { text: `${root.text}/${DEEP}/${name.text}`, known: false },
   };
 }
 

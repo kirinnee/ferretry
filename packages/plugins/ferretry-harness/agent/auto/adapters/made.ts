@@ -5,8 +5,9 @@
  */
 import { lstat, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { isPattern, names, touches } from './patterns.ts';
+import { front, isPattern, touches } from '../lib/pattern.ts';
 import { isUnknown, UNKNOWN, within } from '../lib/places.ts';
+import { names } from './patterns.ts';
 
 /** The most names remembered. */
 const MAX_MADE = 5_000;
@@ -45,6 +46,21 @@ export async function landsAt(
   makes: ReadonlySet<string>,
   strays: ReadonlySet<string>,
 ): Promise<readonly string[]> {
+  // A folder that is written as a pattern: each one it finds.
+  if (isPattern(to)) {
+    const folders = (await names(to)) ?? [];
+    const inEach = await Promise.all(folders.map(each => landsIn(from, each, makes, strays)));
+    return folders.length === 0 ? [to] : inEach.flat();
+  }
+  return await landsIn(from, to, makes, strays);
+}
+
+async function landsIn(
+  from: string,
+  to: string,
+  makes: ReadonlySet<string>,
+  strays: ReadonlySet<string>,
+): Promise<readonly string[]> {
   const isFolder = makes.has(to) || (await stat(to).catch(() => undefined))?.isDirectory() === true;
   if (!isFolder) return [to];
   const isOne = !isPattern(from) && !from.includes(UNKNOWN);
@@ -57,6 +73,10 @@ export async function landsAt(
     each => `${to}/${basename(each)}`,
   );
 }
+
+/** Whether a name goes when the path does, or may go when that is a pattern. */
+export const isGoneWith = (name: string, path: string): boolean =>
+  within(name, path) || (isPattern(path) && name.split('/').length >= path.split('/').length && touches(path, [name]));
 
 /** What it made, and what came to lie among it that is not its own. */
 export class Made {
@@ -76,7 +96,7 @@ export class Made {
 
   /** It was removed or moved away: the next of that name may be somebody else's. */
   forget(path: string): void {
-    this.#paths.delete(path);
+    for (const made of this.#paths) if (isGoneWith(made, path)) this.#paths.delete(made);
   }
 
   /** What is another's is forgotten when the disk says it is gone, never by the words of a command. */
@@ -86,19 +106,21 @@ export class Made {
       else if (wasThere) this.#strays.delete(stray);
   }
 
-  /** Whether this ferret made it, or a folder it lies in, and nothing in it is another's. */
-  covers(path: string): boolean {
-    return [...this.#paths].some(made => within(path, made)) && !touches(path, this.#strays.keys());
+  /**
+   * Whether this ferret made it, or a folder it lies in, and nothing in it is another's. Of a pattern only the folder says so: what it finds may be
+   * anybody's. `isName`: the text is a name on the disk, though it may look like a pattern.
+   */
+  covers(path: string, isName = false, now: ReadonlySet<string> = new Set()): boolean {
+    const at = isName ? path : front(path);
+    return [...this.#paths, ...now].some(made => within(at, made)) && !touches(path, this.#strays.keys(), isName);
   }
 
   /** Whether removing the path takes only what this ferret made (`now`: with the very command that removes it), or nothing at all. */
   async holds(path: string, now: ReadonlySet<string>): Promise<boolean> {
-    const isMade = (at: string): boolean =>
-      this.covers(at) || ([...now].some(made => within(at, made)) && !touches(at, this.#strays.keys()));
-    if (isMade(path)) return true;
+    if (this.covers(path, false, now)) return true;
     if (path.includes(UNKNOWN)) return false;
     if (!isPattern(path)) return !(await isThere(path));
     const found = await names(path);
-    return found?.every(isMade) === true;
+    return found?.every(name => this.covers(name, true, now)) === true;
   }
 }

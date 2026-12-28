@@ -251,6 +251,49 @@ describe('the folder for things thrown away', () => {
       if ('goes' in said) execFileSync('bash', ['-c', command], { cwd: place, stdio: 'ignore' });
       return 'asks' in said ? said.asks : 'goes';
     };
+    // Written to by a pattern is not made.
+    for (const writes of [
+      'sed -i s/x/x/ *.md',
+      'touch *.md',
+      'chmod 644 *.md',
+      'cp a.ts [mn]*.md',
+      'mkdir -p sr[c]/*',
+    ]) {
+      should(await bash(writes)).equal('goes');
+      should(await bash('rm *.md')).equal('lose-work');
+    }
+    should(await bash('touch *.md && rm *.md')).equal('lose-work');
+    should(await bash('shopt -s extglob\nrm -rf !(a.ts)')).equal('delete-many');
+    should(await bash('shopt -s extglob\nrm -rf +(notes).md')).equal('lose-work');
+    // A name that was made with a sign in it says nothing of what the sign finds later.
+    should(await bash('touch *.zz')).equal('goes');
+    writeFileSync(join(place, 'n.zz'), 'x');
+    should(await bash('rm *.zz')).equal('lose-work');
+    should(await bash('mkdir q && mv *.zz q/')).equal('goes');
+    should(await bash('rm -rf q')).equal('lose-work');
+    // What a pattern finds is judged by its name: the repository, a key, a database; at any depth, and by the last letter.
+    mkdirSync(join(place, 'src', 'deep'), { recursive: true });
+    for (const name of ['src/deep/in.log', '.env', 'data.db']) writeFileSync(join(place, name), 'x');
+    for (const asks of [
+      'rm -rf .g*',
+      'rm -rf .gi[t]',
+      'rm -rf **/.g*',
+      "find . -name '.g*' -exec rm -rf {} +",
+      ': > .en*',
+      'cp a.ts .e*',
+      'cp a.ts da*.db',
+      'rm **/*.log',
+      'rm -rf **/deep',
+      'rm -rf sr[c]/dee?',
+      'rm -rf src/*p',
+      "find . -name '*.log' -delete",
+    ])
+      should(await bash(asks)).equal('lose-work');
+    should(await bash('cat .e*')).equal('keys');
+    should(await bash("find . -name '*.none' -delete")).equal('goes');
+    should(await bash('mkdir m1 && touch m1/a && rm m1/*')).equal('goes');
+    should(await bash("echo x > '[id].tsx'")).equal('goes');
+    should(await bash("rm '[id].tsx'")).equal('goes');
     // One file is asked about like many.
     for (const one of ['rm notes.md', 'unlink notes.md', 'rm b.ts', 'git rm -f b.ts', "find . -name 'notes*' -delete"])
       should(await bash(one)).equal('lose-work');
@@ -296,12 +339,39 @@ describe('the folder for things thrown away', () => {
       should(await session()(command)).equal('delete-outside');
     const bash = session();
     should(await bash(`mkdir ${scratch}/mine1 ${scratch}/mine2`)).equal('goes');
-    should(await bash(`mv ${scratch}/run-[[:digit:]]*.log ${scratch}/mine1/`)).equal('goes');
+    should(await bash(`mv ${scratch}/run-[[:digit:]]*.log ${scratch}/mine1/`)).equal('unread');
+    should(await bash(`mv ${scratch}/run-?.log ${scratch}/mi*1/`)).equal('goes');
     should(await bash(`mv '${scratch}/report[1].pdf' ${scratch}/mine2/`)).equal('goes');
     should(await bash(`rm -rf ${scratch}/mine1`)).equal('delete-outside');
     should(await bash(`rm -rf ${scratch}/mine2`)).equal('delete-outside');
     should(await bash(`echo a > '${scratch}/own[1].txt'`)).equal('goes');
     should(await bash(`rm '${scratch}/own[1].txt'`)).equal('goes');
+  });
+
+  it('makes nothing by writing to a pattern, and knows its own folder behind one', async () => {
+    others('shared-1.log');
+    const bash = session();
+    should(await bash(`touch ${scratch}/shared-*.log`)).equal('goes');
+    should(await bash(`rm ${scratch}/shared-*.log`)).equal('delete-outside');
+    should(await bash(`mkdir -p ${scratch}/ownbox/deep && touch ${scratch}/ownbox/deep/a.log`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/ownbox/**/*.log`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/ownbox/*`)).equal('goes');
+  });
+
+  it('forgets what a pattern took away, and knows what is made again', async () => {
+    const bash = session();
+    for (const away of [`rm ${scratch}/gone*`, `mv ${scratch}/gone*.log ${scratch}/moved-on.log`]) {
+      should(await bash(`echo a > ${scratch}/gone1.log`)).equal('goes');
+      should(await bash(away)).equal('goes');
+      others('gone1.log');
+      should(await bash(`rm ${scratch}/gone1.log`)).equal('delete-outside');
+      rmSync(join(scratch, 'gone1.log'));
+    }
+    for (let time = 0; time < 3; time += 1)
+      should(await bash(`rm -rf ${scratch}/again && mkdir ${scratch}/again && touch ${scratch}/again/a`)).equal('goes');
+    should(await bash(`rm -rf ${scratch}/again; mkdir ${scratch}/again; rm -rf ${scratch}/again`)).equal('goes');
+    mkdirSync(join(scratch, 'again'));
+    should(await bash(`rm -rf ${scratch}/again`)).equal('delete-outside');
   });
 
   it('forgets what was moved in only when the disk says it is gone, for a move may fail', async () => {
@@ -543,6 +613,20 @@ describe('work that git has not kept', () => {
 });
 
 describe('a file loaded from the web', () => {
+  it('is known by a pattern, and by the name of its copy', async () => {
+    const look = lookIn(work);
+    const says = async (command: string): Promise<unknown> =>
+      await look({ name: 'bash', kind: 'execute', input: { command } });
+    should(
+      await says('curl -s https://a.example/x -o web.sh && cp web.sh copy.sh && mkdir -p bin && mv web.sh bin/'),
+    ).match({
+      goes: true,
+    });
+    for (const command of ['bash we*.sh', './w[e]b.sh', 'bash copy.sh', 'bash bin/web.sh', 'bash b*/web.sh'])
+      should(await says(command)).eql({ asks: 'loaded' });
+    should(await says('bash src/a*.sh')).match({ goes: true });
+  });
+
   it('lets go of the oldest when it can keep no more, never of the newest', async () => {
     const look = createAuto({ cwd: work, vars: { HOME: home }, remembers: 2 });
     const says = async (command: string): Promise<unknown> =>
