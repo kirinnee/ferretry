@@ -135,7 +135,7 @@ export function WardenDialogRulesView(props: WardenDialogRulesViewProps) {
           {message}
         </p>
       )}
-      <WaitsForYourOk daemon={daemon} file="warden.yaml" onAnswered={onAnswered} />
+      <WaitsForYourOk daemon={daemon} file="warden-dialogs.yaml" onAnswered={onAnswered} />
       <div className="mt-3 flex flex-col gap-2">
         {proposal !== undefined && <Proposal proposal={proposal} busy={busy} onConfirm={onConfirm} />}
         {waiting.map(each => (
