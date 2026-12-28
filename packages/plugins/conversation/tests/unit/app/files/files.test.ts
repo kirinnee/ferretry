@@ -225,6 +225,25 @@ describe('Conversation proves its own %attachment: tokens from the list of store
     stop();
   });
 
+  test('a message may call the same content by another number or name than the store: its token is proved by the id and shows the name it wrote', async () => {
+    const lamp = file({ filename: 'picture-3-lamp.jpg', mime: 'image/jpeg', large: false });
+    const client = fakeClient({ [route]: () => ({ files: [lamp] }) });
+    const proof = attachmentProof(client, 'd1');
+    const scope = { ferret: 'F1' };
+    const stop = proof.watch(scope);
+    // The whole id proves the content whatever name the token carries; the name is what is shown.
+    const whole = `${ID}/picture-4-holiday.jpg`;
+    // A short start needs the name without its number: lamp.jpg is the same name as picture-3-lamp.jpg.
+    const short = `${'ab'.repeat(5)}/picture-4-lamp.jpg`;
+    const other = `${'ab'.repeat(5)}/picture-4-holiday.jpg`;
+    proof.want?.([whole, short, other], scope);
+    await flush();
+    expect(proof.prove(whole, scope)).toMatchObject({ state: 'open', title: 'holiday.jpg' });
+    expect(proof.prove(short, scope)).toMatchObject({ state: 'open', title: 'lamp.jpg' });
+    expect(proof.prove(other, scope)?.state).toBeUndefined();
+    stop();
+  });
+
   test('a file added on this device is read again at once', async () => {
     let current: readonly StoredFile[] = [];
     const client = fakeClient({ [route]: () => ({ files: current }) });
