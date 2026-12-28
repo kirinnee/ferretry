@@ -132,19 +132,20 @@ const judge = (read: Awaited<ReturnType<typeof reach>>, size: { height: number }
 };
 
 describe('the ferret list scrolls on a phone page', () => {
+  // One row per input and size, each on its own page: `reach` puts the window at that size and the list back at the top, so no row needs another's walk.
+  // A finger is the slow input (a drag is 20 touch events): two sizes, the phone and the phone on its side; the wheel keeps all four.
   for (const how of ['wheel', 'finger'] as const)
-    it.concurrent(`45 ferrets, a real ${how}: the last ferret and "+ New ferret" come on screen at every size`, async () => {
-      const { tab, problems, close } = await open(390, '/d/ws/ferrets?crowd=40', 844);
-      try {
-        const cdp = how === 'finger' ? await tab.context().newCDPSession(tab) : undefined;
-        // A finger is the slow input (a drag is 20 touch events): two sizes, the phone and the phone on its side; the wheel keeps all four.
-        for (const size of how === 'wheel' ? SIZES : [SIZES[0], SIZES[3]])
+    for (const size of how === 'wheel' ? SIZES : [SIZES[0], SIZES[3]])
+      it.concurrent(`45 ferrets, a real ${how}: the last ferret and "+ New ferret" come on screen at ${size.name}`, async () => {
+        const { tab, problems, close } = await open(390, '/d/ws/ferrets?crowd=40', 844);
+        try {
+          const cdp = how === 'finger' ? await tab.context().newCDPSession(tab) : undefined;
           judge(await reach(tab, cdp, size), size, `${size.name} ${size.width}x${size.height}`);
-        expect(problems, 'the page threw or logged an error').toEqual([]);
-      } finally {
-        await close();
-      }
-    });
+          expect(problems, 'the page threw or logged an error').toEqual([]);
+        } finally {
+          await close();
+        }
+      });
 
   it.concurrent('in Paint, a wheel at 390x844', async () => {
     const { tab, close } = await open(390, '/d/ws/ferrets?crowd=40&style=paint&palette=paint', 844);
