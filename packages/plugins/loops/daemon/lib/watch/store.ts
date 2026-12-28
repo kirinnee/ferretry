@@ -457,6 +457,7 @@ export class WatchStore {
     state: 'stopped' | 'ended',
     stats: WatchStats,
     end?: EndWrite,
+    bar = false,
   ): Promise<'done' | 'stale'> {
     const answer = await this.stamped(
       SELF_CALLER,
@@ -470,6 +471,15 @@ export class WatchStore {
           params: [state, JSON.stringify(stats), task, before.generation, lastTickText(before.stats)],
           expectChanges: 1,
         },
+        // A person's stop bars a start without a yes to this task until a person says yes (point 176): in this very write.
+        ...(bar
+          ? [
+              {
+                sql: `UPDATE watches SET approved_by = '${BARRED}' WHERE task = ? AND generation = ?`,
+                params: [task, before.generation],
+              },
+            ]
+          : []),
         // A stopped watch tells nobody anything more; an ended one still delivers what it could not send.
         ...(state === 'stopped' ? [{ sql: 'DELETE FROM unsent_wakes WHERE task = ?', params: [task] }] : []),
         // How the window ended is kept in the same write (E14), so a crash after it loses nothing.

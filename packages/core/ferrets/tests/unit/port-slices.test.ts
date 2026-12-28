@@ -66,7 +66,7 @@ interface FerretsApiAtBase {
     readonly live?: true;
   }): Promise<readonly FerretSummary[]>;
   rosterComplete?(): Promise<boolean>;
-  launchDrift?(ferret: FerretId): Promise<'current' | 'drifted' | 'unknown'>;
+  launchDrift?(ferret: FerretId): Promise<'current' | 'mode' | 'other' | 'unknown'>;
   mayTouch(caller: FerretId, target: FerretId): boolean;
   children(ferret: FerretId): readonly FerretId[];
   harnesses(): readonly HarnessKey[];

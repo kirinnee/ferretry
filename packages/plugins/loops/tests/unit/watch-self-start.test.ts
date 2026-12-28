@@ -199,6 +199,19 @@ describe('the watch is looked at again before every check', () => {
     expect((await r.store.get('F1'))?.approvedDigest).toBeNull();
   });
 
+  test('a mode that is NOT KNOWN just now (a late harness) takes nothing back: no check this time, nothing written, and it goes on when it is known', async () => {
+    const r = await rig();
+    await r.start('F1', within(), true, 0, 'self');
+    r.setMode('unknown');
+    await r.fire();
+    expect(r.ran).toEqual([]);
+    expect(await standing(r, 'F1')).toEqual({ approved: true, by: 'self' });
+    r.setMode('free');
+    r.time.advance(60_000);
+    await r.fire();
+    expect(r.ran).toEqual(['F1']);
+  });
+
   test('the yes a PERSON gave stays theirs when the mode gets stricter', async () => {
     const r = await rig();
     await r.start('F1', within(), true, 0, 'owner');

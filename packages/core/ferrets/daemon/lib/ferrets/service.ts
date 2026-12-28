@@ -911,7 +911,7 @@ export class FerretsService
   }
 
   /** See `FerretsApi.launchDrift`: the harness's own comparison, bounded by the same deadline as the other harness reads. */
-  async launchDrift(ferret: FerretId): Promise<'current' | 'drifted' | 'unknown'> {
+  async launchDrift(ferret: FerretId): Promise<'current' | 'mode' | 'other' | 'unknown'> {
     const record = await this.get(ferret);
     const ask = record === undefined ? undefined : this.ports.harness(record.harness)?.launchSettings;
     const harness = record === undefined ? undefined : this.ports.harness(record.harness);
@@ -921,7 +921,9 @@ export class FerretsService
       undefined,
       RUNNER_UNAVAILABLE_DEADLINE_MS,
     );
-    return said?.kind === 'current' ? 'current' : said?.kind === 'drifted' ? 'drifted' : 'unknown';
+    if (said?.kind === 'current') return 'current';
+    if (said?.kind !== 'drifted') return 'unknown';
+    return said.sections.includes('permission-mode') ? 'mode' : 'other';
   }
 
   /** The start line this service waits starts in (`StartLine`); bound once at registration. */

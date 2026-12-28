@@ -55,7 +55,7 @@ export interface WatchServiceDeps {
    * Whether this ferret's own mode runs any command unasked, read NOW: `free` only when its runtime's agent permissions are `skip` (no
    * question, no sandbox). Auto, every other mode and a mode that cannot be read are `ask`: the watch then asks the owner once.
    */
-  readonly leadMode: (lead: FerretId) => Promise<'free' | 'ask'>;
+  readonly leadMode: (lead: FerretId) => Promise<'free' | 'ask' | 'unknown'>;
   /**
    * Whether this task is the ferret's own (the Board's rule for who may move it: the task's owner or its assignee). A ferret starts a watch alone only on
    * a task that is its own: another ferret's task, or the owner's, asks. A Board that cannot be read is no.
@@ -140,7 +140,7 @@ export class WatchService {
     if (!mayStartAlone(spec)) return false;
     if (!endsWithin(spec, this.deps.clock.nowMs(), SELF_START_DAYS)) return false;
     if ((await this.deps.store.countSelf(lead)) >= SELF_START_LIMIT) return false;
-    return (await this.deps.leadMode(lead).catch(() => 'ask' as const)) === 'free';
+    return (await this.deps.leadMode(lead).catch(() => 'unknown' as const)) === 'free';
   }
 
   /**
@@ -234,10 +234,10 @@ export class WatchService {
       // How it ended goes with the stop (E14): the board finishes the watch task, and the lead is told unless the lead stopped it.
       const facts = endFacts(row.spec, now, stopped, row.approvedBy === 'self');
       const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: who !== row.lead, at: now };
-      const done = await this.deps.store.finish(task, row, 'stopped', stopped, end);
+      // A PERSON's stop is the last word: the ferret's next start of this task asks once (a stop by the ferret itself marks nothing). The mark is written in the same
+      // write as the stop, so no start slips in between.
+      const done = await this.deps.store.finish(task, row, 'stopped', stopped, end, caller.kind === 'owner');
       this.deps.abort(task);
-      // A PERSON's stop is the last word: the ferret's next start of this task asks once (a stop by the ferret itself marks nothing).
-      if (done === 'done' && caller.kind === 'owner') await this.deps.store.bar(task, row.generation);
       if (done === 'done') break;
     }
     this.deps.changed?.(task);

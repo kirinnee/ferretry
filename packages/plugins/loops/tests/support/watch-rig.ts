@@ -102,7 +102,7 @@ export async function timerRig(
   /** What the lead is now: `alive`, `ended` (somebody chose it), `waiting` (a crash) or `unknown`. */
   let alive: 'alive' | 'ended' | 'waiting' | 'unknown' = 'alive';
   /** What the lead's own mode runs unasked: `free` (any command) or `ask`. */
-  let mode: 'free' | 'ask' = 'free';
+  let mode: 'free' | 'ask' | 'unknown' = 'free';
   /** What the Board says of each task: set by the test; `off` answers nothing, `throws` is a Board that cannot be read. */
   const taskEnds = new Map<string, TaskRead>();
   let board: 'on' | 'off' | 'throws' = 'on';
@@ -168,7 +168,7 @@ export async function timerRig(
     setAlive: (next: 'alive' | 'ended' | 'waiting' | 'unknown') => {
       alive = next;
     },
-    setMode: (next: 'free' | 'ask') => {
+    setMode: (next: 'free' | 'ask' | 'unknown') => {
       mode = next;
     },
     leadMode: async () => mode,
