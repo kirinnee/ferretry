@@ -56,7 +56,7 @@ export default definePlugin({
   needs: { ferrets: FerretsPort },
   // Which settings and hooks components a runtime's profile selects (`RuntimesApi.layers`), read live and late (Runtimes
   // takes this plugin's component sources, so it cannot be a build edge): only those items reach that runtime's home.
-  // Logins says whether a launch's login has an address of its own (`contract/one-pair.ts`).
+  // Logins says whether a launch's login has an address of its own (`daemon/lib/one-pair.ts`).
   // Projects answers the registered folders a person's Approve may write in (with Ferrets' live worktrees); off = none.
   uses: { runtimes: RuntimesPort, projects: ProjectsPort, logins: LoginsPort },
   provides: { claudeCode: ClaudeCodePort },

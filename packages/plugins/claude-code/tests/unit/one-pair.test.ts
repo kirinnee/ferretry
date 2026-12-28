@@ -7,7 +7,7 @@ import {
   pairLines,
   settingsGoingTo,
   withoutNames,
-} from '../../contract/one-pair.ts';
+} from '../../daemon/lib/one-pair.ts';
 
 const PLACE = 'https://gateway.example';
 const item = (env: Record<string, unknown>, more: Record<string, unknown> = {}) => ({ settings: { ...more, env } });

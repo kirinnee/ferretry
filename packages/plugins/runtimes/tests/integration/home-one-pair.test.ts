@@ -49,7 +49,11 @@ async function machine(harness: 'claude' | 'codex') {
     defaultHomeDirectories: [path.join(person, '.claude'), path.join(person, '.codex')],
   };
   await mkdir(layout.assetsDirectory, { recursive: true });
-  const provisioner = world.provisioner({ sharedHistory: unavailableSharedHistory });
+  const said: string[] = [];
+  const provisioner = world.provisioner({
+    sharedHistory: unavailableSharedHistory,
+    say: sentence => said.push(sentence),
+  });
   const id = '00000000-0000-4000-8000-0000000000e1';
   let ids: RuntimeIds = EMPTY_RUNTIME_IDS;
   const format = harness === 'claude' ? 'json' : 'toml';
@@ -80,6 +84,9 @@ async function machine(harness: 'claude' | 'codex') {
   const read = async () => parseSettings(await readFile(file, 'utf8'), format);
   return {
     read,
+    file,
+    /** What the applies told the daemon's log. */
+    said,
     /** The copies beside the settings file, oldest first. */
     copies: async () => {
       const names = (await readdir(path.dirname(file))).filter(name => name.includes('.before-')).toSorted();
@@ -187,6 +194,10 @@ describe('Claude Code: a runtime’s home', () => {
     };
     const one = await typed('typed-in-may');
     should((await host.apply(setup)).copy).equal(undefined);
+    // Said once, with names and never a value.
+    should(host.said).eql([
+      `took ANTHROPIC_API_KEY, apiKeyHelper out of ${host.file}: its login does not go there. The file as it was is kept at ${one.copy}`,
+    ]);
     should((await host.copies()).map(({ at, text, mode }) => ({ copy: at, text, mode }))).eql([
       { ...one, mode: 0o600 },
     ]);

@@ -27,7 +27,7 @@ import {
   type RecordedLaunch,
   HarnessConfigSchema,
 } from '../contract/index.ts';
-import { codexPlaceRule } from '../contract/one-pair.ts';
+import { codexPlaceRule } from './lib/one-pair.ts';
 import { codexHarness } from './adapters/codex-harness.ts';
 import { SNAPSHOT_FOLDER } from './lib/provider-flags.ts';
 import { removeSnapshotFolder } from './lib/snapshot-folder.ts';

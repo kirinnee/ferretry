@@ -13,8 +13,8 @@ import {
   type LoginPlaceRule,
   type LoginStanding,
 } from '@ferretry/plugin-logins/contract';
-import { configAssignments, configKeyOf, withoutAssignments } from './launch-flags.ts';
-import type { SettingsItem } from './wire.ts';
+import { configAssignments, configKeyOf, withoutAssignments } from '../../contract/launch-flags.ts';
+import type { SettingsItem } from '../../contract/wire.ts';
 
 type Item = Pick<SettingsItem, 'settings' | 'flags'>;
 

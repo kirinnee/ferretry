@@ -25,7 +25,7 @@ import {
   type HooksItem,
   type SettingsItem,
 } from '../../../contract/index.ts';
-import { itemsBeside } from '../../../contract/one-pair.ts';
+import { itemsBeside } from '../../lib/one-pair.ts';
 import { CodexRollouts } from '../../adapters/rollouts.ts';
 import type { HarnessLocation, HarnessProbe, HarnessUpdateSubsystem } from '../../lib/update/index.ts';
 import type { CodexLoginProvider, LoginStanding } from '@ferretry/plugin-logins/contract';
@@ -100,7 +100,7 @@ export interface CodexHarnessOptions {
   ) => Promise<CodexLoginProvider | undefined>;
   /**
    * Where the launch's login sends its key by itself, read fresh at every launch: what of the profile does not count beside it is left
-   * out of the home and the command line (`contract/one-pair.ts`). Absent: nobody says, and nothing is left out.
+   * out of the home and the command line (`lib/one-pair.ts`). Absent: nobody says, and nothing is left out.
    */
   readonly loginStanding?: (launch: {
     readonly login: string | undefined;

@@ -7,7 +7,7 @@ import {
   pairLines,
   settingsGoingTo,
   withoutKeys,
-} from '../../contract/one-pair.ts';
+} from '../../daemon/lib/one-pair.ts';
 
 const PLACE = 'https://gateway.example/v1';
 const provider = (more: Record<string, unknown> = {}) => ({

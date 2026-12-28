@@ -45,7 +45,7 @@ export interface ClaudeHarnessDeps {
   readonly selected: (runtime: string | undefined) => Promise<SelectedComponents>;
   /**
    * Where the launch's login sends its key by itself, read fresh at every launch: what of the profile does not count beside it is left
-   * out of the home (`contract/one-pair.ts`). Absent: nobody says, and nothing is left out.
+   * out of the home (`lib/one-pair.ts`). Absent: nobody says, and nothing is left out.
    */
   readonly loginStanding?: (launch: {
     readonly login: string | undefined;

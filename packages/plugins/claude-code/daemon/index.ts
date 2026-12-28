@@ -15,7 +15,7 @@ import {
   type HooksItem,
   type SettingsItem,
 } from '../contract/index.ts';
-import { claudePlaceRule } from '../contract/one-pair.ts';
+import { claudePlaceRule } from './lib/one-pair.ts';
 import manifest from '../manifest.ts';
 import { ClaudeHarness } from './adapters/claude-harness.ts';
 import { CLAUDE_DIALOG_RULES, DIALOG_NUDGES } from './dialog-rules.ts';

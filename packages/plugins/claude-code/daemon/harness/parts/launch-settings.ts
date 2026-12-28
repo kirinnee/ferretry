@@ -8,7 +8,7 @@ import {
   type HarnessConfig,
   type SettingsItem,
 } from '../../../contract/index.ts';
-import { itemsBeside } from '../../../contract/one-pair.ts';
+import { itemsBeside } from '../../lib/one-pair.ts';
 import { isConversationId } from '../../lib/harness/claude-path.ts';
 import {
   compareLaunchSettings,
