@@ -198,3 +198,88 @@ describe('the tabs of a task', () => {
     expect(went.map(to => to.split('/').at(-1))).toEqual(['F9', 'F2']);
   });
 });
+
+describe('a Discovery and the tasks that come from it', () => {
+  const said = (text: string) => ({ answer: { text, at: '2026-08-01T09:00:00.000Z', by: 'owner' } });
+  const discovery = (over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+    boardTask('F12', {
+      title: 'Why is the kettle slow?',
+      lane: 'done',
+      work: {
+        kind: 'find-out',
+        stage: 'done',
+        ...said('The lid lets the steam out.'),
+        ...over,
+      },
+      ...extra,
+    });
+  const next = (id: string, extra: Record<string, unknown> = {}) =>
+    boardTask(id, {
+      title: `The next step ${id}`,
+      work: { kind: 'make', stage: 'triage', origin: { kind: 'discovery', of: 'F12' } },
+      ...extra,
+    });
+  const page = (root: ParentNode): string => root.querySelector('[data-task-page]')?.textContent ?? '';
+  const press = async (root: ParentNode, selector: string): Promise<void> => {
+    await interact(() => root.querySelector<HTMLButtonElement>(selector)?.click());
+  };
+
+  it('a next task shows the answer of its Discovery as it stands now, with the way to the whole', async () => {
+    const { root, went, move } = await open(next('F13'), discovery());
+    expect(tabsOf(root).there).toContain('from-discovery');
+    expect(tabsOf(root).there).not.toContain('discovery');
+    await openTab(root, 'from-discovery');
+    expect(page(root)).toContain('The lid lets the steam out.');
+    await move(discovery(said('The plug is loose.')));
+    expect(page(root)).toContain('The plug is loose.');
+    expect(page(root)).not.toContain('The lid lets the steam out.');
+    await press(root, '[data-discovery-whole="F12"]');
+    expect(went).toEqual([expect.stringMatching(/F12$/u)]);
+  });
+
+  it('says so when the Discovery has no answer yet, or cannot be seen here', async () => {
+    const early = await open(next('F13'), boardTask('F12', { work: { kind: 'find-out', stage: 'triage' } }));
+    await openTab(early.root, 'from-discovery');
+    expect(page(early.root)).toContain('It has no answer yet.');
+    await view?.unmount();
+    const alone = await open(next('F13'));
+    await openTab(alone.root, 'from-discovery');
+    expect(page(alone.root)).toContain('This task comes from &F12. It is not on this machine’s board, or you may not see it.');
+  });
+
+  it('a Discovery that ended opens on its answer and names its next tasks, where each stands, also those not shown here', async () => {
+    const { root, went } = await open(
+      discovery({ next: ['F13', 'F14', 'F15'] }, { goesOn: { open: 2, total: 3 } }),
+      next('F13'),
+      next('F14'),
+    );
+    expect(root.querySelector('[data-pill="lane"]')?.textContent).toBe('Goes on in 2 tasks');
+    expect(tabsOf(root).open).toBe('discovery');
+    expect(tabsOf(root).there).not.toContain('from-discovery');
+    const list = root.querySelector('[data-section="next-tasks"]');
+    expect(list?.textContent).toContain('&F13 The next step F13');
+    expect(list?.textContent).toContain('&F14 The next step F14');
+    expect(list?.textContent).toContain('Not shown here: &F15.');
+    expect(page(root).indexOf('The lid lets')).toBeLessThan(page(root).indexOf('Next tasks'));
+    await press(list as Element, 'button.fy-board-detail__link');
+    expect(went).toEqual([expect.stringMatching(/F13$/u)]);
+  });
+
+  it('a task that asked something on its way shows that Discovery too, after the one it came from', async () => {
+    const asked = next('F13', {
+      work: { kind: 'make', stage: 'work', origin: { kind: 'discovery', of: 'F12' }, asks: ['F20'] },
+    });
+    const { root } = await open(asked, discovery(), discovery(said('The old key fits.'), { id: 'F20', title: 'Which key?' }));
+    await openTab(root, 'from-discovery');
+    expect([...root.querySelectorAll('[data-from-discovery]')].map(each => each.getAttribute('data-from-discovery'))).toEqual(['F12', 'F20']);
+    expect(page(root)).toContain('The old key fits.');
+  });
+
+  it('a Discovery that led to nothing has no list, and a task of another origin no tab', async () => {
+    const { root } = await open(discovery({ next: [] }));
+    expect(root.querySelector('[data-section="next-tasks"]')).toBeNull();
+    await view?.unmount();
+    const other = await open(next('F13', { work: { kind: 'act', stage: 'triage', origin: { kind: 'mitigation', of: 'F12' } } }));
+    expect(tabsOf(other.root).there).not.toContain('from-discovery');
+  });
+});

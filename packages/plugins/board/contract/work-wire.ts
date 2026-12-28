@@ -125,7 +125,7 @@ export const WorkProofSchema = z.strictObject({ via: z.enum(['watch', 'stage-run
 export type WorkProof = z.infer<typeof WorkProofSchema>;
 
 /** Why a task a triage route made exists: the kind of route and the task it was made for. */
-export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
+export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping', 'part', 'discovery']), of: WorkCardIdSchema, change: z.string().optional() });
 export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
 
 /** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, or stop what a failed task still holds. */
@@ -178,6 +178,9 @@ export const WorkBlockSchema = z
     resumeTo: CardPhaseSchema.optional(),
     triage: TriageRecordSchema.optional(),
     discovery: WorkDiscoverySchema.optional(),
+    answer: z.strictObject({ text: z.string().min(1), at: BoardInstantSchema, by: z.string() }).optional(),
+    next: z.array(WorkCardIdSchema).optional(),
+    asks: z.array(WorkCardIdSchema).optional(),
     spec: WorkSpecSchema.optional(),
     priority: WorkPrioritySchema.optional(),
     /** Marks the task an emergency: it may pause one lower running task to take its slot. */
@@ -258,3 +261,8 @@ export type WorkBlock = z.infer<typeof WorkBlockSchema>;
 /** The text a topic is indexed under (the `topic` column): `<ferret>/<ask id>`, the ask's own key. */
 export const topicKey = (topic: { readonly ferret: string; readonly id: string }): string =>
   `${topic.ferret}/${topic.id}`;
+
+export const discoveriesOf = (work: Pick<WorkBlock, 'origin' | 'asks'>): readonly string[] => [
+  ...(work.origin?.kind === 'discovery' ? [work.origin.of] : []),
+  ...(work.asks ?? []),
+];

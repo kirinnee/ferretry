@@ -7,6 +7,7 @@
 
 import { type BoardCounts, type LaneCategory, UNFILED_PROJECT_ID } from '../../contract/index.ts';
 import { type BoardFilters, type BoardModel, NO_BOARD_FILTERS } from './board-model.ts';
+import { laneWords } from './discovery-links.ts';
 
 export type BoardTaskOf = BoardModel['cards'][number];
 
@@ -230,7 +231,7 @@ export const taskPlaces = (model: BoardModel): ReadonlyMap<string, BoardTaskPlac
   const places = new Map<string, BoardTaskPlace>();
   for (const group of model.groups) {
     for (const lane of group.lanes) {
-      for (const task of lane.cards) places.set(task.key, { group, laneName: lane.name, category: lane.category });
+      for (const task of lane.cards) places.set(task.key, { group, laneName: laneWords(task.task, lane.name), category: lane.category });
     }
   }
   return places;

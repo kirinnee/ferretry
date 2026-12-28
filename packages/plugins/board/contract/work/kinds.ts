@@ -39,3 +39,6 @@ export const hasHardToUndoTag = (tags: readonly RiskTag[]): boolean =>
 /** A task id is opaque here: this folder never reads storage, so it never needs to know what an id looks like. */
 export const WorkCardIdSchema = z.string().min(1);
 export type WorkCardId = z.infer<typeof WorkCardIdSchema>;
+
+const KIND_WORDS: Readonly<Record<WorkKind, string>> = { 'find-out': 'Discovery', make: 'Make', act: 'Act', watch: 'Watch' };
+export const kindWord = (kind: WorkKind): string => KIND_WORDS[kind];

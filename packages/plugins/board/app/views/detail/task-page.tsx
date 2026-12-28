@@ -9,7 +9,7 @@ import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { PageTabs, pagePanelId, pageTabId, SegmentCard, TextLink } from '@ferretry/app/ui';
 import { Link, MessageSquare } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
-import { formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
+import { discoveriesOf, formatTaskRef, type TaskView, writtenProgressParts } from '../../../contract/index.ts';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { designIn, useDesign } from '../../hooks/use-design.ts';
 import { useDesignAsked } from '../../hooks/use-doc-place.ts';
@@ -20,6 +20,7 @@ import { runningOn } from '../../lib/board-model.ts';
 import { taskFerretNamer } from '../../lib/board-present.ts';
 import type { DaemonId } from '../../lib/machine.ts';
 import { agendaAskPath, ferretPath, taskPagePath } from '../../lib/paths.ts';
+import { laneWords } from '../../lib/discovery-links.ts';
 import { taskFields } from '../../lib/task-fields.ts';
 import { firstTab, TASK_TABS, type TaskTabKey } from '../../lib/task-tabs.ts';
 import { triageView } from '../../lib/work-detail.ts';
@@ -45,6 +46,7 @@ import {
   prIconName,
   TermsTable,
 } from './board-detail-sections.tsx';
+import { FromDiscovery, NextTasks } from './from-discovery.tsx';
 import { Situation } from './situation.tsx';
 import { Facts, SpecVersions, TriageSection } from './work-sections.tsx';
 
@@ -119,7 +121,7 @@ function TaskHead({
       ) : null}
       <div className="fy-board-detail__meta">
         <span className="fy-board-detail__pill" data-pill="lane" data-static="">
-          {laneNameOf(task.lane)}
+          {laneWords(task, laneNameOf(task.lane))}
         </span>
         <span className="fy-board-detail__who" data-meta="assignee">
           <Avatar name={names(worker)} /> {names(worker)}
@@ -189,6 +191,11 @@ export function TaskPage({
     }),
     [task, children],
   );
+  const from = discoveriesOf(task.work);
+  const next = task.work.next ?? NO_ORDER;
+  const nextTasks = (
+    <NextTasks ids={next} machine={machine.connection} now={now} onNavigate={onNavigate} store={store} />
+  );
   const progress = writtenProgressParts(task.progress);
   const depends = task.dependsOn.length + task.blocks.length > 0;
   const there: Readonly<Record<TaskTabKey, boolean>> = {
@@ -198,7 +205,8 @@ export function TaskPage({
     spec: task.work.spec !== undefined,
     plans: texts.plans !== null,
     // A design begins with what its Discovery found.
-    discovery: texts.discovery !== null && !designed,
+    discovery: (texts.discovery !== null || next.length > 0) && !designed,
+    'from-discovery': from.length > 0,
     result: texts.result !== null,
     triage: triage !== null,
     related: task.parent !== null || children.length > 0 || depends || hasLinks(task) || asks.resolved.length > 0,
@@ -217,6 +225,7 @@ export function TaskPage({
     firstTab(
       task.work.stage,
       keys.filter(key => key !== 'task' || taskSays),
+      task.work.kind === 'find-out',
     );
   // The first tab is chosen once: a task that moves on while it is read never changes the page under the reader.
   const [picked, setPicked] = useState<TaskTabKey>(first);
@@ -265,6 +274,7 @@ export function TaskPage({
     ),
     design: () => (
       <div data-section="design">
+        {nextTasks}
         <DesignDocument
           inAddress={!beside}
           key={task.id}
@@ -289,7 +299,16 @@ export function TaskPage({
       </div>
     ),
     plans: () => <WrittenDocument kind="plans" task={task} text={texts.plans ?? ''} />,
-    discovery: () => <WrittenDocument kind="discovery" task={task} text={texts.discovery ?? ''} />,
+    'from-discovery': () =>
+      from.map(id => (
+        <FromDiscovery id={id} key={id} machine={machine.connection} onNavigate={onNavigate} store={store} />
+      )),
+    discovery: () => (
+      <>
+        {texts.discovery === null ? null : <WrittenDocument kind="discovery" task={task} text={texts.discovery} />}
+        {nextTasks}
+      </>
+    ),
     result: () => <WrittenDocument kind="result" task={task} text={texts.result ?? ''} />,
     triage: () => (triage === null ? null : <TriageSection view={triage} />),
     related: () => (

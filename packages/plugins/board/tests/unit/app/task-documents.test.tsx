@@ -67,6 +67,33 @@ describe('the discovery', () => {
     expect(discoveryText(finding({ outcome: null, assumptions: [] }))).toContain('It is still running.');
     expect(discoveryText(boardTask('F1'))).toBeNull();
   });
+
+  it('begins with the answer', () => {
+    const answer = { text: 'The lid lets the steam out.\n', at: CREATED.at, by: 'owner' };
+    const answered = discoveryText(
+      boardTask('F1', { work: { kind: 'find-out', stage: 'done', answer, discovery: { outcome: { outcome: 'clear' }, assumptions: [] } } }),
+    );
+    expect(answered).toStartWith('## The answer\n\nThe lid lets the steam out.\n\n## How it ended');
+    // The answer is all it needs: no record of its own, or one that was never closed, and it does not say that it still runs.
+    expect(discoveryText(boardTask('F1', { work: { kind: 'find-out', stage: 'done', answer } }))).toBe(
+      '## The answer\n\nThe lid lets the steam out.\n',
+    );
+    const never = { outcome: null, assumptions: [] };
+    expect(
+      discoveryText(boardTask('F1', { work: { kind: 'find-out', stage: 'done', answer, discovery: never } })),
+    ).not.toContain('still running');
+  });
+
+  it('is not there for work that never looked into anything: its empty record is no discovery; a Discovery at work says it runs', () => {
+    const work = {
+      stage: 'work',
+      triage: { ...TRIAGE, discovery: null, assumptions: [] },
+      discovery: { outcome: null, assumptions: [] },
+    };
+    for (const kind of ['make', 'act', 'watch'])
+      expect(discoveryText(boardTask('F1', { work: { ...work, kind } }))).toBeNull();
+    expect(discoveryText(boardTask('F1', { work: { ...work, kind: 'find-out' } }))).toContain('It is still running.');
+  });
 });
 
 describe('the result', () => {

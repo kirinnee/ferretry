@@ -663,6 +663,7 @@ const TaskViewShape = {
   loopNow: z.string().min(1).max(300).optional(),
   /** It was built or done and went back, and is not built again yet: who said so, and why ("Moved back by Nova: the wrong folder"). */
   wentBack: z.string().min(1).max(300).optional(),
+  goesOn: z.object({ open: z.number(), total: z.number() }).optional(),
   rollup: RollupSchema,
   /** The open asks about this task: its gate entry's ask, or an ask that names it. */
   openAsks: z.array(AskRefSchema),
