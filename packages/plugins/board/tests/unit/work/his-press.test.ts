@@ -337,6 +337,23 @@ describe('which press it is', () => {
     expect(found([press()], [theirs])).toBeUndefined();
   });
 
+  test('a press on a topic the task was put on later was about something else; from then on it counts', () => {
+    const put = (minute: number, kind = 'daemon') =>
+      task(
+        {
+          history: [
+            { seq: 1, at: at(minute), type: 'note', text: 'put on the topic #T1 at its triage', actor: { kind } },
+          ] as never,
+        },
+        { topic: { ferret: 'lead', id: 'A1' } },
+      );
+    expect(found([press()], [], put(19))).toBeUndefined();
+    expect(found([press({ names: ['F1'], unchanged: true })], [], put(19))).toBe('A2');
+    expect(found([press()], [], put(18))).toBe('A2');
+    // Only the Board's own line says it.
+    expect(found([press()], [], put(19, 'ferret'))).toBe('A2');
+  });
+
   test('an item that names this task counts beside another task, but only while it stands as he answered it', () => {
     const named = press({ names: ['F1'], unchanged: true });
     expect(found([named], [other()])).toBe('A2');

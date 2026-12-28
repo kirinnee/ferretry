@@ -47,7 +47,7 @@ import type { BoardCaller, BoardStanding } from '../board/authority.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { BoardIndex } from '../board/graph.ts';
 import { helperRefusal, NO_HELPERS } from '../board/helper-limits.ts';
-import type { BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
+import type { BoardThreads, BoardWrite, WriteOptions, WriteStamp } from '../board/ports.ts';
 import { queueMoved } from '../board/queue-view.ts';
 import { type FollowUps, heldThenFollowed } from '../board/section-followups.ts';
 import { type BoardServiceDependencies, DEPENDENCY_SECTION } from '../board/service.ts';
@@ -88,6 +88,7 @@ import { lessThanTheWish, recordOf } from './triage-given.ts';
 import { withAnswer } from './answer-rules.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo } from './owner-go.ts';
+import { putOnNote, requireTopic, topicTaken } from './threads.ts';
 import { builtByMerge } from './github-moves.ts';
 import {
   type LoopDecisions,
@@ -165,6 +166,8 @@ export type WorkPorts = Pick<
   readonly loopNote?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** What the owner wrote to the ferret of a first message's task since it was made, oldest first: added to its ask at the triage. Absent: nothing. */
   readonly laterWords?: (task: Task) => Promise<readonly HisMessage[]>;
+  /** The caller's own open topics, for `--topic`. Absent: a triage that names one is refused. */
+  readonly threads?: BoardThreads;
   /** What the owner wrote beside a "Build it" that may be about this task (`besideWarning`), from `since` on. Absent: nobody looks. A read that fails throws. */
   readonly beside?: (task: Task, since?: string) => Promise<string | undefined>;
 };
@@ -287,6 +290,7 @@ export class WorkService {
               triage: given,
               ...(request.title === undefined ? {} : { title: request.title }),
               ...(request.lessRisk === undefined ? {} : { lessRisk: request.lessRisk }),
+              ...(request.topic === undefined ? {} : { topic: request.topic }),
             },
             () => (replayed = true),
           );
@@ -321,11 +325,17 @@ export class WorkService {
             `the wish ${formatTaskRef(task)} came out of was triaged with ${less}: keep that, or say why it is less here: --less-risk "<why>"`,
           );
       }
+      const topic = await requireTopic(this.ports.threads, caller, task, request.topic);
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
-      return { record, words, child: triageChildOf(task, (await this.judgedTriage(task, record, caller)).route) };
+      return {
+        record,
+        words,
+        topic,
+        child: triageChildOf(task, (await this.judgedTriage(task, record, caller)).route),
+      };
     });
     if ('twin' in planned) return planned.twin;
-    const { record, words } = planned.value;
+    const { record, words, topic } = planned.value;
     // Loop or no loop is decided BEFORE the task is written, so a task that reaches work is never seen without it.
     const loop = await this.loopOf(id, record, request.loop, caller);
     if (loop?.ok === true && loop.changed) await this.ports.loops?.decide(id, loop.decision);
@@ -343,7 +353,10 @@ export class WorkService {
           const held = readyForTriage(askedLater(read, words, MAX_ASK_LENGTH));
           // Standing is judged on the row this write holds (as `act` does): a ferret reassigned since the read above moves nothing.
           await this.requireMayMove(caller, held);
-          const decided = await this.triagedOf(held, record, caller);
+          // Another write may have put it on a topic, or under a task, since it was read above.
+          const taken = topic === undefined ? undefined : topicTaken(held, topic.id);
+          if (taken !== undefined) throw new BoardError('invalid', taken);
+          const decided = await this.triagedOf(topic === undefined ? held : { ...held, topic }, record, caller);
           if (!decided.ok) throw refusal(decided.error);
           // A title somebody set stays, whoever triages: judged here, on the row this write holds.
           const named =
@@ -421,6 +434,8 @@ export class WorkService {
             },
             { now, actor },
           );
+          if (topic !== undefined)
+            written = withEvent(written, { type: 'note', text: putOnNote(topic) }, { now, actor: { kind: 'daemon' } });
           if (request.lessRisk !== undefined && lessThanTheWish(held, record) !== undefined)
             written = withEvent(
               written,
