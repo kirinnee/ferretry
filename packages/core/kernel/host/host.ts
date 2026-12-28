@@ -1059,6 +1059,11 @@ async function bootLocked(
       (
         records.get(id)?.half?.resolvers as Readonly<Record<string, (() => readonly string[]) | undefined>> | undefined
       )?.[name];
+  // Claude Code's per-user scratch base. Linux only: the open-file proof the cleanup needs reads /proc.
+  const scratchBase =
+    options.claudeScratch ??
+    (process.platform === 'linux' && process.getuid ? `/tmp/claude-${process.getuid()}` : undefined);
+  const scratchLayout = scratchBase === undefined ? {} : { scratch: scratchBase };
   // Only a plugin of the accepted graph can own the Tail host, and only while it is serving: one that is off, refused or left out by
   // Simple mode owns nothing, and ambiguity (two owners) still starts nothing.
   const hosted = hostedAtBoot(
@@ -1069,12 +1074,13 @@ async function bootLocked(
     log,
     redaction,
     plugin => records.get(plugin)?.status === 'serving',
+    {
+      ownerHome: ownerPaths.home(),
+      worktrees: options.worktrees ?? `${home}-worktrees`,
+      ...scratchLayout,
+      privateFiles: [...privateFiles],
+    },
   );
-  // Claude Code's per-user scratch base. Linux only: the open-file proof the cleanup needs reads /proc.
-  const scratchBase =
-    options.claudeScratch ??
-    (process.platform === 'linux' && process.getuid ? `/tmp/claude-${process.getuid()}` : undefined);
-  const scratchLayout = scratchBase === undefined ? {} : { scratch: scratchBase };
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,

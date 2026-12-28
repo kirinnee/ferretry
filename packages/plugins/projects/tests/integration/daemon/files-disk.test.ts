@@ -5,10 +5,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { type CallContext, type KernelPorts, NO_HOSTED_PORT } from '@ferretry/kernel/contract';
 import { DEFAULT_PROJECT_INDEX_LIMITS, ProjectFolderRefused } from '../../../daemon/features/files/build.ts';
-import { ProjectIndexSummarySchema } from '../../../contract/index.ts';
+import { ProjectFilesAnswerSchema, ProjectIndexSummarySchema } from '../../../contract/index.ts';
+import type { ProjectRegistry } from '../../../daemon/lib/registry.ts';
 import { kernelBrowser } from '../../../daemon/features/folders/adapter.ts';
 import { ProjectIndexCache } from '../../../daemon/features/files/cache.ts';
+import { filesRoutes } from '../../../daemon/features/files/index.ts';
+import { NAMES_AT_ONCE } from '../../../daemon/features/files/listing.ts';
 import { placeOf } from '../../../daemon/features/files/pins.ts';
 import { FilesRefresh } from '../../../daemon/features/files/refresh.ts';
 import { cleanUp, git, put, world } from './files-support.ts';
@@ -339,6 +343,64 @@ describe('a descendant folder is judged by the shared folder policy', () => {
     expect(paths(index.files)).toEqual(['ok.txt']);
     expect(skip(index.summary, 'denied')).toBeGreaterThanOrEqual(2);
   });
+
+  test('a sign-in file that Git ignores, or that is only a link or a pipe, closes its folder all the same', async () => {
+    const w = await world();
+    git(w.project, w.user, 'init', '-q');
+    await put(w.project, {
+      '.gitignore': 'ID_RSA\n',
+      'ok/a.txt': '',
+      'ignored/ID_RSA': 'x',
+      'ignored/notes.txt': '',
+      'linked/notes.txt': '',
+    });
+    await symlink('/nowhere', join(w.project, 'linked', 'auth.json'));
+    // A pipe is not named by a listing, so its folder is asked by name; one that is no marker closes nothing.
+    await put(w.project, { 'piped/notes.txt': '', 'pipes/kept.txt': '' });
+    expect(
+      Bun.spawnSync(['mkfifo', join(w.project, 'piped', 'id_rsa'), join(w.project, 'pipes', 'other')]).exitCode,
+    ).toBe(0);
+
+    const index = await w.build();
+
+    expect(paths(index.files)).toEqual(['.gitignore', 'ok/a.txt', 'pipes/kept.txt']);
+  });
+
+  test('a folder with more names than one look reads is left out and said, or private when a known marker is in it', async () => {
+    const w = await world();
+    git(w.project, w.user, 'init', '-q');
+    const many = Object.fromEntries(Array.from({ length: 5_001 }, (_, at) => [`f${at}.txt`, '']));
+    for (const folder of ['wide', 'vault'])
+      await put(w.project, Object.fromEntries(Object.keys(many).map(name => [`${folder}/${name}`, ''])));
+    await put(w.project, { 'ok/a.txt': '', 'vault/id_rsa': 'x' });
+
+    const index = await w.build();
+
+    expect(paths(index.files)).toEqual(['ok/a.txt']);
+    expect(skip(index.summary, 'truncated')).toBe(5_001);
+    // The marker itself is a secret name; everything beside it is under a private folder.
+    expect(skip(index.summary, 'denied')).toBe(5_002);
+  });
+});
+
+describe('a project of many repositories', () => {
+  test('is indexed whole: every file of every repository, none cut short', async () => {
+    const w = await world();
+    for (let repo = 0; repo < 12; repo++) {
+      const at = join(w.project, repo % 3 === 0 ? 'group' : '', `repo-${repo}`);
+      await put(
+        at,
+        Object.fromEntries(Array.from({ length: 300 }, (_, file) => [`src/d${file % 60}/f${file}.ts`, ''])),
+      );
+      git(at, w.user, 'init', '-q');
+    }
+
+    const index = await w.build();
+
+    expect(index.summary.indexed).toBe(3_600);
+    expect(index.summary.coverage).toBe('complete');
+    expect(index.late).toBeUndefined();
+  });
 });
 
 describe('one candidate budget covers the whole project', () => {
@@ -393,4 +455,47 @@ describe('a project that is the home folder itself (P17): dotfiles on a real dis
 
     expect(paths(index.files).sort()).toEqual(['.gitignore', '.profile', 'notes.md']);
   });
+});
+
+describe('the build the daemon itself makes', () => {
+  test('answers the names of the disk, the private ones left out, and gives the daemon its turn while it judges them', async () => {
+    const w = await world();
+    const many = Object.fromEntries(
+      Array.from({ length: NAMES_AT_ONCE + 1 }, (_, at) => [`src/f${String(at)}.ts`, '']),
+    );
+    await put(w.project, { ...many, 'top.md': '', '.hidden': '' });
+    const id = crypto.randomUUID();
+    const project = { id, path: w.project };
+    const registry = { find: async () => project, list: async () => [project] } as unknown as ProjectRegistry;
+    let turns = 0;
+    const kernel = {
+      ...w.kernel,
+      hosted: NO_HOSTED_PORT,
+      clock: {
+        nowMs: () => Date.now(),
+        after: (delay: number, fn: () => void) => {
+          if (Number(delay) === 0) turns += 1;
+          const timer = setTimeout(fn, Number(delay));
+          return () => clearTimeout(timer);
+        },
+      },
+    } as unknown as Pick<KernelPorts, 'roots' | 'paths' | 'spawn' | 'clock' | 'hosted' | 'log'>;
+    const { routes } = filesRoutes(kernel, registry);
+    const ask = async (query: Readonly<Record<string, string>>) => {
+      const response = await routes['GET /v1/projects/:id/files']({
+        request: {
+          query: new Map(Object.entries(query).map(([name, value]) => [name, [value]])),
+          text: async () => '',
+        },
+        params: new Map([['id', id]]),
+        credential: { tokenClass: 'admin' },
+        actor: 'owner',
+      } as unknown as CallContext);
+      return ProjectFilesAnswerSchema.parse(JSON.parse(String(response.body)));
+    };
+
+    expect(paths((await ask({ q: 'top' })).files)).toEqual(['top.md']);
+    expect((await ask({})).total).toBe(NAMES_AT_ONCE + 2);
+    expect(turns).toBeGreaterThanOrEqual(1);
+  }, 120_000);
 });

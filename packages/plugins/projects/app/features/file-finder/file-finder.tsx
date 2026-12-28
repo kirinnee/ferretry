@@ -95,9 +95,9 @@ export function FileFinder({
     );
   }
 
-  const banner = coverageBanner(answer.index);
+  const banner = coverageBanner(answer.index, answer.reduced);
   const folders = banner === null ? null : foldersLine(banner.folders);
-  const counted = matchCountLine(answer.files.length, answer.total);
+  const counted = matchCountLine(answer, finder.answeredFor !== null && finder.answeredFor !== '');
   const settled = finder.answeredFor !== null && !finder.loading;
   const built = relativeTime(answer.index.builtAt, now());
 
