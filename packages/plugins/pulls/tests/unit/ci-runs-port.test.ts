@@ -140,6 +140,17 @@ describe('ciRuns through the pulls port', () => {
     expect(paths.length).toBe(2 + 3);
   });
 
+  test('a very long name is bounded in this answer', async () => {
+    const github = new FakeGithub();
+    seedCi(github, {
+      pr: 7,
+      runs: [ghRun({ id: 100, name: 'w'.repeat(700) })],
+      jobs: { 100: [ghJob({ id: 1001, name: 'j'.repeat(700), start: 10, end: 70 })] },
+    });
+    const [check] = checksOf(await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 }));
+    expect(CiCheckTimingSchema.parse(check)).toMatchObject({ name: 'j'.repeat(500), workflow: 'w'.repeat(500) });
+  });
+
   test('a commit with no run at all is an empty read, not unknown', async () => {
     const github = new FakeGithub();
     seedCi(github, { pr: 7, runs: [] });
