@@ -7,6 +7,7 @@ import {
   ADDRESS_VARIABLE,
   type AddressedHalf,
   type HalfChoice,
+  halfSetUp,
   LoginChangeSchema,
   type LoginFile,
   LoginFileSchema,
@@ -285,6 +286,22 @@ describe('the Test of one tool', () => {
         // As it was made it is asked at the maker: the row can tell the two apart.
         expect(planOf(file, half), `${id} ${half}`).toMatchObject({ kind: 'authorized' });
       }
+  });
+
+  test('without a preset there is no Test to name the key for: the part is what the tool is given', () => {
+    const alone = halfAlone(credentialOf(LoginFileSchema.parse(made('deepseek'))), 'claude', undefined) as {
+      env: object;
+    };
+    expect(alone.env).toMatchObject(made('deepseek').claude.env);
+  });
+
+  test('a maker whose address for the tool nobody knows: the person is sent to the file', () => {
+    const file = made('deepseek');
+    const { ANTHROPIC_BASE_URL: _address, ...env } = file.claude.env;
+    const bare = { ...file, claude: { ...file.claude, env } };
+    expect(halfSetUp(bare as never, 'claude', { secret: 'MY_OWN_KEY' as never }, () => undefined)).toContain(
+      "does not know DeepSeek's own address for Claude Code",
+    );
   });
 
   test('a login without that part has no Test of it', () => {

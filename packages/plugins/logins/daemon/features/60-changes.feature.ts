@@ -30,7 +30,7 @@ export default {
         return await users.of(id);
       },
       newKeys: {
-        store: async (name, value) => {
+        add: async (name, value) => {
           if (needs.vault.putNew === undefined) throw new Error('this secret store takes no new key from a login');
           return await needs.vault.putNew(SecretNameSchema.parse(name), value);
         },

@@ -102,6 +102,10 @@ describe('the Test of one tool of a login', () => {
       for (const half of tools) expect((await ask(file, half)).sent.length, half).toBeGreaterThan(0);
     });
 
+  it('a login without a part for that tool is refused', async () => {
+    await expect(ask(made('deepseek'), 'copilot')).rejects.toThrow('This login has no part for that tool.');
+  });
+
   it('a tool with a key of its own is asked with that key alone', async () => {
     const moved = elsewhere(made('deepseek'), 'claude', 'in its part');
     const codex = { ...moved.codex, env: { DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY_2}' } };

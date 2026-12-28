@@ -96,7 +96,7 @@ export interface LoginChangeServiceDeps {
    * plugin put there. Throws when the store cannot take it.
    */
   readonly newKeys: {
-    readonly store: (name: string, value: string) => Promise<'stored' | 'exists'>;
+    readonly add: (name: string, value: string) => Promise<'stored' | 'exists'>;
     readonly takeBack: (name: string) => Promise<boolean>;
   };
   /** The runtimes on a login, by name (`logins.used-by`). Throws when that cannot be known: a removal then fails closed. */
@@ -386,7 +386,7 @@ export class LoginChangeService {
   ): Promise<LoginChangeOutcome> {
     if (key === undefined)
       throw new LoginChangeError('login_change_refused', `send the new key ${name} with this change`);
-    const stored = await this.deps.newKeys.store(name, key).catch(error => {
+    const stored = await this.deps.newKeys.add(name, key).catch(error => {
       const why = error instanceof Error && error.message !== '' ? error.message : 'it gave no reason';
       throw new LoginChangeError(
         'login_change_refused',
@@ -424,13 +424,9 @@ export class LoginChangeService {
 
   /** Whether every file the change writes is still the one it was judged on. Not known counts as no. */
   async #standsUntouched(run: Held['payload']['run']): Promise<boolean> {
-    if (run.kind !== 'edit') return false;
-    try {
-      for (const write of run.edit.writes) if ((await this.deps.etag(write.id)) !== write.ifMatch) return false;
-      return true;
-    } catch {
-      return false;
-    }
+    const writes = run.kind === 'edit' ? run.edit.writes : [];
+    const now = await Promise.all(writes.map(write => this.deps.etag(write.id))).catch(() => undefined);
+    return now !== undefined && writes.length > 0 && writes.every((write, at) => now[at] === write.ifMatch);
   }
 
   async #run(run: Held['payload']['run'], by: string | undefined): Promise<LoginChangeOutcome> {

@@ -30,7 +30,7 @@ const WRITTEN: ConfigWriteOutcome = { kind: 'written', etag: 'e2', loosened: [] 
 const world = (
   outcome: ConfigWriteOutcome | Error = WRITTEN,
   held: Record<string, string> = {},
-  { takesBack = true, landed = false }: { readonly takesBack?: boolean; readonly landed?: boolean } = {},
+  { takesBack = true, landed = false }: { readonly takesBack?: boolean; readonly landed?: boolean | 'unreadable' } = {},
 ) => {
   let files = new Map([['ds', LOGIN]]);
   const store = new Map(Object.entries(held));
@@ -38,11 +38,15 @@ const world = (
   let id = 0;
   const service = new LoginChangeService({
     files: () => files,
-    etag: async () => (landed && acts.includes('login written') ? 'e2' : 'e1'),
+    etag: async () => {
+      if (landed === false || !acts.includes('login written')) return 'e1';
+      if (landed === 'unreadable') throw new Error('the disk does not answer');
+      return 'e2';
+    },
     presets: async () => builtInPresets(),
     machineName: () => 'this machine',
     newKeys: {
-      store: async (name, value) => {
+      add: async (name, value) => {
         if (store.has(name)) return 'exists';
         acts.push('key stored');
         store.set(name, value);
@@ -155,11 +159,13 @@ describe('a new key and its login, one act', () => {
   });
 
   it('not sure whether the login was written: the key stays, and the person is told', async () => {
-    const w = world(new Error('the answer was lost'), {}, { landed: true });
-    expect(await why(w.save())).toBe(
-      `the answer was lost. It is not sure that the login was saved, so the new key stays in the secret store as ${NAME}. Look at the login again.`,
-    );
-    expect(w.store.get(NAME)).toBe(KEY);
+    for (const landed of [true, 'unreadable'] as const) {
+      const w = world(new Error('the answer was lost'), {}, { landed });
+      expect(await why(w.save())).toBe(
+        `the answer was lost. It is not sure that the login was saved, so the new key stays in the secret store as ${NAME}. Look at the login again.`,
+      );
+      expect(w.store.get(NAME)).toBe(KEY);
+    }
   });
 
   it('the name is the shared key’s with a number behind it; no other, and never one Ferretry writes itself', async () => {
@@ -192,7 +198,7 @@ describe('a new key and its login, one act', () => {
     const broken = new LoginChangeService({
       ...(full.service as unknown as { deps: ConstructorParameters<typeof LoginChangeService>[0] }).deps,
       newKeys: {
-        store: async () => Promise.reject(new Error(`the store is full at ${KEY}`)),
+        add: async () => Promise.reject(new Error(`the store is full at ${KEY}`)),
         takeBack: async () => false,
       },
     });

@@ -199,7 +199,7 @@ opencode: # what OpenCode is given
   with the shared key (said on the page as it is typed), or a key that already goes elsewhere, is refused with the same sentence. A pasted key goes with the apply alone; it is
   stored before the login is written, under the name of the key that tool shares with a number behind it (`DEEPSEEK_API_KEY_2`; a name the store
   holds is refused), and taken away again when the login was surely not written. Where that is not sure, or the change waits for the owner, the key
-  stays and the answer says so: no login ever names a key that is not there. After the save the Test asks that tool's address with that tool's key (`half` on the Test route), and asks first where a
+  stays and the answer says so: no login ever names a pasted key that is not there (a name typed over the API is only shown as "needs", as in Edit variables). After the save the Test asks that tool's address with that tool's key (`half` on the Test route), and asks first where a
   Test costs a token.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
