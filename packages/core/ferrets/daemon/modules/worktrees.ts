@@ -272,7 +272,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
               clock,
               new WorktreeOperationQueue(),
               io.pinner,
-            ).examine(input),
+            ).examine(input, 'live'),
         ),
       records: async () => {
         const state = await registry.read();
