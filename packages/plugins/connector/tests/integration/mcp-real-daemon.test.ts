@@ -213,6 +213,8 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
         { id: 'facts', title: 'Facts', body: `device ${DEVICE_TOKEN}\n\ndigest ${DIGEST}\n\nvalue ${VAULT_VALUE}` },
       ],
       options: [{ label: 'eu-west' }, { label: 'us-east' }],
+      recommended: 'eu-west',
+      why: 'It is the nearest one.',
       after: 'I set the relay up there.',
     });
     expect(added.code, added.err).toBe(0);
