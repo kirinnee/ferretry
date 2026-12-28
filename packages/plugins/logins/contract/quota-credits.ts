@@ -4,8 +4,8 @@
  * and % of total credit"). A pure function of `GET /v1/logins`: it reads nothing, stores nothing, asks nobody.
  *
  * The rules:
- *   - A credit is ONE WEEK of the smallest plan a maker states: Claude, a week of Pro; Codex, a week of Plus (OpenAI's own unit: it
- *     states Pro as "5x or 20x" of Plus). A login is worth its plan's size in credits: Claude Pro 1, Max 5, Ultra 10; Codex Plus 1.
+ *   - A credit is ONE WEEK of the smallest plan a maker states: Claude, a week of Pro; Codex, a week of Plus (OpenAI's own unit; its pages name no
+ *     multiple of Plus for the Pro plans, read 28 Dec 2026). A login is worth its plan's size in credits: Claude Pro 1, Max 5, Ultra 10; Codex Plus 1.
  *   - The size comes from the plan word the tool or maker says (`creditSizeOf`), never from a name. A login whose size is not known is
  *     counted APART ("size not known"): it is in no total, and it is never a 0.
  *   - A login's credits left are its size times the percent of its week left (whole percents are what is read, so no finer figure is

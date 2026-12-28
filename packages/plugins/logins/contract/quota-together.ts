@@ -232,9 +232,9 @@ export const CLAUDE_PLAN_SIZES: Readonly<Record<string, number>> = { pro: 1, max
 const planSizeOf = (planType: string | undefined): number | undefined =>
   planType !== undefined && Object.hasOwn(CLAUDE_PLAN_SIZES, planType) ? CLAUDE_PLAN_SIZES[planType] : undefined;
 /**
- * How big a Codex plan is, in the unit OpenAI itself uses: 1 = one week of PLUS. SOURCE: https://developers.openai.com/codex/pricing
- * states Pro as "5x or 20x" of Plus, and nothing a login says tells which, so Pro (and every other word) has NO size here: the
- * person says it, and until then the login is counted apart. Read 28 Dec 2026.
+ * How big a Codex plan is, in the unit OpenAI itself uses: 1 = one week of PLUS. SOURCE: https://learn.chatgpt.com/docs/pricing
+ * names three Pro plans (100, 200 and 500 dollars) and NO multiple of Plus for any of them, so Pro (and every other word) has NO size
+ * here and a Pro login is counted apart, in percent of its own week. Read 28 Dec 2026.
  */
 export const CODEX_PLAN_SIZES: Readonly<Record<string, number>> = { plus: 1 };
 
