@@ -102,6 +102,7 @@ function mount(
   } = {},
 ) {
   const built = buildArchive({
+    warning: () => async after => after !== undefined,
     storage: w.storage,
     lineage: w.lineage.lineage,
     archived: w.lineage.archived,
@@ -521,6 +522,7 @@ describe('the ferret kind the retention runner drives', () => {
     archiveOne: (id: string) => Promise<boolean> = async () => true,
   ) =>
     ferretArchivable({
+      warning: () => async after => after !== undefined,
       lineage: lineage.lineage,
       archiveOne,
       remove: async id => ({ done: false, why: 'refused', sentence: `not under test: ${id}` }),

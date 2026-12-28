@@ -75,6 +75,9 @@ const standing = (task: z.output<typeof ArchiveCardStandingsSchema>[number]): Op
   category: task.category !== undefined && LANES.has(task.category) ? (task.category as LaneCategory) : undefined,
 });
 
+/** Makes the kind's brake from its own `due`: whether the setting may delete on this pass. */
+export type DeleteBrake = (due: Archivable['due']) => NonNullable<Archivable['mayDeleteBySetting']>;
+
 export interface ArchiveDeps {
   readonly storage: DaemonStorage;
   /** The lineage index: who is due by end time and who has live helpers, from memory and one indexed query. */
@@ -83,6 +86,8 @@ export interface ArchiveDeps {
   readonly archived: (ids: readonly string[]) => Promise<readonly string[]>;
   /** Removes one archived ferret for good (CORE-20, `ferretRemover`): inside its own lane, re-checked, tombstoned. */
   readonly remove: (id: string) => Promise<RetentionOutcome>;
+  /** What stands between the setting `deleteAfter` and the first ferret it deletes (`DeleteWarning`). */
+  readonly warning: DeleteBrake;
   readonly nowMs: () => number;
   /** The ferrets the owner pinned. */
   readonly pinned: () => Promise<ReadonlyMap<string, string>>;
@@ -190,6 +195,7 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
   const answered = (): boolean => boards().length > 0 && agendas().length > 0;
 
   const archivable = ferretArchivable({
+    warning: deps.warning,
     lineage: deps.lineage,
     remove: deps.remove,
     archiveOne: async id => {
@@ -260,11 +266,12 @@ export function evictArchived(deps: {
  * tombstoned, then removed.
  */
 export function ferretArchivable(deps: {
+  readonly warning: DeleteBrake;
   readonly lineage: { readonly index: LineageIndex; readonly store: Pick<LineageStore, 'due' | 'dueDelete'> };
   readonly archiveOne: (id: string) => Promise<boolean>;
   readonly remove: (id: string) => Promise<RetentionOutcome>;
 }): Archivable {
-  return {
+  const kind: Archivable = {
     kind: 'ferret',
     due: async (action, cutoff, limit) => {
       const rows =
@@ -290,4 +297,5 @@ export function ferretArchivable(deps: {
     },
     remove: deps.remove,
   };
+  return { ...kind, mayDeleteBySetting: deps.warning(kind.due) };
 }

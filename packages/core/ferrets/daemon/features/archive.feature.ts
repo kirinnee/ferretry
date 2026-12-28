@@ -1,7 +1,8 @@
 import { milliseconds } from '@ferretry/std';
-import { ArchiveKeeps, FerretChanged, type FerretId } from '../../contract/index.ts';
+import { ArchiveKeeps, DeleteWarningFile, FerretChanged, type FerretId } from '../../contract/index.ts';
 import { sessionArchiveRoutes } from '../lib/runtime/mounts/session-archive.ts';
 import { tryParseSessionId } from '../lib/session-id.ts';
+import { DeleteWarning } from '../lib/registry/delete-warning.ts';
 import { ferretRemover } from '../lib/registry/ferret-purge.ts';
 import { purgeUses } from '../lib/registry/purge-uses.ts';
 import { ARCHIVE_ANSWER_TIMEOUT_MS, buildArchive, evictArchived } from '../modules/archive.ts';
@@ -55,6 +56,24 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       }),
       warn: (message, fields) => log.warn(message, fields),
     }),
+    warning: due => {
+      const warning = new DeleteWarning({
+        read: async () => {
+          const read = await kernel.state.read(DeleteWarningFile);
+          if (!read.ok) throw new Error('delete-warning.json cannot be read');
+          return read.value;
+        },
+        write: async state => {
+          if (state === undefined) await kernel.state.remove(DeleteWarningFile);
+          else await kernel.state.write(DeleteWarningFile, state);
+        },
+        due: async (cutoff, limit) => await due('delete', cutoff, limit),
+        asks: f.needs.asks,
+        nowMs: () => kernel.clock.nowMs(),
+        log,
+      });
+      return async deleteAfter => await warning.mayDelete(deleteAfter);
+    },
     nowMs: () => kernel.clock.nowMs(),
     pinned: async () => await agentPins.pinnedAt(),
     keeps: () => hooks.contributions(ArchiveKeeps).map(contribution => contribution.item),

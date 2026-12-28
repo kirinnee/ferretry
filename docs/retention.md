@@ -18,8 +18,11 @@ kinds:
 | `archiveAfter` | How long after a thing ended it leaves memory (it stays on disk and readable). `1h`–`365d`, or `off`.                                                               |
 | `deleteAfter`  | How long after it ended an ARCHIVED thing is deleted from disk (counted from when it ended, not from when it was archived). Default `off`: nothing is ever deleted. |
 
-**`deleteAfter` deletes no ferret yet**: `fy purge` does. The setting never worked for ferrets, so it starts only with a warning to the
-owner first (a piece of its own); the question its edit asks says so.
+**The first time `deleteAfter` finds ferrets due, it deletes nothing.** The setting never worked for ferrets before, so what is due can have
+piled up for months. The owner gets one notice (how many, how old, where to switch it off) and **seven days**; then it works as written and
+never asks again. Until it has begun: switched off, or nothing due any more, ends the warning; a changed age is told again with a week of its
+own; a notice that cannot be raised, or a step that cannot be read or written (`state/ferrets/delete-warning.json`), deletes nothing.
+`fy purge` never waits for it. The brake is `DeleteWarning` in Ferrets, asked through `Archivable.mayDeleteBySetting`.
 
 A kind with no entry keeps its default; a kind nobody offers is ignored. `deleteAfter` must be longer than `archiveAfter`.
 An edit that turns `deleteAfter` on or shortens it **loosens** (it destroys data), so it is held for the owner; an

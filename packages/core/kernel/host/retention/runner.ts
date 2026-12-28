@@ -6,8 +6,9 @@ import type {
   RetentionAction,
   RetentionCandidate,
   RetentionOutcome,
+  RetentionRule,
 } from '../../contract/index.ts';
-import { ageHours, deleteAfterAsleep, retentionRule, type RetentionYaml } from '../../contract/index.ts';
+import { ageHours, retentionRule, type RetentionYaml } from '../../contract/index.ts';
 import type { RetentionOffer } from '../retention.ts';
 
 /**
@@ -71,8 +72,8 @@ export interface RetentionRunnerDeps {
 export class RetentionRunner {
   private busy = false;
   private readonly deferred = new Map<string, number>();
-  /** Kinds whose sleeping `deleteAfter` was said in the log since this start. */
-  private readonly saidAsleep = new Set<string>();
+  /** Kinds whose brake could not answer at the last pass: said once in the log, and again only after it has answered. */
+  private readonly brakeFailed = new Set<string>();
 
   constructor(private readonly deps: RetentionRunnerDeps) {}
 
@@ -90,18 +91,12 @@ export class RetentionRunner {
         if (aborted(signal)) return;
         const { kind } = offer.archivable;
         const rule = retentionRule(this.deps.rules(), kind);
-        if (deleteAfterAsleep(this.deps.rules(), kind) && !this.saidAsleep.has(kind)) {
-          this.saidAsleep.add(kind);
-          this.deps.log.warn('deleteAfter is set but deletes nothing of this kind yet; it is deleted only by hand', {
-            kind,
-          });
-        }
         if (
           rule.archiveAfter !== undefined &&
           !(await this.pass(offer.archivable, 'archive', rule.archiveAfter as number, signal))
         )
           return;
-        if (rule.deleteAfter !== undefined) {
+        if ((await this.mayDelete(offer.archivable, rule.deleteAfter)) && rule.deleteAfter !== undefined) {
           const report = await this.removePass(
             offer.archivable,
             rule.deleteAfter as number,
@@ -114,6 +109,24 @@ export class RetentionRunner {
       }
     } finally {
       this.busy = false;
+    }
+  }
+
+  /** Whether the setting may delete this kind on this pass. A kind with a brake is asked, also when the setting is off. */
+  private async mayDelete(archivable: Archivable, deleteAfter: RetentionRule['deleteAfter']): Promise<boolean> {
+    if (archivable.mayDeleteBySetting === undefined) return deleteAfter !== undefined;
+    try {
+      const may = await archivable.mayDeleteBySetting(deleteAfter);
+      this.brakeFailed.delete(archivable.kind);
+      return may;
+    } catch (error) {
+      if (!this.brakeFailed.has(archivable.kind))
+        this.deps.log.warn('nothing is deleted by the setting: what has to be asked first could not answer', {
+          kind: archivable.kind,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      this.brakeFailed.add(archivable.kind);
+      return false;
     }
   }
 
