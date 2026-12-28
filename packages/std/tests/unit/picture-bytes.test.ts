@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { isPicturePath, MAX_PICTURE_PIXELS, readPicture } from '../../src/picture-bytes.ts';
+import { HOSTILE } from './picture-bytes-hostile.ts';
 
 const ascii = (text: string): number[] => [...text].map(letter => letter.charCodeAt(0));
 const two = (value: number): number[] => [value >> 8, value & 0xff];
@@ -119,11 +120,13 @@ describe('what a file is, by its own bytes', () => {
     expect(drawn(`data:image/png;base64,${base64(png(10, 10))}`)).toBe('picture');
   });
 
-  test('five megabytes of addresses, or of numbers, are looked through once', () => {
-    const from = performance.now();
-    for (const piece of ['data:,', 'data:', '&#100;ata:;base64,', '&#', '%'])
-      readPicture(text(`<svg>${piece.repeat(Math.floor(5_000_000 / piece.length))}</svg>`));
-    expect(performance.now() - from).toBeLessThan(5_000);
+  // How long five megabytes of them take is measured in `tests/perf/picture-bytes.test.ts`.
+  test('addresses and numbers that lead nowhere are no picture, and a drawing with more files in it than are looked at is not drawn', () => {
+    for (const piece of HOSTILE)
+      expect(readPicture(text(`<svg>${piece.repeat(1_000)}</svg>`)).kind, piece).toBe('picture');
+    const files = (count: number) => readPicture(text(`<svg>${'<a href="data:,"/>'.repeat(count)}</svg>`)).kind;
+    expect(files(500)).toBe('picture');
+    expect(files(501)).toBe('unknown');
   });
 
   test('a part of a larger memory is read from where it begins', () => {
