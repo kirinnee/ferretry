@@ -268,7 +268,7 @@ describe('the Files tab', () => {
       await settle();
       await click(view.container, 'Show git diff for a.ts');
       await settle();
-      expect(view.container.querySelectorAll('.kt-fs-diff-line').length).toBeGreaterThan(0);
+      expect(view.container.querySelectorAll('[data-diff-line]').length).toBeGreaterThan(0);
 
       await click(view.container, 'Close a.ts');
       await settle();
@@ -658,7 +658,7 @@ describe('the Files tab', () => {
 
   it('shows a truncated diff’s own count rather than pretending it is complete', async () => {
     const hunk = ['diff --git a/big.ts b/big.ts', '@@ -1,9000 +1,9000 @@'];
-    for (let line = 0; line < 4_200; line += 1) hunk.push(`+line ${line}`);
+    for (let line = 0; line < 20_200; line += 1) hunk.push(`+line ${line}`);
     fixture.changes = { repo: true, changes: [] };
     fixture.listings = { '': { entries: [{ name: 'big.ts', type: 'file' }] } };
     fixture.diffs = { 'big.ts': hunk.join('\n') };

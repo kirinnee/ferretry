@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { diffView } from '@ferretry/app/diff';
 import { settleUntil, WithViewPlace } from '@ferretry/app/testing';
 import { diffLinesMarked, fileQuoteAt, FileQuote, linesMarked } from '../../../../app/features/files/file-quote.tsx';
 import { parseUnifiedDiff } from '../../../../app/features/files/files-model.ts';
@@ -95,14 +96,14 @@ describe('the lines of a marked diff', () => {
   const rows = async (): Promise<Element> => {
     view = await mount(
       <FileQuote path="src/a.ts">
-        <DiffBody parsed={parseUnifiedDiff(diff)} />
+        <DiffBody parsed={parseUnifiedDiff(diff)} path="src/a.ts" />
       </FileQuote>,
     );
     return must(view.container.querySelector('.kt-fs-diff'), 'the diff');
   };
   const text = (root: Element, said: string): Element =>
     must(
-      [...root.querySelectorAll('.kt-fs-diff-text')].find(each => each.textContent === said),
+      [...root.querySelectorAll('[data-diff-text]')].find(each => each.textContent === said),
       said,
     );
   const between = (root: Element, from: string, to: string): Range =>
@@ -112,6 +113,22 @@ describe('the lines of a marked diff', () => {
     const root = await rows();
     expect(diffLinesMarked(between(root, 'new twelve', 'new twelve'))).toEqual({ line: 12, endLine: 12 });
     expect(fileQuoteAt('src/a.ts', between(root, 'kept ten', 'kept thirteen'))).toEqual({ token: '@src/a.ts:10-13' });
+  });
+
+  it('the same with lines that run on, and in two halves, where a line that stayed has two numbers', async () => {
+    for (const choice of [{ wrap: false }, { split: true, wrap: true }]) {
+      await interact(() => diffView.set(choice));
+      const root = await rows();
+      expect(diffLinesMarked(between(root, 'new twelve', 'new twelve'))).toEqual({ line: 12, endLine: 12 });
+      const [first] = [...root.querySelectorAll('[data-diff-text]')].filter(
+        each => each.textContent === 'kept thirteen',
+      );
+      const kept = must(first, 'kept thirteen');
+      expect(diffLinesMarked(rangeOf(place(kept, 0), place(kept, 4)))).toEqual({ line: 13, endLine: 13 });
+      await view?.unmount();
+      view = null;
+    }
+    diffView.forget();
   });
 
   it('a line that is gone has no number in the file: it says so', async () => {

@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
-import { FIRST_LINES } from '../../../app/features/diff/diff-file.tsx';
+import { diffView, FIRST_LINES } from '@ferretry/app/diff';
 import { FILES_PER_PAGE } from '../../../app/features/diff/files-view.tsx';
 import { PullFilesView } from '../../../app/features/diff/index.ts';
 import type { PullsClient } from '../../../app/lib/client.ts';
-import { MAX_PATCH_LINES } from '../../../contract/diff-hunks.ts';
 import type { PullFilesAnswer } from '../../../contract/index.ts';
 
 const REPO = { provider: 'github', owner: 'octo', name: 'widgets' } as const;
@@ -96,6 +95,8 @@ afterEach(() => {
   }
 });
 
+beforeEach(() => diffView.forget());
+
 describe('PullFilesView', () => {
   it('asks for this PR’s files with the repository as one owner~name segment', async () => {
     const sent: Sent[] = [];
@@ -127,20 +128,42 @@ describe('PullFilesView', () => {
     await unmount();
   });
 
-  it('wide: split by default with the tree beside it, and a switch to unified', async () => {
+  it('wide: split by default with the tree beside it, and a choice of unified', async () => {
     viewport(1280);
     const { container, unmount } = await mount(view(client(answer())));
     await ready(container);
     expect(container.querySelector('[data-diff-view="split"]')).not.toBeNull();
     expect(container.querySelector('[data-file-tree]')).not.toBeNull();
-    const toggle = must(
-      [...container.querySelectorAll('button')].find(b => b.textContent === 'Unified view'),
-      'unified toggle',
+    const unified = must(
+      [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(b => b.textContent === 'Unified'),
+      'unified',
     );
-    await interact(() => toggle.click());
+    await interact(() => unified.click());
     expect(container.querySelector('[data-diff-view="split"]')).toBeNull();
     expect(container.querySelector('[data-diff-view="unified"]')).not.toBeNull();
     await unmount();
+    // The choice is the device's: another pull request opens the way this one was left.
+    const next = await mount(view(client(answer())));
+    await ready(next.container);
+    expect(next.container.querySelector('[data-diff-view="split"]')).toBeNull();
+    await next.unmount();
+  });
+
+  it('phone: a kept choice of split draws one column, asks nothing about it, and is still there on a wide screen', async () => {
+    diffView.set({ split: true, wrap: false });
+    viewport(390);
+    const phone = await mount(view(client(answer())));
+    await ready(phone.container);
+    expect(phone.container.querySelector('[data-diff-view="split"]')).toBeNull();
+    expect(phone.container.querySelector('[role="radio"]')).toBeNull();
+    expect(phone.container.querySelector('[data-diff-wrap="off"]')).not.toBeNull();
+    await phone.unmount();
+    expect(diffView.get()).toEqual({ split: true, wrap: false });
+    viewport(1280);
+    const wide = await mount(view(client(answer())));
+    await ready(wide.container);
+    expect(wide.container.querySelector('[data-diff-view="split"]')).not.toBeNull();
+    await wide.unmount();
   });
 
   it('a file with no patch says so and links to GitHub; a rename with no change says so', async () => {
@@ -379,7 +402,7 @@ describe('PullFilesView', () => {
         status: 'added' as const,
         additions: 1,
         deletions: 0,
-        patch: `@@ -0,0 +1 @@\n${Array.from({ length: MAX_PATCH_LINES + 5 }, () => '+x').join('\n')}`,
+        patch: `@@ -0,0 +1 @@\n${Array.from({ length: 20_005 }, () => '+x').join('\n')}`,
         url: 'javascript:alert(1)',
       },
     ];

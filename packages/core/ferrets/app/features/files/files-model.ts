@@ -1,3 +1,4 @@
+import type { DiffHunk, DiffLine as HunkLine } from '@ferretry/app/diff';
 import { isOpenableName } from '../../../contract/file-reference.ts';
 import type { FsEntry } from './wire.ts';
 
@@ -134,7 +135,8 @@ export interface ParsedDiff {
   total: number;
   binary: boolean;
 }
-const MAX_DIFF_LINES = 4000;
+/** As many as a pull request's file (`MAX_PATCH_LINES`): only a window of them is ever drawn. */
+const MAX_DIFF_LINES = 20_000;
 const metaPrefixes = [
   'diff --git',
   'diff --no-index',
@@ -219,6 +221,42 @@ const plumbingMeta = /^(?:diff --git |diff --no-index |index [0-9a-f]{4,}|--- |\
 export const isPlumbingMeta = (line: DiffLine): boolean => line.kind === 'meta' && plumbingMeta.test(line.text);
 export const renderableDiffLines = (parsed: ParsedDiff): DiffLine[] =>
   parsed.lines.filter(line => !isPlumbingMeta(line));
+/**
+ * What the app's one diff view draws (`DiffLines`): the hunks, and the headers that say something about the file (a new mode, a rename).
+ * A header Git wrote in another form (a merge with two parents) still begins a hunk, its lines without numbers.
+ */
+export const diffHunks = (
+  parsed: ParsedDiff,
+): { readonly notes: readonly string[]; readonly hunks: readonly DiffHunk[] } => {
+  const notes: string[] = [];
+  const hunks: { -readonly [K in keyof DiffHunk]: K extends 'lines' ? HunkLine[] : DiffHunk[K] }[] = [];
+  for (const line of renderableDiffLines(parsed)) {
+    const hunk = hunks[hunks.length - 1];
+    if (line.kind === 'meta') notes.push(line.text);
+    else if (line.kind === 'hunk') {
+      const at = /^@@+ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line.text);
+      hunks.push({
+        header: line.text,
+        oldStart: Number(at?.[1] ?? 0),
+        oldCount: Number(at?.[2] ?? 1),
+        newStart: Number(at?.[3] ?? 0),
+        newCount: Number(at?.[4] ?? 1),
+        lines: [],
+      });
+    } else if (hunk === undefined) notes.push(line.text);
+    else if (line.kind === 'nonl') {
+      const last = hunk.lines.pop();
+      if (last !== undefined) hunk.lines.push({ ...last, noNewline: true });
+    } else
+      hunk.lines.push({
+        kind: line.kind === 'ctx' ? 'context' : line.kind,
+        text: line.text,
+        ...(line.oldNo === undefined ? {} : { oldLine: line.oldNo }),
+        ...(line.newNo === undefined ? {} : { newLine: line.newNo }),
+      });
+  }
+  return { notes, hunks };
+};
 export const formatBytes = (size: number | undefined | null): string => {
   if (size == null || !Number.isFinite(size) || size < 0) return '';
   if (size < 1024) return `${size} B`;

@@ -7,7 +7,7 @@ import type { PullPage, ReviewThread } from '../../../contract/index.ts';
 import { CiTab } from '../../../app/features/pr-page/ci-tab.tsx';
 import { Conversation, ENTRY_STEP } from '../../../app/features/pr-page/conversation.tsx';
 import { PullHeader } from '../../../app/features/pr-page/header.tsx';
-import { hasControls, writtenOut } from '../../../app/features/diff/visible-text.tsx';
+import { hasControls, writtenOut } from '@ferretry/app/diff';
 import { COLLAPSED_CHARS, cutAtGap, SafeProse } from '../../../app/features/pr-page/safe-prose.tsx';
 import { ThreadCard } from '../../../app/features/threads/thread-card.tsx';
 

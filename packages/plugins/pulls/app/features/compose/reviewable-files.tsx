@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
-import { findLine, type ParsedPatch, parsePatch } from '../../../contract/diff-hunks.ts';
+import { findLine, type LineExtras, type ParsedPatch, parsePatch } from '@ferretry/app/diff';
 import type { PullDetail, PullFile } from '../../../contract/index.ts';
-import { type LineExtras, PullFilesView, type Reach } from '../diff/index.ts';
+import { PullFilesView, type Reach } from '../diff/index.ts';
 import { usePullFiles } from '../diff/use-pull-files.ts';
 import { OutdatedThreads, placeThreads, ThreadCard, threadsAt, useThreads } from '../threads/index.ts';
 import type { DiffRows } from '../threads/index.ts';

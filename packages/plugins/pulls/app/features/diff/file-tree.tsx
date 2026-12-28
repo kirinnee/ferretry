@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PullFile } from '../../../contract/index.ts';
 import { buildTree, filterFiles, type TreeNode } from './tree-model.ts';
-import { VisibleText } from './visible-text.tsx';
+import { VisibleText } from '@ferretry/app/diff';
 
 /** A PR with more files than this starts with its folders closed, so 3,000 files are a few dozen rows until one is opened. */
 const OPEN_TREE_MAX_FILES = 300;

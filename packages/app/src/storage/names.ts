@@ -68,4 +68,6 @@ export const APP_STORAGE = {
   homeMachine: localKey(APP_OWNER, 'home-machine'),
   /** localStorage: how wide each resizable panel is on this device (side column, drawer, settings nav). */
   panelWidths: localKey(APP_OWNER, 'panel-widths'),
+  /** localStorage: how this device reads every diff (split or one column, long lines wrapped or not). */
+  diffView: localKey(APP_OWNER, 'diff-view'),
 } as const;

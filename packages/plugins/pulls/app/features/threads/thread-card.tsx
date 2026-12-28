@@ -1,6 +1,6 @@
 import { ExternalLink } from '@ferretry/app/ui';
 import type { PullComment, ReviewThread } from '../../../contract/index.ts';
-import { VisibleRuns } from '../diff/visible-text.tsx';
+import { VisibleRuns } from '@ferretry/app/diff';
 import { COMMENT_AT, commentName } from '../pr-page/place.ts';
 import { safeGithubUrl } from './place.ts';
 

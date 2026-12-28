@@ -7,7 +7,7 @@ import { CI_STATUS } from '../list/pull-row.tsx';
 import { agoLabel, CI_ROW_WORDS } from '../list/model.ts';
 import type { BadgeTone } from '@ferretry/app/ui';
 import type { CiState, PullDetail } from '../../../contract/index.ts';
-import { VisibleText } from '../diff/visible-text.tsx';
+import { VisibleText } from '@ferretry/app/diff';
 import { CI_WORDS, localTime, REVIEW_WORDS, STATE_WORDS } from './format.ts';
 import { STAYS } from './way-back.tsx';
 
