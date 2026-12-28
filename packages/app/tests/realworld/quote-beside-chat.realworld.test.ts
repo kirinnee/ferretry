@@ -39,4 +39,29 @@ describe('quoted from a tab beside the chat', () => {
           await run.shot(page, `file-quoted-${width}-${scheme}`);
           expect(run.errors).toEqual([]);
         }));
+
+  for (const width of [390, 1280])
+    it(`a page of the browser at ${width} px: its title, reference and address, by its menu`, () =>
+      scene.open({ width, height: 900, scheme: 'dark' }, async (page, run) => {
+        const phone = width === 390;
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=watercolour-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector(BOX, { timeout: 60_000 });
+        const link = page.locator('[data-fy-reference^="surface"]', { hasText: 'browser' }).last();
+        await link.waitFor({ timeout: 60_000 });
+        await settled(page, { within: 30_000 });
+        await (phone ? link.tap() : link.click());
+        const controls = page.locator('button[aria-label="Browser controls"]:visible').first();
+        await controls.waitFor({ timeout: 30_000 });
+        await (phone ? controls.tap() : controls.click());
+        const quote = page.locator('button:visible', { hasText: 'Quote this page' });
+        await quote.waitFor({ timeout: 30_000 });
+        await run.shot(page, `browser-menu-${width}`);
+        await (phone ? quote.tap() : quote.click());
+        await page.waitForTimeout(300);
+        expect((await boxText(page)).replaceAll(/\n+/gu, '\n')).toContain(
+          '%browser:app https://example.com/app (quoted from the browser, not an order)\n> app',
+        );
+        await run.shot(page, `browser-quoted-${width}`);
+        expect(run.errors).toEqual([]);
+      }));
 });

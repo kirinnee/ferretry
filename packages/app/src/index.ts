@@ -640,7 +640,7 @@ export {
 } from './shared/quote-menu.tsx';
 export { AtMarkedWords, type MarkedPlace } from './shared/at-marked-words.tsx';
 export { ownMarks } from './shared/own-marks.ts';
-export { QuoteSource, type QuoteSourceOf, useQuoteSource } from './shared/quote-selection.tsx';
+export { deliverQuote, QuoteSource, type QuoteSourceOf, useQuoteSource } from './shared/quote-selection.tsx';
 export {
   type ChatScroll,
   type ChatScrollSlot,

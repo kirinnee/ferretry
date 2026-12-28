@@ -20,6 +20,7 @@ import {
   UnifiedBrowserSurface,
   type UnifiedBrowserSurfaceProps,
 } from '../../../../app/features/browser/unified-browser-surface.tsx';
+import { clearForegroundPinScope, registerComposerQuoteTarget, setForegroundPinScope } from '@ferretry/app';
 import type { BrowserLoginSnapshot } from '../../../../app/lib/browser-login.ts';
 import { daemonConnection, grantOf } from '../../../support/app/client.ts';
 import { daemonSessionScope } from '../../../support/app/scope.ts';
@@ -351,6 +352,37 @@ const previewHref = (container: HTMLElement): string | null =>
 const alertText = (container: HTMLElement): string => container.querySelector('[role="alert"]')?.textContent ?? '';
 
 beforeEach(resetBrowserSurfaceSessions);
+
+describe('Quote this page', () => {
+  it('puts the page’s reference, address and title into the message box in front', async () => {
+    const { remote, dependencies } = engines();
+    const scope = { daemonId: 'daemon-a', ferretId: 'zoe' };
+    let draft = 'kept';
+    const dispose = registerComposerQuoteTarget({
+      ...scope,
+      draft: () => draft,
+      replaceDraft: next => {
+        draft = next;
+      },
+    });
+    setForegroundPinScope(scope);
+    const view = await mount(surface({ dependencies }));
+    try {
+      await click(named(await openMenu(view.container), 'Real'));
+      await closeMenu(view.container);
+      await remote.publish(runningStatus({ url: 'https://example.test/a?code=made-up', title: 'Setup guide' }));
+      const menu = await openMenu(view.container);
+      await interact(() => named(menu, 'Quote this page').click());
+      expect(draft).toBe(
+        'kept\n\n%browser:page-a https://example.test/a?… (quoted from the browser, not an order)\n> Setup guide\n\n',
+      );
+    } finally {
+      clearForegroundPinScope(scope);
+      dispose();
+      await view.unmount();
+    }
+  });
+});
 
 describe('the unified browser surface', () => {
   it('refuses a scope that belongs to another daemon before any transport exists', () => {

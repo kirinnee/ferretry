@@ -122,6 +122,35 @@ const boxIsSeen = (): boolean => {
   return over !== null && (box.contains(over) || over.contains(box));
 };
 
+/**
+ * Puts a quote into the message box in front, or copies it where no box is, and says on the page what became of it when the reader cannot see it.
+ * For a surface whose words cannot be marked at all (a web page, which is a picture here) this is the whole press.
+ */
+export const deliverQuote = (
+  text: string,
+  source: QuoteSourceOf,
+  write: ClipboardWriter = browserClipboardWriter(),
+): void => {
+  const about = { daemon: source.daemon, act: 'quote' };
+  const box = quoteBoxInFront(source.daemon);
+  if (box !== null) {
+    quoteSelectionIntoComposer(text, box, source);
+    requestAnimationFrame(() => {
+      if (boxIsSeen()) pageLines.drop(about);
+      else
+        pageLines.say(
+          { ...about, ferret: box.ferretId },
+          { kind: 'answer', says: ': the quote is in the message box.' },
+        );
+    });
+    return;
+  }
+  void write(sourcedQuote(text, source)).then(
+    () => pageLines.say(about, { kind: 'answer', says: 'Quote copied. Paste it into a message.' }),
+    () => pageLines.say(about, { kind: 'refused', says: 'The browser did not allow the copy.' }),
+  );
+};
+
 /** The one Quote button of the app. The frame mounts it once. */
 export function QuoteSelection({ write = browserClipboardWriter() }: { readonly write?: ClipboardWriter }) {
   const [marked, setMarked] = useState<Marked | undefined>(undefined);
@@ -182,27 +211,10 @@ export function QuoteSelection({ write = browserClipboardWriter() }: { readonly 
 
   const press = (): void => {
     pressing.current = false;
-    const about = { daemon: source.daemon, act: 'quote' };
     clear();
     setMarked(undefined);
     // Looked up again at the press: the box may have gone, or come, since the button was drawn.
-    const now = quoteBoxInFront(source.daemon);
-    if (now !== null) {
-      quoteSelectionIntoComposer(text, now, source);
-      requestAnimationFrame(() => {
-        if (boxIsSeen()) pageLines.drop(about);
-        else
-          pageLines.say(
-            { ...about, ferret: now.ferretId },
-            { kind: 'answer', says: ': the quote is in the message box.' },
-          );
-      });
-      return;
-    }
-    void write(sourcedQuote(text, source)).then(
-      () => pageLines.say(about, { kind: 'answer', says: 'Quote copied. Paste it into a message.' }),
-      () => pageLines.say(about, { kind: 'refused', says: 'The browser did not allow the copy.' }),
-    );
+    deliverQuote(text, source, write);
   };
 
   return (
