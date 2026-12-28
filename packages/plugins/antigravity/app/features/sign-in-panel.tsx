@@ -10,8 +10,9 @@
 import { Spinner } from '@ferretry/app/ui';
 import { Button, SignInCode, SignInLine } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import type { AntigravitySignIn } from '../../contract/index.ts';
+import type { AntigravitySignIn, AntigravityUsage } from '../../contract/index.ts';
 import { wordsOf } from './sign-in-words.ts';
+import { AntigravityUsageLines } from './usage-lines.tsx';
 
 /** What the panel needs from the daemon: four calls, each answering the one sign-in's state. */
 export interface AntigravitySignInApi {
@@ -19,6 +20,8 @@ export interface AntigravitySignInApi {
   start(): Promise<AntigravitySignIn>;
   submit(code: string): Promise<AntigravitySignIn>;
   cancel(): Promise<AntigravitySignIn>;
+  /** What is left on the machine's sign-in, from agy's own `usage` command. */
+  usage(): Promise<AntigravityUsage>;
 }
 
 /** How often a running sign-in is read again. */
@@ -44,6 +47,8 @@ export function AntigravitySignInPanel({
   const [opened, setOpened] = useState(false);
   /** The sign-in ran out before anybody used it: it ended QUIETLY, and its link stays until a press makes a new one. */
   const [ended, setEnded] = useState(false);
+  /** What is left, read once on show and again when a sign-in just finished: nothing is drawn for a number nobody read. */
+  const [left, setLeft] = useState<AntigravityUsage | undefined>(undefined);
   const told = useRef(false);
   const latest = useRef<AntigravitySignIn>(state);
   const openedNow = useRef(false);
@@ -85,6 +90,24 @@ export function AntigravitySignInPanel({
   useEffect(() => {
     void run(api.read);
   }, [api, run]);
+  const readLeft = useCallback((): (() => void) => {
+    let live = true;
+    void api.usage().then(
+      next => {
+        if (live) setLeft(next);
+      },
+      () => {
+        if (live) setLeft(undefined);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [api]);
+  // Once on show, and once more when a sign-in has just finished (what was unknown before it may be known now).
+  useEffect(() => readLeft(), [readLeft]);
+  const signedIn = state.state === 'signed-in';
+  useEffect(() => (signedIn ? readLeft() : undefined), [readLeft, signedIn]);
   const running = (state.state === 'starting' || state.state === 'awaiting-code') && !ended;
   useEffect(() => {
     if (!running) return undefined;
@@ -119,6 +142,12 @@ export function AntigravitySignInPanel({
           {problem}
         </p>
       )}
+      {left?.state === 'read' ? <AntigravityUsageLines usage={left} now={clock()} /> : null}
+      {left?.state === 'unavailable' && state.state === 'signed-in' ? (
+        <p className="m-0 text-cell text-muted" data-antigravity-left-unread="">
+          What is left is not known yet. {left.reason}
+        </p>
+      ) : null}
       {state.state === 'awaiting-code' ? (
         <div className="flex min-w-0 flex-col gap-3">
           <SignInLine
