@@ -14,6 +14,7 @@ import {
   type Task,
   type TaskEvent,
   topicKey,
+  TOPIC_NAMED_STATE,
   workLaneCategory,
   workLaneOfTask,
 } from '../../../contract/index.ts';
@@ -215,7 +216,8 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   const released = new Set(facts.released.filter(ref => local(ref.machineId)).map(ref => ref.id));
   for (const id of released) rows.push([task.id, 'undepended', id, null, null]);
   if (facts.askedAt !== undefined) rows.push([task.id, 'asked-at', '', null, facts.askedAt]);
-  if (facts.topicAt !== undefined) rows.push([task.id, 'topic-at', '', null, facts.topicAt]);
+  if (facts.topicAt !== undefined)
+    rows.push([task.id, 'topic-at', '', facts.topicNamed === true ? TOPIC_NAMED_STATE : null, facts.topicAt]);
   return rows;
 }
 
@@ -234,6 +236,7 @@ const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): Car
   const momentOf = (kind: string): string | undefined => links.find(link => link.kind === kind)?.state_at ?? undefined;
   const askedAt = momentOf('asked-at');
   const topicAt = momentOf('topic-at');
+  const topicNamed = links.some(link => link.kind === 'topic-at' && link.state === TOPIC_NAMED_STATE);
   return {
     ...(body ?? NO_FACTS),
     claims,
@@ -243,6 +246,7 @@ const factsWith = (body: CardFacts | undefined, links: readonly FactLink[]): Car
       .map(link => ({ id: link.ref as Task['id'] })),
     ...(askedAt === undefined ? {} : { askedAt }),
     ...(topicAt === undefined ? {} : { topicAt }),
+    ...(topicNamed ? { topicNamed: true as const } : {}),
   };
 };
 
