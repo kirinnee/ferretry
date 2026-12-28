@@ -214,7 +214,7 @@ async function turnWorkOn(): Promise<void> {
   const put = await fetch(`${env.FY_URL}/v1/config/file`, {
     method: 'PUT',
     headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\nplugins:\n  loops: on\n' }),
+    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\nplugins:\n  rounds: on\n' }),
   });
   if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
   await stop();
@@ -415,6 +415,14 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('watchApprove', ids.watch, { digest });
     const after = await fy(['watch', 'show', ids.watch, '--json']);
     expect(JSON.parse(after.out).approval).toBe('approved');
+  }, 90_000);
+
+  test('watch heard: the lead it wakes says it is cured; the watch goes on as it was', async () => {
+    const before = JSON.parse((await fy(['watch', 'show', ids.watch, '--json'])).out);
+    const heard = await type('watchHeard', ids.watch);
+    expect(heard.out).toContain('starts fresh: you hear at once');
+    const after = JSON.parse((await fy(['watch', 'show', ids.watch, '--json'])).out);
+    expect([after.state, after.approval, after.digest]).toEqual([before.state, 'approved', before.digest]);
   }, 90_000);
 
   test('watch stop: ends the watch', async () => {

@@ -45,12 +45,7 @@ beforeAll(async () => {
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
     NO_COLOR: '1',
   };
-  await boot(home);
-  // Loops starts off and needs the Board. A line written by hand waits for the owner's yes, so the owner's own command turns both on.
-  const turned = await fy(['plugin', 'on', 'loops', '--with-needs', '--no-restart']);
-  if (turned.code !== 0)
-    throw new Error(`turning loops on answered ${String(turned.code)}: ${turned.err}${turned.out}`);
-  await stop();
+  // Nobody said a word about plugins here: watches are on by themselves, and loops are not.
   await boot(home);
 }, 100_000);
 
@@ -120,6 +115,17 @@ describe('fy watch over the real daemon', () => {
     const bad = await fy(['watch', 'show', 'nope']);
     expect(bad.code).not.toBe(0);
     expect(bad.err).toContain('not usable');
+  }, 60_000);
+
+  test('and loops are off in the same home: the answer names the way to them', async () => {
+    for (const verb of [
+      ['round', 'show', 'F12'],
+      ['loop', 'list'],
+    ]) {
+      const refused = await fy(verb);
+      expect(refused.code).not.toBe(0);
+      expect(refused.err).toContain('plugin on rounds');
+    }
   }, 60_000);
 
   test('a watch is refused with its sentence: no ferret to wake, a blank target, a rule that is not one', async () => {

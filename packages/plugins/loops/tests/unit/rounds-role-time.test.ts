@@ -6,7 +6,7 @@
  * (30 minutes) is replaced, because that fake is what hid the fault.
  */
 import { describe, expect, test } from 'bun:test';
-import { renderSettings } from '../../cli/lib/render.ts';
+import { renderSettings } from '../../../rounds/cli/lib/render.ts';
 import { limitsAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { LoopSettings } from '../../daemon/lib/settings.ts';
 import {

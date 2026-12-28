@@ -368,6 +368,7 @@ export class WatchTimer {
     // A stop that landed while a filter was asked: the check is not recorded.
     if (control.signal.aborted) return undefined;
     const settled = settle({
+      task: row.task,
       spec: row.spec,
       stats: row.stats,
       brokenReported: row.brokenReported,
