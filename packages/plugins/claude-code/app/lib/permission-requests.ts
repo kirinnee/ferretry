@@ -273,6 +273,10 @@ export const permissionOptionWords = (option: PermissionOption): PermissionOptio
 
 /** The words of one button of THIS request: for a tool call, "don't ask again" is said to cover the tool, whatever it is given. */
 export const requestOptionWords = (request: PermissionRequest, option: PermissionOption): PermissionOptionWords => {
+  if (request.harness.startsWith('acp:') && option.kind === 'allow-always') {
+    const [label = '', secondary] = option.label.split('\n');
+    return { label: label as 'Always allow', ...(secondary === undefined ? {} : { secondary }), harness: option.label };
+  }
   const words = permissionOptionWords(option);
   // Only Claude Code's own "don't ask again" remembers the tool: another program's row says its own words.
   return request.harness === 'claude-code' && request.action === 'use' && words.label === 'Always allow'
