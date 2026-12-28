@@ -67,6 +67,21 @@ const drawWithGate = async (
   return mounted.container as HTMLElement;
 };
 
+/** Every element that asked to be brought into view, by its text, while `during` ran. */
+const broughtIntoView = async (during: (asked: readonly string[]) => Promise<void>): Promise<void> => {
+  const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  const asked: string[] = [];
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
+    asked.push(this.textContent ?? '');
+  };
+  try {
+    await during(asked);
+  } finally {
+    if (before === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', before);
+  }
+};
+
 const buttons = (root: HTMLElement): string[] =>
   [...root.querySelectorAll('[data-agenda="A2"] .fy-topic__answers button')].map(
     each => each.querySelector('.fy-topic__answer-label')?.textContent ?? '',
@@ -172,6 +187,22 @@ describe('what a panel says a press came to is kept by the tab, keyed to the age
     expect(alerts(root)).toEqual(['already approved', SENTENCE]);
     await interact(() => first.outcome('F2', null));
     expect(alerts(root)).toEqual([SENTENCE]);
+  });
+
+  it('brings each refusal into view once: another drawing of the row does not, another sentence does', async () => {
+    const seen: (AgendaDecisionSlotProps & { readonly subject?: string })[] = [];
+    const root = await drawWithGate(world(['F1', 'F2']), seen);
+    const first = seen[0] as AgendaDecisionSlotProps;
+    await broughtIntoView(async asked => {
+      await interact(() => first.outcome('F1', 'no authority'));
+      expect(asked).toEqual(['no authority']);
+      // A second task's refusal draws the row again, and the first one still stands in it.
+      await interact(() => first.outcome('F2', 'already approved'));
+      expect(alerts(root)).toEqual(['no authority', 'already approved']);
+      expect(asked).toEqual(['no authority', 'already approved']);
+      await interact(() => first.outcome('F1', SENTENCE));
+      expect(asked).toEqual(['no authority', 'already approved', SENTENCE]);
+    });
   });
 });
 
