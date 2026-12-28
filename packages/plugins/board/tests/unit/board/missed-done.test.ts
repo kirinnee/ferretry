@@ -82,12 +82,13 @@ describe('whether the Board missed a done', () => {
   test('given away or dropped since, whoever did it, the daemon too: no', () => {
     const given = { type: 'assigned', from: 'nova', to: 'orla' };
     for (const by of [owner, daemon]) {
-      expect(
-        missed(story(CREATED, CLAIMED, ['10:05', by, given], ['10:06', by, { type: 'dropped', reason: 'x' }])),
-      ).toBe(false);
+      expect(missed(story(CREATED, CLAIMED, ['10:05', by, { type: 'dropped', reason: 'x' }]))).toBe(false);
+      // Taken from it and given to nobody: it still stands with the ferret, for the task is its own.
+      const taken = story(CREATED, CLAIMED, ['10:05', by, { type: 'assigned', from: 'nova', to: null }]);
+      expect(missed(taken, { owner: 'nova', assignee: null })).toBe(false);
+      expect(missed(story(CREATED, CLAIMED, ['10:05', by, given]), { assignee: 'orla' })).toBe(false);
       expect(missed(story(CREATED, CLAIMED, ['10:05', by, { ...given, to: 'nova', from: 'orla' }]))).toBe(true);
     }
-    expect(missed(story(CREATED, CLAIMED), { assignee: 'orla' })).toBe(false);
   });
 
   test('moved by a person or a ferret since: no; by the daemon, for a pull request: yes', () => {
