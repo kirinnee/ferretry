@@ -180,6 +180,8 @@ export interface SpecSeen {
   readonly canApprove: boolean;
   /** Whether every sign of the version on screen stands there: the item's Approve waits for it. */
   readonly whole: boolean;
+  /** The open item on the owner's agenda that asks for this yes (`A12`), as the board has it; absent when none does. */
+  readonly asks?: string | undefined;
 }
 
 const ITEM_WORK_KINDS: readonly unknown[] = [...TASK_DOCUMENTS, 'result', 'cards', 'documents'];
