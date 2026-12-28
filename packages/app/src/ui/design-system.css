@@ -1880,15 +1880,19 @@ a.kt-btn {
   .fy-setting-row [data-setting-controls][data-wide] [data-setting-spacer] {
     display: none;
   }
-  /* The name keeps the room of it free. */
+  /* Its 44px reach into the row's own padding and under the control, which is pressed first where both lie: the row stays as high as its
+     words. The sign stands at the height of the name's first line, and the name keeps the room of it free. */
   .fy-setting-row [data-setting-controls][data-wide] [data-setting-info] {
     position: absolute;
-    inset-block-start: 0.25rem;
+    inset-block-start: 0;
     inset-inline-end: 0.25rem;
+    padding-block-end: 0.75rem;
+  }
+  .fy-setting-row [data-setting-controls][data-wide] > :not([data-setting-info]) {
+    position: relative;
+    z-index: 1;
   }
   .fy-setting-row [data-setting-label][data-wide]:has(~ [data-setting-controls] [data-setting-info]) {
-    justify-content: center;
-    min-height: 44px;
     padding-inline-end: 44px;
   }
 }
