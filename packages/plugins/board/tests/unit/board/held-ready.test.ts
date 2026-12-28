@@ -96,6 +96,11 @@ describe('the task of a first message', () => {
   it('should be shown by the write of a task that was out of sight, and by no other', () => {
     const hidden = first({ visibility: 'private' });
     expect(shown(hidden, hidden).visibility).toBe('public');
+    const triaged = { ...hidden, work: { ...hidden.work, stage: 'work' as const, triage: triage() } };
+    expect(shown(hidden, triaged)).toEqual({ ...triaged, visibility: 'public' });
+    // What somebody chose stays.
+    const chosen = { ...triaged, visibilitySource: 'chosen' as const };
+    expect(shown(hidden, chosen)).toBe(chosen);
     expect(shown(undefined, hidden)).toBe(hidden);
     expect(shown(first(), hidden)).toBe(hidden);
   });
