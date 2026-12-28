@@ -257,13 +257,8 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
   [`${REPO_AT}/issues/12`]: ISSUE_PAGE,
 };
 
-/** The project as its machine lists it: a link in the pull request's own words is looked up here. */
-const PROJECT_ROW = {
-  id: PROJECT,
-  name: 'garden',
-  path: '/work/garden',
-  source: 'existing-folder',
-  createdAt: at(-9_000),
+/** What the machine's own list says of the project: a link in the pull request's own words is looked up here. */
+const ON_GITHUB = {
   accounts: ['github-1'],
   repos: [{ path: '.', remote: `${HOME}.git`, provider: 'github' }],
 };
@@ -276,7 +271,8 @@ export const githubAnswer = (request: TransportRequest): TransportAnswer | undef
     if (answer !== undefined) return json(answer);
     const under = base(request);
     const body = under?.body as Record<string, Record<string, unknown>> | undefined;
-    if (request.path === '/v1/projects') return json([...(Array.isArray(under?.body) ? under.body : []), PROJECT_ROW]);
+    if (request.path === '/v1/projects' && Array.isArray(under?.body))
+      return json(under.body.map((row: { id?: unknown }) => (row.id === PROJECT ? { ...row, ...ON_GITHUB } : row)));
     if (request.path === '/v1/topics/A40' && body !== undefined)
       return json({ ...body, topic: { ...body.topic, premise: linked('The topic’s change:') } });
     if (request.path === '/v1/agendas/A60' && body !== undefined)

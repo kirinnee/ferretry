@@ -86,7 +86,10 @@ describe('the names of a run’s steps', () => {
         100: [ghJob({ id: 1001, name: 'build', start: 10, end: 70, steps: [ghStep(1, { name, start: 10, end: 70 })] })],
       },
     });
-  const paths = [`${runsPath}?pr=7`, `${runsPath}/100`];
+  const reads = [
+    [runsPath, { query: { pr: '7' } }],
+    [`${runsPath}/100`, {}],
+  ] as const;
 
   test('leave as marks from the list and from the one run', async () => {
     const github = new FakeGithub();
@@ -96,12 +99,29 @@ describe('the names of a run’s steps', () => {
         read: async fn => await fn({ text: (text: string) => text.replaceAll('greendoor', '[secret:PUMP]') } as never),
       },
     });
-    for (const path of paths) {
-      const answer = await host.request('GET', path, { as: owner() });
+    for (const [path, init] of reads) {
+      const answer = await host.request('GET', path, { ...init, as: owner() });
       expect(answer.status).toBe(200);
       const body = String(answer.body);
       expect(body).not.toContain('greendoor');
       expect(body).toContain('Run pump --key [secret:PUMP]');
+    }
+  });
+
+  test('are masked whole and cut after: a value that stands across the cut is hidden in both answers', async () => {
+    const github = new FakeGithub();
+    const lead = 'x'.repeat(490);
+    named(github, `${lead}the green door by the pond`);
+    const host = await boot(github, info(), {
+      redaction: {
+        read: async fn =>
+          await fn({ text: (text: string) => text.replaceAll('the green door by the pond', '[secret:PUMP]') } as never),
+      },
+    });
+    for (const [path, init] of reads) {
+      const body = String((await host.request('GET', path, { ...init, as: owner() })).body);
+      expect(body).toContain(`${lead}[secret:PUMP]`.slice(0, 500));
+      expect(body).not.toContain('the green');
     }
   });
 
@@ -120,8 +140,8 @@ describe('the names of a run’s steps', () => {
         },
       },
     });
-    for (const path of paths) {
-      const answer = await shut.request('GET', path, { as: owner() });
+    for (const [path, init] of reads) {
+      const answer = await shut.request('GET', path, { ...init, as: owner() });
       expect(answer.status).toBeGreaterThanOrEqual(500);
       expect(String(answer.body)).not.toContain('kkk');
     }

@@ -283,7 +283,7 @@ describe('GET …/jobs/:jobId/log', () => {
     );
     const log = CiJobLogSchema.parse((await host.request('GET', path(55), { as: owner() })).json());
     const name = log.steps.find(step => step.name.startsWith('xxx'))?.name;
-    expect(name).toBe(`${lead}[secret:P`.slice(0, 500));
+    expect(name).toBe(`${lead}[secret:PUMP]`.slice(0, 500));
     expect(JSON.stringify(log)).not.toContain('the green');
   });
 
