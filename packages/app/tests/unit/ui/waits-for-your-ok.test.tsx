@@ -53,6 +53,14 @@ describe('the line a page draws while its file waits for the person’s OK', () 
     expect(answered).toBe(1);
     await interact(() => publishHeldFiles('m', new Map([['usage.yaml', 'A5']])));
     expect(answered).toBe(1);
+    // The one that reads the machine goes: the line goes with it, and that is no answer.
+    await interact(() => publishHeldFiles('m', new Map([['browsers.yaml', 'A6']])));
+    await interact(() => publishHeldFiles('m', undefined));
+    expect(view.container.textContent).toBe('');
+    expect(answered).toBe(1);
+    // It is back and the machine no longer lists the file: now it was answered.
+    await interact(() => publishHeldFiles('m', new Map()));
+    expect(answered).toBe(2);
     await interact(() => publishHeldFiles('m', new Map()));
     await view.unmount();
   });

@@ -298,7 +298,7 @@ describe('the Agents tab', () => {
     });
     await click(held.container, '[role="radiogroup"] input[value="auto"]');
     expect(must(held.container.querySelector('[data-agent-permissions-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+      'Not in effect yet: something in this file waits for your OK.',
     );
     const calls: Call[] = [];
     const broken = await open({
@@ -389,7 +389,7 @@ describe('the Agents tab', () => {
     });
     const waiting =
       must(view.container.querySelector('[data-agent-control-waiting]'), 'waiting note').textContent ?? '';
-    expect(waiting).toContain('Look at it in Settings › Files');
+    expect(waiting).not.toContain('Settings › Files');
     // The waiting value stands BESIDE the switch in effect, on its own row.
     expect(must(view.container.querySelector('[data-setting-row="Ferretry settings"]'), 'row').textContent).toContain(
       'Waiting for you: on',
@@ -408,7 +408,7 @@ describe('the Agents tab', () => {
     const note = must(view.container.querySelector('[data-agent-control-note]'), 'note').textContent ?? '';
     expect(note).toContain('Saved, and in effect.');
     expect(note).toContain(waitingSentence);
-    expect(note).toContain('Look at it in Settings › Files');
+    expect(note).not.toContain('Settings › Files');
     expect(row('Browsers').getAttribute('aria-checked')).toBe('false');
     expect(row('Ferretry settings').getAttribute('aria-checked')).toBe('false');
   });
@@ -787,7 +787,7 @@ describe('the Agents tab', () => {
     await flip(held.container, 'Ferretry settings');
     await click(held.container, '[data-change-submit]');
     expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+      'Not in effect yet: something in this file waits for your OK.',
     );
     // The daemon says WHAT waits: the sentences come before the way out, and the switch stays off in effect.
     const named = await open({
@@ -799,7 +799,7 @@ describe('the Agents tab', () => {
     await flip(named.container, 'Page scripts');
     await click(named.container, '[data-change-submit]');
     expect(must(named.container.querySelector('[data-agent-control-note]'), 'note').textContent).toContain(
-      'A change is waiting: “agents may now control page scripts”.',
+      'A change is waiting for your OK: “agents may now control page scripts”.',
     );
 
     const refused = await open({ routes: { [SAVE]: new Error('Not allowed.') } });
@@ -985,7 +985,7 @@ describe('Conversations › Keep in sync', () => {
     const held = await open({ routes: { [WRITE]: { path: 'conversation.yaml', etag: 'e', outcome: 'pending' } } });
     await flip(held.container, 'Keep in sync');
     expect(must(held.container.querySelector('[data-keep-in-sync-note]'), 'note').textContent).toBe(
-      'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+      'Not in effect yet: something in this file waits for your OK.',
     );
     const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
     await flip(refused.container, 'Keep in sync');

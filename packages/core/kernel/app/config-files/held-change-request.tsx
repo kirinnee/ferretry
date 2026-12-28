@@ -418,14 +418,8 @@ export function heldChangeKind(
     list: async () => {
       const mine = ++newest;
       // Two reads can be out at once and the older one can answer last: only the newest says what waits.
-      const say = (files: ReadonlyMap<string, string>): void => {
-        if (daemon !== undefined && mine === newest) publishHeldFiles(daemon, files);
-      };
-      // What could not be read is not known to wait: no page says it does.
-      const status = await readConfigStatus(client).catch((cause: unknown) => {
-        say(new Map());
-        throw cause;
-      });
+      // A read that fails says nothing: the last answer stands, or a page would take the change for decided.
+      const status = await readConfigStatus(client);
       const bySet = new Map<string, ConfigPending[]>();
       for (const pending of status.pending)
         if (pending.set !== undefined) bySet.set(pending.set, [...(bySet.get(pending.set) ?? []), pending]);
@@ -462,7 +456,7 @@ export function heldChangeKind(
             files,
           ),
         );
-      say(held);
+      if (daemon !== undefined && mine === newest) publishHeldFiles(daemon, held);
       return [...sets, ...single];
     },
     subscribe: changed => client.subscribe?.(ConfigChanged, changed) ?? (() => undefined),
@@ -500,6 +494,6 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
     [client, daemon, askPasskey, askSetPasskey],
   );
   useRegisterRequestKind(daemon, 'config-held', kind);
-  useEffect(() => () => publishHeldFiles(daemon, new Map()), [daemon]);
+  useEffect(() => () => publishHeldFiles(daemon, undefined), [daemon]);
   return null;
 }

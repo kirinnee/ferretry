@@ -152,8 +152,7 @@ describe('useMachinePack', () => {
     const result = await run(pack => pack.saveConfig({ decision: 'jev' }));
     expect(result).toEqual({
       kind: 'pending',
-      message:
-        'A change is waiting: “Jev now decides”. Look at it in Settings › Files; confirming puts ALL of it into effect. Or take it out of the file and save again.',
+      message: 'A change is waiting for your OK: “Jev now decides”.',
     });
   });
 

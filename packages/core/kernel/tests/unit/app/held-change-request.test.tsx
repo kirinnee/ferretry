@@ -607,13 +607,14 @@ describe('what the pages hear of the files that wait', () => {
     await line.unmount();
   });
 
-  it('a read that fails says of no file that it waits, and neither does a machine that went', async () => {
+  it('a read that fails is no answer: the line stays and no page is told; a machine that went takes the line, and is no answer either', async () => {
     let broken = false;
     const w = card(route => {
       if (broken) throw new Error('this machine did not answer');
       return route === 'GET /v1/config/status' ? status([pending]) : {};
     });
-    const line = await mount(<WaitsForYourOk daemon="daemon-2" file="voice.yaml" />);
+    let answered = 0;
+    const line = await mount(<WaitsForYourOk daemon="daemon-2" file="voice.yaml" onAnswered={() => (answered += 1)} />);
     let kinds: readonly RequestKind[] = [];
     function Probe() {
       kinds = useRequestKinds('daemon-2');
@@ -631,13 +632,11 @@ describe('what the pages hear of the files that wait', () => {
     expect(line.container.textContent).toContain('Waiting for your OK');
     broken = true;
     await read();
-    expect(line.container.textContent).toBe('');
-    broken = false;
-    await read();
     expect(line.container.textContent).toContain('Waiting for your OK');
     await view.unmount();
     await interact(() => undefined);
     expect(line.container.textContent).toBe('');
+    expect(answered).toBe(0);
     await line.unmount();
   });
 });

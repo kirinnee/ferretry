@@ -20,20 +20,25 @@ export function WaitsForYourOk({
   readonly daemon: string | undefined;
   /** The file the page saves into, as the machine names it (`browsers.yaml`). */
   readonly file: string;
-  /** The file waits no longer (allowed, refused or taken back, here or elsewhere): the page reads its values again. */
+  /** The machine lists the file no longer (allowed, refused or taken back, here or elsewhere): the page reads its values again. */
   readonly onAnswered?: (() => void) | undefined;
 }) {
   const ask = useHeldFile(daemon, file);
-  const waits = ask !== undefined;
+  const waits = typeof ask === 'string';
+  const decided = ask === null;
   const waited = useRef(false);
   const answered = useRef(onAnswered);
   answered.current = onAnswered;
   useEffect(() => {
-    if (waited.current && !waits) answered.current?.();
-    waited.current = waits;
-  }, [waits]);
+    // Not known (nobody reads the machine now) is no answer: what waited before is still open then.
+    if (waits) waited.current = true;
+    else if (decided && waited.current) {
+      waited.current = false;
+      answered.current?.();
+    }
+  }, [waits, decided]);
   const refused = useViewPlace()?.authorityOf('POST /v1/config/confirm').kind === 'refused';
-  if (daemon === undefined || ask === undefined) return null;
+  if (daemon === undefined || ask === undefined || ask === null) return null;
   return refused ? (
     <HeldDecideLine words={HELD_ELSEWHERE_WORDS} />
   ) : (
