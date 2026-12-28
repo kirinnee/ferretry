@@ -407,12 +407,15 @@ describe('what each kind of transcript event is reduced to', () => {
       at({ kind: 'message', role: 'user', text: 'héllo', inputSource: 'harness' }),
       at({ kind: 'reasoning', text: 'thinking', format: 'thinking' }),
     ]);
-    expect(page.events).toHaveLength(5);
+    expect(page.events).toHaveLength(6);
     expect(page.events[0]).toMatchObject({ tool: 'exec_command', target: 'echo' });
     expect(page.events[1]).not.toHaveProperty('target');
     expect(page.events[2]).toMatchObject({ bytes: 4, isError: true });
     expect(page.events[3]).toMatchObject({ bytes: 7, isError: false });
     expect(page.events[4]).toMatchObject({ role: 'user', bytes: 6, harness: true });
+    // Thinking is told as a thing that happened (work was done), never what it says.
+    expect(page.events[5]).toMatchObject({ kind: 'other' });
+    expect(JSON.stringify(page.events[5])).not.toContain('thinking');
   });
 
   test('keeps compaction, settings and turn markers, and a record with no timestamp or offset', async () => {
