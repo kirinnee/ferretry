@@ -1214,6 +1214,7 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     extra: Partial<AnalyticsIngestionParts['candidates']>,
     evidence: () => TurnEvidence,
     nudge?: (delayMs: number) => void,
+    prices: () => readonly AnalyticsPricingRate[] = () => RATES,
   ) => {
     let nowMs = Date.parse('2026-08-03T00:00:00.000Z');
     const asked: string[] = [];
@@ -1229,7 +1230,7 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
       },
       folds: { foldFor: async (_id, aliasGroups) => foldAnalyticsTurns(evidence(), aliasGroups) },
       store,
-      pricing: async () => RATES,
+      pricing: async () => prices(),
       clock: { now: () => new Date(nowMs).toISOString() },
       concurrency: 2,
       rebuildRequired: false,
@@ -1257,6 +1258,39 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     test.later(REFUSAL_RETRY_MS);
     await test.service.ingest();
     should(test.asked).deepEqual(['a', 'a']);
+  });
+
+  it('should leave an archived old row that waits for a price alone while the list is the same, and read it at once when it changes', async () => {
+    let prices = RATES;
+    const test = timed(
+      { archived: () => ['a'] },
+      () => [usageEvent('claude-opus-5', 1_000, 500)],
+      undefined,
+      () => prices,
+    );
+    await test.service.ingest();
+    await test.service.ingest();
+    const counted = test.store.saved.get('a');
+    if (counted === undefined) throw new Error('the session was not stored');
+    const old = { ...counted, signature: `${CARRIED_SIGNATURE_PREFIX}${counted.signature}` };
+    test.store.saved.set('a', old);
+
+    // Its model leaves the list: read once, and the older count stays.
+    prices = [];
+    for (let pass = 0; pass < 5; pass += 1) {
+      await test.service.ingest();
+      test.later(REFUSAL_RETRY_MS);
+    }
+    should(test.asked).deepEqual(['a', 'a']);
+    should(test.store.saved.get('a')).equal(old);
+
+    // The price is back, in the same moment: no quarter hour and no day goes by.
+    test.later(-REFUSAL_RETRY_MS);
+    prices = RATES;
+    await test.service.ingest();
+    should(test.asked).deepEqual(['a', 'a', 'a']);
+    should(test.store.saved.get('a')?.signature).equal(counted.signature);
+    should(test.store.saved.get('a')?.raw.equivalentApiCostUsdMicros).equal(52_500);
   });
 
   it('should reach every one of 1,000 archived sessions with nothing to show, then go quiet', async () => {
