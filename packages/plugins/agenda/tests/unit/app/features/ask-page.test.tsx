@@ -946,20 +946,39 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(board.querySelector('[data-agenda-after]')?.textContent?.length).toBeGreaterThan(0);
   });
 
-  it('puts a notice’s Got it at the END of its first card, under the words, and nowhere above them', async () => {
+  it('puts a notice’s Got it UNDER the cards, never inside one, and its words once', async () => {
     const world = askWorld();
-    world.daemon.asks.A5 = full(5, { type: 'notice', why: 'The garden gate was painted green.' });
+    world.daemon.asks.A5 = full(5, { type: 'notice', raisedBy: 'daemon', why: 'The garden gate was painted green.' });
     const root = await open(tableOf(world), 'A5');
     const about = root.querySelector('[data-ask-part="about"]') as HTMLElement;
     expect(about?.textContent).toContain('The garden gate was painted green.');
-    const button = about.querySelector('[data-got-it]') as HTMLElement | null;
-    expect(button?.textContent, 'Got it stands inside the first card').toContain('Got it');
-    const prose = about.querySelector('.fy-ask-part__prose') as HTMLElement;
+    expect(about.querySelector('[data-got-it]'), 'no button inside the first card').toBeNull();
+    const button = root.querySelector('[data-got-it]') as HTMLElement;
+    expect(button?.textContent).toContain('Got it');
     expect(
-      Boolean(prose.compareDocumentPosition(button as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING),
-      'after the words',
+      Boolean(about.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING),
+      'the button stands after the card',
     ).toBe(true);
     expect(root.querySelectorAll('[data-got-it]'), 'one Got it on the page').toHaveLength(1);
+    expect((root.textContent ?? '').split('The garden gate was painted green.').length - 1, 'the words once').toBe(1);
+  });
+
+  it('a notice that says what to do draws those words once, in the need’s box, and its Got it under the cards', async () => {
+    const world = askWorld();
+    world.daemon.asks.A5 = full(5, {
+      type: 'notice',
+      raisedBy: 'daemon',
+      why: 'The garden gate was painted green.',
+      howToResolve: 'Sign in again on Settings, then press Got it.',
+    });
+    const root = await open(tableOf(world), 'A5');
+    const text = root.textContent ?? '';
+    expect(text.split('Sign in again on Settings, then press Got it.').length - 1, 'what to do, once').toBe(1);
+    expect(text.split('The garden gate was painted green.').length - 1, 'what happened, once').toBe(1);
+    expect(root.querySelector('[data-ask-need-card]')?.textContent).toContain('Sign in again on Settings');
+    expect(root.querySelector('[data-ask-need-card] [data-got-it]'), 'no button inside a card').toBeNull();
+    expect(root.querySelector('[data-ask-part="about"] [data-got-it]'), 'no button inside a card').toBeNull();
+    expect(root.querySelectorAll('[data-got-it]')).toHaveLength(1);
   });
 
   it('says nothing of what follows when nothing does', async () => {

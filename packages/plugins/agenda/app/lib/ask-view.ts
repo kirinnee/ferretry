@@ -5,7 +5,12 @@
  * (`repeats`, the ONE rule for it: the page's parts, an answer's small print and a row of a list all ask it).
  */
 
-import { DEFAULT_HOW_TO_RESOLVE, LINKS_TAB_NAME } from '@ferretry/core-asks/contract/v2';
+import {
+  DEFAULT_HOW_TO_RESOLVE,
+  LINKS_TAB_NAME,
+  NOTICE_ONLY_TO_READ,
+  NOTICE_READ_THEN_GOT_IT,
+} from '@ferretry/core-asks/contract/v2';
 import type { AskFull, AskTabsPage } from '../../contract/index.ts';
 
 /** One of the ferret's own tabs, whole (a long body comes in several rows). */
@@ -136,11 +141,12 @@ export const backgroundOf = (context: string | undefined): string | undefined =>
   return text;
 };
 
-/** What the owner is asked to do, in the raiser's words; the stock sentence says nothing about THIS ask, so it is not drawn, and a
- * notice asks nothing. */
+/** What the owner is asked to do, in the raiser's words; the stock sentences (an ask's, a notice's) say nothing about THIS ask, so they are not drawn.
+ * A notice that carries words of its own ("Sign in again on Settings, then press Got it.") says what the person has to do, and those are drawn. */
 export const needOf = (ask: Pick<AskFull, 'type' | 'howToResolve'>): string | undefined => {
   const text = ask.howToResolve?.trim() ?? '';
-  return ask.type === 'notice' || text === '' || text === DEFAULT_HOW_TO_RESOLVE ? undefined : text;
+  const stock = text === DEFAULT_HOW_TO_RESOLVE || text === NOTICE_READ_THEN_GOT_IT || text === NOTICE_ONLY_TO_READ;
+  return text === '' || stock ? undefined : text;
 };
 
 export interface Recommended {

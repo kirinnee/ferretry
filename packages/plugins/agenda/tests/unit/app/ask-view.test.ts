@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_HOW_TO_RESOLVE } from '@ferretry/core-asks/contract/v2';
+import { DEFAULT_HOW_TO_RESOLVE, NOTICE_ONLY_TO_READ, NOTICE_READ_THEN_GOT_IT } from '@ferretry/core-asks/contract/v2';
 import {
   aboutOf,
   backgroundOf,
@@ -71,10 +71,14 @@ describe('the words of an ask', () => {
     expect(backgroundOf(undefined)).toBeUndefined();
   });
 
-  it('leaves out the stock "answer this item", which says nothing about this ask, and what a notice says to do', () => {
+  it('leaves out the stock sentences, which say nothing about this ask; a notice that says what to do keeps its words', () => {
     expect(needOf({ type: 'task', howToResolve: DEFAULT_HOW_TO_RESOLVE })).toBeUndefined();
     expect(needOf({ type: 'task', howToResolve: undefined })).toBeUndefined();
-    expect(needOf({ type: 'notice', howToResolve: 'Read it.' })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: NOTICE_READ_THEN_GOT_IT })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: NOTICE_ONLY_TO_READ })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: 'Sign in again on Settings, then press Got it.' })).toBe(
+      'Sign in again on Settings, then press Got it.',
+    );
     expect(needOf({ type: 'task', howToResolve: ' Pick one. ' })).toBe('Pick one.');
   });
 

@@ -1068,7 +1068,9 @@ export function AskPage({
     (shown.answer !== undefined || shown.closeReason !== undefined);
   const yours = yoursRound || yoursPlain;
   /** A notice and a Got it ask nothing: they draw no need box, only "For you to know" over the button. */
-  const asksNothingNow = shown !== undefined && (shown.type === 'notice' || itemPage?.type === 'got-it');
+  // A notice that carries words of what to do ("Sign in again on Settings, then press Got it") asks something: its words stand in the need's box and its Got it under the cards.
+  const asksNothingNow =
+    shown !== undefined && ((shown.type === 'notice' && once.need === undefined) || itemPage?.type === 'got-it');
   // A program's words about what it asks stand inside the need's box, so ONLY when that box is drawn: never for a notice or a Got it.
   const factsInside =
     program &&
@@ -1111,15 +1113,6 @@ export function AskPage({
     roundIsOpen(readyRound) &&
     readyRound.action.type === 'choice' &&
     readyRound.action.options.some(option => asksForWords(subject, option.id));
-  /** A notice with words and no message box under it: its Got it stands at the END of its first card ("What this is about"), under the words, never above them. With a box it stays on the box. */
-  const gotItInCard =
-    shown?.type === 'notice' &&
-    open &&
-    asksSomething &&
-    !inDock &&
-    once.about !== undefined &&
-    !factsInside &&
-    !(yours && program);
   const note = (
     <>
       {/* Directly above the box, next to the buttons that were pressed: below it the question would sit under the edge of a phone. */}
@@ -1500,7 +1493,6 @@ export function AskPage({
         )}
       </AskNeed>
     );
-  const needNode = needNodeOf('both');
   /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
   /** A to-do and a long form are answered in their own parts: the need card stands with the top cards, the steps or sections under the last one. */
   const itemAskOf = (part: 'need' | 'answers') =>
@@ -1524,7 +1516,7 @@ export function AskPage({
         runtime={runtime}
       />
     );
-  const answersNode = open && shown !== undefined && asksSomething && !gotItInCard ? needNodeOf('answers') : null;
+  const answersNode = open && shown !== undefined && asksSomething ? needNodeOf('answers') : null;
 
   return (
     // Escape closes the page, unless a field in it has the focus.
@@ -1666,7 +1658,7 @@ export function AskPage({
                     text={once.basis}
                   />
                 ) : null}
-                {gotItInCard ? null : needNodeOf('card')}
+                {needNodeOf('card')}
               </>
             )}
             {(once.about === undefined || factsInside || (yours && program)) &&
@@ -1685,9 +1677,7 @@ export function AskPage({
                     // an option, an answer or the record of what was approved is drawn exactly as written).
                     postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
                     text={once.about}
-                  >
-                    {gotItInCard ? needNode : null}
-                  </AskSection>
+                  />
                 )}
                 {once.basis === undefined || basisFirst ? null : (
                   <AskSection
