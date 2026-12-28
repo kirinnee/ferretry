@@ -6,6 +6,7 @@ import { designItemWords } from '../../../daemon/lib/work/design-item.ts';
 import {
   designEntry,
   designHolds,
+  designRefusal,
   designStanding,
   parseDesignEntry,
   pictureTypeOf,
@@ -13,8 +14,9 @@ import {
   specOnOlder,
 } from '../../../daemon/lib/work/design-rules.ts';
 import { designLine } from '../../../daemon/design-wiring.ts';
-import { boardTask } from '../../support/board.ts';
+import { boardTask, NOW } from '../../support/board.ts';
 import { PNG } from '../../support/design-world.ts';
+import { triage } from './fixtures.ts';
 
 const task: Task = boardTask({
   id: 'C12' as Task['id'],
@@ -122,6 +124,11 @@ describe('the rules', () => {
     expect(designHolds(task, 'spec', designStanding([row(1, 'waits')]), true)).toContain('waits for the owner');
     expect(designHolds(task, 'triage', designStanding([row(1, 'waits')]), false)).toBeUndefined();
     expect(designHolds(task, 'parked', designStanding([row(1, 'waits')]), false)).toBeUndefined();
+  });
+  test('a task that is done takes no new version of its design', () => {
+    const done = boardTask({ work: { kind: 'make', stage: 'done', triage: triage() } });
+    const inForce = { version: 1, state: 'approved', approver: 'owner', at: NOW } as const;
+    expect(designRefusal(done, designStanding([inForce]))).toContain('make a new task for a new design');
   });
   test('an entry names its task and version', () => {
     expect(parseDesignEntry(designEntry(task.id, 3))).toEqual({ id: task.id, version: 3 });

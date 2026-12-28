@@ -83,7 +83,7 @@ export class AsksDesignAsks implements DesignAsks {
     const closed = await this.asks.closeIfRevision(
       row.id,
       read.version,
-      { reason: 'withdrawn', note: note.slice(0, 1_000) },
+      { reason: 'withdrawn', note: clipAtWord(note, 1_000) },
       { requestId: requestIdOf('design-take-back', row.id, String(read.version)) },
     );
     return closed.consumed ? 'taken' : 'busy';

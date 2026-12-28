@@ -602,6 +602,22 @@ describe('asks controller show — an item the board lists do not hold', () => {
     should((busy as Error).message).equal('daemon is busy');
     should((inList as Error).message).equal('daemon is busy');
   });
+
+  it('gives an error that carries no status on as it is: no daemon is not "no agenda item"', async () => {
+    // Arrange: nobody answers, so the error has no HTTP status
+    class Gone extends RecordingAgendaGateway {
+      override readItem(): Promise<never> {
+        return Promise.reject(new Error('no daemon answers'));
+      }
+    }
+    const controller = new AsksController(new Gone(snapshot([])), new CapturingOutput(), SESSION);
+
+    // Act
+    const gone = await controller.show('A12', {}).catch((error: unknown) => error);
+
+    // Assert
+    should((gone as Error).message).equal('no daemon answers');
+  });
 });
 
 describe('asks controller answer', () => {

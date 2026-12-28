@@ -106,6 +106,14 @@ describe('every fault is named, all in one answer', () => {
       Array.from({ length: DESIGN_LIMITS.pages + 1 }, (_, at) => [`p${String(at)}.md`, '# P']),
     );
     expect(read(many).faults[0]).toContain('at most 100');
+    const small = Object.fromEntries(
+      Array.from({ length: DESIGN_LIMITS.pictures + 1 }, (_, at) => [`p${String(at)}.png`, 1]),
+    );
+    const shown = Object.keys(small).map(path => `![x](${path})`);
+    expect(read({ 'a.md': `# A\n${shown.join('\n')}`, ...small }).faults.join('\n')).toContain('at most 200');
+  });
+  test('a link that is no address at all is named as it stands', () => {
+    expect(read({ 'a.md': '# A\n[x](%zz.md)' }).faults.join('\n')).toContain('the link goes to %zz.md');
   });
 });
 
