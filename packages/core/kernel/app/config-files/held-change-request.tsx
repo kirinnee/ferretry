@@ -81,6 +81,9 @@ export const NOT_CONFIRMED = 'No passkey was confirmed, so this change still wai
 /** How long the card says what was decided before the window closes by itself. */
 const DECIDED_STAYS_MS = 3_000;
 
+/** After Allow: short. The program does not know which file takes hold at once and which only after a start, so it says the safe thing. */
+const SAVED_SAYS = 'Saved. Some changes count only after a restart.';
+
 /** The shell's passkey prompt for putting one held edit into effect: `true` once the person confirmed. */
 export type AskPasskey = (path: string) => Promise<boolean>;
 
@@ -143,9 +146,7 @@ export function HeldChangeCard({
         role="status"
         data-held-change-decided={doing.act}
       >
-        {doing.act === 'refuse'
-          ? 'Refused. The earlier version stays in effect.'
-          : `${pending.removal === true ? 'The removal of' : 'The change to'} ${pending.path} is saved; what it names takes hold when the daemon or a ferret next reads it (a daemon restart or the next launch may be needed).`}
+        {doing.act === 'refuse' ? 'Refused. The earlier version stays in effect.' : SAVED_SAYS}
       </p>
     );
   return (

@@ -69,6 +69,28 @@ const POLL_MS = 3_000;
 const barWords = (title: string | undefined): string =>
   title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
 
+/** How long a window the person is on waits before it looks again whether it may leave. */
+const HELD_LOOK_MS = 1_000;
+
+/**
+ * Whether the person is on the window right now: the pointer over it, a control in it reached by keyboard, or Details opened. (The window's own
+ * focus trap keeps the focus inside, so "focus in the window" alone would hold it forever.)
+ */
+function personIsOn(modal: Element): boolean {
+  const test = (check: () => boolean): boolean => {
+    try {
+      return check();
+    } catch {
+      return false;
+    }
+  };
+  return (
+    test(() => modal.matches(':hover')) ||
+    test(() => modal.querySelector(':focus-visible') !== null) ||
+    modal.querySelector('details[open]') !== null
+  );
+}
+
 /** One kind's own read model: what it last listed, whether a read of it is out, and whether it changed meanwhile. */
 interface KindState {
   cards: readonly RequestCard[] | undefined;
@@ -433,7 +455,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const now = live.current;
     if (card !== undefined) {
       now.dismissed.add(card.key);
-      now.passed += 1;
+      // The count is of what still waits: passing the LAST one ends the batch (a Request that comes later is "1" again, never "2 of 2").
+      now.passed = waiting.length === 0 ? 0 : now.passed + 1;
       remember();
     }
     now.ownerStep = true;
@@ -451,13 +474,18 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   leave.current = next;
   useEffect(() => {
     if (leaveKey === undefined || leaveAfter === undefined) return;
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fire = (): void => {
       // Looked at again as it fires: a card or a tap that came in this very moment must never be closed for the done one.
       const now = live.current;
       const waits = orderCards(now.cards).some(each => each.key !== leaveKey && !now.dismissed.has(each.key));
-      if (now.currentKey === leaveKey && now.settledKey === leaveKey && now.pinnedAsk === undefined && !waits)
-        leave.current();
-    }, leaveAfter);
+      if (now.currentKey !== leaveKey || now.settledKey !== leaveKey || now.pinnedAsk !== undefined || waits) return;
+      // It stays while the person is on it: the pointer over it, a control reached by keyboard, or Details opened. Looked at again a moment later.
+      const modal = document.querySelector('[data-requests-modal]');
+      if (modal !== null && personIsOn(modal)) timer = setTimeout(fire, HELD_LOOK_MS);
+      else leave.current();
+    };
+    timer = setTimeout(fire, leaveAfter);
     return () => clearTimeout(timer);
   }, [leaveKey, leaveAfter]);
   const later = (): void => {
@@ -468,6 +496,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     now.pinnedAsk = undefined;
     setTappedWait(undefined);
     next();
+    // Later puts the whole batch off: what comes back (or comes new) is counted from one.
+    now.passed = 0;
   };
   const settle = (key: string): void => {
     live.current.settledKey = key;
@@ -537,7 +567,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
           card === undefined ? undefined : (
             <div className="flex w-full items-center justify-between gap-3">
               <p className="m-0 text-meta text-muted" data-requests-more="">
-                {waiting.length === 0 && live.current.passed === 0
+                {live.current.passed + waiting.length === 0
                   ? ''
                   : `${live.current.passed + 1} of ${live.current.passed + waiting.length + 1}`}
               </p>

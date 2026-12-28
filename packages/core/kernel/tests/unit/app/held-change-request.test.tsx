@@ -163,11 +163,7 @@ describe('the card of one held change', () => {
 
   it('once decided it says what happened and offers neither Allow nor Refuse again', async () => {
     for (const [button, reply, said] of [
-      [
-        'allow',
-        { path: 'voice.yaml', confirmed: true },
-        'The change to voice.yaml is saved; what it names takes hold when the daemon or a ferret next reads it (a daemon restart or the next launch may be needed).',
-      ],
+      ['allow', { path: 'voice.yaml', confirmed: true }, 'Saved. Some changes count only after a restart.'],
       ['refuse', { path: 'voice.yaml', discarded: true }, 'Refused. The earlier version stays in effect.'],
     ] as const) {
       const w = card(() => reply);

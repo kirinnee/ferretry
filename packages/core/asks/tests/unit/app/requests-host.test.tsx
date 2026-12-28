@@ -252,6 +252,69 @@ describe('the Requests modal', () => {
     }
   });
 
+  it('does not leave while Details is open, and leaves once it is closed', async () => {
+    setSystemTime(new Date(NOW));
+    const world = rig([
+      card('a', {
+        leaveAfterMs: 3_000,
+        render: ({ onDone }) => (
+          <div data-fake-card="a">
+            <button data-fake-done="" onClick={onDone} type="button">
+              done
+            </button>
+            <details data-fake-details="">
+              <summary>Details</summary>
+              the whole text
+            </details>
+          </div>
+        ),
+      }),
+    ]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      await openBar();
+      const details = must(document.body.querySelector<HTMLDetailsElement>('[data-fake-details]'), 'details');
+      await interact(() => {
+        details.open = true;
+      });
+      await click(document.body.querySelector('[data-fake-done]'));
+      world.drop('a');
+      await settle();
+      await interact(() => clock.advance(10_000));
+      expect(shown()).toBe('a');
+      await interact(() => {
+        details.open = false;
+      });
+      await interact(() => clock.advance(4_000));
+      await settle();
+      expect(document.body.querySelector('[data-requests-modal]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('counts only what still waits: one Request says no count, also after Later and when it is opened again', async () => {
+    setSystemTime(new Date(NOW));
+    POPUP.pauseMs = 0;
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      const words = (): string => document.body.querySelector('[data-requests-more]')?.textContent ?? '';
+      expect(shown()).toBe('a');
+      expect(words()).toBe('');
+      await click(document.body.querySelector('[data-requests-later]'));
+      await settle();
+      expect(shown()).toBeNull();
+      await openBar();
+      expect(shown()).toBe('a');
+      expect(words()).toBe('');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('does not leave when another card arrives just before the moment, and Next shows that card undecided', async () => {
     setSystemTime(new Date(NOW));
     const world = rig([card('a', { leaveAfterMs: 3_000 })]);
