@@ -53,8 +53,6 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
       const reviewers = wordsOf(invocation, 'reviewer');
       if (builder === undefined || folder === undefined || reviewers.length === 0)
         return usage('--folder, --builder and at least one --reviewer are required');
-      const [fixer] = wordsOf(invocation, 'fixer');
-      const [verifier] = wordsOf(invocation, 'verifier');
       const [repoText] = wordsOf(invocation, 'repo');
       const [branch] = wordsOf(invocation, 'branch');
       const [lead] = wordsOf(invocation, 'lead');
@@ -67,8 +65,6 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
           folder,
           runtimes: {
             builder,
-            ...(fixer === undefined ? {} : { fixer }),
-            ...(verifier === undefined ? {} : { verifier }),
             reviewers: [...reviewers],
           },
           ...(repo === undefined || repo === null
