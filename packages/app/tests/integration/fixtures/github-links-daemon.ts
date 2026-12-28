@@ -123,6 +123,13 @@ const FILES = {
         ...Array.from({ length: 260 }, (_, index) => `+const bed${String(index + 1)} = ${String(index % 24)};`),
       ].join('\n'),
     },
+    {
+      path: 'docs/beds.md',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      patch: '@@ -1,1 +1,1 @@\n-# The beds\n+# The beds and their hours',
+    },
   ],
   truncated: false,
   unreadable: 0,
@@ -246,6 +253,25 @@ const ISSUE_PAGE = {
   truncated: false,
 };
 
+/** A page of the repository, before and after: a table, code, and what a file may hold that must stay words. */
+const BEDS = [
+  '# The beds and their hours',
+  '',
+  '| Bed | Hour |',
+  '| --- | ---: |',
+  '| Roses | 6:00 |',
+  '',
+  'Ask :zoe or see &F12, read [the pump’s book](https://example.com/pump-book) and [the next page](../next.md).',
+  '',
+  '![the plan of the beds](https://example.com/beds.png)',
+  '',
+  '<!-- the hours are of summer -->',
+  '',
+  '```fy-render html',
+  '<p>drawn</p><script>document.title = "ran"</script>',
+  '```',
+].join('\n');
+
 const REPO_AT = `/v1/pulls/${PROJECT}/octo-fake~garden`;
 const ANSWERS: Readonly<Record<string, unknown>> = {
   '/v1/pulls/for-ferret/zoe/project': {
@@ -282,6 +308,8 @@ const linked = (words: string): string => `${words} ${LINKS.pull}`;
 
 export const githubAnswer = (request: TransportRequest): TransportAnswer | undefined => {
   if (request.method === 'GET') {
+    if (request.path.split('?')[0] === `${REPO_AT}/42/content`)
+      return json({ kind: 'text', text: BEDS, sha: 'c'.repeat(40) });
     const answer = ANSWERS[request.path];
     if (answer !== undefined) return json(answer);
     const under = base(request);

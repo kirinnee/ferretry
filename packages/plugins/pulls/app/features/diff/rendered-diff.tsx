@@ -1,14 +1,14 @@
-import { ProseView } from '@ferretry/app';
+import { PullFileText } from './pull-file-text.tsx';
 
 /** Below this width the two sides stack (new first); from it they sit side by side. The same line Jaeda's `renderDiff` splits at. */
 const SPLIT_FROM_PX = 768;
 
-/** One side drawn as Markdown by the one Durian view the shell provides (`ProseView`); it sanitises and links as every other prose does. */
+/** One side, drawn like a comment of the pull request. */
 function Side({ label, text, name }: { readonly label: string; readonly text: string; readonly name: 'old' | 'new' }) {
   return (
     <section aria-label={label} className="min-w-0 overflow-x-auto px-3 py-2" data-rendered-side={name}>
       <h4 className="m-0 pb-1 text-meta font-normal text-faint">{label}</h4>
-      <ProseView className="min-w-0 break-words" text={text} />
+      <PullFileText text={text} />
     </section>
   );
 }
