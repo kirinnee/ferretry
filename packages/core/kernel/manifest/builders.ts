@@ -95,8 +95,10 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 /** The sections of a manifest whose own words are checked too. */
 type Section = 'actions' | 'ui' | 'data' | 'hooks' | 'order' | 'permissions';
-/** Every word of `T` that `Known` does not have, as a property nothing can be given for. */
-type NoStray<T, Known> = { readonly [Word in Exclude<keyof T, keyof Known>]: never };
+/** Every word of `T` that `Known` does not have, as a property nothing can be given for. A map of any words names none, so it passes. */
+type NoStray<T, Known> = {
+  readonly [Word in keyof T as string extends Word ? never : Exclude<Word, keyof Known>]: never;
+};
 /**
  * A word the kernel does not read does not compile, beside the sections and inside each of them. TypeScript lets an extra property of
  * an inferred object pass, and a declaration nobody reads fails in silence: a state file declared one level too high was refused by

@@ -184,15 +184,15 @@ async function leftovers(): Promise<StatePort> {
   return state;
 }
 
-test('left over for over a day, neither is typed: both are said as not delivered', async () => {
+test('left over for over a day, neither is typed: both are said as not delivered and can be sent again', async () => {
   const state = await leftovers();
   const w = await booted(state, '2026-12-30T09:00:00.000Z' as Instant);
   await w.advance(400);
   expect(w.ferrets.typed).toEqual([]);
   const rows = await new StateSendLedger(state, { now: () => START }).list(parseSessionId('here'));
-  expect(rows.map(row => [row.sendId, row.fate, row.unaccountedReason])).toEqual([
-    ['left-over', 'timed_out', 'not_delivered'],
-    ['behind-it', 'timed_out', 'not_delivered'],
+  expect(rows.map(row => [row.sendId, row.fate, row.unaccountedReason, row.retryable])).toEqual([
+    ['left-over', 'timed_out', 'not_delivered', true],
+    ['behind-it', 'timed_out', 'not_delivered', true],
   ]);
   await w.host.stop();
 });
