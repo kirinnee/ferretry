@@ -11,6 +11,7 @@ import { inboxBadgeOf } from './lib/agenda-nav-badge.ts';
 import { fleetIn } from './lib/agenda-fleet.ts';
 import { deviceFilterStore } from './lib/device-filter-store.ts';
 import { needsYouOf } from './lib/needs-you-hook.ts';
+import { openItemsOf } from './lib/open-items-hook.ts';
 
 type Surfaces = {
   readonly screens: Record<string, AppComponent<ScreenProps>>;
@@ -168,6 +169,13 @@ export default provideToShell(half, {
         fleetIn(fleet)
           .runtimeOf(client as RuntimeClient)
           .names.learn(titles),
+      ),
+    // A person who stops a ferret is asked whether its open items are closed too: Ferrets asks, this half counts and closes them.
+    'ferrets.open-items': ({ client }) =>
+      openItemsOf(client as RuntimeClient, () =>
+        fleetIn(fleet)
+          .runtimeOf(client as RuntimeClient)
+          .refresh(),
       ),
     ...referenceProofHooks,
   },

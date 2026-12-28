@@ -1703,6 +1703,19 @@ the owner never meant to read. One owner action dismisses every open item on the
   the feature; a machine without it is listed as "needs an update", and one that did not answer as "could not be
   reached". The machines are those the Inbox shows rows from.
 
+## Closing the items of a ferret that a person stops
+
+A person who stops a ferret (its Actions menu, a list row's menu, the Stop beside its state) is asked in **one window**. With open items it
+says "Willow has 3 open agenda items. Close them as not needed too?" with **Stop and close them**, **Stop only** and **Cancel**; with none it
+asks only about the stop. A ferret that died, one that another ferret stopped and `fy stop` ask nothing and close nothing.
+
+- Ferrets draws the window (`stop-ferret.tsx`) and offers the app hook `ferrets.open-items`; the Agenda provides it (`count`, `closeAll`).
+- **Route:** `POST /v1/agenda/clear-agents` with `{ "ferret": "<id>" }` (and `dryRun`): that one ferret's open items, whatever its mode. A
+  Request, a topic and a task's own ask (the approval of a plan) are neither counted nor closed. Owner only.
+- The ferret is stopped **first**, its items are closed after, each as **dismissed**: a question that would give a right is only closed, never
+  answered. The ferret reads of it only when somebody starts it again. A closing that fails after the stop is said on the page.
+- An older computer refuses the field; a number that cannot be read within 3 seconds counts as none, so the stop is never held up.
+
 ## In the Inbox
 
 The Inbox lists every item waiting on the owner, from every paired machine, grouped by ferret. Each group — and
