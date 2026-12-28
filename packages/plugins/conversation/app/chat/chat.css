@@ -96,9 +96,10 @@
   margin-top: 0;
 }
 /* AN OLDER PAGE STILL BEING READ (`transcript-staging.ts`): every row before the marker is mounted but not laid out, so
-   none of them changes height on screen; the history row above them stays. */
+   none of them changes height on screen; the history row above them stays. The rows carry `data-staged` (`transcript-window.tsx`):
+   a `:has(~ marker)` rule made the browser ask every row of a long chat whether a marker followed it. */
 .fy-transcript-staged,
-.fy-transcript-content > :not(.fy-transcript-history):has(~ .fy-transcript-staged) {
+.fy-transcript-content > [data-staged] {
   display: none;
 }
 .fy-message {
