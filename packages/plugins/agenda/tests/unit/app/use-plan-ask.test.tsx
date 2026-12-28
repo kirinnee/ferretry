@@ -10,11 +10,11 @@ afterEach(async () => {
   mounted = null;
 });
 
-const draw = async (ask: Parameters<typeof usePlanAsk>[2]) => {
+const draw = async (ask: Parameters<typeof usePlanAsk>[2], hasCopy = true) => {
   const { runtime } = tableOf();
   let last: PlanOnPage | undefined;
   const Probe = () => {
-    last = usePlanAsk(runtime, 'A9', ask, true, true, { panel: 5, look: [0, 5] });
+    last = usePlanAsk(runtime, 'A9', ask, hasCopy, true, { panel: 5, look: [0, 5] });
     return null;
   };
   mounted = await mount(<Probe />);
@@ -37,6 +37,16 @@ describe('the waits of a plan’s item', () => {
     expect(now()?.canApprove).toBe(true);
     await interact(() => now()?.onCopy(false));
     expect(now()?.canApprove).toBe(false);
+  });
+
+  it('a slow view of a design stays: its item has no copy to give way to', async () => {
+    const now = await draw({ raiser: 'board', raiseKey: 'board.design:F12:v4' }, false);
+    await wait();
+    expect(now()?.shown.by).toBe('panel');
+    expect(now()?.unseen).toBe(false);
+    expect(now()?.canApprove).toBe(false);
+    await interact(() => now()?.onSeen({ task: 'F12', version: 4, newest: 4, canApprove: true, whole: true }));
+    expect(now()?.canApprove).toBe(true);
   });
 
   it('a newer item that is found nowhere is looked for again, then said to be missing', async () => {
