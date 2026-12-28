@@ -269,6 +269,40 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
     }
   });
 
+  it('usage#0 says "at least" and why, when the ended session cost is only a floor', async () => {
+    const view = await panel(
+      [rawRow({ id: 'f1', equivalentApiCostUsdMicros: 2_000_000, costFloor: 'long_prompt', pricingModel: 'grok-4.7' })],
+      feedOf({ billing: 'key' }),
+    );
+    try {
+      const shown = text(view.container);
+      expect(shown).toContain('at least $2.00');
+      expect(shown).toContain('A request may have gone over the long-prompt size of grok-4.7');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('usage#0 says the maker reason a model has no list price, after the plain words', async () => {
+    const view = await panel(
+      [
+        rawRow({
+          id: 'f1',
+          equivalentApiCostUsdMicros: null,
+          costGap: 'no_list_price|gpt-oss:20b|Runs on your own computer: there is no per-token price.',
+        }),
+      ],
+      feedOf(),
+    );
+    try {
+      expect(text(view.container)).toContain(
+        'No list price for gpt-oss:20b. Runs on your own computer: there is no per-token price.',
+      );
+    } finally {
+      await view.unmount();
+    }
+  });
+
   // One row for each way the login can be known: what it IS decides the words, never whether a quota window was read.
   it.each([
     [
