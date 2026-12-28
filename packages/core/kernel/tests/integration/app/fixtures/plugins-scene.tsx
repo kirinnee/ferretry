@@ -57,7 +57,6 @@ function Scene() {
     state: FRESH,
     onSwitch: noop,
     onConfirm: noop,
-    onConfirmHeld: noop,
     onCancel: noop,
     onRestart: noop,
     onDismiss: noop,

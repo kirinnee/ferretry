@@ -11,13 +11,14 @@
  *
  * A save carries the etag of the text it was edited from. If the file changed on the machine since, the save is
  * refused and the editor offers to reload — it never silently overwrites somebody else's edit, and never silently
- * drops this one. An edit that loosens what the machine allows is saved and HELD for the owner; Confirm asks the
- * kernel to put it into effect (the shell raises a passkey when the daemon wants one).
+ * drops this one. An edit that loosens what the machine allows is saved and HELD for the owner: the Requests window opens
+ * for it (its Allow is the only yes), and this sheet draws one line, "Waiting for your OK", with Decide to open it again.
  */
 
 import { CircleAlert, FileCode2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Loading, PanelPath } from '@ferretry/app/ui';
+import { daemonOfClient } from '@ferretry/app';
+import { Loading, PanelPath, WaitsForYourOk } from '@ferretry/app/ui';
 import { useConfigFileChanges } from '../../../hooks/use-config-file-changes.ts';
 import { useMachineChanges } from '../../../hooks/use-machine-changes.ts';
 import type { LiveRuntimesClient } from '../../../lib/client.ts';
@@ -28,7 +29,6 @@ import {
   type ConfigPending,
   configErrorCode,
   configInvalidBody,
-  confirmHeld,
   nothingThere,
   readConfigFile,
   reasonOf,
@@ -87,14 +87,6 @@ function ConfigIssueList({ issues }: { readonly issues: readonly ConfigIssue[] }
   );
 }
 
-/** What pressing Confirm on one held edit came to. */
-type ConfirmState =
-  | { readonly status: 'idle' }
-  | { readonly status: 'busy' }
-  | { readonly status: 'failed'; readonly sentence: string };
-
-const IDLE: ConfirmState = { status: 'idle' };
-
 type EditorLoad =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly file: ConfigFileView }
@@ -148,7 +140,6 @@ export function ConfigFileEditor({
   const [draft, setDraft] = useState('');
   const [etag, setEtag] = useState('');
   const [save, setSave] = useState<SaveState>({ status: 'idle' });
-  const [confirm, setConfirm] = useState<ConfirmState>(IDLE);
   const [reads, setReads] = useState(0);
   const written = useRef(false);
 
@@ -198,7 +189,6 @@ export function ConfigFileEditor({
 
   const submit = (): void => {
     setSave({ status: 'saving' });
-    setConfirm(IDLE);
     writeConfigFile(client, path, draft, etag).then(
       result => {
         written.current = true;
@@ -210,17 +200,18 @@ export function ConfigFileEditor({
     );
   };
 
-  const confirmSaved = (pending: Pick<ConfigPending, 'path' | 'etag'>): void => {
-    setConfirm({ status: 'busy' });
-    void confirmHeld(client, pending).then(sentence => {
-      if (sentence !== null) {
-        setConfirm({ status: 'failed', sentence });
-        return;
-      }
-      setConfirm(IDLE);
-      setSave({ status: 'applied' });
-      onChanged('applied');
-    });
+  /** The machine lists the held edit no more (allowed, refused or taken back, here or on another device): read what is in effect. */
+  const answered = (): void => {
+    readConfigFile(client, path).then(
+      file => {
+        setLoad({ status: 'ready', file });
+        setDraft(file.text);
+        setEtag(file.etag);
+        setSave(file.text === draft ? { status: 'applied' } : { status: 'idle' });
+        onChanged('applied');
+      },
+      () => undefined,
+    );
   };
 
   const fileIssues = load.status === 'ready' ? (load.file.issues ?? []) : [];
@@ -319,37 +310,17 @@ export function ConfigFileEditor({
                 </p>
               ) : null}
               {save.status === 'pending' ? (
-                <div
-                  role="status"
-                  className="flex min-w-0 flex-col gap-2 rounded-panel border border-warn-border bg-warn-bg px-panel py-2"
-                  data-config-save="pending"
-                >
-                  <span className="text-ui leading-base text-fg">
-                    Saved — waiting for your confirmation: {save.pending.changes.join('; ')}
-                  </span>
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    {save.pending.changes.some(change => change.includes(CANNOT_ALLOW_WORDS)) ? null : (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        className="min-h-[44px]"
-                        data-config-confirm={path}
-                        disabled={confirm.status === 'busy'}
-                        onClick={() => confirmSaved(save.pending)}
-                      >
-                        {confirm.status === 'busy' ? 'Confirming…' : 'Confirm'}
-                      </Button>
-                    )}
-                    {confirm.status === 'failed' ? (
-                      <span
-                        role="alert"
-                        className="min-w-0 break-words text-cell leading-base text-err"
-                        data-config-confirm-failed=""
-                      >
-                        {confirm.sentence}
-                      </span>
-                    ) : null}
-                  </div>
+                <div data-config-save="pending" className="flex min-w-0 flex-col gap-2">
+                  {save.pending.changes.some(change => change.includes(CANNOT_ALLOW_WORDS)) ? (
+                    <span
+                      role="status"
+                      className="rounded-panel border border-warn-border bg-warn-bg px-panel py-2 text-ui leading-base text-fg"
+                    >
+                      Saved — it waits: {save.pending.changes.join('; ')}
+                    </span>
+                  ) : (
+                    <WaitsForYourOk daemon={daemonOfClient(client)} file={save.pending.path} onAnswered={answered} />
+                  )}
                 </div>
               ) : null}
             </>
