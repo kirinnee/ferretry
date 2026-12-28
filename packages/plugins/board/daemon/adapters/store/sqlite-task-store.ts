@@ -780,13 +780,13 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /**
-   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies) of these
+   * The link rows that hold card facts (file claims with their time, released waits, claim-time dependencies, the two moments) of these
    * cards: one indexed read on the primary key, split when a page is too large.
    */
   private async factLinksOf(ids: readonly string[]): Promise<readonly (FactLink & { readonly card_id: string })[]> {
     if (ids.length === 0) return [];
     const rows = await this.db.read<FactLink & { card_id: string }>(
-      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended') OR (kind = 'depends' AND state IS NOT NULL))`,
+      `SELECT card_id, kind, ref, state, state_at FROM card_links WHERE card_id IN (${marks(ids.length)}) AND (kind IN ('file', 'undepended', 'asked-at', 'topic-at') OR (kind = 'depends' AND state IS NOT NULL))`,
       ids,
     );
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {
