@@ -101,6 +101,7 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
               key={ask.data}
               ofRequest={ofRequest}
               onAnswering={onAnswering}
+              onItem={goTo}
               onTopic={topic =>
                 navigate(topicAddress({ daemon, ferret: topic.from, topic: topic.id }), { replace: true })
               }
