@@ -68,6 +68,7 @@ import {
   notNeededBody,
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
+import { answerTone } from '@ferretry/core-asks/contract/v2';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
 import { backAt } from '../../lib/later-times.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
@@ -883,6 +884,7 @@ export function AskPage({
             label: answer.label,
             detail: details.get(answer.label),
             recommended: answer.label === recommended.label,
+            tone: answerTone({ raiser: subject.raiser, raiseKey: shown?.raiseKey }, answer.label),
             onPress: () => press(answer),
           }));
   const need = shown === undefined ? undefined : needOf(shown);
@@ -1349,7 +1351,7 @@ export function AskPage({
         };
 
   /**
-   * The need is drawn in TWO places (owner, 27 Dec 3:52 PM: "never embed the forms in the top cards ... the top cards should be short"): its CARD (the ask in words,
+   * The need is drawn in TWO places: its CARD (the ask in words,
    * one short line with "3 questions below" where a form follows) stands with the top cards, and its ANSWERS (the form, the options, the buttons) stand under the last
    * card, in the whole width. `both` is the one frame of a notice or a Got it, which has nothing to separate.
    */
@@ -1368,6 +1370,8 @@ export function AskPage({
         after={itemAnswers ? undefined : after}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
         asksNothing={shown.type === 'notice' || itemPage?.type === 'got-it'}
+        // A Got it's own words (the need that says more than the title) stand once, over its button.
+        knowWords={shown.type === 'notice' || itemPage?.type === 'got-it' ? once.need : undefined}
         // No words of an ask (never the title again, never made up): no card; the answers stand by themselves.
         hasAsk={once.need !== undefined || factsInside || owned}
         afterInside={program}
@@ -1485,6 +1489,28 @@ export function AskPage({
     );
   const needNode = needNodeOf('both');
   /** The answers stand under the last top card, before links and tabs: in an item's round they stand inside its rest. */
+  /** A to-do and a long form are answered in their own parts: the need card stands with the top cards, the steps or sections under the last one. */
+  const itemAskOf = (part: 'need' | 'answers') =>
+    readyRound === undefined ? null : (
+      <ItemRoundAsk
+        part={part}
+        // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
+        need={itemAnswers && !yours ? (once.need ?? null) : null}
+        disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
+        sendDisabled={!sendable || !roundIsOpen(readyRound)}
+        onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
+        byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
+        onReply={tellFilled}
+        after={itemAnswers ? after : undefined}
+        answeredLead={answeredLead(readyRound, names)}
+        onRefresh={() => setRoundTurn(turn => turn + 1)}
+        onWorking={working}
+        wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
+        pressed={phase.kind === 'sending' ? pressed : null}
+        read={readyRound}
+        runtime={runtime}
+      />
+    );
   const answersNode = open && shown !== undefined && asksSomething && !gotItInCard ? needNodeOf('answers') : null;
 
   return (
@@ -1593,25 +1619,7 @@ export function AskPage({
                 </Button>
               </p>
             ) : null}
-            {readyRound === undefined ? null : (
-              <ItemRoundAsk
-                // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
-                need={itemAnswers && !yours ? (once.need ?? null) : null}
-                disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
-                sendDisabled={!sendable || !roundIsOpen(readyRound)}
-                onAnswer={(held, reply) => void choose(held, reply, !wordsAnswer)}
-                byArrow={byArrow ? { typed: heard.trim() !== '' || composer()?.holdsMore?.() === true } : undefined}
-                onReply={tellFilled}
-                after={itemAnswers ? after : undefined}
-                answeredLead={answeredLead(readyRound, names)}
-                onRefresh={() => setRoundTurn(turn => turn + 1)}
-                onWorking={working}
-                wordsStay={!wordsAnswer && (text.trim() !== '' || typedWords)}
-                pressed={phase.kind === 'sending' ? pressed : null}
-                read={readyRound}
-                runtime={runtime}
-              />
-            )}
+            {itemAskOf('need')}
             {agenda && round.kind === 'reading' ? <p role="status">Reading…</p> : null}
             {agenda && round.kind === 'failed' ? (
               <p className="fy-ask-page__error" data-round-failed="">
@@ -1691,7 +1699,12 @@ export function AskPage({
                 runtime={runtime}
               >
                 <AgendaRoundRest
-                  answers={answersNode}
+                  answers={
+                    <>
+                      {answersNode}
+                      {itemAskOf('answers')}
+                    </>
+                  }
                   daemon={daemon}
                   id={id}
                   names={names}
@@ -1751,6 +1764,7 @@ export function AskPage({
                 key={tab.name}
                 label={tab.name}
                 part="tab"
+                program={program}
                 shut
                 text={tab.body}
               />

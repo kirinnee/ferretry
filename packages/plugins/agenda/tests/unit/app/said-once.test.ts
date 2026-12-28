@@ -48,9 +48,17 @@ describe('saidOnce (the parts of an open ask)', () => {
     });
   });
 
-  describe('WHAT I NEED FROM YOU is drawn only with an ask that is not the title again (owner, 27 Dec 2026)', () => {
+  describe('WHAT I NEED FROM YOU is drawn only with an ask that is not the title again', () => {
     it('need said as the title says it: there is no ask, so no card', () => {
       expect(saidOnce(TITLE, { need: `${TITLE}.`, about: 'The old disk is nearly full.' }).need).toBeUndefined();
+    });
+
+    it('a need that begins like the title and says more is drawn whole; a plain repeat or a start of the title is no ask', () => {
+      const gate = 'Pick the colour of the new gate';
+      const more = 'Pick the colour of the new gate: the green one costs 400 more, so say if that is fine.';
+      expect(saidOnce(gate, { need: more }).need).toBe(more);
+      expect(saidOnce(gate, { need: gate }).need).toBeUndefined();
+      expect(saidOnce(gate, { need: 'Pick the colour' }).need).toBeUndefined();
     });
 
     it('need said as the about part says it: the ABOUT goes and the need stays', () => {

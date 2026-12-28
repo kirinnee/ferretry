@@ -1,8 +1,16 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { ProjectWorktrees } from '../../../app/features/worktrees/project-worktrees.tsx';
 import { PROJECT, scripted, clickEvent, refusal, type Call } from './support/client.ts';
+import { using } from './support/on-screen.ts';
 import { LIST, listAnswer, row } from './support/worktree-fixtures.ts';
+
+// The test window lays nothing out, so nothing would ever be near its screen: here every repository counts as on it.
+let restore: () => void = () => undefined;
+beforeEach(() => {
+  restore = using(undefined);
+});
+afterEach(() => restore());
 
 const MOVE = 'POST /v1/worktrees/move';
 const FROM = '/work/old-checkout';

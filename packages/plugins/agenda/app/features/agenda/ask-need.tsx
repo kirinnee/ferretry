@@ -18,6 +18,8 @@ export interface AskChoice {
   readonly recommended?: boolean;
   /** This one alone cannot be pressed now (a plan's yes while its text is not on the screen). */
   readonly held?: boolean;
+  /** `danger`: this press cannot be taken back; `calm`: the harmless answer beside it. */
+  readonly tone?: 'danger' | 'calm' | undefined;
   readonly onPress: () => void;
 }
 
@@ -62,9 +64,11 @@ export interface AskNeedProps {
   readonly note?: ReactNode;
   /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
   readonly asksNothing?: boolean;
+  /** The words a Got it carries (its need, when it says more than the title): drawn once, under "For you to know", over the button. */
+  readonly knowWords?: string | undefined;
   /**
    * Whether there are words of an ask to put in the card (the ferret's own, or a program's facts). Without them there is NO card: the answers stand by
-   * themselves under the parts above (owner, 27 Dec 2026: "what i need from you" over the title again says nothing). Default: there are.
+   * themselves under the parts above. Default: there are.
    */
   readonly hasAsk?: boolean;
   /**
@@ -155,6 +159,7 @@ export function AskNeed({
   note,
   titled = true,
   asksNothing = false,
+  knowWords,
   hasAsk = true,
   part = 'both',
   answersId,
@@ -246,7 +251,13 @@ export function AskNeed({
                 }
                 onClick={choice.onPress}
                 type="button"
-                variant={choices.length === 1 && choice.label === 'Got it' ? 'primary' : 'secondary'}
+                variant={
+                  choice.tone === 'danger'
+                    ? 'destructive'
+                    : choices.length === 1 && choice.label === 'Got it'
+                      ? 'primary'
+                      : 'secondary'
+                }
               >
                 <span className="fy-ask-choice__words">
                   <span className="fy-ask-choice__top">
@@ -283,9 +294,16 @@ export function AskNeed({
   );
   const know =
     asksNothing && choices.length > 0 ? (
-      <p className="fy-ask-need__know" data-ask-know="">
-        For you to know
-      </p>
+      <>
+        <p className="fy-ask-need__know" data-ask-know="">
+          For you to know
+        </p>
+        {knowWords === undefined ? null : (
+          <p className="fy-ask-need__know-words" data-ask-know-words="">
+            {knowWords}
+          </p>
+        )}
+      </>
     ) : null;
   const sectionProps = {
     'aria-label': asksNothing ? 'Got it' : titled ? 'What I need from you' : 'Answers',

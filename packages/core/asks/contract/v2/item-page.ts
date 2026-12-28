@@ -637,7 +637,7 @@ export interface TickResult {
 export const NOTHING_FOLLOWS = 'Nothing follows.';
 
 /**
- * EVERY PART MAY BE NULL (owner, 27 Dec 2026): `null` is the word `not-needed` for `about`, `where`, `need` and `tabs`, no part for `basis` and `context`, and "nothing follows" for
+ * EVERY PART MAY BE NULL: `null` is the word `not-needed` for `about`, `where`, `need` and `tabs`, no part for `basis` and `context`, and "nothing follows" for
  * `after` (which stays stored as words, so an older reader still reads the item). `after: not-needed` says the same. A null part is not drawn; an item stored before reads as it did.
  */
 export function nullsAsWords(value: unknown): unknown {

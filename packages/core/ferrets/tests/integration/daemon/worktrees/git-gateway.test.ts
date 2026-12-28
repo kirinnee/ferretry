@@ -122,6 +122,47 @@ describe('GitWorktreeGateway list and inspect', () => {
     should(actual.kind).equal('not_git');
   });
 
+  it('should report the inside of a Git directory as not a work tree', async () => {
+    // Arrange
+    const repository = await tempRepository('gw-inside-git');
+
+    // Act
+    const actual = await gateway().inspect(path.join(repository.root, '.git'));
+
+    // Assert
+    should(actual.repo).be.false();
+    should(actual.kind).equal('not_git');
+  });
+
+  it('should ask Git twice for one checkout: where it is, and which worktrees there are', async () => {
+    // Arrange
+    const repository = await tempRepository('gw-two-questions');
+    const runner = new ScriptedGitRunner(() => undefined);
+
+    // Act
+    const actual = await gateway(runner).inspect(repository.root);
+
+    // Assert
+    should(actual.kind).equal('main_checkout');
+    should(runner.invocations.map(one => one.args[0])).eql(['rev-parse', 'worktree']);
+  });
+
+  it('should describe a checkout whose folder name holds a line feed', async () => {
+    // Arrange
+    const repository = await tempRepository('gw-line-feed');
+    const linked = path.join(await tempDirectory('gw-line-feed-child'), 'first\nsecond');
+    await setupGit(repository.root, 'worktree', 'add', '-b', 'feature/odd', '--', linked);
+
+    // Act
+    const actual = await gateway().inspect(linked);
+
+    // Assert
+    should(actual.kind).equal('linked_worktree');
+    should(actual.worktreeRoot).equal(linked);
+    should(actual.commonDir).equal(path.join(repository.root, '.git'));
+    should(actual.branch).equal('feature/odd');
+  });
+
   it('should surface an unexpected rev-parse failure instead of calling it "not a repository"', async () => {
     // Arrange
     const root = await tempDirectory('gw-rev-parse');

@@ -75,7 +75,8 @@ function StopWindow({
     <Dialog
       dismissible={busy === null}
       footer={
-        <>
+        // Three buttons do not fit beside each other on a phone: the last goes under the others, over the whole width.
+        <div className="flex w-full flex-wrap justify-end gap-2">
           <Button
             className="min-h-[44px]"
             data-stop-cancel=""
@@ -100,7 +101,7 @@ function StopWindow({
           {some ? (
             <Button
               busy={busy === 'both'}
-              className="min-h-[44px]"
+              className="min-h-[44px] shrink-0 grow sm:grow-0"
               data-stop-and-close=""
               disabled={still}
               onClick={() => onStop(true)}
@@ -110,7 +111,7 @@ function StopWindow({
               Stop and close them
             </Button>
           ) : null}
-        </>
+        </div>
       }
       onClose={onCancel}
       open

@@ -12,6 +12,7 @@ import {
 } from '../../../../daemon/adapters/worktrees/index.ts';
 import { RepoWorktreeLister } from '../../../../daemon/lib/worktrees/repo-list.ts';
 import { WorktreeError } from '../../../../daemon/lib/worktrees/index.ts';
+import { HARDENED_GIT_ARGUMENTS } from '@ferretry/kernel/contract';
 import { PosixSessionRootPinner, ProcfsSessionRootPinner } from '@ferretry/kernel/testing';
 import { NodeWorktreeFileSystem, TestWorktreeClock, testGitRunner } from '../../../support/daemon/host-io.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
@@ -63,6 +64,59 @@ describe('the repository worktree list over real Git', () => {
     should(gitReads).equal(0);
   });
 
+  it('should say that a linked checkout is one, and tell nothing about a file that is not or may not be read', async () => {
+    const world = await worktreeRouteWorld('repo-list-linked-file');
+    const root = world.repository.root;
+    await setupGit(root, 'worktree', 'add', '-b', 'feature/inside', path.join(root, 'inside'));
+    const code = async (commonDir: string) => {
+      const answer = await world.call('GET /v1/worktrees/repo', { query: { commonDir } });
+      return [answer.status, (answer.json as { code?: string }).code];
+    };
+    should(await code(path.join(root, 'inside', '.git'))).eql([422, 'linked_checkout']);
+    // A submodule's file names a repository of its own, which no other one lists.
+    await mkdir(path.join(root, 'module'));
+    await Bun.write(path.join(root, 'module', '.git'), 'gitdir: ../.git/modules/module\n');
+    should(await code(path.join(root, 'module', '.git'))).eql([422, 'invalid_common_directory']);
+    const file = async (folder: string, words: string) => {
+      await mkdir(path.join(root, folder), { recursive: true });
+      await Bun.write(path.join(root, folder, '.git'), `gitdir: ${words}\n`);
+      return (await code(path.join(root, folder, '.git')))[1];
+    };
+    should(await file('worktrees/module', '../../.git/modules/worktrees/module')).equal('invalid_common_directory');
+    should(await file('proj/worktrees/lib', '../../../.git/modules/proj/worktrees/lib')).equal(
+      'invalid_common_directory',
+    );
+    should(await file('wt/worktrees/lib', '../../../.git/worktrees/wt/modules/worktrees/lib')).equal(
+      'invalid_common_directory',
+    );
+    // A repository that only lives in a folder called modules is an ordinary one.
+    should(await file('ordinary', '/work/modules/site/.git/worktrees/ordinary')).equal('linked_checkout');
+    should(await code(path.join(root, 'gone', '.git'))).eql([422, 'invalid_common_directory']);
+    // The same real linked checkout, outside what this daemon may reach.
+    const other = await tempRepository('repo-list-linked-file-private');
+    await setupGit(other.root, 'worktree', 'add', '-b', 'feature/private', path.join(other.root, 'private'));
+    const outside = path.join(other.root, 'private');
+    should(await code(path.join(outside, '.git'))).eql([422, 'invalid_common_directory']);
+    // Nor through a link to it: the folder, or the file alone.
+    await symlink(outside, path.join(root, 'linked-folder'));
+    should(await code(path.join(root, 'linked-folder', '.git'))).eql([422, 'invalid_common_directory']);
+    await mkdir(path.join(root, 'linked-file'));
+    await symlink(path.join(outside, '.git'), path.join(root, 'linked-file', '.git'));
+    should(await code(path.join(root, 'linked-file', '.git'))).eql([422, 'invalid_common_directory']);
+    // A file written by hand answers the same whether the place it names is there or not: that place is never looked at.
+    const names = async (folder: string, target: string) => {
+      await mkdir(path.join(root, folder));
+      await Bun.write(path.join(root, folder, '.git'), `gitdir: ${target}\n`);
+      return await code(path.join(root, folder, '.git'));
+    };
+    const real = await names('by-hand-real', path.join(other.root, '.git', 'worktrees', 'private'));
+    const absent = await names('by-hand-absent', path.join(other.root, '.git', 'worktrees', 'nobody'));
+    should(real).eql(absent);
+    // The same words in a file of another name are not told.
+    await Bun.write(path.join(root, 'notes'), 'gitdir: /a/.git/worktrees/b\n');
+    should((await code(path.join(root, 'notes')))[1]).equal('invalid_common_directory');
+  });
+
   it('should never label a replacement checkout from another repo as managed', async () => {
     const world = await worktreeRouteWorld('repo-list-replaced');
     const result = await world.call('POST /v1/worktrees', {
@@ -112,6 +166,33 @@ describe('the repository worktree list over real Git', () => {
     should(managed.worktrees[0]?.live?.status).be.undefined();
     should(managed.worktrees[0]?.live?.undetermined.join(' ')).match(/filter/u);
     should(await Bun.file(marker).exists()).equal(false);
+  });
+
+  it('should ask Git each question once for each checkout', async () => {
+    const world = await worktreeRouteWorld('repo-list-questions');
+    const root = world.repository.root;
+    await setupGit(root, 'worktree', 'add', '-b', 'feature/second', path.join(root, 'second'));
+    const asked: string[] = [];
+    const runBytes = world.io.git.runBytes;
+    world.io.git.runBytes = async (...args) => {
+      asked.push(args[1].slice(HARDENED_GIT_ARGUMENTS.length).filter(word => !word.startsWith('--'))[0] ?? '');
+      return await runBytes(...args);
+    };
+    const answer = await world.call('GET /v1/worktrees/repo', { query: { commonDir: path.join(root, '.git') } });
+    should(answer.status).equal(200);
+    const times = (command: string) => asked.filter(one => one === command).length;
+    // One of each for the repository itself, then one of each for each of its two checkouts.
+    should({
+      where: times('rev-parse'),
+      list: times('worktree'),
+      status: times('status'),
+      config: times('config'),
+    }).eql({
+      where: 3,
+      list: 3,
+      status: 2,
+      config: 2,
+    });
   });
 
   it('should report the status of a detached dirty checkout', async () => {

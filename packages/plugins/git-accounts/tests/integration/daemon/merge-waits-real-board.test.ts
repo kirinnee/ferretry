@@ -12,6 +12,7 @@ import { readMergeHold } from '../../../../pulls/daemon/features/merge/order.ts'
 import { GhRunner } from '../../../daemon/features/gh-run/gh-runner.ts';
 import type { MergeConsentSource } from '../../../contract/index.ts';
 import type { MergeRefusal } from '../../../daemon/features/merge-consent/resolver.ts';
+import { unusedAsking } from '../../support/unused-asking.ts';
 import { fakeCheckouts } from '../../unit/fake-checkouts.ts';
 
 const ACCOUNT = 'github-4242';
@@ -67,6 +68,7 @@ function rig(
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const free = { allowed: true as const, source: SOURCE };
   const runner = new GhRunner({
+    asking: unusedAsking,
     rules: () => START_RULES,
     commonDirectory: fakeCheckouts([{ path: '/w', repos: [{ path: '.' }] }] as never),
     help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),

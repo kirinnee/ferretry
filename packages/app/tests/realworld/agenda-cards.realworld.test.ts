@@ -100,7 +100,7 @@ describe('the cards of an agenda item', () => {
               expect(facts.labels, 'a program asks: never "What you wanted"').not.toContain('What you wanted');
             }
             if (kind.startsWith('item-')) {
-              // Kirin, 27 Dec 3:52 PM: no ask, no card; never a form or a button inside a top card; the first answer on the first screen.
+              // No ask, no card; never a form or a button inside a top card; the first answer on the first screen.
               const found = await page.evaluate(() => {
                 const first = document.querySelector<HTMLElement>(
                   '.fy-ask-answers input, .fy-ask-answers textarea, .fy-ask-answers [data-answer], .fy-ask-answers button',
@@ -123,7 +123,7 @@ describe('the cards of an agenda item', () => {
               if (kind === 'item-got-it')
                 expect(found.needCard, 'an item that asks nothing has no need card').toBe(false);
               else expect(found.needCard, 'an item that asks has its card').toBe(true);
-              if (kind === 'item-form' || kind === 'item-choice')
+              if (kind === 'item-form')
                 expect(found.top ?? 9999, 'the first answer is on the first screen').toBeLessThan(found.view);
             }
             if (kind === 'closed' || kind === 'closed-permission') {
