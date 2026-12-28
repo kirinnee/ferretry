@@ -85,7 +85,7 @@ import { startupParkedPending } from './lib/delivery/service.ts';
 import { type DeliveredAttachment, deliveredFilename } from './lib/attachments-delivery.ts';
 import { inTheOrderGiven, splitLarge, withNamedFiles } from './lib/large-delivery.ts';
 import { harnessSendTerminal } from './send-terminal.ts';
-import { harnessFamily, hasClaudeChannel } from '../contract/index.ts';
+import { harnessFamily, hasClaudeChannel, isArchivedFerret } from '../contract/index.ts';
 import { KeyedSerialExecutor } from '../contract/index.ts';
 import { parseSessionId, type SessionId, tryParseSessionId } from '../contract/index.ts';
 import type { ClockPort } from '../contract/index.ts';
@@ -110,6 +110,9 @@ const pending = (sentence: string): never => {
   throw new ApiError(503, sentence, 'conversation_terminal_unavailable');
 };
 
+/** Said for a ferret on a linked computer while the Tail host carries no send. */
+const LINKED_UNREACHABLE =
+  'this ferret runs on another computer, and a message cannot be sent to it from here; write to it on that computer';
 /** Said by a repeat of a send that was typed and not proven: it is not typed again, and the answer names it. */
 const UNCONFIRMED_AGAIN =
   "this message was already typed into the agent's box and nothing proved it landed, so it was not typed again. Check the ferret's terminal before sending it again";
@@ -339,11 +342,20 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /**
    * The pane as the tracker looks at it. The tracker holds the MASKED words of a send (the transcript is masked), but the
    * pane is not: a send that carried a secret would be seen nowhere. So the pane is asked for the row's own words, found
-   * by the send id the tracker names.
+   * by the send id the tracker names. An ARCHIVED ferret has no pane, and opening it would bring it back: the look says it cannot
+   * be read, so what is still open is settled from the transcript and the ferret's own state.
    */
+  const withPane = async (id: SessionId): Promise<void> => {
+    if (await isArchivedFerret(ferrets, id))
+      throw new SessionSendError('refused', `ferret ${id} is archived; it has no pane`);
+  };
   const trackedPane = {
-    observe: async (id: SessionId) => await lookAtPane.observe(id),
+    observe: async (id: SessionId) => {
+      await withPane(id);
+      return await lookAtPane.observe(id);
+    },
     heldAt: async (id: SessionId, text: string, sendId: string) => {
+      await withPane(id);
       const records = await ledger.list(id);
       const own = records.find(row => row.sendId === sendId);
       return await lookAtPane.heldAt(id, own?.matchText ?? own?.message ?? text);
@@ -1437,6 +1449,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
    */
   const submit = async (ferret: SessionId, request: TypedSend): Promise<SendResult> => {
     if (request.liveLead === true || request.withNext === true) return await typeMessage(ferret, request);
+    // Only the Tail host reaches a ferret on a linked computer. With it off nothing here ever could, so nothing is kept or queued.
+    if (deps.tail === undefined && (await ferrets.get(ferret))?.machine !== undefined)
+      throw new SessionSendError('refused', LINKED_UNREACHABLE);
     const stopped = TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status);
     // Every message but the owner's own new send never starts a stopped ferret: refused before anything is kept.
     if (stopped && !mayReviveFor(request, true)) throw await neverRevives(ferret, request);

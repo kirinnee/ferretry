@@ -5,47 +5,20 @@
  * servers: what its own `Stop` hook is given is measured by hand on the real program. The rows: `support/over-rows.ts`.
  */
 import { afterAll, beforeAll, describe, setDefaultTimeout } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { overRows, overRowsOfTheDaemon } from '../support/over-rows.ts';
 import { eventually, OverWorld, ScriptedModel } from '../support/over-world.ts';
+import { type ScriptedHarness, scriptedClaude } from '../support/scripted-harness.ts';
 
 setDefaultTimeout(900_000);
 
-const CLAUDE = path.resolve(import.meta.dir, '../support/claude-turns.ts');
 const model = new ScriptedModel();
-let server: ReturnType<typeof serve> | undefined;
+let claude: ScriptedHarness | undefined;
 let world: OverWorld | undefined;
 let lead = '';
 
-const serve = () =>
-  Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    idleTimeout: 120,
-    async fetch(request) {
-      const { messages, called } = (await request.json()) as { messages: string[]; called: boolean };
-      return Response.json(await model.answer(messages, called));
-    },
-  });
-
 beforeAll(async () => {
-  server = serve();
-  const port = String(server.port);
-  world = await OverWorld.start('claude-code', model, {
-    signedInToClaude: true,
-    seed: async ({ bin }) => {
-      const words = [
-        '#!/bin/sh',
-        'case "$1" in --version | -v) echo "2.1.353 (Claude Code)"; exit 0 ;; esac',
-        // Only a launch of a conversation opens the screen; any other call of the program has nothing to say here.
-        'case " $* " in *" --session-id "* | *" --resume "*) ;; *) exit 0 ;; esac',
-        `exec "${process.execPath}" "${CLAUDE}" ${port} "$@"`,
-        '',
-      ];
-      await writeFile(path.join(bin, 'claude'), words.join('\n'), { mode: 0o755 });
-    },
-  });
+  claude = scriptedClaude(model);
+  world = await OverWorld.start('claude-code', model, claude.options);
   lead = await world.ferret('LEAD', 'hello');
   await eventually(
     'the lead answered',
@@ -56,7 +29,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await world?.daemon.stop();
-  await server?.stop(true);
+  await claude?.stop();
 });
 
 describe('a Claude helper whose turn ended without done, the whole way (SIT)', () => {
