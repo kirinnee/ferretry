@@ -357,7 +357,7 @@ describe('RuntimeSelect words (O12 S2)', () => {
     await settle();
     const line = must(view.container.querySelector('[data-runtime-none-can-start]'), 'the line');
     expect(line.textContent).toContain('No runtime is ready yet. Sign in to one to start a ferret.');
-    const buttons = line.querySelectorAll('button[data-runtime-sign-in]');
+    const buttons = line.querySelectorAll('button[data-runtime-set-up]');
     expect(buttons).toHaveLength(1);
     expect(buttons[0]?.textContent).toBe('Sign in');
     await interact(async () => (buttons[0] as HTMLElement).click());

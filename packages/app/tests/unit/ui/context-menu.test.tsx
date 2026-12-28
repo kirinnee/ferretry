@@ -11,6 +11,14 @@ import { interact, mount, pressKey } from '../../support/dom.ts';
 
 const VIEWPORT = { width: 360, height: 640 };
 
+/**
+ * Another size of the window, put back by `rememberOwn`. A plain assignment is KEPT by happy-dom's window itself: from then on no file of this
+ * process can set a viewport any more, and a phone's page is drawn wide.
+ */
+const stand = (key: 'innerWidth' | 'innerHeight', value: number): void => {
+  Object.defineProperty(window, key, { configurable: true, value });
+};
+
 /** A pointer arriving on `target` from outside the menu. */
 const hover = (target: HTMLElement): void => {
   const event = new Event('pointerover', { bubbles: true, cancelable: true });
@@ -232,10 +240,10 @@ describe('ContextMenu', () => {
     // Another WIDTH (the device turned) closes it; a plain resize of the same size does not.
     await interact(() => window.dispatchEvent(new Event('resize')));
     expect(menu.state.closes).toBe(3);
-    const width = window.innerWidth;
-    window.innerWidth = width + 100;
+    const putWidthBack = rememberOwn(window, 'innerWidth');
+    stand('innerWidth', window.innerWidth + 100);
     await interact(() => window.dispatchEvent(new Event('resize')));
-    window.innerWidth = width;
+    putWidthBack();
     expect(menu.state.closes).toBe(4);
 
     await interact(() => window.dispatchEvent(new Event('popstate')));
@@ -369,18 +377,18 @@ describe('ContextMenu', () => {
 
     it('stays open when the window gets shorter (the keyboard) and is placed anew; only another width closes it', async () => {
       const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
-      const height = window.innerHeight;
-      window.innerHeight = height - 300;
+      const putHeightBack = rememberOwn(window, 'innerHeight');
+      stand('innerHeight', window.innerHeight - 300);
       await interact(() => window.dispatchEvent(new Event('resize')));
       expect(menu.state.closes).toBe(0);
       expect(menu.container.querySelector('[role="menu"]')).not.toBeNull();
-      window.innerHeight = height;
+      putHeightBack();
       await interact(() => window.dispatchEvent(new Event('resize')));
       expect(menu.state.closes).toBe(0);
-      const width = window.innerWidth;
-      window.innerWidth = width + 100;
+      const putWidthBack = rememberOwn(window, 'innerWidth');
+      stand('innerWidth', window.innerWidth + 100);
       await interact(() => window.dispatchEvent(new Event('resize')));
-      window.innerWidth = width;
+      putWidthBack();
       expect(menu.state.closes).toBe(1);
       await menu.unmount();
     });

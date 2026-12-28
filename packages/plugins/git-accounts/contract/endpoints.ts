@@ -9,6 +9,7 @@ import {
   BackupSwitchAnswerSchema,
   BackupSwitchRequestSchema,
 } from './backup.ts';
+import { GhLeavesSchema } from './gh-ask.ts';
 import { GhActSaveAnswerSchema, GhActSaveSchema, GhActsViewSchema } from './gh-page.ts';
 import { GhRunAnswerSchema, GhRunRequestSchema, MAX_GH_REQUEST_BYTES } from './gh.ts';
 import { MergeConsentStatusSchema, MergeGrantsAnswerSchema } from './merge.ts';
@@ -62,6 +63,12 @@ export const GhActsEndpoints = endpoints({
     maxBytes: 1024,
     response: GhActSaveAnswerSchema,
   }),
+});
+
+/** What stands allowed for a while ("For 1 hour", "For today"), and "Take back". */
+export const GhLeaveEndpoints = endpoints({
+  leaves: endpoint('GET /v1/git-accounts/gh-leaves', { response: GhLeavesSchema }),
+  takeBack: endpoint('DELETE /v1/git-accounts/gh-leaves/:ask', { response: GhLeavesSchema }),
 });
 
 /** An account's GPG signing key, and the keys Ferretry made for projects (public facts only). */
