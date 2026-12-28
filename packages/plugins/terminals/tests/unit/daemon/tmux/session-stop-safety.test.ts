@@ -255,3 +255,52 @@ test('A STOP MUST STOP: a chain of parents without an end is not known: no signa
   await expect(patient(w, named)).rejects.toThrow('pid 11 still runs');
   expect(w.signals).toEqual([]);
 });
+
+test('A STOP MUST STOP: a program that moved to another group of its ferret while the stop is on is ended there', async () => {
+  const moved = 'ferretry-agent-own-2.scope';
+  const w = world([row(10, 1), row(11)], [11]);
+  w.host.ownedProcess = async (pid, ferret) => {
+    const now = w.live.get(pid);
+    return ferret === 'own' && now !== undefined && [path(owned), path(moved)].includes(now.scope)
+      ? { ...now }
+      : undefined;
+  };
+  const named = await nameDoomed(w.host, [10], owned, 'own');
+  w.live.set(11, row(11, 10, moved));
+  await patient(w, named);
+  expect(w.signals).toEqual(['SIGTERM:10', 'SIGTERM:11']);
+  expect(w.live.size).toBe(0);
+});
+
+test('A STOP MUST STOP: a program in a group nobody can place is not signalled, and never said to be gone', async () => {
+  for (const place of ['tmux-spawn-1.scope', '']) {
+    const w = world([row(10, 1), row(11)], [11]);
+    const named = await nameDoomed(w.host, [10], owned, 'own');
+    w.live.set(11, { ...row(11, 1), scope: place === '' ? '' : path(place) });
+    await expect(patient(w, named)).rejects.toThrow('pid 11 still runs');
+    expect(w.signals).toEqual(['SIGTERM:10']);
+  }
+});
+
+test('A STOP MUST STOP: a read that fails is not a program that ended', async () => {
+  const w = world([row(10, 1), row(11)], [11]);
+  const named = await w.name();
+  const failed = async () => await Promise.reject(Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
+  w.host.processOf = failed;
+  await expect(patient(w, named)).rejects.toThrow('pid 10, 11 still runs');
+  expect(w.signals).toEqual([]);
+  // Nor may a stop go on with an empty list when it could not even name the pane's program.
+  w.host.startOf = async () => undefined;
+  await expect(w.name()).rejects.toThrow('too many open files');
+});
+
+test('A STOP MUST STOP: where only the start is known (no procfs), a read that fails is not an end either', async () => {
+  const w = world([row(10, 1)]);
+  const host = {
+    ...w.host,
+    processOf: undefined,
+    startOf: async () => await Promise.reject(new Error('ps did not start')),
+  };
+  const end = endDoomed(host as never, [{ pid: 10, start: 10 }], 'fy-own', async () => {}, { stepMs: 2, pollMs: 1 });
+  await expect(end).rejects.toThrow('pid 10 still runs');
+});

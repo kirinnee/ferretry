@@ -67,6 +67,29 @@ describe.skipIf(process.platform !== 'linux')('a ferret scope on a host with a p
     expect(await host.processOf?.(1)).toBeUndefined();
   });
 
+  test('a read that fails for another reason than "no such process" is thrown, never read as gone', async () => {
+    const proc = await procfs({ 70: { start: 700, scope: path } });
+    // A stat that cannot be read as a file (EISDIR stands for EMFILE and EACCES here), and one that makes no sense.
+    await mkdir(join(proc, '73', 'stat'), { recursive: true });
+    await mkdir(join(proc, '74'), { recursive: true });
+    await writeFile(join(proc, '74', 'stat'), 'nothing a kernel writes\n');
+    const host = paneProcessHost(manager({ exitCode: 0, stdout: metadata }), 'linux', proc);
+
+    await expect(host.processOf?.(73)).rejects.toThrow('EISDIR');
+    await expect(host.processOf?.(74)).rejects.toThrow('could not read process 74');
+    await expect(host.ownedProcess?.(73, 'own')).rejects.toThrow('EISDIR');
+    expect(await host.processOf?.(75)).toBeUndefined();
+  });
+
+  test('a group this daemon cannot place (cgroup v1) is nobody’s, and the process still runs', async () => {
+    const proc = await procfs({ 70: { start: 700, scope: path } });
+    await writeFile(join(proc, '70', 'cgroup'), '4:memory:/user.slice\n');
+    const host = paneProcessHost(manager({ exitCode: 0, stdout: metadata }), 'linux', proc);
+
+    expect(await host.processOf?.(70)).toEqual({ pid: 70, start: 700, ppid: 1, scope: '' });
+    expect(await host.ownedProcess?.(70, 'own')).toBeUndefined();
+  });
+
   test('a scope the manager does not know is empty; one it cannot ask about is thrown, never read as empty', async () => {
     const unknown = paneProcessHost(
       manager({ exitCode: 1, stderr: `Unit ${unit} could not be found.` }),
@@ -156,4 +179,10 @@ describe('a host that is not Linux', () => {
     expect(typeof host.signal).toBe('function');
     expect(typeof host.protectedPids).toBe('function');
   });
+});
+
+test('without a procfs, a `ps` that fails says nothing about a process that runs, and an end only of one that is gone', async () => {
+  const host = paneProcessHost(manager({ exitCode: 1 }), 'darwin');
+  await expect(host.startOf(process.pid)).rejects.toThrow(`could not read process ${String(process.pid)}`);
+  expect(await host.startOf(4_194_305)).toBeUndefined();
 });

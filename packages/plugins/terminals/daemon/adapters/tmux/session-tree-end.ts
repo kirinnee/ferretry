@@ -1,3 +1,4 @@
+import { isAgentScope, sessionOfScope } from '../../lib/cgroups/scope.ts';
 import type { PaneProcessHost } from './tmux-runner.ts';
 
 /**
@@ -18,6 +19,8 @@ export interface DoomedProcess {
   readonly root?: number;
   /** Descendant ownership is proved afresh from this ferret's id, without authorising any scope sweep. */
   readonly ferret?: string;
+  /** Whose stop this is: a target that moved to another group meanwhile is ours again only when the manager proves it with this id. */
+  readonly owner?: string;
 }
 
 export interface ProcessSnapshot extends DoomedProcess {
@@ -35,11 +38,19 @@ export interface TreeEndTimes {
 const WALKS = 3;
 
 /**
- * What one look says of a named process. Two readings must never be mixed up: `ended` (its number, start or group is not the
- * named one any more) lets a stop finish, `not-known` (a parent ended while the look read it) does not. `protected` is a sure
- * answer: it is, or stands under, this daemon, and is left alone.
+ * What one look says of a named process. Two readings must never be mixed up: `ended` (no such process, or its number has another
+ * start) lets a stop finish; `not-known` does not: a parent ended while the look read it, the kernel gave no answer, or the process
+ * stands in another group and nothing proves whose it is there. `protected` is a sure answer too: it is, or stands under, this
+ * daemon, or it moved into another ferret's group, and is left alone. `running` carries the target as it stands NOW.
  */
-type Standing = 'ended' | 'protected' | 'running' | 'not-known';
+type Standing =
+  | { readonly kind: 'ended' }
+  | { readonly kind: 'protected' }
+  | { readonly kind: 'not-known' }
+  | { readonly kind: 'running'; readonly target: DoomedProcess };
+const ENDED: Standing = { kind: 'ended' };
+const PROTECTED: Standing = { kind: 'protected' };
+const NOT_KNOWN: Standing = { kind: 'not-known' };
 
 /**
  * The rows of a tree that are protected or stand below a protected one. Rows are parents before children, so one pass does it.
@@ -78,7 +89,11 @@ export async function nameDoomed(
   for (const root of roots) {
     if (!Number.isSafeInteger(root) || root <= 1 || protectedPids.has(root)) continue;
     const start = await host.startOf(root).catch(() => undefined);
-    if (start === undefined) continue;
+    if (start === undefined) {
+      // Gone, or not read? A root that could not be read throws here: a stop that cannot name its programs must not go on as if none ran.
+      await host.processOf?.(root);
+      continue;
+    }
     named.set(root, { pid: root, start, root });
     const tree = await host.tree(root).catch(() => undefined);
     if (tree !== undefined && tree.kind === 'read') {
@@ -98,7 +113,8 @@ export async function nameDoomed(
       if (owned?.start === row.start) descendants.push({ ...row, scope: owned.scope, ferret });
     }
   }
-  if (scope === undefined) return descendants;
+  const ofThisStop = (row: DoomedProcess): DoomedProcess => (ferret === undefined ? row : { ...row, owner: ferret });
+  if (scope === undefined) return descendants.map(ofThisStop);
   // Scope ownership is an independent launch fact. Never infer it from a root, even when that PID still exists.
   const members = (await host.scopeMembers?.(scope, ferret)) ?? [];
   if (members.some(row => protectedPids.has(row.pid))) return [];
@@ -110,14 +126,29 @@ export async function nameDoomed(
     });
   const targets = new Map(swept.map(row => [row.pid, row]));
   for (const row of descendants) targets.set(row.pid, row);
-  return [...targets.values()];
+  return [...targets.values()].map(ofThisStop);
 }
 
-/** The named one still: the same number AND start, and the group it was named in. */
-async function isStill(host: PaneProcessHost, target: DoomedProcess): Promise<boolean> {
-  if (host.processOf === undefined) return (await host.startOf(target.pid)) === target.start;
-  const fresh = await host.processOf(target.pid);
-  return fresh?.start === target.start && (target.scope === undefined || fresh.scope === target.scope);
+/** The target as it stands now: the same number AND start, in the group it was named in or in one proved to be its ferret's. */
+async function locate(host: PaneProcessHost, target: DoomedProcess): Promise<Standing> {
+  try {
+    if (host.processOf === undefined)
+      return (await host.startOf(target.pid)) === target.start ? { kind: 'running', target } : ENDED;
+    const fresh = await host.processOf(target.pid);
+    if (fresh?.start !== target.start) return ENDED;
+    if (target.scope === undefined || fresh.scope === target.scope) return { kind: 'running', target };
+    // It runs, elsewhere: tmux or our own put-back moved the pane while this stop is on, or it is somebody else's now.
+    const unit = fresh.scope.split('/').at(-1) ?? '';
+    const was = target.scope.split('/').at(-1) ?? '';
+    if (isAgentScope(unit) && sessionOfScope(unit) !== sessionOfScope(was)) return PROTECTED;
+    const owned = target.owner === undefined ? undefined : await host.ownedProcess?.(target.pid, target.owner);
+    return owned?.start === target.start && owned.scope === fresh.scope
+      ? { kind: 'running', target: { ...target, scope: fresh.scope } }
+      : NOT_KNOWN;
+  } catch {
+    // A read that failed (no free file handle, no permission, a manager that does not answer) says nothing about the process.
+    return NOT_KNOWN;
+  }
 }
 
 /** One walk up the parents of a process, to the pane's root: does it stand under this daemon? */
@@ -126,7 +157,8 @@ async function walkUp(
   target: DoomedProcess,
   chain: readonly number[],
 ): Promise<'clear' | 'protected' | 'not-known'> {
-  let current = await host.processOf?.(target.pid);
+  const read = async (pid: number) => await host.processOf?.(pid).catch(() => undefined);
+  let current = await read(target.pid);
   if (current === undefined) return 'not-known';
   if (current.ppid === chain[0]) return 'protected';
   for (let depth = 0; current.pid !== target.root && current.ppid > 1; depth += 1) {
@@ -136,7 +168,7 @@ async function walkUp(
     // An orphan can be adopted by our shared user manager/subreaper. That ancestor is never a signal target, but
     // its whole subtree is not protected: that would include every ferret. The daemon itself IS a subtree boundary.
     if (chain.includes(current.ppid)) return 'clear';
-    const parent = await host.processOf?.(current.ppid);
+    const parent = await read(current.ppid);
     // The parent ended between the two reads, most often because this very stop ended it: its child has a new one by now.
     if (parent === undefined) return 'not-known';
     current = parent;
@@ -144,25 +176,28 @@ async function walkUp(
   return 'clear';
 }
 
-/** Fresh protection and ancestor proof of one named process. */
-async function standingOf(host: PaneProcessHost, target: DoomedProcess): Promise<Standing> {
-  if (!Number.isSafeInteger(target.pid) || target.pid <= 1) return 'protected';
-  if (host.processOf !== undefined && target.scope === undefined) return 'protected';
-  if (!(await isStill(host, target))) return 'ended';
+/** Where one named process stands, with fresh protection and ancestor proof. */
+async function standingOf(host: PaneProcessHost, named: DoomedProcess): Promise<Standing> {
+  if (!Number.isSafeInteger(named.pid) || named.pid <= 1) return PROTECTED;
+  if (host.processOf !== undefined && named.scope === undefined) return PROTECTED;
+  const located = await locate(host, named);
+  if (located.kind !== 'running') return located;
+  const { target } = located;
   const chain = await host.protectedPids();
-  if (chain.includes(target.pid)) return 'protected';
+  if (chain.includes(target.pid)) return PROTECTED;
   if (target.root !== undefined && target.root !== target.pid) {
     const tree = await host.tree(target.root);
-    if (tree.kind === 'read' && protectedRows(target.root, tree.rows, chain).has(target.pid)) return 'protected';
+    if (tree.kind === 'read' && protectedRows(target.root, tree.rows, chain).has(target.pid)) return PROTECTED;
   }
-  if (host.processOf === undefined) return 'running';
+  if (host.processOf === undefined) return located;
   for (let walk = 0; walk < WALKS; walk += 1) {
     const seen = await walkUp(host, target, chain);
-    if (seen === 'protected') return 'protected';
-    if (seen === 'clear') return 'running';
-    if (!(await isStill(host, target))) return 'ended';
+    if (seen === 'protected') return PROTECTED;
+    const now = await locate(host, target);
+    if (now.kind !== 'running') return now;
+    if (seen === 'clear') return now;
   }
-  return 'not-known';
+  return NOT_KNOWN;
 }
 
 /** What is left to end. "Not known" is left too: only a sure answer may let a stop say it is done. */
@@ -172,20 +207,23 @@ async function stillRunning(
 ): Promise<readonly DoomedProcess[]> {
   const left: DoomedProcess[] = [];
   for (const process of doomed) {
-    const standing = await standingOf(host, process);
-    if (standing === 'running' || standing === 'not-known') left.push(process);
+    const { kind } = await standingOf(host, process);
+    if (kind === 'running' || kind === 'not-known') left.push(process);
   }
   return left;
 }
 
 /** One signal to one process that may have it, and whether it went out. ONE last identity read stands immediately before it. */
-async function send(host: PaneProcessHost, target: DoomedProcess, signal: 'SIGTERM' | 'SIGKILL'): Promise<boolean> {
-  if ((await standingOf(host, target)) !== 'running') return false;
+async function send(host: PaneProcessHost, named: DoomedProcess, signal: 'SIGTERM' | 'SIGKILL'): Promise<boolean> {
+  const standing = await standingOf(host, named);
+  if (standing.kind !== 'running') return false;
+  const { target } = standing;
   if (host.processOf !== undefined && target.ferret !== undefined) {
-    const owned = await host.ownedProcess?.(target.pid, target.ferret);
+    const owned = await host.ownedProcess?.(target.pid, target.ferret).catch(() => undefined);
     if (owned?.start !== target.start || owned.scope !== target.scope) return false;
   }
-  if (!(await isStill(host, target))) return false;
+  const last = await locate(host, target);
+  if (last.kind !== 'running' || last.target.scope !== target.scope) return false;
   try {
     host.signal(target.pid, signal);
   } catch (error) {
