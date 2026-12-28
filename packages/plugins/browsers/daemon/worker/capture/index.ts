@@ -63,6 +63,9 @@ const sessionGone = (error: unknown): boolean =>
 const placesOf = (scan: CaptureScan): string => JSON.stringify([scan.rects, scan.hides]);
 
 /** One capture boundary for the worker's tools, live stream and recording stream. */
+/** The one picture a page sends once it has stood still: crisp enough to read small text, and only one. The moving pictures stay at 50. */
+export const SHARP_FRAME_QUALITY = 80;
+
 export class BrowserCapture {
   private readonly fields = new WeakMap<Page, CaptureFields>();
   private readonly pixels: CapturePixels;
@@ -570,7 +573,11 @@ export class BrowserCapture {
     const asked = { renderedAt: 0 as unknown };
     const shot = await this.cleanFrame(page, asked, async () => {
       asked.renderedAt = this.now() / 1000;
-      return await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
+      return await session.send('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: SHARP_FRAME_QUALITY,
+        fromSurface: true,
+      });
     });
     if (shot === undefined) throw new Error('the sharp frame was not taken');
     return shot.data;
