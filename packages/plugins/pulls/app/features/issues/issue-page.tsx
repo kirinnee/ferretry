@@ -4,16 +4,18 @@
  * the page). The card is the board's: the issue becomes a card on this project's board, linked back to the issue.
  */
 import { Badge, Button, ExternalLink, Loading, Spinner } from '@ferretry/app/ui';
-import { ArrowLeft } from 'lucide-react';
-import { useRead } from '@ferretry/app';
+import { LinkPlaceProvider, useRead } from '@ferretry/app';
 import { useCallback, useState } from 'react';
 import { budgetSentence, type IssuePage } from '../../../contract/index.ts';
 import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
-import { projectPagePath } from '../../lib/paths.ts';
+import { useGoTo } from '../../lib/go-to.ts';
+import type { ThingPlace } from '../../lib/thing.ts';
 import { Entry } from '../pr-page/conversation.tsx';
 import { localTime } from '../pr-page/format.ts';
 import { trimSpace } from '../pr-page/prose-model.ts';
+import { commentName, findPlace, placeKey } from '../pr-page/place.ts';
 import { SafeProse } from '../pr-page/safe-prose.tsx';
+import { PageBack, SideBar, SideFrame, type SideWay } from '../pr-page/way-back.tsx';
 import { CardChip } from './card-chip.tsx';
 import { COMMENT_STEP, MAKING_WORDS, UNSURE_WORDS } from './model.ts';
 import { useMakeCard } from './use-make-card.ts';
@@ -118,7 +120,14 @@ function Body({
   address,
   refresh,
   onOpen,
+  at,
+  asked,
+  compact,
 }: {
+  readonly at: ThingPlace | undefined;
+  readonly asked: number;
+  /** Beside a chat: a title of a line or two, not of a page. */
+  readonly compact: boolean;
   readonly page: IssuePage;
   readonly client: PullsClient;
   readonly daemon: string;
@@ -128,7 +137,12 @@ function Body({
 }) {
   const { issue } = page;
   const [limit, setLimit] = useState(COMMENT_STEP);
-  const shown = page.comments.slice(0, limit);
+  // The comment a link led to is drawn, however far down it is.
+  const wanted = at !== undefined && 'comment' in at ? at.comment : undefined;
+  const place = wanted === undefined ? -1 : page.comments.findIndex(each => commentName(each.url) === wanted);
+  const shown = page.comments.slice(0, Math.max(limit, place + 1));
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const going = useGoTo(root, within => (at === undefined ? [] : findPlace(within, at)), placeKey(at, asked));
   const left = page.comments.length - shown.length;
   return (
     <>
@@ -136,7 +150,9 @@ function Body({
         <p className="m-0 text-meta font-semibold uppercase tracking-wide text-muted">
           {issue.repo.owner}/{issue.repo.name}
         </p>
-        <h1 className="m-0 break-words font-display text-display font-bold tracking-display">
+        <h1
+          className={`m-0 break-words ${compact ? 'text-ui font-semibold leading-snug' : 'font-display text-display font-bold tracking-display'}`}
+        >
           <bdi>{issue.title}</bdi> <span className="font-normal text-muted">#{issue.number}</span>
         </h1>
         <div className="flex flex-wrap items-center gap-xs">
@@ -168,7 +184,13 @@ function Body({
         )}
       </header>
       <CardBar address={address} client={client} daemon={daemon} onMade={refresh} onOpen={onOpen} page={page} />
-      <div className="grid gap-panel" data-issue-conversation="">
+      {going === 'missing' && (
+        <p className="m-0 text-meta text-warn" data-pull-place="missing" role="status">
+          That comment is not on this page.{' '}
+          <ExternalLink href={`${issue.url}#${wanted ?? ''}`}>Open on GitHub</ExternalLink>
+        </p>
+      )}
+      <div className="grid gap-panel" data-issue-conversation="" ref={setRoot}>
         <Entry login={issue.author.login} url={issue.url} verb="opened this" when={issue.createdAt}>
           {trimSpace(issue.body) === '' ? (
             <p className="m-0 text-meta text-faint">No description provided.</p>
@@ -208,60 +230,87 @@ export function IssuePageView({
   daemon,
   address,
   onNavigate,
+  at,
+  asked = 0,
+  side,
 }: {
+  /** Where on the page to stand: what the link that led here names. */
+  readonly at?: ThingPlace | undefined;
+  /** Moves when it is asked for again: the page goes there again. */
+  readonly asked?: number;
+  /** Beside a ferret's chat: the same page, narrow. */
+  readonly side?: SideWay | undefined;
   readonly client: PullsClient;
   readonly daemon: string;
   readonly address: IssueAddress;
   readonly onNavigate: (to: string) => void;
 }) {
   const { reading, refresh } = useReading(client, address);
-  return (
-    <main
-      className="h-full min-h-0 overflow-y-auto p-panel"
-      data-issue-page={`${address.owner}/${address.name}#${String(address.number)}`}
-    >
-      <div
-        className={`mx-auto grid w-full max-w-4xl content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
-      >
+  const again = (
+    <button className="kt-btn kt-btn--sm" disabled={reading.status === 'loading'} onClick={refresh} type="button">
+      Refresh
+    </button>
+  );
+  const name = `${address.owner}/${address.name}#${String(address.number)}`;
+  const parts = (
+    <>
+      {side === undefined ? (
         <div className="flex items-center justify-between gap-md">
-          <button
-            className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
-            onClick={() => onNavigate(projectPagePath(daemon, address.project))}
-            type="button"
-          >
-            <ArrowLeft aria-hidden="true" size={14} /> Back to project
-          </button>
-          <button className="kt-btn kt-btn--sm" disabled={reading.status === 'loading'} onClick={refresh} type="button">
-            Refresh
-          </button>
+          <PageBack daemon={daemon} onNavigate={onNavigate} project={address.project} />
+          {again}
         </div>
-        {reading.status === 'loading' && <Loading kind="panel" label="Loading this issue…" />}
-        {reading.status === 'failed' && (
-          <p className="kt-panel m-0 p-panel text-meta text-warn" data-issue-failed="" role="alert">
-            Could not read this issue: {reading.message}
-          </p>
-        )}
-        {reading.status === 'paused' && (
-          <p className="kt-panel m-0 p-panel text-meta text-warn" data-issue-paused="" role="status">
-            {budgetSentence(localTime(reading.until))}. Nothing is read until then; Refresh tries again.
-          </p>
-        )}
-        {reading.status === 'ready' && reading.stale !== undefined && (
-          <p className="m-0 text-meta text-warn" data-issue-stale="" role="status">
-            This is the last page read; refreshing failed: {reading.stale}
-          </p>
-        )}
-        {reading.status === 'ready' && (
-          <Body
-            address={address}
-            client={client}
-            daemon={daemon}
-            onOpen={onNavigate}
-            page={reading.page}
-            refresh={refresh}
-          />
-        )}
-      </div>
-    </main>
+      ) : (
+        <SideBar side={side}>{again}</SideBar>
+      )}
+      {reading.status === 'loading' && <Loading kind="panel" label="Loading this issue…" />}
+      {reading.status === 'failed' && (
+        <p className="kt-panel m-0 p-panel text-meta text-warn" data-issue-failed="" role="alert">
+          Could not read this issue: {reading.message}
+        </p>
+      )}
+      {reading.status === 'paused' && (
+        <p className="kt-panel m-0 p-panel text-meta text-warn" data-issue-paused="" role="status">
+          {budgetSentence(localTime(reading.until))}. Nothing is read until then; Refresh tries again.
+        </p>
+      )}
+      {reading.status === 'ready' && reading.stale !== undefined && (
+        <p className="m-0 text-meta text-warn" data-issue-stale="" role="status">
+          This is the last page read; refreshing failed: {reading.stale}
+        </p>
+      )}
+      {reading.status === 'ready' && (
+        <Body
+          address={address}
+          client={client}
+          daemon={daemon}
+          onOpen={onNavigate}
+          page={reading.page}
+          refresh={refresh}
+          asked={asked}
+          at={at}
+          compact={side !== undefined}
+        />
+      )}
+    </>
+  );
+  // A link in anybody's words here stands in THIS project, whatever chat the page is beside.
+  return (
+    <LinkPlaceProvider project={address.project}>
+      {side === undefined ? (
+        <main className="h-full min-h-0 overflow-y-auto p-panel" data-issue-page={name}>
+          <div
+            className={`mx-auto grid w-full max-w-4xl content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+          >
+            {parts}
+          </div>
+        </main>
+      ) : (
+        <SideFrame>
+          <section className="grid min-w-0 content-start gap-sm" data-issue-page={name}>
+            {parts}
+          </section>
+        </SideFrame>
+      )}
+    </LinkPlaceProvider>
   );
 }

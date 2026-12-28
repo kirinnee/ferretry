@@ -19,11 +19,8 @@ export interface FerretWorkspaceActions {
    * `canControl` from its props. It only decides what is OFFERED: the daemon refuses the write all the same.
    */
   readonly canControl: boolean;
-  /**
-   * Brings the panel with this id (`files`) on screen; with `target`, the tab of that ONE thing of it and no tab for the panel
-   * (`side-panel-request.ts`). A panel the layout does not place is ignored.
-   */
-  readonly showPanel: (panelId: string, target?: string) => void;
+  /** Brings the panel with this id (`files`) on screen. A panel the layout does not place is ignored. */
+  readonly showPanel: (panelId: string) => void;
   /**
    * Whether the layout places the panel with this id on THIS ferret's page. A panel that links to another panel asks first,
    * so a layout that left it out keeps the link it had instead of a click that brings nothing on screen.

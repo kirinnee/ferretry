@@ -14,15 +14,7 @@ export interface SidePanelRequest {
   readonly ferret: string;
   /** The panel id (`ferret-info`), not its key. */
   readonly panelId: string;
-  /**
-   * ONE THING of that panel to show, by the id its panel publishes it under (`useWorkspaceInstanceList`): the workspace selects that
-   * thing's own tab and adds no tab for the panel itself. The panel publishes it; until it has, the panel is on show without a tab.
-   */
-  readonly target?: string | undefined;
 }
-
-/** How a workspace brings a panel, or one thing of it, on screen. */
-export type ShowSidePanel = (panelId: string, target?: string) => void;
 
 const listeners = new Set<(request: SidePanelRequest) => void>();
 
@@ -40,9 +32,9 @@ export const requestSidePanel = (request: SidePanelRequest): void => {
 };
 
 /** Starts listening for the side tabs asked of this ferret's workspace; returns how to stop. The hook below is this for one mounted workspace. */
-export function listenForSidePanels(daemon: string, ferret: string, show: ShowSidePanel): () => void {
+export function listenForSidePanels(daemon: string, ferret: string, show: (panelId: string) => void): () => void {
   const listener = (request: SidePanelRequest): void => {
-    if (request.ferret === ferret && (request.daemon === undefined || request.daemon === daemon)) show(request.panelId, request.target);
+    if (request.ferret === ferret && (request.daemon === undefined || request.daemon === daemon)) show(request.panelId);
   };
   listeners.add(listener);
   const key = listenKey(daemon, ferret);
@@ -54,6 +46,6 @@ export function listenForSidePanels(daemon: string, ferret: string, show: ShowSi
 }
 
 /** Shows the tabs this ferret's workspace is asked for. `show` is the workspace's own way of bringing a panel on screen. */
-export function useSidePanelRequests(daemon: string, ferret: string, show: ShowSidePanel): void {
+export function useSidePanelRequests(daemon: string, ferret: string, show: (panelId: string) => void): void {
   useEffect(() => listenForSidePanels(daemon, ferret, show), [daemon, ferret, show]);
 }

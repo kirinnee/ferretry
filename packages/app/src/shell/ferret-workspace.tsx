@@ -25,7 +25,7 @@ import {
 } from './ferret-workspace-model.ts';
 import { useSidePanelRequests } from './side-panel-request.ts';
 import { SideTabRow } from './side-tab-row.tsx';
-import { usePanelReveal } from './panel-reveal.ts';
+import { ownTabOf, usePanelReveal } from './panel-reveal.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
 import { sideColumnId } from './side-pane-toggle.tsx';
 import { sideExpand, useSideExpand } from './side-expand.ts';
@@ -221,25 +221,24 @@ function FerretWorkspaceBody({
     setWanted(undefined);
   }, [wanted, open, mounted, panels]);
   const reveal = useCallback(
-    (asked: string, target?: string): void => {
+    (asked: string): void => {
       // A link or a request that still says `helpers` lands on the Pack page.
       const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
       if (panel === undefined) return;
-      if (target === undefined) setChosenTab(panelKey(panel));
-      else store.select(`${panelKey(panel)}:${target}`);
+      setChosenTab(panelKey(panel));
       sidePaneOpen.set(true);
       setWanted(panelId);
     },
-    [panels, setChosenTab, store],
+    [panels, setChosenTab],
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
   // The header's Options › Info (and any act outside the workspace) asks for a tab by id.
   // The chat is not a panel: asking for it (a panel's "Open chat" / "Reply" for this same ferret) takes the column back to it.
   const showOrChat = useCallback(
-    (panelId: string, target?: string): void => {
+    (panelId: string): void => {
       if (panelId === CHAT_TAB) sideExpand.set(false);
-      else reveal(panelId, target);
+      else reveal(panelId);
     },
     [reveal],
   );
@@ -254,9 +253,13 @@ function FerretWorkspaceBody({
     shown: open ? activeTab : undefined,
     onShow: useCallback(
       (panel, request) => {
-        reveal(panel.id);
-        if (request.target !== undefined && !isStandingPanel(panel))
-          store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) reveal(panel.id);
+        else {
+          store.select(own);
+          sidePaneOpen.set(true);
+          setWanted(panel.id);
+        }
         ask(request);
       },
       [reveal, ask, store],
@@ -361,7 +364,7 @@ function PhoneWorkspace({
 
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(
-    (asked: string, target?: string): void => {
+    (asked: string): void => {
       // The chat is not a panel: asking for it (a panel's "Go there") chooses the Chat tab, whose box is hidden behind any other.
       if (asked === CHAT_TAB) {
         setChosen(CHAT_TAB);
@@ -369,11 +372,9 @@ function PhoneWorkspace({
       }
       const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
-      if (panel === undefined) return;
-      if (target === undefined) setChosen(panelKey(panel));
-      else store.select(`${panelKey(panel)}:${target}`);
+      if (panel !== undefined) setChosen(panelKey(panel));
     },
-    [panels, setChosen, store],
+    [panels, setChosen],
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
   useSidePanelRequests(daemon, subject, showPanel);
@@ -387,9 +388,9 @@ function PhoneWorkspace({
     shown: active === CHAT_TAB ? undefined : active,
     onShow: useCallback(
       (panel, request) => {
-        showPanel(panel.id);
-        if (request.target !== undefined && !isStandingPanel(panel))
-          store.select(`${panelKey(panel)}:${request.target}`);
+        const own = ownTabOf(panel, request);
+        if (own === undefined) showPanel(panel.id);
+        else store.select(own);
         ask(request);
       },
       [showPanel, ask, store],

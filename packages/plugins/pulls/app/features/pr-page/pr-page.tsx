@@ -1,13 +1,12 @@
-import type { DaemonFerretScope } from '@ferretry/app';
-import { Loading, RouteLink, UnderlineTabs } from '@ferretry/app/ui';
-import { ArrowLeft } from 'lucide-react';
-import { useRead } from '@ferretry/app';
+import { type DaemonFerretScope, LinkPlaceProvider, useRead } from '@ferretry/app';
+import { ExternalLink, Loading, UnderlineTabs } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { budgetSentence, PullsChanged, type PullPage } from '../../../contract/index.ts';
 import { CiTab as CiRunsTab } from '../ci-run/ci-runs-list.tsx';
 import { type PullAddress, type PullsClient, pullParams, pullsApi, reasonOf } from '../../lib/client.ts';
 import { changesThisPull } from '../../lib/live.ts';
-import { projectPagePath } from '../../lib/paths.ts';
+import { useGoTo } from '../../lib/go-to.ts';
+import type { ThingPlace } from '../../lib/thing.ts';
 import { useEnqueueSend } from '../../lib/enqueue-send.ts';
 import { ComposeDock, ReviewButton } from '../compose/index.ts';
 import { keptKey } from '../compose/kept-words.ts';
@@ -19,6 +18,8 @@ import { localTime } from './format.ts';
 import { PullHeader, PullHeaderCompact } from './header.tsx';
 import { MergeBar } from '../merge/merge-bar.tsx';
 import { canOfferMerge } from '../merge/merge-model.ts';
+import { findPlace, placeKey } from './place.ts';
+import { PageBack, SideBar } from './way-back.tsx';
 
 export type PullTab = 'conversation' | 'files' | 'ci';
 type TabId = PullTab;
@@ -81,6 +82,16 @@ function Pause({ until }: { readonly until: string }) {
   );
 }
 
+/** What a link to a place of this pull request says while that place cannot be found: where it is for sure. */
+function NotHere({ at, url }: { readonly at: ThingPlace; readonly url: string }) {
+  return (
+    <p className="m-0 text-meta text-warn" data-pull-place="missing" role="status">
+      {'comment' in at ? 'That comment is' : 'Those lines are'} not on this page.{' '}
+      <ExternalLink href={'comment' in at ? `${url}#${at.comment}` : `${url}/files`}>Open on GitHub</ExternalLink>
+    </p>
+  );
+}
+
 function Body({
   page,
   client,
@@ -89,6 +100,9 @@ function Body({
   refresh,
   changes,
   tab: openTab,
+  at,
+  asked,
+  onNavigate,
   chat,
   side,
   refreshing,
@@ -99,6 +113,9 @@ function Body({
   readonly side?: { readonly onBack: () => void; readonly whole: string } | undefined;
   readonly refreshing: boolean;
   readonly tab: PullTab;
+  readonly at: ThingPlace | undefined;
+  readonly asked: number;
+  readonly onNavigate: (to: string) => void;
   readonly page: PullPage;
   readonly client: PullsClient;
   readonly daemon: string;
@@ -107,6 +124,15 @@ function Body({
   readonly changes: number;
 }) {
   const [tab, setTab] = useState<TabId>(openTab);
+  // Asked for again while it is open (another link to it was pressed): go to what THAT link names.
+  const goingTo = placeKey(at, asked);
+  const [came, setCame] = useState({ asked, openTab });
+  if (came.asked !== asked || came.openTab !== openTab) {
+    setCame({ asked, openTab });
+    setTab(openTab);
+  }
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const going = useGoTo(root, within => (at === undefined ? [] : findPlace(within, at)), goingTo);
   const { pull } = page;
   const enqueueSend = useEnqueueSend(daemon);
   // Beside a chat the merge bar (method, branches, the amber sentences) is behind a press on Merge: its rule is the same bar.
@@ -171,19 +197,25 @@ function Body({
           { id: 'ci', label: 'CI' },
         ]}
       />
-      {tab === 'conversation' && <Conversation page={page} />}
-      {tab === 'files' && <FilesTab address={address} client={client} daemon={daemon} pull={pull} refresh={changes} />}
-      {tab === 'ci' && (
-        <div className="grid gap-panel">
-          <CiTab checks={page.checks} pull={pull} />
-          <CiRunsTab
-            client={client}
-            daemon={daemon}
-            scope={{ project: address.project, repo: { owner: address.owner, name: address.name } }}
-            target={{ pr: address.number }}
-          />
-        </div>
-      )}
+      {going === 'missing' && at !== undefined && <NotHere at={at} url={pull.url} />}
+      <div className="contents" ref={setRoot}>
+        {tab === 'conversation' && <Conversation at={at} page={page} />}
+        {tab === 'files' && (
+          <FilesTab address={address} at={at} client={client} daemon={daemon} pull={pull} refresh={changes} />
+        )}
+        {tab === 'ci' && (
+          <div className="grid gap-panel">
+            <CiTab checks={page.checks} pull={pull} />
+            <CiRunsTab
+              client={client}
+              daemon={daemon}
+              onNavigate={onNavigate}
+              scope={{ project: address.project, repo: { owner: address.owner, name: address.name } }}
+              target={{ pr: address.number }}
+            />
+          </div>
+        )}
+      </div>
     </ComposeDock>
   );
 }
@@ -195,8 +227,14 @@ export function PullPageView({
   address,
   onNavigate,
   tab = 'conversation',
+  at,
+  asked = 0,
   side,
 }: {
+  /** Where on the page to stand: what the link that led here names. */
+  readonly at?: ThingPlace | undefined;
+  /** Moves when it is asked for again: the page goes there again. */
+  readonly asked?: number;
   /**
    * Beside a ferret's chat: the same page, narrow, `Quote` goes into THAT chat's message box, and the way back goes to the
    * list the panel came from instead of the project page. `whole` is the address of the whole page.
@@ -229,69 +267,65 @@ export function PullPageView({
     );
   const Page = side === undefined ? 'main' : 'section';
   return frame(
-    <Page
-      className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel' : 'flex-1 p-xs'}`}
-      data-pull-page={`${address.owner}/${address.name}#${String(address.number)}`}
-      data-pull-side={side === undefined ? undefined : ''}
-    >
-      <div
-        className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start ${side === undefined ? 'gap-panel' : 'gap-xs'}${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+    // A link in anybody's words here stands in THIS project, whatever chat the page is beside.
+    <LinkPlaceProvider project={address.project}>
+      <Page
+        className={`min-h-0 overflow-y-auto ${side === undefined ? 'h-full p-panel' : 'flex-1 p-xs'}`}
+        data-pull-page={`${address.owner}/${address.name}#${String(address.number)}`}
+        data-pull-side={side === undefined ? undefined : ''}
       >
-        {(side === undefined || page === undefined) && (
-          <div className="flex items-center justify-between gap-md">
-            <button
-              className="inline-flex w-fit items-center gap-xs text-meta text-muted hover:text-fg"
-              type="button"
-              data-pull-back={side === undefined ? 'project' : 'list'}
-              onClick={() =>
-                side === undefined ? onNavigate(projectPagePath(daemon, address.project)) : side.onBack()
-              }
-            >
-              <ArrowLeft size={14} aria-hidden="true" /> {side === undefined ? 'Back to project' : 'Pull requests'}
-            </button>
-            {side !== undefined && (
-              <RouteLink className="text-meta text-muted hover:text-fg" data-pull-whole="" to={side.whole}>
-                Open the whole page
-              </RouteLink>
-            )}
-            <button
-              className="kt-btn kt-btn--sm"
-              disabled={reading.status === 'loading'}
-              onClick={refresh}
-              type="button"
-            >
-              Refresh
-            </button>
-          </div>
-        )}
-        {reading.status === 'loading' && <Loading kind="panel" label="Loading this pull request…" />}
-        {reading.status === 'failed' && (
-          <p className="kt-panel m-0 p-panel text-meta text-warn" data-pull-failed="" role="alert">
-            Could not read this pull request: {reading.message}
-          </p>
-        )}
-        {reading.status === 'paused' && <Pause until={reading.until} />}
-        {reading.status === 'ready' && reading.stale !== undefined && (
-          <p className="m-0 text-meta text-warn" data-pull-stale="" role="status">
-            This is the last page read; refreshing failed: {reading.stale}
-          </p>
-        )}
-        {page !== undefined && (
-          <Body
-            address={address}
-            changes={changes}
-            client={client}
-            daemon={daemon}
-            page={page}
-            refresh={refresh}
-            tab={tab}
-            chat={side?.chat}
-            refreshing={reading.status === 'loading'}
-            side={side === undefined ? undefined : { onBack: side.onBack, whole: side.whole }}
-            foot={foot}
-          />
-        )}
-      </div>
-    </Page>,
+        <div
+          className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start ${side === undefined ? 'gap-panel' : 'gap-xs'}${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+        >
+          {(side === undefined || page === undefined) && (
+            <div className={side === undefined ? 'flex items-center justify-between gap-md' : 'grid gap-xs'}>
+              {side === undefined ? (
+                <PageBack daemon={daemon} onNavigate={onNavigate} project={address.project} />
+              ) : (
+                <SideBar side={side} />
+              )}
+              <button
+                className="kt-btn kt-btn--sm"
+                disabled={reading.status === 'loading'}
+                onClick={refresh}
+                type="button"
+              >
+                Refresh
+              </button>
+            </div>
+          )}
+          {reading.status === 'loading' && <Loading kind="panel" label="Loading this pull request…" />}
+          {reading.status === 'failed' && (
+            <p className="kt-panel m-0 p-panel text-meta text-warn" data-pull-failed="" role="alert">
+              Could not read this pull request: {reading.message}
+            </p>
+          )}
+          {reading.status === 'paused' && <Pause until={reading.until} />}
+          {reading.status === 'ready' && reading.stale !== undefined && (
+            <p className="m-0 text-meta text-warn" data-pull-stale="" role="status">
+              This is the last page read; refreshing failed: {reading.stale}
+            </p>
+          )}
+          {page !== undefined && (
+            <Body
+              address={address}
+              changes={changes}
+              client={client}
+              daemon={daemon}
+              page={page}
+              refresh={refresh}
+              tab={tab}
+              asked={asked}
+              at={at}
+              onNavigate={onNavigate}
+              chat={side?.chat}
+              refreshing={reading.status === 'loading'}
+              side={side === undefined ? undefined : { onBack: side.onBack, whole: side.whole }}
+              foot={foot}
+            />
+          )}
+        </div>
+      </Page>
+    </LinkPlaceProvider>,
   );
 }

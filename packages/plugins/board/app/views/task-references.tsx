@@ -1,4 +1,5 @@
 import {
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   requestSidePanel,
   useAppHook,
@@ -107,5 +108,9 @@ export function TaskReferences({
     }),
     [outer, proves, proofs, fleetFields, onNavigate, daemon],
   );
-  return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
+  return (
+    <ReferenceSurfaceProvider surface={surface}>
+      <LinkPlaceProvider ferret={ferret}>{children}</LinkPlaceProvider>
+    </ReferenceSurfaceProvider>
+  );
 }
