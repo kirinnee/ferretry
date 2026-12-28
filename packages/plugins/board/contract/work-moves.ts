@@ -28,6 +28,8 @@ export const WorkTriageRequestSchema = z
     lessRisk: WorkReasonSchema.optional(),
     /** Loop or no loop (`loops-file.ts`): a make task is triaged with it while Loops is live; the daemon says what is missing. Alone (no record) it is `fy task loop`: the answer of a make task that is past triage. */
     loop: LoopAnswerSchema.optional(),
+    /** The open topic of the ferret's own that the task is put on, with its record; only while it stands on none. */
+    topic: AskIdSchema.optional(),
     /** A name for the task, with its record. The daemon takes it only while the title is still the one it cut from the wish itself. */
     title: CardTitleSchema.optional(),
   })
@@ -36,6 +38,9 @@ export const WorkTriageRequestSchema = z
   })
   .refine(request => request.title === undefined || request.triage !== undefined, {
     message: 'a title goes with the triage record',
+  })
+  .refine(request => request.topic === undefined || request.triage !== undefined, {
+    message: 'a topic goes with the triage record',
   });
 export type WorkTriageRequest = z.infer<typeof WorkTriageRequestSchema>;
 export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;

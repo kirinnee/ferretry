@@ -111,6 +111,19 @@ describe('what the owner wrote on his agenda', () => {
     }
   });
 
+  test('what he said on a topic before the task was put on it is no word for it, unless the item names it', async () => {
+    const put = (at: string) =>
+      ({
+        ...task,
+        history: [{ seq: 1, at, type: 'note', text: 'put on the topic #T7 at its triage', actor: { kind: 'daemon' } }],
+      }) as unknown as Task;
+    const said = async (given: Given, at: string) => await new OwnerAnswers(asks(given) as never).to('f1', put(at));
+    const after = '2026-12-24T12:30:00.000Z';
+    expect(await said({ choice: 'b' }, after)).toEqual([]);
+    expect(await said({ choice: 'b', tasks: [task.id] }, after)).toEqual(['Build it without a plan']);
+    expect(await said({ choice: 'b' }, MADE)).toEqual(['Build it without a plan']);
+  });
+
   test('an older item with no rounds: its form, and what stands in its talk', async () => {
     const old = {
       find: async () => ({ rows: [{ id: 'A3' }], next: null }),
