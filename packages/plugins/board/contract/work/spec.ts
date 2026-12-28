@@ -149,6 +149,9 @@ const TITLES: Readonly<Record<WorkKind, string>> = {
   watch: 'Watch spec',
 };
 
+/** What a template says under a heading, as it stands in the Markdown. */
+const remarkOf = (section: SectionDef): string => `<!-- ${section.hint} -->`;
+
 /**
  * The Markdown a ferret is handed to fill in: every section the depth asks for (the conditional `Performance` one only
  * when asked), each with a comment saying what goes in it. Comments do not count as filling.
@@ -156,7 +159,7 @@ const TITLES: Readonly<Record<WorkKind, string>> = {
 export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options: SpecOptions = {}): string => {
   const sections = SECTIONS[kind]
     .filter(section => applies(section, depth, { fits: true, ...options }))
-    .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
+    .map(section => `## ${section.name}\n\n${remarkOf(section)}\n`);
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
 };
 
@@ -171,7 +174,7 @@ export const tinySpecTemplate = (): string => {
   const names = ['Goal', 'Done when', 'Built check'];
   const sections = SECTIONS.make
     .filter(section => names.includes(section.name))
-    .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
+    .map(section => `## ${section.name}\n\n${remarkOf(section)}\n`);
   return ['# Tiny make spec (three lines, no yes)\n', ...sections].join('\n');
 };
 
@@ -203,6 +206,8 @@ export interface SpecLine {
   readonly source: string;
   readonly fenced: boolean;
   readonly delimiter: boolean;
+  /** The line begins inside a comment an earlier line opened. */
+  readonly insideComment: boolean;
 }
 
 interface Fence {
@@ -256,17 +261,20 @@ const scanSections = (
   let fence: Fence | null = null;
   let inComment = false;
   let at = -1;
+  let insideComment = false;
   const put = (source: string, text: string, fenced: boolean, delimiter: boolean): void => {
-    if (current !== null) sections.get(current)?.push({ index: at, source, text, fenced, delimiter });
+    if (current !== null) sections.get(current)?.push({ index: at, source, text, fenced, delimiter, insideComment });
   };
   for (const raw of markdown.split(/\r?\n/)) {
     at += 1;
     if (fence !== null) {
+      insideComment = false;
       const closes = closesFence(raw, fence);
       if (closes) fence = null;
       put(raw, raw, true, closes);
       continue;
     }
+    insideComment = inComment;
     const stripped = stripComments(raw, inComment);
     inComment = stripped.inComment;
     const line = stripped.text;
@@ -306,6 +314,26 @@ const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string
 
 const readSections = (markdown: string): ReadonlyMap<string, boolean> =>
   new Map([...readSectionLines(markdown)].map(([name, lines]) => [name, lines.some(line => line.trim() !== '')]));
+
+const TEMPLATE_REMARKS: ReadonlySet<string> = new Set(Object.values(SECTIONS).flat().map(remarkOf));
+
+/**
+ * A plan without what the TEMPLATE says to its writer ("The owner's own words."): those lines are no words of the plan, and its reader would
+ * see them. Only a line that is one of them letter for letter goes, with the blank line behind it. Every other remark, one that was changed
+ * and one inside a code block or another remark stay, because what is approved is shown whole.
+ */
+export const withoutTemplateRemarks = (markdown: string): string => {
+  const found = new Set(
+    [...readSectionEntries(markdown).values()]
+      .flat()
+      .filter(line => !line.fenced && !line.insideComment && TEMPLATE_REMARKS.has(line.source))
+      .map(line => line.index),
+  );
+  if (found.size === 0) return markdown;
+  const lines = markdown.split('\n');
+  const blank = (at: number): boolean => (lines[at] ?? '').trim() === '';
+  return lines.filter((_, at) => !found.has(at) && !(found.has(at - 1) && blank(at) && blank(at - 2))).join('\n');
+};
 
 /**
  * The words under one `## Section` of a spec (comments removed, code-block text kept, blank edges trimmed), or `undefined`

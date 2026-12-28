@@ -7,6 +7,7 @@ import {
   specSectionList,
   specTemplate,
   validateSpec,
+  withoutTemplateRemarks,
 } from '../../../contract/index.ts';
 
 /** A run of backticks: a code fence delimiter. */
@@ -241,11 +242,25 @@ describe('specSectionScan', () => {
       bt(3),
     ].join('\n');
     expect(specSectionScan(spec, 'Bound')).toEqual([
-      { index: 1, source: '<!-- note -->', text: '', fenced: false, delimiter: false },
-      { index: 2, source: 'Time: 5 minutes <!-- x -->', text: 'Time: 5 minutes ', fenced: false, delimiter: false },
-      { index: 3, source: '<!-- c --> ' + bt(3) + 'text', text: ' ' + bt(3) + 'text', fenced: true, delimiter: true },
-      { index: 4, source: 'inside', text: 'inside', fenced: true, delimiter: false },
-      { index: 5, source: bt(3), text: bt(3), fenced: true, delimiter: true },
+      { index: 1, source: '<!-- note -->', text: '', fenced: false, delimiter: false, insideComment: false },
+      {
+        index: 2,
+        source: 'Time: 5 minutes <!-- x -->',
+        text: 'Time: 5 minutes ',
+        fenced: false,
+        delimiter: false,
+        insideComment: false,
+      },
+      {
+        index: 3,
+        source: '<!-- c --> ' + bt(3) + 'text',
+        text: ' ' + bt(3) + 'text',
+        fenced: true,
+        delimiter: true,
+        insideComment: false,
+      },
+      { index: 4, source: 'inside', text: 'inside', fenced: true, delimiter: false, insideComment: false },
+      { index: 5, source: bt(3), text: bt(3), fenced: true, delimiter: true, insideComment: false },
     ]);
   });
 
@@ -319,5 +334,38 @@ describe('specSectionList', () => {
 
   test('a bare marker is an empty item', () => {
     expect(list('-')?.items).toEqual([{ text: '', top: true }]);
+  });
+});
+
+describe('withoutTemplateRemarks', () => {
+  const remark = "<!-- The owner's own words. -->";
+
+  test('leaves no remark of any template, and no word of the plan is lost', () => {
+    for (const kind of WORK_KINDS) {
+      const template = specTemplate(kind, 'full', { performance: true, fits: true });
+      expect(template).toContain('<!--');
+      const filled = template.replaceAll(' -->\n', ' -->\n\nmy words\n');
+      const read = withoutTemplateRemarks(filled);
+      expect(read).not.toContain('<!--');
+      expect(specSectionList(read)).toEqual(specSectionList(filled));
+      expect(read.split('my words')).toHaveLength(filled.split('my words').length);
+    }
+  });
+
+  test('takes the blank line behind it along, and reads Windows line ends', () => {
+    expect(withoutTemplateRemarks(`## Goal\n\n${remark}\n\nwords\n`)).toBe('## Goal\n\nwords\n');
+    expect(withoutTemplateRemarks(`## Goal\n\n${remark}\nwords\n`)).toBe('## Goal\n\nwords\n');
+    expect(withoutTemplateRemarks(`## Goal\r\n\r\n${remark}\r\n\r\nwords\r\n`)).toBe('## Goal\r\n\r\nwords\r\n');
+  });
+
+  test('keeps every other remark: a changed one, one beside words, one in a code block or in another remark', () => {
+    for (const body of [
+      "<!-- The owner's own words! -->",
+      `${remark} and more`,
+      `  ${remark}`,
+      `${bt(3)}\n${remark}\n${bt(3)}`,
+      `<!-- a remark of mine\n${remark}\nwords`,
+    ])
+      expect(withoutTemplateRemarks(`## Goal\n\n${body}\n`)).toBe(`## Goal\n\n${body}\n`);
   });
 });
