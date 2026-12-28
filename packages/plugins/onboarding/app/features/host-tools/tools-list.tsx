@@ -27,7 +27,23 @@ import {
   type ToolWay,
 } from '../../../contract/index.ts';
 import './tools-pick.css';
-import { managerWord, fromWords, nixBox, offeredWords, noBoxLine, nixUsable, offLine } from './nix-words.ts';
+import {
+  fromWords,
+  managerWord,
+  NIX_PRESS,
+  NIX_STEP_LINE,
+  NIX_STEP_TITLE,
+  nixBox,
+  nixFacts,
+  nixThereWords,
+  nixUsable,
+  noBoxLine,
+  offeredWords,
+  offLine,
+  skipWords,
+  whereWords,
+} from './nix-words.ts';
+import { NixValue } from './nix-value.tsx';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
 import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
@@ -178,7 +194,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const box = nixLook === undefined ? undefined : nixBox(nixLook);
   const viaNix = nixTick ?? box?.ticked ?? false;
   /** The way a press takes; none named when the read has no Nix part (the daemon then uses its own default). */
-  const way: ToolWay | undefined = nixLook === undefined ? undefined : box !== undefined && viaNix ? 'nix' : 'system';
+  const way: ToolWay | undefined =
+    nixLook === undefined
+      ? undefined
+      : step !== undefined && nixLook.fits
+        ? nixLook.way // first run: where Nix fits it is the step below, not a box; a way chosen before without Nix stands
+        : box !== undefined && viaNix
+          ? 'nix'
+          : 'system';
 
   // The first look (and the unreadable page's "Check again"): a fresh read; a job that is still running is picked up where it is.
   useEffect(() => {
@@ -356,10 +379,19 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     [install, pressing, read, takePassword, way],
   );
 
-  const phase: Phase =
+  const phaseRead: Phase =
     view === undefined
       ? 'idle'
       : phaseOf(view, job, pressing, looked, job === undefined || job.state === 'running' || settledJob === job.id);
+  const phase: Phase = phaseRead;
+  /** The press is the Nix step: Nix has to be installed here, and something Nix carries is to be installed. */
+  const nixStepNow =
+    step !== undefined &&
+    view?.nix?.fits === true &&
+    !view.nix.there &&
+    view.nix.half === undefined &&
+    way === 'nix' &&
+    pick.some(id => view.tools.find(row => row.id === id)?.nixGet !== undefined);
   /** The computer's name as the frame shows it (only when this run is of exactly one computer). */
   const machine = step?.appliesTo.length === 1 ? step.appliesTo[0]?.name : undefined;
   const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
@@ -407,13 +439,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       return () => step.say?.(null);
     }
     const line = lineOf(view, phase, machine);
+    const nixPage = nixStepNow && phase !== 'running' && phase !== 'done' && finished === undefined;
     step.say({
-      title: titleOf(view, phase, finished === undefined ? 0 : failedIds(finished).length),
-      ...(line === undefined ? {} : { line }),
+      title: nixPage ? NIX_STEP_TITLE : titleOf(view, phase, finished === undefined ? 0 : failedIds(finished).length),
+      ...(nixPage ? { line: NIX_STEP_LINE } : line === undefined ? {} : { line }),
       pose: 'think',
     });
     return () => step.say?.(null);
-  }, [step, view, phase, finished, machine, askView, sendable]);
+  }, [step, view, phase, finished, machine, askView, sendable, nixStepNow]);
 
   // The frame's main button IS the press (first run only). The frame's own "Skip for now" is the way out: no second word here.
   useEffect(() => {
@@ -439,7 +472,11 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     else if (phase === 'failed' && finished !== undefined)
       step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else if (pick.length > 0)
-      step.act({ label: mainLabel(pick.length), onClick: () => request(pick), disabled: paused });
+      step.act({
+        label: nixStepNow && finished === undefined ? NIX_PRESS : mainLabel(pick.length),
+        onClick: () => request(pick),
+        disabled: paused,
+      });
     else if (handOnly) step.act({ label: 'Next', onClick: () => undefined, disabled: true });
     else step.act(null);
     return () => step.act?.(null);
@@ -458,6 +495,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     backToList,
     field.timedOut,
     paused,
+    nixStepNow,
   ]);
 
   if (result === undefined || decision === 'hide') return null;
@@ -501,7 +539,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           }));
   const hereNames = job?.tools.filter(tool => tool.state === 'here').map(tool => label(tool.id)) ?? [];
   // ONE list, no group titles: a tool that is here says "Installed" and has no tick, a missing one has what it is for, where it comes from and
-  // a tick. No chip says "Not installed". The extras (gh, jq) stand apart in one closed line. First run and Settings draw the same list.
+  // a tick. No chip says "Not installed". The extras (jq) stand apart in one closed line. First run and Settings draw the same list.
   const optionOf = (row: MachineRow) =>
     row.state === 'present' && row.load === undefined
       ? {
@@ -689,10 +727,31 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half, nixLook.there)}
         </p>
       ) : null}
+      {askView || jobRows !== undefined || step === undefined || nixLook === undefined ? null : nixStepNow ? (
+        <div className="flex min-w-0 flex-col gap-2" data-tools-nix-step="">
+          <dl className="m-0 flex flex-col gap-2" data-tools-nix-facts="">
+            {nixFacts(nixLook, askNeeded).map(fact => (
+              <div key={fact.label} className="flex min-w-0 flex-wrap gap-x-3">
+                <dt className="min-w-[72px] text-muted">{fact.label}</dt>
+                <dd className="m-0 min-w-0 break-words [overflow-wrap:anywhere]">
+                  <NixValue value={fact.value} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="m-0 text-cell text-muted" data-tools-nix-skip="">
+            {skipWords(pick.includes('tmux'))}
+          </p>
+        </div>
+      ) : nixLook.there && missingAny ? (
+        <p className="m-0 text-cell text-muted" data-tools-nix-there="">
+          {nixThereWords(nixLook)}
+        </p>
+      ) : null}
       {askView || handRows.length === 0 ? null : <ToolRows rows={handRows} />}
       {!askView && jobRows === undefined && (mainRows.length > 0 || extraRows.length > 0) ? (
         <div className="fy-tp" data-tools-pick="">
-          {box === undefined ? null : mainRows.length === 0 ? null : (
+          {box === undefined || step !== undefined ? null : mainRows.length === 0 ? null : (
             <ChoiceList
               label="How to install"
               mode="many"
@@ -725,6 +784,17 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
                 disabled={pressing}
               />
             </div>
+          )}
+          {mainRows.length === 0 ? null : (
+            <details className="min-w-0" data-tools-where="">
+              <summary className="cursor-pointer text-cell text-muted">Where it goes</summary>
+              <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0 text-cell text-muted">
+                {mainRows.flatMap(row => {
+                  const where = whereWords(row, way ?? 'system', nixLook, view.manager);
+                  return where === undefined ? [] : [<li key={row.id}>{`${row.label}: ${where}`}</li>];
+                })}
+              </ul>
+            </details>
           )}
           {extraRows.length === 0 ? null : (
             <details className="min-w-0" data-tools-extras="">

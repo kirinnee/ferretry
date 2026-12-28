@@ -59,9 +59,12 @@ export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
   cloudflared: { label: 'Cloudflare tunnel', use: 'reach this computer from outside', need: 'extra' },
 };
 
-/** The tools that apply on a system, in the page's order. */
+/**
+ * The tools that apply on a system, in the page's order. `gh` has no row: Ferretry brings its own, so the setup never asks for it
+ * (the id stays valid in the contract, so an old job file still reads).
+ */
 export const toolsFor = (platform: HostPlatform): readonly ToolId[] =>
-  TOOL_IDS.filter(id => TOOL_INFO[id].linuxOnly !== true || platform === 'linux');
+  TOOL_IDS.filter(id => id !== 'gh' && (TOOL_INFO[id].linuxOnly !== true || platform === 'linux'));
 
 /**
  * ONE ROOT RUN AT A TIME ON THE COMPUTER: a lock (flock) in a root-owned folder, asked for without waiting and held for the whole run
