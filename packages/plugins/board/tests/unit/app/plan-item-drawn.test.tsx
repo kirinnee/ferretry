@@ -2,12 +2,21 @@
 
 import { afterEach, expect, it } from 'bun:test';
 import type { FunctionComponent } from 'react';
-import { ensureDom, interact, type Mounted, mount, settleUntil } from '@ferretry/app/testing';
+import { LinkPlaceProvider } from '@ferretry/app';
+import {
+  ensureDom,
+  interact,
+  type Mounted,
+  mount,
+  settleUntil,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { itemWork } from '../../../app/views/item-work.tsx';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
-import { taskProse } from '../../../app/views/prose.tsx';
+import { ApprovedProse, taskProse } from '../../../app/views/prose.tsx';
 import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import { specBytes } from '../../../contract/index.ts';
 import { planItemWords } from '../../../daemon/lib/work/plan-item.ts';
@@ -93,6 +102,14 @@ it('should draw the plan whole where the board shows it with an Approve: in the 
     expect(yes()?.textContent).toContain('Approve version 2');
     expect(drawn.container.querySelector('[data-shown-whole]')?.getAttribute('data-shown-whole')).toBe('page');
     expect(yes()?.disabled).toBe(false);
+    // While the text is still being read again the button takes no press.
+    const words = drawn.container.querySelector('[data-shown-whole] p');
+    await interact(() => words?.setAttribute('data-fy-hm-pending', ''));
+    await interact(() => flush());
+    expect(yes()?.disabled).toBe(true);
+    await interact(() => words?.removeAttribute('data-fy-hm-pending'));
+    await interact(() => flush());
+    expect(yes()?.disabled).toBe(false);
     for (const each of [HIDDEN, ...EATEN, ':::llm and the leek :::', 'mermaid', '%% and the plums', '2 | and the kale'])
       expect(read()).toContain(each);
     expect([...drawn.container.querySelectorAll('h1, h2, h3, h4')].map(each => each.textContent)).toContain('Steps');
@@ -142,4 +159,26 @@ it('should hold the yes to a plan whose text is not on this read', async () => {
     await view.unmount();
     view = null;
   }
+});
+
+it('should name a link in a text that is approved by its address, whatever its page is called', async () => {
+  const address = 'https://github.com/octo/demo/pull/9';
+  const page = { name: 'Pull request octo/demo#9', to: '/p', here: () => false, label: () => '#9 The gate' };
+  const pages = { claims: () => true, version: () => 1, find: () => page, watch: () => () => undefined };
+  view = await mount(
+    <WithAppHooks provided={{ 'pulls.own-pages': pages }}>
+      <WithViewPlace place={{ daemon: 'd1', machine: 'd1', online: true } as never}>
+        <LinkPlaceProvider ferret="f1">
+          <div id="words">{taskProse(`Merge ${address} first`)}</div>
+          <div id="plan">
+            <ApprovedProse terms={[]} text={`Merge ${address} first`} />
+          </div>
+        </LinkPlaceProvider>
+      </WithViewPlace>
+    </WithAppHooks>,
+  );
+  await settleUntil(() => view?.container.querySelector('#words a') !== null, 'the words are drawn', interact);
+  expect(view.container.querySelector('#words')?.textContent?.trim()).toBe('Merge #9 The gate first');
+  expect(view.container.querySelector('#plan')?.textContent?.trim()).toBe(`Merge ${address} first`);
+  expect(view.container.querySelector('#plan [data-shown-whole="page"]')).not.toBeNull();
 });

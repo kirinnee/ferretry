@@ -73,3 +73,46 @@ describe('Used by, on an account’s page', () => {
     await view.unmount();
   });
 });
+
+describe('Use it with, on an account’s page: the reason an agent is not offered', () => {
+  const useIt = async (harnesses: readonly string[], tools: { harness: string; label: string }[]): Promise<string> => {
+    window.history.pushState({}, '', '/d/d1/settings/logins/logins');
+    const view = await mount(
+      <AccountUses
+        machine={machine({ tools: tools.map(tool => ({ ...tool, installed: true, command: `/bin/${tool.harness}` })) })}
+        runtimes={[]}
+        loginId="glm-key"
+        name="GLM key"
+        harnesses={harnesses}
+      />,
+    );
+    const words = view.container.querySelector('[data-login-not-with]')?.textContent ?? '';
+    await view.unmount();
+    return words;
+  };
+
+  it('says one quiet line with the reason for each agent that cannot start on it', async () => {
+    const words = await useIt(
+      ['claude-code', 'kiro'],
+      [
+        { harness: 'claude-code', label: 'Claude Code' },
+        { harness: 'codex', label: 'Codex' },
+        { harness: 'kiro', label: 'Kiro' },
+      ],
+    );
+    // Codex: the daemon does not take this kind of login for it. Kiro: it takes it, but there is no model to start on yet.
+    expect(words).toBe('Not with Codex (cannot use this kind of login), Kiro (no model for it yet).');
+  });
+
+  it('says nothing when every agent can start on it', async () => {
+    expect(
+      await useIt(
+        ['claude-code', 'codex'],
+        [
+          { harness: 'claude-code', label: 'Claude Code' },
+          { harness: 'codex', label: 'Codex' },
+        ],
+      ),
+    ).toBe('');
+  });
+});

@@ -260,7 +260,7 @@ export function DataPage({ tab, docKey }: { readonly tab: PageTab; readonly docK
         <p className="fy-data__note" role="status">
           {read.sentence}
         </p>
-        <WorkProse docKey={`${docKey}:tab:${tab.id}`} text={tab.body} />
+        <WorkProse illustrations docKey={`${docKey}:tab:${tab.id}`} text={tab.body} />
       </div>
     );
   return <Switched table={read.table} title={tab.title} views={read.views} />;

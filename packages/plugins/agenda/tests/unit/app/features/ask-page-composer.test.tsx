@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { registerComposerQuoteTarget } from '@ferretry/app';
+import { registerComposerQuoteTarget, viewerClock } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { type ReactNode, useEffect } from 'react';
@@ -308,6 +308,35 @@ describe('the composer under an open ask', () => {
       ['primary', undefined],
       ['primary', undefined],
     ]);
+  });
+
+  it('says on "For 1 hour" when it would end if it were pressed now, and only on a question that can last', async () => {
+    const ask = {
+      ...CHOICE,
+      options: [
+        { label: 'Allow once' },
+        { label: 'For 1 hour', description: 'Also what comes later.' },
+        { label: 'For today', description: 'Until 12:00 AM PST, this computer’s midnight' },
+        { label: 'No' },
+      ],
+      raisedBy: 'daemon',
+      raiser: 'git-accounts',
+    };
+    const drawn = async (raiseKey: string) => {
+      const from = Date.now();
+      const { root } = await open({ ...ask, raiseKey } as never);
+      const ends = [from, Date.now()].map(at => `Until ${viewerClock(at + 3_600_000)}. Also what comes later.`);
+      const said = [...root.querySelectorAll<HTMLElement>('[data-answer]')].map(each => each.textContent ?? '');
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+      return { ends, said };
+    };
+    const { ends, said } = await drawn('gh-ask:leave:1');
+    expect(said).toHaveLength(4);
+    expect(ends.some(end => said[1]?.includes(end))).toBe(true);
+    expect(said[2]).toContain('Until 12:00 AM PST, this computer’s midnight');
+    expect((await drawn('gh-ask:1')).said[1]).toBe('For 1 hourAlso what comes later.');
   });
 
   it('marks a further tab of a program’s question, whose long lines then break instead of running out of sight; a ferret’s own tab is not marked', async () => {
