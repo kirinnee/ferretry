@@ -53,6 +53,6 @@ describe('a yes is given in the Requests window', () => {
     expect(files.length).toBeGreaterThan(500);
     const sending: string[] = [];
     for (const file of files) if (sendsForAYes(await Bun.file(`${ROOT}${file}`).text())) sending.push(file);
-    expect(sending.toSorted()).toEqual(STILL_OPEN);
+    expect(sending.toSorted()).toEqual([...STILL_OPEN]);
   });
 });
