@@ -10,6 +10,7 @@ import { as, boot, makeTask } from './harness.ts';
 
 /** A wish for a topic that is older than the ferret, through the real Board half, its routes and its store. The chat and the topics are made up. */
 const LEAD = ferretId('f1');
+const WISH = 'Tell me when a new fruit is there.';
 const TOPICS = [
   { id: 'A20', title: 'Garden shop' },
   { id: 'A3', title: 'Garden' },
@@ -56,7 +57,7 @@ const world = async () => {
   const w = await boot({ store: new StubAsksV2Store(), through, uses: { conversation: talk } });
   time.now = () => w.host.clock.now();
   await w.host.request('PUT', '/v1/board/projects/unfiled/switch', { body: { on: true }, headers: as('owner') });
-  const { id } = await makeTask(w.host);
+  const { id } = await makeTask(w.host, { ask: { text: WISH, source: 'owner' } });
   const says = async (message: string, by: object = { kind: 'owner' }) => {
     await w.host.clock.advance(1_000);
     await talk.send(LEAD, by as never, { message });
@@ -76,7 +77,7 @@ const world = async () => {
 describe('a wish for a topic the ferret did not raise', () => {
   test('the owner names it: a Watch stands there with its triage, and a second read of the store keeps who named it', async () => {
     const w = await world();
-    await w.says('For the topic Garden shop: tell me when a new fruit is there.');
+    await w.says('For the topic Garden shop: Tell me when a new fruit is there.');
     const answer = await w.triage('A20');
     expect([answer.status, answer.status === 200 ? '' : answer.body]).toEqual([200, '']);
     const task = await w.task();
@@ -85,9 +86,23 @@ describe('a wish for a topic the ferret did not raise', () => {
     expect(task.facts?.topicAt).toBeDefined();
   });
 
+  test('he names it in a later message: only one that names the task counts, for the other may be about another wish', async () => {
+    const w = await world();
+    await w.says('For the topic Garden shop: make the door wider.');
+    const other = await w.triage('A20');
+    expect([other.status, other.body]).toEqual([
+      400,
+      expect.stringContaining("the owner's message does not name the topic #T20"),
+    ]);
+    await w.says('&F10 goes on #T20.');
+    expect((await w.triage('A20')).status).toBe(400);
+    await w.says('&F1 goes on #T20.');
+    expect((await w.triage('A20')).status).toBe(200);
+  });
+
   test('only a ferret names it: refused, though the same words stand in a message', async () => {
     const w = await world();
-    await w.says('For the topic Garden shop: tell me when a new fruit is there.', { kind: 'ferret', ferret: 'f7' });
+    await w.says('For the topic Garden shop: Tell me when a new fruit is there.', { kind: 'ferret', ferret: 'f7' });
     const answer = await w.triage('A20');
     expect(answer.status).toBe(400);
     expect(answer.body).toContain("the owner's message does not name the topic #T20");
@@ -96,7 +111,7 @@ describe('a wish for a topic the ferret did not raise', () => {
 
   test('the topics cannot be read: the ferret is told to run it again, and then it goes', async () => {
     const w = await world();
-    await w.says('On #T20: tell me when a new fruit is there.');
+    await w.says('On #T20: Tell me when a new fruit is there.');
     w.state.down = true;
     const refused = await w.triage('A20');
     expect(refused.status).toBe(409);

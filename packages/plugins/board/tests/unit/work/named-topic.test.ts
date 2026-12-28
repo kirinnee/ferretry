@@ -7,7 +7,10 @@ import { workTask } from '../../support/work.ts';
 const GARDEN = { id: 'A3', title: 'Garden' };
 const SHOP = { id: 'A20', title: 'Garden shop' };
 const SPEED = { id: 'A7', title: 'Speed (v2)' };
-const OPEN = [GARDEN, SHOP, SPEED];
+const PAGE = { id: 'A8', title: 'Check-out page' };
+/** Every sign a pattern could read as more than itself stands in an open title here: the others are found beside them all the same. */
+const SIGNS = { id: 'A11', title: '\\ ^ $ . * + ? ( ) [ ] { } | / - _ & ~ # @ ! % , : ; < = > ` " \'' };
+const OPEN = [GARDEN, SHOP, SPEED, PAGE, SIGNS];
 const named = (message: string, open = OPEN): readonly string[] => [...topicsNamedIn(message, open)].sort();
 
 describe('which open topic a message names', () => {
@@ -18,6 +21,8 @@ describe('which open topic a message names', () => {
     ['its whole title in quotes, in any case', 'on the topic “garden  SHOP”', ['A20']],
     ['its whole title before "topic"', 'this belongs to the Garden topic', ['A3']],
     ['its title behind a #', '#Speed (v2) make it faster', ['A7']],
+    ['its title with a hyphen', 'for the topic Check-out page: a bigger button', ['A8']],
+    ['its title made of signs', `the topic ${SIGNS.title}`, ['A11']],
     ['two of them', 'for #T3 and #T20', ['A20', 'A3']],
   ])('should take %s', (_how, message, ids) => {
     expect(named(message)).toEqual(ids);
@@ -26,6 +31,7 @@ describe('which open topic a message names', () => {
     ['a title that is only a word of the wish', 'the garden shop is slow'],
     ['a part of a title', 'for the topic shop'],
     ['another number that begins the same', 'as in #T200'],
+    ['a word that only looks like its number', 'fix the T20 plug'],
     ['one he rules out', 'not on the topic Garden, please'],
     ['one it is to stand on instead of', 'a new one instead of #T3'],
     ['one in a line he quotes', '> for the topic Garden\nWhat is that?'],
@@ -59,7 +65,7 @@ const world = (messages: readonly string[] | Error, over: object = {}) => {
       },
       readTopic: async () => (its.lead === undefined ? undefined : { lead: its.lead }),
     } as never,
-    ownerOn: async () => {
+    ownerFor: async () => {
       if (messages instanceof Error) throw messages;
       return messages;
     },

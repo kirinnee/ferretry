@@ -2,7 +2,7 @@
  * WHICH OPEN TOPIC THE OWNER'S OWN MESSAGE NAMES (docs/board.md "A wish for a topic that is there already"). A ferret puts a task on a topic it did not raise only
  * when he named it, by its number or by its whole title with the word "topic" or a # beside it. IN DOUBT HE NAMED NONE: the ferret then asks him in its item.
  *
- * Pure: whose words these are is read elsewhere, from the stored messages (`ConversationLedger.ownerOn`).
+ * Pure: whose words these are is read elsewhere, from the stored messages (`ConversationLedger.ownerFor`).
  */
 import { topicReference } from '@ferretry/core-asks/contract/v2';
 
@@ -13,7 +13,8 @@ export interface OpenTopic {
 }
 
 const folded = (text: string): string => text.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase();
-const escaped = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/-]/gu, '\\$&');
+/** Only what a pattern reads as more than itself: with the flag `u` a \ before any other sign (a hyphen) makes the pattern invalid. */
+const escaped = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/gu, '\\$&');
 /** What stands before a name that says the opposite: "not on the topic Garden", "instead of #T3". */
 const NOT = /\b(?:not|never|no|without|except|instead of|don['’]t|isn['’]t)\b[^.!?;\n]{0,24}$/iu;
 /** A quoted line is somebody else's words. */
@@ -33,7 +34,10 @@ export const topicsNamedIn = (message: string, open: readonly OpenTopic[]): Read
         found.push({ id, from: match.index, to: match.index + match[0].length });
   };
   for (const { id, title } of open) {
-    look(id, `(?<![\\p{L}\\p{N}])#?${escaped(folded(topicReference(id)).replace(/^#/u, ''))}(?![\\p{L}\\p{N}])`);
+    look(
+      id,
+      `(?:(?<![\\p{L}\\p{N}])topic:? |#)#?${escaped(folded(topicReference(id)).replace(/^#/u, ''))}(?![\\p{L}\\p{N}])`,
+    );
     const name = escaped(folded(title));
     if (name === '') continue;
     const quoted = `["“”'‘’«»]?${name}["“”'‘’«»]?`;

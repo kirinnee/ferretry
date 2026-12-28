@@ -457,7 +457,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     threads,
     olderTopics: namedTopics(cardsDb, store, {
       asks,
-      ownerOn: async (ferret, task) => await builtFirst.ledger.ownerOn(ferret, task),
+      ownerFor: async (ferret, task) => await builtFirst.ledger.ownerFor(ferret, task),
       projectOf: async ferret => await projectBoards.projectOf(ferret),
     }),
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
