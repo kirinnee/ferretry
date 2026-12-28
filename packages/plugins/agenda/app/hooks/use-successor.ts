@@ -12,9 +12,11 @@ import { useAskList } from './use-ask-list.ts';
 export function useSuccessor(
   runtime: AgendaRuntime,
   closed:
-    | (Pick<AskRow, 'id' | 'state' | 'raiser' | 'about'> & { readonly closeReason?: string | undefined })
+    | (Pick<AskRow, 'id' | 'state' | 'raiser' | 'about' | 'at'> & { readonly closeReason?: string | undefined })
     | undefined,
 ): AskRow | undefined {
-  const { list } = useAskList(runtime, OPEN_QUERY, { names: false });
+  // The open list is read only for an item that gave way to a new one: an open item's page walks nothing for this.
+  const enabled = closed !== undefined && closed.state !== 'open' && closed.closeReason === 'superseded';
+  const { list } = useAskList(runtime, OPEN_QUERY, { names: false, enabled });
   return successorOf(list.rows, closed);
 }

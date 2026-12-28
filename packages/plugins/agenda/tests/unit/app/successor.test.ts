@@ -22,6 +22,14 @@ describe('the new item an item gave way to', () => {
     expect(successorOf([watch(2)], { ...old, raiser: undefined })).toBeUndefined();
   });
 
+  it('is only an item raised after the closed one: an older open question of the same raiser is not what replaced it', () => {
+    const later = watch(3, { at: '2026-12-09T11:30:00.000Z' });
+    const older = watch(2, { at: '2026-12-09T08:00:00.000Z' });
+    const closedAt = { ...old, at: '2026-12-09T10:01:00.000Z' } as const;
+    expect(successorOf([older], closedAt)).toBeUndefined();
+    expect(successorOf([older, later], closedAt)?.id as string | undefined).toBe('A3');
+  });
+
   it('never is the closed item itself', () => {
     expect(successorOf([watch(1)], old)).toBeUndefined();
   });

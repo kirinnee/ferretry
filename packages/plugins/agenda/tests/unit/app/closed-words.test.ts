@@ -24,13 +24,25 @@ describe('closedWord', () => {
 });
 
 describe('closedLine', () => {
-  it('says the closer’s own sentence when it wrote one, else the word for the reason as before', () => {
+  it('says the closer’s own sentence only for an item that gave way to a new one', () => {
     const closed = { state: 'dismissed', closeReason: 'superseded' } as const;
     expect(closedLine({ ...closed, closeNote: '  This watch changed, so a new item asks.  ' })).toBe(
       'This watch changed, so a new item asks.',
     );
     expect(closedLine(closed)).toBe('Closed');
     expect(closedLine({ ...closed, closeNote: '   ' })).toBe('Closed');
-    expect(closedLine({ state: 'dismissed', closeReason: 'approved', closeNote: 'Shipped.' })).toBe('Shipped.');
+  });
+
+  it('keeps the program’s word for every other closed item, whatever its closer wrote', () => {
+    expect(
+      closedLine({ state: 'dismissed', closeReason: 'approved', closeNote: 'Approved, go on with the merge' }),
+    ).toBe('Approved');
+    expect(closedLine({ state: 'dismissed', closeReason: 'withdrawn', closeNote: 'expired: park was used' })).toBe(
+      'Closed',
+    );
+    expect(closedLine({ state: 'dismissed', closeReason: 'dismissed', closeNote: 'cleared by the owner' })).toBe(
+      'Dismissed',
+    );
+    expect(closedLine({ state: 'answered', type: 'notice', closeNote: 'Shipped.' })).toBe('Acknowledged');
   });
 });

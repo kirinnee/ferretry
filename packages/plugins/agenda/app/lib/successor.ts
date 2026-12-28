@@ -1,10 +1,10 @@
 import type { AskRow } from '../../contract/index.ts';
 
-/** The open item that took the place of a `superseded` one: the same raiser, about the same thing, the newest. `undefined` when there is none. */
+/** The open item that took the place of a `superseded` one: raised after it, the same raiser, about the same thing, the newest. `undefined` when there is none. */
 export const successorOf = (
   rows: readonly AskRow[],
   closed:
-    | (Pick<AskRow, 'id' | 'state' | 'raiser' | 'about'> & { readonly closeReason?: string | undefined })
+    | (Pick<AskRow, 'id' | 'state' | 'raiser' | 'about' | 'at'> & { readonly closeReason?: string | undefined })
     | undefined,
 ): AskRow | undefined => {
   if (
@@ -20,6 +20,8 @@ export const successorOf = (
       row =>
         row.state === 'open' &&
         row.id !== closed.id &&
+        // Raised after the closed one: an older open question of the same raiser about the same task is not what took its place.
+        row.at > closed.at &&
         row.raiser === closed.raiser &&
         row.about.kind === about.kind &&
         ('ref' in row.about ? row.about.ref : undefined) === ('ref' in about ? about.ref : undefined),
