@@ -224,6 +224,14 @@ export function ProjectDetailPage({
   const store = projectsStoreFor(client);
   const { navigate, back } = useRouter();
   const projects = useProjectsSlice(store);
+  // THE SAME RECORD IS THE SAME OBJECT, by its content: the registry is read again with new objects, and this page is drawn again for
+  // many reasons. A new object each time told every repository of the page that its project had changed: a hundred worktree lists were
+  // thrown away half read and asked for again.
+  const record = JSON.stringify(projects.projects?.find(project => project.id === projectId));
+  const project = useMemo(
+    () => (record === undefined ? undefined : ProjectInfoSchema.safeParse(JSON.parse(record)).data),
+    [record],
+  );
 
   if (projects.projects === null) {
     if (projects.status === 'error')
@@ -234,9 +242,6 @@ export function ProjectDetailPage({
       );
     return <Loading kind="page" label="Loading this daemon’s project registry…" />;
   }
-  const candidate = projects.projects.find(project => project.id === projectId);
-  const parsed = candidate === undefined ? undefined : ProjectInfoSchema.safeParse(candidate);
-  const project = parsed?.success ? parsed.data : undefined;
   if (project === undefined)
     return <ProjectGone client={client} projectId={projectId} onOpenProjects={() => navigate(projectsPath(daemon))} />;
 
