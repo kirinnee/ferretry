@@ -363,13 +363,13 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    // The first read is still loading: the two windows stand there EMPTY at once (never 0), so the row does not move.
-    expect(view.container.querySelector('[data-ring="5h"]')?.hasAttribute('data-unknown')).toBe(true);
+    // The first read is still loading: nothing is claimed, no ring is drawn (never two empty ones, never 0).
+    expect(view.container.querySelector('[data-ring="5h"]')).toBeNull();
     expect(view.container.textContent).not.toContain('no usage data');
     answer({ at: '2026-08-01T09:00:00.000Z', stale: false, accounts: [] });
     await settle();
     // It answered and does not name this account: now it is true to say so.
-    expect(view.container.querySelector('[data-ring="week"]')?.getAttribute('aria-label')).toBe('1w unknown');
+    expect(view.container.querySelector('[data-ring="week"]')).toBeNull();
     expect(view.container.textContent).toContain('no usage data');
     await view.unmount();
     // A usage reading the ferret's own monitor stamped is already an answer, even while the feed loads.
@@ -410,13 +410,14 @@ describe('usage parity · Model pricing and the session surface', () => {
       ),
     );
     await settle();
-    expect(other.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5h unknown');
+    expect(other.container.querySelector('[data-ring="5h"]')).toBeNull();
+    expect(other.container.textContent).toContain('no usage data');
     expect(other.container.textContent).not.toContain('42%');
     await other.unmount();
     // A ferret id alone (no account handed) is never an account name: no usage data.
     const bare = await mount(asElement(half.panels['composer-quota']({ subject: 'claude-auto-work' })));
     await settle();
-    expect(bare.container.querySelector('[data-ring="5h"]')?.getAttribute('aria-label')).toBe('5h unknown');
+    expect(bare.container.querySelector('[data-ring="5h"]')).toBeNull();
     await bare.unmount();
     // The usage the ferret's own monitor stamped wins, as it did on today's session page.
     const stamped = await mount(
