@@ -547,6 +547,41 @@ function fiveStopOf(
   return { until: freshWords(Math.min(...backs), now, zone).replace(/^fresh again /u, ''), logins: backs.length };
 }
 
+/**
+ * What a login that COUNTS in the page's own blocks weighs in the spending bars: the one owner of "whose block is it" is this file
+ * (`kindOfLogin`), so the bars never sort logins again by program. Claude's is its plan's size (`undefined` where the plan is not
+ * known); ChatGPT has no plan table, so each login is one week of its own, the same unit as one Ultra week (10 of 10). A kind with no
+ * bars (another maker's key, whichever program runs it) answers nothing.
+ */
+function burnSizeOf(row: Pick<StatusRow, 'kindId' | 'size'>): { readonly size: number | undefined } | undefined {
+  if (row.kindId === 'claude') return { size: planSizeOf(row.size?.toLowerCase()) };
+  if (row.kindId === 'chatgpt') return { size: BURN_OWN_WEEK_SIZE };
+  return undefined;
+}
+/** One week of a maker with no plan table, in the unit of an Ultra week. */
+const BURN_OWN_WEEK_SIZE = 10;
+
+/** One login that COUNTS in a block of the page that has bars, and what it weighs there. */
+export interface BurnRow {
+  readonly id: string;
+  /** The page's own name for it. */
+  readonly name: string;
+  readonly kindId: string;
+  /** Its size next to Pro (1, 5, 10); absent where the plan is not known. */
+  readonly size: number | undefined;
+}
+
+/**
+ * The logins the spending bars add up, by the page's own rule: those that COUNT in a block of Claude or ChatGPT (one sign-in once;
+ * a signed-out or switched-off login, and a key of another maker run in any program, are not there).
+ */
+export function burnRowsOf(logins: readonly LoginView[], now: number): readonly BurnRow[] {
+  return quotaTogether(logins, now).rows.flatMap(row => {
+    const weight = row.counts ? burnSizeOf(row) : undefined;
+    return weight === undefined ? [] : [{ id: row.id, name: row.screen.name, kindId: row.kindId, size: weight.size }];
+  });
+}
+
 /** The pure answer: one block per kind that has a login, from the list as `GET /v1/logins` sent it. */
 export function quotaTogether(logins: readonly LoginView[], now: number, zone?: string): QuotaTogether {
   const chip = chipNames(logins);

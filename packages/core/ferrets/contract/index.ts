@@ -17,6 +17,7 @@ export * from './app-hooks.ts';
 export * from './bash-dialog.ts';
 export * from './tool-dialog.ts';
 export * from './callsign.ts';
+export * from './ferret-title.ts';
 export * from './compaction-text.ts';
 export * from './context-window.ts';
 export * from './agent-address.ts';

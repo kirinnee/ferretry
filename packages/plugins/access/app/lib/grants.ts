@@ -140,6 +140,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'reveal-value': 'reveal this one value',
   'export-accounts': 'export exactly these accounts and included parts',
   'copy-accounts': 'copy exactly these accounts, and whether their 2FA codes go, to the one machine shown',
+  'delete-older-copies': 'delete the older copies of your data',
 };
 
 /**

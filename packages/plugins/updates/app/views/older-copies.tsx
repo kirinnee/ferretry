@@ -81,7 +81,7 @@ export function OlderCopiesRow({
             <p className="m-0">
               {first === undefined || last === undefined
                 ? 'This deletes what an earlier deletion left.'
-                : `This deletes ${older.stamps.length === 1 ? `the copy of ${copyDate(first)}` : `${String(older.stamps.length)} copies, from ${copyDate(first)} to ${copyDate(last)}`}, ${sizeOf(older.kilobytes)}. It cannot be undone. ${keptWords(view)}`}
+                : `This deletes ${older.stamps.length === 1 ? `the copy of ${copyDate(first)}` : `${String(older.stamps.length)} copies, from ${copyDate(first)} to ${copyDate(last)}`}, ${sizeOf(older.kilobytes)}. It cannot be undone. ${keptWords(view)} A copy you want to keep for good: move it to another folder first.`}
             </p>
             <span className="flex flex-wrap gap-2">
               <Button
