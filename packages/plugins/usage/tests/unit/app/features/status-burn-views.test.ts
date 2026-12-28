@@ -89,7 +89,7 @@ describe('burnViews', () => {
     expect(view?.hourLabels[22]).toBe('Sun 11 AM');
     expect(view?.dayLabels[13]).toBe('Today');
     expect(view?.dayLabels[12]).toBe('Sat, Dec 26');
-    expect(view?.dayLabels[0]).toBe('Sun, Dec 14');
+    expect(view?.dayLabels[0]).toBe('Mon, Dec 14');
   });
   it('no mark is drawn for anybody', () => {
     expect(JSON.stringify(views([maker()]).get('claude'))).not.toContain('Mark');
