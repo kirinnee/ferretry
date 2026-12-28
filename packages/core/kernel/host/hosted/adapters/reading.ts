@@ -7,7 +7,7 @@ import { DEFAULT_RECHECK_MS } from '../../fence-index.ts';
 import { PermissionError, restrictSpawn } from '../../permissions.ts';
 import { PinRegistry } from '../../pins.ts';
 import { rootsPortFor } from '../../roots.ts';
-import type { ReadingPlaces } from '../lib/reading.ts';
+import { noWorkFolders, type ReadingPlaces } from '../lib/reading.ts';
 
 /** Only a child that runs inside a folder this process holds open: a path is a name that can come to mean another folder. */
 function heldOnly(spawn: SpawnPort): Pick<SpawnPort, 'run' | 'runBytes'> {
@@ -49,7 +49,7 @@ export function readingPorts(
         ...(places.scratch === undefined ? {} : { scratch: places.scratch }),
       },
       ['imports'],
-      () => undefined,
+      noWorkFolders,
       {
         pins,
         privateFiles: places.privateFiles,

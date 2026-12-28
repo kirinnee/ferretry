@@ -7,7 +7,7 @@ import { runHostedChild } from '../../../host/hosted/lib/child.ts';
 import { type HostedKind, hostedKindForWord } from '../../../host/hosted/lib/kinds.ts';
 import { HOSTED_ENVIRONMENT, planLaunch } from '../../../host/hosted/lib/launch.ts';
 import { OnDemandHost } from '../../../host/hosted/lib/on-demand.ts';
-import { decodePlaces, READING_ENVIRONMENT } from '../../../host/hosted/lib/reading.ts';
+import { decodePlaces, noWorkFolders, READING_ENVIRONMENT } from '../../../host/hosted/lib/reading.ts';
 import type { DrivenClock } from '../../../testing/clock.ts';
 import { BUILD, clockAt, FakeSpawn, settle, type Started } from './rig.ts';
 
@@ -199,6 +199,10 @@ describe('a hosted process that runs only while it is used', () => {
   test('places that cannot be read are none at all', () => {
     for (const text of [undefined, '', '{', 'null', '{"plugin":"projects"}'])
       expect(decodePlaces(text)).toBeUndefined();
+  });
+
+  test('a process that reads named folders has no ferret’s work folder', () => {
+    expect(noWorkFolders()).toBeUndefined();
   });
 
   test('a call that comes while it is just ending waits for the next one', async () => {

@@ -35,6 +35,9 @@ export function mayRead(manifest: Pick<Manifest, 'permissions'>): boolean {
   );
 }
 
+/** A process that reads named folders has no ferret's work folder: its `roots` hold `imports` alone, so nobody asks for one. */
+export const noWorkFolders = (): undefined => undefined;
+
 export const encodePlaces = (places: ReadingPlaces): string => JSON.stringify(places);
 
 /** The places the daemon named, or nothing: a process that was told none, or cannot read them, reads no folder at all. */
