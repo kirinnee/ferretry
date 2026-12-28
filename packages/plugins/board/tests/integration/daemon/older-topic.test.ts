@@ -14,6 +14,8 @@ const WISH = 'Tell me when a new fruit is there.';
 const TOPICS = [
   { id: 'A20', title: 'Garden shop' },
   { id: 'A3', title: 'Garden' },
+  /** The project's own approvals topic, which is the Board's. */
+  { id: 'A50', title: 'Approvals' },
 ];
 
 const world = async () => {
@@ -25,10 +27,17 @@ const world = async () => {
       get: (target, name) => {
         const topic = (id: string) => TOPICS.find(each => each.id === id);
         if (name === 'find')
-          return async (query: { type?: string[] }) => {
+          return async (query: { type?: string[]; state?: string[] }) => {
             if (query.type?.includes('topic') !== true) return await target.find(query as never);
             if (state.down) throw new Error('asks is busy');
-            return { rows: TOPICS.map(each => ({ ...each, raisedBy: 'agent', raiser: 'f7' })), next: null };
+            if (JSON.stringify(query.state) !== '["open"]') throw new Error('only open topics may be asked for');
+            return {
+              rows: TOPICS.map(each => ({
+                ...{ raisedBy: each.id === 'A50' ? 'daemon' : 'agent', raiser: each.id === 'A50' ? 'board' : 'f7' },
+                ...each,
+              })),
+              next: null,
+            };
           };
         if (name === 'show')
           return async (id: string) =>
@@ -98,6 +107,16 @@ describe('a wish for a topic the ferret did not raise', () => {
     expect((await w.triage('A20')).status).toBe(400);
     await w.says('&F1 goes on #T20.');
     expect((await w.triage('A20')).status).toBe(200);
+  });
+
+  test('nobody puts a task on the Board’s own approvals topic by its name', async () => {
+    const w = await world();
+    await w.says('For the topic Approvals: Tell me when a new fruit is there.');
+    const answer = await w.triage('A50');
+    expect([answer.status, answer.body]).toEqual([
+      400,
+      expect.stringContaining('#T50 is not an open topic you can use'),
+    ]);
   });
 
   test('only a ferret names it: refused, though the same words stand in a message', async () => {

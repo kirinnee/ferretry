@@ -345,7 +345,7 @@ command, and nothing else ever is: a ferret starts, a task is made, a pull reque
 - **Its topic comes with the triage**: `fy task triage F12 … --topic T12` puts a top task that stands on no topic on one of the ferret's own open topics, judged as
   `fy task new --thread` is, never from one topic to another. What the owner said on that topic BEFORE is no word for this task ("just do it", a "Build it"): from
   before, only an item that names the task counts (`putOnTopicAt`). The same holds for a task that `fy topic move` puts on another topic.
-- **A wish for a topic that is there already** (`daemon/lib/work/named-topic.ts`, `daemon/adapters/named-topics.ts`): `--topic` takes a topic the ferret did not raise only when **the owner's own message names it**: by its number or by its whole title, with the word "topic" or a # beside it. The daemon reads
+- **A wish for a topic that is there already** (`daemon/lib/work/named-topic.ts`, `daemon/lib/work/named-topics-service.ts`): `--topic` takes a topic the ferret did not raise only when **the owner's own message names it**: by its number or by its whole title, with the word "topic" or a # beside it. The daemon reads
   that from the stored messages (`ConversationLedger.ownerFor`), never from the task's own text: the message the task was made from, one that names the task, and their answers on an item about it; and only when one of these names exactly ONE open topic of the task's project. In doubt it is a no, with its reason and the way on: triage without `--topic`, and ask in the item. What cannot be read just now is
   said as that ("run the same command again in a moment"), never as "no such topic". Being there lends the task nothing: until the owner's first yes to a plan of it the topic's "keep going on its own" reads as "ask" and an idea pinned there counts for nothing; a "Build it" or "just do it" on an item there counts only when the
   item names the task; its helpers start under the ferret that has the task, not under the topic's lead. It is no way round `fy topic move`: a task that has a topic, or stands under another task, keeps its place. The mark stands on the `topic-at` row (`topicNamed`); a move ends it, and from then on the word of the topic it was moved to counts. GAPs: a message with two wishes in it names the topic
@@ -2348,6 +2348,8 @@ You changed code this turn without a task. Create one (fy task new …) or recor
 - **Never a helper's or a round role's turn**: it has a lead, and a message about it would reach that lead, about work it did not do.
 - **An open lane** is any lane whose category is not `closed`, on a task that is not dropped. A focus task that is
   gone counts as none.
+- **The work of a task that just ended is work of a task**: nothing is said when the focus task was set to done in this very turn, or when the turn
+  only commits, pushes or opens the pull request of what a finished one made. A new edit after its end is work without a task.
 - **At most once an hour per session.** The send id carries the hour, so a turn end seen twice is one message.
 - **A turn the check started is never checked**, so answering it cannot loop.
 - **When in doubt it says nothing**: a transcript, session or task it cannot read sends no message.
