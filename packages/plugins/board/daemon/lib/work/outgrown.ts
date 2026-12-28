@@ -9,7 +9,13 @@
  *
  * Pure and total: no store, no clock. The service is `outgrown-service.ts`.
  */
-import { formatTaskRef, MAX_TASK_NOTE_LENGTH, type Task, type TriageRecord } from '../../../contract/index.ts';
+import {
+  formatTaskRef,
+  MAX_TASK_NOTE_LENGTH,
+  type Task,
+  type TaskEvent,
+  type TriageRecord,
+} from '../../../contract/index.ts';
 import { isTestPath, type NeverTiny, pathTouches, type Touched } from './never-small.ts';
 import { type ChangedFile, named, plural, type RealChange } from './real-change.ts';
 
@@ -102,10 +108,12 @@ const TOUCHES_IT = (what: Touches): string =>
   what === 'deleting something' ? 'it deletes whole files' : `it touches ${what}`;
 const ASKED = 'asked its ferret whether it is still tiny: ';
 const UNCOUNTED = 'whether it is still tiny was not asked, for its change was not counted: ';
+const isLine = (event: TaskEvent, begins: readonly string[]): boolean =>
+  event.type === 'note' && event.actor.kind === 'daemon' && begins.some(each => event.text.startsWith(each));
 const hasLine = ({ history }: Pick<Task, 'history'>, begins: readonly string[]): boolean =>
-  history.some(
-    event => event.type === 'note' && event.actor.kind === 'daemon' && begins.some(each => event.text.startsWith(each)),
-  );
+  history.some(event => isLine(event, begins));
+/** The Board's question to its ferret, as it stands in the story. */
+export const isAskedLine = (event: TaskEvent): boolean => isLine(event, [ASKED]);
 export const askedNote = (size: Size): string =>
   `${ASKED}${inNumbers(size)} without tests (${named(size.files.map(file => file.path))})${size.touches === undefined ? '' : `; ${TOUCHES_IT(size.touches.what)}`}`.slice(
     0,

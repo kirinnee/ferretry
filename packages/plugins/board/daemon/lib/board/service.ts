@@ -50,6 +50,7 @@ import {
 import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
 import { doneWithWords } from '../work/answer-rules.ts';
 import { isQuick } from '../work/quick-path.ts';
+import { backAtWork } from '../work/slot-wait.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
 import { requireHandable } from './hand-over-rules.ts';
@@ -90,6 +91,7 @@ import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
 import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneNote } from './signal-done.ts';
 import { isHeldReady, shown } from './held-ready.ts';
+import { isOnlyNoted } from './missed-done.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
 import { linkThread, requireThread } from '../work/threads.ts';
 import type { ReviewMarks } from '../work/review-marks.ts';
@@ -672,6 +674,8 @@ export class BoardService {
     message: string | undefined,
     /** Its ferret has to answer something first (`outgrown.ts`): the done is noted, and moves nothing. */
     asked = false,
+    /** A done the board missed (`missed-done.ts`): written only while this says so of the task as it is stored now. */
+    still?: (task: Task) => boolean,
   ): Promise<SignalDoneOutcome | null> {
     const machineId = this.requireMachine();
     const focus = await this.ports.focus.focusOf(ferret);
@@ -686,9 +690,16 @@ export class BoardService {
         before = current;
         // A question was answered: a task held ready for work that never came is no task, so nothing is said of it.
         if (current === undefined || isHeldReady(current)) return { task: null, result: null };
+        if (still !== undefined && !still(current)) return { task: null, result: null };
         await refuseArchived(this.ports.archived, current.projectId);
-        const context = await this.context(current, caller);
-        const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
+        // Its own ferret says done while the planner lets it wait for a slot: every rule below judges it as the task at work that it is.
+        const task = effectiveAssignee(current) === ferret ? backAtWork(current) : current;
+        const context = await this.context(task, caller);
+        // The done of an older Board stands there already, as a note that moved nothing: it is not written twice.
+        const noted =
+          still !== undefined && isOnlyNoted(current, ferret)
+            ? task
+            : (applyAction(task, { action: 'note', text: doneNote(message) }, context).task as Task);
         // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
         // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
         const unseen = (await this.ports.unseen?.(noted)) === true;
