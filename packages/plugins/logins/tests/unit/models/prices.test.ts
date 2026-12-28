@@ -110,3 +110,15 @@ describe('modelPriceCatalogs: GPT-6 long-context prices', () => {
       should(price?.longContext?.output).be.above(price?.output ?? Infinity);
     });
 });
+
+describe('a name another maker writes the same way carries no price of the maker that listed it', () => {
+  it('should leave Novita’s DeepSeek model without a price, as OpenRouter writes the same name', () => {
+    // Act
+    const novita = modelPriceCatalogs(builtInModelCatalogs()).find(catalog => catalog.id === 'novita');
+    const ids = (novita?.claude?.models ?? []).map(model => model.id);
+
+    // Assert
+    should(ids).not.containEql('deepseek/deepseek-v4.1-flash-1214');
+    should(ids).containEql('moonshotai/kimi-k3.1-pro');
+  });
+});

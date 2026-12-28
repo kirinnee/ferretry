@@ -33,14 +33,7 @@ claude:
       context: 1048576
       reasoning: true
     - id: deepseek/deepseek-v4.1-flash-1214
-      price:
-        provider: deepseek
-        input: 0.3
-        output: 1.2
-        cacheRead: 0.006
-        cacheWrite: 0.3
-        source: https://api.novita.ai/openai/v1/models
-        verified: '2026-12-26'
+      noPrice: Another maker (OpenRouter) writes this name the same way, so a price read on Novita's list is not taken for it.
       label: DeepSeek V4.1 Flash 1214
       tier: balanced
       context: 1048576
