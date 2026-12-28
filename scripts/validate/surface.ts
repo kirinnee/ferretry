@@ -159,9 +159,10 @@ export interface Proof {
 }
 
 /** The findings, each one sentence: what is wrong and what to do. Pure. */
-/** A verb that goes takes its flags along: the line of the verb stands for every flag row under its words. */
+/** A verb that goes takes its flags along: the line of the verb stands for every flag row of exactly that verb (never of a longer verb that stays). */
 export const carriedByVerb = (removed: readonly Removed[], row: Row): boolean =>
-  row.kind === 'flag' && removed.some(line => line.kind === 'verb' && row.id.startsWith(`${line.id} `));
+  row.kind === 'flag' &&
+  removed.some(line => line.kind === 'verb' && row.id.slice(0, row.id.lastIndexOf(' ')) === line.id);
 
 /** Whether what a refusal printed holds what its line says: a sentence whole, or every typed word of a command (the refusal builds the command from what was typed, so only the words are asked for, never a placeholder). */
 export const printsLine = (printed: string, now: string): boolean => {

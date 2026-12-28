@@ -228,6 +228,7 @@ describe('a verb that goes takes its flags along, and a refusal built from what 
     expect(carriedByVerb(removed, flag('task loop --why'))).toBe(true);
     expect(carriedByVerb(removed, flag('task loopy --why'))).toBe(false);
     expect(carriedByVerb(removed, verb('task loop show'))).toBe(false);
+    expect(carriedByVerb(removed, flag('task loop show --why'))).toBe(false);
     const found = judge(
       [verb('task loop'), flag('task loop --why'), flag('task loop --said')],
       [],
