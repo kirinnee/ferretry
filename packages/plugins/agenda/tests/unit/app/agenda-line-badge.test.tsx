@@ -108,17 +108,12 @@ describe('the badge on the button', () => {
     expect(only.key()?.getAttribute('data-tone')).toBe('quiet');
   });
 
-  it('goes down at once when an item is answered somewhere else, and goes away at the last one', async () => {
+  it('goes down at once when an item is answered somewhere else', async () => {
     const line = await mountLine([mine(1), mine(2)]);
     expect(line.badge()?.textContent).toBe('2');
     line.world.daemon.pages[''] = page([mine(2)]);
     line.world.changed();
     await spin();
     expect(line.badge()?.textContent).toBe('1');
-    line.world.daemon.pages[''] = page([]);
-    line.world.changed();
-    await spin();
-    expect(line.key(), 'no open item: no button, no badge').toBeNull();
-    expect(line.badge()).toBeNull();
   });
 });

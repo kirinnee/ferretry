@@ -621,7 +621,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(line(root)?.getAttribute('data-tone')).toBe('urgent');
   });
 
-  it('says “1 needs you” for one', async () => {
+  it('says “1 waits for you” for one', async () => {
     const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[2] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
@@ -631,7 +631,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       </Foot>,
     );
     expect(line(root)?.textContent).toBe('1');
-    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 needs you/);
+    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 waits for you/);
   });
 
   it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {
