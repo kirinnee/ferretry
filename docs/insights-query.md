@@ -536,6 +536,9 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   and puts "~" before the sums that hold them (an old number may be too high, so "≥" would be untrue); Home's week says "still being
   counted"; `fy insights` prints the same line. The line and the "~" are gone once the last one is counted. Where some can never be
   counted again, the same line then says how many keep an older count, and the "~" stays while the period holds them.
+- **Questions that come together share one read.** A page over a full month asks once per day, all at once. The finished rows are made
+  once and handed to every question of the next 5 seconds; a write of the index, a kept row, a new price list or a new reason throws
+  them away at once. A caller with a narrowed view gets a list of its own, cut from the shared rows, which nobody changes.
 - **A price that leaves the list.** A stored cost is never replaced by less than it says because a price is missing. A row keeps the
   dollars it was counted at (one counted the old way stays whole, tokens and dollars) when a model of it has no price any more, or when the two
   price lists state different prices for it (`results[].keepsOldPrice`, `scope.keepsOldPrice`); a price that is corrected replaces it.

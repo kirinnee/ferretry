@@ -1,5 +1,5 @@
-import { type AnalyticsPricingRate, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
-import { analyticsCatalogAliasGroups, type AnalyticsPricingUnknownReason } from '../analytics/pricing.ts';
+import type { AnalyticsPricingRate } from '../../../contract/index.ts';
+import { type AnalyticsPricingUnknownReason, catalogIdentityOf, catalogRatesOf } from '../analytics/pricing.ts';
 
 /** One model request's figures as priced: `input` is UNCACHED input, cache reads and writes are counted apart. */
 export interface PricedCall {
@@ -77,8 +77,7 @@ function rateFor(
   at: number,
   catalog: readonly AnalyticsPricingRate[],
 ): AnalyticsPricingRate | undefined {
-  return catalog
-    .filter(entry => normalizeAnalyticsModelIdentity(entry.modelId)?.modelId === modelId)
+  return catalogRatesOf(catalog, modelId)
     .filter(
       entry =>
         Date.parse(entry.validFrom) <= at && (entry.validThrough === null || at <= Date.parse(entry.validThrough)),
@@ -122,7 +121,7 @@ export function callGapCode(why: string | undefined): AnalyticsPricingUnknownRea
  */
 export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRate[]): CallPrice {
   if (!Number.isFinite(call.at)) return { why: 'the request has no readable timestamp for price selection' };
-  const identity = normalizeAnalyticsModelIdentity(call.model, analyticsCatalogAliasGroups(catalog));
+  const identity = catalogIdentityOf(catalog, call.model);
   if (identity === null) return { why: 'the transcript names no model for this call' };
   const rate = rateFor(identity.modelId, call.at, catalog);
   if (rate === undefined) return { why: `no price for ${identity.modelId} in the rate catalog at that time` };
