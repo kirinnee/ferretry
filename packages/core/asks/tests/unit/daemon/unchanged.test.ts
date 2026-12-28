@@ -53,6 +53,31 @@ describe('still true', () => {
   it('a first write names nothing: no unchanged fields, no claim, no problem', () => {
     should(stillTrueProblem([], [], true)).be.undefined();
   });
+  it('takes both words for the recommendation: the compare’s and the item file’s', () => {
+    should(stillTrueProblem(['recommendation'], ['recommendation'], true)).be.undefined();
+    should(stillTrueProblem(['recommendation'], ['recommended'], true)).be.undefined();
+    should(stillTrueProblem(['recommendation', 'premise'], ['recommended'], true)).containEql('--still-true premise');
+  });
+  it('says which of the three it was and what to type: empty before, empty now, or changed', () => {
+    const was = { premise: 'Why', options: [{ label: 'A' }] };
+    const empty = stillTrueProblem([], ['context'], true, 'fy', 'A1', { stored: was, written: { premise: 'Why' } });
+    should(empty).containEql('context was empty before').and.containEql('take it out of --still-true');
+    const gone = stillTrueProblem([], ['options'], true, 'fy', 'A1', { stored: was, written: { premise: 'Why' } });
+    should(gone).containEql('options is empty in your file').and.containEql('write it');
+    const moved = stillTrueProblem([], ['options'], true, 'fy', 'A1', {
+      stored: was,
+      written: { premise: 'Why', options: [{ label: 'B' }] },
+    });
+    should(moved).containEql('options changed in your file').and.containEql('take it out of --still-true');
+    const tab = stillTrueProblem([], ['tab:plan'], true, 'fy', 'A1', {
+      stored: { tabs: [{ name: 'plan', body: 'a' }] },
+      written: { tabs: [{ name: 'plan', body: 'b' }] },
+    });
+    should(tab).containEql('tab:plan changed in your file');
+    should(tab).containEql('nothing is saved yet');
+    should(empty).containEql('nothing is saved yet');
+    should(gone).containEql('nothing is saved yet');
+  });
 });
 
 describe('asked again', () => {
