@@ -51,7 +51,7 @@ export class ScriptedModel {
   /** `messages`: what the ferret was told, oldest first. `called`: a tool call was already made in this turn. */
   async answer(messages: readonly string[], called: boolean): Promise<Reply> {
     const prompt = await this.#promptOf(messages);
-    const tag = /(LEAD|HELPER-\d)-GO/u.exec(prompt)?.[1] ?? '?';
+    const tag = /(LEAD-\d|LEAD|HELPER-\d)-GO/u.exec(prompt)?.[1] ?? '?';
     const latest = messages.at(-1) ?? '';
     const asked = latest.includes(QUESTION);
     // A request that follows a tool call of the same turn is that turn going on, not a new question or a new message.

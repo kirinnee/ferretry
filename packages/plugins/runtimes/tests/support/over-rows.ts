@@ -44,10 +44,11 @@ export function overRows(world: () => { readonly world: OverWorld; readonly lead
   });
 
   row('hands the lead the question of a helper that needs an answer, and fy send lets it go on', async () => {
-    const { world: w, lead } = world();
+    const { world: w } = world();
+    // A lead of its own: one lead may have four helpers, and the other rows use them.
+    const lead = await w.ferret('LEAD-6', 'say hi');
     w.model.modes.set('HELPER-6', 'asks');
     const id = await w.ferret('HELPER-6', 'say hi', lead);
-    const toldBefore = w.model.kindsOf('LEAD').length;
     const ended = await w.fy('wait', id).done(120_000);
     await w.endedWith(4, id, ended);
     expect(ended.err).toContain(NEEDS_LEAD);
@@ -55,7 +56,7 @@ export function overRows(world: () => { readonly world: OverWorld; readonly lead
     expect(w.model.kindsOf('HELPER-6')).toEqual(['first', 'question']);
     expect(await w.isRunning(id)).toBe(true);
     // Only the wait says it: nothing is typed to the lead.
-    expect(w.model.kindsOf('LEAD')).toHaveLength(toldBefore);
+    expect(w.model.kindsOf('LEAD-6')).toEqual(['first']);
     const sent = await w.fy('send', id, 'GO_ON with green').done(60_000);
     expect(sent.code, `${sent.out}\n${sent.err}`).toBe(0);
     await eventually(
