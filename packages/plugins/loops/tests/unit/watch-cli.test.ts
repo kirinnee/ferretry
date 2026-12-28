@@ -99,6 +99,15 @@ describe('fy watch start: the flags become one spec', () => {
 
   test('with no --wake it is the lead of the topic the task is on, and a sentence where there is none', async () => {
     const flags = { probe: 'command', target: 'make chaos', every: '600', rule: 'exit-nonzero' };
+    const tree = {
+      topic: { id: 'A7', title: 'The bench', state: 'open' },
+      top: [],
+      tasks: [],
+      lanes: {},
+      counts: { total: 0, open: 0, closed: 0 },
+      todo: [],
+      truncated: false,
+    };
     const start = async (task: object, topic: object = {}) => {
       const sent: { route: string; body: unknown }[] = [];
       const err: string[] = [];
@@ -106,7 +115,7 @@ describe('fy watch start: the flags become one spec', () => {
         call: async (route: string, init: { params: Record<string, string>; body?: unknown }) => {
           sent.push({ route: `${route} ${Object.values(init.params).join()}`, body: init.body });
           if (route === 'GET /v1/board/tasks/:taskId') return { task };
-          return route === 'GET /v1/topics/:id' ? topic : {};
+          return route === 'GET /v1/board/topics/:ask' ? { ...tree, topic: { ...tree.topic, ...topic } } : {};
         },
       } as unknown as PluginClient;
       const io: TerminalIo = { out: () => undefined, err: text => err.push(text), isTty: false };
@@ -119,7 +128,7 @@ describe('fy watch start: the flags become one spec', () => {
     const on = await start(task({ ferret: 'fy-lead', id: 'A7' }), { lead: 'fy-lead' });
     expect(on.sent.map(each => each.route)).toEqual([
       'GET /v1/board/tasks/:taskId F12',
-      'GET /v1/topics/:id A7',
+      'GET /v1/board/topics/:ask A7',
       'POST /v1/watches/:task F12',
     ]);
     expect(on.sent.at(-1)?.body).toMatchObject({ spec: { wake: 'fy-lead', window: 'forever' } });

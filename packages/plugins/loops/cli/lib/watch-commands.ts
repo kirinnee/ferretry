@@ -9,8 +9,7 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
-import { readTask } from '@ferretry/plugin-board/contract';
-import { z } from 'zod';
+import { readTask, readTopicTree } from '@ferretry/plugin-board/contract';
 import { LoopsEndpoints, type WatchRow } from '../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import { WATCH_APPROVAL_ON_AGENDA } from '../../contract/watch-approval.ts';
@@ -97,8 +96,7 @@ const topicLead = async (
   // A task that is not triaged yet holds the topic it was made for beside its Work block.
   const topic = task.effectiveTopic ?? task.topic;
   if (topic == null) return { why: `${taskId} is on no topic, so it has no lead: ${name}` };
-  const answer = await client.call('GET /v1/topics/:id', { params: { id: topic.id } });
-  const { lead } = z.object({ lead: z.string().optional() }).parse(answer);
+  const { lead } = readTopicTree(await client.call('GET /v1/board/topics/:ask', { params: { ask: topic.id } })).topic;
   return lead === undefined ? { why: `the topic of ${taskId} has no lead: ${name}` } : { lead };
 };
 
