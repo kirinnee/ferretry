@@ -1,8 +1,8 @@
 /**
  * A PAGE OF TEN DIAGRAMS COSTS ITS OPENING NOTHING: a block draws only when it comes near the screen, so none of them has started a
  * sandbox frame, a library fetch or a canvas when the page is first shown. Here every block is FAR from the screen (an observer that
- * reports nothing near), which is the page as it opens. The structural claim is asserted; the milliseconds are printed for the report
- * (a happy-dom number, not a browser's). The same page with its blocks near is the other half: they draw.
+ * reports nothing near), which is the page as it opens; the same page with its blocks near is the other half: they draw. The speed
+ * half is `tests/perf/app/hypermedia/page-blocks-opening.test.tsx`.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
@@ -61,17 +61,15 @@ const open = async (blocks: number, illustrations = true) => {
       <ProvidedProse text={page(blocks)} {...(illustrations ? { illustrations } : {})} />
     </ReferenceSurfaceProvider>,
   ) as ReactNode;
-  const started = performance.now();
   const mounted = await mount(tree as never);
   await interact(() => Promise.resolve());
   await interact(() => new Promise<void>(resolve => setTimeout(resolve, 50)));
-  return { ...mounted, ms: performance.now() - started };
+  return mounted;
 };
 
 describe('a page of blocks, opened with every block far from the screen', () => {
   it('starts no frame and draws no block at 0, 3 and 10 blocks, and prints the opening time', async () => {
     observing(false);
-    const rows: string[] = [];
     for (const [blocks, illustrations] of [
       [0, false],
       [3, false],
@@ -80,16 +78,12 @@ describe('a page of blocks, opened with every block far from the screen', () => 
       [3, true],
       [10, true],
     ] as const) {
-      const { container, unmount, ms } = await open(blocks, illustrations);
+      const { container, unmount } = await open(blocks, illustrations);
       expect(container.querySelectorAll('iframe').length).toBe(0);
       expect(container.querySelectorAll('canvas').length).toBe(0);
       expect(container.querySelectorAll('img[src^="data:image"]').length).toBe(0);
-      rows.push(
-        `${illustrations ? 'after ' : 'before'} ${String(blocks).padStart(2)} blocks: ${ms.toFixed(0)} ms, ${String(container.querySelectorAll('[data-fy-render-type]').length)} block shells, 0 frames`,
-      );
       await unmount();
     }
-    console.log(`page opening, blocks far:\n${rows.join('\n')}`);
   });
 
   it('draws the blocks once they are near (the other half of the claim)', async () => {
