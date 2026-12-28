@@ -139,6 +139,8 @@ export interface SpecApprovalDraft {
   readonly loopsOff?: true;
   /** The item of this same version that was taken back because the loop answer turned: this one takes its place. */
   readonly after?: string;
+  /** What became of a design the owner was asked about and never said yes to; absent when there was none. */
+  readonly design?: string;
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -196,6 +198,8 @@ export interface SpecEffects {
    * he is asked, as ever.
    */
   hisPress?(task: Task, ferret: string): Promise<HisPress | undefined>;
+  /** A design of this task the owner was asked about and never said yes to: the spec then always asks them. It rejects when that cannot be read. */
+  designUnsettled?(task: TaskId): Promise<{ readonly version: number; readonly words?: string } | undefined>;
 }
 
 /** The two things a write asks about the rounds: are they in use, and where could their CI checks run. */
@@ -250,6 +254,8 @@ type Decided = {
   readonly besidesNew: readonly { readonly code: string }[];
   readonly topic: AskRef | undefined;
   readonly autonomy: Autonomy | undefined;
+  /** What became of a design the owner never said yes to, for the item. */
+  readonly design?: string;
 };
 interface Context {
   readonly now: string;
@@ -999,8 +1005,8 @@ export class SpecService {
     throw new BoardError('forbidden', `only the lead of ${formatTaskRef(task)}, or the owner, approves its spec`);
   }
 
-  /** Who approves this spec, derived from the stored task, its topic and the spec text. Nothing here is the caller's claim. */
-  private async decide(task: Task, markdown: string): Promise<Decided> {
+  /** The topic of a task, the owner's word on it, and whether a task like this one comes to the owner whatever that word is. */
+  private async wordOf(task: Task) {
     const work = task.work as WorkBlock;
     const top = await this.topTask(task);
     const topic = top.work?.topic;
@@ -1021,7 +1027,85 @@ export class SpecService {
       whole?.work.spec?.approved?.via === 'owner' && deed !== undefined && neverTiny(whole)?.what === deed.what;
     const always = saidYes ? undefined : deed;
     const asks = always !== undefined || (topic !== undefined && isStandingTopic(topic));
-    const word = asks ? 'ask' : fields?.autonomy;
+    return { topic, fields, always, word: asks ? ('ask' as const) : fields?.autonomy };
+  }
+
+  /**
+   * Who says yes to a design (`DesignApprovals`): the spec's own rules and the same word of the topic. Its pages are read one after the other: a
+   * pinned suggestion on any of them makes the idea a mix, and one new decision on any of them brings the whole design to the owner.
+   */
+  async judgeDesign(
+    task: Task,
+    texts: AsyncIterable<string>,
+    newDecisions: boolean,
+  ): Promise<{ readonly approver: 'owner' | 'none'; readonly reasons: Decided['reasons'] }> {
+    const { fields, always, word } = await this.wordOf(task);
+    let idea = ideaOf(task, '', fields);
+    for await (const text of texts) if (idea === 'agent') idea = ideaOf(task, text, fields);
+    const result = whoApproves({
+      kind: task.work.kind,
+      subject: 'design',
+      idea,
+      autonomy: word ?? 'ask',
+      decisions: newDecisions ? ['new'] : [],
+      crossedBound: task.work.discovery?.outcome?.outcome === 'inconclusive',
+      steps: [],
+      riskTags: [...(task.work.triage?.risk.tags ?? [])],
+      boundStated: false,
+      mitigation: task.work.origin?.kind === 'mitigation',
+    });
+    return {
+      approver: result.approver === 'none' ? 'none' : 'owner',
+      reasons: result.reasons.map(({ code, text }) =>
+        code !== 'topic-asks'
+          ? { code, text }
+          : {
+              code,
+              text:
+                always === undefined
+                  ? 'nobody said that this topic may go on by itself: a ferret’s design comes to the owner'
+                  : `it is about ${always.what}: such a task always comes to the owner`,
+            },
+      ),
+    };
+  }
+
+  /** The topic a question about the task stands on; the project's standing one when it has none. `none`: none could be made. */
+  async topicFor(task: Task, caller: BoardCaller): Promise<{ readonly topic: AskRef | undefined } | 'none'> {
+    const { topic } = await this.wordOf(task);
+    if (topic !== undefined || this.topics.off()) return { topic };
+    if (!(await this.putOnStandingTopic(task, caller))) return 'none';
+    const placed = await this.wordOf((await this.ports.store.get(task.id)) ?? task);
+    return placed.topic === undefined ? 'none' : { topic: placed.topic };
+  }
+
+  /** Why the spec asks the owner whatever its own text says: a design they never said yes to. Designs that cannot be read ask too. */
+  private async unsettledDesign(task: TaskId): Promise<{ readonly reason: string; readonly item: string } | undefined> {
+    try {
+      const design = await this.effects.designUnsettled?.(task);
+      if (design === undefined) return undefined;
+      const said =
+        design.words === undefined
+          ? 'You have not said yes to the design of this task.'
+          : `The design of this task was taken back before you said yes to it: ${design.words}`;
+      return {
+        reason: `the owner never said yes to its design (version ${String(design.version)})`,
+        item: said,
+      };
+    } catch {
+      return {
+        reason:
+          'the designs on this computer cannot be read, so nobody knows whether the owner said yes to one of this task',
+        item: 'The designs on this computer cannot be read just now, so this plan is shown to you.',
+      };
+    }
+  }
+
+  /** Who approves this spec, derived from the stored task, its topic and the spec text. Nothing here is the caller's claim. */
+  private async decide(task: Task, markdown: string): Promise<Decided> {
+    const work = task.work as WorkBlock;
+    const { topic, fields, always, word } = await this.wordOf(task);
+    const unsettled = await this.unsettledDesign(task.id);
     const input = approvalInputOf(
       {
         kind: work.kind,
@@ -1051,7 +1135,16 @@ export class SpecService {
             ? { ...reason, text: TINY_PLAN_TAKEN }
             : reason,
     );
-    return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
+    if (unsettled === undefined) return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
+    const asked = { code: 'design-unsettled', text: unsettled.reason };
+    return {
+      approver: 'owner',
+      reasons: [asked, ...(result.approver === 'owner' ? reasons : [])].slice(0, 8),
+      besidesNew: [asked, ...besidesNew],
+      topic,
+      autonomy: word,
+      design: unsettled.item,
+    };
   }
 
   /**
@@ -1195,6 +1288,7 @@ export class SpecService {
           ...this.loopsOff(),
           ...(again === undefined ? {} : { after: again.after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
+          ...(decided.design === undefined ? {} : { design: decided.design }),
         });
         return true;
       }

@@ -59,7 +59,7 @@ export interface ComposerQuotaProps {
 }
 
 /**
- * THE THREE RINGS of the composer's row: 5 hours, week, context (`RingsGroup` draws them and the one sheet).
+ * THE RINGS of the composer's row: `5h 3%`, `1w 68%`, and context only while a live number for it exists (`RingsGroup` draws them and the one sheet).
  *
  * The two windows come from the quota the usage store resolved, the very numbers Settings and Logins show: this
  * reads nothing. A window with no number is an EMPTY ring and the word "unknown", never 0. A login that needs the
@@ -77,15 +77,15 @@ export function ComposerQuota({ quota, pending = false, login, now = Date.now() 
   const windows: RingSpec[] = [
     {
       key: '5h',
-      word: '5 h',
+      word: '5h',
       short: '5h',
       percent: known(five) ? five : undefined,
       free: ringFreeWords(quota?.fiveHourResetAt, now),
     },
     {
       key: 'week',
-      word: 'week',
-      short: 'wk',
+      word: '1w',
+      short: '1w',
       percent: known(week) ? week : undefined,
       free: ringFreeWords(quota?.weeklyResetAt, now),
     },

@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { prefetchImageViewer } from '../image-viewer-piece.ts';
 import { formatAttachmentSize } from './attachments.ts';
 import type { PendingAttachment } from './pending-attachments.tsx';
+import { plainName } from '../../contract/stored-file-names.ts';
 
 /**
  * The pictures of the draft as the viewer shows them. A picture waiting in the draft may be tapped next, so the viewer it opens in is
@@ -16,7 +17,7 @@ export function useViewerImages(entries: readonly PendingAttachment[]): readonly
             key: entry.localId,
             src: entry.objectUrl,
             failed: false,
-            alt: entry.file.name,
+            alt: plainName(entry.file.name),
             filename: entry.file.name,
             meta: formatAttachmentSize(entry.size ?? entry.file.size),
           },

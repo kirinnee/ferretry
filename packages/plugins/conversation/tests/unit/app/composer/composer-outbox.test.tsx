@@ -241,7 +241,7 @@ describe('the composer with a device outbox', () => {
       expect(uploads).toBe(0);
       const [entry] = store.outbox.snapshot();
       expect(entry?.message).toBe('here it is');
-      expect(entry?.files.map(file => file.name)).toEqual(['shot.png']);
+      expect(entry?.files.map(file => file.name)).toEqual(['picture-1-shot.png']);
     } finally {
       if (online === undefined) Reflect.deleteProperty(globalThis.navigator, 'onLine');
       else Object.defineProperty(globalThis.navigator, 'onLine', online);
