@@ -108,6 +108,8 @@ export interface ItemPartsProps {
   readonly daemon: string;
   /** The first tab, "Now": what the ferret says, the question last with its answers. Absent: the row holds the pages alone. */
   readonly children?: ReactNode;
+  /** Stands under what "Now" says. It makes no "Now" by itself, and may come and go: what is typed above it stays. */
+  readonly underNow?: ReactNode;
   /** The steps of a to-do: the tab "To do", right after the first. */
   readonly todo?: ReactNode;
   /** Whose item it is: where a task's document leads to its task. */
@@ -406,6 +408,7 @@ export function ItemParts({
   read,
   daemon,
   children,
+  underNow,
   todo,
   ferret,
   overPlan,
@@ -471,9 +474,15 @@ export function ItemParts({
   const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
   const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
   const has = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
+  const now = (
+    <>
+      {children}
+      {underNow}
+    </>
+  );
   /** The parts the page hands in, which stay mounted and stand before the pages. */
   const parts = [
-    { id: NOW_TAB, title: 'Now', node: children },
+    { id: NOW_TAB, title: 'Now', node: has(children) ? now : null },
     { id: TODO_TAB, title: todoLeft === 0 ? 'To do' : `To do ${String(todoLeft)}`, node: todo },
   ].filter(each => has(each.node));
   // What stood open first stays open: a document that is heard of a moment later takes nobody off the page they read.

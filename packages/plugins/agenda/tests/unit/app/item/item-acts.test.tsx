@@ -417,6 +417,14 @@ describe('several acts: each in its own tab', () => {
     expect(page.find('[data-answer="red"]')).not.toBeNull();
     expect(page.find('[data-acts-to-list]')).not.toBeNull();
   });
+  it('what stands in "Now" stays the very same when the last one is approved, so nothing typed there is lost', async () => {
+    const page = await open(['F1'], [act('F1')], { action: CHOICE });
+    const words = page.find('[data-item-pane="item:now"]')?.firstElementChild;
+    expect(words).not.toBeNull();
+    await page.becomes([act('F1', ended('yes'))]);
+    expect(page.find('[data-acts-to-list]')).toBeNull();
+    expect(page.find('[data-item-pane="item:now"]')?.firstElementChild).toBe(words as never);
+  });
 });
 
 it('a question that rests and stands alone has no Approve: its page says why and gives the button back', async () => {
