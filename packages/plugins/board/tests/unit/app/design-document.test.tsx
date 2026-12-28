@@ -125,6 +125,7 @@ const world = (now: World['now'], texts: readonly string[]): World => {
           parts.push(text);
           if (own.hold) await new Promise<void>(resolve => waiting.push(resolve));
           if (own.broken.has(text)) throw new Error('the page is damaged');
+          if (text.startsWith('png:')) return { kind: 'picture', type: 'png', base64: btoa(text) };
           return { kind: 'page', text };
         },
         readDesignPage: async (_daemon, _id, page, wanted) => {
@@ -247,10 +248,35 @@ describe('a task’s design', () => {
     w.now = good;
     await press(must(button('Try again'), 'try again'));
     expect(document.querySelector('[data-design-unsure]')).toBeNull();
-    expect(seen.at(-1)).toEqual(whole);
     await interact(() => clock.advance(APPROVE_SETTLE_MS));
+    expect(seen.at(-1)).toEqual(whole);
     await press(must(button('Approve version 1'), 'the yes'));
     expect(w.approved).toEqual([1]);
+  });
+
+  it('fetches the pictures of the open page alone, and holds the yes for one that could not be read, by its name', async () => {
+    const bed = { path: 'pictures/bed.png', sha: sha('png:bed'), bytes: 4, type: 'png' as const };
+    const later = { path: 'pictures/later.png', sha: sha('png:later'), bytes: 4, type: 'png' as const };
+    const one = '![A bed](pictures/bed.png)';
+    const two = '![Later](pictures/later.png)';
+    const w = world(design(1, { a: one, b: two }, { pictures: [bed, later] }), [one, two, 'png:bed', 'png:later']);
+    w.broken.add('png:bed');
+    await show(w);
+    expect(w.parts.filter(part => part.startsWith('png:'))).toEqual(['png:bed']);
+    const yes = () => must(button('Approve version 1'), 'the yes') as HTMLButtonElement;
+    expect(yes().disabled).toBe(true);
+    expect(find('[data-approve-held]').textContent).toContain('The picture “pictures/bed.png” could not be read');
+    w.broken.clear();
+    await press(must(find('[data-approve-held] button'), 'try again'));
+    await interact(() => find('img').dispatchEvent(new Event('load')));
+    await settle();
+    expect(document.querySelector('[data-approve-held]')).toBeNull();
+    // A second tap on Try again says no yes either.
+    expect(yes().disabled).toBe(true);
+    await interact(() => clock.advance(APPROVE_SETTLE_MS));
+    expect(yes().disabled).toBe(false);
+    // The other page was never opened: it holds nothing, and its picture was not asked for.
+    expect(w.parts.filter(part => part.startsWith('png:'))).toEqual(['png:bed', 'png:bed']);
   });
 
   it('announces a newer version and never swaps it in; its pages come only when it is asked for, and its yes a moment later', async () => {
@@ -388,11 +414,13 @@ describe('a task’s design', () => {
     // Between two pages the look before says nothing about the one after.
     const before = seen.length;
     await press(find('[data-step="Next"]'));
-    expect(seen.slice(before).map(each => each?.whole)).toEqual([false, true]);
+    // The item hears of the new page only once it has stood there for a moment: its buttons may have moved under the finger.
+    expect(seen.slice(before).map(each => each?.whole)).toEqual([false]);
     expect(find('[data-read-count]').textContent).toBe('You have read 0 of 2 pages.');
     await press(yes(3));
     expect(w.approved).toEqual([]);
     await interact(() => clock.advance(APPROVE_SETTLE_MS));
+    expect(seen.at(-1)?.whole).toBe(true);
     await press(yes(3));
     expect(w.approved).toEqual([3]);
   });

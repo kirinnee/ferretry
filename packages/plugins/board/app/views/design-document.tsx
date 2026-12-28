@@ -25,6 +25,7 @@ import {
 import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
 import { useStill } from '../hooks/use-still.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
+import { usePagePictures } from '../hooks/use-page-pictures.ts';
 import { usePageReads } from '../hooks/use-page-reads.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
@@ -193,6 +194,7 @@ function DesignReading({
 }): ReactNode {
   const place = useDocPlace(inAddress);
   const { pages, retry } = useDesignPages(store, machine, design, place.page);
+  const pictures = usePagePictures(store, machine, design);
   const found = useMemo(() => discoveryText(task), [task]);
   // It opens on the first page of the design: what was found stands before it in the list. An address that names no page of it opens there too.
   const first = pages[0]?.id ?? FOUND_PAGE;
@@ -259,11 +261,19 @@ function DesignReading({
   const canApprove = design.canApprove && settled && now.version === version && missing.length === 0;
   // The yes waits for the look at the page on screen, and the look is for that page in this version: none is left over from the page before.
   const [looked, setLooked] = useState<PageShown | null>(null);
-  const stands = looked?.whole === true && looked.page === open && looked.version === version;
+  const atHand = looked !== null && looked.page === open && looked.version === version ? looked : null;
+  const stands = atHand?.whole === true;
+  const lost = atHand?.missing ?? [];
   // The one rule for this view's own yes and for an item's: the page on screen stands there whole, every page is here and could be read, and the
   // design itself could be read just now.
   const known = unsure === null;
-  const whole = known && stands && missing.length === 0 && coming === 0;
+  // A second tap meant for "Next page" or "Try again" never says the yes, here or in an item, whose buttons move when a short page follows a long
+  // one: it takes a press only once this view has stood still for a moment.
+  const still = useStill(
+    `${open} ${String(version)} ${String(missing.length)} ${String(lost.length)} ${String(known)}`,
+    APPROVE_SETTLE_MS,
+  );
+  const whole = known && stands && still && missing.length === 0 && coming === 0;
   const tell = useRef(onDesign);
   tell.current = onDesign;
   useEffect(() => {
@@ -297,23 +307,23 @@ function DesignReading({
   };
   const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
   const mine = approve === 'here';
-  // A second tap meant for "Next page" or "Try again" never says the yes: it takes a press only once the foot has stood still for a moment.
-  const still = useStill(`${open} ${String(version)} ${String(missing.length)} ${String(known)}`, APPROVE_SETTLE_MS);
   const button =
     !mine || !design.canApprove || now.version !== version || missing.length > 0 ? null : settled ? (
-      <ApproveSpec onApprove={say} version={version} waits={!whole || !still} />
+      <ApproveSpec onApprove={say} version={version} waits={!whole} />
     ) : (
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
   // Said beside the yes, whoever draws its button. How much was read never holds the yes back; a page that could not be read does.
-  const counted = design.state === 'waits' && (missing.length > 0 || pages.length > 1);
+  const counted = design.state === 'waits' && (missing.length > 0 || lost.length > 0 || pages.length > 1);
   const count = (go: (page: string) => void): ReactNode =>
     !counted ? null : missing.length > 0 ? (
       <PagesMissing onRetry={retry} pages={missing} />
+    ) : lost.length > 0 ? (
+      <PagesMissing onRetry={pictures.retry} pages={lost.map(path => ({ id: path, title: path }))} what="picture" />
     ) : (
       <>
         <ReadCount onOpen={go} total={pages.length} unread={unread} />
-        {coming === 0 ? null : <PagesComing />}
+        {coming === 0 && stands ? null : <PagesComing here={coming === 0} key={coming === 0 ? open : ''} />}
       </>
     );
   // The yes, or what holds it, stays in sight while this view's reader reads. Where a later version counts, the line that says so stays there instead.
@@ -368,6 +378,7 @@ function DesignReading({
         onEnd={onEnd}
         onShown={setLooked}
         pageHref={href}
+        pictures={pictures}
         pages={all}
         state={design.state === 'approved' ? 'approved' : design.state === 'waits' ? 'waits' : 'draft'}
         stateText={mine || design.state !== 'waits' ? designWords(design) : undefined}
