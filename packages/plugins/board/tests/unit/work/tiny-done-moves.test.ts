@@ -34,6 +34,13 @@ describe('a tiny task whose result he has', () => {
       ['done', 'the owner has the result'],
     ]);
   });
+  it('should end just so while it waits for a slot', async () => {
+    const task = tiny();
+    const { store, board } = workWorld([{ ...task, work: { ...task.work, stage: 'stalled', resumeTo: 'work' } }]);
+    await board.resultTold('F2');
+    expect(staged(store.cards.get('F2')).map(([to]) => to)).toEqual(['built', 'done']);
+    expect(store.cards.get('F2')?.work.resumeTo).toBeUndefined();
+  });
   it('should wait for its open pull request, with the done kept on it', async () => {
     const task = tiny();
     const { store, board } = workWorld([{ ...task, links: { ...task.links, prs: [openPr] } }]);

@@ -183,11 +183,11 @@ export const mergedAll = (task: Pick<Task, 'links' | 'work' | 'history'>): boole
 
 /**
  * Whether the task stands where a green merge could build it: a `make` task at `work` whose pull requests are all merged
- * and green. It says nothing of the spec (a summary carries no text), so the watcher asks it of a task it holds without one
+ * and green, also while it waits for a slot there: what is merged needs no ferret any more. It says nothing of the spec (a summary carries no text), so the watcher asks it of a task it holds without one
  * and leaves the rest to the write.
  */
 export const mayBeBuiltByMerge = (task: Task): boolean =>
-  task.work?.kind === 'make' && task.work.stage === 'work' && mergedGreen(task);
+  task.work?.kind === 'make' && backAtWork(task).work.stage === 'work' && mergedGreen(task);
 
 /** Whether a PR event may move the task: a make task a green merge builds, or a quick task whose recorded done a PR event now finishes. */
 export const mayMoveByPr = (task: Task): boolean => mayBeBuiltByMerge(task) || quickDoneOwed(task);
@@ -230,9 +230,10 @@ export const githubMoved = async (
   const reason = quick
     ? 'every pull request is merged with green checks'
     : 'every pull request is merged with green checks, and the spec asks for no more';
-  const change = stagedWork(current, { stage: 'built', reason }, context.now, await waiting(current));
+  const owed = backAtWork(current);
+  const change = stagedWork(owed, { stage: 'built', reason }, context.now, await waiting(owed));
   if (!change.ok) return applied;
-  const moved = { ...current, work: change.value.work };
+  const moved = { ...owed, work: change.value.work };
   const lane = workLaneOfTask(moved) ?? 'doing';
   const built = withEvent(
     { ...moved, laneId: lane },

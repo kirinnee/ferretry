@@ -67,8 +67,7 @@ export class OutgrownService {
   /** A ferret says done of a task it was asked about before: what it reads when that is only its answer and ends nothing yet. `undefined`: the done goes through. Never rejects. */
   async heard(id: TaskId): Promise<StillTiny | undefined> {
     try {
-      const read = await this.ports.get(id);
-      const task = read === undefined ? undefined : backAtWork(read);
+      const task = await this.ports.get(id);
       if (task === undefined || !endsByItself(task) || !wasAsked(task)) return undefined;
       const held = await this.ports.loose(task, await this.ports.count(task));
       if (held === undefined) return undefined;

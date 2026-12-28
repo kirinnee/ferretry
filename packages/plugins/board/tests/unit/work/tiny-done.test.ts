@@ -46,6 +46,8 @@ const UNCOMMITTED = read({ commits: [], uncommitted: ['src/ago.js'] });
 describe('which task ends by itself', () => {
   it('should be his own tiny ask at work, and no other', () => {
     should(endsByItself(task())).be.true();
+    should(endsByItself(task({ stage: 'stalled', resumeTo: 'work' }))).be.true();
+    should(endsByItself(task({ stage: 'stalled', resumeTo: 'spec' }))).be.false();
     should(endsByItself(task({ triage: triage({ size: 'small' }) }))).be.false();
     should(endsByItself(task({ triage: triage({ size: 'tiny' }) }))).be.false();
     should(endsByItself(task({ stage: 'built' }))).be.false();
