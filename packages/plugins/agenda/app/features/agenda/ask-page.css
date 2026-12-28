@@ -36,7 +36,8 @@
 .fy-ask-head {
   position: sticky;
   top: 0;
-  z-index: 1;
+  /* Over all that sticks in a document of the item (its row of pages, its foot): the X is always free. */
+  z-index: 3;
   display: flex;
   flex: none;
   align-items: center;
