@@ -103,6 +103,7 @@ import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { AnswerService } from './lib/work/answer-service.ts';
 import { isLineEntry } from './adapters/line-asks.ts';
+import { type DayLimitWiring, dayLimitWiring } from './day-limit-wiring.ts';
 import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { designStoreOf, designWiring } from './design-wiring.ts';
@@ -157,6 +158,8 @@ export interface BoardWiringNeeds {
   readonly workOn?: (ferret: string) => Promise<boolean>;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
+  /** The IANA zone the owner's day is read in. */
+  readonly zone: string;
   /** Whether rounds are in use (Loops is on): a make spec the rounds cannot read is then refused when it is written. Absent: off. */
   readonly rounds?: import('./lib/work/spec-service.ts').SpecRounds;
 }
@@ -183,6 +186,7 @@ export interface BoardWorld {
   readonly designComments: ReturnType<typeof designWiring>['comments'];
   /** What the owner decided while a task's ferret was stopped. */
   readonly leadLines: Pick<LeadLinesWiring, 'look'>;
+  readonly dayLimit: DayLimitWiring;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
@@ -556,6 +560,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     send: tellFerret,
     warn: diagnostics.warn,
   });
+  // A day limit nobody can check, because a ferret has no known price: the day's one question and his answer to it.
+  const dayLimit = dayLimitWiring({
+    ...{ kernel, asks, names, zone: needs.zone, warn: diagnostics.warn },
+    kick: () => needs.onChanged?.(),
+  });
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
 
@@ -821,7 +830,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
     // A spec's yes or a topic's word (E3'), or work no review can run for: its own entries, answered by its own service.
-    for (const part of [specs, designs, unreviewed, builtFirst]) {
+    for (const part of [specs, designs, unreviewed, builtFirst, dayLimit]) {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
@@ -913,6 +922,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     designs: designs.service,
     designComments: designs.comments,
     leadLines,
+    dayLimit,
     outcomes,
     find,
     counts,

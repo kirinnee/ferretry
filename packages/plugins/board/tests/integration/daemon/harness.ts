@@ -61,6 +61,11 @@ export const boot = async (
     through?: (view: AsksApiV2) => AsksApiV2;
     /** The REAL Ferrets half (and the plugins and fakes it needs) in place of the fake: its routes, its lineage, its hooks. */
     realFerrets?: { readonly plugins: readonly never[]; readonly fakes: Record<string, unknown> };
+    /** The settings files of the machine, by name; the shipped defaults when omitted. */
+    config?: Readonly<Record<string, unknown>>;
+    clock?: Parameters<typeof testHost>[0]['clock'];
+    /** The card database of an earlier boot: the daemon starts again over what is stored. */
+    cards?: ReturnType<typeof boardTestDb>;
   } = {},
 ) => {
   const asks = options.store ?? new StubAsksV2Store();
@@ -73,7 +78,8 @@ export const boot = async (
   // The jobs the half registers, so a test can run one with a signal of its own.
   const jobs = new Map<string, TakenJob>();
   // The cards are in a sqlite file on a worker thread, which the test host does not start: give it real ones.
-  const { workers: realWorkers, store, db } = boardTestDb();
+  const cards = options.cards ?? boardTestDb();
+  const { workers: realWorkers, store, db } = cards;
   // A test can make the card database refuse a write (the disk is full): the worker answers a typed failure, as a real one would.
   let refuse: ((mutation: string) => boolean) | null = null;
   // A test can make the card database go away right AFTER a write committed: the write is stored, what follows it fails.
@@ -153,6 +159,8 @@ export const boot = async (
     fakes: { asks: boardView, ...(options.realFerrets === undefined ? { ferrets } : options.realFerrets.fakes) },
     gate,
     ...(options.uses === undefined ? {} : { uses: options.uses }),
+    ...(options.config === undefined ? {} : { config: options.config }),
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
     ...(options.ownerHome === undefined ? {} : { ownerHome: options.ownerHome }),
     ...(options.directories === undefined ? {} : { directories: options.directories }),
@@ -221,6 +229,7 @@ export const boot = async (
     board: () => (taken.half as unknown as { provides: { board: BoardApi } }).provides.board,
     store,
     db,
+    cards,
     refuseWrites,
     failReadsAfterNextCommit,
     restoreReads,

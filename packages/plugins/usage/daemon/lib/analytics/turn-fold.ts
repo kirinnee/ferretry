@@ -25,6 +25,8 @@ type AnalyticsSessionUsageFold =
   | {
       readonly kind: 'usage';
       readonly usage: AnalyticsSessionUsage;
+      /** Beside `floor`: every token is there and only the price of some is in doubt. Absent: tokens may be missing too. */
+      readonly wholeTokens?: true;
       /** The figures are a floor: a read to its end whose tokens or dollars are "at least" (the row is stamped so). */
       readonly floor?: true;
       /** The floor was made at a record that was not whole: the session is read again a few times. */
