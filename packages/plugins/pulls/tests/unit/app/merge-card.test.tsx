@@ -45,6 +45,13 @@ const card = (over: Partial<MergeCard> = {}): MergeCard => ({
   ...over,
 });
 
+interface Act {
+  readonly label: string;
+  readonly held: boolean;
+  readonly note?: string;
+  readonly press: () => void;
+}
+
 interface Sent {
   readonly body: Record<string, unknown>;
   readonly route: string;
@@ -71,6 +78,7 @@ async function open(
     repo?: string;
     copies?: number;
     onStands?: (stands: boolean, tells: boolean) => void;
+    onAct?: (act: Act | undefined) => void;
     authority?: Authority;
   } = {},
 ) {
@@ -111,6 +119,7 @@ async function open(
     repo: options.repo ?? 'octo/demo',
     number: 7,
     ...(options.onStands === undefined ? {} : { onStands: options.onStands }),
+    ...(options.onAct === undefined ? {} : { onAct: options.onAct }),
   };
   const cards = (
     <LinkPlaceProvider ferret="ferret-1">
@@ -351,6 +360,58 @@ describe('a merge card', () => {
     await interact(() => w.now.changed({ project: PROJECT }));
     await w.shows('could not read it again');
     expect(told).toEqual([true, false]);
+  });
+
+  describe('on a page that draws the button itself', () => {
+    const onPage = async (first: MergeCard, options: Parameters<typeof open>[1] = {}) => {
+      const acts: (Act | undefined)[] = [];
+      const w = await open(first, { ...options, onAct: act => acts.push(act) });
+      await w.shows('Sort the baskets');
+      return { ...w, acts, press: async () => await interact(() => acts.at(-1)?.press()) };
+    };
+
+    it('gives its act to the page, draws no button, and one press there merges what is shown', async () => {
+      const w = await onPage(card());
+      expect(w.root.querySelectorAll('button')).toHaveLength(0);
+      expect(w.acts.at(-1)).toMatchObject({ label: 'Merge', held: false });
+      // The page's button does not move with the box; what it would merge must have stood for half a second.
+      await w.press();
+      expect(w.sent).toEqual([]);
+      expect(w.acts.at(-1)?.note).toBe(TOO_SOON_WORDS);
+      await w.still();
+      const box = must(w.root.querySelector('[data-merge-card]')?.parentElement, 'the card');
+      box.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
+      await w.press();
+      expect(w.sent.map(each => each.body.sha)).toEqual([HEAD]);
+      await w.shows(CARD_WORDS.merged);
+      expect(w.acts.at(-1)).toBeUndefined();
+    });
+
+    it('a new commit under it turns the act into "Show the new version", which merges nothing', async () => {
+      const w = await onPage(card());
+      await w.still();
+      const old = w.acts.at(-1);
+      w.now.card = card({ headSha: 'c'.repeat(40) });
+      await interact(() => w.now.changed({ project: PROJECT }));
+      await w.shows(MOVED_WORDS);
+      expect(w.acts.at(-1)?.label).toBe('Show the new version');
+      // Also a press the page still holds from before does what stands there now.
+      await interact(() => old?.press());
+      expect(w.sent).toEqual([]);
+      expect(w.acts.at(-1)?.label).toBe('Merge');
+      await w.press();
+      expect(w.sent).toEqual([]);
+    });
+
+    it('what holds the merge holds the act and names it, and where nothing may be merged there is none', async () => {
+      const held = await onPage(card({ stand: 'checks-running', checks: { total: 14, failed: 0, waiting: 3 } }));
+      expect(held.acts.at(-1)).toMatchObject({ label: 'Checks running', held: true });
+      await held.still();
+      await held.press();
+      expect(held.sent).toEqual([]);
+      const refused = await onPage(card(), { authority: { kind: 'refused', refusal: 'device-not-granted' } });
+      expect(refused.acts.filter(each => each !== undefined)).toEqual([]);
+    });
   });
 
   it('with the switch on Never there is no Merge, only where to change it', async () => {

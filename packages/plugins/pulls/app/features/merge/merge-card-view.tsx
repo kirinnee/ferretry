@@ -57,6 +57,36 @@ function checksLine(checks: MergeCard['checks']): {
   return { words: total === 1 ? '1 check passed' : `All ${total} checks passed`, status: 'passed' };
 }
 
+/** The box's one button: what it says, what a press does, and whether something holds it. */
+export interface CardAct {
+  readonly does: 'merge' | 'look';
+  readonly label: string;
+  readonly held: boolean;
+}
+
+/** The one button the box offers as it stands, or none. */
+export function actOf({
+  card,
+  press,
+  refused,
+  rereading,
+}: {
+  readonly card: MergeCard;
+  readonly press: CardPress;
+  readonly refused: boolean;
+  readonly rereading: boolean;
+}): CardAct | undefined {
+  if (press.status === 'moved') return { does: 'look', label: 'Show the new version', held: false };
+  if (press.status === 'unknown') return { does: 'look', label: 'Look again', held: false };
+  if (card.stand === 'merged' || card.stand === 'closed' || card.stand === 'switched-off' || refused) return undefined;
+  const sending = press.status === 'sending';
+  return {
+    does: 'merge',
+    label: sending ? 'Merging…' : (HELD_BUTTON[card.stand] ?? (press.status === 'failed' ? 'Try again' : 'Merge')),
+    held: sending || rereading || card.stand !== 'ready',
+  };
+}
+
 export interface MergeCardViewProps {
   readonly card: MergeCard;
   readonly press: CardPress;
@@ -66,6 +96,8 @@ export interface MergeCardViewProps {
   readonly rereading?: boolean;
   /** The last press did not count: it came right after the box came up or moved. */
   readonly tooSoon?: boolean;
+  /** The page around it draws the button (`onAct`), so the box draws none. */
+  readonly actElsewhere?: boolean;
   readonly onMerge: () => void;
   readonly onLookAgain: () => void;
   /** The pull request's own page, at its files. */
@@ -90,6 +122,7 @@ export function MergeCardView({
   refused = false,
   rereading = false,
   tooSoon = false,
+  actElsewhere = false,
   onMerge,
   onLookAgain,
   to,
@@ -100,6 +133,7 @@ export function MergeCardView({
   const sending = press.status === 'sending';
   const over = card.stand === 'merged' || card.stand === 'closed';
   const held = HELD_BUTTON[card.stand];
+  const act = actElsewhere ? undefined : actOf({ card, press, refused, rereading });
   // GitHub holds no merge for them, so they are said and do not take the button away.
   const failedChecks = card.stand === 'ready' && (card.checks?.failed ?? 0) > 0;
   const warned = card.unreviewed === true || card.fork !== undefined || failedChecks;
@@ -166,21 +200,21 @@ export function MergeCardView({
         </span>
       ) : null}
       <span className="flex flex-wrap items-center gap-sm">
-        {press.status === 'moved' || press.status === 'unknown' ? (
+        {act === undefined ? null : act.does === 'look' ? (
           <Button className="min-h-control" onClick={onLookAgain}>
-            {press.status === 'moved' ? 'Show the new version' : 'Look again'}
+            {act.label}
           </Button>
-        ) : over || refused || card.stand === 'switched-off' ? null : (
+        ) : (
           <Button
             className="min-h-control"
             data-merge-card-button=""
-            disabled={sending || rereading || card.stand !== 'ready'}
+            disabled={act.held}
             onClick={onMerge}
             // A warning stands above it: the plain button, so the eye stops there first.
             variant={warned ? 'secondary' : 'primary'}
           >
             {sending ? <Spinner size={14} /> : <GitMerge aria-hidden="true" size={14} />}
-            {sending ? 'Merging…' : (held ?? (press.status === 'failed' ? 'Try again' : 'Merge'))}
+            {act.label}
           </Button>
         )}
         {to === undefined ? null : (
