@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Log } from '../../../contract/ports.ts';
 import { createMachineLoopMeter } from '../../../host/machine-loop.ts';
+import { shareFree } from '../../support/disk-space.ts';
 
 const log: Log = {
   child: () => log,
@@ -125,7 +126,10 @@ test('the port names a nearly full disk and low memory with how much is free', a
   let now = 0;
   const loop = createMachineLoopMeter({ nowMs: () => now, monoMs: () => now });
   const port = loop.port(
-    { pressure: () => ({ loadPerCpu: 0, freeMemoryRatio: 0.02, daemonRssBytes: 1 }), disk: async () => 0.03 },
+    {
+      pressure: () => ({ loadPerCpu: 0, freeMemoryRatio: 0.02, daemonRssBytes: 1 }),
+      disk: async () => shareFree(0.03),
+    },
     { observe: () => () => undefined },
     log,
   );

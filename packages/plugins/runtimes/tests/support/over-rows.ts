@@ -1,6 +1,6 @@
 /**
- * The five whole-way rows of "a helper's turn ended without done", the same for every harness (`over-without-done*.sit.test.ts`).
- * The first four run side by side, each with a helper of its own; the fifth restarts the daemon, so it runs alone, after them.
+ * The six whole-way rows of "a helper's turn ended without done", the same for every harness (`over-without-done*.sit.test.ts`).
+ * All but the fifth run side by side, each with a helper of its own; the fifth restarts the daemon, so it runs alone, after them.
  * Waiting times are the product's own (a 5 s settling time, a look every 2 to 10 s): nothing is made shorter for the test.
  *
  *   1. a helper answers and says no `done`: ONE question reaches the model, `fy wait` ends with 4 and prints the answer's words,
@@ -9,9 +9,11 @@
  *   3. a background command still runs: no question while it does; then one question.
  *   4. `fy send` after exit 4, a second `fy wait`: one NEW question, and not before the new turn ended.
  *   5. the daemon restarted between the question and its answer: no second question.
+ *   6. the helper needs its lead and answers with a question of its own: `fy wait` ends with 4 and prints it, the helper still runs, no
+ *      second question, nobody else is told; `fy send` lets it go on.
  */
 import { expect, test } from 'bun:test';
-import { BACKGROUND_SECONDS, eventually, type OverWorld } from './over-world.ts';
+import { BACKGROUND_SECONDS, eventually, NEEDS_LEAD, type OverWorld } from './over-world.ts';
 
 /** Nothing more is asked in this time: twice the 5 s after which an idle helper is asked. */
 const QUIET_MS = 10_000;
@@ -39,6 +41,29 @@ export function overRows(world: () => { readonly world: OverWorld; readonly lead
     const ended = await w.fy('wait', id).done(180_000);
     await w.endedWith(0, id, ended);
     expect(w.model.questionsOf('HELPER-2')).toBe(1);
+  });
+
+  row('hands the lead the question of a helper that needs an answer, and fy send lets it go on', async () => {
+    const { world: w } = world();
+    // A lead of its own: one lead may have four helpers, and the other rows use them.
+    const lead = await w.ferret('LEAD-6', 'say hi');
+    w.model.modes.set('HELPER-6', 'asks');
+    const id = await w.ferret('HELPER-6', 'say hi', lead);
+    const ended = await w.fy('wait', id).done(120_000);
+    await w.endedWith(4, id, ended);
+    expect(ended.err).toContain(NEEDS_LEAD);
+    await Bun.sleep(QUIET_MS);
+    expect(w.model.kindsOf('HELPER-6')).toEqual(['first', 'question']);
+    expect(await w.isRunning(id)).toBe(true);
+    // Only the wait says it: nothing is typed to the lead.
+    expect(w.model.kindsOf('LEAD-6')).toEqual(['first']);
+    const sent = await w.fy('send', id, 'GO_ON with green').done(60_000);
+    expect(sent.code, `${sent.out}\n${sent.err}`).toBe(0);
+    await eventually(
+      'the helper went on with the answer',
+      () => w.model.kindsOf('HELPER-6').includes('again'),
+      () => w.model.story(),
+    );
   });
 
   row('asks again after fy send, and only once the new turn has ended', async () => {

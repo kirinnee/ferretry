@@ -40,7 +40,7 @@ asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial
-board:board.sqlite#tasks.body	column	1	0	3361c5d5b70c41acf2fe43e6a4c4397ad457a1f985be74e2a92f5dcc0bb083fb	wider
+board:board.sqlite#tasks.body	column	1	0	167c568a40e187b94605399648590e586050229d1d4cba29f864ee5e31d5644e	wider
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:default-on.json	json	1	0	b86fafd3dee6829ef64fd435c980975564429f87430d51b344c936133fc38362	initial
 board:designs.sqlite	sqlite	1	6	f507496bf6d756322b153dc9b68d1588350ea461edecd76294b67e1df69451ea	initial

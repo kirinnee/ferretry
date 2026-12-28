@@ -185,6 +185,31 @@ describe('asking a helper whether its turn is over', () => {
     should(w.sent).have.length(1);
   });
 
+  it('should give the lead the question of a helper that needs an answer, ask nothing more, and take the word away when the lead answers', async () => {
+    const w = world();
+    w.service.turnEnded('h', 'none');
+    await w.service.waited('h', 20);
+    // It answers with a question of its own and ends the turn, with no signal.
+    w.lastWords = 'I found no hours for the second shop. Which are they?';
+    w.advance(1_000);
+    w.service.turnBegan('h');
+    w.advance(1_000);
+    w.service.turnEnded('h', 'none');
+    w.idleFor(0);
+    w.advance(6_000);
+    for (let round = 0; round < 3; round += 1) {
+      w.advance(2_000);
+      should((await w.service.waited('h', 20))?.over?.lastWords).equal(w.lastWords);
+    }
+    should(w.sent).have.length(1);
+    // The lead's answer is new work: nothing is over while it is under way.
+    w.handedAt = new Date(w.nowMs).toISOString() as Instant;
+    w.workAt = w.handedAt;
+    w.advance(1_000);
+    should((await w.service.waited('h', 20))?.over).equal(null);
+    should(w.sent).have.length(1);
+  });
+
   it('should leave out the last words when the transcript holds none', async () => {
     const w = world();
     w.lastWords = undefined;

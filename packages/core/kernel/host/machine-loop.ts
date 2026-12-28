@@ -1,15 +1,16 @@
-import type { Log, LoopPort, MachineHealth, MachinePressure, WorkPort } from '../contract/ports.ts';
+import type { DiskSpace, Log, LoopPort, MachineHealth, MachinePressure, WorkPort } from '../contract/ports.ts';
 import { createLoopMeter, type IoPressureSource, type LoopMeter, type LoopWatchdogPort } from './loop-health.ts';
 import { MachineSpaceReading } from './disk-pressure.ts';
 import { armMachineLoadGuard } from './machine-load-guard.ts';
 
 /** The host opts into measurement; test hosts can supply a private pressure reader or leave it absent. */
 export interface MachineLoopHealth {
-  readonly disk?: () => Promise<number | undefined>;
+  /** The disk Ferretry's state lives on, one snapshot: what the machine decision holds starts on. */
+  readonly disk?: () => Promise<DiskSpace | undefined>;
   /** The machine's cores and memory, read once from the host facts. */
   readonly machine?: { readonly cpus: number; readonly totalMemoryBytes: number };
   /** The same disk as bytes, one snapshot; `machineHealth` hands out the last good numbers, never the folder, and never waits for this. */
-  readonly diskSpace?: () => Promise<{ readonly freeBytes: number; readonly totalBytes: number } | undefined>;
+  readonly diskSpace?: () => Promise<DiskSpace | undefined>;
   readonly ioPressure?: IoPressureSource;
   readonly watchdog?: () => LoopWatchdogPort;
   readonly pressure?: () => MachinePressure;

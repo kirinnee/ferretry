@@ -57,7 +57,8 @@ describe('the Board instruction', () => {
       // A cure asked for after the answer comes out of that Discovery too, so the work still says why it is done.
       'a `--next` for each task, also later ("then fix it").',
       '`fy task unknown F12 "<question>"`; it waits.',
-      '`fy task design F12 --from <folder>`',
+      // Never required.
+      'If it needs a design: `fy task design F12 --from <folder>`',
       'No answer, nothing next: ask the owner (wider, another way, park, drop).',
     ])
       expect(BOARD_RULE).toContain(word);
@@ -106,7 +107,7 @@ describe('the Board instruction', () => {
       "its state and the owner's exact words stand on the task. Work without one: on the topic.",
     );
     expect(WITH_TOPICS).toContain(
-      'Say in a task which topic (`fy task new --thread T12`) and goal it serves. A Watch without an end belongs to the topic. Their feedback may change the topic too.',
+      'The wish fits a topic of yours: add `--topic T12` to its triage. Say in the task which goal it serves. A Watch without an end belongs to the topic. Their feedback may change the topic too.',
     );
     expect(WITH_TOPICS).toContain('Ask once per topic, before work other than Discovery');
   });

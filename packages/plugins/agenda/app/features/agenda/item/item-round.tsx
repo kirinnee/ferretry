@@ -17,7 +17,7 @@ import { itemPageOf, partShown, taskOfItem, tickItem, topicOf } from '../../../l
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
 import { AskedElsewhere } from './asked-elsewhere.tsx';
-import { ItemAsk, type ItemAskProps, ItemParts } from './item-parts.tsx';
+import { ItemAsk, type ItemAskProps, ItemParts, type ItemPartsProps } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
 const REFRESH_MS = 20_000;
@@ -27,8 +27,13 @@ export interface ItemRoundProps {
   readonly read: AgendaRound;
   /** Reads the round again. */
   readonly onRefresh: () => void;
-  /** The cards of the item: they stand above its row of tabs. */
+  /** The first tab, "Overview"; `todo`, `more`, `overPlan`, `go` and `onOpen` as `ItemPartsProps` says. */
   readonly children?: ReactNode;
+  readonly todo?: ItemPartsProps['todo'];
+  readonly more?: ItemPartsProps['more'];
+  readonly overPlan?: ItemPartsProps['overPlan'];
+  readonly go?: ItemPartsProps['go'];
+  readonly onOpen?: ItemPartsProps['onOpen'];
   /** The item is the yes to a plan (`use-plan-ask.ts`). */
   readonly plan?: PlanOnPage | undefined;
   /** Given the place at the foot of the design's pages for the item's answers (`ItemPartsProps.onActions`). */
@@ -147,6 +152,11 @@ function Parts({
   read,
   onRefresh,
   children,
+  todo,
+  more,
+  overPlan,
+  go,
+  onOpen,
   plan,
   onActions,
   onItem,
@@ -165,10 +175,15 @@ function Parts({
   return (
     <ItemParts
       daemon={runtime.connection.daemonId}
+      go={go}
+      more={more}
       onActions={onActions}
+      onOpen={onOpen}
+      overPlan={overPlan}
       plan={plan}
       renderAsked={(asked, asks) => <AskedElsewhere asks={asks} onOpen={onItem} plan={asked} runtime={runtime} />}
       task={taskOfItem(read, plan?.plan.task)}
+      todo={todo}
       illustrations={illustrations}
       read={read}
       renderTopicTab={renderTopicTab}
@@ -196,7 +211,7 @@ export function ItemRound(props: ItemRoundProps) {
   const topic = topicOf(props.read);
   // An old item with no page of its own has only the pages of its topic and the documents of its task to show here.
   if (page === undefined && (topicsOff || topic === undefined) && taskOfItem(props.read, undefined) === undefined)
-    return props.children;
+    return <Parts {...props} renderTopicTab={() => null} />;
   // Off is said, not read: the machine would answer "no such topic", and that is not true.
   if (topicsOff) return <Parts {...props} renderTopicTab={() => <p className="fy-item__line">Topics are off.</p>} />;
   if (topic !== undefined && topic !== props.read.id) return <WithTopic {...props} topic={topic} />;

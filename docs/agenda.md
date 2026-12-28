@@ -97,10 +97,13 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most, three on a phone; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
    ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Ask about this, What changed (below), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
-2. **What this is about**: of a long one the first lines, with "More", so what is needed stands in the first screen. It is folded only where what is needed stands in words of its own; else it may hold the question, and it is shown whole. It is never folded where a press allows something (a permission, a Request's yes, a yes with a word to type): the owner sees all of it before Approve.
+2. **A row of tabs** (the owner, 2026-12-27: a calmer page): **Overview**, **To do** (the steps of a to-do), the documents of the task, the ferret's own tabs, the topic's pages, **More**.
+   Overview stands open first; only the item that asks for the yes to a spec or a design opens on that document. Overview holds **Context, What you wanted, Where we are, What I need
+   from you**, in that order, and only the ones that were written. **More** holds **What happens after your answer** and **Based on**; what a program asks, and a yes with a word to
+   type, keeps both at its button instead. On another tab than Overview one short line over the message box says what is asked. An item stored before opens the same way, with every word it has.
+   **What you wanted**: of a long one the first lines, with "More", so what is needed stands in the first screen. It is folded only where what is needed stands in words of its own; else it may hold the question, and it is shown whole. It is never folded where a press allows something (a permission, a Request's yes, a yes with a word to type): the owner sees all of it before Approve.
 3. **What I need from you**: the ask, a step larger and stronger than the rest and always whole, directly on the page with no ground or box behind it, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
-   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **What follows the answer is one small line right under the buttons**
-   ("Then: I install it."), left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **One to three plain answers stand right on the message box** (`dock-answers.tsx`), so nobody scrolls to answer, and the item then says in words
+   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. What follows the answer stands in the tab "More", and is left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **One to three plain answers stand right on the message box** (`dock-answers.tsx`), so nobody scrolls to answer, and the item then says in words
    what each one means. Never there: what allows something (a permission, a Request's yes, a yes with a word to type), more than three, an answer that needs words or a form, a label that does not fit its
    button in one line, and an item without its message box; those are answered in the item.
    **In the ferret's chat they stand on the message box too, without opening the item** (`chat-answers.tsx`): while EXACTLY ONE item of that ferret needs the owner, under its question in one line, which opens it.
@@ -117,8 +120,7 @@ Full, which is the standard), as a page and over a page, and so are Answer quick
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **Where the machine
    cannot say whether an answer landed** (it went down in the middle of it) the item comes back the same way, with every word and pick, and says "Not sure this arrived"; it is not sent again by itself. An answer that has waited
    for more than a few seconds is said over the list: "1 answer waits to be sent." **A browser that keeps nothing** (no IndexedDB) waits for the machine on the page, as before. A secure entry never goes this way.
-4. **To look up**: **Where we are**, **Background** (closed when it is long), the **links**, the **tasks**, then the ferret's further tabs, closed until opened. The pages of an item and
-   of its topic stand as tabs right under the answers; the first, "Now", holds these parts.
+4. **To look up**, under the answers: the **links** and the **tasks**.
 
 **Nothing is said twice** (the owner, 2026-12-26: "lots of repeat"). A part whose words are the title's, or those of a part above it, or only a cut beginning of them, is not drawn;
 case, spaces and end marks do not count, and words that begin the same and say more are always drawn whole (`repeats` and `saidOnce` in `lib/ask-view.ts`). Where the title alone says it,
@@ -1244,6 +1246,17 @@ writes it back (`put`, also with `--still-true about`) is told to shorten it.
 The limit is held only where the start text sends a ferret: the item door and the topic routes. The older doors are **not held**, on purpose and
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
+
+### The first tab is about 80 words
+
+`context`, `about`, `where` and `need` stand on the first tab together, so their words are counted together (`daemon/lib/topics/first-tab-words.ts`). The
+title, the choices, a form, the steps and the tabs are not counted. A ferret is told 80; over 90, `POST|PUT /v1/agendas` through the item door answers
+400 `invalid` with one sentence that names each part with its words (`the first tab has 122 words (context 61, about 12, where 40, need 9) and holds
+about 80: …`), before anything is stored. Counted is what is read: not the owner's own words quoted with `>`, not the address of a link, and two
+letters of Chinese or Japanese are one word.
+
+As with the headers: never for the owner, never for a daemon part that raises through the service, not on the older doors, and an item stored before
+the limit still opens whole and is answered. Only writing it back long is refused.
 
 **The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `context` is **Context**, `where` is
 **Where we are**. `basis` (1 to 320 characters, or `not-needed`) and `context` (1 to 600) are optional: not written, there is no key in the store and

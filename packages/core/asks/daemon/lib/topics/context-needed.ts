@@ -9,5 +9,5 @@ import { COMMIT_LABEL, type ItemDocument, NOT_NEEDED } from '../../../contract/v
 export function contextProblem(item: Pick<ItemDocument, 'type' | 'context' | 'options'>): string | undefined {
   if (item.type === 'got-it' || item.options?.some(option => option.label === COMMIT_LABEL)) return undefined;
   if (item.context !== undefined && item.context !== NOT_NEEDED) return undefined;
-  return 'context is missing: this item asks something, so write 2 to 5 short sentences for somebody who knows nothing of it: what this is, what happened until now, why it comes up now (`fy agenda guide` shows a good one)';
+  return 'context is missing: this item asks something, so write 2 to 3 short sentences for somebody who knows nothing of it: what this is, what happened until now, why it comes up now (`fy agenda guide` shows a good one)';
 }

@@ -90,6 +90,8 @@ export { ImageViewer, type ImageViewerProps, type ViewerImage } from './image-vi
 export * from './lib/reveal-hidden.ts';
 export * from './jump-to-latest.tsx';
 export * from './floating.tsx';
+export { NUMBER_CARD_DELAY_MS, NumberCard } from './number-card.tsx';
+export { type NumberFacts, type NumberKind, numberCardRows } from './lib/number-card-model.ts';
 export { noteFerretName, type PageLineAbout, type PageLineWords, pageLines } from './page-line-store.ts';
 export * from './sortable-list.tsx';
 export { motionAllowed, useMotionAllowed } from './use-motion-allowed.ts'; // Named for the same reason as `use-document-visible`.
@@ -117,6 +119,7 @@ export type { PasteKind } from './paste-judge.ts';
 export * from './install-rows.tsx';
 export * from './install-rows-model.ts';
 export { InTitleBar } from './in-title-bar.tsx';
+export { ItemNumber, type ItemNumberFacts, type ItemNumberKind } from './item-number.tsx';
 export { SegmentCard, type SegmentCardProps } from './segment-card.tsx';
 export {
   SEGMENTS,

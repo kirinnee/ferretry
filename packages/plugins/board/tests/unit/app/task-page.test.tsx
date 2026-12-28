@@ -301,8 +301,8 @@ describe('a Discovery and the tasks that come from it', () => {
     expect(tabsOf(root).open).toBe('discovery');
     expect(tabsOf(root).there).not.toContain('from-discovery');
     const list = root.querySelector('[data-section="next-tasks"]');
-    expect(list?.textContent).toContain('&F13 The next step F13');
-    expect(list?.textContent).toContain('&F14 The next step F14');
+    expect(list?.textContent).toContain('The next step F13 &F13');
+    expect(list?.textContent).toContain('The next step F14 &F14');
     expect(list?.textContent).toContain('Not shown here: &F15.');
     expect(page(root).indexOf('The lid lets')).toBeLessThan(page(root).indexOf('Next tasks'));
     await press(list as Element, 'button.fy-board-detail__link');

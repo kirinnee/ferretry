@@ -374,10 +374,10 @@ test('in its item the answers stay in sight while the pages are read', async () 
     // What the task has to read stands in the item by itself; the design, which the yes is for, is open.
     const tabs = page.locator('[data-item-tab]');
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
-    expect((await tabs.allInnerTexts()).slice(0, 2)).toEqual(['Discovery', 'Design']);
-    expect(await tabs.nth(1).getAttribute('aria-selected')).toBe('true');
-    await tabs.nth(1).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
-    expect(await tabs.nth(1).isVisible(), 'the tabs are on the screen').toBe(true);
+    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Overview', 'Discovery', 'Design']);
+    expect(await tabs.nth(2).getAttribute('aria-selected')).toBe('true');
+    await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme });
       await shot(page, `item-tabs-${width}-${colorScheme}`);
@@ -543,8 +543,8 @@ const SPEC = [
   ['Goal', 'Every bed has its own hose.'],
   ['Done when', '- G1: every bed is wet before sunrise'],
   ['Fits with the open work', 'nothing fits: it stands alone'],
-  ['Approach', Array.from({ length: 30 }, (_, at) => `Bed ${at + 1} gets its own hose.`).join('\n\n')],
-  ['Decisions', '- as it was [rule]'],
+  ['Approach', Array.from({ length: 40 }, (_, at) => `Bed ${at + 1} gets its own hose.`).join('\n\n')],
+  ['Decisions', '- as it was [rule]\n- the hoses are red [new]'],
   ['Not doing', 'No pond.'],
   ['Risk', 'A hose can leak.'],
   ['Repos', 'garden'],
@@ -596,7 +596,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     urgency: 1,
   })) as { id: string };
   // What was found and designed in the Discovery stands in the items of the task that came from it.
-  const all = ['From discovery', 'Design', 'Spec', 'Plans'];
+  const all = ['Overview', 'From discovery', 'Design', 'Spec', 'Plans'];
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     const tabs = page.locator('[data-item-tab]');
@@ -623,6 +623,28 @@ test('an item shows what its task has to read: one item asks for the yes to the 
       page.viewportSize()?.height ?? 0,
     );
     await pictures('spec-foot');
+    // At the end of a long spec one line over the answers leads back to the note that scrolled away, and is gone where the note stands.
+    const lead = page.locator('[data-note-line]');
+    const card = page.locator('[data-note-before-yes]');
+    const red = card.getByText('the hoses are red');
+    await page.getByText('Bed 40 gets its own hose.').evaluate(each => each.scrollIntoView({ block: 'end' }));
+    await lead.and(page.locator('[data-note-line=""]')).waitFor();
+    const [over, yes] = [await lead.boundingBox(), await approve.boundingBox()];
+    expect((over?.y ?? 9_999) + (over?.height ?? 0), `the line stands over Approve at ${width}`).toBeLessThanOrEqual(
+      yes?.y ?? 0,
+    );
+    expect(over?.height ?? 99, 'one line, never more').toBeLessThanOrEqual(48);
+    expect(await lead.evaluate(each => each.scrollWidth <= each.clientWidth), `the whole line at ${width}`).toBe(true);
+    await pictures('note-line');
+    await lead.click();
+    await page.locator('[data-note-line="in-sight"]').waitFor({ state: 'attached' });
+    expect(await lead.isVisible()).toBe(false);
+    expect(await card.evaluate(each => each === document.activeElement)).toBe(true);
+    const [note, still] = [await red.boundingBox(), await approve.boundingBox()];
+    expect(note?.y ?? 0, `the note is in sight at ${width}`).toBeGreaterThan(0);
+    expect((note?.y ?? 9_999) + (note?.height ?? 0)).toBeLessThanOrEqual(still?.y ?? 0);
+    expect(still?.y, 'no button moved').toBe(yes?.y);
+    await pictures('note-back');
     for (const [name, words] of [
       ['From discovery', 'What it changes: Every bed gets its own hose.'],
       ['From discovery', 'before sunrise the least is lost'],
@@ -630,14 +652,20 @@ test('an item shows what its task has to read: one item asks for the yes to the 
       ['Plans', 'lay the hoses'],
     ] as const) {
       await tab(name).click();
-      await page.locator('[data-item-looked-up]').getByText(words).first().waitFor({ timeout: 60_000 });
+      await page
+        .locator('[data-item-looked-up]')
+        .getByText(words)
+        .filter({ visible: true })
+        .first()
+        .waitFor({ timeout: 60_000 });
       expect(await approve.count(), `Approve stands once on ${name}`).toBe(1);
       if (name === 'From discovery') await pictures('from-discovery');
     }
     // The ferret's own item about the same task: all of it is there to read, the yes is not.
     await page.goto(asks.replace(/[^/]+$/u, made.id));
     await tab('Plans').waitFor({ timeout: 90_000 });
-    expect(await tabs.allInnerTexts()).toEqual(all);
+    expect(await tabs.allInnerTexts()).toEqual([...all, 'More']);
+    expect(await tab('Overview').getAttribute('aria-selected')).toBe('true');
     await tab('Spec').click();
     await page.getByText('Bed 1 gets its own hose.').waitFor({ timeout: 60_000 });
     expect(await approve.count()).toBe(0);

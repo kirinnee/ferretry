@@ -22,6 +22,7 @@ import { clip } from '../board/signal-done.ts';
 import { lineNeverSmall, neverTinyBeside, pathNeverSmall, speaksOfMoney } from './never-small.ts';
 import { finished } from './no-rounds.ts';
 import { sinceStepBack } from './step-back.ts';
+import { putOnTopicAt } from './threads.ts';
 import { isStandingTopic } from './topic-word-rule.ts';
 
 /** A press of the owner's that said "build it", with what the item showed him then. */
@@ -197,7 +198,9 @@ const isAbout = (press: HisPress, task: Task, others: readonly Task[], ferret: s
   if (press.names.length > 0 && press.unchanged) return true;
   if (others.some(other => couldBeMeant(other, press, ferret))) return false;
   const own = task.work.topic;
-  if (own !== undefined && !isStandingTopic(own)) return press.topic === own.id;
+  // What he pressed on a topic the task was put on later was about something else.
+  if (own !== undefined && !isStandingTopic(own))
+    return press.topic === own.id && Date.parse(press.at) >= Date.parse(putOnTopicAt(task) ?? press.at);
   // The task lies on no topic of its own: the item's must not be another task's.
   return !others.some(other => other.work.topic?.id === press.topic);
 };

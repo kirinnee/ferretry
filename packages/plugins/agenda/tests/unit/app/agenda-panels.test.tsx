@@ -50,7 +50,9 @@ const AGE = 'an age';
 const quietRow = (root: ParentNode, id: string) => {
   const li = root.querySelector(`.fy-inbox-row[data-ask="${id}"]`);
   return {
-    title: li?.querySelector('.fy-ask-row__open')?.textContent,
+    title: li?.querySelector('.fy-ask-row__title')?.textContent,
+    // The small pale number beside the title: the item's own, never a part of its words.
+    number: li?.querySelector('[data-item-number]')?.textContent,
     line: [...(li?.querySelector('.fy-inbox-row__meta')?.children ?? [])].map(each =>
       each.classList.contains('fy-ask-row__age') ? AGE : each.textContent,
     ),
@@ -126,9 +128,21 @@ describe('a ferret’s agenda panel', () => {
     ];
     const Panel = createAgendaPanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(quietRow(root, 'A1')).toEqual({ title: 'Pick a colour', line: [AGE], badges: 0, dots: true });
+    expect(quietRow(root, 'A1')).toEqual({
+      title: 'Pick a colour',
+      number: '^A1',
+      line: [AGE],
+      badges: 0,
+      dots: true,
+    });
     // Only an item ANOTHER ferret raised about this one says whose it is.
-    expect(quietRow(root, 'A2')).toEqual({ title: 'The lead asks', line: ['Nova', AGE], badges: 0, dots: true });
+    expect(quietRow(root, 'A2')).toEqual({
+      title: 'The lead asks',
+      number: '^A2',
+      line: ['Nova', AGE],
+      badges: 0,
+      dots: true,
+    });
   });
 
   it('answers a Got it on its row', async () => {
@@ -355,6 +369,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     await click(root, '[data-agenda-line]');
     expect(quietRow(sheet(root) as HTMLElement, 'A1')).toEqual({
       title: 'Pick a colour',
+      number: '^A1',
       line: [AGE],
       badges: 0,
       dots: true,

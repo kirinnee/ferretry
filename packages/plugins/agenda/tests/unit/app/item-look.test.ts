@@ -36,3 +36,22 @@ describe('the width', () => {
     expect(rule(page, '.fy-ask-page')).toContain('--ask-measure: 75rem;');
   });
 });
+
+describe('the line that says what is asked', () => {
+  it('has edges of its own where the item has no message box, and stays clear of the screen’s', () => {
+    expect(rule(page, '.fy-dock-asked')).toContain('var(--ask-dock-gutter)');
+    expect(rule(page, '.fy-ask-foot > .fy-dock-asked')).toContain('padding-block-end: max(var(--gap-md),');
+    // The same edge as the words and the buttons of the item over it.
+    expect(page).toContain('\n.fy-ask-foot {\n  --ask-dock-gutter: var(--ask-inset);');
+    expect(page.match(/--ask-inset: /gu)).toHaveLength(2);
+    expect(page.match(/\.fy-ask-sheet,\s+\.fy-ask-foot \{\s+--ask-inset: /gu)).toHaveLength(2);
+  });
+});
+
+describe('the number in a row', () => {
+  it('stands over the cover that opens the whole row, so a mouse finds its card', () => {
+    const number = rule(list, '.fy-ask-row__open [data-number-card-within]');
+    expect(number).toContain('position: relative;');
+    expect(number).toContain('z-index: 1;');
+  });
+});
