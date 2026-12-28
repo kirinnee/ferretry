@@ -53,6 +53,7 @@ import {
   validateSpec,
   whoApproves,
   workLaneOfTask,
+  withoutTemplateRemarks,
   workSpecOf,
 } from '../../../contract/index.ts';
 import type { BoardCaller } from '../board/authority.ts';
@@ -827,12 +828,14 @@ export class SpecService {
   }
 
   /**
-   * How the plan fits the open work (`## Fits with the open work`): the plan as it is to be stored and every fault of the section. A make
+   * How the plan fits the open work (`## Fits with the open work`): the plan as it is to be stored (without the template's own remarks to
+   * its writer) and every fault of the section. A make
    * task that is not quick and not tiny is asked; a plan that joins or replaces a task must go to the owner, since only his yes does that.
    */
-  private async fitted(held: Task, markdown: string): Promise<FitsChecked> {
+  private async fitted(held: Task, handedIn: string): Promise<FitsChecked> {
     // A long run of spaces is refused before any pattern reads the plan (the fit section's reader is one of them).
-    if (LONG_SPACE_RUN.test(markdown)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
+    if (LONG_SPACE_RUN.test(handedIn)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
+    const markdown = withoutTemplateRemarks(handedIn);
     if (!fitsAsked(held)) return { markdown, lines: [], faults: [] };
     const decided = await this.decide(held, markdown);
     return await new FitsGate(this.ports.store, this.ports.machineId).check(

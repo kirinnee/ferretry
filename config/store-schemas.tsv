@@ -131,7 +131,7 @@ gate:hosts.json	json	1	0	1d80138a3d70a7b88ff2de8d8f7d97558762381d35cdf46ea052da6
 gate:owner-reveals.json	json	1	0	da4ee2c2684e4053d3b0abd2bbdb631ac7f89df2f93539f6d71705e09ed4c27b	initial
 git-accounts:accounts.json	json	1	0	6ea0f82f54bb50d933b7fca649c005125c2d530d3bf9cf67cfcc281766711ee6	initial
 git-accounts:backup.json	json	1	0	729b25c8e3ff216f3bc3b6d05b0442b62a90136cd883bfe919780e12d8cd23ee	initial
-git-accounts:gh-asks/*.json	json	1	0	8cd6fdf21534a1f1db066f4752f86872448086c94dc4d17fa7b9524d1678a59f	initial
+git-accounts:gh-asks/*.json	json	2	0	326a1d3c15557d61ed0cf90a35d958b2afd103e2fa6192de85edb7cb9c158e89	step 1→2
 git-accounts:merge-claims/*.json	json	1	0	e3175f37d8ead5b3d5d8e20f61cca04800828877e17663047676ad057223daf4	initial
 git-accounts:merge-grants/*.json	json	1	0	72b904dcc2a627375e36c3b1404b77a028ad99cb73c3b59f83053fae929df83f	initial
 git-accounts:merge-requests/*.json	json	1	0	e88c3ef92218ffd832f3456291017820db022ec5386199c4d8e4ec882724d564	initial

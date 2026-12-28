@@ -63,6 +63,8 @@ function sendPost(
   switch (payload.kind) {
     case 'comment':
       return api.comment({ ...init, body: fields });
+    case 'issue':
+      return api.issueComment({ ...init, body: fields });
     case 'reply':
       return api.reply({ ...init, body: { ...fields, threadId: payload.threadId } });
     case 'line': {
@@ -82,7 +84,8 @@ function sendPost(
  */
 async function readWhereItWouldBe(client: PullsClient, address: PullAddress, payload: PostPayload): Promise<boolean> {
   try {
-    if (payload.kind === 'comment' || payload.kind === 'review')
+    if (payload.kind === 'issue') await pullsApi(client).issue({ params: pullParams(address) });
+    else if (payload.kind === 'comment' || payload.kind === 'review')
       await pullsApi(client).page({ params: pullParams(address) });
     else await pullsApi(client).threads({ params: pullParams(address) });
     return true;

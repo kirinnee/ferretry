@@ -80,11 +80,13 @@ export function OverviewTab({
     <div className="grid min-w-0 content-start gap-[22px]" data-project-overview="">
       <NeedsStrip extra={asking} key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
       {parts === undefined ? <OverviewRepositoriesStandIn /> : draw(parts.repositories, 'repositories')}
-      <div className="grid min-w-0 gap-[22px] lg:grid-cols-5">
-        <div className="grid min-w-0 content-start lg:col-span-3 gap-[22px]">
+      {/* Two columns on a wide screen, three parts to two: the open PRs have the left side, and when they draw nothing (no account linked,
+          nothing read) that side is empty and the ferrets take its place, instead of standing alone at the right of a hole. */}
+      <div className="grid min-w-0 gap-[22px] lg:flex" data-overview-columns="">
+        <div className="grid min-w-0 content-start gap-[22px] empty:hidden lg:flex-[3_1_0%]" data-overview-left="">
           {draw(parts?.openPulls, 'open-pulls')}
         </div>
-        <div className="grid min-w-0 content-start gap-[22px] lg:col-span-2">
+        <div className="grid min-w-0 content-start gap-[22px] lg:flex-[2_1_0%]">
           <OverviewFerrets
             active={active}
             daemon={daemon}

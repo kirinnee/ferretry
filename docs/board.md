@@ -628,7 +628,7 @@ written is not there.
 | History    | everything that happened to it, newest first                                                                                                                        |
 | All fields | the rest: number, project, type, priority, dates, files                                                                                                             |
 
-It opens on the tab that matters at its stage: Discovery, Spec, Plans at work (Task when the work is one piece), Result once built. A task that moves on
+It opens on the tab that matters at its stage: Discovery, Spec, Plans at work (for work in one piece Task, or Spec while nothing is written in Task), Result once built. A task that moves on
 while it is read never changes the tab under the reader.
 
 Spec, Plans, Discovery and Result are drawn by one view (`detail/work-document.tsx`), and an agenda item can show the same
@@ -1521,6 +1521,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
   nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
   A lead approves only what the model gives the lead; a helper never approves.
+- **The template's remarks are not the plan.** What a template says to its writer under a heading (`<!-- … -->`) is taken out when a plan is
+  handed in, before the version is made (`withoutTemplateRemarks`): only a line that is the template's own, letter for letter. Every other
+  remark stays, and the reader sees it, because what is approved is shown whole.
 - **Once per topic, and not before the second plan.** "Ask me every time" is the default and needs no question, so the first plan of a topic comes
   to the owner as that one yes alone, and starting work asks nothing. After the owner's yes to a SECOND plan that needed him (another task
   of the topic whose plan the owner already said yes to exists: a new version of the same task's plan is no second plan, and a finished or
@@ -1567,10 +1570,9 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   when it was (`links.prs[].specVersion`; none reads as version 1), so only a PR of the version that stands can build it. The branch and
   the old PRs stay. Rulings made under the old version are void: the loops plugin reads the spec version (a declared gap until the
   round runner reads it).
-- **Approve in place.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
-  sentences, so a button on the topic page's Decisions row is one line over them. The button itself is a declared gap: it is wired
-  once E16 (#3775, the topic page) lands.
-- **Declared gaps.** The Approve-in-place button waits for E16; a spec yes that
+- **One call for the yes.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
+  sentences. A row of a topic's Decisions names the version and leads to the plan ("Read the plan"): Approve stands only where the text does.
+- **Declared gaps.** A spec yes that
   waits only because the topic had no word is not re-read when the owner later answers `own` (the next write is).
 
 **The topic's word is also the merge grant (D18).** A topic that runs on its own lets the lead holding a task there merge its
