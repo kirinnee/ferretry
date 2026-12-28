@@ -397,7 +397,15 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
       ...(shell.default === true ? { default: true as const } : {}),
     });
   for (const { verb, alias } of SECOND_SPELLINGS)
-    add({ words: verbWords(verb), line: verb, owner: 'shell', alias, hidden: true });
+    add({
+      words: verbWords(verb),
+      line: verb,
+      owner: 'shell',
+      summary: `the other spelling of \`${alias}\``,
+      args: [{ name: 'words', help: `whatever \`${alias}\` takes`, optional: true, variadic: true }],
+      alias,
+      hidden: true,
+    });
   for (const plugin of registry.plugins)
     for (const decl of declaredVerbs(plugin)) {
       const words = verbWords(decl.verb);

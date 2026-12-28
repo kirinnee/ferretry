@@ -5,7 +5,7 @@ import { GONE_NAMES } from '../../src/lib/gone-names.ts';
 import { goneWord } from '../../src/lib/gone-words.ts';
 import { runFy } from '../../src/lib/run.ts';
 import { declaredOptionNames, isSelfValidating } from '../../src/lib/option-guard.ts';
-import { buildVerbTable, resolveVerb } from '../../src/lib/verbs.ts';
+import { buildVerbTable, expandAlias, resolveVerb } from '../../src/lib/verbs.ts';
 import { fakeWorld } from './fakes.ts';
 
 /** A verb that got another name is refused with the whole new command, and that command is one the REAL registry has. */
@@ -50,6 +50,8 @@ const TYPED: readonly (readonly [readonly string[], string])[] = [
   [['harness', 'update', '--yes'], 'fy harness claude-code update --yes'],
   [['topic', 'agenda', 'ls', '--topic', 'A12'], 'fy topic items T12'],
   [['topic', 'agenda', 'ls', '^A12'], 'fy topic items T12'],
+  [['topic', 'agenda', 'ls', '--topic', 'T12', '--state', 'open'], 'fy topic items T12 --state open'],
+  [['topic', 'agenda', 'ls', '--topic=#T12'], 'fy topic items T12'],
   [['topic', 'agenda', 'ls', '--json', 'A12'], 'fy topic items T12'],
   [['topic', 'agenda', 'ls'], 'fy topic ls'],
   [['harness', 'update', '--yes', 'codex'], 'fy harness codex update --yes'],
@@ -77,9 +79,9 @@ describe('a verb that got another name', () => {
     const said = goneWord('fy', typed) ?? '';
     const line = said.slice(said.indexOf('Type: fy ') + 'Type: fy '.length);
     should(line).not.match(/[<>|&;$`]/u);
-    const found = resolveVerb(table, line.replace(/ --help$/u, '').split(' '));
-    // A family alone (`fy task`) runs nothing: only its help does.
-    if (line.endsWith(' --help')) return found.kind === 'subverb' && found.word === undefined;
+    // A family alone (`fy task`) runs nothing: only its help does, and the row below runs that.
+    if (line.endsWith(' --help')) return line === 'task --help';
+    const found = resolveVerb(table, line.split(' '));
     return (
       found.kind === 'verb' && ((found.entry.args ?? []).length > 0 || found.rest.every(word => word.startsWith('-')))
     );
@@ -129,6 +131,7 @@ describe('a verb that got another name', () => {
       'credential disable work --until 3d --reason r',
       'credential label work --clear',
       'credentials --json',
+      'topic agenda ls --topic T12 --state open --before A3 --json',
     ];
     const unknown = old.flatMap(line => {
       const said = goneWord('fy', line.split(' ')) ?? '';
@@ -142,6 +145,14 @@ describe('a verb that got another name', () => {
       return flags.filter(flag => !known.has(flag.replace(/^-+/u, ''))).map(flag => `${line}: ${flag}`);
     });
     should(unknown).eql([]);
+  });
+
+  it('should print the task commands for `fy task --help`, which `fy card` is answered with', async () => {
+    const { world, io, transport } = fakeWorld({ registry });
+    should(await runFy(['task', '--help'], world)).equal(0);
+    should(io.stdout()).match(/task note/u);
+    should(io.stdout()).match(/task show/u);
+    should(transport.sent.filter(request => !request.path.startsWith('/v1/plugins'))).be.empty();
   });
 
   it('should take none of them as a verb, nor list one in the help', async () => {
@@ -168,9 +179,8 @@ describe('a list verb takes both spellings, for good', () => {
       const resolved = resolveVerb(table, typed);
       should(resolved.kind === 'verb' && resolved.entry.alias).equal(target);
       should(table.entries.some(entry => entry.line === target && entry.alias === undefined)).be.true();
-      const { world, io } = fakeWorld({ registry });
-      await runFy(typed, world);
-      should(io.stderr()).not.containEql('is gone');
+      should(resolved.kind === 'verb' && expandAlias(resolved.entry, ['--json'])).eql([...target.split(' '), '--json']);
+      should(goneWord('fy', typed)).be.undefined();
     }
     const { world, io } = fakeWorld({ registry });
     await runFy(['--help'], world);

@@ -26,6 +26,9 @@ const oneHarness =
     return [typed.binary, 'harness', HARNESSES[named ?? 'claude'], act, ...rest].join(' ');
   };
 
+/** A topic as it may stand in an old line: `T12`, `A12`, `^A12`, `#T12`, a sign in the quotes a shell wants. */
+const TOPIC = /^'?[\^#!]?[AT](\d+)'?$/u;
+
 export const GONE_NAMES: readonly GoneWord[] = [
   ...under('card', 'task', TASK_WORDS),
   ...under('credential', 'login', LOGIN_WORDS),
@@ -80,9 +83,13 @@ export const GONE_NAMES: readonly GoneWord[] = [
   {
     words: ['topic', 'agenda', 'ls'],
     command: typed => {
-      // Read from the line as typed: which of its flags took a value is not known here.
-      const id = /(?:^|[ =])'?\^?A(\d+)'?(?= |$)/u.exec(typed.rest)?.[1];
-      return `${typed.binary} topic ${id === undefined ? 'ls' : `items T${id}`}`;
+      // Read from the line as typed: which of its flags took a value is not known here. The id was typed with every sign there was.
+      const words = typed.rest.split(' ').map(word => word.replace(/^'?--topic=/u, ''));
+      const named = words.find(word => TOPIC.test(word));
+      if (named === undefined) return `${typed.binary} topic ls`;
+      // `fy topic items` prints one way only, so it knows no `--json`.
+      const rest = words.filter(word => !['', '--topic', '--json', named].includes(word));
+      return [typed.binary, 'topic', 'items', `T${TOPIC.exec(named)?.[1] ?? ''}`, ...rest].join(' ');
     },
   },
 ];
