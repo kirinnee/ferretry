@@ -250,7 +250,10 @@ describe('the nudge words', () => {
     expect(interactive).toContain('- Approve');
     expect(interactive).toContain('or your question tool');
     expect(auto).not.toContain('your question tool');
-    expect(auto).toContain('fy agenda add');
+    expect(auto).toContain(
+      '`fy agenda add --file f` (`type: todo` with `steps`, or `type: choice` with `options`; `fy agenda guide` shows how)',
+    );
+    expect(auto).not.toMatch(/--(?!file)\w/u);
   });
 
   test('what was already raised is said', () => {
@@ -262,7 +265,7 @@ describe('the nudge words', () => {
   test('nobody is sent to a notice; with its agenda off a ferret is reminded of nothing', () => {
     const asked = finishedTurn([said('user', 'go'), said('assistant', ASKING)]) as FinishedTurn;
     const [on, off] = [true, false].map(agenda => attentionNudge(asked, { ...subject, agenda }, 'fy')?.message);
-    expect(on).toContain('fy agenda add');
+    expect(on).toContain('fy agenda add --file f');
     expect(off).toBeUndefined();
     for (const words of [on, answerNudgeMessage('fy')]) expect(words).not.toMatch(/notify|notice|notification/iu);
   });

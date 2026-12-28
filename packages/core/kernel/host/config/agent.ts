@@ -100,6 +100,23 @@ export interface AgentConfig {
   run(call: AgentConfigCall, standing: object | undefined): Promise<AgentConfigAnswer>;
 }
 
+/** The to-do that asks the owner to look at a held change, as the whole command: `fy agenda add` takes an item as one file and nothing else. */
+const lookAtHeld = (binary: string, path: string): string =>
+  [
+    `${binary} agenda add --file - <<'E'`,
+    'type: todo',
+    'newTopic: "Small questions"',
+    'title: "Held config change"',
+    'about: not-needed',
+    'where: "FILL IN: what you changed, and that it is held"',
+    `need: ${JSON.stringify(`Look at the held change to ${path}.`)}`,
+    'context: "FILL IN: what it loosens and why you need it, in 2 or 3 short sentences"',
+    `steps: [{id: look, text: ${JSON.stringify(`Confirm or discard ${path} in Settings › Files`)}}]`,
+    'tabs: not-needed',
+    'after: "I go on once you decided."',
+    'E',
+  ].join('\n');
+
 export function agentConfig(sources: AgentConfigSources): AgentConfig {
   const writerOrFail = (): ConfigFilesWriter => {
     const writer = sources.writer();
@@ -232,7 +249,7 @@ export function agentConfig(sources: AgentConfigSources): AgentConfig {
           summary:
             sources.held?.live() === true
               ? `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it is held; the earlier version stays in effect until the owner decides. The owner has been asked to confirm it in Settings.`
-              : `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval: ${sources.binary} agenda add "Please review the held change to ${path}" --kind todo --title "Held config change" --premise "<what you changed, and that it is held>" --context "<what it loosens and why you need it>" (a sub-ferret tells its lead instead).`,
+              : `Wrote ${path}, but it loosens what this machine allows (${outcome.sentences.join('; ')}), so it waits for the owner to confirm it; the earlier version stays in effect until then. Only the owner confirms it: in Settings › Files with a passkey, or with ${sources.binary} config confirm ${path} at the machine. Nothing you run confirms it, and the owner is not told by itself: ask them to look with a to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):\n${lookAtHeld(sources.binary, path)}`,
           etag: outcome.etag,
         };
       case 'conflict':

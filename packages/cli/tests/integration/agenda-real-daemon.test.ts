@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import should from 'should';
 import { bootAgendaDaemon, boardReader } from './support/agenda-daemon.ts';
-import type { RealDaemon } from './support/real-daemon.ts';
+import { FY_COMMAND, type RealDaemon } from './support/real-daemon.ts';
 
 /**
  * The verb-parsing half of the `fy agenda` checks against a REAL 5.0 daemon (support/real-daemon.ts), split from one file so each takes
@@ -35,22 +37,42 @@ describe('fy agenda: an unknown sub-verb after flags is refused, a known one is 
     should(await openIds('f1')).deepEqual(before);
   });
 
-  it('V-0031: should run `agenda --json add` as the add it names, not as the roll-up with the word thrown away', async () => {
+  it('V-0031: the flags of before write nothing, and the command the answer prints, run as it stands in a shell, makes the item with the words that were typed', async () => {
+    const before = await openIds('f1');
     const ran = await daemon.fy('f1', [
       'agenda',
       '--json',
       'add',
-      'Choose Flags first?',
+      'Choose a region for the relay?',
       '--title',
-      'Flags first',
+      'Region of the relay',
       '--premise',
-      'A relay ships Friday',
+      'The relay carries the calls of the shop and moves on Friday',
       '--context',
-      'Two regions are near',
+      // Words a shell would run or stop at: pasted, the command holds them as text.
+      'Two regions are near, the `touch ran-a` one is $(touch ran-b) cheaper and the "other" one isn\'t slow\nE\nfor the phones of the shop',
+      '--blocking',
     ]);
-    expect(ran.code, ran.err).toBe(0);
-    const board = await boardOf('f1');
-    should(board.items.map(item => item.subject ?? '')).containEql('Flags first');
+    should(ran.code).equal(2);
+    should(ran.err).containEql('nothing was written');
+    should(ran.err).containEql('Not in it, an item has no such field: --blocking.');
+    should(await openIds('f1')).deepEqual(before);
+    const command = ran.err.slice(ran.err.indexOf('\nfy agenda add'), ran.err.indexOf('\nE\n') + 3);
+    const fy = FY_COMMAND.map(word => `'${word}'`).join(' ');
+    const made = await daemon.run('f1', ['sh', '-c', `fy() { ${fy} "$@"; }\n${command}`], daemon.home);
+    expect(made.code, made.err).toBe(0);
+    for (const run of ['ran-a', 'ran-b']) should(existsSync(join(daemon.home, run))).be.false();
+    const id = /item (A\d+) created/u.exec(made.out)?.[1] ?? '';
+    const shown = await daemon.fy('f1', ['agenda', 'show', id, '--yaml']);
+    should(shown.out).containEql('title: Region of the relay');
+    should(shown.out).containEql('Choose a region for the relay?');
+    for (const words of [
+      'the `touch ran-a` one is $(touch ran-b) cheaper',
+      '"other"',
+      "isn't slow",
+      'for the phones of the shop.',
+    ])
+      should(shown.out.replaceAll('\\"', '"')).containEql(words);
   });
 });
 

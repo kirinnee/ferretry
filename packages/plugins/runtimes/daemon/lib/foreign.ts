@@ -106,10 +106,6 @@ export function isLoopbackHost(host: string): boolean {
 
 // ─── agenda and ferret launch names (GAP(agenda), GAP(ferrets): not in any contract yet) ──────────────────────────
 
-/** The one line a ferret's prompt carries about agenda kinds (today's `AGENDA_SHAPE_LINE`). */
-export const AGENDA_SHAPE_LINE =
-  'Kinds: choice=ONE question+2–3 `-o "Label: why"`, `--recommend`; reply=open or several asks (one `-q` each); form=several structured answers (`--field`); todo=`--step`s; info=Got it; permission=Approve/Deny.';
-
 /** The sections of the one appended system prompt, by name. */
 export type LaunchInstructionSectionId =
   | 'tools'

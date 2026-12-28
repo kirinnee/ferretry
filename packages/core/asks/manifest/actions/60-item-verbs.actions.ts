@@ -1,5 +1,5 @@
 /**
- * The item verbs: `fy agenda add|answer|show|patch|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
+ * The item verbs: `fy agenda add|put|show|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
  * routes (`/v1/ferrets/:ferretId/agenda…`), which are Asks' own: answering is a security act (§2.2). Asks is core, so a ferret can
  * raise, follow and answer its owner with the Agenda plugin off; the Agenda plugin adds only its own views (`fy agenda`, `open`,
  * `mode`, `clear`). The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0
@@ -43,54 +43,22 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
 ];
 
 const ADD_OPTIONS: readonly VerbOptionDecl[] = [
-  { flag: '-t, --title <text>', help: 'REQUIRED: what this is about, plain words, aim for 40 characters, no IDs' },
-  { flag: '--ask <line>', help: 'the ask, when it is not given as words' },
-  { flag: '-k, --kind <kind>', help: 'what the human does: reply, choice, permission, review, todo, form …' },
-  { flag: '--todo', help: 'a to-do: the human does something; nothing to choose' },
-  { flag: '--premise <point>', help: 'REQUIRED: the situation, what is going on (repeat for more points)' },
-  { flag: '-c, --context <point>', help: 'REQUIRED: the facts around the situation that bear on the ask (repeat)' },
-  { flag: '--decided <point>', help: 'an earlier answer that bears on this (repeat)' },
-  { flag: '--still-open <point>', help: 'what is still open to decide (repeat)' },
-  { flag: '-o, --option <label>', help: 'a choice label, or "Label: why"; repeat for each option' },
-  {
-    flag: '--field <spec>',
-    help: 'one field of a form (--kind form): "id|one/many/yesno/text|Question|option…"; repeat',
-  },
-  { flag: '-q, --question <text>', help: 'one thing the human must answer; repeat' },
-  { flag: '-w, --why <reason>', help: 'why this needs the human now (defaults to the ask)' },
-  { flag: '-r, --resolve <how>', help: 'the concrete action that clears it' },
-  { flag: '--term <TERM=meaning>', help: 'spell out one piece of jargon; repeat' },
-  { flag: '--recommend <decision>', help: 'your suggested decision; --recommend-why gives the reason' },
-  { flag: '--impact <point>', help: 'what happens if nobody answers (repeat); --urgency says by when' },
-  {
-    flag: '-l, --link <label=target=meaning>',
-    help: 'a link that fits in no sentence; best write it into why, the context or where we are: [what it is](address); repeat',
-  },
-  { flag: '--step <markdown>', help: 'one step the human follows, in order; repeat' },
-  { flag: '--body-file <path>', help: '"The full picture", a Markdown file or - for stdin' },
-  { flag: '--where-file <path>', help: 'the main tab, "Where we are now", a Markdown file or - for stdin' },
-  { flag: '--tab-file <name=file>', help: 'a tab of your own, its words from a Markdown file; repeat' },
-  { flag: '--blocking', help: 'you are stopped until the owner answers; --will-block names what it blocks' },
-  { flag: '--by <time>', help: 'when it is needed: ISO, "in 3h" or a clock time like 17:00' },
-  { flag: '--task <task>', help: 'the board task this item belongs to (F18 or &F18)', withPlugin: 'board' },
-  { flag: '--offer-close', help: 'not shown yet: leave it out', hidden: true, withPlugin: 'board' },
-  { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
-  { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
-  { flag: '--stage <stage>', help: 'what it needs from the owner now: explainer, question, plan, tracker or test' },
-  { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
   {
     flag: '-f, --file <path>',
-    help: 'the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
+    help: 'REQUIRED: the whole item as one file (type: todo, choice, form, long-form or got-it; topic: T12 or newTopic: "<title>"; links: {tasks: [F12]} for the board task it is about), or - for stdin. Say every part every time (about, where, need, tabs): 1 to 3 sentences, or the word not-needed. The first sentence of need is always in view: keep it under 45 characters',
   },
+  { flag: '--new', help: 'this is a different question from the near open item that refused it (needs --reason)' },
+  { flag: '--reason <why>', help: 'with --new: why it is a different question; shown on the item' },
+  { flag: '--json', help: 'print what was made as JSON' },
 ];
 
 export default manifestFragment({
   cli: [
-    verb('agenda add [ask...]', {
+    verb('agenda add', {
       withPlugin: 'agenda',
-      summary: 'open an agenda for what the owner must decide or do: only when no open one fits',
-      args: [{ name: 'ask', help: 'the ask, in words (or give it with --ask)', optional: true, variadic: true }],
-      options: [...SESSION, ...ADD_OPTIONS],
+      summary: 'open an item for what the owner must decide, do or read: only when no open one fits',
+      args: [],
+      options: ADD_OPTIONS,
     }),
     verb('agenda answer <id> <text...>', {
       withPlugin: 'agenda',

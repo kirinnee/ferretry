@@ -106,6 +106,76 @@ describe('the opt-in rule’s reading of an answered ask', () => {
     );
   });
 
+  /** An item as Asks reads it: the row says `agenda`, the question and the reply stand in its rounds, a reply names an option by its id. */
+  const item = (rounds: readonly unknown[], extra: object = {}) =>
+    new AsksOptIn({
+      show: async () =>
+        ({
+          id: 'A7',
+          type: 'agenda',
+          state: 'answered',
+          title: 'Track this on the board?',
+          raisedBy: 'agent',
+          from: 'f1',
+          ...extra,
+        }) as never,
+      readAgenda: async () => ({ agenda: { rounds } }) as never,
+    });
+  const TRACK = {
+    action: {
+      type: 'choice',
+      options: [
+        { id: 'yes', label: 'Yes' },
+        { id: 'no', label: 'No' },
+      ],
+      recommended: 'yes',
+      why: 'w',
+    },
+    after: 'I make it.',
+  };
+  const reply = (choice: string | undefined, by = 'host') => ({
+    at: '2026-12-28T15:00:00.000Z',
+    by,
+    answer: { effect: 'choose', ...(choice === undefined ? {} : { choice }) },
+  });
+
+  test('an item (a file) answered Yes by the owner reads like the yes/no it replaces, and the rule takes it', async () => {
+    const read = await item([{ ...TRACK, reply: reply('yes') }]).answered('f1', 'A7');
+    expect(read).toEqual({
+      raisedBy: 'ferret',
+      raisedByFerret: 'f1',
+      subject: 'Track this on the board?',
+      options: ['Yes', 'No'],
+      answer: { by: 'owner', choice: 'Yes' },
+    });
+    expect(approvalProblem('A7', read, 'f1', undefined)).toBeNull();
+  });
+
+  test('no other reply on an item is that Yes: a No, a lead’s, words, one not answered, or one the ferret wrote on after it', async () => {
+    const said = async (rounds: readonly unknown[], extra?: object) =>
+      approvalProblem('A7', await item(rounds, extra).answered('f1', 'A7'), 'f1', undefined);
+    expect(await said([{ ...TRACK, reply: reply('no') }])).toContain('did not answer Yes');
+    expect(await said([{ ...TRACK, reply: reply('yes', 'lead-1') }])).toContain('was not answered by the owner');
+    expect(await said([{ ...TRACK, reply: reply(undefined) }])).toContain('did not answer Yes');
+    expect(await said([TRACK])).toContain('was not answered by the owner');
+    // He said Yes to another question; the ferret then wrote this title over it with a round of its own.
+    expect(
+      await said([
+        { ...TRACK, reply: reply('yes') },
+        { action: { type: 'got-it' }, after: 'x' },
+      ]),
+    ).toContain('is not a yes/no question');
+    expect(await said([{ ...TRACK, reply: reply('yes') }], { title: 'Paint it blue?' })).toContain('does not ask');
+    expect(await said([{ ...TRACK, reply: reply('yes') }], { raisedBy: 'daemon', from: undefined })).toContain(
+      'is not an ask you raised',
+    );
+    expect(await item([{ ...TRACK, reply: reply('yes') }], { state: 'open' }).answered('f1', 'A7')).toBeUndefined();
+    const gone = new AsksOptIn({
+      show: async () => ({ type: 'agenda', state: 'answered', title: 'x', raisedBy: 'agent', from: 'f1' }) as never,
+    });
+    expect((await gone.answered('f1', 'A7'))?.options).toEqual([]);
+  });
+
   test('composed with the board’s switch and name, the rule reads all three halves', async () => {
     const world = machine();
     const ref = await raise(world, 'agent');

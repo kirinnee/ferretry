@@ -6,13 +6,13 @@ export type Flags = AgendaAddOptions & AgendaResolveOptions & AgendaSnoozeOption
 
 /**
  * Every flag any `fy agenda` item verb takes, once: the camelCase name the controller's options use, the long flag, the
- * short one v4 spelled, and whether it is a word, a repeated word, or a switch. One table, so a flag means the same on
- * every verb that takes it (`--why` on add, rest and surface; `--now` on edit, patch and surface).
+ * short one, and whether it is a word or a switch. One table, so a flag means the same on every verb that takes it
+ * (`--reason` on add and done).
  *
  * The shell's own reading of a verb's words (`--name word` is a value) cannot know which flag is a switch, so this reads the
  * words as typed (`invocation.raw`) and each verb's table below says what it takes.
  */
-type Kind = 'text' | 'list' | 'switch';
+type Kind = 'text' | 'switch';
 interface Flag {
   readonly name: string;
   readonly long: string;
@@ -26,40 +26,10 @@ const text = (name: string, long: string, short?: string): Flag => ({
   kind: 'text',
   ...(short === undefined ? {} : { short }),
 });
-const list = (name: string, long: string, short?: string): Flag => ({
-  name,
-  long,
-  kind: 'list',
-  ...(short === undefined ? {} : { short }),
-});
 const on = (name: string, long: string): Flag => ({ name, long, kind: 'switch' });
 
 const FLAGS: readonly Flag[] = [
-  text('title', 'title', 't'),
-  text('ask', 'ask'),
-  text('summary', 'summary'),
-  text('kind', 'kind', 'k'),
-  text('up', 'up'),
-  text('upWhy', 'up-why'),
-  text('task', 'task'),
-  text('why', 'why', 'w'),
-  text('resolve', 'resolve', 'r'),
-  text('recommend', 'recommend'),
-  text('recommendWhy', 'recommend-why'),
-  text('urgency', 'urgency'),
-  text('willBlock', 'will-block'),
-  text('by', 'by'),
-  text('stage', 'stage'),
-  text('detail', 'detail'),
-  text('bodyFile', 'body-file'),
-  text('whereFile', 'where-file'),
-  text('jsonFile', 'json-file'),
-  text('questionAnswer', 'question-answer'),
   text('stillTrue', 'still-true'),
-  text('moveCards', 'move-tasks'),
-  text('reply', 'reply'),
-  text('rest', 'rest'),
-  text('message', 'message'),
   text('note', 'note', 'n'),
   text('reason', 'reason'),
   text('result', 'result'),
@@ -71,36 +41,10 @@ const FLAGS: readonly Flag[] = [
   text('until', 'until'),
   text('file', 'file', 'f'),
   text('tab', 'tab'),
-  list('option', 'option', 'o'),
-  list('optionDetail', 'option-detail'),
-  list('field', 'field'),
-  list('premise', 'premise'),
-  list('context', 'context', 'c'),
-  list('decided', 'decided'),
-  list('stillOpen', 'still-open'),
-  list('term', 'term'),
-  list('question', 'question', 'q'),
-  list('impact', 'impact'),
-  list('link', 'link', 'l'),
-  list('step', 'step'),
-  list('where', 'where'),
-  list('tabFile', 'tab-file'),
-  list('renameTab', 'rename-tab'),
-  list('moveTab', 'move-tab'),
-  list('removeTab', 'remove-tab'),
   on('json', 'json'),
-  on('offerClose', 'offer-close'),
   on('newItem', 'new'),
-  on('todo', 'todo'),
-  on('blocking', 'blocking'),
-  on('notBlocking', 'not-blocking'),
-  on('clearWillBlock', 'clear-will-block'),
-  on('clearBy', 'clear-by'),
-  on('clearQuestionAnswer', 'clear-question-answer'),
-  on('now', 'now'),
   on('ack', 'ack'),
   on('noAck', 'no-ack'),
-  on('undo', 'undo'),
   on('yaml', 'yaml'),
   on('approve', 'approve'),
   on('reject', 'reject'),
@@ -129,7 +73,7 @@ interface Grammar {
   /** The long names of its flags. */
   readonly flags: readonly string[];
   readonly min: number;
-  /** Undefined: any number of words (`add`'s ask, `answer`'s text). */
+  /** Undefined: any number of words. */
   readonly max?: number;
   /** What `fy agenda <usage>` says when the words are wrong. */
   readonly usage: string;
@@ -151,56 +95,9 @@ const DONE = [
   'answer',
   'other',
 ];
-const WRITING = [
-  'title',
-  'premise',
-  'context',
-  'decided',
-  'still-open',
-  'term',
-  'question',
-  'kind',
-  'option',
-  'option-detail',
-  'field',
-  'recommend',
-  'recommend-why',
-  'impact',
-  'urgency',
-  'link',
-  'step',
-  'body-file',
-  'where-file',
-  'tab-file',
-  'blocking',
-  'will-block',
-  'by',
-  'stage',
-  'where',
-  'detail',
-];
-
 /** v4's registration, verb by verb: the flags each took, and the words each wanted. */
 const GRAMMARS = {
-  add: {
-    flags: [
-      ...WRITING,
-      'ask',
-      'summary',
-      'up',
-      'up-why',
-      'task',
-      'offer-close',
-      'todo',
-      'why',
-      'resolve',
-      'json-file',
-      'new',
-      'reason',
-    ],
-    min: 0,
-    usage: 'add --title "<what>" "<the ask>" …',
-  },
+  add: { flags: ['file', 'new', 'reason'], min: 0, max: 0, usage: 'add --file <path|-> [--new --reason <why>]' },
   show: { flags: ['tab', 'yaml'], min: 1, max: 1, usage: 'show <id> [--tab <name> | --yaml]' },
   put: {
     flags: ['file', 'still-true'],
@@ -222,12 +119,13 @@ const GRAMMARS = {
 
 export type GrammarName = keyof typeof GRAMMARS;
 
-const NOT_ITEM_VERBS: readonly GrammarName[] = ['open', 'roll', 'mode', 'clear'];
+/** `add` too: an item is raised by the ferret it is run in, so there is no board to name. */
+const NOT_ITEM_VERBS: readonly GrammarName[] = ['add', 'open', 'roll', 'mode', 'clear'];
 
 const optionTokens = (name: string): string => (name.length === 1 ? `-${name}` : `--${name}`);
 
 /** The words after a verb in the order they were typed: the shell's `raw`, or rebuilt from its reading when a caller has only that. */
-function rawOf(invocation: VerbInvocation): readonly string[] {
+export function rawOf(invocation: VerbInvocation): readonly string[] {
   if (invocation.raw !== undefined) return invocation.raw;
   const tokens: string[] = [];
   for (const [name, value] of Object.entries(invocation.options)) {
@@ -260,7 +158,7 @@ export function readVerb(verb: GrammarName, invocation: VerbInvocation): Read {
     message: `${said}: ${reason}\nusage: fy agenda ${grammar.usage}`,
   });
   const tokens = rawOf(invocation);
-  const given = new Map<string, string | boolean | string[]>();
+  const given = new Map<string, string | boolean>();
   const args: string[] = [];
   for (let at = 0; at < tokens.length; at += 1) {
     const token = tokens[at] as string;
@@ -303,14 +201,12 @@ export function readVerb(verb: GrammarName, invocation: VerbInvocation): Read {
       at += 1;
     }
     if (value === undefined) return refuse(`${display(flag)} needs a value`);
-    const kept = given.get(flag.name);
-    if (flag.kind === 'list') given.set(flag.name, [...(Array.isArray(kept) ? kept : []), value]);
-    else given.set(flag.name, value);
+    given.set(flag.name, value);
   }
   if (args.length < grammar.min) return refuse(`it needs ${describeWords(grammar.min)}, not ${args.length}`);
   if (grammar.max !== undefined && args.length > grammar.max)
     return refuse(`it takes ${describeWords(grammar.max)}, not ${args.length} (${args.join(' ')})`);
-  const flags: Record<string, string | boolean | readonly string[]> = Object.fromEntries(given);
+  const flags: Record<string, string | boolean> = Object.fromEntries(given);
   // `--session`, `-s` and `--ferret` all name the board to act on; `mode` alone reads `--ferret` as the ferret to switch.
   const board = [given.get('session'), verb === 'mode' ? undefined : given.get('ferret')].find(
     (value): value is string => typeof value === 'string' && value.trim() !== '',

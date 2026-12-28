@@ -81,7 +81,7 @@ tap and has no such hole.
 Otherwise the create (or refile) is refused (`403 forbidden`) with one message that says what to do instead:
 
 ```text
-The ferretry board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …). To track it anyway, ask first: fy agenda add -k yesno "Track this on the board?" — then, once the owner says Yes, fy task create … --approval ^A<n>.
+The ferretry board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …). To track it anyway, ask first with the command below, then, once the owner says Yes: fy task create … --approval ^A<n>.
 ```
 
 A named approval that does not count adds why (`The approval does not count: the owner did not answer Yes to ^A12.`).
@@ -2236,10 +2236,9 @@ shipped)`, or `merge AcmeHarbor/zinc#12 first`) when it does; 2 when it cannot t
 
 ## Agenda and tasks
 
-An agenda item names the task it is about. `fy agenda add --task <id>` sets it, defaulting to the calling
-session's focus task ([agenda.md](agenda.md)). The task's view then derives `openAsks` (every open agenda that
+An agenda item names the task it is about: `links: {tasks: [F12]}` in its file ([agenda.md](agenda.md)). The task's view then derives `openAsks` (every open agenda that
 carries it), and a task whose agenda carries its open [task ask](#tasks-show-progress-their-asks-ride-the-agenda) is never stale. The link is optional
-in the agenda's schema, so an item raised with no focus task simply belongs to no task.
+in the agenda's schema, so an item that names none simply belongs to no task.
 
 ## Start a ferret on a task
 
