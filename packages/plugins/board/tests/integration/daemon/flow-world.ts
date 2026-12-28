@@ -90,15 +90,28 @@ export const world = async () => {
     await base.host.request(method, `/v1/board/tasks${path}`, { body: body as never, headers: as(who) });
   const get = async (id: string): Promise<Stored | undefined> => (await base.store.get(id as never)) as never;
   const flow = async (id: string): Promise<Flow> => flowOf(await get(id));
+  /**
+   * Writes the task behind the daemon's back, over the test's own connection to its file. No daemon has a second writer, so while its half still writes this
+   * one may be refused as locked: then nothing was written, and it is tried again. Every other refusal stands.
+   */
   const change = async (id: string, work: Record<string, unknown>, rest: object = {}): Promise<void> => {
-    await base.store.write(
-      id as never,
-      async current =>
-        ({
-          task: { ...(current as object), ...rest, work: { ...(current as Stored).work, ...work } } as never,
-          result: undefined,
-        }) as never,
-    );
+    const write = async (): Promise<unknown> =>
+      await base.store.write(
+        id as never,
+        async current =>
+          ({
+            task: { ...(current as object), ...rest, work: { ...(current as Stored).work, ...work } } as never,
+            result: undefined,
+          }) as never,
+      );
+    for (let tries = 1; ; tries += 1)
+      try {
+        await write();
+        return;
+      } catch (error) {
+        if (tries === 20 || (error as { detail?: string }).detail !== 'database is locked') throw error;
+        await Bun.sleep(10);
+      }
   };
   /** The owner's own wish, in the hands of `f1`. */
   const wish = async (title: string, text: string, extra: object = {}): Promise<string> => {
