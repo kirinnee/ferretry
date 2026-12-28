@@ -94,6 +94,8 @@ export interface ItemsDeps {
   /** Tells a ferret once per `sendId`; `false` when it could not be delivered now. */
   readonly tell: (ferret: string, sendId: string, message: string) => Promise<boolean>;
   readonly leadStanding: (ferret: string) => Promise<LeadStanding>;
+  /** Whether loops are switched on: off, an item of a stopped loop is neither raised nor settled, and stands as it is until they are on again. */
+  readonly loopsOn?: () => boolean;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
@@ -145,6 +147,7 @@ export class OwnerItems {
     // Each part on its own: one that fails (a store that is down) never keeps the others from being looked at.
     await this.each('old items could not be closed', 'old', () => this.closeOld(asks));
     await this.each('the watch items could not be looked at', 'watches', () => this.watchItems(asks));
+    if (this.deps.loopsOn?.() === false) return;
     await this.each('the stopped-loop items could not be looked at', 'held', () => this.heldItems(asks));
   }
 

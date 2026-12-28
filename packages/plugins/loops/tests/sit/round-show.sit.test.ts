@@ -47,8 +47,8 @@ beforeAll(async () => {
     NO_COLOR: '1',
   };
   await boot(home);
-  // Loops starts off and needs the Board. A line written by hand waits for the owner's yes, so the owner's own command turns both on.
-  const turned = await fy(['plugin', 'on', 'loops', '--with-needs', '--no-restart']);
+  // Loops starts off and needs the Board. A line written by hand waits for the owner's yes, so the owner's own command turns it on.
+  const turned = await fy(['plugin', 'on', 'rounds', '--with-needs', '--no-restart']);
   if (turned.code !== 0)
     throw new Error(`turning loops on answered ${String(turned.code)}: ${turned.err}${turned.out}`);
   await stop();

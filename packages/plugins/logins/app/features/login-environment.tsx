@@ -109,6 +109,11 @@ export function LoginEnvironmentSection({
           )}
         </p>
       )}
+      {environment.resting?.map(sentence => (
+        <p key={sentence} className="m-0 text-cell leading-base text-warn" data-login-resting="">
+          {sentence}
+        </p>
+      ))}
       {environment.missingSecrets.length === 0 ? null : (
         <p className="m-0 text-cell font-semibold text-warn" data-login-needs="">
           needs: {environment.missingSecrets.join(', ')} — add {environment.missingSecrets.length === 1 ? 'it' : 'them'}{' '}

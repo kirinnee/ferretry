@@ -46,6 +46,8 @@ export const workWorld = (
   options: {
     /** The open topics of the ferret that calls (`--topic`); absent: none can be named. */
     readonly threads?: WorkPorts['threads'];
+    /** Whether the owner named a topic the ferret did not raise; absent: only its own can be named. */
+    readonly olderTopics?: WorkPorts['olderTopics'];
     /** The untriaged tasks of ferrets are parts of a triaged one (`asParts`), so they may begin. */
     readonly parts?: true;
     readonly helpers?: HelperDirectory;
@@ -132,6 +134,7 @@ export const workWorld = (
     ...(options.designGo === undefined ? {} : { designGo: options.designGo }),
     ...(options.beside === undefined ? {} : { beside: options.beside }),
     ...(options.threads === undefined ? {} : { threads: options.threads }),
+    ...(options.olderTopics === undefined ? {} : { olderTopics: options.olderTopics }),
     ...(options.loops === undefined
       ? {}
       : {

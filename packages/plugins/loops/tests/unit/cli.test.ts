@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
-import { buildLoopVerbs } from '../../cli/lib/commands.ts';
+import { buildLoopVerbs } from '../../../rounds/cli/lib/commands.ts';
 
 interface Sent {
   readonly route: string;

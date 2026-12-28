@@ -593,7 +593,7 @@ export async function replaceItem(
                 ref,
                 unchanged.filter(name => !claimed.includes(name)),
               )
-            : undefined) ?? stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
+            : undefined) ?? stillTrueProblem(unchanged, claimed, changed, 'fy', ref, { stored: was, written: now });
         if (unsaid !== undefined)
           throw new AskRefusedError(
             inItemWords(
