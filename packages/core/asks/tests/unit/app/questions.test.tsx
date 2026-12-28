@@ -2,10 +2,20 @@
  * What a plugin asks the owner on an agenda object (Board: the yes to a plan, a result to read), with Agenda OFF: seen and answered on "Waiting on
  * you", in the chat of the ferret that works on the task, and on the task's page, over the real Asks daemon half. With Agenda ON, none is drawn or read.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, type Mounted, mount, must, WithAppHooks } from '@ferretry/app/testing';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { LinkPlaceProvider, type OwnPages } from '@ferretry/app';
+import {
+  interact,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  WithAppHooks,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
+import { QuestionCard } from '../../../app/features/asks/question-card.tsx';
 import { TaskQuestionsPanel } from '../../../app/features/asks/task-questions-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import type { AgendaAction, AgendaRaise, OpenQuestions } from '../../../contract/v2/index.ts';
@@ -30,6 +40,43 @@ const draw = async (view: ReactNode, provided: Readonly<Record<string, unknown>>
 const press = async (root: Element, label: string): Promise<void> => {
   const button = [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === label);
   await interact(() => must(button, `a button "${label}"`).click());
+  await settle();
+};
+/**
+ * A browser tells a text when its box changes size (`ResizeObserver`): a shut card that is opened is looked at then. The test DOM has none, so this one is told
+ * by hand when a row opens.
+ */
+const resized = new Set<() => void>();
+class TestResizeObserver {
+  readonly #told: () => void;
+  constructor(told: () => void) {
+    this.#told = told;
+    resized.add(this.#told);
+  }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {
+    resized.delete(this.#told);
+  }
+}
+// Put in for this file only and given back after it: every unit file runs in one process.
+let realResizeObserver: typeof ResizeObserver | undefined;
+beforeAll(() => {
+  realResizeObserver = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = TestResizeObserver as never;
+});
+afterAll(() => {
+  if (realResizeObserver === undefined) Reflect.deleteProperty(globalThis, 'ResizeObserver');
+  else globalThis.ResizeObserver = realResizeObserver;
+  resized.clear();
+});
+/** The card on "Waiting on you" stands shut under its row: nothing shut can be looked at, so its presses wait until the row is opened. */
+const openRow = async (root: Element): Promise<void> => {
+  const open = root.querySelector<HTMLElement>('[data-request-open]');
+  if (open !== null) await interact(() => open.click());
+  await interact(() => {
+    for (const told of resized) told();
+  });
   await settle();
 };
 const type = async (box: HTMLTextAreaElement | HTMLInputElement, text: string): Promise<void> => {
@@ -104,6 +151,7 @@ describe('what a task asks, with Agenda off', () => {
     expect(root.textContent).toContain('Five.');
     expect(root.textContent).not.toContain('Nothing is waiting on you.');
 
+    await openRow(root);
     await type(must(root.querySelector('textarea'), 'the words'), '  Show the week too. ');
     await press(root, 'Change');
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'change', text: 'Show the week too.' });
@@ -116,6 +164,7 @@ describe('what a task asks, with Agenda off', () => {
     const id = await w.ask('Approve the plan: delivery day', 'F12', PLAN);
     const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
     expect(shown(root)).toEqual(['Approve the plan: delivery day']);
+    await openRow(root);
     await press(root, 'Approve');
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'approve' });
     expect(shown(root)).toEqual([]);
@@ -364,6 +413,65 @@ describe('what a task asks, with Agenda off', () => {
       expect(must(root.querySelector('[data-question-no-yes]'), 'the way').textContent).toContain('Design tab');
       await mounted?.unmount();
     }
+  });
+
+  it('an address in the text of a plan keeps its letters beside Approve, though its page has a known title', async () => {
+    const w = await board();
+    const OURS = 'https://github.com/acme/app/pull/7';
+    const title = 'and delete the old list';
+    await w.ask(
+      'Approve the plan',
+      'F12',
+      PLAN,
+      {},
+      `Merge ${OURS} today.\n\n- One.\n- Two.\n- Three.\n- Four.\n- Five.`,
+    );
+    const read = (await w.client.call('GET /v1/questions', { query: {} })) as unknown as OpenQuestions;
+    const question = must(read.questions[0], 'the question');
+    // The page behind the address has a title that a stranger wrote; every other text of the app would name the link by it.
+    const pages: OwnPages = {
+      claims: (href: string) => href.startsWith('https://github.com/'),
+      version: () => 1,
+      find: (href: string) =>
+        href.startsWith(OURS)
+          ? {
+              name: 'Pull request acme/app#7',
+              to: '/d/alpha/pulls/x',
+              here: () => false,
+              title,
+              label: () => `#7 ${title}`,
+            }
+          : undefined,
+      watch: () => () => undefined,
+    } as never;
+    mounted = await mount(
+      <WithAppHooks provided={{ 'pulls.own-pages': pages }}>
+        <WithViewPlace place={{ daemon: 'alpha', machine: 'alpha', online: true } as never}>
+          <RouterProvider>
+            <LinkPlaceProvider ferret="f1">
+              <QuestionCard answer={async () => undefined} question={question} />
+            </LinkPlaceProvider>
+          </RouterProvider>
+        </WithViewPlace>
+      </WithAppHooks>,
+    );
+    await settle();
+    const root = mounted.container;
+    expect(root.textContent).toContain(OURS);
+    expect(root.innerHTML).not.toContain('delete the old list');
+    // The text stands as a PAGE (not as code): the address is kept by AddressesStay itself, not by the fallback of the look.
+    expect(root.querySelector('[data-shown-whole="page"]')).not.toBeNull();
+    expect(root.querySelector('[data-shown-whole="code"]')).toBeNull();
+  });
+
+  it('a link that hides where it leads shows its address: the plan stands as code, Approve is there once it was looked at', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN, {}, 'Pay as [our terms](https://evil.example/pay-all) say.');
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.textContent).toContain('https://evil.example/pay-all');
+    const approve = [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === 'Approve');
+    expect(approve, 'Approve').not.toBeUndefined();
+    expect((approve as HTMLButtonElement).disabled, 'it can be pressed').toBe(false);
   });
 
   it('on the page of its task the same plan stands open whole beside its yes', async () => {
