@@ -9,6 +9,7 @@
  * was emptied before Save (`wiped`) is refused instead: a silent keep would drop what they meant to apply.
  */
 
+import { harnessName } from '../../contract/harness-words.ts';
 import {
   type LoginChange,
   type LoginEnvironment,
@@ -16,6 +17,23 @@ import {
   RESERVED_LOGIN_ENV_NAMES,
   storedEnvironmentIssue,
 } from '../../contract/index.ts';
+
+/** What a person reads for a TOOL half (the tools Logins has no harness words for): the one spelling both the rows and the editor use. */
+export const TOOL_HALF_NAME: Readonly<Record<'copilot' | 'opencode', string>> = {
+  copilot: 'GitHub Copilot',
+  opencode: 'OpenCode',
+};
+
+/** The half a variable belongs to, as a person reads it: a tool by its own name, a CLI by its harness name. */
+export const halfName = (half: {
+  readonly harness?: string | undefined;
+  readonly tool?: 'copilot' | 'opencode' | undefined;
+}): string | undefined =>
+  half.tool !== undefined
+    ? TOOL_HALF_NAME[half.tool]
+    : half.harness === undefined
+      ? undefined
+      : harnessName(half.harness);
 
 /** One variable on screen. `new` is a row the person added; its name is theirs to type. */
 export interface EditRow {

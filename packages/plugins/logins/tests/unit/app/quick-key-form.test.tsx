@@ -194,6 +194,64 @@ describe('the key-only form', () => {
     await view.unmount();
   });
 
+  it('S-3 a closed passkey window gives the staged change back with its own id, and an applied one gives back nothing', async () => {
+    const calls: Call[] = [];
+    const refusal = Object.assign(new Error('confirm with a passkey'), { status: 403, code: 'grant_step_up_required' });
+    let accepted = false;
+    const view = await mountForm(
+      scripted(
+        {
+          [LIST]: loginList(),
+          [GRANTS]: OPEN,
+          [HELD]: NONE_HELD,
+          [FILE]: { name: 'ZAI_API_KEY' },
+          [STAGE]: staged,
+          [APPLY]: () => (accepted ? { outcome: 'applied' } : refusal),
+          'DELETE /v1/logins/changes/:changeId': { discarded: true },
+        },
+        calls,
+      ),
+    );
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the guidance');
+    await until(() => calls.some(call => call.route.startsWith('DELETE')), 'the staged change given back');
+    expect(calls.filter(call => call.route.startsWith('DELETE')).map(call => call.params)).toEqual([
+      { changeId: 'chg1' },
+    ]);
+
+    accepted = true;
+    await press(view.container.querySelector('[data-change-submit]'), 'Add again');
+    await until(() => calls.filter(call => call.route === STAGE).length === 2, 'the second stage');
+    await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(calls.filter(call => call.route.startsWith('DELETE'))).toHaveLength(1);
+    await view.unmount();
+  });
+
+  it('S-4 a change that is gone says so plainly, never the daemon’s own sentence', async () => {
+    const gone = Object.assign(new Error('no login change with id chg1'), {
+      status: 404,
+      code: 'login_change_unknown',
+    });
+    const view = await mountForm(
+      scripted({
+        [LIST]: loginList(),
+        [GRANTS]: OPEN,
+        [HELD]: NONE_HELD,
+        [FILE]: { name: 'ZAI_API_KEY' },
+        [STAGE]: staged,
+        [APPLY]: gone,
+        'DELETE /v1/logins/changes/:changeId': { discarded: true },
+      }),
+    );
+    await type(view, KEY);
+    await press(view.container.querySelector('[data-change-submit]'), 'Add');
+    await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the sentence');
+    expect(view.container.textContent).toContain('That change is no longer waiting. Press it again.');
+    expect(view.container.textContent).not.toContain('no login change with id');
+    await view.unmount();
+  });
+
   it('files the key in the Vault under the preset’s secret name and adds a login that only names it', async () => {
     const calls: Call[] = [];
     const added: string[] = [];
