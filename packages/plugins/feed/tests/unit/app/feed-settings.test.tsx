@@ -23,7 +23,7 @@ const fresh = (over: Record<string, unknown> = {}): FeedView =>
 const html = (view: FeedView, busy = false, note: string | null = null) =>
   renderToStaticMarkup(<Panel view={view} busy={busy} note={note} nowMs={NOW} onRefresh={() => {}} />);
 
-describe('Settings › Updates & models', () => {
+describe('Settings › Model list', () => {
   test('says the last read, its age, the count and the daemon sentence, with a Refresh button', () => {
     const markup = html(fresh());
     expect(markup).toContain('Following');
