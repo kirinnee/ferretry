@@ -5,12 +5,12 @@
  * nothing here counts or calls: a topic is read.
  */
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { pageAddress } from '../lib/topic-pages.ts';
 import { readOverview } from '../lib/topic-cards.ts';
 import { readEarlierTopicsOf, type TopicRow } from '../lib/topic-list.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
-import { Button, useLiveRead } from '../shell.ts';
+import { Button, useLiveRead, useVisitState } from '../shell.ts';
 import { ClosingStatus, useTopicClosing } from './topic-closing.tsx';
 import { TopicCardList } from './topic-cards.tsx';
 import { TopicPage } from './topic-page.tsx';
@@ -40,11 +40,11 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
   const { state, reload } = useLiveRead(runtime.client, ferret, readOverview, AsksChangedV2);
   const closing = useTopicClosing(runtime, reload);
   const earlier = useLiveRead(runtime.client, ferret, readEarlierTopicsOf, AsksChangedV2).state;
-  // What the reader picked: a topic (and its tab, as `?tab=` writes it), or the list. Nothing yet: the one open topic, or the list.
-  const [picked, setPicked] = useState<Picked | undefined>(() => pickedOf(asked));
+  // What the reader picked: a topic (and its tab, as `?tab=` writes it), or the list. Nothing yet: the one open topic, or the list. Back brings it again.
+  const [picked, setPicked] = useVisitState<Picked | undefined>(`topics:${ferret}`, () => pickedOf(asked));
   useEffect(() => {
     if (asked !== undefined) setPicked(pickedOf(asked));
-  }, [asked]);
+  }, [asked, setPicked]);
   // The one topic drawn by itself is what the reader has open from then on: a second one the ferret starts does not put the list in its place.
   const ids =
     state.kind === 'ready'
@@ -53,7 +53,7 @@ export function FerretTopics({ runtime, ferret, asked, now }: FerretTopicsProps)
   const only = ids.length === 1 ? ids[0] : undefined;
   useEffect(() => {
     if (only !== undefined) setPicked(held => held ?? { topic: only });
-  }, [only]);
+  }, [only, setPicked]);
   if (state.kind === 'reading')
     return (
       <p className="fy-ferret-topics__line" role="status">

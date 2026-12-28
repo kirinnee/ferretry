@@ -3,6 +3,8 @@
  * (`fixtures/hypermedia-fy-render-scene.tsx`) is the REAL `Transcript` over a fake assistant message that streams in: with an opener
  * and no closer, no frame, block or image is drawn and the text stays code; when the closer arrives the block draws (one frame or
  * one image), with no error line, nothing asked of a host outside the scene's own, no console error and nothing scrolling sideways.
+ * The same scene also holds ONE PAGE that asks to draw illustrations (`?page=1`, a topic or agenda tab): the diagram, the chart and the
+ * svg are drawn and the scripted html, the https picture, the map and the task pointer stay code, with the same four measures.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { createRequire } from 'node:module';
@@ -60,6 +62,15 @@ beforeAll(async () => {
     fetch: request => {
       const path = new URL(request.url).pathname;
       if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
+      if (path === '/fy-render-sandbox.html')
+        return new Response(fixture.shell, {
+          headers: {
+            'content-security-policy': "frame-ancestors 'self'; sandbox allow-scripts",
+            'content-type': 'text/html; charset=utf-8',
+          },
+        });
+      if (path === '/fy-render-mermaid.js')
+        return new Response(fixture.mermaid, { headers: { 'content-type': 'text/javascript' } });
       if (path === '/fy-render-html.html')
         return new Response(fixture.html, {
           headers: {
@@ -83,10 +94,12 @@ const VIEWPORTS = [{ name: 'phone', viewport: { width: 390, height: 1_500 }, dev
 const open = async (
   name: (typeof VIEWPORTS)[number]['name'],
   scheme: 'light' | 'dark',
+  page = false,
 ): Promise<{ tab: Page; close: () => Promise<void>; foreign: string[]; errors: string[] }> => {
   const viewport = VIEWPORTS.find(entry => entry.name === name) ?? VIEWPORTS[0];
   const context = await browser.newContext({
-    viewport: viewport.viewport,
+    // A page draws a block only near the screen: its phone is tall enough to hold every block of the page at once.
+    viewport: page ? { ...viewport.viewport, height: 2_400 } : viewport.viewport,
     colorScheme: scheme,
     deviceScaleFactor: viewport.deviceScaleFactor,
     hasTouch: name === 'phone',
@@ -107,9 +120,12 @@ const open = async (
   tab.on('console', message => {
     if (message.type() === 'error') errors.push(message.text());
   });
-  await tab.goto(`${origin}/?theme=studio-${scheme}`);
-  await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img');
-  await tab.waitForSelector('iframe[data-fy-render-frame="html"]');
+  await tab.goto(`${origin}/?theme=studio-${scheme}${page ? '&page=1' : ''}`);
+  // A scene that dies while it loads says why in `errors`: the wait names them, it does not just time out.
+  await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img').catch((error: unknown) => {
+    throw new Error(`the scene drew no svg (page=${page}), page errors: ${JSON.stringify(errors)}\n${String(error)}`);
+  });
+  if (!page) await tab.waitForSelector('iframe[data-fy-render-frame="html"]');
   return { tab, close: async () => await context.close(), foreign, errors };
 };
 
@@ -196,5 +212,35 @@ describe('nothing at or after an unclosed opener draws while the message streams
         } finally {
           await close();
         }
-      }, 60_000);
+        // ONE PAGE that asks to draw: the diagram, the chart and the svg are drawn; the four closed doors stay code.
+        const draws = await open(name, scheme, true);
+        try {
+          await draws.tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img', { timeout: 30_000 });
+          await draws.tab.waitForSelector('.dh-doc [data-fy-render-type="mermaid"] img[src^="data:image/svg+xml"]', {
+            timeout: 60_000,
+          });
+          await draws.tab.waitForSelector('.dh-doc [data-fy-render-type="chart"] canvas', { timeout: 30_000 });
+          const seen = await draws.tab.evaluate(() => {
+            const doc = document.querySelector('.dh-doc') as HTMLElement;
+            return {
+              htmlFrames: doc.querySelectorAll('iframe[data-fy-render-frame="html"]').length,
+              drawnTypes: [...doc.querySelectorAll('[data-fy-render-type]')]
+                .map(box => box.getAttribute('data-fy-render-type'))
+                .sort(),
+              code: doc.textContent ?? '',
+              sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            };
+          });
+          expect(seen.drawnTypes).toEqual(['chart', 'mermaid', 'svg']);
+          expect(seen.htmlFrames).toBe(0);
+          expect(seen.code).toContain('src: https://tracker.invalid/p.png');
+          expect(seen.code).toContain('type: map');
+          expect(seen.code).toContain('type: task');
+          expect(seen.sideways).toBeLessThanOrEqual(0);
+          expect(draws.foreign).toEqual([]);
+          expect(draws.errors).toEqual([]);
+        } finally {
+          await draws.close();
+        }
+      }, 90_000);
 });

@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { MergeClaimsState, MergeGrantsState, MergeRequestsState } from '../../contract/index.ts';
+import { MergeClaimsState, MergeGrantsState, MergeRequestsState, START_RULES } from '../../contract/index.ts';
 import { AskPasses } from '../../daemon/features/gh-ask/passes.ts';
 import { MERGE_WAIT_MS, mergeWiring, type MergeWiringPorts } from '../../daemon/features/merge-consent/wiring.ts';
 import type { MergeTarget } from '../../daemon/features/merge-consent/resolver.ts';
@@ -50,6 +50,10 @@ function boot(extra: Partial<MergeWiringPorts> = {}) {
     loops: () => undefined,
     api: async () => ({ status: 404, body: {}, headers: {} }),
     passes: new AskPasses(),
+    devices: async () => [],
+    rules: () => START_RULES,
+    rulesMoved: () => undefined,
+    audit: async () => undefined,
     ...extra,
   };
   return { ports, store, timers, flags };
@@ -156,7 +160,8 @@ describe('merge consent, wired', () => {
     });
     mergeWiring(world.ports);
     await new Promise(done => setTimeout(done, 5));
-    expect(calls).toBe(2);
+    // Joined at the second look; the third is for the rows that are no longer at Ask me.
+    expect(calls).toBe(3);
   });
 
   test('the old-grant routes resolve through Ferrets, and with Ferrets off a name is taken as an id', async () => {

@@ -161,6 +161,8 @@ export const GIT_ACCOUNT_CODES = {
   clientIdUnset: 'client_id_unset',
   unknownProvider: 'unknown_provider',
   unknownFlow: 'unknown_flow',
+  /** "Take back" could not be written down: the yes still stands. */
+  leaveStands: 'gh_leave_stands',
   unknownAccount: 'unknown_account',
   tooManyFlows: 'too_many_flows',
   providerUnreachable: 'provider_unreachable',

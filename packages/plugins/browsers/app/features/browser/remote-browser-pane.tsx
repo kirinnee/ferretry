@@ -153,6 +153,8 @@ export interface RemoteBrowserPaneState {
   readonly toggleViewportMode: () => void;
   readonly pasteFromClipboard: () => void;
   readonly clearError: () => void;
+  /** The picture of that page, when it is the one on screen. */
+  readonly picture: (pageId: string) => Blob | undefined;
 }
 
 export interface RemoteBrowserPaneProps {
@@ -465,6 +467,7 @@ export function RemoteBrowserPane({
       toggleViewportMode,
       pasteFromClipboard: () => void pasteFromClipboard(),
       clearError,
+      picture: pageId => viewerRef.current?.picture(pageId),
     });
   }, [
     busy,

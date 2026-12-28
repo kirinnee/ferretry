@@ -72,7 +72,17 @@ function RunView({
     if (jobId !== undefined) setChosen(new Map(chosen).set(jobId, true));
   }
   useGoTo(root, within => [...within.querySelectorAll<HTMLElement>(`[data-ci-job="${String(jobId)}"]`)], goal);
+  // Its log comes later and is long: the box, which stands at the log's end, is brought into the window when it is there.
+  useGoTo(
+    root,
+    within =>
+      [...within.querySelectorAll<HTMLElement>(`[data-ci-job="${String(jobId)}"] [data-ci-log-box]`)].slice(0, 1),
+    goal === '' ? '' : `${goal}/log`,
+    false,
+  );
   const byDefault = useMemo(() => opensByDefault(run.jobs), [run.jobs]);
+  // Which logs are read by themselves: of a job somebody opened (or a link led to), and of the first red one. The others wait for a press.
+  const firstRed = run.jobs.find(job => job.status === 'failed')?.id;
   const shut = needLookCount(run.jobs) - byDefault.size;
   // The slowest step is only named once the run has finished: a step still running has no final length.
   const slowest = isLive(run) ? undefined : slowestStep(run, nowMs);
@@ -151,6 +161,7 @@ function RunView({
               }
               slowestStep={slowest?.job.id === job.id ? slowest.step.number : undefined}
               logs={logs}
+              readLog={chosen.get(job.id) === true || (jobId === undefined && job.id === firstRed)}
             />
           ))}
         </div>

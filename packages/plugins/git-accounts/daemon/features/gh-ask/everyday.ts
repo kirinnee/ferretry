@@ -42,14 +42,16 @@ async function issue(command: Taken, github: Reader): Promise<Thing> {
 async function pull(
   command: Taken,
   github: Reader,
-): Promise<Thing & { readonly head: string; readonly branch: string }> {
+): Promise<Thing & { readonly head: string; readonly branch: string; readonly fork: boolean }> {
   const number = numberIn(command.words, 'pull request');
   const now = (await github.find(`/pulls/${number}`)) ?? refuse(`There is no pull request ${number} here.`);
   const head = text(json(now['head'])['sha']);
+  const repository = (side: string): string => text(json(json(now[side])['repo'])['full_name']);
   return {
     ...thing(number, 'pull request', now),
     head: SHA.test(head) ? head : refuse(`GitHub did not say at which commit pull request ${number} stands.`),
     branch: text(json(now['head'])['ref']),
+    fork: repository('head') !== repository('base'),
   };
 }
 
@@ -177,11 +179,17 @@ const run =
 export const EVERYDAY: Readonly<Record<string, Make>> = {
   'pr create': async (command, github) => {
     needsWords(command);
-    const { branch, seenBy } = await github.repository();
+    const { branch, seenBy, owner } = await github.repository();
     const head = command.value('--head') ?? refuse('Name the branch with --head.');
     if (head.includes(':')) return refuse('The person can be asked only for a branch of this repository.');
     const base = command.value('--base') ?? branch;
     const sha = (await github.commit(`heads/${head}`)) ?? refuse(`GitHub has no branch "${head}" here. Push it first.`);
+    if ((await github.commit(`heads/${base}`)) === undefined) return refuse(`GitHub has no branch "${base}" here.`);
+    // GitHub takes one open pull request from a branch into another.
+    const same = `head=${encodeURIComponent(`${owner}:${head}`)}&base=${encodeURIComponent(base)}`;
+    const [there] = many(await github.find(`/pulls?state=open&${same}`)).map(json);
+    if (there !== undefined)
+      return refuse(`Pull request ${String(there['number'])} is open from "${head}" into "${base}" already.`);
     return {
       argv: withFlag(command, '--base', base),
       deed: 'open a pull request',
@@ -220,11 +228,13 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
       ...said,
       facts: [
         it.line,
-        ...(command.has('--delete-branch')
-          ? [`- Deletes the branch ${code(it.branch)} too, which stands at commit ${code(it.head)}`]
-          : []),
+        ...(!command.has('--delete-branch')
+          ? []
+          : it.fork
+            ? [`- Its branch ${code(it.branch)} is in another repository and stays there`]
+            : [`- Deletes the branch ${code(it.branch)} too, which stands at commit ${code(it.head)}`]),
       ],
-      seen: [...it.seen, seenBy, command.has('--delete-branch') ? [it.branch, it.head] : null],
+      seen: [...it.seen, seenBy, command.has('--delete-branch') ? [it.branch, it.head, it.fork] : null],
     };
   },
   'pr reopen': async (command, github) => {
@@ -265,7 +275,10 @@ export const EVERYDAY: Readonly<Record<string, Make>> = {
     if (now !== undefined && !command.has('--force')) return refuse(`There is a label "${name}" here already.`);
     return {
       deed: `make label ${name}`,
-      facts: [now === undefined ? `- New label: ${short(name)}` : `${labelLine(now)}. It is written over`],
+      facts: [
+        now === undefined ? `- New label: ${short(name)}` : `${labelLine(now)}. It is written over`,
+        ...(command.value('--color') === undefined ? ['- No colour is given: `gh` picks one by chance'] : []),
+      ],
       seen: now === undefined ? null : labelSeen(now),
     };
   },

@@ -11,7 +11,7 @@ import { CompactionCard, CompactionStrip } from './compaction-card.tsx';
 import { JumpToLatest } from './jump-to-latest.tsx';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
 import { InterruptedLine } from '../transcript/live-activity.tsx';
-import { useQuoteMenu } from '@ferretry/app';
+import { useQuoteMenu, useQuoteSource } from '@ferretry/app';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from './transcript-history-row.tsx';
 import { TranscriptWindow } from './transcript-window.tsx';
@@ -203,8 +203,17 @@ export function Transcript({
     useMemo(() => ({ daemonId, ferretId: sessionId }), [daemonId, sessionId]),
   );
 
+  // The ferret's own chat: the words go back to the ferret that has them, so no reference stands above them.
+  const quoted = useQuoteSource({ daemon: daemonId });
+
   return (
-    <section aria-label={label} className="fy-transcript-shell" data-daemon-id={daemonId} data-session-id={sessionId}>
+    <section
+      aria-label={label}
+      className="fy-transcript-shell"
+      data-daemon-id={daemonId}
+      data-session-id={sessionId}
+      ref={quoted}
+    >
       <div
         className="fy-transcript"
         /* Pulling down here loads older messages. The global finder gesture must

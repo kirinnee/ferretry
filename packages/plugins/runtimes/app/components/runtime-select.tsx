@@ -35,7 +35,14 @@ import { accountHealthView } from '../lib/account-health-view.ts';
 import type { PickerAccount } from '../lib/account-picker-catalog.ts';
 import type { AccountPickerStore } from '../lib/account-picker-store.ts';
 import { quotaParts } from '../lib/quota-text.ts';
-import { blockedReason, needsSetup, noneCanStartWords, readingIsOld, tileOrder } from '../lib/runtime-tile-model.ts';
+import {
+  blockedReason,
+  needsSetup,
+  noneCanStartButton,
+  noneCanStartWords,
+  readingIsOld,
+  tileOrder,
+} from '../lib/runtime-tile-model.ts';
 import { currentDaemon, followInApp, goInApp } from '../features/fleet/shell/machine-route.ts';
 import { supportedHarnessKeys } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
@@ -404,12 +411,12 @@ export function RuntimeSelect({
           </p>
           {daemon !== null && offered.some(needsSetup) ? (
             <Button
-              data-runtime-sign-in=""
+              data-runtime-set-up=""
               onClick={() => goInApp(daemonSettingsHref(daemon, 'runtimes', 'runtimes'))}
               type="button"
               variant="primary"
             >
-              Sign in
+              {noneCanStartButton(offered)}
             </Button>
           ) : null}
         </div>

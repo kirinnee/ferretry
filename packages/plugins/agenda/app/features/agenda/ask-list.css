@@ -112,16 +112,6 @@
   gap: var(--gap-xs);
   padding: 0 var(--gap-md) var(--gap-sm);
 }
-.fy-ask-row__sure {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gap-sm);
-}
-.fy-ask-row__sure > .fy-asks__status {
-  flex: 1 1 100%;
-  overflow-wrap: anywhere;
-}
 .fy-ask-row__title {
   font-weight: var(--weight-medium);
   overflow-wrap: anywhere;

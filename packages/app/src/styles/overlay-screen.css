@@ -84,6 +84,21 @@
   inset-inline: 0.5rem;
   bottom: var(--safe-bottom, 0px);
 }
+/* A line the page says at the foot of an item (`page-lines.tsx`): over the last words, above the message box; above a strip that runs there too. */
+.fy-page-foot-lines {
+  position: absolute;
+  inset-inline: 0.5rem;
+  bottom: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 32rem;
+  margin-inline: auto;
+  pointer-events: none;
+}
+.fy-page-strip:has(> :not(.fy-page-foot-lines):not(:empty)) > .fy-page-foot-lines {
+  bottom: 4.5rem;
+}
 .fy-overlay__title {
   margin: 0;
   font-size: 1rem;
