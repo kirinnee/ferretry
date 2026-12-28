@@ -31,7 +31,7 @@
  * live passkey step-up. The order is: read the change, consume synchronously, check it is still current,
  * then act — restoring it only while it is certain nothing was attempted.
  */
-import { keyRefused, type LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import { keyRefused, type LoginLaunchStore, type StoreKind } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
 import { standInsNamedBy, type StoodInLogin, stoodInLoginSentence } from '../account/runtimes-model.ts';
 import { type ClaudeStatuslineCommand, skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts';
@@ -51,7 +51,7 @@ import {
   type FleetProvisioner,
 } from '../provisioning.ts';
 import type { FleetManifest, HarnessKind } from '../manifest.ts';
-import { type MaterialiseBodies, materialiseFleet } from '../account/materialise.ts';
+import { type MaterialiseBodies, materialiseFleet, type MaterialiseInput } from '../account/materialise.ts';
 import { nextDisableExpiry } from '../account/disabled.ts';
 import type { BudgetHolds } from '../account/disabled-runtime.ts';
 import { parseSettings, settingsFormatOf, type SettingsObject } from '../settings.ts';
@@ -73,6 +73,7 @@ import type {
   ProfileDraftView,
   RunningSession,
   RuntimeCatalog,
+  RuntimeSettled,
   RuntimesHarnessKit,
 } from '../../../contract/index.ts';
 import { cap, type CallerGovernance } from '@ferretry/core-gate/contract';
@@ -102,6 +103,8 @@ import { harnessFactsOf } from './harness-facts.ts';
 import { failedApplySentence } from './failed-apply.ts';
 import { missingRows } from './missing-rows.ts';
 import type { HomeLines } from '../account/one-pair.ts';
+import { settleOutcome } from './settle.ts';
+import type { OpenWindows } from './windows.ts';
 import { expandAssetPath, joinPath } from '../paths.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
 import {
@@ -322,7 +325,9 @@ export interface FleetCatalogServiceDeps {
    * under a refusal that says "nothing was changed". Absent: nothing refuses ahead of a write.
    */
   preflight?(): Promise<void>;
-  readonly provisioner: Pick<FleetProvisioner, 'preview' | 'apply'>;
+  readonly provisioner: Pick<FleetProvisioner, 'preview' | 'apply'> & Partial<Pick<FleetProvisioner, 'homeStanding'>>;
+  /** Which windows run in the runtimes' homes, asked before a launch file's home is settled. Absent: none does. */
+  readonly windows?: OpenWindows;
   readonly layout: FleetLayout;
   /** A fresh runtime id (a UUID). */
   mint(): string;
@@ -341,6 +346,10 @@ export interface FleetCatalogServiceDeps {
   modelCatalogs?(): Promise<ModelCatalogSources>;
   /** Where Logins keeps each Ferretry-kept login (`LoginsApi.launchStores`): how a wrapper and a home reach its sign-in. */
   loginStores?(): Promise<readonly LoginLaunchStore[]>;
+  /** What the store of each signed-in login holds (`LoginsApi.signInKinds`): whether an address of a profile counts beside it. */
+  signInKinds?(): Promise<Readonly<Record<string, StoreKind>>>;
+  /** `fy` by its full path, where the daemon has one beside it. */
+  fyProgram?(): Promise<string | undefined>;
   /** The fleet manifest as it is published now, unparsed; `undefined` when there is none. */
   publishedManifest?(): Promise<unknown>;
   /** Whether a publish keeps the models of the last rows for now (`models/last-row.ts`). */
@@ -358,6 +367,22 @@ export interface FleetCatalogServiceDeps {
   readonly executors?: {
     readonly setup?: AccountChangeExecutor<SetupChange>;
     readonly clone?: AccountChangeExecutor<CloneChange>;
+  };
+}
+
+/** What Logins says of the sign-ins at a publish, and the program a launch file asks through; nothing on a machine wired without it. */
+export async function signInFacts(
+  deps: Pick<FleetCatalogServiceDeps, 'loginStores' | 'signInKinds' | 'fyProgram'>,
+): Promise<Pick<MaterialiseInput, 'loginStores' | 'signInKinds' | 'fyProgram'>> {
+  const [loginStores, signInKinds, fyProgram] = await Promise.all([
+    deps.loginStores?.(),
+    deps.signInKinds?.(),
+    deps.fyProgram?.(),
+  ]);
+  return {
+    ...(loginStores === undefined ? {} : { loginStores }),
+    ...(signInKinds === undefined ? {} : { signInKinds }),
+    ...(fyProgram === undefined ? {} : { fyProgram }),
   };
 }
 
@@ -635,6 +660,52 @@ export class FleetCatalogService {
     return await this.#exclusively(async () => await this.#republish(true, true));
   }
 
+  /**
+   * Settle the home of one runtime for a launch file that is about to start it: `changed` when its files were written anew, so the
+   * launch file starts itself once more. A publish of what the files say already, as {@link publishFromFiles} makes. `pid` is the launch
+   * file's own number: it is believed of a program that runs this very launch file, and only while it waits here (`windows.ts`).
+   */
+  async settle(name: string, pid: number): Promise<RuntimeSettled> {
+    const before = await this.#publishedAt();
+    const work = async () => await this.#exclusively(async () => await this.#settle(name, before));
+    return await (this.deps.windows?.asking(pid, work) ?? work());
+  }
+
+  async #publishedAt(): Promise<string | undefined> {
+    return ((await this.deps.publishedManifest?.()) as FleetManifest | undefined)?.generatedAt;
+  }
+
+  async #settle(name: string, before: string | undefined): Promise<RuntimeSettled> {
+    try {
+      const reading = await this.#read(true);
+      const runtime = reading.model.runtimes[name];
+      if (runtime === undefined) return { outcome: 'refused', reason: `There is no runtime called "${name}".` };
+      const { plan, published } = await this.#planNow(reading, await this.#modelCatalogs());
+      const settled = await settleOutcome(
+        { name, login: runtime.credential, plan, published },
+        {
+          ...(this.deps.provisioner.homeStanding === undefined
+            ? {}
+            : { homeStanding: this.deps.provisioner.homeStanding.bind(this.deps.provisioner) }),
+          ...(this.deps.windows === undefined ? {} : { windows: this.deps.windows }),
+          publish: async () => {
+            if (this.#toolsUnasked(published))
+              throw new FleetCatalogRefusal(
+                'fleet_change_refused',
+                'Ferretry is still starting. Try again in a moment.',
+              );
+            await this.#publish(plan);
+          },
+        },
+      );
+      // Published while it waited for its turn: the launch file that asks is an older one.
+      return settled.outcome === 'settled' && published?.generatedAt !== before ? { outcome: 'changed' } : settled;
+    } catch (error) {
+      if (error instanceof FleetCatalogRefusal) return { outcome: 'refused', reason: error.message };
+      throw error;
+    }
+  }
+
   /** {@link republish} for a caller that already holds the section (a login change republishes from inside its apply). */
   async #republish(rebuild = false, onlyMissing = false): Promise<'applied' | 'unchanged' | 'skipped'> {
     const reading = await this.#read(true);
@@ -642,6 +713,28 @@ export class FleetCatalogService {
     if (reading.format === 'none' || (sources.modelCatalogs === undefined && !rebuild)) return 'skipped';
     // Logins that could not be read answer NO catalogs at all (`adapters/model-sources.ts`); a machine always holds the built-in ones.
     if (onlyMissing && Object.keys(sources.modelCatalogs?.catalogs ?? {}).length === 0) return 'skipped';
+    const { plan, published } = await this.#planNow(reading, sources);
+    if (onlyMissing) {
+      const rows = missingRows(published, plan.manifest);
+      if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
+    }
+    // While the plugins start a runtime would be written without its models, so the list stays: the publish after the start follows.
+    if (this.#toolsUnasked(published)) return 'skipped';
+    if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
+      return 'unchanged';
+    await this.#publish(plan);
+    return 'applied';
+  }
+
+  #toolsUnasked(published: FleetManifest | undefined): boolean {
+    return (published?.accounts ?? []).some(row => this.deps.toolSilent?.(row.kind) === 'unasked');
+  }
+
+  /** The plan of the configuration as it stands, and the manifest it would replace. */
+  async #planNow(
+    reading: AccountDocumentReading,
+    sources: { readonly modelCatalogs?: ModelCatalogSources },
+  ): Promise<{ readonly plan: FleetModelApplyPlan; readonly published: FleetManifest | undefined }> {
     // A reading that holds a stand-in is never published: it would replace what the homes hold with what stands in. This is
     // the guard every caller of a republish (a timer, a budget pause, a login change) passes through.
     if (reading.unreadable.length > 0)
@@ -649,9 +742,8 @@ export class FleetCatalogService {
     const standingIn = standInsNamedBy(reading.model, reading.stoodInLogins);
     if (standingIn.length > 0) throw new FleetCatalogRefusal('fleet_change_refused', stoodInLoginSentence(standingIn));
     const published = (await this.deps.publishedManifest?.()) as FleetManifest | undefined;
-    let plan: FleetModelApplyPlan;
     try {
-      plan = materialiseFleet({
+      const plan = materialiseFleet({
         model: reading.model,
         ...(this.deps.keepsModels?.() === true && published !== undefined ? { last: published } : {}),
         layout: this.deps.layout,
@@ -666,27 +758,21 @@ export class FleetCatalogService {
         acceptsAutoPermissionMode: this.deps.acceptsAutoPermissionMode,
         ...this.#budgetHolds(),
         ...sources,
-        ...(await this.#loginStores()),
+        ...(await signInFacts(this.deps)),
       });
+      return { plan, published };
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_refused', errorMessage(error));
     }
-    if (onlyMissing) {
-      const rows = missingRows(published, plan.manifest);
-      if (rows !== 'missing') return rows === 'complete' ? 'unchanged' : 'skipped';
-    }
-    // While the plugins start a runtime would be written without its models, so the list stays: the publish after the start follows.
-    const rows = (published as FleetManifest | undefined)?.accounts ?? [];
-    if (rows.some(row => this.deps.toolSilent?.(row.kind) === 'unasked')) return 'skipped';
-    if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
-      return 'unchanged';
+  }
+
+  async #publish(plan: FleetModelApplyPlan): Promise<void> {
     try {
       const result = await this.deps.provisioner.apply(plan, []);
       this.#homeLines = homeLinesOfRuntimes(result.homeLines, plan.manifest.accounts, this.#homeLines);
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_failed', errorMessage(error));
     }
-    return 'applied';
   }
 
   /** `POST /v1/fleet/profiles/preview`: a profile's layers before they are saved. Writes nothing. */
@@ -946,6 +1032,7 @@ export class FleetCatalogService {
       userHome: this.deps.layout.userHome,
       missingCommands,
       credentialStatus: await this.#credentialStatus(),
+      ...(this.deps.signInKinds === undefined ? {} : { signInKinds: await this.deps.signInKinds() }),
       acceptsAutoPermissionMode: this.deps.acceptsAutoPermissionMode,
       ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
       lastAutoResume: (await this.deps.lastAutoResume?.()) ?? null,
@@ -960,12 +1047,6 @@ export class FleetCatalogService {
   async #modelCatalogs(): Promise<{ readonly modelCatalogs?: ModelCatalogSources }> {
     const sources = await this.deps.modelCatalogs?.();
     return sources === undefined ? {} : { modelCatalogs: sources };
-  }
-
-  /** Where Logins keeps each Ferretry-kept login, read live for an apply; nothing on a machine wired without it. */
-  async #loginStores(): Promise<{ readonly loginStores?: readonly LoginLaunchStore[] }> {
-    const stores = await this.deps.loginStores?.();
-    return stores === undefined ? {} : { loginStores: stores };
   }
 
   /** Each runtime's id by name, from `ids.json`. A machine with none yet has no ids to report. */
@@ -1075,7 +1156,7 @@ export class FleetCatalogService {
         ...harnessFactsOf(this.deps),
         ...(this.deps.hostCodexHome === undefined ? {} : { hostCodexHome: this.deps.hostCodexHome }),
         ...(await this.#modelCatalogs()),
-        ...(await this.#loginStores()),
+        ...(await signInFacts(this.deps)),
         acceptsAutoPermissionMode: this.deps.acceptsAutoPermissionMode,
         ...held,
       });

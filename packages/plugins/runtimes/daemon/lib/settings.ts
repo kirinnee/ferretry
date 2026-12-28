@@ -104,3 +104,15 @@ export function serializeSettings(settings: SettingsObject, format: SettingsForm
   const text = format === 'toml' ? stringifyToml(settings) : JSON.stringify(settings, null, 2);
   return text.endsWith('\n') ? text : `${text}\n`;
 }
+
+/** Canonical text of a JSON value (keys sorted), so a member hashes the same however its keys were ordered. */
+export function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    return `{${Object.entries(value)
+      .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([key, member]) => `${JSON.stringify(key)}:${stableJson(member)}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}

@@ -4,9 +4,9 @@
  * that stands in for `ps` and records how it was run.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { hostProcessTable, type PsRun } from '../../../host/adapters/process-table.ts';
+import { elapsedSeconds, hostProcessTable, type PsRun } from '../../../host/adapters/process-table.ts';
 
 const UID = 501;
 const HOME = '/home/owner/.ferretry/fleet/homes/codex-a';
@@ -23,6 +23,9 @@ interface FakeProc {
   readonly argv?: readonly string[];
   readonly environment?: readonly string[];
   readonly parent?: number;
+  /** When it began, in hundredths of a second since the boot. */
+  readonly began?: number;
+  readonly state?: string;
 }
 
 async function fakeProc(entries: readonly FakeProc[]) {
@@ -35,8 +38,14 @@ async function fakeProc(entries: readonly FakeProc[]) {
     owners.set(at, entry.uid ?? UID);
     if (entry.argv !== undefined) await writeFile(`${at}/cmdline`, `${entry.argv.join('\0')}\0`);
     if (entry.environment !== undefined) await writeFile(`${at}/environ`, `${entry.environment.join('\0')}\0`);
-    await writeFile(`${at}/stat`, `${entry.pid} (some (odd) name) S ${entry.parent ?? 1} 1 1 0\n`);
+    const more = `1 1 0 ${'0 '.repeat(14)}${entry.began ?? 0} 0`;
+    await writeFile(
+      `${at}/stat`,
+      `${entry.pid} (some (odd) name) ${entry.state ?? 'S'} ${entry.parent ?? 1} ${more}\n`,
+    );
+    await writeFile(`${at}/status`, `Name:\tone\nUid:\t${entry.uid ?? UID}\t0\t0\t0\n`);
   }
+  await writeFile(`${proc}/uptime`, '7300.5 100.0\n');
   await mkdir(`${proc}/self`);
   await writeFile(`${proc}/meminfo`, 'MemTotal: 1 kB\n');
   return { proc, ownerOf: async (path: string) => owners.get(path) };
@@ -95,6 +104,67 @@ describe('process table: Linux /proc', () => {
   });
 });
 
+describe('process table: the list', () => {
+  test('every process of this user by its command line, with how long it is open', async () => {
+    const table = await linuxTable([
+      { pid: 4242, argv: ['claude', '--model', 'one two'], began: 10_050 },
+      { pid: 4400, uid: 0, argv: ['claude'] },
+      { pid: 4500, argv: [], state: 'Z' },
+    ]);
+    expect(await table.list()).toEqual([{ pid: 4242, words: ['claude', '--model', 'one two'], openForSeconds: 7200 }]);
+  });
+
+  test('a process whose folder belongs to root is still this user’s: that is how one looks whose variables nobody may read', async () => {
+    const { proc } = await fakeProc([{ pid: 4242, argv: ['claude'] }]);
+    const at = { platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: proc, ownerOf: async () => 0 } as const;
+    expect((await hostProcessTable(at).list())?.map(({ pid }) => pid)).toEqual([4242]);
+    expect(await hostProcessTable(at).folderIn(4242, 'CODEX_HOME')).toBe('none');
+  });
+
+  test('one that is just becoming another program is looked at again; without a clock nothing is said of its age', async () => {
+    const { proc, ownerOf } = await fakeProc([{ pid: 4242 }]);
+    await rm(`${proc}/uptime`);
+    const table = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: proc, ownerOf });
+    const asked = table.list();
+    await Bun.sleep(8);
+    await writeFile(`${proc}/4242/cmdline`, 'codex\0');
+    expect(await asked).toEqual([{ pid: 4242, words: ['codex'] }]);
+    await writeFile(`${proc}/4242/cmdline`, '');
+    expect(await table.list()).toEqual([]);
+    const gone = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: `${proc}/none` });
+    expect(await gone.list()).toBeUndefined();
+  });
+
+  test('the folder a variable leads to is its real path; a relative one and an empty table are nobody’s to say', async () => {
+    const { proc, ownerOf } = await fakeProc([
+      { pid: 1, environment: [`CODEX_HOME=${HOME}/`, `OPENAI_API_KEY=${SECRET}`] },
+      { pid: 2, environment: ['CODEX_HOME=here/x'] },
+      { pid: 3, environment: ['OTHER=1'] },
+      { pid: 4, environment: [] },
+    ]);
+    await mkdir(`${proc}/real`);
+    await symlink(`${proc}/real`, `${proc}/link`);
+    await writeFile(`${proc}/3/environ`, `CODEX_HOME=${proc}/link/\0`);
+    const table = hostProcessTable({ platform: 'linux', uid: UID, self: 1, parent: 1, procRoot: proc, ownerOf });
+    expect(await table.folderIn(1, 'CODEX_HOME')).toEqual({ real: HOME });
+    expect(await table.folderIn(2, 'CODEX_HOME')).toBe('hidden');
+    expect(await table.folderIn(3, 'CODEX_HOME')).toEqual({ real: `${proc}/real` });
+    expect(await table.folderIn(4, 'CODEX_HOME')).toBe('hidden');
+    expect(await table.folderIn(1, 'CLAUDE_CONFIG_DIR')).toBe('none');
+    expect(await table.folderIn(9, 'CODEX_HOME')).toBe('none');
+  });
+
+  test.each([
+    ['05', undefined],
+    ['01:05', 65],
+    ['02:01:05', 7265],
+    ['3-02:01:05', 266_465],
+    ['soon', undefined],
+  ])('ps says %s', (text, seconds) => {
+    expect(elapsedSeconds(text)).toBe(seconds as number);
+  });
+});
+
 describe('process table: the signal', () => {
   test('only SIGTERM is ever sent (spy); a gone process is gone and a forbidden one refused', async () => {
     const sent: { pid: number; signal: string }[] = [];
@@ -135,6 +205,35 @@ describe('process table: macOS ps', () => {
     const { table, runs } = macTable(() => ({ code: 0, stdout: `4242 ${UID} codex CODEX_HOME=/Users/a/My Home/x\n` }));
     expect(await table.withEnvironment(['CODEX_HOME=/Users/a/My Home/x'])).toBeUndefined();
     expect(runs).toEqual([]);
+  });
+
+  test('the list and one folder, as ps says them; what macOS keeps to itself is hidden, never absent', async () => {
+    const lines: Record<string, string> = {
+      '4242': `codex --search CODEX_HOME=/Users/a/My Home/x OPENAI_API_KEY=${SECRET}`,
+      '4243': 'codex',
+      '4244': 'codex HOME=/Users/a',
+    };
+    const { table } = macTable(args => {
+      const pid = args.at(-1) as string;
+      if (args.includes('pid=,uid=,etime=,command='))
+        return {
+          code: 0,
+          stdout: ` 4242 ${UID} 01:05 codex --search\n 1 0 9-00:00:00 /sbin/launchd\n77 ${UID} ? sh\n`,
+        };
+      const line = lines[pid];
+      if (line === undefined) return { code: 1, stdout: '' };
+      return { code: 0, stdout: `${args.includes('-wwE') ? line : (line.split(/ (?:CODEX_)?HOME=/u)[0] as string)}\n` };
+    });
+    expect(await table.list()).toEqual([
+      { pid: 4242, words: ['codex', '--search'], openForSeconds: 65 },
+      { pid: 77, words: ['sh'] },
+    ]);
+    expect(await table.folderIn(4242, 'CODEX_HOME')).toEqual({ real: '/Users/a/My Home/x' });
+    expect(await table.folderIn(4243, 'CODEX_HOME')).toBe('hidden');
+    expect(await table.folderIn(4244, 'CODEX_HOME')).toBe('none');
+    expect(await table.folderIn(4245, 'CODEX_HOME')).toBe('hidden');
+    const { table: without } = macTable(() => ({ code: 0, stdout: '' }), null);
+    expect(await without.list()).toBeUndefined();
   });
 
   test('ps is called with an empty env and an absolute path, and a relative ps is never run', async () => {

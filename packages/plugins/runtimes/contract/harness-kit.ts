@@ -255,7 +255,7 @@ export interface KitEndHost {
   };
   /** `kernel.roots.root('fleet')`, unscoped. */
   readonly fleet: RootHandle;
-  readonly processes: Pick<ProcessesPort, 'runsFrom' | 'usersOf' | 'terminate'>;
+  readonly processes: Pick<ProcessesPort, 'runsFrom' | 'usersOf' | 'programsOn' | 'terminate'>;
   /** `<FY_HOME>/fleet/homes`: the only place a runtime's config directory may be. */
   readonly homesDirectory: () => string;
   readonly sleep: (milliseconds: number) => Promise<void>;
@@ -345,7 +345,6 @@ export interface KitAsset {
   readonly format?: KitSettingsFormat;
 }
 
-/** What a harness plugin hands Runtimes for the harness it owns. Every member is optional; see the file comment. */
 /** A settings document and the launch flags that go with it. */
 export interface KitPairItem {
   readonly settings: KitSettingsObject;
@@ -361,13 +360,18 @@ export interface KitOnePair {
   place(given: GivenByLogin): LoginPlace;
   /** The names of the document and its flags that do not count beside a login of this place, in name order. */
   leftOut(item: KitPairItem, place: LoginPlace): readonly string[];
+  /** Whether what the login's store holds decides about something in it: with an account in the store another part counts than without. */
+  dependsOnStore(item: KitPairItem): boolean;
   without(item: KitPairItem, names: readonly string[]): KitPairItem;
   /** The settings that send a signed-in login to an address it names itself. */
   goTo(address: string): KitSettingsObject;
   /** The document's lines that name a place or bring a key, by name. */
   lines(settings: KitSettingsObject): Readonly<Record<string, unknown>>;
+  /** Words of which one stands in every settings file that names a place. A launch file looks for them; plain letters only. */
+  readonly words: readonly string[];
 }
 
+/** What a harness plugin hands Runtimes for the harness it owns. Every member is optional; see the file comment. */
 export interface RuntimesHarnessKit {
   // Words.
   /** The command that starts the harness: `claude`, `codex`. */
@@ -476,4 +480,6 @@ export interface RuntimesHarnessKit {
 
   // What a harness leaves behind that a ended ferret has to answer for. Never throws: housekeeping never fails an ending.
   onFerretChanged?(input: KitEndInput, change: KitFerretChange): Promise<void>;
+  /** Ends what a closed window of this launch file left running in its home, when nothing else uses the home. Never throws. */
+  endLeftovers?(host: KitEndHost, wrapper: string): Promise<void>;
 }

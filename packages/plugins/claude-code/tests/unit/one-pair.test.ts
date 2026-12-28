@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   claudePlaceRule,
+  dependsOnStore,
   itemsBeside,
   leftOutBeside,
   pairLines,
@@ -41,8 +42,15 @@ describe('beside a sign-in', () => {
     expect(left({ ANTHROPIC_BASE_URL: PLACE, ...env })).toEqual([...more, 'ANTHROPIC_BASE_URL'].toSorted());
   });
 
-  test('a command that prints a key can fail, so it makes no pair', () => {
-    expect(left({ ANTHROPIC_BASE_URL: PLACE }, { apiKeyHelper: 'print-it' })).toEqual([
+  test('a command that prints a key makes a pair: whatever becomes of it, the account does not go there', () => {
+    expect(left({ ANTHROPIC_BASE_URL: PLACE }, { apiKeyHelper: 'print-it' })).toEqual([]);
+    for (const apiKeyHelper of ['', '  ', '${secret:ONE}', 7])
+      expect(left({ ANTHROPIC_BASE_URL: PLACE }, { apiKeyHelper })).toContain('ANTHROPIC_BASE_URL');
+  });
+
+  test('a command and a key Claude Code asks about together make none: which one goes after a No is not known', () => {
+    expect(left({ ANTHROPIC_BASE_URL: PLACE, ANTHROPIC_API_KEY: 'word' }, { apiKeyHelper: 'print-it' })).toEqual([
+      'ANTHROPIC_API_KEY',
       'ANTHROPIC_BASE_URL',
       'apiKeyHelper',
     ]);
@@ -166,5 +174,30 @@ test('a whole settings document given as a flag leaves with its value, and is na
   expect<unknown>(withoutNames({ settings: {}, flags: ['--settings'] }, ['--settings'])).toEqual({
     settings: {},
     flags: [],
+  });
+});
+
+describe('where nobody is signed in, or nobody can tell', () => {
+  const asked = [item({ ANTHROPIC_BASE_URL: PLACE, ANTHROPIC_API_KEY: 'word' })];
+  const alone = [item({ ANTHROPIC_BASE_URL: PLACE })];
+
+  test('a key of the profile stays with its address; an address alone waits for no account', () => {
+    expect(leftOutBeside(asked, 'nobody')).toEqual([]);
+    expect(leftOutBeside(alone, 'nobody')).toEqual(['ANTHROPIC_BASE_URL']);
+  });
+
+  test('it matters only where the answer would be another one', () => {
+    expect(dependsOnStore(asked)).toBe(true);
+    expect(leftOutBeside(asked, 'unclear')).toEqual([]);
+    expect(dependsOnStore(alone)).toBe(false);
+    expect(leftOutBeside(alone, 'unclear')).toEqual(['ANTHROPIC_BASE_URL']);
+    for (const whole of [
+      item({ ANTHROPIC_BASE_URL: PLACE, ANTHROPIC_AUTH_TOKEN: 'word' }),
+      item({ ANTHROPIC_BASE_URL: PLACE }, { apiKeyHelper: 'print-it' }),
+    ])
+      for (const place of ['signed-in', 'nobody', 'unclear'] as const) {
+        expect(leftOutBeside([whole], place)).toEqual([]);
+        expect(dependsOnStore([whole])).toBe(false);
+      }
   });
 });

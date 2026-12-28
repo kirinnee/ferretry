@@ -272,6 +272,17 @@ export const ABSENT_DOCUMENT_REVISION = 'absent';
 export interface FleetProvisioner {
   preview(plan: FleetApplyPlan): Promise<FleetApplyPreview>;
   apply(plan: FleetApplyPlan, documents?: readonly FleetDocumentWrite[]): Promise<FleetApplyResult>;
+  /** How the lines of one home that name a place or bring a key stand against a plan; `marked`: an earlier apply left them waiting. */
+  homeStanding(plan: FleetApplyPlan, home: string): Promise<HomeStanding>;
+}
+
+/**
+ * `move`: the settings file holds an address or a key, before or after, and would be written anew. `doubt`: the store decides and nobody
+ * can tell. `unread`: the file is a link, too large or no document.
+ */
+export interface HomeStanding {
+  readonly lines: 'stand' | 'move' | 'doubt' | 'unread';
+  readonly marked: boolean;
 }
 
 /**

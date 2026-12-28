@@ -154,7 +154,7 @@ describe('the runtimes daemon', () => {
     }
 
     // Assert
-    should(manifest.actions.routes).have.length(17);
+    should(manifest.actions.routes).have.length(18);
     should(missing).deepEqual([]);
   });
 

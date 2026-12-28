@@ -36,7 +36,8 @@ import {
 } from '../account/layering.ts';
 import { componentPartialSupport, describePartialSupport, runtimeKitRefusal } from '../account/adapt.ts';
 import { freeName } from '../account/import.ts';
-import { type BesideLogin, besideLogin, type HomeLines } from '../account/one-pair.ts';
+import { type BesideLogin, besideLogin, type HomeLines, isInDoubt, kindOfLogin } from '../account/one-pair.ts';
+import { type StoreKind, unclearSentence } from '@ferretry/plugin-logins/contract';
 import {
   hiddenValue,
   looksSecret,
@@ -200,6 +201,8 @@ export interface CatalogFacts {
   readonly missingCommands?: ReadonlySet<string>;
   /** Each credential's status word, from the credentials surface's own reading. */
   readonly credentialStatus?: Readonly<Record<string, CredentialStatusWord>>;
+  /** What the store of each signed-in login holds: whether an address of a profile counts beside it. */
+  readonly signInKinds?: Readonly<Record<string, StoreKind>>;
   /** Whether the installed Claude accepts Auto mode (O4). Measured on the pinned version; nothing is launched to find out. */
   readonly acceptsAutoPermissionMode: boolean;
   /** The model catalogs and presets in effect (docs/model-catalog.md); absent, runtimes show their model set only. */
@@ -1133,9 +1136,10 @@ function conflictView(conflict: Conflict): LayerConflict {
 function besideView(beside: BesideLogin | undefined, lines: HomeLines | undefined): Pick<RuntimeView, 'beside'> {
   if (beside === undefined) return {};
   const { place, leftOut } = beside;
-  const { takenOut, kept, copy } = lines ?? { takenOut: [], kept: [] };
-  if (leftOut.length + takenOut.length + kept.length === 0) return {};
-  return { beside: { place, leftOut, takenOut, kept, ...(copy === undefined ? {} : { copy }) } };
+  const { takenOut, kept, copy, waits } = lines ?? { takenOut: [], kept: [] };
+  if (leftOut.length + takenOut.length + kept.length === 0 && waits !== 'window') return {};
+  const more = { ...(copy === undefined ? {} : { copy }), ...(waits === 'window' ? { waits: true as const } : {}) };
+  return { beside: { place, leftOut, takenOut, kept, ...more } };
 }
 
 /** A profile resolved for one harness, or `undefined` when it cannot be (a document the schema refused). */
@@ -1342,8 +1346,10 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
         // A login that drives both CLIs runs the one this runtime is for.
         const harness = runtimeHarness(model, runtime) as HarnessKind;
         const resolved = resolvedFor(model, runtime.profile, harness, facts, partial);
-        const beside =
-          resolved === undefined ? undefined : besideLogin(resolved, credential, facts.kits?.get(harness)).beside;
+        const kit = facts.kits?.get(harness);
+        const kind = kindOfLogin(facts.signInKinds, runtime.credential);
+        const beside = resolved === undefined ? undefined : besideLogin(resolved, credential, kit, kind).beside;
+        const doubt = resolved !== undefined && isInDoubt(resolved, beside, kit?.onePair);
         const stack = stackView(resolved, harness);
         const fixed = fixedLayerView(harness, resolved, facts);
         const status = facts.credentialStatus?.[runtime.credential];
@@ -1361,9 +1367,11 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
                   ? credential.store === 'environment'
                     ? 'Add its key to launch'
                     : 'Sign in to launch'
-                  : stack.available.available
-                    ? (fixed.refusal ?? noModelReason(resolved?.modelSet, harness, credential, facts.modelCatalogs))
-                    : stack.available.reason;
+                  : doubt
+                    ? unclearSentence(runtime.credential)
+                    : stack.available.available
+                      ? (fixed.refusal ?? noModelReason(resolved?.modelSet, harness, credential, facts.modelCatalogs))
+                      : stack.available.reason;
         // A runtime whose apply never landed has no id yet; its name stands in, and it cannot have
         // a session for any other id to name.
         const id = facts.runtimeIds?.[name] ?? name;

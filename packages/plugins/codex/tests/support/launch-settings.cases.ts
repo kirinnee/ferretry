@@ -470,6 +470,21 @@ export function launchSettingsCases(): void {
         }
       });
 
+      test('nothing is started where nobody can tell what the login is and an address waits on it; without one it starts', async () => {
+        const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+        const at = (settings: object) =>
+          over({ value: 'auto' }, port, new Map([['work', { settings }]]) as never, new Map(), undefined, {
+            loginStanding: async () => ({ place: 'unclear' as const, login: 'own' }),
+          });
+        const own = { ...spec, runtime: 'rt', login: 'own' } as unknown as LaunchSpec;
+        await expect(
+          at({ openai_base_url: 'https://gateway.example' }).start(own, runner, {} as never),
+        ).rejects.toThrow('Ferretry cannot tell what login "own" is signed in with');
+        const plain = at({ model: 'one' });
+        await plain.start(own, runner, {} as never);
+        expect(await plain.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+      });
+
       test('a launch with no runtime records no provider, so a later look has nothing to disagree with (never "relaunch needed" for ever)', async () => {
         const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
         // Logins can only be asked by a runtime for a launch that names no login: with none, the answer is none, as in production.

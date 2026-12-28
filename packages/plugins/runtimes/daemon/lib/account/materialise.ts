@@ -34,7 +34,7 @@
  * Pure: bodies are read by the caller, an id is minted by an injected function, the clock is a string.
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
-import type { LoginLaunchStore } from '@ferretry/plugin-logins/contract';
+import type { LoginLaunchStore, StoreKind } from '@ferretry/plugin-logins/contract';
 import { looksSecret, namesCredential } from '@ferretry/std/credential-words';
 import type { z } from 'zod';
 import type { CompactAtSchema, RuntimesHarnessKit } from '../../../contract/index.ts';
@@ -82,7 +82,15 @@ import {
   credentialLaunchEnvironment,
   resolveCredentialStore,
 } from './credentials.ts';
-import { type BesideLogin, besideLogin, type HomePair, homePairOf } from './one-pair.ts';
+import {
+  type BesideLogin,
+  besideLogin,
+  type HomePair,
+  homePairOf,
+  settleFirst,
+  kindOfLogin,
+  waitingMarkOf,
+} from './one-pair.ts';
 import { pinGoneSentence } from './derived-runtimes.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
 import {
@@ -189,6 +197,10 @@ export interface MaterialiseInput {
    * learn the store, so a person-run wrapper is signed in where a ferret is. Absent: no `ferretry` login is reachable.
    */
   readonly loginStores?: readonly LoginLaunchStore[];
+  /** What the store of each signed-in login holds, by login id (`LoginsApi.signInKinds`). One nobody answered for is unclear. */
+  readonly signInKinds?: Readonly<Record<string, StoreKind>>;
+  /** `fy` by its full path, for the question a launch file asks before it starts; absent, its name. */
+  readonly fyProgram?: string;
 }
 
 /** One reason a runtime, or the fleet, cannot be planned. */
@@ -327,6 +339,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
   const now = Date.parse(input.generatedAt);
   const binary = binaryNameOf(input.fyCommand);
   const planned: PlannedRuntime[] = [];
+  const homes: FleetWriteOperation[] = [];
   const homeOwners = new Map<string, string>();
   for (const name of runtimeNames) {
     const runtime = model.runtimes[name];
@@ -395,7 +408,9 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
       continue;
     }
     // An address of the profile never takes the login's key with it: what does not count beside this login is left out here, once.
-    const { resolved, beside } = besideLogin(resolution.resolved, credential, kit);
+    const kind = kindOfLogin(input.signInKinds, runtime.credential);
+    const { resolved, beside } = besideLogin(resolution.resolved, credential, kit, kind);
+    const first = settleFirst(resolution.resolved, credential, kit);
     if (!resolved.availability.available) {
       reasons.push(
         resolved.availability.reason === 'empty'
@@ -517,7 +532,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
 
     // An unavailable runtime for want of its kit writes nothing into its home.
     if (kitMissing === undefined)
-      operations.push(
+      homes.push(
         ...configDirectoryOperations({
           home,
           codexCatalog,
@@ -536,7 +551,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
               ),
             kit,
           ),
-          ...(beside === undefined ? {} : { onePair: homePairOf(harness, beside, resolved) }),
+          ...(beside === undefined ? {} : { onePair: homePairOf({ harness, home, wrapper }, beside, resolved) }),
           overlay: fixed?.claudeSettingsOverlay,
           codexRules: fixed?.codexRules,
           layout,
@@ -582,6 +597,18 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         harnessCommand: input.harnessCommands?.[harness],
         kit,
         signInLink: codexWrapperLink(home, store),
+        ...(first === undefined
+          ? {}
+          : {
+              settle: {
+                first,
+                wrapper,
+                settingsFile: joinPath(home, adapted.settings.dest),
+                mark: waitingMarkOf(home),
+                stateHome: layout.stateHome,
+                fy: input.fyProgram ?? input.fyCommand,
+              },
+            }),
         refusal: wrapperBlocked,
       }),
       mode: EXECUTABLE_MODE,
@@ -612,6 +639,8 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
 
   const commandNames = commandOperations(input, planned, operations, problems);
   if (problems.length > 0) throw new FleetMaterialiseError(problems);
+  // Every launch file before any home: one an older Ferretry wrote does not ask whether its home changes under it.
+  operations.push(...homes);
 
   operations.push({
     kind: 'prune',

@@ -179,9 +179,10 @@ export const homeLinesOfRuntimes = (
       const { takenOut, copy } =
         found !== undefined && found.takenOut.length > 0 ? found : (before ?? { takenOut: [] });
       const kept = found?.kept ?? [];
-      return takenOut.length + kept.length === 0
+      const waits = found?.waits === undefined ? {} : { waits: found.waits };
+      return takenOut.length + kept.length === 0 && found?.waits === undefined
         ? []
-        : [[id, { takenOut, kept, ...(copy === undefined ? {} : { copy }) }] as const];
+        : [[id, { takenOut, kept, ...(copy === undefined ? {} : { copy }), ...waits }] as const];
     }),
   );
 

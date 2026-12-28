@@ -325,7 +325,7 @@ describe('an apply that takes a typed line out', () => {
         layers: [{ from: 'inline', settings: {} }],
         mode: 0o600,
         preserveExisting: true,
-        onePair: { harness: 'claude', place: 'signed-in', flags: [] },
+        onePair: { harness: 'claude', home, wrapper: '/bin/one', place: 'signed-in', flags: [] },
       })),
     };
     const apply = async (more: typeof options = {}) =>
@@ -336,11 +336,12 @@ describe('an apply that takes a typed line out', () => {
 
   it('should leave no copy behind when it fails later: the file itself stands there again', async () => {
     let asked = 0;
-    const { apply, names, homes, text } = await twoHomes({ onePair: () => (asked++ === 0 ? kit : undefined) });
+    const { apply, names, homes, text } = await twoHomes({ onePair: () => (asked++ < 2 ? kit : undefined) });
     for (let again = 0; again < 2; again += 1) {
       asked = 0;
       await should(apply()).be.rejected();
-      should(asked).equal(2);
+      // Twice for the first home, what it would say and what is written; then the second one has nobody to ask.
+      should(asked).equal(3);
       should(await names()).eql(['settings.json']);
       should(await readFile(path.join(homes[0] as string, 'settings.json'), 'utf8')).equal(text);
     }

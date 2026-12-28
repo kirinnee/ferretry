@@ -91,156 +91,29 @@
       "path": "/fy/fleet/ids.json"
     }
     {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-    }
-    {
-      "keep":
-        [
-          "materialised.json"
-          "fixed.json"
-        ]
-      "kind": "prune-directory"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": ".fy"
-    }
-    {
-      "keep": []
-      "kind": "prune-directory"
-      "only":
-        [
-          "hooks"
-        ]
-      "ownLinksUnder": "/fy/fleet/assets"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "content":
-        <<<
-          <!-- Generated from instructions/ferretry-work-alone. Edit those components, not this file. -->
-
-          # Working well on your own
-
-          - When a choice is yours to make, make it: pick the sensible option and say what you chose, rather than stopping at "should I continue?".
-          - If only the owner can decide something that blocks you, ask through the channel your launch instructions name (if they name none, ask in the conversation), then carry on with whatever is not blocked.
-          - Commit, push or open a pull request only when asked to.
-          - Verify before you say it is done: run the checks, read their output, and report a failure as a failure.
-          - Follow the repository's own `CLAUDE.md` / `AGENTS.md`. Where they disagree with this page, they win.
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/CLAUDE.md"
-      "unlessUnrecorded":
-        "key": "CLAUDE.md"
-        "ownLinksUnder": "/fy/fleet/assets"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-    }
-    {
-      "keep": []
-      "kind": "prune-directory"
-      "ownLinksUnder": "/fy/fleet/assets/skills"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": "skills"
-    }
-    {
-      "format": "json"
-      "kind": "settings"
-      "layers":
-        [
-          {
-            "from": "inline"
-            "settings":
-              "cleanupPeriodDays": 90
-              "statusLine":
-                "command": "'fy' statusline"
-                "type": "command"
-          }
-        ]
-      "mode": 384
-      "onePair":
-        "flags": []
-        "harness": "claude"
-        "place": "signed-in"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json"
-      "preserveExisting": true
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "format": "json"
-      "kind": "settings"
-      "layers":
-        [
-          {
-            "from": "inline"
-            "settings": "mcpServers": {}
-          }
-        ]
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.claude.json"
-      "preserveExisting": true
-      "priorMembers": "mcpServers": {}
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "replaceKeys":
-        [
-          "mcpServers"
-        ]
-    }
-    {
-      "content":
-        <<<
-          {
-            "permissions": {
-              "defaultMode": "auto",
-              "deny": [
-                "Bash(pkill:*)",
-                "Bash(killall:*)"
-              ]
-            },
-            "remoteControlAtStartup": false,
-            "skipAutoPermissionPrompt": true
-          }
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/fixed.json"
-      "unlessUnrecorded":
-        "byName": true
-        "key": ".fy/fixed.json"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "content":
-        <<<
-          {"version":1,"entries":[".fy/fixed.json","CLAUDE.md"]}
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordsMaterialised": true
-    }
-    {
       "content":
         <<<
           #!/bin/sh
           # ferretry-managed — regenerated when this machine's runtimes change; edits are overwritten
           # runtime claude-golden 00000000-0000-4000-8000-00000000000a (claude)
+
+          # A login goes to one address. This process shows its home first, so that no line of its settings changes under it.
+          if [ "${FY_LAUNCH_HOME:-}" != "$$" ]; then export CLAUDE_CONFIG_DIR='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a'; export FY_LAUNCH_HOME=$$; exec '/fy/fleet/bin/claude-golden' "$@"; fi
+          if [ -e '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/settle-first' ] || grep -q -F -e '_BASE_URL' -e '_RESOURCE' -e '_UNIX_SOCKET' -e 'AWS_ENDPOINT_URL' -e 'CLAUDE_CODE_USE_' -- '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json' 2>/dev/null; then
+            (unset CLAUDE_CONFIG_DIR FY_URL FY_TOKEN FY_LAUNCH_HOME FY_LAUNCH_SETTLED; FY_HOME='/fy'; export FY_HOME; exec '/opt/ferretry/bin/fy' runtime settle 'claude-golden' --pid "$$")
+            case $? in
+              0) ;;
+              3)
+                [ "${FY_LAUNCH_SETTLED:-}" = "$$" ] || { export FY_LAUNCH_SETTLED=$$; exec '/fy/fleet/bin/claude-golden' "$@"; }
+                echo 'ferretry: claude-golden was not started: its settings changed twice while it started. Start it again.' >&2
+                exit 1 ;;
+              4) exit 1 ;;
+              *)
+                echo 'ferretry: claude-golden was not started: only Ferretry can say whether this login may go to the address in its settings, and it did not answer. Start Ferretry first, or start this one from Ferretry.' >&2
+                exit 1 ;;
+            esac
+          fi
+          unset FY_LAUNCH_HOME FY_LAUNCH_SETTLED
 
           export CLAUDE_CONFIG_DIR='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a'
           export BASH_DEFAULT_TIMEOUT_MS='600000'
@@ -413,6 +286,153 @@
       "kind": "file"
       "mode": 493
       "path": "/fy/fleet/bin/claude-golden"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+    }
+    {
+      "keep":
+        [
+          "materialised.json"
+          "fixed.json"
+        ]
+      "kind": "prune-directory"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": ".fy"
+    }
+    {
+      "keep": []
+      "kind": "prune-directory"
+      "only":
+        [
+          "hooks"
+        ]
+      "ownLinksUnder": "/fy/fleet/assets"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "content":
+        <<<
+          <!-- Generated from instructions/ferretry-work-alone. Edit those components, not this file. -->
+
+          # Working well on your own
+
+          - When a choice is yours to make, make it: pick the sensible option and say what you chose, rather than stopping at "should I continue?".
+          - If only the owner can decide something that blocks you, ask through the channel your launch instructions name (if they name none, ask in the conversation), then carry on with whatever is not blocked.
+          - Commit, push or open a pull request only when asked to.
+          - Verify before you say it is done: run the checks, read their output, and report a failure as a failure.
+          - Follow the repository's own `CLAUDE.md` / `AGENTS.md`. Where they disagree with this page, they win.
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/CLAUDE.md"
+      "unlessUnrecorded":
+        "key": "CLAUDE.md"
+        "ownLinksUnder": "/fy/fleet/assets"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+    }
+    {
+      "keep": []
+      "kind": "prune-directory"
+      "ownLinksUnder": "/fy/fleet/assets/skills"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": "skills"
+    }
+    {
+      "format": "json"
+      "kind": "settings"
+      "layers":
+        [
+          {
+            "from": "inline"
+            "settings":
+              "cleanupPeriodDays": 90
+              "statusLine":
+                "command": "'fy' statusline"
+                "type": "command"
+          }
+        ]
+      "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "claude"
+        "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+        "place": "signed-in"
+        "wrapper": "/fy/fleet/bin/claude-golden"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/settings.json"
+      "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "format": "json"
+      "kind": "settings"
+      "layers":
+        [
+          {
+            "from": "inline"
+            "settings": "mcpServers": {}
+          }
+        ]
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.claude.json"
+      "preserveExisting": true
+      "priorMembers": "mcpServers": {}
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "replaceKeys":
+        [
+          "mcpServers"
+        ]
+    }
+    {
+      "content":
+        <<<
+          {
+            "permissions": {
+              "defaultMode": "auto",
+              "deny": [
+                "Bash(pkill:*)",
+                "Bash(killall:*)"
+              ]
+            },
+            "remoteControlAtStartup": false,
+            "skipAutoPermissionPrompt": true
+          }
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/fixed.json"
+      "unlessUnrecorded":
+        "byName": true
+        "key": ".fy/fixed.json"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "content":
+        <<<
+          {"version":1,"entries":[".fy/fixed.json","CLAUDE.md"]}
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordsMaterialised": true
     }
     {
       "keep":

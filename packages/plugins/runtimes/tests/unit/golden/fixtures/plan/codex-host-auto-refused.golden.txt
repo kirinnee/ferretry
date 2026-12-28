@@ -103,149 +103,29 @@
       "path": "/fy/fleet/shared/codex/sqlite"
     }
     {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-    }
-    {
-      "keep":
-        [
-          "materialised.json"
-        ]
-      "kind": "prune-directory"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": ".fy"
-    }
-    {
-      "keep": []
-      "kind": "prune-directory"
-      "only":
-        [
-          "hooks"
-          "hooks.json"
-        ]
-      "ownLinksUnder": "/fy/fleet/assets"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "symlink"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/AGENTS.md"
-      "source": "/fy/fleet/assets/components/instructions/main.md"
-      "unlessUnrecorded":
-        "key": "AGENTS.md"
-        "ownLinksUnder": "/fy/fleet/assets"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-    }
-    {
-      "kind": "symlink"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills/review"
-      "source": "/fy/fleet/assets/skills/review"
-      "unlessUnrecorded":
-        "key": "skills/review"
-        "ownLinksUnder": "/fy/fleet/assets"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "keep":
-        [
-          "review"
-          ".system"
-        ]
-      "kind": "prune-directory"
-      "ownLinksUnder": "/fy/fleet/assets/skills"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": "skills"
-    }
-    {
-      "format": "toml"
-      "kind": "settings"
-      "layers":
-        [
-          {
-            "from": "inline"
-            "settings":
-              "cli_auth_credentials_store": "file"
-              "mcp_servers":
-                "docs": "url": "https://docs.example.test/mcp"
-                "feed": "url": "https://feed.example.test/sse"
-                "files":
-                  "args":
-                    [
-                      "server-files"
-                      "--root"
-                      "/srv/files"
-                    ]
-                  "command": "npx"
-                  "env": "FILES_MODE": "read"
-                  "env_vars":
-                    [
-                      "FILES_TOKEN"
-                    ]
-                "notes":
-                  "bearer_token_env_var": "FY_MCP_NOTES_7866F28AAAFD7E54_TOKEN"
-                  "url": "https://notes.example.test/mcp"
-              "sqlite_home": "/fy/fleet/shared/codex/sqlite"
-          }
-        ]
-      "mode": 384
-      "onePair":
-        "flags": []
-        "harness": "codex"
-        "place": "signed-in"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/config.toml"
-      "preserveExisting": true
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules"
-    }
-    {
-      "content":
-        <<<
-          prefix_rule(pattern=["pkill"], decision="forbidden", justification="pkill can stop other ferrets' processes; stop the one process you started instead")
-          prefix_rule(pattern=["killall"], decision="forbidden", justification="killall can stop other ferrets' processes; stop the one process you started instead")
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules/ferretry.rules"
-      "unlessUnrecorded":
-        "byName": true
-        "key": "rules/ferretry.rules"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "content":
-        <<<
-          {"version":1,"entries":["AGENTS.md","rules/ferretry.rules","skills/review"]}
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordsMaterialised": true
-    }
-    {
       "content":
         <<<
           #!/bin/sh
           # ferretry-managed — regenerated when this machine's runtimes change; edits are overwritten
           # runtime codex-golden 00000000-0000-4000-8000-00000000000a (codex)
+
+          # A login goes to one address. This process shows its home first, so that no line of its settings changes under it.
+          if [ "${FY_LAUNCH_HOME:-}" != "$$" ]; then export CODEX_HOME='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a'; export FY_LAUNCH_HOME=$$; exec '/fy/fleet/bin/codex-golden' "$@"; fi
+          if [ -e '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/settle-first' ] || grep -q -F -e 'base_url' -e 'model_provider' -- '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/config.toml' 2>/dev/null; then
+            (unset CODEX_HOME FY_URL FY_TOKEN FY_LAUNCH_HOME FY_LAUNCH_SETTLED; FY_HOME='/fy'; export FY_HOME; exec '/opt/ferretry/bin/fy' runtime settle 'codex-golden' --pid "$$")
+            case $? in
+              0) ;;
+              3)
+                [ "${FY_LAUNCH_SETTLED:-}" = "$$" ] || { export FY_LAUNCH_SETTLED=$$; exec '/fy/fleet/bin/codex-golden' "$@"; }
+                echo 'ferretry: codex-golden was not started: its settings changed twice while it started. Start it again.' >&2
+                exit 1 ;;
+              4) exit 1 ;;
+              *)
+                echo 'ferretry: codex-golden was not started: only Ferretry can say whether this login may go to the address in its settings, and it did not answer. Start Ferretry first, or start this one from Ferretry.' >&2
+                exit 1 ;;
+            esac
+          fi
+          unset FY_LAUNCH_HOME FY_LAUNCH_SETTLED
 
           if [ -z "${FILES_TOKEN:-}" ]; then printf '%s\n' 'ferretry: FILES_TOKEN is not set — this account takes it from Ferretry'\''s secret store (secret GOLDEN_FILES). Launch it through the daemon, or run: fy secret set GOLDEN_FILES' >&2; exit 1; fi
           if [ -z "${FY_MCP_NOTES_7866F28AAAFD7E54_TOKEN:-}" ]; then printf '%s\n' 'ferretry: FY_MCP_NOTES_7866F28AAAFD7E54_TOKEN is not set — this account takes it from Ferretry'\''s secret store (secret MCP_NOTES_7866F28AAAFD7E54_ACCESS). Launch it through the daemon, or run: fy secret set MCP_NOTES_7866F28AAAFD7E54_ACCESS' >&2; exit 1; fi
@@ -361,6 +241,146 @@
       "kind": "file"
       "mode": 493
       "path": "/fy/fleet/bin/codex-golden"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+    }
+    {
+      "keep":
+        [
+          "materialised.json"
+        ]
+      "kind": "prune-directory"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": ".fy"
+    }
+    {
+      "keep": []
+      "kind": "prune-directory"
+      "only":
+        [
+          "hooks"
+          "hooks.json"
+        ]
+      "ownLinksUnder": "/fy/fleet/assets"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "symlink"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/AGENTS.md"
+      "source": "/fy/fleet/assets/components/instructions/main.md"
+      "unlessUnrecorded":
+        "key": "AGENTS.md"
+        "ownLinksUnder": "/fy/fleet/assets"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+    }
+    {
+      "kind": "symlink"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills/review"
+      "source": "/fy/fleet/assets/skills/review"
+      "unlessUnrecorded":
+        "key": "skills/review"
+        "ownLinksUnder": "/fy/fleet/assets"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "keep":
+        [
+          "review"
+          ".system"
+        ]
+      "kind": "prune-directory"
+      "ownLinksUnder": "/fy/fleet/assets/skills"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": "skills"
+    }
+    {
+      "format": "toml"
+      "kind": "settings"
+      "layers":
+        [
+          {
+            "from": "inline"
+            "settings":
+              "cli_auth_credentials_store": "file"
+              "mcp_servers":
+                "docs": "url": "https://docs.example.test/mcp"
+                "feed": "url": "https://feed.example.test/sse"
+                "files":
+                  "args":
+                    [
+                      "server-files"
+                      "--root"
+                      "/srv/files"
+                    ]
+                  "command": "npx"
+                  "env": "FILES_MODE": "read"
+                  "env_vars":
+                    [
+                      "FILES_TOKEN"
+                    ]
+                "notes":
+                  "bearer_token_env_var": "FY_MCP_NOTES_7866F28AAAFD7E54_TOKEN"
+                  "url": "https://notes.example.test/mcp"
+              "sqlite_home": "/fy/fleet/shared/codex/sqlite"
+          }
+        ]
+      "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "codex"
+        "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+        "place": "signed-in"
+        "wrapper": "/fy/fleet/bin/codex-golden"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/config.toml"
+      "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules"
+    }
+    {
+      "content":
+        <<<
+          prefix_rule(pattern=["pkill"], decision="forbidden", justification="pkill can stop other ferrets' processes; stop the one process you started instead")
+          prefix_rule(pattern=["killall"], decision="forbidden", justification="killall can stop other ferrets' processes; stop the one process you started instead")
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules/ferretry.rules"
+      "unlessUnrecorded":
+        "byName": true
+        "key": "rules/ferretry.rules"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "content":
+        <<<
+          {"version":1,"entries":["AGENTS.md","rules/ferretry.rules","skills/review"]}
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordsMaterialised": true
     }
     {
       "keep":

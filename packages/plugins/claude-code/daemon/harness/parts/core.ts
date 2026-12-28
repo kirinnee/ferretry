@@ -9,7 +9,7 @@ import type {
   SpawnPort,
   StatePort,
 } from '@ferretry/kernel/contract';
-import type { LoginStanding } from '@ferretry/plugin-logins/contract';
+import type { LaunchStanding } from '@ferretry/plugin-logins/contract';
 import type { SelectedComponents } from '@ferretry/plugin-runtimes/contract';
 import type { PaneDirectory } from '../../adapters/tmux-pane.ts';
 import type { DialogAnswerService } from '../../lib/dialog/service.ts';
@@ -50,7 +50,7 @@ export interface ClaudeHarnessDeps {
   readonly loginStanding?: (launch: {
     readonly login: string | undefined;
     readonly runtime: string | undefined;
-  }) => Promise<LoginStanding>;
+  }) => Promise<LaunchStanding>;
   /**
    * Whether this host has `/proc` (a Linux kernel fact): a Claude 1-year token launch hands the token over an fd Claude opens as
    * `/proc/self/fd/N`, so on a host without it the launch is refused BEFORE the runner starts and the token never leaves the

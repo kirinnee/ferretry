@@ -2,7 +2,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { KitOnePair, RuntimeView } from '../../../contract/index.ts';
 import { besideSentences } from '../../../app/lib/beside-words.ts';
-import { besideLogin, homeBesideLogin, homePairOf } from '../../../daemon/lib/account/one-pair.ts';
+import {
+  besideLogin,
+  homeBesideLogin,
+  homePairOf,
+  settleFirst,
+  waitingMarkOf,
+} from '../../../daemon/lib/account/one-pair.ts';
 import { type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import { type CatalogFacts, runtimeCatalog } from '../../../daemon/lib/service/catalog.ts';
 import { homeLinesOfRuntimes } from '../../../daemon/lib/service/wire.ts';
@@ -15,6 +21,7 @@ const viewOf = (
   credential: Record<string, unknown>,
   settings: Record<string, unknown>,
   homeLines?: CatalogFacts['homeLines'],
+  signInKinds?: CatalogFacts['signInKinds'],
 ): RuntimeView => {
   const model = parseAccountModel({
     version: 1,
@@ -36,6 +43,7 @@ const viewOf = (
     kits: REAL_KITS,
     settingsBodies: { own: settings },
     ...(homeLines === undefined ? {} : { homeLines }),
+    ...(signInKinds === undefined ? {} : { signInKinds }),
   };
   return runtimeCatalog(model, facts).runtimes[0] as RuntimeView;
 };
@@ -55,6 +63,39 @@ describe('what a runtime’s page says', () => {
     expect(besideSentences(view)).toEqual([
       'A signed-in login goes to its maker only, so ANTHROPIC_BASE_URL of this profile is not used. To use a gateway, set the address on the login.',
     ]);
+  });
+
+  it('should say the same where nobody is signed in, and count a key of the profile there', () => {
+    const none = { mine: 'none' } as const;
+    expect(besideSentences(viewOf({ store: 'host' }, { env }, undefined, none))).toEqual([
+      'Nobody is signed in to this login, and an account goes to its maker only, so ANTHROPIC_BASE_URL of this profile is not used. To use a gateway, set the address on the login.',
+    ]);
+    const keyed = { env: { ...env, ANTHROPIC_API_KEY: 'word' } };
+    expect(besideSentences(viewOf({ store: 'host' }, keyed, undefined, none))).toEqual([]);
+    expect(viewOf({ store: 'host' }, keyed, undefined, { mine: 'key' }).beside).toBeUndefined();
+  });
+
+  it('should be no runtime to start where nobody can tell and it matters, and one like any other where it does not', () => {
+    const keyed = { env: { ...env, ANTHROPIC_API_KEY: 'word' } };
+    for (const kinds of [{ mine: 'unclear' }, {}] as Record<string, 'unclear'>[]) {
+      expect(viewOf({ store: 'host' }, keyed, undefined, kinds).launch).toMatchObject({
+        available: false,
+        reason:
+          'Ferretry cannot tell what login "mine" is signed in with, and this profile sends it to another address. Put the address on the login, or sign in to it again.',
+      });
+      expect(viewOf({ store: 'host' }, { theme: 'dark' }, undefined, kinds).launch.available).toBe(true);
+    }
+  });
+
+  it('should say that a change waits for an open window, and nothing of one that waits for a sign-in', () => {
+    const waits = (why: 'window' | 'doubt') =>
+      viewOf({ store: 'host' }, { theme: 'dark' }, { one: { takenOut: [], kept: [], waits: why } });
+    const view = waits('window');
+    expect(view.beside?.waits).toBe(true);
+    expect(besideSentences(view)).toEqual([
+      "A change of this runtime's settings waits: a window of it is open. Close it; the change counts from the next start.",
+    ]);
+    expect(waits('doubt').beside).toBeUndefined();
   });
 
   it('should name what a login with its own address leaves out, a named one too', () => {
@@ -116,6 +157,11 @@ describe('the lines an apply reports', () => {
       two: { takenOut: ['A'], kept: [] },
     });
     expect(homeLinesOfRuntimes(undefined, accounts.slice(0, 1), first)).toEqual({});
+    // A change that waits is said while it waits, and no longer.
+    const waiting = { path: '/h/one/settings.json', takenOut: [], kept: [], waits: 'window' } as const;
+    const held = homeLinesOfRuntimes([waiting], accounts);
+    expect(held).toEqual({ one: { takenOut: [], kept: [], waits: 'window' } });
+    expect(homeLinesOfRuntimes(undefined, accounts, held)).toEqual({});
   });
 });
 
@@ -130,10 +176,10 @@ describe('the profile as a runtime runs it', () => {
 
   it('should be the profile itself for a harness without the rule', () => {
     const profile = resolved([], {});
-    expect(besideLogin(profile, { harness: 'claude', store: 'host' } as never, undefined)).toEqual({
-      resolved: profile,
-    });
-    expect(besideLogin(profile, { harness: 'claude', store: 'host' } as never, {})).toEqual({ resolved: profile });
+    const login = { harness: 'claude', store: 'host' } as never;
+    expect(besideLogin(profile, login, undefined, 'account')).toEqual({ resolved: profile });
+    expect(besideLogin(profile, login, {}, 'account')).toEqual({ resolved: profile });
+    expect(settleFirst(profile, login, {})).toBeUndefined();
   });
 
   it('should lose just the words of what is left out, each kept word with its own layer', () => {
@@ -142,6 +188,7 @@ describe('the profile as a runtime runs it', () => {
       resolved(words, { model: 'one' }),
       { harness: 'codex', store: 'host' } as never,
       REAL_KITS.get('codex'),
+      'account',
     );
     expect(made.beside).toEqual({ place: 'signed-in', leftOut: ['openai_base_url'] });
     expect(made.resolved.flags.map(({ flag }) => flag)).toEqual(['-c', 'model="one"', '--search']);
@@ -149,8 +196,31 @@ describe('the profile as a runtime runs it', () => {
   });
 });
 
+describe('when a launch file asks first', () => {
+  const at = (settings: object, login: object = {}, harness: 'claude' | 'codex' = 'claude') =>
+    settleFirst(
+      { harness, settings: { value: settings, leaves: [], unread: [] }, flags: [] } as never,
+      { harness, store: 'host', ...login } as never,
+      REAL_KITS.get(harness),
+    );
+
+  it('should be always where the store decides, and else where the home itself names a place or something waits', () => {
+    expect(at({ openai_base_url: GATE }, {}, 'codex')).toEqual({ when: 'always' });
+    const words = REAL_KITS.get('codex')?.onePair?.words as readonly string[];
+    expect(words.length).toBeGreaterThan(0);
+    expect(at({ model: 'one' }, {}, 'codex')).toEqual({ when: 'asked', words });
+    expect(at({ env: { ANTHROPIC_BASE_URL: GATE, ANTHROPIC_AUTH_TOKEN: 'word' } })).toEqual({
+      when: 'asked',
+      words: [],
+    });
+    for (const login of [{ store: 'environment' }, { address: GATE }])
+      expect(at({ env: { ANTHROPIC_BASE_URL: GATE } }, login)).toEqual({ when: 'asked', words: [] });
+  });
+});
+
 describe('the lines of a home', () => {
-  const home = homePairOf('claude', { place: 'open', leftOut: ['said elsewhere'] }, {
+  const at = { harness: 'claude', home: '/h/one', wrapper: '/bin/one' } as const;
+  const home = homePairOf(at, { place: 'open', leftOut: ['said elsewhere'] }, {
     flags: [{ flag: '--one', layer: {} }],
   } as never);
   const settle = (standing: object, planned: object, wrote: (name: string) => boolean, over: object = {}) => {
@@ -164,13 +234,15 @@ describe('the lines of a home', () => {
   };
 
   it('should carry the runtime’s flags and the login’s place into the plan, as data', () => {
-    expect(home).toEqual({ harness: 'claude', place: 'open', flags: ['--one'] });
+    expect(home).toEqual({ ...at, place: 'open', flags: ['--one'] });
     expect(JSON.parse(JSON.stringify(home))).toEqual(home);
   });
 
   it('should drop a line Ferretry wrote that the plan no longer has, and keep one it did not write', () => {
     const standing = { env: { ANTHROPIC_BASE_URL: GATE, MINE: '1' } };
     expect(settle(standing, {}, () => true)).toEqual({
+      doubt: false,
+      holdsPair: true,
       settings: { env: { MINE: '1' } },
       planned: {},
       lines: { takenOut: [], kept: [] },
@@ -181,6 +253,8 @@ describe('the lines of a home', () => {
   it('should take out whatever does not count beside the login, whoever wrote it, and put the login’s own address', () => {
     const standing = { env: { ANTHROPIC_BASE_URL: GATE } };
     expect(settle(standing, {}, () => false, { place: 'signed-in' })).toEqual({
+      doubt: false,
+      holdsPair: true,
       settings: { env: {} },
       planned: {},
       lines: { takenOut: ['ANTHROPIC_BASE_URL'], kept: [] },
@@ -188,9 +262,22 @@ describe('the lines of a home', () => {
     const own = { env: { ANTHROPIC_BASE_URL: 'https://own.example' } };
     const named = { place: 'own-address', address: 'https://own.example' };
     expect(settle(standing, own, () => false, named)).toEqual({
+      doubt: false,
+      holdsPair: true,
       settings: own,
       planned: { ANTHROPIC_BASE_URL: 'https://own.example' },
       lines: { takenOut: [], kept: [] },
     });
+  });
+
+  it('should say whether an address or a key is in play, before or after, and whether the store decides', () => {
+    const pairOf = { env: { ANTHROPIC_BASE_URL: GATE, ANTHROPIC_API_KEY: 'word' } };
+    expect(settle({ theme: 'dark' }, { theme: 'light' }, () => true).holdsPair).toBe(false);
+    expect(settle(pairOf, {}, () => true).holdsPair).toBe(true);
+    expect(settle({}, pairOf, () => true).holdsPair).toBe(true);
+    expect(settle(pairOf, {}, () => false, { place: 'unclear' }).doubt).toBe(true);
+    const whole = { env: { ANTHROPIC_BASE_URL: GATE, ANTHROPIC_AUTH_TOKEN: 'word' } };
+    expect(settle(whole, whole, () => false, { place: 'unclear' }).doubt).toBe(false);
+    expect(waitingMarkOf('/h/one')).toBe('/h/one/.fy/settle-first');
   });
 });

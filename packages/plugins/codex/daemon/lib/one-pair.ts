@@ -5,7 +5,8 @@
  * changed.
  *
  * MEASURED on Codex 0.170.0. Beside a sign-in: `openai_base_url`, `chatgpt_base_url` and a provider with `requires_openai_auth` get the
- * account; a chosen provider that reads a key of its own (`env_key`, `experimental_bearer_token`) does not. Pure: keys out, never a value.
+ * account, or the key where the sign-in is one; a chosen provider that reads a key of its own (`env_key`, `experimental_bearer_token`), or
+ * asks for none at all (a model on the person's own computer), gets neither. Pure: keys out, never a value.
  */
 import {
   filledNames,
@@ -72,19 +73,24 @@ const isUnreadProvider = (word: string): boolean => {
   );
 };
 
+/** The providers Codex brings itself: a table of the document never makes one of these. */
+const BUILT_IN_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'ollama', 'lmstudio', 'amazon-bedrock']);
+
 /** A plain word: a value that is blank, quoted twice or followed by a comment is in doubt. */
 const isPlainWord = (value: string): boolean => /^[^\s"'#]+$/u.test(value);
 
-/** Whether the provider the items choose always reads a key of its own, so nothing of a sign-in reaches it. */
-function choosesKeyedProvider(items: readonly Item[], facts: ReadonlyMap<string, string>): boolean {
+/** Whether nothing of a sign-in reaches the provider the items choose: it always reads a key of its own, or its own table asks for none. */
+function choosesProviderOfItsOwn(items: readonly Item[], facts: ReadonlyMap<string, string>): boolean {
   const chosen = facts.get('model_provider');
   if (chosen === undefined || flagged(items).some(isUnreadProvider)) return false;
   if ([...facts.keys()].some(key => inProfile(key) && isProviderKey(key))) return false;
-  const own = (name: string): string => facts.get(`model_providers.${chosen}.${name}`) ?? '';
-  return (
-    (isPlainWord(own('env_key')) || isPlainWord(own('experimental_bearer_token'))) &&
-    ['', 'false'].includes(own('requires_openai_auth'))
-  );
+  const own = (name: string): string | undefined => facts.get(`model_providers.${chosen}.${name}`);
+  if (!['', 'false'].includes(own('requires_openai_auth') ?? '')) return false;
+  const [variable, bearer] = [own('env_key'), own('experimental_bearer_token')];
+  if (isPlainWord(variable ?? '') || isPlainWord(bearer ?? '')) return true;
+  // A blank one is in doubt, and so is a table that says no address: nobody has read what such a provider asks for.
+  const asksForNone = variable === undefined && bearer === undefined;
+  return asksForNone && isPlainWord(own('base_url') ?? '') && !BUILT_IN_PROVIDERS.has(chosen);
 }
 
 /** Where a login sends its key by itself: its provider is its address. A login that gives Codex no key leaves it on the sign-in it finds. */
@@ -96,9 +102,10 @@ export const codexPlaceRule: LoginPlaceRule = {
 
 /** The keys of the profile's items that do not count beside a login of this place, in name order. */
 export function leftOutBeside(items: readonly Item[], place: LoginPlace): readonly string[] {
-  if (place === 'open') return [];
+  // A store nobody can read: nothing is started then where it matters (`dependsOnStore`), so nothing is taken out either.
+  if (place === 'open' || place === 'unclear') return [];
   const facts = factsOf(items);
-  const keepsProvider = place === 'signed-in' && choosesKeyedProvider(items, facts);
+  const keepsProvider = place !== 'own-address' && choosesProviderOfItsOwn(items, facts);
   return [...facts]
     .filter(
       ([key, value]) => isAddressKey(key) || isTableWithPlace(key, value) || (!keepsProvider && isProviderKey(key)),
@@ -106,6 +113,9 @@ export function leftOutBeside(items: readonly Item[], place: LoginPlace): readon
     .map(([key]) => key)
     .toSorted();
 }
+
+/** Whether these items count beside a sign-in that is a key and not, or not all, beside an account. */
+export const dependsOnStore = (items: readonly Item[]): boolean => leftOutBeside(items, 'signed-in').length > 0;
 
 /** A document without those leaves; a table that loses its last one goes, too. */
 function withoutLeaves(

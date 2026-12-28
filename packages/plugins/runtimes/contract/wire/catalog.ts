@@ -633,7 +633,7 @@ export const RuntimeViewSchema = z.strictObject({
   beside: z
     .strictObject({
       /** Where the login sends its key by itself. */
-      place: z.enum(['signed-in', 'own-address', 'open']),
+      place: z.enum(['signed-in', 'own-address', 'open', 'nobody', 'unclear']),
       /** Names the profile sets that are not used with this login. */
       leftOut: z.array(NonEmptyStringSchema).readonly(),
       /** Names an apply took out of the runtime's own settings file. */
@@ -642,6 +642,8 @@ export const RuntimeViewSchema = z.strictObject({
       kept: z.array(NonEmptyStringSchema).readonly(),
       /** Where that file lies on the machine as it was before names were taken out: a value there may be kept nowhere else. */
       copy: NonEmptyStringSchema.optional(),
+      /** What the profile says now of an address or a key waits for the next start by hand after the open window is closed. */
+      waits: z.literal(true).optional(),
     })
     .optional(),
 });
@@ -652,6 +654,21 @@ export const RuntimeCatalogSchema = z.strictObject({
   runtimes: z.array(RuntimeViewSchema).readonly(),
 });
 export type RuntimeCatalog = z.infer<typeof RuntimeCatalogSchema>;
+
+// ── Settling a launch file's home ────────────────────────────────────────────────────────────────
+
+/** A launch file asks before it starts its tool: which runtime, and its own process, which counts as no other window. */
+export const RuntimeSettleRequestSchema = z.strictObject({
+  name: NonEmptyStringSchema,
+  pid: z.number().int().positive(),
+});
+
+/** `settled`: start the tool. `changed`: the files were written anew, so the launch file starts itself once more. */
+export const RuntimeSettledSchema = z.union([
+  z.strictObject({ outcome: z.enum(['settled', 'changed']) }),
+  z.strictObject({ outcome: z.literal('refused'), reason: NonEmptyStringSchema }),
+]);
+export type RuntimeSettled = z.infer<typeof RuntimeSettledSchema>;
 
 // ── Changes ──────────────────────────────────────────────────────────────────────────────────────
 

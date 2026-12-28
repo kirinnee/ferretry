@@ -139,6 +139,14 @@ export default definePlugin({
         audit: { skip: 'a read' },
         guard: { none: 'runtimes and model lists; no pane text' },
       }),
+      route('POST /v1/runtimes/settle', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a launch file asks before it starts; it writes what the configuration already says' },
+        guard: { none: 'one word, or a sentence that names a runtime and a login; no pane text' },
+      }),
       route('POST /v1/runtimes/proposals', {
         minimum: 'operator',
         caller: 'any',
@@ -252,6 +260,11 @@ export default definePlugin({
           { flag: '-y, --yes', help: 'do not ask before a change that removes or replaces something (for scripts)' },
           { flag: '--json', help: 'print the change and its outcome as JSON' },
         ],
+      }),
+      verb('runtime settle', {
+        summary: 'settle where a runtime goes before it starts (its own start file runs this by itself)',
+        args: [{ name: 'name', help: 'the runtime' }],
+        options: [{ flag: '--pid <pid>', help: 'the start file that asks' }],
       }),
       verb('runtime show', {
         summary: 'one runtime: its stack, models and fixed layer',
@@ -574,7 +587,10 @@ export default definePlugin({
     // `fleet` root only: an internal root keeps owner bits, never group or other).
     setMode: true,
     // An ended Codex ferret's app-server pair: pids and yes/no only, SIGTERM only, to a process running from one of
-    // Runtimes' own `fleet/homes/<id>` folders. `CODEX_HOME` is the one variable `usersOf` may match.
-    processes: { environment: ['CODEX_HOME'] },
+    // Runtimes' own `fleet/homes/<id>` folders. `usersOf` may match the variable that names a home, one for each tool: a home whose
+    // window is open keeps its address and key lines (`daemon/adapters/open-windows.ts`).
+    processes: { environment: ['CODEX_HOME', 'CLAUDE_CONFIG_DIR'] },
+    // The `fy` beside this daemon, by its full path (`hostFacts.launchedClient`): what a launch file asks before it starts a tool.
+    hostFacts: true,
   },
 });

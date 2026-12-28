@@ -318,7 +318,13 @@ describe('materialiseFleet', () => {
       layers: [{ from: 'inline', settings: { statusLine: { type: 'command', command: "'fy' statusline" } } }],
       mode: 0o600,
       preserveExisting: true,
-      onePair: { harness: 'claude', place: 'signed-in', flags: [] },
+      onePair: {
+        harness: 'claude',
+        home: HOME_A,
+        wrapper: '/fy/fleet/bin/claude-default',
+        place: 'signed-in',
+        flags: [],
+      },
       record: `${HOME_A}/${RUNTIME_STATE_DIRECTORY}/${MATERIALISED_RECORD_FILE}`,
     });
     should(inHome[9]).eql({

@@ -88,6 +88,7 @@ export default {
           environmentTemplates(files(), id => kernel.config.fileState(LOGINS_CONFIG, id).state),
         // The stores a person-run wrapper signs in through: the one projection a ferret's launch also uses.
         launchStores: () => built(late.credentials, 'credentials service').launchStores(),
+        signInKinds: async () => await built(late.signInKinds, 'store kinds')(),
         signInAddresses: async () =>
           Object.fromEntries(
             [...files()].flatMap(([id, file]) =>

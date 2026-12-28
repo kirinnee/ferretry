@@ -167,7 +167,7 @@ const accountShape = {
    */
   beside: z
     .strictObject({
-      place: z.enum(['signed-in', 'own-address', 'open']),
+      place: z.enum(['signed-in', 'own-address', 'open', 'nobody', 'unclear']),
       /** The address a signed-in login names itself. */
       address: NonEmptyString.optional(),
       leftOut: z.array(NonEmptyString).readonly(),

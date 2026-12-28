@@ -6,6 +6,7 @@ import {
   launchStanding,
   type LoginPlaceRule,
   type LoginPlaceSources,
+  unclearSentence,
 } from '../../../contract/index.ts';
 
 /** A tool of the test's own: `PLACE` is its address, `KEY` its key. */
@@ -34,6 +35,7 @@ const sources = (over: Partial<Record<'templates' | 'addresses', unknown>> = {})
       { kind: 'withheld', id: 'withheld', harness: 'codex', variables: ['KEY'] } as EnvironmentLoginTemplate,
     ],
     signInAddresses: async () => ({ named: 'https://gateway.example' }),
+    signInKinds: async () => ({ 'an-account': 'account', 'a-key': 'key', nothing: 'none', broken: 'unclear' }),
     ...over,
   },
   runtimes: {
@@ -53,7 +55,9 @@ describe('where a launch’s login sends its key by itself', () => {
     ['half', 'own-address'],
     ['year', 'signed-in'],
     ['withheld', 'own-address'],
-    ['a-sign-in', 'signed-in'],
+    ['an-account', 'signed-in'],
+    ['a-key', 'open'],
+    ['nothing', 'nobody'],
   ] as const)('login %s: %s', async (id, place) => {
     expect(await launchStanding(sources(), { login: id }, rule)).toEqual({ place });
   });
@@ -62,6 +66,14 @@ describe('where a launch’s login sends its key by itself', () => {
     const standing = { place: 'own-address', address: 'https://gateway.example' } as const;
     expect(await launchStanding(sources(), { login: 'named' }, rule)).toEqual(standing);
     expect(await launchStanding(sources(), { runtime: 'r-2' }, rule)).toEqual(standing);
+  });
+
+  test('a store nobody can read, or nobody answered for, names its login, and the refusal says two ways out', async () => {
+    for (const id of ['broken', 'not-heard-of'])
+      expect(await launchStanding(sources(), { login: id }, rule)).toEqual({ place: 'unclear', login: id });
+    expect(unclearSentence('work')).toBe(
+      'Ferretry cannot tell what login "work" is signed in with, and this profile sends it to another address. Put the address on the login, or sign in to it again.',
+    );
   });
 
   test('a launch that names no login is on its runtime’s, by id or by name; nobody finds it: nothing counts beside it', async () => {
@@ -81,8 +93,15 @@ describe('where a launch’s login sends its key by itself', () => {
     const fails = async () => {
       throw new Error('not now');
     };
-    const broken = { logins: { environmentTemplates: fails, signInAddresses: async () => ({}) }, runtimes: undefined };
-    expect(await launchStanding(broken, { login: 'key' }, rule)).toEqual({ place: 'own-address' });
+    const fine = {
+      environmentTemplates: async () => [],
+      signInAddresses: async () => ({}),
+      signInKinds: async () => ({}),
+    };
+    for (const broken of [{ environmentTemplates: fails }, { signInAddresses: fails }, { signInKinds: fails }])
+      expect(
+        await launchStanding({ logins: { ...fine, ...broken }, runtimes: undefined }, { login: 'key' }, rule),
+      ).toEqual({ place: 'own-address' });
   });
 
   test('the half written for the tool stands over what the halves share', async () => {

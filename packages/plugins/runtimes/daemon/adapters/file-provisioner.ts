@@ -20,6 +20,7 @@ import {
   type FleetApplyResult,
   type FleetDocumentWrite,
   type FleetProvisioner,
+  type HomeStanding,
   type FleetWriteOperation,
   type MaterialisedRecord,
   type SettingsLayerSource,
@@ -32,8 +33,10 @@ import {
   type SettingsFormat,
   type SettingsObject,
   serializeSettings,
+  stableJson,
 } from '../lib/settings.ts';
-import { type HomeLines, type HomePair, homeBesideLogin } from '../lib/account/one-pair.ts';
+import { type HomeLines, type HomePair, homeBesideLogin, waitingMarkOf } from '../lib/account/one-pair.ts';
+import type { OpenWindows } from '../lib/service/windows.ts';
 import { AlreadyExistsError, type FleetDisk } from './fleet-disk.ts';
 import { FileMutationJournal, isMutationReservedName, STAGE_PREFIX } from './mutation-journal.ts';
 import type { ApplyLock, MutationJournal, SharedHistoryPooling } from './ports.ts';
@@ -65,6 +68,7 @@ interface HistoryRefusal {
 
 /** A folder an apply makes on the way to a file, as `mkdir` makes one by default (the umask applies). */
 const DEFAULT_FOLDER_MODE = 0o777;
+const PRIVATE_FILE_MODE = 0o600;
 
 /** The largest file the provisioner reads whole to judge it (a wrapper, a settings file, a record, a document). */
 const MAX_READ_BYTES = 4 * 1024 * 1024;
@@ -152,18 +156,6 @@ function verdictOf(record: RecordView, key: string, seen: Observed): Verdict {
     return 'unrecorded';
   }
   return 'unrecorded';
-}
-
-/** Canonical text of a JSON value (keys sorted), so a member hashes the same however its keys were ordered. */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
-  if (typeof value === 'object' && value !== null) {
-    return `{${Object.entries(value)
-      .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([key, member]) => `${JSON.stringify(key)}:${stableJson(member)}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
 }
 
 /** How the record names a line of the settings file beside the `<key>.<member>` ones. */
@@ -276,6 +268,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
     private readonly now: () => Date = () => new Date(),
     /** What a harness says of the lines that name a place or bring a key, asked at the write. */
     private readonly onePair: (harness: HarnessKind) => KitOnePair | undefined = () => undefined,
+    /** Whether a window runs in this home now, or nobody can tell. */
+    private readonly windows: Pick<OpenWindows, 'look'> = { look: async () => ({ now: 'none' }) },
   ) {}
 
   async preview(plan: FleetApplyPlan): Promise<FleetApplyPreview> {
@@ -684,6 +678,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
 
     if (operation.kind === 'settings') {
       await journal.captureDirectory(path.dirname(operation.path));
+      if (operation.onePair !== undefined && (await this.leavesHome(operation, operation.onePair, journal, state)))
+        return [];
       // Clear the path only when this batch already owned it. After a fresh capture the path is empty, and anything
       // that has appeared since belongs to somebody else — the exclusive create then fails rather than silently
       // replacing their file.
@@ -717,6 +713,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
         state,
       });
       await this.writeFileAtomically(operation.path, content, operation.mode);
+      if (operation.onePair !== undefined) await this.clearMark(operation.onePair, journal);
       return [];
     }
 
@@ -1217,22 +1214,9 @@ export class FileFleetProvisioner implements FleetProvisioner {
       readonly state: ApplyState;
     },
   ): Promise<string> {
-    const resolved: SettingsObject[] = [];
-    // A map the plan fills member by member is folded in below, member by member; the layers must not deep-merge into it.
-    if (existing !== undefined) {
-      resolved.push(Object.fromEntries(Object.entries(existing).filter(([key]) => !options.replaceKeys.includes(key))));
-    }
-    for (const layer of layers) {
-      resolved.push(
-        layer.from === 'inline'
-          ? layer.settings
-          : parseSettings(await this.disk.readSourceText(path.resolve(layer.path)), format),
-      );
-    }
-    const merged = mergeSettingsLayers(resolved);
+    const { merged, planned } = await this.layered(existing, format, layers, options.replaceKeys);
     const previous = options.record === undefined ? NO_RECORD : await this.recordView(options.record, options.state);
     if (options.onePair !== undefined) {
-      const planned = mergeSettingsLayers(existing === undefined ? resolved : resolved.slice(1));
       const sources = { standing: existing ?? {}, planned, merged };
       return serializeSettings(await this.besideLogin(options.onePair, sources, previous, options), format);
     }
@@ -1298,6 +1282,121 @@ export class FileFleetProvisioner implements FleetProvisioner {
     return serializeSettings(result, format);
   }
 
+  /** What the plan says for a settings file, alone and over what stands there. A map filled member by member (`replaceKeys`) is not merged. */
+  private async layered(
+    existing: SettingsObject | undefined,
+    format: SettingsFormat,
+    layers: readonly SettingsLayerSource[],
+    replaceKeys: readonly string[],
+  ): Promise<{ readonly merged: SettingsObject; readonly planned: SettingsObject }> {
+    const ours: SettingsObject[] = [];
+    for (const layer of layers) {
+      ours.push(
+        layer.from === 'inline'
+          ? layer.settings
+          : parseSettings(await this.disk.readSourceText(path.resolve(layer.path)), format),
+      );
+    }
+    const standing =
+      existing === undefined
+        ? []
+        : [Object.fromEntries(Object.entries(existing).filter(([key]) => !replaceKeys.includes(key)))];
+    return { merged: mergeSettingsLayers([...standing, ...ours]), planned: mergeSettingsLayers(ours) };
+  }
+
+  /** The rule of a harness, asked at the write. Without it nobody can say which line would take a key away: nothing is written. */
+  private pairOf({ harness }: HomePair): KitOnePair {
+    const pair = this.onePair(harness);
+    if (pair === undefined)
+      throw new Error(`the settings of ${harness} could not be checked against its login; try again`);
+    return pair;
+  }
+
+  /** What the plan makes of a home's settings file, from a read of it where it stands. */
+  private async homeNow(operation: Extract<FleetWriteOperation, { kind: 'settings' }>, onePair: HomePair) {
+    const found = await this.readExistingSettings(operation.path, operation.format);
+    if (found?.kind === 'link' || found?.kind === 'oversized') return undefined;
+    const standing = found?.settings ?? {};
+    const made = await this.layered(found?.settings, operation.format, operation.layers, operation.replaceKeys ?? []);
+    const { members } = await this.readRecord(operation.record ?? '');
+    const home = homeBesideLogin(
+      this.pairOf(onePair),
+      onePair,
+      { standing, ...made },
+      (name, value) => members[`${HOME_LINE}${name}`] === sha256Text(stableJson(value)),
+    );
+    const stands = found !== undefined && stableJson(home.settings) === stableJson(standing);
+    return { ...home, stands, members };
+  }
+
+  private recordLines(record: string | undefined, lines: Readonly<Record<string, unknown>>, state: ApplyState): void {
+    if (record === undefined) return;
+    const written = Object.entries(lines).map(([name, value]) => [
+      `${HOME_LINE}${name}`,
+      sha256Text(stableJson(value)),
+    ]);
+    state.members.set(record, { ...state.members.get(record), ...Object.fromEntries(written) });
+  }
+
+  /**
+   * Whether a home's settings file is left as it is, not a byte of it touched: it holds an address or a key and says already what the plan
+   * says, or it may not be written now. Then a mark stays beside it, and its launch file has the home settled first.
+   *
+   * The mark is set BEFORE the look for windows: a launch file shows itself before it looks for the mark, so one that starts now is seen
+   * here, or it finds the mark. An apply that dies in between leaves the mark, and the next start settles the home.
+   */
+  private async leavesHome(
+    operation: Extract<FleetWriteOperation, { kind: 'settings' }>,
+    onePair: HomePair,
+    journal: MutationJournal,
+    state: ApplyState,
+  ): Promise<boolean> {
+    const now = await this.homeNow(operation, onePair);
+    if (now === undefined || (!now.doubt && !now.holdsPair)) return false;
+    const mark = waitingMarkOf(onePair.home);
+    if (now.stands && !now.doubt) {
+      this.recordLines(operation.record, now.planned, state);
+      if (now.lines.kept.length > 0) state.homeLines.set(operation.path, now.lines);
+      await this.clearMark(onePair, journal);
+      return true;
+    }
+    if ((await this.disk.lstat(mark)) === undefined) {
+      const from = journal.beginOperation();
+      await journal.captureDirectory(path.dirname(mark));
+      await this.disk.makeFolder(path.dirname(mark), DEFAULT_FOLDER_MODE);
+      await journal.capture(mark);
+      await this.disk.create(mark, Buffer.from(''), PRIVATE_FILE_MODE);
+      // Known as this apply's own from here on: a write that fails next takes it back.
+      await journal.sealOperation(from);
+    }
+    if (!now.doubt && (await this.windows.look(onePair)).now === 'none') return false;
+    // The lines that wait are still the ones an earlier apply wrote.
+    if (operation.record !== undefined) {
+      const ours = Object.entries(now.members).filter(([name]) => name.startsWith(HOME_LINE));
+      state.members.set(operation.record, { ...state.members.get(operation.record), ...Object.fromEntries(ours) });
+    }
+    state.homeLines.set(operation.path, { takenOut: [], kept: [], waits: now.doubt ? 'doubt' : 'window' });
+    return true;
+  }
+
+  /** Nothing waits in this home any more. */
+  private async clearMark({ home }: HomePair, journal: MutationJournal): Promise<void> {
+    const mark = waitingMarkOf(home);
+    if (!(await journal.capture(mark))) await this.removeEntry(mark);
+  }
+
+  /** How one home stands against a plan, for its launch file's question; `marked`: an earlier apply left something waiting. */
+  async homeStanding(plan: FleetApplyPlan, home: string): Promise<HomeStanding> {
+    const marked = (await this.disk.lstat(waitingMarkOf(home))) !== undefined;
+    for (const operation of plan.operations) {
+      if (operation.kind !== 'settings' || operation.onePair?.home !== home) continue;
+      const now = await this.homeNow(operation, operation.onePair).catch(() => undefined);
+      if (now === undefined) return { lines: 'unread', marked };
+      return { lines: now.doubt ? 'doubt' : now.holdsPair && !now.stands ? 'move' : 'stand', marked };
+    }
+    return { lines: 'stand', marked };
+  }
+
   /**
    * The home's settings without what does not count beside its login; what this apply wrote of such lines goes into the record. A line it
    * did not write may be the only place a key is kept, so the file goes aside as it stood before one is taken out.
@@ -1322,22 +1421,13 @@ export class FileFleetProvisioner implements FleetProvisioner {
   ): Promise<SettingsObject> {
     const member = (name: string): string => `${HOME_LINE}${name}`;
     const hash = (value: unknown): string => sha256Text(stableJson(value));
-    const pair = this.onePair(onePair.harness);
-    // Its plugin was there when the plan was made. Without it nobody can say which line would take a key away: nothing is written.
-    if (pair === undefined)
-      throw new Error(`the settings of ${onePair.harness} could not be checked against its login; try again`);
     const home = homeBesideLogin(
-      pair,
+      this.pairOf(onePair),
       onePair,
       sources,
       (name, value) => previous.members[member(name)] === hash(value),
     );
-    if (record !== undefined) {
-      const written = Object.fromEntries(
-        Object.entries(home.planned).map(([name, value]) => [member(name), hash(value)]),
-      );
-      state.members.set(record, { ...state.members.get(record), ...written });
-    }
+    this.recordLines(record, home.planned, state);
     const { takenOut, kept } = home.lines;
     const copy =
       takenOut.length === 0 || before === undefined ? undefined : await this.keepSettings(target, before, journal);

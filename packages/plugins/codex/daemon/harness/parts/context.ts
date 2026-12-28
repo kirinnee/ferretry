@@ -25,10 +25,10 @@ import {
   type HooksItem,
   type SettingsItem,
 } from '../../../contract/index.ts';
-import { itemsBeside } from '../../lib/one-pair.ts';
+import { dependsOnStore, itemsBeside } from '../../lib/one-pair.ts';
 import { CodexRollouts } from '../../adapters/rollouts.ts';
 import type { HarnessLocation, HarnessProbe, HarnessUpdateSubsystem } from '../../lib/update/index.ts';
-import type { CodexLoginProvider, LoginStanding } from '@ferretry/plugin-logins/contract';
+import { type CodexLoginProvider, type LaunchStanding, unclearSentence } from '@ferretry/plugin-logins/contract';
 import type { CodexProtocolThreads } from '../../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../lib/app-server/events.ts';
 import type { CodexView } from '../../lib/app-server/view.ts';
@@ -105,7 +105,7 @@ export interface CodexHarnessOptions {
   readonly loginStanding?: (launch: {
     readonly login: string | undefined;
     readonly runtime: string | undefined;
-  }) => Promise<LoginStanding>;
+  }) => Promise<LaunchStanding>;
   /**
    * Whether the owner said yes to Ferretry's own report hooks (`lib/signal-hook.ts`), asked at every launch. Only a yes adds
    * them, together with the trust entry of exactly those four: Codex stops at "Hooks need review" on a hook nobody trusted,
@@ -172,7 +172,10 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
       new Map();
     const { settings } = await options.selected(runtime);
     const chosen = new Map([...all].filter(([name]) => settings.has(name)));
-    return itemsBeside(chosen, (await options.loginStanding?.({ login, runtime })) ?? { place: 'open' });
+    const standing = (await options.loginStanding?.({ login, runtime })) ?? { place: 'open' as const };
+    if (standing.place === 'unclear' && dependsOnStore([...chosen.values()]))
+      throw new LaunchRefusal(unclearSentence(standing.login));
+    return itemsBeside(chosen, standing);
   };
   const hooksNow = async (runtime: string | undefined): Promise<readonly (readonly [string, HooksItem])[]> => {
     const all =

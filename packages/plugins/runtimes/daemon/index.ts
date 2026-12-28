@@ -107,7 +107,16 @@ const runtimesFile = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 export interface RuntimesAssembly {
   readonly catalog: Pick<
     FleetCatalogService,
-    'machine' | 'components' | 'profiles' | 'previewProfile' | 'runtimes' | 'propose' | 'read' | 'apply' | 'serialise'
+    | 'machine'
+    | 'components'
+    | 'profiles'
+    | 'previewProfile'
+    | 'runtimes'
+    | 'settle'
+    | 'propose'
+    | 'read'
+    | 'apply'
+    | 'serialise'
   > &
     Partial<
       Pick<

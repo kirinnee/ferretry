@@ -73,19 +73,31 @@ One runtime goes to one place, and the login says which:
   renewal go to the maker as before. An address is `https` (plain `http` only on this computer), with no name, password, query or
   `${secret:…}` in it. A login whose variables name an address has none beside them.
 - **A login with an address of its own** (a preset, or a base URL among its variables) goes there.
-- **A login with only a key** goes where the profile says, or to the maker when it says nothing.
+- **A login with only a key** goes where the profile says, or to the maker when it says nothing. A Codex sign-in that holds an API key
+  is one of these. When it holds both a key and an account, the one Codex itself would send counts.
+
+What the sign-in holds is looked at again at each start, in a terminal too: sign in with an account in place of the key, and the
+address of the profile is not used from the next start on. When Ferretry cannot read the sign-in and it matters, nothing is started, and it says
+what to do: put the address on the login, or sign in to it again.
 
 What a profile's Settings say about an address or a key is not used beside the first two. The one exception is a profile that
-brings a whole pair, an address AND the key for it, beside a signed-in login: then the login is not sent, only that key is.
+brings a whole pair beside a signed-in login: then the login is not sent, only what the profile brings is. A pair is an address with
+`ANTHROPIC_AUTH_TOKEN` or a filled `apiKeyHelper` for Claude Code, and a chosen provider with a table and a base URL of its own for
+Codex, which does not ask for the OpenAI sign-in. `ANTHROPIC_API_KEY` makes a pair only while nobody is signed in: Claude Code asks
+about that key, and after a No it would send the account.
 The runtime's page and New ferret name what is not used, by name and never by value. The profile's file is never changed, and
 a line such a runtime's own settings file still holds from before is taken out of it and named on the page. When Ferretry cannot
 prove that it wrote the line, the file goes aside first, as it was: `settings.json.before-<time>` beside it (`config.toml.before-…`
 for Codex), readable by its owner only, never replaced; the page and the daemon's log say where, and it is yours to delete. A line
 nobody can account for beside a login with only a key stays, and is named there too. Claude Code's `--settings` flag brings a whole
 settings document, so beside the first two it is not used at all. A project's own settings are the project's
-([secrets.md](secrets.md)). A ferret takes a changed address when it is started again. A tool a person started in a terminal reads its
-settings while it runs, so it may send to a new address with its next message, and go on to one that was taken away until it is
-started again.
+([secrets.md](secrets.md)). A ferret takes a changed address when it is started again.
+
+A tool a person started in a terminal reads its settings while it runs, so a settings file with an address or a key in it, before or after a
+change, is not touched while a window of that runtime is open, whoever changes it. The runtime's page says that the change waits. A start in a
+terminal settles it first: with another window still open nothing is started, and the sentence names the program to close. Ferretry
+asks the computer which programs run there and remembers none, so a crash leaves nothing behind. Where it cannot tell (a program may
+hide this), the file stays as it is; a ferret can be started from Ferretry all the same, because it has a home of its own.
 
 ## Where state lives
 

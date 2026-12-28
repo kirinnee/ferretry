@@ -23,6 +23,7 @@ import { budgetNote, budgetRefusal } from './budget-place.ts';
 import { keyRouteSentences } from './key-routes.ts';
 import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
+import type { StoreKind } from './login-place.ts';
 import {
   type EndpointFile,
   EndpointFileSchema,
@@ -133,6 +134,11 @@ export interface LoginsApi {
   launchStores(): Promise<readonly LoginLaunchStore[]>;
   /** The address of each signed-in login that names one, by login id, read live from its own file. A harness sends that sign-in there. */
   signInAddresses(): Promise<Readonly<Record<string, string>>>;
+  /**
+   * What the store of each signed-in login holds, by login id, read at the call: ONE WORD and nothing else. A launch and the publish of a
+   * runtime ask it, because a login with a key may go to the address of a profile and an account may not (`login-place.ts`).
+   */
+  signInKinds(): Promise<Readonly<Record<string, StoreKind>>>;
   /**
    * What the built-in agent (`ferretry-free` / `ferretry-strict`) is launched with for this login: the wire it speaks and the
    * NAMES of the variables that hold the key and the base URL, read from the login's own file and preset halves. Never a value

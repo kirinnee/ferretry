@@ -17,6 +17,8 @@ export function leftOutSentence({ beside }: Pick<RuntimeView, 'beside'>): string
   const { place } = beside;
   // The flag brings a whole settings document, which nobody reads apart: all of it goes, a theme and a hook, too.
   const leftOut = beside.leftOut.map(name => (name === '--settings' ? '--settings (everything in it)' : name));
+  if (place === 'nobody')
+    return `Nobody is signed in to this login, and an account goes to its maker only, so ${listed(leftOut)} of this profile ${areUsed(leftOut)} not used. To use a gateway, set the address on the login.`;
   return place === 'signed-in'
     ? `A signed-in login goes to its maker only, so ${listed(leftOut)} of this profile ${areUsed(leftOut)} not used. To use a gateway, set the address on the login.`
     : `This login has its own address, so ${listed(leftOut)} of this profile ${areUsed(leftOut)} not used with it.`;
@@ -25,9 +27,14 @@ export function leftOutSentence({ beside }: Pick<RuntimeView, 'beside'>): string
 /** Every sentence of a runtime's page; none when everything counts. */
 export function besideSentences(runtime: Pick<RuntimeView, 'beside'>): readonly string[] {
   const left = leftOutSentence(runtime);
-  const { takenOut = [], kept = [], copy } = runtime.beside ?? {};
+  const { takenOut = [], kept = [], copy, waits } = runtime.beside ?? {};
   return [
     ...(left === undefined ? [] : [left]),
+    ...(waits === undefined
+      ? []
+      : [
+          "A change of this runtime's settings waits: a window of it is open. Close it; the change counts from the next start.",
+        ]),
     ...(takenOut.length === 0
       ? []
       : [

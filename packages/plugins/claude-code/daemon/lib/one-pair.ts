@@ -4,8 +4,9 @@
  * here, over all its items together; the files of the home are then written without them. The item's own file is never changed.
  *
  * MEASURED on Claude Code 2.1.358. Beside a sign-in an address counts only with a key that always takes the sign-in's place:
- * `ANTHROPIC_AUTH_TOKEN`, filled. `ANTHROPIC_API_KEY` is asked about in the chat, and after a No the sign-in goes out; an empty
- * token, a custom header or a cloud's key without its switch take nobody's place. Pure: names out, never a value.
+ * `ANTHROPIC_AUTH_TOKEN`, filled, or a helper: one that fails, prints nothing or is refused sends no key at all, and never the sign-in.
+ * `ANTHROPIC_API_KEY` is asked about in the chat, and after a No the sign-in goes out; an empty token, a custom header or a cloud's key
+ * without its switch take nobody's place. Pure: names out, never a value.
  */
 import { isClaudeAddressName, isClaudeCloudSwitchName, isClaudeKeyName } from '@ferretry/std';
 import {
@@ -57,9 +58,18 @@ export const claudePlaceRule: LoginPlaceRule = {
   },
 };
 
+/** A value that is there and is no reference still to be filled. */
+const isFilled = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '' && !value.includes('${');
+
+/** Whether these items count beside a store with nothing in it and not, or not all, beside an account. */
+export const dependsOnStore = (items: readonly Item[]): boolean =>
+  leftOutBeside(items, 'signed-in').length !== leftOutBeside(items, 'nobody').length;
+
 /** The names of the profile's items that do not count beside a login of this place, in name order. */
 export function leftOutBeside(items: readonly Item[], place: LoginPlace): readonly string[] {
   if (place === 'open') return [];
+  // A store nobody can read: nothing is started then where it matters, so nothing is taken out either.
+  if (place === 'unclear') return dependsOnStore(items) ? [] : leftOutBeside(items, 'signed-in');
   const flags = items.some(item => item.flags?.some(isSettingsWord) === true) ? [SETTINGS_FLAG] : [];
   const env = envOf(items);
   const names = [...env.keys()];
@@ -71,10 +81,14 @@ export function leftOutBeside(items: readonly Item[], place: LoginPlace): readon
   // A blank one leaves, too: it would put the login's key back on the tool's own address.
   if (place === 'own-address')
     return [...flags, ...addresses, ...names.filter(isClaudeCloudSwitchName), ...keys].toSorted();
-  // Signed in. On a cloud Claude signs in there, and the account stays home.
+  // Signed in, or nobody is. On a cloud Claude signs in there, and the account stays home.
   const cloud = [...env].some(([name, value]) => isClaudeCloudSwitchName(name) && !switchedOff(value));
-  const token = env.get('ANTHROPIC_AUTH_TOKEN') ?? '';
-  if (addresses.every(name => env.get(name) === '') || cloud || (token !== '' && !token.includes('${'))) return flags;
+  const asked = isFilled(env.get('ANTHROPIC_API_KEY'));
+  // Only with no key Claude asks about beside it: which of the two goes out after a No is not measured.
+  const helper =
+    !asked && isFilled(items.map(({ settings }) => settings[KEY_HELPER]).findLast(one => one !== undefined));
+  const ownKey = isFilled(env.get('ANTHROPIC_AUTH_TOKEN')) || helper || (asked && place === 'nobody');
+  if (addresses.every(name => env.get(name) === '') || cloud || ownKey) return flags;
   return [...flags, ...addresses, ...keys].toSorted();
 }
 

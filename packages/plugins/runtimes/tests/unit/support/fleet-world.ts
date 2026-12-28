@@ -20,6 +20,7 @@ import { FileFleetProvisioner } from '../../../daemon/adapters/file-provisioner.
 import { REAL_KITS } from '../../support/real-kits.ts';
 import type { KitOnePair } from '../../../contract/index.ts';
 import type { HarnessKind } from '../../../daemon/lib/manifest.ts';
+import type { OpenWindows } from '../../../daemon/lib/service/windows.ts';
 import type { ApplyLock, SharedHistoryPooling } from '../../../daemon/adapters/ports.ts';
 
 export interface FleetWorld {
@@ -40,6 +41,7 @@ export interface FleetWorld {
     readonly say?: (sentence: string) => void;
     readonly now?: () => Date;
     readonly onePair?: (harness: HarnessKind) => KitOnePair | undefined;
+    readonly windows?: Pick<OpenWindows, 'look'>;
   }): FileFleetProvisioner;
   cleanup(): Promise<void>;
 }
@@ -108,6 +110,7 @@ export async function fleetWorld(): Promise<FleetWorld> {
         options?.say,
         options?.now,
         options?.onePair ?? (harness => REAL_KITS.get(harness as never)?.onePair),
+        options?.windows,
       ),
     cleanup: async () => {
       await rm(parent, { recursive: true, force: true });

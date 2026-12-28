@@ -93,133 +93,29 @@
       "path": "/fy/fleet/shared/codex/sqlite"
     }
     {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-    }
-    {
-      "keep":
-        [
-          "materialised.json"
-        ]
-      "kind": "prune-directory"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": ".fy"
-    }
-    {
-      "keep": []
-      "kind": "prune-directory"
-      "only":
-        [
-          "hooks"
-          "hooks.json"
-        ]
-      "ownLinksUnder": "/fy/fleet/assets"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "content":
-        <<<
-          <!-- Generated from instructions/ferretry-work-alone. Edit those components, not this file. -->
-
-          # Working well on your own
-
-          - When a choice is yours to make, make it: pick the sensible option and say what you chose, rather than stopping at "should I continue?".
-          - If only the owner can decide something that blocks you, ask through the channel your launch instructions name (if they name none, ask in the conversation), then carry on with whatever is not blocked.
-          - Commit, push or open a pull request only when asked to.
-          - Verify before you say it is done: run the checks, read their output, and report a failure as a failure.
-          - Follow the repository's own `CLAUDE.md` / `AGENTS.md`. Where they disagree with this page, they win.
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/AGENTS.md"
-      "unlessUnrecorded":
-        "key": "AGENTS.md"
-        "ownLinksUnder": "/fy/fleet/assets"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-    }
-    {
-      "keep":
-        [
-          ".system"
-        ]
-      "kind": "prune-directory"
-      "ownLinksUnder": "/fy/fleet/assets/skills"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordedAs": "skills"
-    }
-    {
-      "format": "toml"
-      "kind": "settings"
-      "layers":
-        [
-          {
-            "from": "inline"
-            "settings":
-              "cli_auth_credentials_store": "file"
-              "sqlite_home": "/fy/fleet/shared/codex/sqlite"
-          }
-        ]
-      "mode": 384
-      "onePair":
-        "flags": []
-        "harness": "codex"
-        "place": "signed-in"
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/config.toml"
-      "preserveExisting": true
-      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "kind": "directory"
-      "mode": 448
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules"
-    }
-    {
-      "content":
-        <<<
-          prefix_rule(pattern=["pkill"], decision="forbidden", justification="pkill can stop other ferrets' processes; stop the one process you started instead")
-          prefix_rule(pattern=["killall"], decision="forbidden", justification="killall can stop other ferrets' processes; stop the one process you started instead")
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules/ferretry.rules"
-      "unlessUnrecorded":
-        "byName": true
-        "key": "rules/ferretry.rules"
-        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-    }
-    {
-      "content":
-        <<<
-          {"version":1,"entries":["AGENTS.md","rules/ferretry.rules"]}
-
-        >>>
-      "kind": "file"
-      "mode": 384
-      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
-      "recordsMaterialised": true
-    }
-    {
       "content":
         <<<
           #!/bin/sh
           # ferretry-managed — regenerated when this machine's runtimes change; edits are overwritten
           # runtime codex-golden 00000000-0000-4000-8000-00000000000a (codex)
+
+          # A login goes to one address. This process shows its home first, so that no line of its settings changes under it.
+          if [ "${FY_LAUNCH_HOME:-}" != "$$" ]; then export CODEX_HOME='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a'; export FY_LAUNCH_HOME=$$; exec '/fy/fleet/bin/codex-golden' "$@"; fi
+          if [ -e '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/settle-first' ] || grep -q -F -e 'base_url' -e 'model_provider' -- '/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/config.toml' 2>/dev/null; then
+            (unset CODEX_HOME FY_URL FY_TOKEN FY_LAUNCH_HOME FY_LAUNCH_SETTLED; FY_HOME='/fy'; export FY_HOME; exec '/opt/ferretry/bin/fy' runtime settle 'codex-golden' --pid "$$")
+            case $? in
+              0) ;;
+              3)
+                [ "${FY_LAUNCH_SETTLED:-}" = "$$" ] || { export FY_LAUNCH_SETTLED=$$; exec '/fy/fleet/bin/codex-golden' "$@"; }
+                echo 'ferretry: codex-golden was not started: its settings changed twice while it started. Start it again.' >&2
+                exit 1 ;;
+              4) exit 1 ;;
+              *)
+                echo 'ferretry: codex-golden was not started: only Ferretry can say whether this login may go to the address in its settings, and it did not answer. Start Ferretry first, or start this one from Ferretry.' >&2
+                exit 1 ;;
+            esac
+          fi
+          unset FY_LAUNCH_HOME FY_LAUNCH_SETTLED
 
           export CODEX_HOME='/fy/fleet/homes/00000000-0000-4000-8000-00000000000a'
           export CODEX_SQLITE_HOME='/fy/fleet/shared/codex/sqlite'
@@ -332,6 +228,130 @@
       "kind": "file"
       "mode": 493
       "path": "/fy/fleet/bin/codex-golden"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+    }
+    {
+      "keep":
+        [
+          "materialised.json"
+        ]
+      "kind": "prune-directory"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": ".fy"
+    }
+    {
+      "keep": []
+      "kind": "prune-directory"
+      "only":
+        [
+          "hooks"
+          "hooks.json"
+        ]
+      "ownLinksUnder": "/fy/fleet/assets"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "content":
+        <<<
+          <!-- Generated from instructions/ferretry-work-alone. Edit those components, not this file. -->
+
+          # Working well on your own
+
+          - When a choice is yours to make, make it: pick the sensible option and say what you chose, rather than stopping at "should I continue?".
+          - If only the owner can decide something that blocks you, ask through the channel your launch instructions name (if they name none, ask in the conversation), then carry on with whatever is not blocked.
+          - Commit, push or open a pull request only when asked to.
+          - Verify before you say it is done: run the checks, read their output, and report a failure as a failure.
+          - Follow the repository's own `CLAUDE.md` / `AGENTS.md`. Where they disagree with this page, they win.
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/AGENTS.md"
+      "unlessUnrecorded":
+        "key": "AGENTS.md"
+        "ownLinksUnder": "/fy/fleet/assets"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+    }
+    {
+      "keep":
+        [
+          ".system"
+        ]
+      "kind": "prune-directory"
+      "ownLinksUnder": "/fy/fleet/assets/skills"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/skills"
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordedAs": "skills"
+    }
+    {
+      "format": "toml"
+      "kind": "settings"
+      "layers":
+        [
+          {
+            "from": "inline"
+            "settings":
+              "cli_auth_credentials_store": "file"
+              "sqlite_home": "/fy/fleet/shared/codex/sqlite"
+          }
+        ]
+      "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "codex"
+        "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
+        "place": "signed-in"
+        "wrapper": "/fy/fleet/bin/codex-golden"
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/config.toml"
+      "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "kind": "directory"
+      "mode": 448
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules"
+    }
+    {
+      "content":
+        <<<
+          prefix_rule(pattern=["pkill"], decision="forbidden", justification="pkill can stop other ferrets' processes; stop the one process you started instead")
+          prefix_rule(pattern=["killall"], decision="forbidden", justification="killall can stop other ferrets' processes; stop the one process you started instead")
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/rules/ferretry.rules"
+      "unlessUnrecorded":
+        "byName": true
+        "key": "rules/ferretry.rules"
+        "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+    }
+    {
+      "content":
+        <<<
+          {"version":1,"entries":["AGENTS.md","rules/ferretry.rules"]}
+
+        >>>
+      "kind": "file"
+      "mode": 384
+      "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
+      "recordsMaterialised": true
     }
     {
       "keep":

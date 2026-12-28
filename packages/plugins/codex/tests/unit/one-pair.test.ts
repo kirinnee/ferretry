@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   codexPlaceRule,
+  dependsOnStore,
   itemsBeside,
   leftOutBeside,
   pairLines,
@@ -40,13 +41,40 @@ describe('beside a sign-in', () => {
     },
   );
 
-  test.each([{}, { env_key: 'GATE_KEY', requires_openai_auth: true }, { env_key: '' }])(
-    'one that takes the account is left out (%j)',
-    more => {
-      expect(left(provider(more))).toContain('model_provider');
-      expect(left(provider(more))).toContain('model_providers.gate.base_url');
-    },
-  );
+  test('one of its own table that asks for nothing stays: nothing of the sign-in goes there', () => {
+    expect(left(provider())).toEqual([]);
+    expect(left(provider({ requires_openai_auth: false }))).toEqual([]);
+    expect(left({ ...provider(), openai_base_url: PLACE, chatgpt_base_url: PLACE })).toEqual([
+      'chatgpt_base_url',
+      'openai_base_url',
+    ]);
+  });
+
+  test.each(['openai', 'ollama', 'lmstudio', 'amazon-bedrock'])('a name Codex brings itself is none (%s)', name => {
+    const settings = { model_provider: name, model_providers: { [name]: { name: 'One', base_url: PLACE } } };
+    expect(left(settings)).toContain('model_provider');
+    expect(left({ model_provider: name })).toEqual(['model_provider']);
+  });
+
+  test('a chosen name with no table, or a table with no address, is none', () => {
+    expect(left({ model_provider: 'gate' })).toEqual(['model_provider']);
+    expect(left({ model_provider: 'gate', model_providers: { gate: { name: 'Gate' } } })).toContain('model_provider');
+    expect(left({}, ['-c', `model_providers={gate={base_url="${PLACE}"}}`, '-c', 'model_provider="gate"'])).toContain(
+      'model_provider',
+    );
+  });
+
+  test.each([
+    { env_key: 'GATE_KEY', requires_openai_auth: true },
+    { requires_openai_auth: true },
+    { requires_openai_auth: '"true"' },
+    { requires_openai_auth: 'true' },
+    { env_key: '' },
+    { experimental_bearer_token: ' ' },
+  ])('one that takes the account is left out (%j)', more => {
+    expect(left(provider(more))).toContain('model_provider');
+    expect(left(provider(more))).toContain('model_providers.gate.base_url');
+  });
 
   test('a provider nobody chooses, or one a named profile chooses, is no pair', () => {
     const { model_providers } = provider({ env_key: 'GATE_KEY' });
@@ -189,4 +217,13 @@ describe('shapes of a provider that read as a pair and are none', () => {
     const flags = ['-c', `profiles.a.b.chatgpt_base_url="${PLACE}"`];
     expect(leftOutBeside([{ settings: {}, flags }], 'own-address')).toEqual(['profiles.a.b.chatgpt_base_url']);
   });
+});
+
+test('a store nobody can read takes nothing out; whether it matters is what would leave beside an account', () => {
+  const address = [{ settings: { openai_base_url: PLACE } }];
+  expect(leftOutBeside(address, 'unclear')).toEqual([]);
+  expect(leftOutBeside(address, 'nobody')).toEqual(['openai_base_url']);
+  expect(dependsOnStore(address)).toBe(true);
+  expect(dependsOnStore([{ settings: provider() }])).toBe(false);
+  expect(dependsOnStore([{ settings: { model: 'one' } }])).toBe(false);
 });

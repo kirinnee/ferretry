@@ -5,6 +5,7 @@
  *
  * - The plugin asks with pids and with folders of its OWN roots, and is answered with pids and booleans. The table
  *   below reads `environ` and `cmdline`; neither text ever leaves this module.
+ * - `programsOn` says which programs of a plain name work in a folder of the plugin's own: numbers and how long they are open.
  * - `usersOf` matches only a variable the manifest lists in `permissions.processes.environment` (exact plain names;
  *   `'*'` is not a name, so it grants nothing), and only the value `<the folder's path>`: never free text, so no caller
  *   can ask which process carries a guessed credential.
@@ -16,7 +17,14 @@
  * (`./adapters/process-table.ts`, `./roots.ts`) and the testing host from its own world: the same function decides
  * for both.
  */
-import type { OwnFolder, ProcessesPort, ProcessSignalOutcome, RootName } from '../contract/ports.ts';
+import type {
+  OpenProgram,
+  OwnFolder,
+  ProcessesPort,
+  ProcessSignalOutcome,
+  ProgramsOn,
+  RootName,
+} from '../contract/ports.ts';
 import type { ProcessesPermission } from '../manifest/types.ts';
 import { PermissionError } from './permissions.ts';
 
@@ -40,8 +48,20 @@ export interface ProcessTable {
    * `undefined` when the table cannot be listed.
    */
   withEnvironment(entries: readonly string[]): Promise<readonly number[] | undefined>;
+  /** Every live process of this user as its command line, or `undefined` when the table cannot be listed. */
+  list(): Promise<readonly ListedProcess[] | undefined>;
+  /**
+   * The folder a variable of a process leads to, as its real path. `none`: it does not carry the variable (or is gone); `hidden`: nobody
+   * may read its variables, or the folder cannot be told from the value.
+   */
+  folderIn(pid: number, variable: string): Promise<{ readonly real: string } | 'none' | 'hidden'>;
   /** SIGTERM one pid (no other signal exists here): `gone` when it had already exited, `refused` when not allowed. */
   sigterm(pid: number): Promise<ProcessSignalOutcome>;
+}
+
+export interface ListedProcess extends OpenProgram {
+  /** The words of its command line, the program first. */
+  readonly words: readonly string[];
 }
 
 /** A host with no process table wired: nothing can be listed, nothing runs from anywhere, nothing is signalled. */
@@ -51,6 +71,8 @@ export const NO_PROCESS_TABLE: ProcessTable = Object.freeze({
   },
   commandLine: async () => undefined,
   withEnvironment: async () => undefined,
+  list: async () => undefined,
+  folderIn: async () => 'hidden' as const,
   sigterm: async (): Promise<ProcessSignalOutcome> => 'refused',
 });
 
@@ -72,7 +94,36 @@ export const processFolderAllowed = (root: RootName, relative: string): boolean 
  * `undefined` when `folder.root` is not a handle the kernel made for `plugin`. A path the root refuses throws the
  * root's own refusal.
  */
-export type OwnFolderSpellings = (plugin: string, folder: OwnFolder) => Promise<readonly string[] | undefined>;
+export type OwnFolderSpellings = (
+  plugin: string,
+  folder: OwnFolder,
+  what?: 'folder' | 'launcher',
+) => Promise<readonly string[] | undefined>;
+
+/** Whether a file, named relative to its root, is a launch file `kernel.processes` accepts: `bin/<name>` of `fleet`. */
+export const processLauncherAllowed = (root: RootName, relative: string): boolean =>
+  root === 'fleet' && /^bin\/[^/]+$/u.test(relative);
+
+/** A program's name as a caller may ask for it: one plain word. */
+const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/u;
+
+/** What runs a script: then the script's own name stands among its first arguments. */
+const INTERPRETER = /^(?:node|nodejs|bun|deno|env|(?:ba|da|z|k|fi)?sh)(?:[-.\d]*)$/u;
+
+/** Whether one of the last `depth` names of a path holds one of these. A word with a space is a line of text, not a path. */
+const names = (word: string, depth: number, named: readonly string[]): boolean =>
+  !/\s/u.test(word) &&
+  word
+    .split('/')
+    .slice(-depth)
+    .some(part => named.some(name => part.includes(name)));
+
+/** Whether a command line is one of these programs: `claude`, `…/claude/versions/2.1`, `node …/claude-code/cli.js`. */
+export function isProgram([program = '', ...args]: readonly string[], named: readonly string[]): boolean {
+  if (names(program, 3, named)) return true;
+  const base = program.slice(program.lastIndexOf('/') + 1).replace(/^-/u, '');
+  return INTERPRETER.test(base) && args.slice(0, 3).some(word => names(word, 2, named));
+}
 
 /** Whether `pid` is a whole number the kernel will ask about at all. */
 const isAskablePid = (pid: unknown): pid is number =>
@@ -97,7 +148,7 @@ function undeclaredProcesses(plugin: string): ProcessesPort {
   const refuse = async (): Promise<never> => {
     throw new PermissionError(`${plugin} did not declare permissions.processes, so it asks about no process.`);
   };
-  return Object.freeze({ runsFrom: refuse, usersOf: refuse, terminate: refuse });
+  return Object.freeze({ runsFrom: refuse, usersOf: refuse, programsOn: refuse, terminate: refuse });
 }
 
 /** `kernel.processes` for one plugin, over the host's table and the host's own-root check. */
@@ -109,8 +160,9 @@ export function processesPortFor(
 ): ProcessesPort {
   if (permission === undefined) return undeclaredProcesses(plugin);
   const variables = matchableVariables(permission);
-  const own = async (folder: OwnFolder): Promise<readonly string[]> => {
-    const spellings = folder === null || typeof folder !== 'object' ? undefined : await spellingsOf(plugin, folder);
+  const own = async (folder: OwnFolder, what: 'folder' | 'launcher' = 'folder'): Promise<readonly string[]> => {
+    const spellings =
+      folder === null || typeof folder !== 'object' ? undefined : await spellingsOf(plugin, folder, what);
     if (spellings === undefined || spellings.length === 0)
       throw new PermissionError(`${plugin} may ask about processes only with a folder of one of its own roots.`);
     return spellings;
@@ -128,19 +180,49 @@ export function processesPortFor(
     if (commandLine === undefined) return 'absent';
     return runsBeneath(commandLine, spellings) ? 'runs' : 'refused';
   };
+  const listed = (variable: string): void => {
+    if (typeof variable !== 'string' || !variables.has(variable))
+      throw new PermissionError(
+        `${plugin} may match only the environment variables its permissions.processes lists, and not this one.`,
+      );
+  };
   return Object.freeze({
     runsFrom: async (pid: number, under: OwnFolder) => (await standing(pid, await own(under))) === 'runs',
     usersOf: async (variable: string, value: OwnFolder) => {
-      if (typeof variable !== 'string' || !variables.has(variable))
-        throw new PermissionError(
-          `${plugin} may match only the environment variables its permissions.processes lists, and not this one.`,
-        );
+      listed(variable);
       const spellings = await own(value);
       const found = await table
         .withEnvironment(spellings.map(spelling => `${variable}=${spelling}`))
         .catch(() => undefined);
       // Pids only, each once, in order: nothing else about a process is said.
       return found === undefined ? undefined : [...new Set(found.filter(isAskablePid))].sort((a, b) => a - b);
+    },
+    programsOn: async (
+      variable: string,
+      value: OwnFolder,
+      { named, launcher }: { readonly named: readonly string[]; readonly launcher: OwnFolder },
+    ): Promise<ProgramsOn | undefined> => {
+      listed(variable);
+      if (named.length === 0 || !named.every(name => PROGRAM_NAME.test(name)))
+        throw new PermissionError(`${plugin} may ask only for programs by one plain name each.`);
+      const [folders, launchers] = [await own(value), await own(launcher, 'launcher')];
+      const found = await table.list().catch(() => undefined);
+      if (found === undefined) return undefined;
+      const on = { running: [] as OpenProgram[], starting: [] as OpenProgram[], hidden: [] as OpenProgram[] };
+      for (const { pid, words, openForSeconds } of found) {
+        if (!isAskablePid(pid)) continue;
+        const program = { pid, ...(openForSeconds === undefined ? {} : { openForSeconds }) };
+        if (words.slice(0, 3).some(word => launchers.includes(word))) {
+          on.starting.push(program);
+          continue;
+        }
+        if (!isProgram(words, named)) continue;
+        const folder = await table.folderIn(pid, variable).catch(() => 'hidden' as const);
+        if (folder === 'none') continue;
+        if (folder === 'hidden') on.hidden.push(program);
+        else if (folders.includes(folder.real)) on.running.push(program);
+      }
+      return on;
     },
     terminate: async (pid: number, under: OwnFolder): Promise<ProcessSignalOutcome> => {
       const spellings = await own(under);

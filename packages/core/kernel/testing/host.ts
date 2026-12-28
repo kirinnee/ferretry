@@ -88,6 +88,7 @@ import {
   PROCESS_FOLDER_ROOTS,
   type ProcessTable,
   processesPortFor,
+  processLauncherAllowed,
   processFolderAllowed,
 } from '../host/processes.ts';
 import { undeclaredUpdateHost } from '../host/adapters/update-host.ts';
@@ -1513,6 +1514,7 @@ async function start(world: World): Promise<TestHost> {
   const testFolderSpellings = async (
     plugin: string,
     folder: { readonly root: RootHandle; readonly path: string },
+    what: 'folder' | 'launcher' = 'folder',
   ): Promise<readonly string[] | undefined> => {
     const known = testHandles.get(folder.root);
     if (known === undefined || known.plugin !== plugin || known.prefix === undefined) return undefined;
@@ -1524,6 +1526,15 @@ async function start(world: World): Promise<TestHost> {
       (path !== known.prefix && !path.startsWith(`${known.prefix}/`))
     )
       throw new Error(`${path} is outside the root`);
+    if (what === 'launcher') {
+      if (
+        known.prefix !== `/${known.root}` ||
+        !processLauncherAllowed(known.root, path.slice(`/${known.root}/`.length))
+      )
+        throw new Error('kernel.processes accepts only a launch file fleet/bin/<name>');
+      if (!world.roots.has(path)) throw new Error(`no such file ${path}`);
+      return [path];
+    }
     // judged against the UNSCOPED root, as production does (BG-008): `prefix` is `/<root>` or `/<root>/<scope>`
     if (!processFolderAllowed(known.root, path.slice(`/${known.root}/`.length)))
       throw new Error('kernel.processes accepts only a folder at or under fleet/homes/<id>');

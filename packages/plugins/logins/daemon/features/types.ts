@@ -72,6 +72,8 @@ interface LateBindings {
   newUsage?: (loginId: string, by: 'person' | 'file') => Promise<void>;
   /** One login as the list shows it (the `credentials` feature). */
   view?: SharedLoginsApi['get'];
+  /** What each signed-in login's store holds, in one word (the `credentials` feature). */
+  signInKinds?: SharedLoginsApi['signInKinds'];
   /** The health job's counter and ended level (the `health` feature). */
   health?: RegisteredHealth;
   /** The harness sign-in flows (the `sign-in` feature). */
