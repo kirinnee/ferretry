@@ -74,7 +74,7 @@ const notStill = (
     return `${name} was empty before, so nothing still holds: take it out of --still-true and write it in full`;
   if (textOf(sides.written, name) === '')
     return `${name} is empty in your file, so nothing still holds: write it, or take it out of --still-true`;
-  return `${name} changed in your file, so it cannot be called still true: take it out of --still-true (it is already written)`;
+  return `${name} changed in your file, so it cannot be called still true: take it out of --still-true (nothing is saved yet; your new words are in the file already, so put it again)`;
 };
 
 /**
