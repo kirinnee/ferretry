@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { headerProblem } from '../../../../daemon/lib/topics/header-limit.ts';
 
 /**
- * The limit of a header: the one-line words a reader scans before opening anything (a topic's `premise`, an item's `about`),
+ * The limit of a header: the one-line words a reader scans before opening anything (a topic's `premise`),
  * and of a topic's `context`: 2 to 3 short sentences. The check is pure; the topic routes call it for a write a FERRET sends. Every sentence it returns is pinned here, because
  * a ferret reads it once and must know what to do without another try.
  */
@@ -30,12 +30,6 @@ describe('the limit of a header', () => {
     );
   });
 
-  test('an item’s about says where the rest goes: where or a tab', () => {
-    expect(headerProblem({ about: text(200) })).toBe(
-      'about is 200 characters: a header of one short line (160 at most); put the rest in `where` or a tab',
-    );
-  });
-
   test('names EVERY part that is too long in the one sentence, never the first only', () => {
     const both = headerProblem({ premise: text(412), context: text(400) }) ?? '';
     expect(both).toContain('premise is 412 characters');
@@ -50,8 +44,7 @@ describe('the limit of a header', () => {
     expect(one).not.toContain('premise');
   });
 
-  test('the word not-needed passes, and an empty or blank context passes', () => {
-    expect(headerProblem({ about: 'not-needed' })).toBeUndefined();
+  test('an empty or blank context passes', () => {
     expect(headerProblem({ context: '' })).toBeUndefined();
     expect(headerProblem({ context: '   ' })).toBeUndefined();
     expect(headerProblem({ premise: 'Short.', context: '' })).toBeUndefined();

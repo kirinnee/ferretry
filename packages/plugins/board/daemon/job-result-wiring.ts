@@ -84,7 +84,14 @@ export const ownItems =
       const { title, premise, whereWeAre, context } = read.agenda;
       items.push({
         id: row.id,
-        words: [title, premise, whereWeAre, read.page === undefined ? context : (read.page.need ?? '')].join('\n'),
+        words: [
+          title,
+          premise,
+          whereWeAre,
+          ...(read.page === undefined ? [context] : [read.page.need ?? '']),
+          // What stands over the tabs is said to the owner too: the first of these lines is the premise.
+          ...(read.page?.overview ?? []).slice(1).map(line => line.text),
+        ].join('\n'),
         ...answeredCommit(read.agenda.rounds.at(-1)),
         offersCommit: offersCommit(
           read.agenda.rounds.flatMap(({ action }) =>

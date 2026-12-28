@@ -70,7 +70,7 @@ describe('fy agenda item verbs', () => {
     const unread = world();
     unread.world.host.readText = async () => item;
     should(await runFy(['agenda', 'add', '--file', '-'], unread.world)).equal(1);
-    should(unread.io.stderr()).containEql('write where, context, why first: "FILL IN:" still stands there');
+    should(unread.io.stderr()).containEql('write overview, now, why first: "FILL IN:" still stands there');
     should(unread.transport.sent.filter(request => request.method === 'POST')).deepEqual([]);
     const { world: w, io, transport } = world();
     w.host.readText = async () => item.replaceAll('FILL IN: ', '');
@@ -98,8 +98,7 @@ describe('fy agenda item verbs', () => {
     );
     should(code).equal(2);
     should(io.stderr()).containEql('title: "Pick a colour"');
-    should(io.stderr()).containEql('need: "Which colour?"');
-    should(io.stderr()).containEql('context: "The badge is plain. It ships Friday."');
+    should(io.stderr()).containEql('now: "The badge is plain. It ships Friday.\\n\\nWhich colour?"');
     should(transport.sent.filter(request => request.method === 'POST')).deepEqual([]);
   });
 

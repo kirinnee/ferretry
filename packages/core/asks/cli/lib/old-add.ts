@@ -7,6 +7,7 @@ import {
   MAX_ITEM_TAB_BODY,
   MAX_OPTION,
   MAX_OPTION_DETAIL,
+  MAX_OVERVIEW_TEXT,
   MAX_PART,
   MAX_TITLE,
   NOT_NEEDED,
@@ -298,14 +299,18 @@ function itemOf(typed: Typed, topics: readonly OpenTopic[]): Item {
     // second topic of a title the ferret has open already.
     ...(open === undefined ? { newTopic: named } : { topic: topicReference(open.id).slice(1) }),
     title: named,
-    about: NOT_NEEDED,
-    where: tells ? (asked ? fill('what they should know, short') : ask) : NOT_NEEDED,
-    need: tells ? 'Press Got it.' : asked ? fill('the one thing they do now') : ask,
-    context: short
-      ? facts
-      : tells && facts === ''
-        ? NOT_NEEDED
-        : fill('2 to 3 short sentences for somebody who knows nothing of it'),
+    overview: [{ label: 'About', text: title === '' ? fill('what this is about') : clip(title, MAX_OVERVIEW_TEXT) }],
+    // The last paragraph says what they do; a Got it only tells.
+    now: [
+      short
+        ? facts
+        : tells && facts === ''
+          ? ''
+          : fill('what this is and how it stands, for somebody who knows nothing of it'),
+      tells ? (asked ? fill('what they should know, short') : ask) : asked ? fill('the one thing they do now') : ask,
+    ]
+      .filter(part => part !== '')
+      .join('\n\n'),
     ...Object.fromEntries(Object.entries(shape).filter(([key]) => key !== 'type')),
     ...(task === undefined ? {} : { links: { tasks: [task] } }),
     after: tells ? 'Nothing more.' : 'I go on with your answer.',
