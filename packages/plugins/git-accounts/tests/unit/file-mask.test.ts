@@ -1,11 +1,13 @@
 /** A file of GitHub with the bearer taken out: looked for in the base64 and in the file itself, however long it is; a find or a doubt keeps the file. */
 import { describe, expect, test } from 'bun:test';
 import { echoMask, maskJson } from '@ferretry/core-vault/contract';
-import { FILE_MASK_LIMITS, maskAnswer, mayHold } from '../../daemon/adapters/file-mask.ts';
+import { FILE_MASK_LIMITS, type FileMaskLimits, maskAnswer, mayHold } from '../../daemon/adapters/file-mask.ts';
+import { breathe } from '../support/breathe.ts';
 
 const TOKEN = 'ghu_FAKE_TOKEN_FOR_THE_TEST_0123456789';
 const R = '[redacted]';
 const around = echoMask([TOKEN, `Bearer ${TOKEN}`], R);
+const LIMITS: FileMaskLimits = { ...FILE_MASK_LIMITS, breathe };
 /** As GitHub sends it: base64 in lines of 60. */
 const sent = (text: string): string =>
   `${(
@@ -23,7 +25,7 @@ const answer = (text: string, more: object = {}): string =>
     ...more,
   });
 const contentOf = async (body: string): Promise<unknown> =>
-  ((await maskAnswer(body, around)) as { content: unknown }).content;
+  ((await maskAnswer(body, around, LIMITS)) as { content: unknown }).content;
 /** Ordinary writing of about `length` characters, no two lines the same. */
 const prose = (length: number): string => {
   const lines: string[] = [];
@@ -41,7 +43,7 @@ const hiding = (secret: string, at = 100_000): string => `${LONG.slice(0, at)}${
 describe('a file of GitHub', () => {
   test('of 200,000 characters without the token is passed on letter for letter, and so are its other fields', async () => {
     expect(() => maskJson(answer(LONG), around)).toThrow(); // why this exists
-    expect(await maskAnswer(answer(LONG, { name: 'beds.md' }), around)).toEqual({
+    expect(await maskAnswer(answer(LONG, { name: 'beds.md' }), around, LIMITS)).toEqual({
       ...(JSON.parse(answer(LONG)) as object),
       name: 'beds.md',
     });
@@ -77,10 +79,10 @@ describe('a file of GitHub', () => {
     ];
     for (const place of places)
       for (let shift = -TOKEN.length - 4; shift <= 4; shift += 1)
-        expect(await mayHold(hiding(` ${TOKEN} `, place + shift).slice(0, 40_000), around)).toBe(true);
+        expect(await mayHold(hiding(` ${TOKEN} `, place + shift).slice(0, 40_000), around, LIMITS)).toBe(true);
     for (const place of places)
       for (let shift = -TOKEN.length - 4; shift <= 4; shift += 3)
-        expect(await mayHold(sent(hiding(` ${TOKEN} `, place + shift).slice(0, 40_000)), around)).toBe(true);
+        expect(await mayHold(sent(hiding(` ${TOKEN} `, place + shift).slice(0, 40_000)), around, LIMITS)).toBe(true);
   });
 
   test('is not passed on when only the base64 as it was sent spells the token, in a short file and in a long one', async () => {
@@ -91,9 +93,9 @@ describe('a file of GitHub', () => {
     for (const before of [LONG.slice(0, 300), LONG.slice(0, 99_999)]) {
       const text = `${before}${words}!${LONG.slice(0, 300)}`;
       expect(before.length % 3).toBe(0);
-      expect(await mayHold(text, own)).toBe(false);
-      expect(await maskAnswer(answer(text), own)).toMatchObject({ content: R });
-      expect(await maskAnswer(answer(text), around)).toMatchObject({ content: sent(text) });
+      expect(await mayHold(text, own, LIMITS)).toBe(false);
+      expect(await maskAnswer(answer(text), own, LIMITS)).toMatchObject({ content: R });
+      expect(await maskAnswer(answer(text), around, LIMITS)).toMatchObject({ content: sent(text) });
     }
   });
 
@@ -112,31 +114,40 @@ describe('a file of GitHub', () => {
       encoding: 'base64',
       content: `${sent(prose(3000)).trimEnd()}\n${letters}`,
     });
-    expect(((await maskAnswer(body, own)) as { content: unknown }).content).toBe(R);
-    expect(await maskAnswer(answer('short', { html_url: `https://example.com/${TOKEN}` }), around)).toMatchObject({
+    expect(((await maskAnswer(body, own, LIMITS)) as { content: unknown }).content).toBe(R);
+    expect(
+      await maskAnswer(answer('short', { html_url: `https://example.com/${TOKEN}` }), around, LIMITS),
+    ).toMatchObject({
       html_url: R,
       content: sent('short'),
     });
-    expect(await maskAnswer(answer('short', { [TOKEN]: 1 }), around)).toHaveProperty([R], 1);
+    expect(await maskAnswer(answer('short', { [TOKEN]: 1 }), around, LIMITS)).toHaveProperty([R], 1);
   });
 
   test('whose own words look like base64, 200,000 letters in one line, is shown', async () => {
     const wordy = Buffer.from(LONG).toString('base64').slice(0, 200_000);
-    const began = performance.now();
     expect(await contentOf(answer(wordy))).toBe(sent(wordy));
-    console.info(`base64-like, 200,000 letters: ${(performance.now() - began).toFixed(0)} ms`);
   });
 
   test('is refused, not replaced, when only the time runs out: a replaced content would be kept as the answer', async () => {
     let now = 0;
-    const slow = { ...FILE_MASK_LIMITS, budgetMs: 10, now: () => (now += 6) };
+    const slow = { ...LIMITS, budgetMs: 10, now: () => (now += 6) };
     await expect(mayHold(LONG, around, slow)).rejects.toThrow('too long to check');
     await expect(maskAnswer(answer(LONG), around, slow)).rejects.toThrow('too long to check');
     // The next look, with time enough, has the file.
-    expect(await maskAnswer(answer(LONG), around)).toMatchObject({ content: sent(LONG) });
+    expect(await maskAnswer(answer(LONG), around, LIMITS)).toMatchObject({ content: sent(LONG) });
     // A find comes before the clock.
     expect(await maskAnswer(answer(`${TOKEN} ${LONG}`), around, slow)).toMatchObject({ content: R });
     expect(await mayHold('short', around, slow)).toBe(false);
+  });
+
+  test('takes no time off the check for what the daemon does between two windows', async () => {
+    let now = 0;
+    const busy = async (): Promise<void> => {
+      now += 60_000;
+    };
+    expect(await mayHold(LONG, around, { ...LIMITS, now: () => now, breathe: busy })).toBe(false);
+    expect(now).toBeGreaterThan(600_000);
   });
 
   test('lets the daemon do something else between two windows', async () => {
@@ -147,7 +158,7 @@ describe('a file of GitHub', () => {
       if (!done) setImmediate(other);
     };
     setImmediate(other);
-    expect(await mayHold(LONG, around)).toBe(false);
+    expect(await mayHold(LONG, around, LIMITS)).toBe(false);
     done = true;
     expect(turns).toBeGreaterThan(10);
   });
@@ -185,12 +196,12 @@ describe('any other answer', () => {
       ],
       ['a list', [{ type: 'file', encoding: 'base64', content: sent(LONG) }]],
     ] as const)
-      await expect(maskAnswer(JSON.stringify(body), around), name).rejects.toThrow();
-    expect(await maskAnswer(JSON.stringify([{ a: `x ${TOKEN}`, b: 1 }]), around)).toEqual([{ a: R, b: 1 }]);
-    await expect(maskAnswer('not JSON', around)).rejects.toThrow(SyntaxError);
+      await expect(maskAnswer(JSON.stringify(body), around, LIMITS), name).rejects.toThrow();
+    expect(await maskAnswer(JSON.stringify([{ a: `x ${TOKEN}`, b: 1 }]), around, LIMITS)).toEqual([{ a: R, b: 1 }]);
+    await expect(maskAnswer('not JSON', around, LIMITS)).rejects.toThrow(SyntaxError);
   });
 
   test('holds nothing back when nothing was sent', async () => {
-    expect(await mayHold(TOKEN, echoMask([], R))).toBe(false);
+    expect(await mayHold(TOKEN, echoMask([], R), LIMITS)).toBe(false);
   });
 });

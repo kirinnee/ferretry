@@ -20,19 +20,21 @@ export interface FileMaskLimits {
   readonly budgetMs: number;
   /** The clock, in milliseconds. */
   readonly now: () => number;
+  /** Gives the daemon its turn between two windows; what it takes does not count in `budgetMs`. */
+  readonly breathe: () => Promise<void>;
 }
 
-export const FILE_MASK_LIMITS: FileMaskLimits = { window: 12 * 1024, budgetMs: 5_000, now: () => performance.now() };
+export const FILE_MASK_LIMITS: Omit<FileMaskLimits, 'breathe'> = {
+  window: 12 * 1024,
+  budgetMs: 5_000,
+  now: () => performance.now(),
+};
 
 /** The most GitHub sends of a file in such an answer. */
 const MAX_FILE_BYTES = 1024 * 1024;
 
 /** Whether `text` holds the credential, or may: a window the check gives up on answers yes. Throws when the time runs out. */
-export async function mayHold(
-  text: string,
-  around: EchoMask,
-  limits: FileMaskLimits = FILE_MASK_LIMITS,
-): Promise<boolean> {
+export async function mayHold(text: string, around: EchoMask, limits: FileMaskLimits): Promise<boolean> {
   // The check ignores whitespace, so a run of it is one space here: no amount of folding pushes a credential out of the overlap.
   const scan = text.replaceAll(/\s+/gu, ' ');
   if (around.sent.length === 0) return false;
@@ -46,7 +48,7 @@ export async function mayHold(
     if (at + window >= scan.length) return false;
     spent += limits.now() - started;
     if (spent > limits.budgetMs) throw new Error('too long to check in the time it may take');
-    await new Promise<void>(resolve => setImmediate(resolve));
+    await limits.breathe();
   }
 }
 
@@ -78,11 +80,7 @@ function maskWhole(text: string, around: EchoMask): Record<string, unknown> | un
 }
 
 /** One JSON answer, parsed and checked. Throws as `maskJson` does: not JSON, or too much to check. */
-export async function maskAnswer(
-  text: string,
-  around: EchoMask,
-  limits: FileMaskLimits = FILE_MASK_LIMITS,
-): Promise<unknown> {
+export async function maskAnswer(text: string, around: EchoMask, limits: FileMaskLimits): Promise<unknown> {
   const answer: unknown = JSON.parse(text);
   const file = fileText(answer);
   if (file === undefined) return JSON.parse(maskJson(text, around));
