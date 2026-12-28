@@ -118,6 +118,17 @@ describe('runtimeStartAnswer', () => {
     expect(await answer.login('oauth', 'claude-code')).toEqual({ ok: true });
     expect(reads).toBe(1);
   });
+  test('a runtime is asked for the harness it runs, so a login that gives that one no key says so before the start', async () => {
+    const answer = runtimeStartAnswer({
+      ...resolving(READY),
+      logins: {
+        ...listing(OK),
+        launchRefusal: async (login, harness) => (harness === 'claude-code' ? `${login} gives it no key` : undefined),
+      },
+    });
+    const start = await answer.resolve('rt');
+    expect(start.ok ? '' : start.sentence).toContain('runtime rt was not started: oauth gives it no key');
+  });
   test('a runtime that resolves answers its harness and its login, and only that runtime was asked', async () => {
     const { asked, resolve } = resolving(READY);
 

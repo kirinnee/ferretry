@@ -133,7 +133,11 @@ export function login(id: string, input: LoginInput, from: TestPreset | undefine
     ...(codexBaseUrl === undefined ? {} : { codexBaseUrl }),
     builtIn: from?.origin === 'built-in',
     makerHosts: from?.makerHosts ?? [],
-    addresses: loginAddressHosts([input.env, input.claude?.env, input.codex?.env].flatMap(rowsOf), codexBaseUrl),
+    addresses: loginAddressHosts(
+      [input.env, input.claude?.env, input.codex?.env].flatMap(rowsOf),
+      codexBaseUrl,
+      from?.origin === 'built-in' ? from.id : undefined,
+    ),
     unverified: from?.unverified ?? false,
     agent: `${id}-agent`,
   };

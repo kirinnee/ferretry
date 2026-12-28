@@ -26,7 +26,8 @@ import { OPENCODE_NAME, OPENCODE_TOOL } from '../shared/opencode-half.ts';
 import { type HarnessKind, harnessKey, harnessKind } from '../shared/harness.ts';
 import { harnessName, harnessWords } from '../../../contract/harness-words.ts';
 import { storedEnvironmentIssue } from '../../../contract/secret-shape.ts';
-import { credentialFromPreset, presetLoginRefusal } from '../presets/login.ts';
+import { halfOfHarness, restingHalfSentence } from '../../../contract/resting-halves.ts';
+import { credentialFromPreset, halvesLeftOut, presetLoginRefusal } from '../presets/login.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 
 /** A refusal the caller can act on, rather than a schema violation or a daemon defect. */
@@ -234,10 +235,15 @@ function addLogin(
       assertNoRawSecrets(env, `login ${change.id}`);
       const refusal = presetLoginRefusal(preset, input);
       if (refusal !== undefined) refuse(refusal);
+      // Another address typed for one tool: a half asked for by name is refused, one nobody named is left out and said.
+      const left = halvesLeftOut(preset, input);
+      const asked = left.find(half => change.halves?.some(key => halfOfHarness(key) === half) === true);
+      if (asked !== undefined) refuse(restingHalfSentence({ preset: preset.id }, asked));
       const credential = credentialFromPreset(preset, input);
       candidate = lowered(credential);
       const words = toolWords(credential);
       consequences.push(ENVIRONMENT_CONSEQUENCE);
+      if (left.length > 0) consequences.push(`Another address: this login works with ${words.join(' and ')} only.`);
       if (words.length > 1) {
         consequences.push(`One login, one secret: runtimes on it can run ${words.join(' or ')}.`);
       }
