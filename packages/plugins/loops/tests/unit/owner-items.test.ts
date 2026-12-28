@@ -85,6 +85,10 @@ describe('the owner items: a watch waiting for approval', () => {
       [watchAskKey('F12', DIGEST), 'superseded'],
       [watchAskKey('F12', OTHER), undefined],
     ]);
+    // The old item says why it closed, in one sentence a page can show beside "Closed".
+    expect(r.itemsList()[0]?.closed?.note).toBe(
+      'This watch changed (another command, lead or folder), so a new item asks about the new one.',
+    );
   });
 
   test('killed between the message and the close: the next pass closes it and sends the same message id again, never a new one', async () => {

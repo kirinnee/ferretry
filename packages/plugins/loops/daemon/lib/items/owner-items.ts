@@ -36,6 +36,7 @@ import {
   heldItemWhy,
   refusedAnswerWords,
   watchClosedWords,
+  watchChangedWords,
   watchEndedWithTaskWords,
   watchItemContext,
   watchItemTitle,
@@ -280,7 +281,12 @@ export class OwnerItems {
           );
           if (!told) return;
         }
-        await this.close(asks, row, { reason: how }, 'closed-watch');
+        await this.close(
+          asks,
+          row,
+          how === 'superseded' ? { reason: how, note: watchChangedWords() } : { reason: how },
+          'closed-watch',
+        );
       });
     }
   }
