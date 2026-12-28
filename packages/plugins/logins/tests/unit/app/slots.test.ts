@@ -6,6 +6,7 @@ import {
   isRemoveInUseSlotProps,
   isWorksWithSlotProps,
   LOGINS_CONTRIBUTED_SLOTS,
+  MACHINE_LEFT_SLOT,
   MISSING_TOOL_SLOT,
   REMOVE_IN_USE_SLOT,
   WORKS_WITH_SLOT,
@@ -85,6 +86,14 @@ describe('the slot a sign-in offers when its tool is not on the machine', () => 
     expect(isMissingToolSlotProps({ ...props, onWorking: () => undefined })).toBe(true);
     expect(isMissingToolSlotProps({ ...props, onWorking: true })).toBe(false);
     expect(isMissingToolSlotProps({ ...props, onWorking: 'no' })).toBe(false);
+  });
+});
+
+describe('the slot for a sign-in the machine itself holds', () => {
+  test('Antigravity fills it, and writes the name itself: it needs nothing else of Logins', () => {
+    expect(isSlotName(MACHINE_LEFT_SLOT)).toBe(true);
+    expect<string>(MACHINE_LEFT_SLOT).toBe('logins.machine-left');
+    expect(panelsInSlot(MACHINE_LEFT_SLOT)).toEqual(['antigravity.left']);
   });
 });
 

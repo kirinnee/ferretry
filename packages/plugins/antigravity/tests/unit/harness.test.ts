@@ -265,7 +265,11 @@ const inertSignInRoutes = () => ({
       after: () => () => undefined,
     }),
   ),
-  ...antigravityUsageRoutes({ read: () => Promise.reject(new Error('no usage here')) }),
+  ...antigravityUsageRoutes({
+    read: () => Promise.reject(new Error('no usage here')),
+    held: () => ({}),
+    left: async () => ({}),
+  }),
 });
 
 describe('whether this machine is signed in to Antigravity', () => {
