@@ -10,9 +10,8 @@ import {
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
 import { readTask, readTopicTree } from '@ferretry/plugin-board/contract';
-import { type WatchRow, WatchEndpoints } from '../../contract/index.ts';
+import { MAX_WATCH_MESSAGES, type WatchRow, WatchEndpoints } from '../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
-import { WATCH_APPROVAL_ON_AGENDA } from '../../contract/watch-approval.ts';
 
 const OK = 0;
 const USAGE = 2;
@@ -74,7 +73,7 @@ const pacificAt = (instant: string): string =>
  * What the status line says to whoever reads it, a lead included: only the OWNER approves, on his agenda item or by typing the command
  * himself (the daemon refuses a ferret). A watch whose folder cannot be read cannot be approved now, so it names no command.
  */
-const statusOf = (row: WatchRow, onAgenda: boolean = WATCH_APPROVAL_ON_AGENDA): string => {
+const statusOf = (row: WatchRow): string => {
   // A watch that is over waits for nobody: it says what it is.
   if (row.state !== 'active') return `${row.state}: nothing runs`;
   if (row.approval === 'approved')
@@ -83,8 +82,12 @@ const statusOf = (row: WatchRow, onAgenda: boolean = WATCH_APPROVAL_ON_AGENDA): 
       : 'approved';
   return row.folder === undefined
     ? "WAITING FOR THE OWNER: it cannot be approved now, the lead's folder cannot be read; nothing runs"
-    : `WAITING FOR THE OWNER: only the owner approves this, ${onAgenda ? 'on its agenda item or ' : ''}by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} themselves; nothing runs until then`;
+    : `WAITING FOR THE OWNER: only the owner approves this, on its agenda item or by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} themselves; nothing runs until then`;
 };
+
+const spent = (row: WatchRow): boolean => (row.messagesToday ?? 0) >= MAX_WATCH_MESSAGES;
+const messagesWords = (row: WatchRow): string =>
+  `${String(row.messagesToday ?? 0)} of ${String(MAX_WATCH_MESSAGES)} today${spent(row) ? ': what the checks find next waits in the Log' : ''}`;
 
 /** The lead of the topic a task is on, or the sentence that says why there is none to wake. */
 const topicLead = async (
@@ -110,6 +113,7 @@ function renderWatch(row: WatchRow): string {
     `wakes: ${printable(row.spec.wake)} (${printable(row.lead)})   window: ${row.spec.window === 'forever' ? 'until stopped' : `until ${row.spec.window.until}`}   now: ${row.window.state}${row.window.canProve ? ' (can prove)' : ''}`,
     `rules: ${row.spec.rules.length === 0 ? 'none' : row.spec.rules.map(rule => printable(JSON.stringify(rule))).join(' ')}${row.spec.decisionApi ? '  +decision API' : ''}${row.spec.modelFilter ? '  +model' : ''}`,
     `checks: ${String(s.checks)}  wakes: ${String(s.wakes)}  quiet in a row: ${String(s.quietRun)}  probe failures in a row: ${String(s.failuresInARow)}${row.brokenReported ? '  (broken, reported)' : ''}`,
+    ...(row.messagesToday === undefined ? [] : [`messages: ${messagesWords(row)}`]),
     `digest: ${row.digest}`,
   ];
   for (const check of row.recent.slice(0, 5))
@@ -183,7 +187,9 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
       io.out(
         has(invocation, 'json')
           ? `${JSON.stringify(row)}\n`
-          : `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
+          : spent(row)
+            ? `${row.task}'s watch starts fresh, but it sent ${messagesWords(row)}.\n`
+            : `${row.task}'s watch starts fresh: you hear at once if a check finds something again.\n`,
       );
       return OK;
     },

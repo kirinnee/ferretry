@@ -274,11 +274,18 @@ describe('adapters', () => {
         {
           work: { stage: 'stalled', ownerHold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' } },
           history: [{ type: 'staged', to: 'stalled', reason: 'rounds: same needs' }],
+          premise: ' ',
+          summary: 'The gate falls shut.',
         },
       ],
       [
         'F13',
-        { work: { stage: 'work' }, history: [{ type: 'staged', to: 'work', reason: 'more rounds: only the login' }] },
+        {
+          work: { stage: 'work' },
+          history: [{ type: 'staged', to: 'work', reason: 'more rounds: only the login' }],
+          premise: 'It fell twice.',
+          summary: 'The gate falls shut.',
+        },
       ],
     ]);
     const board = boardAdapter(() => ({ card: async (task: string) => cards.get(task) }) as never);
@@ -286,11 +293,13 @@ describe('adapters', () => {
       stage: 'stalled',
       hold: { ask: 'loops.trip:F12:g1:3', words: 'Same needs stayed open.' },
       lastReason: 'rounds: same needs',
+      purpose: 'The gate falls shut.',
     });
     expect(await board.hold('F13')).toEqual({
       stage: 'work',
       hold: undefined,
       lastReason: 'more rounds: only the login',
+      purpose: 'It fell twice.',
     });
     expect(await board.hold('F99')).toBeUndefined();
     await expect(boardAdapter(() => undefined).hold('F12')).rejects.toThrow('not running');
