@@ -99,6 +99,8 @@ export interface LoginChangeServiceDeps {
     readonly add: (name: string, value: string) => Promise<'stored' | 'exists'>;
     readonly takeBack: (name: string) => Promise<boolean>;
   };
+  /** Whether this machine's secret store holds a key of that name. Throws when that cannot be known. */
+  readonly savedKey: (name: string) => Promise<boolean>;
   /** The runtimes on a login, by name (`logins.used-by`). Throws when that cannot be known: a removal then fails closed. */
   readonly usedBy: (id: string) => Promise<readonly string[]>;
   /** The runtimes on the login as a change would leave them (`LoginUsers.after`); `undefined` when nothing can say. */
@@ -268,7 +270,9 @@ export class LoginChangeService {
       }
       const { run } = held.payload;
       const name = newKeyOf(held.payload.change);
-      return name === undefined ? await this.#run(run, by) : await this.#withNewKey(name, key, run, by);
+      if (name !== undefined) return await this.#withNewKey(name, key, run, by);
+      await this.#needsSavedKey(held.payload.change);
+      return await this.#run(run, by);
     } catch (error) {
       // An apply that never reached the host leaves the change reviewable.
       if (error instanceof LoginChangeError && error.code !== 'login_change_failed') this.#held.restore(held);
@@ -319,6 +323,7 @@ export class LoginChangeService {
       usedBy: () => users,
       derived: () => derived,
     });
+    await this.#needsSavedKey(change);
     // A removal is refused while a runtime uses the login, so it has none to name; an add has none yet.
     const named =
       change.kind === 'login.label' ||
@@ -371,6 +376,23 @@ export class LoginChangeService {
         ? users
         : await this.#usersOf(change.id, []).catch(() => []);
     return names.map(name => ({ name }));
+  }
+
+  /** A tool is set up with a key that is there: a name nobody saved would only leave it without one, later and somewhere else. */
+  async #needsSavedKey(change: LoginChange): Promise<void> {
+    if (change.kind !== 'login.half' || !('secret' in change.choice) || change.choice.fresh === true) return;
+    const { secret } = change.choice;
+    const saved = await this.deps.savedKey(secret).catch(() => undefined);
+    if (saved === undefined)
+      throw new LoginChangeError(
+        'login_change_refused',
+        'The secret store on this machine cannot be read right now, so nothing was changed.',
+      );
+    if (!saved)
+      throw new LoginChangeError(
+        'login_change_refused',
+        `No key is saved as ${secret} on this machine, so nothing was changed. Save it first, or choose another key.`,
+      );
   }
 
   /**
