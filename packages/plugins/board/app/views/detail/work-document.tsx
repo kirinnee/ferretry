@@ -23,7 +23,16 @@ import {
 } from '@ferretry/app';
 import { Dialog, scrollerOf } from '@ferretry/app/ui';
 import { ArrowLeft, ArrowRight, Menu } from 'lucide-react';
-import { type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { formatTaskRef } from '../../../contract/index.ts';
 import type { DocPlace } from '../../hooks/use-doc-place.ts';
 import { useEndSeen } from '../../hooks/use-end-seen.ts';
@@ -73,6 +82,12 @@ export interface WorkDocumentProps {
   readonly terms?: readonly ProseTerm[];
   /** The host's own buttons. */
   readonly actions?: ReactNode;
+  /** Drawn at the head of the open page. */
+  readonly tools?: ReactNode;
+  /** Drawn in the box of the page's text, placed by itself (numbers at the words). */
+  readonly over?: ((text: RefObject<HTMLElement | null>) => ReactNode) | undefined;
+  /** Drawn at the right of the page where the view is wide, not at all where it is narrow. */
+  readonly beside?: ReactNode;
   /** The version line, for a host that moves the focus to it. */
   readonly headRef?: Ref<HTMLParagraphElement>;
   /** Drawn between the head and the text. */
@@ -107,6 +122,9 @@ export function WorkDocument({
   onEnd,
   terms,
   actions,
+  tools,
+  over,
+  beside,
   headRef,
   note,
   children,
@@ -266,11 +284,16 @@ export function WorkDocument({
           </>
         ) : null}
         <div className="fy-work-doc__main">
-          {before === undefined ? null : (
-            <button className="fy-work-doc__back" onClick={goBack} type="button">
-              <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
-              {(pages.find(each => each.id === before.page) ?? pages[0])?.title}
-            </button>
+          {before === undefined && (tools === undefined || tools === null) ? null : (
+            <div className="fy-work-doc__line">
+              {before === undefined ? null : (
+                <button className="fy-work-doc__back" onClick={goBack} type="button">
+                  <ArrowLeft aria-hidden="true" size={14} /> Back to{' '}
+                  {(pages.find(each => each.id === before.page) ?? pages[0])?.title}
+                </button>
+              )}
+              {tools}
+            </div>
           )}
           <div className="fy-work-doc__text" key={open} ref={text} tabIndex={several ? -1 : undefined}>
             {shown === undefined
@@ -300,8 +323,10 @@ export function WorkDocument({
             {shown?.was === undefined || shown.markdown === undefined ? null : (
               <ChangedLines before={shown.was} end={end} now={shown.markdown} text={text} />
             )}
+            {over?.(text)}
             {children}
           </div>
+          {beside === undefined || beside === null ? null : <aside className="fy-work-doc__beside">{beside}</aside>}
           {several ? (
             <div className="fy-work-doc__steps">
               {step(ordered[at - 1], 'Previous', ArrowLeft)}

@@ -207,6 +207,10 @@ export const fakePort = (
     designPart: async () => {
       throw new Error('designPart was not expected');
     },
+    designComments: async () => null,
+    commentDesign: async () => {
+      throw new Error('commentDesign was not expected');
+    },
     readDesignPage: async () => undefined,
     approveDesign: async () => {
       throw new Error('approveDesign was not expected');
