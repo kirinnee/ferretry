@@ -410,6 +410,39 @@ describe('the spec tab', () => {
     expect(seen).toEqual([]);
   });
 
+  it('offers its host a place at the foot of the text while the version waits, and takes it back when a newer one comes', async () => {
+    const places: (HTMLElement | null)[] = [];
+    const onActions = (place: HTMLElement | null): void => void places.push(place);
+    const w = world([withSpec(2, V2)]);
+    const root = await show(w, { task: 'F1', kind: 'spec', approve: 'host', onActions });
+    expect(places).toHaveLength(1);
+    expect(places[0]?.childNodes).toHaveLength(0);
+    expect(root.querySelector<HTMLElement>('.fy-work-doc')?.dataset.foot).toBe('always');
+    w.tasks.set('F1', withSpec(3, V3));
+    w.state.current = specState({ version: 3 });
+    await changed(w, 'F1');
+    // One line stays at the foot: the one that says a newer version came.
+    expect(places.slice(1)).toEqual([null]);
+    expect(root.querySelector('[data-newer]')).not.toBeNull();
+    await view?.unmount();
+    places.length = 0;
+    await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec', onActions });
+    expect(places).toEqual([]);
+  });
+
+  it('tells who was given the place that it goes, also when that host takes its offer back in the same moment', async () => {
+    const places: (HTMLElement | null)[] = [];
+    const w = world([withSpec(2, V2)]);
+    const props = { task: 'F1', kind: 'spec', approve: 'host' };
+    await show(w, { ...props, onActions: (place: HTMLElement | null) => void places.push(place) });
+    await interact(async () => {
+      await view?.render(element(w, props));
+      await flush();
+    });
+    expect(places).toHaveLength(2);
+    expect(places.at(-1)).toBeNull();
+  });
+
   it('says a task with no spec has none, in one sentence', async () => {
     const w = world([boardTask('F1')]);
     const root = await show(w, { task: 'F1', kind: 'spec' });
@@ -449,6 +482,33 @@ describe('the other documents of a task', () => {
     const result = await show(w, { task: 'F1', kind: 'result' });
     expect(result.textContent).toContain('It boils.');
     expect(result.querySelector('[data-test-steps="2"]')).not.toBeNull();
+  });
+
+  it('tells an item which documents the task has, in the order they were written, and draws nothing', async () => {
+    const told = async (tasks: TaskView[]) => {
+      const heard: unknown[] = [];
+      const w = world(tasks);
+      const root = await show(w, { task: 'F1', kind: 'documents', onDocuments: (has: unknown) => heard.push(has) });
+      expect(root.textContent).toBe('');
+      return { w, heard };
+    };
+    const { w, heard } = await told([kettle, lid]);
+    expect(heard).toEqual([
+      [
+        { kind: 'discovery', name: 'Discovery' },
+        { kind: 'spec', name: 'Spec' },
+        { kind: 'plans', name: 'Plans' },
+      ],
+    ]);
+    // The task moved: only a document that comes or goes is told.
+    w.tasks.set('F1', { ...kettle, title: 'Kettle, red', lastTouchedAt: '2026-08-01T10:00:00.000Z' });
+    await changed(w, 'F1');
+    expect(heard).toHaveLength(1);
+    await view?.unmount();
+    expect((await told([boardTask('F1')])).heard).toEqual([[]]);
+    await view?.unmount();
+    // A task that is gone, or one this device may not see.
+    expect((await told([])).heard).toEqual([null]);
   });
 
   it('is one sentence where the task has no such document', async () => {
@@ -494,6 +554,10 @@ describe('no task to show', () => {
   it('reads the Agenda’s props and nothing else', () => {
     expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'spec', stamp: 's' })).toBe(true);
     expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'result', stamp: 's', approve: 'host' })).toBe(true);
+    expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'documents', stamp: 's', onDocuments: () => {} })).toBe(
+      true,
+    );
+    expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'documents', stamp: 's', onDocuments: 'x' })).toBe(false);
     expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'notes', stamp: 's' })).toBe(false);
     expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'spec', stamp: 's', approve: 'me' })).toBe(false);
     expect(isItemWorkProps({ item: 'A1', task: 'F1', kind: 'spec', stamp: 's', onSpec: 'x' })).toBe(false);

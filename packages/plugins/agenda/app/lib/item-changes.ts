@@ -163,7 +163,7 @@ const linksText = (links: ItemDoc['agenda']['links']): string | undefined => {
 
 const lastAction = (doc: ItemDoc): Action | undefined => doc.agenda.rounds.at(-1)?.action as Action | undefined;
 
-/** A tab as the page shows it: its title and what it holds (a page of the topic or the plan of a task is named, not its ids). */
+/** A tab as the page shows it: its title and what it holds (a page of the topic or a document of a task is named, not its ids). */
 const tabsOf = (page: NonNullable<ReturnType<typeof itemPageOf>>) =>
   page.tabs.map(tab => ({
     id: tab.id,
@@ -174,7 +174,7 @@ const tabsOf = (page: NonNullable<ReturnType<typeof itemPageOf>>) =>
         : tab.kind === 'topic'
           ? `A page of the topic is shown here: ${tab.topicTab}`
           : tab.kind === 'work'
-            ? `The ${tab.work === 'spec' ? 'plan' : 'task list'} of ${tab.task} is shown here`
+            ? `The ${tab.work === 'cards' ? 'task list' : tab.work} of ${tab.task} is shown here`
             : undefined,
   }));
 

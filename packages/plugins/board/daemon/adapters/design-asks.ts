@@ -26,7 +26,7 @@ export class AsksDesignAsks implements DesignAsks {
     const after =
       item.task.work.kind === 'find-out'
         ? 'The task is done: the design is its result.'
-        : 'Its ferret writes the plan from it, and shows you that before work starts.';
+        : 'Its ferret writes the spec from it, and shows you that before work starts.';
     await this.asks.raiseAgenda(
       {
         agenda: {
