@@ -253,7 +253,7 @@ describe('rewriting', () => {
     const back = await read(made.id);
     expect([back.topic, back.agenda.whereWeAre, Object.keys(back.page.ticks.done)]).toEqual([
       made.id,
-      'The base is wet.',
+      'The base is wet.\n\nTick them as you finish.',
       ['level'],
     ]);
   });

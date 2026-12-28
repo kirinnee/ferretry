@@ -69,11 +69,12 @@ describe('reading an item of the new form', () => {
       },
     );
     should(isError).be.false();
-    should(text).startWith('^A12 — Region choice — from Lizzette\nSections: Overview; Context; Where we are now.');
+    should(text).startWith('^A12 — Region choice — from Lizzette\nSections: Overview; Now.');
     should(text).containEql('The question: Which region should the relay use?');
     should(text).containEql('State: open, waiting for you. Kind: choice.');
     should(text).containEql('- eu-west — Near the owner.');
-    should(text).containEql('## Context\nIt ships on Friday.');
+    should(text).containEql('You wanted: The relay needs a home.');
+    should(text).endWith('## Now\nIt ships on Friday.\n\nThe relay is built.\n\nWhich region should the relay use?');
   });
 
   it('long tabs are cut with a word on how to go on, and a cut inside what was a secret leaves nothing of it', async () => {
