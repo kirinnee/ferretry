@@ -1,6 +1,7 @@
 /** THE PAGE OF A TASK: a short top that is always there, and a tab for each thing the task has. Every word is invented. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import type { ReactNode } from 'react';
+import { ensureDom, interact, type Mounted, mount, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
@@ -28,7 +29,9 @@ afterEach(async () => {
 const PLANS = '# Kettle\n\n## Goal\n\nHot water.\n\n## Plans\n\n- the lid\n- the handle\n';
 const spec = { version: 2, bytes: new TextEncoder().encode(PLANS).length, markdown: PLANS };
 
-const open = async (...tasks: readonly TaskView[]) => {
+const bareShell = (page: ReactNode): ReactNode => page;
+const open = async (...tasks: readonly TaskView[]) => await openIn(bareShell, ...tasks);
+const openIn = async (around: (page: ReactNode) => ReactNode, ...tasks: readonly TaskView[]) => {
   const served = new Map(tasks.map(task => [task.id, task] as const));
   const went: string[] = [];
   const store = new DaemonBoardStore(
@@ -43,16 +46,18 @@ const open = async (...tasks: readonly TaskView[]) => {
     fakeEnvironment(),
   );
   view = await mount(
-    <BoardDetail
-      machine={{ connection: laptop, name: 'Laptop' }}
-      names={ferretNamer(new Map())}
-      now={Date.parse('2026-08-01T10:00:00.000Z')}
-      onClose={() => undefined}
-      onNavigate={to => went.push(to)}
-      projectName={() => 'Garden shed'}
-      store={store}
-      taskId={tasks[0]?.id ?? 'F1'}
-    />,
+    around(
+      <BoardDetail
+        machine={{ connection: laptop, name: 'Laptop' }}
+        names={ferretNamer(new Map())}
+        now={Date.parse('2026-08-01T10:00:00.000Z')}
+        onClose={() => undefined}
+        onNavigate={to => went.push(to)}
+        projectName={() => 'Garden shed'}
+        store={store}
+        taskId={tasks[0]?.id ?? 'F1'}
+      />,
+    ),
   );
   await interact(() => flush());
   await interact(() => flush());
@@ -128,6 +133,50 @@ describe('the tabs of a task', () => {
     const said = await open(specTask({ brief: 'Mind the handle.' }, { stage: 'work', spec: one }));
     expect(tabsOf(said.root).open).toBe('task');
     expect(said.root.querySelector('[data-task-page]')?.textContent).toContain('Mind the handle.');
+  });
+
+  it('opens a pull request of the task on the page Ferretry has for it, read in the project of the ferret that has the task', async () => {
+    const url = 'https://github.com/acme/app/pull/7';
+    const asked: unknown[] = [];
+    const page = { name: 'Pull request acme/app#7', to: '/d/laptop/pulls/7', here: () => true };
+    const pages = {
+      claims: (href: string) => href.startsWith('https://github.com/'),
+      version: () => 1,
+      find: (href: string, place: unknown) => {
+        asked.push(place);
+        return href === url ? page : undefined;
+      },
+      watch: () => () => undefined,
+    };
+    const pr = {
+      url,
+      number: 7,
+      repo: 'acme/app',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      mergedAt: null,
+      mergeSha: null,
+    };
+    const links = {
+      prs: [{ ...pr, releasedIn: null, polledAt: '2026-08-01T09:30:00.000Z' }],
+      branch: null,
+      commits: [],
+      docs: [],
+    };
+    const { root } = await openIn(
+      each => (
+        <WithAppHooks provided={{ 'pulls.own-pages': pages }}>
+          <WithViewPlace place={{ daemon: 'laptop', machine: 'Laptop', online: true } as never}>{each}</WithViewPlace>
+        </WithAppHooks>
+      ),
+      boardTask('F1', { assignee: 'mvuc7tsf-0c3d50df', links }),
+    );
+    // Its pull request is all this task has, so it opens on Related: the link in the top and the one in the list are both there.
+    expect(tabsOf(root).open).toBe('related');
+    const own = [...root.querySelectorAll('a[data-own-page]')].map(link => link.getAttribute('href'));
+    expect(own).toEqual([url, url]);
+    expect(asked).toContainEqual({ ferret: 'mvuc7tsf-0c3d50df' });
   });
 
   it('stays on the page the reader has when the task moves on', async () => {
