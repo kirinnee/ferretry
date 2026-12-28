@@ -4,7 +4,7 @@
  * package managers on the search path, and what `sudo` says. Nothing is installed here and nothing is run to find a tool.
  *
  * Whether a tool is present is the SAME reading as the older `GET /v1/onboarding/host-tools` makes (`readHostTools`), so the two
- * never disagree; `gh` and `jq` are looked up by name in addition, and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
+ * never disagree; `jq` is looked up by name in addition (`gh` has no row: Ferretry brings its own), and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
  */
 import type { NixLook, ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
 import type { TunnelProgramView } from '@ferretry/plugin-connections/contract';

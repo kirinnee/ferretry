@@ -553,7 +553,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           }));
   const hereNames = job?.tools.filter(tool => tool.state === 'here').map(tool => label(tool.id)) ?? [];
   // ONE list, no group titles: a tool that is here says "Installed" and has no tick, a missing one has what it is for, where it comes from and
-  // a tick. No chip says "Not installed". The extras (gh, jq) stand apart in one closed line. First run and Settings draw the same list.
+  // a tick. No chip says "Not installed". The extras (jq) stand apart in one closed line. First run and Settings draw the same list.
   const optionOf = (row: MachineRow) =>
     row.state === 'present' && row.load === undefined
       ? {

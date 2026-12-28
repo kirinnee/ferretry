@@ -105,7 +105,7 @@ describe('readTools', () => {
     const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'free' });
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
     expect(view.manager).toBe('apt');
-    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq']);
+    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'jq']);
     expect(view.tools.map(entry => entry.need)).toEqual([
       'required',
       'recommended',
@@ -266,14 +266,16 @@ describe('readTools', () => {
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
   });
 
-  test('gh and jq are looked up by name', async () => {
+  test('jq is looked up by name; gh has no row, whether the computer has one or not (Ferretry brings its own)', async () => {
     const { view } = await read({
       platform: 'linux',
       commands: { 'apt-get': '/x', gh: '/usr/bin/gh' },
       privilege: 'free',
     });
-    expect(row(view, 'gh')?.state).toBe('present');
     expect(row(view, 'jq')?.state).toBe('missing');
+    expect(row(view, 'gh')).toBeUndefined();
+    const without = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free' });
+    expect(row(without.view, 'gh')).toBeUndefined();
   });
 });
 

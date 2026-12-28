@@ -562,7 +562,7 @@ describe('Nix there, home cannot be used: the by-hand line is the pasted line an
 
   test('get.byHand equals hand for every tool Nix carries (no inner twice/$P text)', async () => {
     const view = await readOdd();
-    for (const id of ['tmux', 'git', 'gh', 'jq'] as const) {
+    for (const id of ['tmux', 'git', 'jq'] as const) {
       const row = view.tools.find(tool => tool.id === id);
       if (row === undefined || row.state !== 'missing') continue;
       expect(row.get).toEqual({ byHand: row.hand ?? '' });
