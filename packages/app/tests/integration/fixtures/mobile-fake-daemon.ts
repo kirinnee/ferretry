@@ -954,6 +954,7 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
                   ...CARD_ASK,
                   type: 'agenda',
                   title: 'Approve the spec of the badge colour',
+                  ...(CARD_KIND === 'spec-open-warning' ? { raiser: 'board', raiseKey: 'board.spec:F1:v1' } : {}),
                   state: CARD_KIND === 'closed' ? 'answered' : 'open',
                 }
               : CARD_ASK;

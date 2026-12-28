@@ -87,9 +87,13 @@ describe('the spec open: the warning and Approve', () => {
             };
             const all = [...document.querySelectorAll<HTMLElement>('*')];
             const warn =
-              all.find(el => el.children.length === 0 && (el.textContent ?? '').includes('Before you say yes')) ?? null;
-            const approve =
-              all.find(el => el.tagName === 'BUTTON' && (el.textContent ?? '').trim().endsWith('Approve')) ?? null;
+              all.find(
+                el =>
+                  el.children.length === 0 &&
+                  (el.textContent ?? '').includes('Before you say yes') &&
+                  el.getBoundingClientRect().height > 0,
+              ) ?? null;
+            const approve = document.querySelector('[data-answer]');
             return {
               inner: innerHeight,
               warn: rect(warn),
