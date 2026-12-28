@@ -4,7 +4,7 @@ import { forgetFoldStores, revealFold } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { AskRowSchema } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
-import { createAskToMergedPanel } from '../../app/features/ask-to-merged/view.tsx';
+import { createAskToMergedPanel } from '../../../rounds/app/features/ask-to-merged/view.tsx';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
 import { taskView as boardTask } from '../support/task-view.ts';
 

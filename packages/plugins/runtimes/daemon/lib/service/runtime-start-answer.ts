@@ -99,7 +99,7 @@ export function runtimeStartAnswer(deps: RuntimeStartAnswerDeps): RuntimeStartSo
     });
     const resolved = await deps.resolve(id.data, harness);
     if (!resolved.ok) return notStarted(resolved.sentence);
-    const spendable = await login(resolved.runtime.login);
+    const spendable = await login(resolved.runtime.login, resolved.runtime.harness);
     if (!spendable.ok) return notStarted(spendable.sentence);
     // Admission is per launch mode: a refusal that stops only an auto ferret never stops the others.
     let autoRefusal: string | undefined;

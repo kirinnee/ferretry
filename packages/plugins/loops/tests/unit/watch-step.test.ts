@@ -29,6 +29,7 @@ describe('plan: what to do about a watch now', () => {
 describe('settle: one finished check', () => {
   const { clock } = virtualClock();
   const input = (over: Record<string, unknown> = {}) => ({
+    task: 'F12',
     spec: spec(),
     stats: emptyStats(at(0)),
     brokenReported: false,
@@ -114,6 +115,8 @@ describe('settle: one finished check', () => {
     // a check that sees again what was told never reads as quiet, and says so in the Log
     const told = settle(input({ spec: spec({ rules: failed }), observation: alarm('a') }));
     expect(told.wake).toContain('once a day');
+    // and it says how to hear of it at once after a cure
+    expect(told.wake).toContain('`fy watch heard F12`');
     const again = settle(
       input({
         spec: spec({ rules: failed }),
@@ -144,6 +147,7 @@ describe('settle: one finished check', () => {
 describe('settle: the filters’ verdicts (E13)', () => {
   const { clock } = virtualClock();
   const base = {
+    task: 'F12',
     spec: spec({ rules: [], decisionApi: true, modelFilter: true }),
     stats: emptyStats(at(0)),
     brokenReported: false,

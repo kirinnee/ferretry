@@ -919,13 +919,13 @@ export default definePlugin({
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
           {
-            withPlugin: 'loops',
+            withPlugin: 'rounds',
             flag: '--loop <yes|no>',
             help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
           },
-          { withPlugin: 'loops', flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
+          { withPlugin: 'rounds', flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
           {
-            withPlugin: 'loops',
+            withPlugin: 'rounds',
             flag: '--loop-said <text>',
             help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
           },
@@ -944,7 +944,7 @@ export default definePlugin({
         ],
       }),
       verb('task loop', {
-        withPlugin: 'loops',
+        withPlugin: 'rounds',
         summary:
           'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
         args: [
@@ -1050,7 +1050,7 @@ export default definePlugin({
           {
             flag: '--template <kind>',
             help: 'print the spec template of a kind (discovery | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
-            withPlugin: 'loops',
+            withPlugin: 'rounds',
             helpWithout:
               'print the spec template of a kind (discovery | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
           },

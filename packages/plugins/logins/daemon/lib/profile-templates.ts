@@ -15,6 +15,7 @@
  * a value that should not be read is not reachable through this method whatever state the file is in.
  */
 import { type EnvironmentLoginTemplate, EnvironmentLoginTemplateSchema, type LoginFile } from '../../contract/index.ts';
+import { withRestingKeysTakenOut } from '../../contract/resting-halves.ts';
 import { looksLikeRawSecret, looksSecret } from '../../contract/secret-shape.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 
@@ -34,8 +35,10 @@ export function environmentTemplates(
   stateOf: (id: string) => FileState,
 ): readonly EnvironmentLoginTemplate[] {
   const templates: EnvironmentLoginTemplate[] = [];
-  for (const [id, file] of [...files].toSorted(([left], [right]) => left.localeCompare(right))) {
-    if (file.store !== 'environment') continue;
+  for (const [id, written] of [...files].toSorted(([left], [right]) => left.localeCompare(right))) {
+    if (written.store !== 'environment') continue;
+    // A half that rests travels without its key, so no wrapper and no model list is made with it.
+    const file = withRestingKeysTakenOut(written);
     const variables = variablesOf(file);
     const clean =
       stateOf(id) !== 'absent' && !Object.entries(variables).some(([name, value]) => rawSecretIn(name, value));

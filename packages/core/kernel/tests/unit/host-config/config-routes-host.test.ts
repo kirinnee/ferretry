@@ -128,11 +128,18 @@ async function boot(existing?: string) {
   const home = `${root}/home`;
   const grants = new Set<string>();
   const asked: Asked[] = [];
+  const real = realAdapters(home, () => {}, { binary: 'fy' });
   const outcome = await bootHost({
     home,
     version: '5.0.0',
     adapters: {
-      ...realAdapters(home, () => {}, { binary: 'fy' }),
+      ...real,
+      // Every row asks through the routes and none waits for the disk to be noticed: a watcher here only arms its real 300 ms
+      // wait after each save, which ends inside a row that takes longer than that.
+      config: (...declared) => {
+        const { startWatching: _never, ...config } = real.config(...declared);
+        return config;
+      },
       workers: noWorkers,
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),

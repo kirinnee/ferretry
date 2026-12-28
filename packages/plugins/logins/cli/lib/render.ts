@@ -115,6 +115,7 @@ function environmentLines(login: LoginView): string[] {
       return `${variable.name}=\${secret:${variable.secrets.join('}, ${secret:')}}${variable.set ? ' (set)' : ' (not set)'}`;
     }),
     ...(environment.cloudCredential === undefined ? [] : [environment.cloudCredential.sentence]),
+    ...(environment.resting ?? []),
     ...(environment.missingSecrets.length === 0 ? [] : [`Needs: ${environment.missingSecrets.join(', ')}`]),
   ];
 }

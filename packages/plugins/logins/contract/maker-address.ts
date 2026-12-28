@@ -13,7 +13,6 @@
  *
  * Pure.
  */
-import { isBaseAddressName } from '@ferretry/std';
 import { PROVIDER_URL_PLACEHOLDER } from './codex-provider.ts';
 import type { LoginEnvironmentVariable } from './wire.ts';
 
@@ -21,9 +20,6 @@ type Values = Readonly<Record<string, string>>;
 
 /** What a `{NAME}` in an address may be filled with: the same rule Codex's launch flags keep (`codexProviderArgs`). */
 const HOST_LIKE = /^[A-Za-z0-9.-]+$/u;
-
-/** A variable that holds the address a key is sent to; a proxy or a telemetry address is not one. */
-const holdsAddress = (name: string): boolean => isBaseAddressName(name) || /API_BASE$/iu.test(name);
 
 /** The variables with ONE plain value; a name that two halves set to different values fills nothing. */
 export function plainValuesOf(variables: readonly LoginEnvironmentVariable[]): Values {
@@ -60,23 +56,6 @@ export function makerHostsOf(
   return [...new Set([...detectHosts.map(host => host.toLowerCase()), ...written])];
 }
 
-/**
- * The host of every address a login holds, `null` for one that cannot be read: each address variable of any half, row by row (two
- * halves may name one variable with two values), and its Codex provider's. An empty one is no address.
- */
-export function loginAddressHosts(
-  variables: readonly LoginEnvironmentVariable[],
-  codexBaseUrl: string | undefined,
-): readonly (string | null)[] {
-  const plain = plainValuesOf(variables);
-  const written = variables
-    .filter(variable => holdsAddress(variable.name))
-    .map(variable => (variable.kind === 'plain' ? variable.value : null));
-  return [...written, codexBaseUrl ?? '']
-    .filter(address => address === null || address.trim() !== '')
-    .map(address => (address === null ? null : (hostOfAddress(address, plain) ?? null)));
-}
-
 /** `api.minimax.io` → `minimax.io`; a host of two labels or fewer is its own parent. */
 const parentDomain = (host: string): string => {
   const labels = host.split('.');
@@ -91,7 +70,7 @@ export interface KeyRoute {
   /** Whether its preset ships with Ferretry, so the hosts it pairs with the key are vouched for. */
   readonly builtIn: boolean;
   readonly makerHosts: readonly string[];
-  /** Every address the login holds ({@link loginAddressHosts}). */
+  /** Every address the login holds (`loginAddressHosts`, `maker-hosts.ts`). */
   readonly addresses: readonly (string | null)[];
   /** The hosts the login's own plain values name. */
   readonly ownHosts: ReadonlySet<string>;
