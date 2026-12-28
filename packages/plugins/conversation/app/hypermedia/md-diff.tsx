@@ -3,7 +3,7 @@ import { diffDocuments } from 'durian-diff/diff';
 import { renderDiff } from 'durian-diff/diff/view';
 import 'durian-diff/styles.css';
 import { useId, useMemo } from 'react';
-import { diffOptions, namesOf, viewOptions } from './md-diff-options.ts';
+import { diffOptions, namesOf, overCharacters, viewOptions } from './md-diff-options.ts';
 import { unseenLines, unseenSentence } from './md-diff-unseen.ts';
 
 /**
@@ -23,14 +23,19 @@ export default function MarkdownDiff(props: MarkdownDiffProps) {
   const { oldText, newText, trust, mode, fallback } = props;
   // Each view has its own names: two changed files on one page must share no id.
   const names = namesOf(useId());
+  const long = overCharacters(oldText, newText);
+  // Over the characters limit the package is not called: a long line held the whole page still while it was drawn.
   const model = useMemo(
-    () => diffDocuments(oldText ?? '', newText ?? '', diffOptions(names)),
-    [oldText, newText, names],
+    () => (long === undefined ? diffDocuments(oldText ?? '', newText ?? '', diffOptions(names)) : undefined),
+    [oldText, newText, names, long],
   );
-  const capped = model.capped ?? model.raw.capped;
-  const unseen = useMemo(() => (capped === undefined ? unseenLines(model) : []), [model, capped]);
+  const capped = long ?? model?.capped ?? model?.raw.capped;
+  const unseen = useMemo(
+    () => (model !== undefined && capped === undefined ? unseenLines(model) : []),
+    [model, capped],
+  );
   const drawn = useMemo(
-    () => (capped === undefined ? renderDiff(model, viewOptions({ trust, mode }, names)) : null),
+    () => (model !== undefined && capped === undefined ? renderDiff(model, viewOptions({ trust, mode }, names)) : null),
     [model, capped, trust, mode, names],
   );
   if (capped !== undefined)

@@ -1,7 +1,13 @@
 /** D — the one set of options for Durian's diff viewer: closed for a stranger's text AND for a ferret's change, never without `components`; every view has its own names. */
 import { describe, expect, it } from 'bun:test';
 import { diffDocuments } from 'durian-diff/diff';
-import { diffOptions, namesOf, viewOptions } from '../../../../app/hypermedia/md-diff-options.ts';
+import {
+  diffOptions,
+  MAX_DIFF_CHARACTERS,
+  namesOf,
+  overCharacters,
+  viewOptions,
+} from '../../../../app/hypermedia/md-diff-options.ts';
 
 describe('the options of the rendered diff', () => {
   for (const trust of ['stranger', 'own'] as const) {
@@ -53,5 +59,17 @@ describe('the options of the rendered diff', () => {
   it('makes a useId safe for an id', () => {
     expect(namesOf(':r1a:')).toBe('r1a');
     expect(namesOf('«x»')).toBe('x');
+  });
+});
+
+describe('the characters the diff viewer may be handed', () => {
+  it('says nothing for two sides together at the limit, and says why one character over', () => {
+    expect(overCharacters('a'.repeat(MAX_DIFF_CHARACTERS - 10), 'b'.repeat(10))).toBeUndefined();
+    expect(overCharacters('a'.repeat(MAX_DIFF_CHARACTERS - 10), 'b'.repeat(11))).toBe('more than 300,000 characters');
+    expect(overCharacters(undefined, undefined)).toBeUndefined();
+  });
+
+  it('counts a file of one long line, which the line limits never see', () => {
+    expect(overCharacters(`x ${'[a](https://example.com/a) '.repeat(12_000)}`, 'x')).toBeDefined();
   });
 });
