@@ -473,6 +473,7 @@ export {
   referenceHasTrustedOrigin,
 } from './prose/markdown.tsx';
 export { CopyableFence, CopyableSpan } from './prose/markdown-copy.tsx';
+export { CodeCopy } from './prose/code-copy.tsx';
 export { MarkdownTable, type MarkdownTableProps } from './prose/markdown-table.tsx';
 export { cellText, remarkTableLabels } from './prose/remark-table-labels.ts';
 export {
@@ -649,6 +650,9 @@ export {
   quotableTranscriptSelectionText,
   useQuoteMenu,
 } from './shared/quote-menu.tsx';
+export { AtMarkedWords, type MarkedPlace } from './shared/at-marked-words.tsx';
+export { ownMarks } from './shared/own-marks.ts';
+export { deliverQuote, QuoteSource, type QuoteSourceOf, useQuoteSource } from './shared/quote-selection.tsx';
 export {
   type ChatScroll,
   type ChatScrollSlot,

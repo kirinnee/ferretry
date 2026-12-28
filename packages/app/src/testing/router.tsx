@@ -26,6 +26,8 @@ export function RouterProvider({
 
 /** Also here so a browser scene, which cannot import the whole testing index, can set a view's place (grants) by hand. */
 export { WithViewPlace } from '../shell/view-place.tsx';
+/** The frame's one Quote button, for a scene that shows words of its surface being quoted. */
+export { QuoteSelection } from '../shared/quote-selection.tsx';
 export {
   CloseOverlayProvider,
   OpenOverProvider,
