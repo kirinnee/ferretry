@@ -43,8 +43,14 @@ import {
   stepUpRefusalCode,
   UnlockGrantedSchema,
 } from '../wire.ts';
-import { PasskeyFailureReportSchema, type PasskeyFailureReport, servedAddressWords } from '../../../contract/index.ts';
+import {
+  PasskeyFailureReportSchema,
+  type PasskeyFailureReport,
+  servedAddressWords,
+  type StepUpOptions,
+} from '../../../contract/index.ts';
 import type { StepUpCaller, StepUpOutcome, StepUpService } from '../step-up/index.ts';
+import type { SpentProofStepUpAct } from '../step-up/registry.ts';
 
 /** The staged subjects every-caller acts bind to (Gate's stage id schemas). */
 type TwoFactorStageId = `st_${string}`;
@@ -104,6 +110,7 @@ const REFUSALS: Readonly<Record<StepUpRefusal, { readonly status: number; readon
     message: 'only the owner at the machine can re-open a passkey window; run `fy passkey window <device>` there',
   },
   'unknown-device': { status: 404, message: 'no paired device has that id; `fy pair` lists none, so pair it first' },
+  'no-minute': { status: 403, message: 'no passkey of this device stood in the last minute, so the passkey is asked' },
 };
 
 const refusal = (reason: StepUpRefusal): ApiResponse => {
@@ -145,6 +152,7 @@ const EXPECTED_REFUSALS: ReadonlySet<StepUpRefusal> = new Set([
   'registration-closed',
   'rotation-required',
   'not-a-device',
+  'no-minute',
 ]);
 
 /** Whether a refusal is the machine working as designed rather than something to look at. */
@@ -215,24 +223,39 @@ export function stepUpRoutes(
     });
     return refusal(outcome.refusal);
   };
-  type Issue = (act: unknown, bound: string | undefined, challenge?: Uint8Array) => Promise<ApiResponse> | ApiResponse;
-  /** Finds the staged thing an act is bound to, for THIS device, then hands it to `issue` (a challenge, or the minute's yes). */
-  const resolveStageFor = async (
-    context: RouteContext,
-    body: StepUpOptionsRequest,
-    issue: Issue,
-  ): Promise<ApiResponse> => {
+  const refusedWith = (response: ApiResponse): Staged => ({ kind: 'refused', response });
+  /**
+   * What an act's staged thing is, for THIS device: found once, here, for the options route and the minute's yes alike, so a
+   * challenge and the minute never disagree on what an act is bound to. The act and what it is bound to travel together.
+   */
+  type Staged =
+    | { readonly kind: 'refused'; readonly response: ApiResponse }
+    | { readonly kind: 'bound'; readonly act: SpentProofStepUpAct; readonly bound: string }
+    | {
+        readonly kind: 'stored';
+        readonly act: typeof STEP_UP_ACTS.approveSignInRule;
+        readonly stage: SignInRuleStageId;
+        readonly challenge: Uint8Array;
+      }
+    | {
+        readonly kind: 'plain';
+        readonly act: MachineSkippableStepUpAct | undefined;
+        readonly subject: string | undefined;
+      };
+  const stagedFor = (context: RouteContext, body: StepUpOptionsRequest): Staged => {
     // Saving a 2FA seed binds its challenge, and so its proof, to the ONE staged save it names (its account and stage):
     // no proof stamped for the act is ever minted unbound, and only that stage's commit can spend it.
     if (body.act === STEP_UP_ACTS.addTwoFactorKey) {
       const bound = body.subject === undefined ? undefined : seeds?.boundSubjectOf(body.subject as TwoFactorStageId);
       if (bound === undefined)
-        return errorResponse(
-          404,
-          'that 2FA key is not waiting to be saved: it was saved, dropped or timed out; stage it again',
-          STAGE_REFUSALS.twoFactor.code,
+        return refusedWith(
+          errorResponse(
+            404,
+            'that 2FA key is not waiting to be saved: it was saved, dropped or timed out; stage it again',
+            STAGE_REFUSALS.twoFactor.code,
+          ),
         );
-      return await issue(body.act, bound);
+      return { kind: 'bound', act: body.act, bound };
     }
     // Making a paste rule, or letting rules use programs in your own profile, binds its challenge, and so its proof,
     // to the ONE staged change it names, of that kind, waiting for THIS device (secrev-1334 L1): only that stage's
@@ -247,8 +270,9 @@ export function stepUpRoutes(
               body.act === STEP_UP_ACTS.approvePasteRule ? 'rule' : 'profile-targets',
               deviceId,
             );
-      if (bound === undefined) return errorResponse(404, STAGE_REFUSALS.pasteRule.words, STAGE_REFUSALS.pasteRule.code);
-      return await issue(body.act, bound);
+      if (bound === undefined)
+        return refusedWith(errorResponse(404, STAGE_REFUSALS.pasteRule.words, STAGE_REFUSALS.pasteRule.code));
+      return { kind: 'bound', act: body.act, bound };
     }
     // Approving a standing sign-in rule issues the challenge DERIVED from its staged body, so the assertion the
     // daemon keeps commits to those bytes. A stage that is not waiting — or a daemon that stages no rules — gets no
@@ -258,8 +282,8 @@ export function stepUpRoutes(
       const deviceId = sessionDevice(context)?.deviceId;
       const challenge = stage === undefined || deviceId === undefined ? undefined : rules?.challengeOf(stage, deviceId);
       if (stage === undefined || challenge === undefined)
-        return errorResponse(404, STAGE_REFUSALS.signInRule.words, STAGE_REFUSALS.signInRule.code);
-      return await issue(body.act, stage, challenge);
+        return refusedWith(errorResponse(404, STAGE_REFUSALS.signInRule.words, STAGE_REFUSALS.signInRule.code));
+      return { kind: 'stored', act: body.act, stage, challenge };
     }
     if (body.act === STEP_UP_ACTS.revealValue || body.act === STEP_UP_ACTS.exportAccounts) {
       const device = sessionDevice(context)?.deviceId;
@@ -268,16 +292,18 @@ export function stepUpRoutes(
           ? undefined
           : ownerValues?.subjectOf(body.subject, device, body.act);
       if (bound === undefined)
-        return errorResponse(
-          404,
-          body.act === STEP_UP_ACTS.exportAccounts
-            ? 'That export expired or was already used.'
-            : 'That reveal expired or was already used.',
-          'stage_not_found',
+        return refusedWith(
+          errorResponse(
+            404,
+            body.act === STEP_UP_ACTS.exportAccounts
+              ? 'That export expired or was already used.'
+              : 'That reveal expired or was already used.',
+            'stage_not_found',
+          ),
         );
-      return await issue(body.act, bound);
+      return { kind: 'bound', act: body.act, bound };
     }
-    return await issue(body.act as MachineSkippableStepUpAct | undefined, body.subject);
+    return { kind: 'plain', act: body.act as MachineSkippableStepUpAct | undefined, subject: body.subject };
   };
 
   return [
@@ -362,16 +388,21 @@ export function stepUpRoutes(
       noStore: true,
       handle: async context => {
         const body = await parseBody(context.request, StepUpOptionsRequestSchema);
-        return await resolveStageFor(context, body, async (act, bound, challenge) =>
-          answer(
-            context,
-            (await (service.stepUpOptions as (...args: never[]) => Promise<StepUpOutcome<unknown>>).call(
-              service,
-              ...([caller(context), body.origin, act, bound, challenge] as never[]),
-            )) as StepUpOutcome<never>,
-            value => StepUpOptionsSchema.parse(value),
-          ),
-        );
+        const staged = stagedFor(context, body);
+        const options = (outcome: Promise<StepUpOutcome<StepUpOptions>>) =>
+          outcome.then(done => answer(context, done, value => StepUpOptionsSchema.parse(value)));
+        switch (staged.kind) {
+          case 'refused':
+            return staged.response;
+          case 'bound':
+            return await options(service.stepUpOptions(caller(context), body.origin, staged.act, staged.bound));
+          case 'stored':
+            return await options(
+              service.stepUpOptions(caller(context), body.origin, staged.act, staged.stage, staged.challenge),
+            );
+          case 'plain':
+            return await options(service.stepUpOptions(caller(context), body.origin, staged.act, staged.subject));
+        }
       },
     },
     {
@@ -386,10 +417,12 @@ export function stepUpRoutes(
       noStore: true,
       handle: async context => {
         const body = await parseBody(context.request, StepUpOptionsRequestSchema);
-        return await resolveStageFor(context, body, async (act, bound) =>
-          answer(context, await service.minuteConfirm(caller(context), act as never, bound as never), value =>
-            StepUpGrantedSchema.parse(value),
-          ),
+        const staged = stagedFor(context, body);
+        if (staged.kind === 'refused') return staged.response;
+        // Only an act bound to a staged subject can take the minute's yes; every other kind is asked with a passkey.
+        if (staged.kind !== 'bound') return await answer(context, { ok: false, refusal: 'no-minute' }, () => undefined);
+        return await answer(context, await service.minuteConfirm(caller(context), staged.act, staged.bound), value =>
+          StepUpGrantedSchema.parse(value),
         );
       },
     },

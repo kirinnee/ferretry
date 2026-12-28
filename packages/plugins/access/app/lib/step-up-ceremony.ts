@@ -34,6 +34,19 @@ import {
 import { PasskeyCeremonies, type StepUpSubject } from './step-up-gate.ts';
 
 const browserCeremonies = new PasskeyCeremonies();
+/**
+ * When THIS page last saw a passkey pass on each machine (the page's own clock, only a hint of whether to ask for the minute's yes).
+ * The minute's yes is asked only after a passkey this page itself saw, and within the longest time the setting allows
+ * (an hour): a slow answer must never put the passkey sheet later than the press, because Safari may then refuse the sheet.
+ */
+const passkeySeenAt = new Map<string, number>();
+const LONGEST_MINUTE_MS = 60 * 60_000;
+const seenPasskey = (daemonId: string, now: number): boolean => {
+  const at = passkeySeenAt.get(daemonId);
+  return at !== undefined && now >= at && now - at < LONGEST_MINUTE_MS;
+};
+/** For tests: forget what this page has seen. */
+export const forgetSeenPasskeys = (): void => passkeySeenAt.clear();
 // Registration has one challenge slot per device: reserve before asking options, through submit.
 const registrations = new PasskeyCeremonies();
 
@@ -54,6 +67,7 @@ export const stepUpCeremony =
     if (
       act !== undefined &&
       subject !== undefined &&
+      seenPasskey(daemon.daemonId, Date.now()) &&
       (await minuteConfirm(client, deps.origin, act, subject).then(
         () => true,
         () => false,
@@ -74,6 +88,7 @@ export const stepUpCeremony =
       daemon.daemonId,
     );
     await submitStepUp(client, assertion);
+    passkeySeenAt.set(daemon.daemonId, Date.now());
   };
 
 /**
@@ -101,6 +116,7 @@ export const unlockCeremony =
       daemon.daemonId,
     );
     await submitUnlock(client, assertion);
+    passkeySeenAt.set(daemon.daemonId, Date.now());
   };
 
 /** Whether this device can only get in by adding its first passkey — which its window lets it do now. */

@@ -630,7 +630,7 @@ export class StepUpService {
     if (device === undefined) return refuse('not-a-device');
     const now = this.deps.clock.nowMs();
     if (stepUpSkippableAtMachine(act) || stepUpKeepsProof(act) || bound === '' || !this.#minuteLives(device, now, act))
-      return refuse('not-verified');
+      return refuse('no-minute');
     return { ok: true, value: { expiresAt: instant(this.deps.registry.grantBound(device, now, act, bound)) } };
   }
 

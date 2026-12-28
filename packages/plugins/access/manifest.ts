@@ -216,7 +216,7 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'person',
         noStore: true,
-        audit: { record: AUDIT.stepUpSucceeded },
+        audit: { record: AUDIT.stepUpMinute },
         guard: GUARD_NONE,
       }),
       route('POST /v1/step-up/options', {

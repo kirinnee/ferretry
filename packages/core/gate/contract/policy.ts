@@ -145,6 +145,7 @@ export const AUDIT_KIND_NAMES = [
   'session.opened',
   'step-up.succeeded',
   'step-up.failed',
+  'step-up.minute', // a yes WITHOUT a passkey, inside the minute of one (point 170)
   'step-up.skipped', // a TEST build asked no passkey for this act (docs/grants.md, "Test builds")
   'passkey.registered',
   'terminal.opened',
@@ -514,6 +515,7 @@ export const STEP_UP_REFUSALS = [
   'rotation-required',
   'not-at-machine',
   'unknown-device',
+  'no-minute', // the minute's yes was asked and no passkey of this device stood within it: an ordinary state, the passkey is asked next
 ] as const;
 export type StepUpRefusal = (typeof STEP_UP_REFUSALS)[number];
 export const stepUpRefusalCode = (refusal: StepUpRefusal): string => `step_up_${refusal.replaceAll('-', '_')}`;

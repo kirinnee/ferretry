@@ -1324,6 +1324,7 @@ unit	0.0	packages/core/gate/tests/unit/daemon/inventory-surfaces.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/launch-roots-caller.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-access.test.ts
 unit	0.1	packages/core/gate/tests/unit/daemon/policy/config-access-minute.test.ts
+unit	0.5	packages/core/gate/tests/unit/daemon/policy/step-up-claims-walk.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-judge.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-routes-wiring.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-write-proof-bound.test.ts
