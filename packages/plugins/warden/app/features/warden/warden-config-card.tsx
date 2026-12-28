@@ -11,10 +11,10 @@
  */
 
 import { Loading } from '@ferretry/app/ui';
-import { RouteLink } from '../../ui.ts';
 import type { WardenAccount, WardenConfig, WardenConfigPatch, WardenConfigView } from '../../wire.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { WaitsForYourOk } from '@ferretry/app/ui';
 import { daemonSettingsHref, SettingFieldset, SettingSavesNote, SettingSaveBar } from '@ferretry/app';
 import { configChangeEffect } from '../../hooks/use-config-change-effect.ts';
 import { type PickerAccount, readAccountPickerCatalog } from '../../lib/account-picker.ts';
@@ -83,8 +83,8 @@ export interface WardenConfigCardProps {
    * every config change). `undefined`: the status could not be read, so no line is shown rather than a false one.
    */
   readonly pending?: boolean;
-  /** Where the owner confirms a waiting change: Settings › Files of this machine. */
-  readonly filesHref?: string;
+  /** The machine this page is about: `WaitsForYourOk` draws the one Decide line while it holds `warden.yaml`. */
+  readonly daemon?: string | undefined;
   /** The logins and which are switched on to move ferrets by themselves (this page's draft); absent: no switches. */
   readonly marks?: readonly LoginMark[];
   readonly markOn?: ReadonlySet<string>;
@@ -107,7 +107,7 @@ const WARDEN_SAVE_HELD_NOW_WORDS = 'Saved for your approval.';
 
 /** The line on top of the page while a change to these settings waits for the owner. */
 const WARDEN_CHANGE_WAITS_WORDS =
-  'A change to these settings waits for your yes. Until then the old settings stay in effect.';
+  'A change to these settings waits for your OK. Until then the old settings stay in effect.';
 
 export function WardenConfigCard({
   view,
@@ -128,7 +128,7 @@ export function WardenConfigCard({
   savedHeld = false,
   heldSentences = [],
   pending,
-  filesHref,
+  daemon,
   marks,
   markOn,
   onMarkChange,
@@ -150,18 +150,12 @@ export function WardenConfigCard({
       data-setting-group="Warden settings"
       data-setting-saves="on-save"
     >
-      {pending === true && filesHref !== undefined ? (
+      {pending === true ? (
         <p className="m-0 text-ui text-warn" role="status" data-warden-change-waits="">
-          {WARDEN_CHANGE_WAITS_WORDS}{' '}
-          <RouteLink
-            to={filesHref}
-            {...(onNavigate === undefined ? {} : { onNavigate })}
-            className="font-semibold text-accent"
-          >
-            Confirm it in Settings › Files
-          </RouteLink>
+          {WARDEN_CHANGE_WAITS_WORDS}
         </p>
       ) : null}
+      <WaitsForYourOk daemon={daemon} file="warden.yaml" />
       {unfinished === undefined ? null : (
         <p className="m-0 text-ui text-warn" role="status" data-warden-unfinished="">
           {unfinished}
@@ -228,21 +222,9 @@ export function WardenConfigCard({
           onDiscard={() => (onDiscard === undefined ? onChange(view.config) : onDiscard())}
         />
       </div>
-      {heldSentences.map((sentence, index) => (
+      {heldSentences.map(sentence => (
         <p key={sentence} className="m-0 text-ui text-warn">
           {`Held for your approval: ${sentence}`}
-          {index === heldSentences.length - 1 && filesHref !== undefined && pending !== false ? (
-            <>
-              {' '}
-              <RouteLink
-                to={filesHref}
-                {...(onNavigate === undefined ? {} : { onNavigate })}
-                className="font-semibold text-accent"
-              >
-                Review
-              </RouteLink>
-            </>
-          ) : null}
         </p>
       ))}
       {view.warnings.map(warning => (
@@ -683,7 +665,7 @@ export function WardenConfigSurface({
       savedHeld={savedHeld}
       heldSentences={heldWords}
       pending={pending === null ? undefined : pending}
-      filesHref={daemonSettingsHref(connection.daemonId, 'kernel', 'files')}
+      daemon={connection.daemonId}
       onSave={(patch, marksToSave) => void save(loaded, patch, marksToSave)}
     />
   );

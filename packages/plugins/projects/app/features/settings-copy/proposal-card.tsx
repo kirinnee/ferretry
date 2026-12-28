@@ -40,8 +40,7 @@ type Act =
   | { readonly phase: 'discarded' }
   | { readonly phase: 'failed'; readonly message: string };
 
-export const HELD_HERE =
-  'Applied, but a rule that widens what ferrets may do waits for you to confirm it in Settings › Config files.';
+export const HELD_HERE = 'Applied, but a rule that widens what ferrets may do waits for your OK.';
 
 /** One result as a sentence. */
 export const resultLine = (result: AppliedFile): string => {

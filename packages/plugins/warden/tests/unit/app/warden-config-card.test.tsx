@@ -14,6 +14,7 @@ import type { WardenClient } from '../../../app/lib/warden-client.ts';
 import type { WardenClientFactory } from '../../../app/lib/warden-client-context.tsx';
 import type { PickerAccount } from '../../../app/lib/account-picker.ts';
 import { daemonConnection } from '../../../app/lib/machine.ts';
+import { publishHeldFiles, requestOpens } from '@ferretry/app';
 import { render, run, runAsync } from '@ferretry/app/testing';
 import { SelectBox } from '@ferretry/app/ui';
 import { wardenConfig, wardenFailover, wardenStatus } from '../../support/app/warden.ts';
@@ -1050,7 +1051,7 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
 
 describe('the Warden save bar, when a change waits for the owner', () => {
   const WAITS = 'Saved for your approval, not applied.';
-  const LINE = 'A change to these settings waits for your yes. Until then the old settings stay in effect.';
+  const LINE = 'A change to these settings waits for your OK. Until then the old settings stay in effect.';
   const NOW = 'Saved — in effect now.';
   const LOOSEN = 'Turns on: the Warden may stop background jobs by itself.';
 
@@ -1073,14 +1074,14 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     return renderer;
   };
 
-  it('should say the whole change waits, and link Settings › Files, when the save only loosened', async () => {
+  it('should say the whole change waits, and send nobody to Settings › Files, when the save only loosened', async () => {
     // Arrange + Act
     const renderer = await saveWith({ ...view(), held: [LOOSEN] }, quiet({ pending: async () => true }));
 
     // Assert
     expect(json(renderer)).toContain(WAITS);
     expect(json(renderer)).not.toContain(NOW);
-    expect(json(renderer)).toContain('/d/a/settings/kernel/files');
+    expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
     expect(json(renderer)).toContain(LINE);
     expect(json(renderer)).toContain(`Held for your approval: ${LOOSEN}`);
     run(() => renderer.unmount());
@@ -1156,8 +1157,20 @@ describe('the Warden save bar, when a change waits for the owner', () => {
   it('should show the line on top after a reload, with no save in this session', async () => {
     const renderer = await open(quiet({ pending: async () => true }));
     expect(json(renderer)).toContain(LINE);
-    expect(json(renderer)).toContain('/d/a/settings/kernel/files');
+    expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
     expect(json(renderer)).not.toContain(WAITS);
+    run(() => renderer.unmount());
+  });
+
+  it('should draw the one Decide line while the machine holds warden.yaml, and Decide opens that Request', async () => {
+    const renderer = await open(quiet({ pending: async () => true }));
+    expect(json(renderer)).not.toContain('Decide');
+    run(() => publishHeldFiles('a', new Map([['warden.yaml', 'A3']])));
+    expect(json(renderer)).toContain('Waiting for your OK');
+    expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
+    run(() => renderer.root.findByProps({ 'data-held-decide-button': '' }).props.onClick());
+    expect(requestOpens.take('a')).toBe('A3');
+    run(() => publishHeldFiles('a', undefined));
     run(() => renderer.unmount());
   });
 
@@ -1172,7 +1185,7 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     const unknown = await open(quiet({ pending: async () => null }));
     for (const renderer of [failing, unknown]) {
       expect(json(renderer)).not.toContain(LINE);
-      expect(json(renderer)).not.toContain('waits for your yes');
+      expect(json(renderer)).not.toContain('waits for your OK');
       run(() => renderer.unmount());
     }
   });
@@ -1869,13 +1882,14 @@ describe('the Warden save bar, when a change waits for the owner', () => {
     run(() => renderer.unmount());
   });
 
-  it('should end the held reasons with a link "Review" to Settings › Files', async () => {
+  it('should end the held reasons with no link: the one Decide line and the Requests window are the way to the yes', async () => {
     // Arrange + Act
     const renderer = await saveWith({ ...view(), held: [LOOSEN] }, quiet({ pending: async () => true }));
 
     // Assert
-    expect(json(renderer)).toMatch(/Held for your approval: .*Review/);
-    expect(json(renderer)).toContain('/d/a/settings/kernel/files');
+    expect(json(renderer)).toMatch(/Held for your approval: /);
+    expect(json(renderer)).not.toContain('Review');
+    expect(json(renderer)).not.toContain('/d/a/settings/kernel/files');
     run(() => renderer.unmount());
   });
 });

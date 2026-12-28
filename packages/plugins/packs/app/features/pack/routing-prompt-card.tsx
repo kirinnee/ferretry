@@ -27,7 +27,7 @@ import {
   writeProblem,
 } from '../../lib/pack/routing-prompt.ts';
 import { absoluteTime } from '../../lib/shell-ports.ts';
-import { Button, cn, type ShellClock, useShellClock } from '../../ui.ts';
+import { Button, cn, type ShellClock, useShellClock, WaitsForYourOk } from '../../ui.ts';
 import { AvailableNow } from './available-now.tsx';
 import { CleanUpJobCard, CleanUpReview } from './clean-up-review.tsx';
 import { ModelMentionField } from './model-mention-field.tsx';
@@ -406,6 +406,7 @@ export function RoutingPromptCard({
           {outcome.message}
         </div>
       )}
+      <WaitsForYourOk daemon={daemon} file="packs.yaml" />
       {job === null ? null : <CleanUpJobCard daemon={daemon} job={job} nowMs={nowMs} readError={readError} />}
       {suggestion === null ? null : (
         <CleanUpReview
