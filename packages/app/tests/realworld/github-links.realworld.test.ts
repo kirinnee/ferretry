@@ -281,8 +281,8 @@ describe('the text of a pull request and of an issue', () => {
         await press(page, `${HOME}/pull/42`, '[data-pull-header]');
         await page.locator('[data-pull-tab="files"]').first().click();
         const file = page.locator('[data-diff-file="docs/beds.md"]').first();
-        // One bar for it (`diff-view-bar.tsx`): Code or Rendered.
-        await file.getByText('Rendered', { exact: true }).first().click();
+        // One bar over every file (`diff-view-bar.tsx`): Code or Rendered.
+        await page.locator('[data-diff-bar]').first().getByText('Rendered', { exact: true }).click();
         const viewer = file.locator('[data-md-diff="stranger"]');
         await viewer.locator('.dh-doc').first().waitFor({ timeout: 30_000 });
         // A stranger's text: nothing is drawn that asks, runs or presses.
