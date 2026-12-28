@@ -765,7 +765,9 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.fy-ask-need__facts :is(pre, code) {
+/* A tab of a program's question holds what was too long for the card: a line that ran out to the side would be a part nobody saw. */
+.fy-ask-need__facts :is(pre, code),
+.fy-ask-part[data-ask-part='tab'][data-program] :is(pre, code) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

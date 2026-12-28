@@ -31,6 +31,7 @@ export function ProjectNotices({
   project,
   settings,
   folder,
+  questionShown = false,
   onChanged,
   onNavigate,
 }: {
@@ -40,6 +41,8 @@ export function ProjectNotices({
   readonly settings: ReturnType<typeof useProjectSettings>;
   /** Whether the project's folder is there: read once by the page, which the header's Start also follows. */
   readonly folder: ReturnType<typeof useFolderPresence>;
+  /** The page already asks which repositories belong here: that is the unfinished setup, so the banner would say it twice. */
+  readonly questionShown?: boolean;
   /** The registry changed (unarchived, moved): the page reads it again. */
   readonly onChanged: () => void;
   readonly onNavigate: (to: string) => void;
@@ -68,7 +71,7 @@ export function ProjectNotices({
       )}
       {moveNote === null ? null : <MovedNotice answer={moveNote} />}
 
-      {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
+      {!questionShown && settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
         <SetupBanner name={project.name} onOpenSteps={() => setFinishing(true)} />
       )}
       {finishing && (
