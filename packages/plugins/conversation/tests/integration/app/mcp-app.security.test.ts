@@ -42,9 +42,6 @@ const DAEMON_TOKEN = 'fy-daemon-token-7f3c9a';
 // A real browser, a compile in a child process and watchdogs measured in seconds: Bun's 5 s default is too short.
 setDefaultTimeout(60_000);
 
-const frameHits = (): readonly LedgerHit[] =>
-  ledger.filter(hit => hit.path.startsWith('/beacon') && (hit.site === 'cross-site' || hit.origin === 'null'));
-
 /**
  * The app side of the protocol, as the official `App` + `PostMessageTransport` speak it: JSON-RPC to `window.parent`,
  * answers accepted only when `event.source === window.parent`. It initialises itself, so a probe only needs a body.
@@ -106,14 +103,33 @@ const appRef = (
   tool: 'show_chart',
 });
 
-const newPage = async (): Promise<Page> => {
+/** A server of its own, with a ledger of its own: for a row that empties the ledger and then counts a request in it. */
+interface OwnSite {
+  readonly server: ReturnType<typeof Bun.serve>;
+  readonly ledger: LedgerHit[];
+  readonly frameHits: () => readonly LedgerHit[];
+  readonly stop: () => Promise<void>;
+}
+const ownSite = (): OwnSite => {
+  const own: LedgerHit[] = [];
+  const own_server = serve(own);
+  return {
+    server: own_server,
+    ledger: own,
+    frameHits: () =>
+      own.filter(hit => hit.path.startsWith('/beacon') && (hit.site === 'cross-site' || hit.origin === 'null')),
+    stop: async () => await own_server.stop(true),
+  };
+};
+
+const newPage = async (on: { readonly server: ReturnType<typeof Bun.serve> } = { server }): Promise<Page> => {
   const page = await browser.newPage();
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin === server.url.origin) return await route.continue();
+    if (url.origin === on.server.url.origin) return await route.continue();
     return await route.abort();
   });
-  await page.goto(`${server.url.origin}/parent`);
+  await page.goto(`${on.server.url.origin}/parent`);
   await page.evaluate(token => {
     localStorage.setItem('fy-daemon-token', token);
     sessionStorage.setItem('fy-daemon-token', token);
@@ -188,18 +204,13 @@ const startCall = (frame: Frame, method: string, params: unknown): Promise<unkno
     [method, params] as const,
   );
 
-beforeAll(async () => {
-  browser = await sharedChromium();
-  [shell, scene] = await Promise.all([
-    fyRenderIntegrationFixture().then(fixture => fixture.mcpApp),
-    mcpAppSceneBytes(),
-  ]);
-  server = Bun.serve({
+const serve = (into: LedgerHit[]): ReturnType<typeof Bun.serve> =>
+  Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(request) {
       const url = new URL(request.url);
-      ledger.push({
+      into.push({
         origin: request.headers.get('origin'),
         path: url.pathname + url.search,
         site: request.headers.get('sec-fetch-site'),
@@ -230,6 +241,14 @@ beforeAll(async () => {
       );
     },
   });
+
+beforeAll(async () => {
+  browser = await sharedChromium();
+  [shell, scene] = await Promise.all([
+    fyRenderIntegrationFixture().then(fixture => fixture.mcpApp),
+    mcpAppSceneBytes(),
+  ]);
+  server = serve(ledger);
 });
 
 afterAll(async () => {
@@ -237,16 +256,16 @@ afterAll(async () => {
 });
 
 // Every case opens its OWN page (its own context) and the cases run at the same time (`test.concurrent`): each keeps its every wait, the ones for
-// something NOT to happen and the watchdog lifetimes included, and none is dropped. Four cases stay serial because they read the server's ONE request
-// ledger (they empty it, then count a request in it): 'should be opaque', 'should refuse fetch...', 'should not render an app that declares network
-// domains' and 'should tear the frame down when the app navigates itself'. A serial case runs alone, so no other page's request lands in its count.
-// Three more stay serial because they act inside a short window that a neighbour would use up: 'should not let a double-click land on the sheet' (the sheet's
+// something NOT to happen and the watchdog lifetimes included, and none is dropped. The four cases that read a request ledger (they empty it, then count a request
+// in it: 'should be opaque', 'should refuse fetch...', 'should not render an app that declares network domains' and 'should tear the frame down when the app
+// navigates itself') each have a server and a ledger of their OWN (`ownSite`), so no other page's request lands in their count and they run beside the rest.
+// Three cases stay serial because they act inside a short window that a neighbour would use up: 'should not let a double-click land on the sheet' (the sheet's
 // 750 ms 'Allow is off' time), 'should disable the Allow buttons again when the layout changes' and 'should stop an app at its lifetime and tell it first' (250 ms and
 // short lifetimes): beside the others the double-click case went red 9 of 122 runs on one to two cores with its guard intact, alone 0 of 45.
 describe('MCP App frame — the boundary', () => {
-  test('should be opaque: no storage, no cookie, no parent document, no app token', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should be opaque: no storage, no cookie, no parent document, no app token', async () => {
+    const site = ownSite();
+    const page = await newPage(site);
     try {
       await mount(
         page,
@@ -285,12 +304,13 @@ window.__report = report;`,
       expect(sandbox).toBe('allow-scripts');
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 
-  test('should refuse fetch, XHR, an image, a form post, a websocket and a worker — and nothing reaches the server', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should refuse fetch, XHR, an image, a form post, a websocket and a worker — and nothing reaches the server', async () => {
+    const site = ownSite();
+    const page = await newPage(site);
     try {
       await mount(
         page,
@@ -320,9 +340,10 @@ const settle = (key, p) => p.then(v => { report[key] = 'RESOLVED: ' + v; }, e =>
       expect(report.xhr).toStartWith('REFUSED');
       expect(report.img).toStartWith('REFUSED');
       expect(report.ws).toStartWith('REFUSED');
-      expect(frameHits().map(hit => hit.path)).toEqual([]);
+      expect(site.frameHits().map(hit => hit.path)).toEqual([]);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 
@@ -651,9 +672,9 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
 });
 
 describe('MCP App host — what is not run', () => {
-  test('should not render an app that declares network domains, and show the text result instead', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should not render an app that declares network domains, and show the text result instead', async () => {
+    const site = ownSite();
+    const page = await newPage(site);
     try {
       await mount(page, '', {
         csp: { connectDomains: ['https://api.example.com'], resourceDomains: ['https://cdn.example.com'] },
@@ -665,10 +686,11 @@ describe('MCP App host — what is not run', () => {
       expect(note).toContain('cdn.example.com');
       expect(note).toContain('not supported yet');
       expect(await page.textContent('[data-mcp-app-text]')).toBe('The chart has three bars.');
-      expect(ledger.some(hit => hit.path.startsWith('/mcp-app'))).toBe(false);
+      expect(site.ledger.some(hit => hit.path.startsWith('/mcp-app'))).toBe(false);
       expect(await page.evaluate(() => window.__mcp.log.fetched)).toBe(0);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 
@@ -731,18 +753,19 @@ describe('MCP App frame — the watchdog', () => {
     }
   });
 
-  test('should tear the frame down when the app navigates itself — and measure that the request still left', async () => {
-    ledger.length = 0;
-    const page = await newPage();
+  test.concurrent('should tear the frame down when the app navigates itself — and measure that the request still left', async () => {
+    const site = ownSite();
+    const page = await newPage(site);
     try {
       await mount(page, 'window.__ready.then(() => { location.href = "/nav"; });');
       await page.waitForSelector('[data-mcp-app-note]', { timeout: 6_000 });
       expect(await page.textContent('[data-mcp-app-note]')).toContain('navigate');
       expect(await page.$('iframe')).toBeNull();
       // The declared residual (docs/fy-render.md gap 1): the frame's own navigation is a request that was made.
-      expect(ledger.some(hit => hit.path === '/nav')).toBe(true);
+      expect(site.ledger.some(hit => hit.path === '/nav')).toBe(true);
     } finally {
       await page.close();
+      await site.stop();
     }
   });
 
