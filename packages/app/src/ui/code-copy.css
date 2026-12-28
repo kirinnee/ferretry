@@ -69,7 +69,8 @@
 
 /* A finger's Copy always stands there: the longest line can be scrolled out from under it. */
 @media (pointer: coarse) {
-  .fy-code > pre > code {
+  /* Named three times: the hypermedia sheet takes the padding of every code in its own page (`.dh-doc .ch-pre code`). */
+  .fy-code.fy-code.fy-code > pre > code {
     display: block;
     width: max-content;
     min-width: 100%;

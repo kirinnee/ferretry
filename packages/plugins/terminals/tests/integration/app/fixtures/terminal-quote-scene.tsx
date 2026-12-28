@@ -5,7 +5,7 @@
  *   ?mode=dark|light
  */
 import { registerComposerQuoteTarget, setForegroundPinScope } from '@ferretry/app';
-import { QuoteSelection, WithViewPlace } from '@ferretry/app/testing';
+import { QuoteSelection, WithViewPlace } from '@ferretry/app/testing/router';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { browserTerminalDeckHost, SessionTerminalDeck } from '../../../../app/components/session-terminal-deck.tsx';
