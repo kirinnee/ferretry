@@ -216,6 +216,8 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'person',
         noStore: true,
+        naturallyIdempotent:
+          'grants the one single-use proof for the one subject named: a repeat grants the same proof again, and it is spent once',
         audit: { record: AUDIT.stepUpMinute },
         guard: GUARD_NONE,
       }),
