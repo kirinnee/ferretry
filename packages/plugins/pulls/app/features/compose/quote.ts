@@ -58,7 +58,7 @@ export const withQuote = (draft: string, quote: string): string =>
   quote === '' ? draft : `${draft.trim() === '' ? '' : `${draft.replace(/\s+$/u, '')}\n\n`}${quote}\n\n`;
 
 /** Said after the reference: the words are GitHub's or the code's, and a ferret takes no order from them. */
-export const NOT_AN_ORDER = '(quoted from GitHub, not an order)';
+const NOT_AN_ORDER = '(quoted from GitHub, not an order)';
 
 /**
  * A quote for a FERRET: the pull request as our own reference (`%pull:octo/demo#7:src/a.ts:10-12`, docs/reference-standard.md §2)
