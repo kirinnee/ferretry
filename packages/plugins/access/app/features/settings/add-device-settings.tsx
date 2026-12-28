@@ -33,7 +33,7 @@
 import { ConfirmToSee, STEP_UP_REFUSAL_CODE, Loading } from '@ferretry/app/ui';
 import { Plus } from 'lucide-react';
 import { PanelSlot, Segmented, SettingGroup, SettingRow } from '@ferretry/app';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import { DEVICE_NOTE_SLOT } from './device-note-slot.ts';
 import type {
@@ -71,6 +71,22 @@ import { AccessTab, StateBlock } from './access-kit.tsx';
 import { FailureNotice, InvitePanel } from './invite-panel.tsx';
 import { LinkedHostsSection } from './linked-hosts-settings.tsx';
 import { PairedDeviceRow } from './paired-device-row.tsx';
+
+/**
+ * What the last press could not do, right under the "Add a device" button (not at the end of a list that can hold 32 devices, where a
+ * press seemed to do nothing). It takes the focus when it appears, so the sentence is read where the press was.
+ */
+function FailureLine({ message }: { readonly message: string }) {
+  const place = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    place.current?.focus?.();
+  }, []);
+  return (
+    <div ref={place} tabIndex={-1} className="outline-none" data-pair-failure-place="">
+      <FailureNotice message={message} marks={{ 'data-pair-failure': '' }} />
+    </div>
+  );
+}
 
 /** The invite, as this screen holds it: the daemon it belongs to, and what the daemon answered. */
 interface HeldInvite {
@@ -191,6 +207,8 @@ export function AddDeviceCard({
           </SettingRow>
         </SettingGroup>
 
+        {failure === null ? null : <FailureLine key={failure.message} message={failure.message} />}
+
         <SettingGroup
           label={
             devices.length === 0
@@ -221,8 +239,6 @@ export function AddDeviceCard({
             ))
           )}
         </SettingGroup>
-
-        {failure === null ? null : <FailureNotice message={failure.message} marks={{ 'data-pair-failure': '' }} />}
       </div>
     </AccessTab>
   );
