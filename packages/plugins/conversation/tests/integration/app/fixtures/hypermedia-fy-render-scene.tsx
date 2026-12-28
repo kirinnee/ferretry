@@ -5,6 +5,9 @@
  * as `fy-render notes` (plain code) and a block with no boundary line (plain code). Nothing here reads a network.
  *
  *   ?theme=<family>-<mode>
+ *   ?page=1   instead of a message: ONE PAGE that asks to draw (a topic or agenda tab: `ProvidedProse` with `illustrations` over a
+ *             reference surface that holds no door). It draws a mermaid diagram, a chart and an svg, and leaves a scripted `html` block,
+ *             an https picture, a map and a task pointer as code.
  */
 
 import { ReferenceSurfaceProvider } from '@ferretry/app';
@@ -12,6 +15,7 @@ import { createRoot } from 'react-dom/client';
 import { chatReferenceSurface } from '../../../../app/chat/reference-surface.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
+import { ProvidedProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 
 const params = new URLSearchParams(window.location.search);
 const theme = params.get('theme') ?? 'studio-light';
@@ -28,6 +32,30 @@ const PAGE = [
   '<button id="t">Day 2</button> <span id="a">Day 1: arrive in Lisbon.</span>',
   '<script>t.onclick=()=>{a.textContent="Day 2: Belem tower."}</script>',
 ];
+
+const PAGE_TEXT = [
+  '## Costs',
+  '',
+  'The flow, then the numbers:',
+  '',
+  [
+    `${FENCE}mermaid`,
+    'flowchart TB',
+    '  A[Request] --> B{Cached?}',
+    '  B -->|yes| C[Serve]',
+    '  B -->|no| D[Fetch]',
+    FENCE,
+    '',
+  ].join('\n'),
+  block('type: chart', 'alt: Cost by day', '---', '{kind: bar, x: [Mon, Tue], series: [{name: Cost, data: [2, 3]}]}'),
+  block('type: svg', 'alt: A blue banner', '---', SQUARE),
+  'These stay code on a page:',
+  '',
+  block('type: html', 'alt: A toy', '---', '<button id="t">x</button><script>t.onclick=()=>1</script>'),
+  block('type: image', 'alt: A tracker', 'src: https://tracker.invalid/p.png', '---'),
+  block('type: map', 'alt: A place', '---', '{center: [52.5, 13.4], zoom: 10}'),
+  block('type: task', 'alt: A task', '---', '&F12'),
+].join('\n');
 
 const MESSAGE = [
   '## Plan',
@@ -89,7 +117,15 @@ const view = (text: string, busy = false) => (
 );
 
 const root = document.getElementById('root');
-if (root !== null) {
+if (root !== null && params.get('page') === '1') {
+  createRoot(root).render(
+    <ReferenceSurfaceProvider surface={{}}>
+      <div className="scene-chat">
+        <ProvidedProse illustrations text={PAGE_TEXT} />
+      </div>
+    </ReferenceSurfaceProvider>,
+  );
+} else if (root !== null) {
   const app = createRoot(root);
   app.render(view(MESSAGE));
   // STREAMING: the SAME assistant message grows (same entry id), the way a reply arrives; a test drives it step by step.

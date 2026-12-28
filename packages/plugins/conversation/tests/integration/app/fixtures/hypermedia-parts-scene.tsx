@@ -5,8 +5,6 @@
  *
  *   ?fixture=<name>   a Durian fixture, `format/<file>` or `hostile/<file>`, as the server names it
  *   ?text=<message>   the message itself, instead of a fixture
- *   ?page=1           instead of a message: ONE PAGE that asks to draw (a topic or agenda tab: `ProvidedProse` with `illustrations` over a
- *                     reference surface that holds no door), with the blocks a page draws and the ones it leaves as code
  *   ?theme=<family>-<mode>
  *   ?palette=<id>     the palette (default `studio`)
  *
@@ -18,7 +16,6 @@ import { createRoot } from 'react-dom/client';
 import { chatReferenceSurface } from '../../../../app/chat/reference-surface.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
-import { ProvidedProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -29,36 +26,6 @@ document.documentElement.dataset.theme = theme;
 document.documentElement.dataset.style = 'studio';
 document.documentElement.dataset.palette = params.get('palette') ?? 'studio';
 document.documentElement.dataset.mode = theme.endsWith('dark') ? 'dark' : 'light';
-
-const FENCE = '`'.repeat(3);
-const SQUARE =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><rect width="120" height="60" rx="8" fill="#2b5cff"/></svg>';
-
-const block = (...lines: readonly string[]): string => [`${FENCE}fy-render`, ...lines, FENCE, ''].join('\n');
-
-const PAGE_TEXT = [
-  '## Costs',
-  '',
-  'The flow, then the numbers:',
-  '',
-  [
-    `${FENCE}mermaid`,
-    'flowchart TB',
-    '  A[Request] --> B{Cached?}',
-    '  B -->|yes| C[Serve]',
-    '  B -->|no| D[Fetch]',
-    FENCE,
-    '',
-  ].join('\n'),
-  block('type: chart', 'alt: Cost by day', '---', '{kind: bar, x: [Mon, Tue], series: [{name: Cost, data: [2, 3]}]}'),
-  block('type: svg', 'alt: A blue banner', '---', SQUARE),
-  'These stay code on a page:',
-  '',
-  block('type: html', 'alt: A toy', '---', '<button id="t">x</button><script>t.onclick=()=>1</script>'),
-  block('type: image', 'alt: A tracker', 'src: https://tracker.invalid/p.png', '---'),
-  block('type: map', 'alt: A place', '---', '{center: [52.5, 13.4], zoom: 10}'),
-  block('type: task', 'alt: A task', '---', '&F12'),
-].join('\n');
 
 const entriesOf = (text: string): readonly TranscriptEntry[] => [
   { id: 'u1', kind: 'user', text: 'Show me.' },
@@ -81,16 +48,7 @@ const view = (text: string) => (
 
 const root = document.getElementById('root');
 const fixture = params.get('fixture');
-if (root !== null && params.get('page') === '1') {
-  createRoot(root).render(
-    <ReferenceSurfaceProvider surface={{}}>
-      <div className="scene-chat">
-        <ProvidedProse illustrations text={PAGE_TEXT} />
-      </div>
-    </ReferenceSurfaceProvider>,
-  );
-  Object.assign(window, { fyPartsReady: true });
-} else if (root !== null) {
+if (root !== null) {
   const app = createRoot(root);
   Object.assign(window, {
     fyStream: (text: string) => app.render(view(text)),
