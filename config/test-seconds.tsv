@@ -1323,6 +1323,7 @@ unit	0.0	packages/core/gate/tests/unit/daemon/hosts/routes.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/inventory-surfaces.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/launch-roots-caller.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-access.test.ts
+unit	0.1	packages/core/gate/tests/unit/daemon/policy/config-access-minute.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-judge.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-routes-wiring.test.ts
 unit	0.0	packages/core/gate/tests/unit/daemon/policy/config-write-proof-bound.test.ts
@@ -2136,6 +2137,7 @@ unit	0.1	packages/plugins/access/tests/unit/daemon/runtime.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/act-proof-isolation.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/provider.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/registry.test.ts
+unit	0.1	packages/plugins/access/tests/unit/daemon/step-up/registry-minute.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/step-up/rotation-proof.test.ts
 unit	0.1	packages/plugins/access/tests/unit/daemon/step-up/service.test.ts
 unit	0.0	packages/plugins/access/tests/unit/daemon/workers/rotation.test.ts

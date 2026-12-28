@@ -354,12 +354,14 @@ export class StepUpRegistry {
    * daemon that slept longer than the window, or a clock that stepped back, is over), the copy is alive, the window is not 0, and
    * the act is not one that always asks.
    */
-  minuteCovers(subject: StepUpSubject, nowMs: number, act: StepUpAct): boolean {
-    if (!stepUpRidesMinute(act)) return false;
+  minuteCovers(subject: StepUpSubject, nowMs: number, act?: StepUpAct, notAfterMs?: number): boolean {
+    if (act !== undefined && !stepUpRidesMinute(act)) return false;
     const minutes = this.window();
     const id = key(subject);
     const at = this.#minute.get(id);
     if (minutes === 0 || at === undefined || this.#liveSpan(id, nowMs) === undefined) return false;
+    // A passkey given AFTER the call was admitted never covers it (as `claimFresh`'s `notAfterMs`).
+    if (notAfterMs !== undefined && at > notAfterMs) return false;
     const elapsed = nowMs - at;
     return elapsed >= 0 && elapsed < minutes * 60_000;
   }

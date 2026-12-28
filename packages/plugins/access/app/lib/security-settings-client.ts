@@ -65,7 +65,6 @@ export function stepUpStaysSentence(minutes: number): string {
     : `After this, nothing else asks for a passkey on this device for ${describeSettingValue('stepUpWindowMinutes', minutes)}. Closing the app ends it.`;
 }
 
-/** The same line when the machine's number could not be read. */
 /** What always asks for a passkey, whatever the time above says (owner order, point 170): shown under that setting. */
 export const ALWAYS_ASK_LINES: readonly string[] = [
   'letting a new device in, or giving a device more',
@@ -75,6 +74,7 @@ export const ALWAYS_ASK_LINES: readonly string[] = [
   'a standing sign-in rule',
 ];
 
+/** The same line when the machine's number could not be read. */
 export const UNLOCK_STAYS_FALLBACK = 'It stays unlocked on this device for a few hours, as this machine is set.';
 
 /** What one setting is called, what it does, and the unit its number is in. */

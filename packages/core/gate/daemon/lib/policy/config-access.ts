@@ -20,6 +20,12 @@ import { ACCOUNT_DEFAULTS_FILE, claimLooseningProof } from './config-judge.ts';
 /** The file whose own capability is `warden`; browser edits additionally ask Browser configure below. */
 const WARDEN_FILE = 'warden.yaml';
 
+/**
+ * The files that hold an always-ask thing (who may do what, which devices, the security settings): a confirm of one never rides the minute
+ * (owner order, point 170). `gate.yaml` is that file; `harness-ferretry.yaml` and the rest ride.
+ */
+export const NEVER_ON_THE_MINUTE_FILES: ReadonlySet<string> = new Set(['gate.yaml']);
+
 const FLEET_USE = { capability: CAPABILITIES.fleet, axis: 'use' } as const;
 
 const capabilityOf = (path: string): CapabilityName => (path === WARDEN_FILE ? 'warden' : 'fleet');
@@ -133,7 +139,7 @@ export function judgeConfigAccess(input: ConfigAccessJudgement): ConfigAccessVer
       ? { allowed: true, mayLoosen: false, claimLoosening: () => claimLooseningProof(standing) }
       : { allowed: true, mayLoosen: true };
   // A discard only tightens (the version in effect stays), so it is the owner's act without a passkey of its own.
-  if (act === 'confirm' && governance.governed && !claimLooseningProof(standing, true))
+  if (act === 'confirm' && governance.governed && !claimLooseningProof(standing, !NEVER_ON_THE_MINUTE_FILES.has(path)))
     return refuse(
       stepUpRefusal(`putting this change to ${path} into effect needs a passkey confirmation for it`, capability, true),
     );

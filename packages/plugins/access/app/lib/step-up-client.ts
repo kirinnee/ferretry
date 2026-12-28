@@ -72,6 +72,23 @@ export async function stepUpOptions(
   );
 }
 
+/**
+ * THE MINUTE'S YES (point 170): inside the minute of a recent passkey, the person's plain yes to an act bound to one staged
+ * subject buys the same bound proof a passkey would. Asked quietly (a refusal is its answer, never a prompt): it is refused
+ * outside the minute and for an act that always asks, and the passkey is then asked as before.
+ */
+export async function minuteConfirm(
+  client: StepUpClient,
+  origin: string,
+  act: StepUpAct,
+  subject: StepUpSubject,
+): Promise<StepUpGranted> {
+  return await client.request('/v1/step-up/minute', StepUpGrantedSchema, {
+    ...json({ origin, act, subject }),
+    quiet: true,
+  });
+}
+
 export async function submitStepUp(client: StepUpClient, assertion: StepUpAssertion): Promise<StepUpGranted> {
   return await client.request('/v1/step-up', StepUpGrantedSchema, json(assertion));
 }

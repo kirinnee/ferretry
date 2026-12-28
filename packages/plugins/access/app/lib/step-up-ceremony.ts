@@ -21,6 +21,7 @@ import {
 import { passkeyWindowCommand, stillClosedSentence } from './passkey-panel.ts';
 import {
   fetchPasskeys,
+  minuteConfirm,
   passkeyRegistrationOptions,
   registerPasskey,
   reportPasskeyFailure,
@@ -47,6 +48,18 @@ export const stepUpCeremony =
   (deps: StepUpCeremonyDependencies) =>
   async (daemon: DaemonConnection, act?: StepUpAct, subject?: StepUpSubject): Promise<void> => {
     const client = await deps.client(daemon);
+    // THE MINUTE: this ceremony runs only after the person pressed the dialog that shows the act and what it is bound to, so inside
+    // the minute of a recent passkey that press is the yes and no passkey sheet is raised. The daemon decides (refused outside the
+    // minute, and for every act that always asks), and a refusal falls through to the passkey below.
+    if (
+      act !== undefined &&
+      subject !== undefined &&
+      (await minuteConfirm(client, deps.origin, act, subject).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return;
     // A device with no passkey yet adds its first one here, in the same press, then confirms with it. The daemon
     // decides whether that is allowed (only inside an open window): a refusal is the sentence shown, never a bypass.
     const options = await stepUpOptions(client, deps.origin, act, subject).catch(async (reason: unknown) => {
