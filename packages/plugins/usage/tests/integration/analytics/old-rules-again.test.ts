@@ -335,6 +335,57 @@ describe('a stored cost is never replaced by less than it says because a price i
     expect(w.service.read().rows.every(row => row.keepsOldPrice === true)).toBe(true);
   });
 
+  for (const place of ['listed', 'archived'] as const) {
+    /** An index of a build before, whose two rows hold `tokens` and `dollars`, read again: the conversation is whole and has no usage. */
+    const errorsOnly = async (tokens: number, dollars: number | null) => {
+      const database = await seeded();
+      database
+        .query(
+          `UPDATE analytics_sessions SET tokens = ?1, input_tokens = ?1, cached_input_tokens = 0, cache_write_input_tokens = 0,
+           output_tokens = 0, equivalent_api_cost_usd_micros = ?2`,
+        )
+        .run(tokens, dollars);
+      const w = world(database, {
+        listed: place === 'listed' ? BOTH : [],
+        archived: place === 'archived' ? ['old-1', 'old-2'] : [],
+        spend: () => ({
+          ...RIGHT,
+          spend: {
+            ...{ status: 'read', turns: 1, calls: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0 },
+            ...{ outputTokens: 0, cost: { usdMicros: 0, unpricedCalls: 0 } },
+          },
+        }),
+      });
+      const before = w.store.rows().map(row => row.raw);
+      await w.service.ingest();
+      const { rows, status, now } = w.service.read();
+      const { scope } = queryAnalyticsRecords(rows, '{}', { index: status, now, timeZone: 'UTC' });
+      return { w, before, rows, status, scope };
+    };
+
+    for (const dollars of [null, 0])
+      it(`${place}, only error answers (0 tokens, ${dollars === null ? 'no cost' : '$0'}): counted anew as "no usage", and nothing says older count`, async () => {
+        const { rows, status, scope } = await errorsOnly(0, dollars);
+        expect(rows).toHaveLength(2);
+        for (const row of rows) {
+          expect(row).toMatchObject({ tokens: null, equivalentApiCostUsdMicros: null, costGap: 'no_usage_evidence' });
+          expect([row.countedOldWay, row.keepsOldPrice, row.atLeast]).toEqual([undefined, undefined, undefined]);
+        }
+        expect(status.notCountedAgain).toBe(0);
+        expect([scope.countedOldWay ?? 0, scope.oldWayKept ?? 0, scope.keepsOldPrice ?? 0]).toEqual([0, 0, 0]);
+      });
+
+    for (const [holds, tokens, dollars] of [
+      ['tokens', 4_301, null],
+      ['dollars', 0, 41_250],
+    ] as const)
+      it(`${place}, a row that holds ${holds} is never given up for a read that finds no usage`, async () => {
+        const { w, before, scope } = await errorsOnly(tokens, dollars);
+        expect(w.store.rows().map(row => row.raw)).toEqual(before);
+        expect(scope).toMatchObject({ countedOldWay: 2, oldWayKept: 2 });
+      });
+  }
+
   /** Passes a quarter hour apart from midnight on, over archived ferrets whose rows are kept. */
   const quarters = (database: Database, archived: readonly string[], first: WholeSpend) => {
     const state = { atMs: Date.parse('2026-12-23T00:00:00.000Z'), answer: first, prices: RATES };

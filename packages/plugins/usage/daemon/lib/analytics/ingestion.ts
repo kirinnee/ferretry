@@ -20,6 +20,13 @@ import { type AnalyticsTranscriptFold, foldAnalyticsTurns } from './turn-fold.ts
 const countedTheOldWay = (marker: AnalyticsIngestedMarker | undefined): boolean =>
   marker !== undefined && marker.hasUsage && !isCurrentRulesSignature(marker.signature);
 
+/**
+ * Whether a stored row has figures that a refused read could take away. One of 0 tokens and no dollars has none: a session of error
+ * answers only (a login that failed), which the old rules stored as a count of 0 and the current ones store as "no usage".
+ */
+const holdsFigures = (marker: AnalyticsIngestedMarker | undefined): boolean =>
+  marker?.hasUsage === true && (marker.tokens !== 0 || (marker.dollars ?? 0) > 0);
+
 /** Wakes the ingestion loop: a pass follows in `delayMs`. The kernel's job runner is the only timer. */
 interface IngestTrigger {
   nudge(delayMs: number): void;
@@ -781,8 +788,7 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           result.row.usageRefusal === null &&
           (newDollars === null || (result.unpriced && newDollars < marker.dollars));
         const kept =
-          entry !== undefined &&
-          (shrank || priceLost || (result.row.usageRefusal !== null && marker?.hasUsage === true));
+          entry !== undefined && (shrank || priceLost || (result.row.usageRefusal !== null && holdsFigures(marker)));
         if (kept) keptProven += 1;
         if (entry !== undefined) {
           if (kept) this.keptOld.add(entry.session.id);

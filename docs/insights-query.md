@@ -547,7 +547,8 @@ read-only door (an archived ferret stays archived), newest first, a bounded numb
   dollars it was counted at (one counted the old way stays whole, tokens and dollars) when a model of it has no price any more, or when the two
   price lists state different prices for it (`results[].keepsOldPrice`, `scope.keepsOldPrice`); a price that is corrected replaces it.
 - A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,
-  marked, never deleted and never 0. Only a read that succeeds replaces it.
+  marked, never deleted and never 0. Only a read that succeeds replaces it. A row of 0 tokens and no dollars has nothing to keep (a session
+  of error answers only, such as a login that failed): the refused read takes its place, so it says "no usage" and carries no mark.
 - Nothing is stored beside the signature, so no table, column or schema version moved. **Going back one build** is safe for the file
   and for every row whose transcript still exists: the older build does not know `r2:`, reads the row again and writes it its own way. A row
   never counted again keeps its old stamp and its figures there, and so does an archived ferret's. A row

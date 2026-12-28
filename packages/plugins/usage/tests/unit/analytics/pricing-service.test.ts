@@ -216,7 +216,7 @@ describe('AnalyticsPricingService says when prices were written', () => {
     expect(written).toBe(2);
     await expect(subject.service.apply(applyRequest(preview, ['add']))).rejects.toThrow();
     // The document itself says no: it moved between the look and the write.
-    subject.document.writeResult = { kind: 'stale_catalog' };
+    subject.document.writeResult = { kind: 'stale_catalog', configuration: subject.document.configuration };
     const now = analyticsPricingFingerprint(subject.document.configuration.catalog);
     await expect(subject.service.patch(edit(now))).rejects.toThrow();
     expect(written).toBe(2);
