@@ -887,7 +887,8 @@ export function AskPage({
   const readWhole = shown !== undefined && (!agenda || readyRound !== undefined);
   // Until the item is read whole (a read still running, a read that failed, an agenda whose round is not read) nothing is known of what it asks: the title must
   // never pose as the need of a permission or a merge. The type comes from the subject (the row this device holds), not from the whole read.
-  const asks = readWhole && subject.type !== 'notice' && subject.type !== 'topic';
+  // A notice asks nothing, unless it carries words of what to do ("Sign in again on Settings, then press Got it"): then those words are its ask.
+  const asks = readWhole && subject.type !== 'topic' && (subject.type !== 'notice' || need !== undefined);
   const once = saidOnce(
     title,
     readyRound !== undefined
