@@ -2,11 +2,15 @@ import { describe, expect, test } from 'bun:test';
 import { quiet, spec, timerRig } from '../support/watch-rig.ts';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 type Rig = Awaited<ReturnType<typeof timerRig>>;
 
 const finds = (r: Rig, text: string) =>
   r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { text }) }));
 const owedCount = (r: Rig) => (r.db.rows('SELECT count(*) AS n FROM unsent_wakes')[0] as { n: number }).n;
+
+/** On to the next check; after ten that owe a message to the next day, for a watch owes no more than ten in one. */
+const nextCheck = (r: Rig, i: number) => r.time.advance((i + 1) % 10 === 0 ? DAY : MIN);
 
 /** The lead is away for `n` checks that each find the same thing: `n` wakes are owed. */
 const awayFor = async (r: Rig, n: number, text = 'ERROR boom') => {
@@ -14,7 +18,7 @@ const awayFor = async (r: Rig, n: number, text = 'ERROR boom') => {
   r.failWake();
   for (let i = 0; i < n; i += 1) {
     await r.fire();
-    r.time.advance(MIN);
+    nextCheck(r, i);
   }
   expect(owedCount(r)).toBe(n);
 };
@@ -214,7 +218,7 @@ describe('a lead that was away is told once', () => {
     }));
     for (let i = 0; i < 12; i += 1) {
       await r.fire();
-      r.time.advance(MIN);
+      nextCheck(r, i);
     }
     r.script(() => ({ startedAtMs: r.time.clock.nowMs(), observation: quiet(r.time.clock, { value: 820 }) }));
     for (let i = 0; i < 8; i += 1) {
