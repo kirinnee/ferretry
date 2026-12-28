@@ -23,7 +23,7 @@ import {
 import { LoginChangeError, type LoginChangeService, newKeyOf } from '../changes/service.ts';
 import { parseBody } from './body.ts';
 
-export type LoginChangesSubsystem = Pick<LoginChangeService, 'stage' | 'view' | 'takesBack' | 'apply'>;
+export type LoginChangesSubsystem = Pick<LoginChangeService, 'stage' | 'view' | 'takesBack' | 'apply' | 'discard'>;
 
 /** `404` for a change nobody holds, `409` for every other refusal: a client branches on the CODE. */
 const refusal = (error: LoginChangeError): ApiError =>
@@ -64,9 +64,14 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
   return {
     'POST /v1/logins/changes': (async call =>
       await answer(
-        async () => await subsystem.stage(await parseBody(call.request, LoginChangeSchema)),
+        async () => await subsystem.stage(await parseBody(call.request, LoginChangeSchema), { by: deviceOf(call) }),
         value => LoginChangeViewSchema.parse(value),
       )) satisfies RouteHandler,
+    // A person who closed the passkey window, or the card, gives the held change back at once: nothing else frees it before it expires.
+    'DELETE /v1/logins/changes/:changeId': (async call => {
+      subsystem.discard(changeId(call.params), 'route', deviceOf(call));
+      return jsonResponse({ discarded: true });
+    }) satisfies RouteHandler,
     'POST /v1/logins/changes/:changeId/apply': (async call => {
       try {
         const id = changeId(call.params);
