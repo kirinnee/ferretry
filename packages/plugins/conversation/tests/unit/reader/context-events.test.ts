@@ -418,6 +418,16 @@ describe('what each kind of transcript event is reduced to', () => {
     expect(JSON.stringify(page.events[5])).not.toContain('thinking');
   });
 
+  test('an attachment is no event of its own: it leaves nothing between the two around it', async () => {
+    const { page } = await projecting([
+      at({ kind: 'turn', state: 'started' }),
+      at({ kind: 'attachment', attachment: { name: SECRET } }),
+      at({ kind: 'turn', state: 'completed' }),
+    ]);
+    expect(page.events.map(event => event.kind)).toEqual(['turn', 'turn']);
+    expect(JSON.stringify(page.events)).not.toContain(SECRET);
+  });
+
   test('keeps compaction, settings and turn markers, and a record with no timestamp or offset', async () => {
     const { page } = await projecting([
       { harness: 'claude', role: 'system', kind: 'compaction' } as never,
