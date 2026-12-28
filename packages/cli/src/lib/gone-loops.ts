@@ -7,7 +7,23 @@ const said = (typed: TypedLine, name: string, placeholder: string): string => {
   return typeof value === 'string' ? value.replace(/\s+/gu, ' ') : placeholder;
 };
 
+/** The id of a task as it was typed (`F12` or `&F12`), or a placeholder when none was. */
+const taskOf = (typed: TypedLine): string => typed.args.find(each => /^&?[A-Za-z]\d+$/u.test(each)) ?? '<task>';
+
 export const GONE_LOOP_WORDS: readonly GoneWord[] = [
+  {
+    words: ['task', 'triage'],
+    flag: ['loop', 'loop-why', 'loop-said'],
+    name: '--loop`, `--loop-why`, `--loop-said',
+    plural: true,
+    why: 'A task knows no loop any more, and nothing was triaged.',
+    command: typed => typed.without('loop', 'loop-why', 'loop-said'),
+  },
+  {
+    words: ['task', 'loop'],
+    why: 'A task knows no loop any more, so there is nothing to answer. Whoever wants a loop starts one with `fy round start`, which starts paid ferrets: it is not pasted here.',
+    command: typed => `${typed.binary} task show ${taskOf(typed)}`,
+  },
   {
     words: ['round', 'design'],
     why: 'A loop no longer stops to ask for a design review, so nobody answers one. If you were told to, write your opinion on the task.',
