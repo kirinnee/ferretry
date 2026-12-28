@@ -451,6 +451,17 @@ context, the same decision that withholds PDFs and downloads withholds every tab
 attacker-chosen bytes that no text mask can judge, so the status carries neither an icon nor a reason and the memory neither
 keeps nor shows one for those pages, until that identity's browser is restarted.
 
+## The last picture of a page that stands still
+
+A page that stops moving sends Chrome's screencast nothing more, so the picture a viewer is left with is the last one that reached it, and it must be the page as it ends. Two things used to throw that last picture away, and neither does now:
+
+- **The daemon's frame governor never refuses a picture for a full window.** When as many pictures wait for their acknowledgement as the window holds, the oldest acknowledgement is released and the newest picture is kept (it replaces the one waiting for its turn). Pictures that arrive in a bunch inside one interval therefore end on the last of them.
+- **A picture Chrome made earlier never replaces one it made later.** Chrome turns several pictures into JPEGs at once and hands each over when its own is done, so a small plain picture can arrive before a big one taken just before it. The worker reads the stamp Chrome puts on every picture, acknowledges and drops one that is older than the newest by less than two seconds, and takes a picture with no stamp, or a stamp that steps far back (the computer's clock was set back), as it always did. The stamp starts anew with every cast.
+
+Neither touches the guard: every picture that is sent still passes the capture's own check, and nothing skips it. They were measured with a real Chrome on a test server (a page that scrolls and then turns plain, 20 runs: the plain picture was the last one in every run, where it was lost in roughly a third of the runs before); not measured on a small ARM computer.
+
+**Declared gap:** when the computer's clock is set back by less than two seconds and the page then stands still, its last picture can still be missing until the next change, because a stamp that little older is taken for one that was overtaken.
+
 ## Honest limits
 
 - **Some sites challenge anyway.** Plenty of sites score the network, not the browser: a datacenter IP —
