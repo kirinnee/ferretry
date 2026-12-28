@@ -294,20 +294,19 @@ describe('the Requests modal', () => {
     }
   });
 
-  it('holds the window for a mouse over it, but never for a finger (touch leaves :hover stuck)', async () => {
+  it('holds the window only for a mouse that MOVED over it after the answer, never for one that only lies there or a finger', async () => {
     setSystemTime(new Date(NOW));
     const realMatches = Element.prototype.matches;
-    const realMatchMedia = globalThis.matchMedia;
     try {
-      for (const [fine, leaves] of [
-        [true, false],
-        [false, true],
+      for (const [pointerType, leaves] of [
+        ['mouse', false],
+        ['touch', true],
+        [undefined, true],
       ] as const) {
-        // The page says :hover is on the window (a mouse is over it, or a finger's last touch left it there).
+        // The page says :hover is on the window (a mouse lies over it, or a finger's last touch left it there).
         Element.prototype.matches = function (this: Element, selector: string): boolean {
           return selector === ':hover' ? this.hasAttribute('data-requests-modal') : realMatches.call(this, selector);
         } as never;
-        globalThis.matchMedia = ((query: string) => ({ matches: fine && query.includes('hover: hover') })) as never;
         const world = rig([card('a', { leaveAfterMs: 3_000 })]);
         const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
         try {
@@ -316,6 +315,13 @@ describe('the Requests modal', () => {
           await click(document.body.querySelector('[data-fake-done]'));
           world.drop('a');
           await settle();
+          if (pointerType !== undefined) {
+            const move = new Event('pointermove', { bubbles: true });
+            Object.defineProperty(move, 'pointerType', { value: pointerType });
+            await interact(() =>
+              must(document.body.querySelector('[data-requests-modal]'), 'the window').dispatchEvent(move),
+            );
+          }
           await interact(() => clock.advance(10_000));
           await settle();
           expect(document.body.querySelector('[data-requests-modal]') === null).toBe(leaves);
@@ -325,7 +331,6 @@ describe('the Requests modal', () => {
       }
     } finally {
       Element.prototype.matches = realMatches;
-      globalThis.matchMedia = realMatchMedia;
     }
   });
 

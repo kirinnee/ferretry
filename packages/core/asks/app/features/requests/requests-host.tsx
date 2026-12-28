@@ -73,10 +73,11 @@ const barWords = (title: string | undefined): string =>
 const HELD_LOOK_MS = 1_000;
 
 /**
- * Whether the person is on the window right now: the pointer over it, a control in it reached by keyboard, or Details opened. (The window's own
+ * Whether the person is on the window right now: a mouse that MOVED over it after the answer (at a desk the mouse lies over the window right
+ * after the press, and a finger leaves :hover stuck on what it touched: neither is the person being on it), a control in it reached by keyboard, or Details opened. (The window's own
  * focus trap keeps the focus inside, so "focus in the window" alone would hold it forever.)
  */
-function personIsOn(modal: Element): boolean {
+function personIsOn(modal: Element, mouseMoved: boolean): boolean {
   const test = (check: () => boolean): boolean => {
     try {
       return check();
@@ -86,7 +87,7 @@ function personIsOn(modal: Element): boolean {
   };
   return (
     // A finger leaves :hover stuck on what it touched last: the pointer counts only where there is a real one that can move away.
-    test(() => matchMedia('(hover: hover) and (pointer: fine)').matches && modal.matches(':hover')) ||
+    (mouseMoved && test(() => modal.matches(':hover'))) ||
     test(() => modal.querySelector(':focus-visible') !== null) ||
     modal.querySelector('details[open]') !== null
   );
@@ -476,6 +477,18 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   useEffect(() => {
     if (leaveKey === undefined || leaveAfter === undefined) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Only a mouse that moves over the window AFTER the answer holds it.
+    let mouseMoved = false;
+    const onMove = (event: Event): void => {
+      const modal = document.querySelector('[data-requests-modal]');
+      if (
+        (event as PointerEvent).pointerType === 'mouse' &&
+        event.target instanceof Node &&
+        modal?.contains(event.target)
+      )
+        mouseMoved = true;
+    };
+    document.addEventListener('pointermove', onMove, true);
     const fire = (): void => {
       // Looked at again as it fires: a card or a tap that came in this very moment must never be closed for the done one.
       const now = live.current;
@@ -483,11 +496,14 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       if (now.currentKey !== leaveKey || now.settledKey !== leaveKey || now.pinnedAsk !== undefined || waits) return;
       // It stays while the person is on it: the pointer over it, a control reached by keyboard, or Details opened. Looked at again a moment later.
       const modal = document.querySelector('[data-requests-modal]');
-      if (modal !== null && personIsOn(modal)) timer = setTimeout(fire, HELD_LOOK_MS);
+      if (modal !== null && personIsOn(modal, mouseMoved)) timer = setTimeout(fire, HELD_LOOK_MS);
       else leave.current();
     };
     timer = setTimeout(fire, leaveAfter);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('pointermove', onMove, true);
+    };
   }, [leaveKey, leaveAfter]);
   const later = (): void => {
     const now = live.current;
