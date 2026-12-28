@@ -256,6 +256,28 @@ describe('a design over the wire', () => {
     expect(notes).toContain('the owner settled comment 1 on the design');
   });
 
+  test('comments larger together than one read: listed, approved, and its ferret is told', async () => {
+    const world = await boot({ through });
+    const id = await inDiscovery(world);
+    await hand(world, id, { start: START });
+    for (let nth = 0; nth < 15; nth += 1) {
+      const body = { page: 'start', sha: shaOf(START), words: `${String(nth)} ${'"x" '.repeat(4_900)}` };
+      expect((await world.host.request('POST', at(id, '/comments'), { body, ...owner })).status).toBe(200);
+    }
+    const states = async () =>
+      (await world.host.request('GET', at(id, '/comments'), owner))
+        .json<{ comments: { state: string }[] }>()
+        .comments.map(each => each.state);
+    expect(await states()).toEqual(Array.from({ length: 15 }, () => 'draft'));
+    const said = await world.host.request('POST', at(id, '/approve'), { body: { version: 1 }, ...owner });
+    expect(said.status).toBe(200);
+    expect(await states()).toEqual(Array.from({ length: 15 }, () => 'open'));
+    const notes = (await world.store.get(id as never))?.history.flatMap(event =>
+      event.type === 'note' ? event.text : [],
+    );
+    expect(notes?.join('\n')).toContain('They wrote 15 comments on its pages.');
+  });
+
   test('a body over what a picture may be is refused before it is read whole', async () => {
     const world = await boot({ through });
     const id = await inDiscovery(world);

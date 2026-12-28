@@ -1417,7 +1417,8 @@ pages:
   since (`&C12/rain`) is said to stand on an older design, on its page and in `fy task show`. That holds nothing up.
 - **Comments.** The owner writes on marked words of a page, or on a whole page. All of it goes to the task's ferret together, with one press or with Approve or Change it, as one
   message. The ferret reads them with `fy task comments C12` and answers each: `fy task comments C12 --answer 3 "twice a day in summer now"`. Only the owner settles one; their
-  Approve settles those that were answered, and a page that is gone takes its own with it. A comment is no agenda item: it is what the ferret has to do.
+  Approve settles those that were answered, and a page that is gone takes its own with it. A comment is no agenda item: it is what the ferret has to do. One comment holds up to
+  100 messages or 256 KB, a design up to 500 comments or 4 MB (`DESIGN_COMMENT_LIMITS`): past that a write is refused with a sentence, and everything there is still read.
 - **Where it is kept.** `state/board/designs.sqlite` and one file for each page and picture under `state/board/designs/`, named by its sha-256 (`contract/designs-db.ts`). Not in
   `board.sqlite`: an older Ferretry refuses a database with a table it does not know. Stepping back to one leaves the designs where they are, unseen. A page or a picture is given
   only to a reader of a task whose version names it, always as JSON.

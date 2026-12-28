@@ -4,7 +4,12 @@
  * What the owner writes waits as ONE unsent say at the end. Their words reach the ferret only by a send; the ferret answers what was sent; the
  * owner alone settles.
  */
-import type { DesignComment, DesignCommentRequest, DesignCommentSay } from '../../../contract/index.ts';
+import {
+  DESIGN_COMMENT_LIMITS,
+  type DesignComment,
+  type DesignCommentRequest,
+  type DesignCommentSay,
+} from '../../../contract/index.ts';
 
 export interface CommentAct {
   readonly words: string;
@@ -56,6 +61,23 @@ export const answer = (comment: DesignComment, { words, at }: CommentAct, versio
 };
 
 export const settle = (comment: DesignComment): DesignComment => ({ ...comment, state: 'settled' });
+
+const bytesOf = (comment: DesignComment): number => new TextEncoder().encode(JSON.stringify(comment)).byteLength;
+
+/**
+ * Why this comment cannot be kept beside the others as it is now; `undefined`: it can. Asked before every write that adds words, because all of them
+ * are read at every look: what is stored must always be small enough to be read.
+ */
+export const tooMuch = (all: readonly DesignComment[], comment: DesignComment): string | undefined => {
+  const { says, bytes, allBytes } = DESIGN_COMMENT_LIMITS;
+  const size = bytesOf(comment);
+  if (comment.says.length > says || size > bytes)
+    return `comment ${String(comment.number)} is full (${String(says)} messages or ${String(bytes / 1024)} KB with everything said to it): write a new one, or say it in the chat`;
+  const others = all.reduce((sum, each) => (each.number === comment.number ? sum : sum + bytesOf(each)), 0);
+  return others + size > allBytes
+    ? `the comments on this design are full (${String(allBytes / 1024 / 1024)} MB in all): say it in the chat`
+    : undefined;
+};
 
 /** After the owner's yes: what the ferret answered and the owner said nothing more to is settled. */
 export const settledByYes = (comment: DesignComment): boolean =>
