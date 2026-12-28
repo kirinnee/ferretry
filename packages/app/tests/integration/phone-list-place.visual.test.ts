@@ -191,39 +191,24 @@ describe('the phone list keeps its place after a chat', () => {
     }
   });
 
-  it.concurrent("comes back by the browser's Back to the same row, at the same place", async () => {
-    const { tab, problems, close } = await open(LIST);
-    try {
-      await ready(tab);
-      await scrollDown(tab);
-      const seen = await place(tab);
-      expect(seen.top).toBeGreaterThan(500);
-      const before = await toChat(tab, seen.first ?? '');
-      await leaveItem(tab, 'back', seen.first ?? '');
-      await tab.goBack();
-      await back(tab);
-      same(await place(tab), before);
-      expect(problems).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
-
-  it.concurrent('a ferret with nothing for the person is its chat at once, and ONE Back is the list, the same row at the same place', async () => {
-    const { tab, problems, close } = await open(`${LIST}&asksOf=zoe`);
-    try {
-      await ready(tab);
-      await scrollDown(tab);
-      const seen = await place(tab);
-      expect(seen.top).toBeGreaterThan(500);
-      const before = await toChat(tab, seen.first ?? '');
-      expect(await tab.locator(ITEM).count(), 'no item').toBe(0);
-      await tab.goBack();
-      await back(tab);
-      same(await place(tab), before);
-      expect(problems).toEqual([]);
-    } finally {
-      await close();
+  it.concurrent("comes back by the browser's Back to the same row, at the same place: over the ferret's item two Backs, from a ferret with nothing for the person one", async () => {
+    for (const item of [true, false]) {
+      const { tab, problems, close } = await open(item ? LIST : `${LIST}&asksOf=zoe`);
+      try {
+        await ready(tab);
+        await scrollDown(tab);
+        const seen = await place(tab);
+        expect(seen.top).toBeGreaterThan(500);
+        const before = await toChat(tab, seen.first ?? '');
+        if (item) await leaveItem(tab, 'back', seen.first ?? '');
+        else expect(await tab.locator(ITEM).count(), 'nothing for the person: the chat at once').toBe(0);
+        await tab.goBack();
+        await back(tab);
+        same(await place(tab), before);
+        expect(problems).toEqual([]);
+      } finally {
+        await close();
+      }
     }
   });
 
