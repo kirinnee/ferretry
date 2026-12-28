@@ -2207,15 +2207,16 @@
       "verified": "2026-12-26",
       "unverified": [
         "Novita's list states a cache-write price only for Kimi K3.1 Pro (2.00); for the others a written token is charged as input.",
-        "No page read states a price step for a very long prompt or an end day for a price."
+        "No page read states a price step for a very long prompt or an end day for a price.",
+        "moonshotai/kimi-k3.1-pro is also the way OpenRouter writes that model; its price is the same at every maker that lists it today, so it keeps it."
       ],
       "customIds": false,
       "claude": {
         "tiers": {
           "opus": "moonshotai/kimi-k3.1-pro",
           "sonnet": "moonshotai/kimi-k3.1-pro",
-          "haiku": "deepseek/deepseek-v4.1-flash-1214",
-          "subagent": "deepseek/deepseek-v4.1-flash-1214"
+          "haiku": "zai-org/glm-5.3-flash",
+          "subagent": "zai-org/glm-5.3-flash"
         },
         "models": [
           {
