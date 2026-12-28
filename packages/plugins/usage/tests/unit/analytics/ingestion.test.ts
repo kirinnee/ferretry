@@ -1302,6 +1302,47 @@ describe('AnalyticsIngestionService.ingest and the session archive', () => {
     should(test.store.saved.get('a')?.raw.equivalentApiCostUsdMicros).equal(52_500);
   });
 
+  it('should count an archived session without a price once, and again only for a list that has its price, also after a new start', async () => {
+    let prices: readonly AnalyticsPricingRate[] = [];
+    const test = timed(
+      { archived: () => ['a'] },
+      () => [usageEvent('claude-opus-5', 1_000, 500)],
+      undefined,
+      () => prices,
+    );
+    const passes = async (count: number): Promise<number> => {
+      for (let pass = 0; pass < count; pass += 1) {
+        await test.service.ingest();
+        test.later(REFUSAL_RETRY_MS);
+      }
+      return test.asked.length;
+    };
+    should(await passes(4)).equal(1);
+    const unpriced = test.store.saved.get('a');
+    if (unpriced === undefined) throw new Error('the session was not stored');
+    should(unpriced.raw.equivalentApiCostUsdMicros).equal(null);
+
+    // Another list without its price: looked at, not read.
+    prices = RATES.map(rate => ({ ...rate, pricingKey: 'operator:other', modelId: 'other-model' }));
+    should(await passes(3)).equal(1);
+
+    // A daemon that starts anew finds the row in its store, and reads nothing for a list without the price either.
+    const next = timed(
+      { archived: () => ['a'] },
+      () => [usageEvent('claude-opus-5', 1_000, 500)],
+      undefined,
+      () => prices,
+    );
+    next.store.saved.set('a', unpriced);
+    await next.service.ingest();
+    await next.service.ingest();
+    should(next.asked).deepEqual([]);
+
+    prices = RATES;
+    should(await passes(3)).equal(2);
+    should(test.store.saved.get('a')?.raw.equivalentApiCostUsdMicros).equal(52_500);
+  });
+
   it('should reach every one of 1,000 archived sessions with nothing to show, then go quiet', async () => {
     const ids = Array.from({ length: 1_000 }, (_, index) => `n${String(index).padStart(4, '0')}`);
     const nudges: number[] = [];
