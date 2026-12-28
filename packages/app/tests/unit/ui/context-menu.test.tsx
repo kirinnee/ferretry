@@ -232,10 +232,10 @@ describe('ContextMenu', () => {
     // Another WIDTH (the device turned) closes it; a plain resize of the same size does not.
     await interact(() => window.dispatchEvent(new Event('resize')));
     expect(menu.state.closes).toBe(3);
-    const width = window.innerWidth;
-    window.innerWidth = width + 100;
+    const putWidthBack = rememberOwn(window, 'innerWidth');
+    window.innerWidth += 100;
     await interact(() => window.dispatchEvent(new Event('resize')));
-    window.innerWidth = width;
+    putWidthBack();
     expect(menu.state.closes).toBe(4);
 
     await interact(() => window.dispatchEvent(new Event('popstate')));
@@ -369,18 +369,18 @@ describe('ContextMenu', () => {
 
     it('stays open when the window gets shorter (the keyboard) and is placed anew; only another width closes it', async () => {
       const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
-      const height = window.innerHeight;
-      window.innerHeight = height - 300;
+      const putHeightBack = rememberOwn(window, 'innerHeight');
+      window.innerHeight -= 300;
       await interact(() => window.dispatchEvent(new Event('resize')));
       expect(menu.state.closes).toBe(0);
       expect(menu.container.querySelector('[role="menu"]')).not.toBeNull();
-      window.innerHeight = height;
+      putHeightBack();
       await interact(() => window.dispatchEvent(new Event('resize')));
       expect(menu.state.closes).toBe(0);
-      const width = window.innerWidth;
-      window.innerWidth = width + 100;
+      const putWidthBack = rememberOwn(window, 'innerWidth');
+      window.innerWidth += 100;
       await interact(() => window.dispatchEvent(new Event('resize')));
-      window.innerWidth = width;
+      putWidthBack();
       expect(menu.state.closes).toBe(1);
       await menu.unmount();
     });
