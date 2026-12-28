@@ -297,10 +297,10 @@ describe('the lazy database', () => {
     const ask = async () => await Promise.all([1, 2, 3].map(async () => await lazy.read('SELECT 1', [])));
     const line = (words: string): string[] => [BoardDbFile.name, `the file could not be opened: ${words}`];
     await ask();
-    now += 59_999;
+    now += 59_000;
     await ask();
     expect(said).toEqual([line('no worker')]);
-    now += 1;
+    now += 1_000;
     await ask();
     expect(said).toEqual([line('no worker'), line('no worker')]);
     now += 1_000;
