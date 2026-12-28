@@ -22,7 +22,14 @@ export type ActVerdict =
       readonly refused: string;
     }
   | {
+      /** The strictest of {@link kinds}. */
       readonly kind: ActKind;
+      /** EVERY kind the command is (`apply --server-side` is a change and an unknown word): a row that is Off for any of them says no. */
+      readonly kinds: readonly ActKind[];
+      /** Where it acts: a namespace, the whole cluster, or not surely either. A yes that lasts needs the first or the second, read, never the third. */
+      readonly scope: 'namespace' | 'cluster' | 'unsure';
+      /** It starts a program inside, or opens a way in for one (exec, cp, attach, debug, run, port-forward): once only, never "the next 3". */
+      readonly programs: boolean;
       /** The act in words a person reads: "look at things", "change things", … (the question's title). */
       readonly words: string;
       /** The namespace the command names, `'*'` for all of them, absent when it names none (the context's own applies). */

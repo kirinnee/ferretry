@@ -155,3 +155,39 @@ describe('kubectl table: what a command does', () => {
     expect(strictest('look', 'look')).toBe('look');
   });
 });
+
+describe('kubectl table: the second round of holes (destany, cornelius)', () => {
+  const refusedOf = (...args: string[]): boolean => 'refused' in kubectlVerdict(args);
+  const kindsOf = (...args: string[]): readonly string[] => {
+    const v = kubectlVerdict(args);
+    return 'refused' in v ? ['refused'] : v.kinds;
+  };
+
+  test('"--" right after a flag that wants a value, or an unknown flag, hides a server and is refused', () => {
+    expect(refusedOf('get', 'pods', '-n', '--', '--server=http://other.example')).toBe(true);
+    expect(refusedOf('get', 'pods', '--cache-dir', '--', '--server=http://other.example')).toBe(true);
+    expect(refusedOf('get', 'pods', '-n', '--', '--raw', '/x')).toBe(true);
+    // after a word or a known switch it stays the end of the flags
+    expect(kind('exec', 'pod', '-it', '--', 'mysql', '--user=x')).toBe('change');
+    expect(kind('exec', 'pod', '--', 'env')).toBe('change');
+  });
+
+  test('a command is every kind it is', () => {
+    expect(kindsOf('apply', '-f', 'a.yaml', '--server-side')).toEqual(['change']);
+    expect(kindsOf('apply', '-f', 'a.yaml', '--brand-new')).toEqual(['change', 'unknown']);
+    expect(kindsOf('apply', '-f', 'a.yaml', '--force')).toEqual(['change', 'delete']);
+    expect(kindsOf('get', 'secret', 'db', 'delete')).toEqual(['keys', 'delete']);
+    expect(kindsOf('get', 'pods')).toEqual(['look']);
+  });
+
+  test('everyday words are not needless questions', () => {
+    expect(kind('auth', 'can-i', 'delete', 'pods')).toBe('look');
+    expect(kind('explain', 'secret')).toBe('look');
+    expect(kind('diff', '-f', 'a.yaml')).toBe('look');
+    expect(kind('apply', '-f', 'a.yaml', '--server-side', '--overwrite', '-R')).toBe('change');
+    expect(kind('get', '-R', '-f', 'dir')).toBe('unknown');
+    expect(kind('create', 'rolebinding', 'x', '--clusterrole=view', '--user=bob')).toBe('change');
+    expect(refusedOf('get', 'pods', '--user=bob')).toBe(true);
+    expect(refusedOf('get', 'create', 'rolebinding', '--user=bob')).toBe(true);
+  });
+});
