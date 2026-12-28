@@ -143,6 +143,36 @@
 .fy-work-doc__yes > p {
   margin: 0;
 }
+/* How many pages were read: a line that opens the names of the others. */
+.fy-read-count {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-read-count__line,
+.fy-read-count__page {
+  padding: var(--gap-xs) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.fy-read-count__page {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.fy-read-count__list {
+  display: flex;
+  max-height: 40vh;
+  flex-wrap: wrap;
+  align-items: baseline;
+  overflow-y: auto;
+  gap: 0 var(--gap-md);
+}
 .fy-work-doc__title {
   margin: 0 0 var(--gap-xs);
   font-size: var(--text-display);

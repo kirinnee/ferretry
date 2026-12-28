@@ -5,7 +5,7 @@
  * cannot be said, the page only stays new: nothing is lost and nobody is told.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DesignRead, DesignView } from '../../contract/index.ts';
+import type { DesignPage, DesignRead, DesignView } from '../../contract/index.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 
@@ -14,8 +14,8 @@ export interface PageReads {
   readonly markOf: (page: string) => 'new' | 'changed' | undefined;
   /** The open page as it was last read, once it is here; absent for a page that did not change. */
   readonly was: { readonly text: string; readonly at: string } | undefined;
-  /** How many pages of this version were read to their end. */
-  readonly read: number;
+  /** The pages of this version whose text was not read to its end, in the order of reading. */
+  readonly unread: readonly DesignPage[];
   /** The end of a page's text was on the screen. */
   readonly onEnd: (page: string) => void;
 }
@@ -92,6 +92,6 @@ export const usePageReads = (
     [store, machine, task, shaOf, last],
   );
   const was = useMemo(() => (text === undefined || at === undefined ? undefined : { text, at }), [text, at]);
-  const read = pages.filter(page => last.get(page.id)?.sha === page.sha || done.has(page.sha)).length;
-  return { markOf, was, read, onEnd };
+  const unread = pages.filter(page => last.get(page.id)?.sha !== page.sha && !done.has(page.sha));
+  return { markOf, was, unread, onEnd };
 };
