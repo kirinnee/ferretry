@@ -324,7 +324,8 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
 
 describe('a command longer than a person can be shown (SIT)', () => {
   it('stands as a question with its reason and only a no; the ferret reads why and goes on by itself', async () => {
-    shell = `echo ${'a'.repeat(16_000)}`;
+    // One that Auto asks about: a harmless one of any length goes without a question.
+    shell = `kubectl delete pod ${'a'.repeat(16_000)}`;
     const from = asked.length;
     const started = await post(
       '/v1/ferrets',
