@@ -37,11 +37,12 @@ describe('the Board instruction', () => {
     const [head, , first] = BOARD_RULE.split('\n');
     expect(head).toBe('## How work goes here');
     expect(first).toBe(
-      '- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2-5 words>"`. It takes the owner\'s newest words; another wish of theirs: `--ask "<their words>"`. Unsure of the size: guess, it can change.',
+      '- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2-5 words>"`. It takes the owner\'s newest words; another wish of theirs: `--ask "<their words>"`.',
     );
     for (const word of [
       'A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.',
       'Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.',
+      'The status moves by itself.',
       '**No fixed road:** choose it for this wish, and again when something new turns up.',
       'Cause or way unknown: a **Discovery** first. It changes nothing, and ends with an answer',
       'a design the owner approves, and the next tasks, or none.',
@@ -109,7 +110,7 @@ describe('the Board instruction', () => {
       'One item may hold many tasks.',
       "It shows the task's discovery, design, spec and plans in tabs by itself: copy none in.",
       // What the owner says on an item changes nothing by itself: it reaches the ferret, which decides what it means.
-      'The owner speaks to you through the item. You decide what changes: item, spec or task. Keep all true; the item says in one line what changed.',
+      "You decide what the owner's words change: item, spec or task. Keep all true; the item says in one line what changed.",
       'raise no choice, write the spec',
       'A job ends on one item, yours: the result',
     ])
@@ -118,7 +119,7 @@ describe('the Board instruction', () => {
       "its state and the owner's exact words stand on the task. Work without one: on the topic.",
     );
     expect(WITH_TOPICS).toContain(
-      'The wish fits your topic, or names one: add `--topic T12` to its triage. Say in the task which goal it serves. What stays true after the work goes into the topic. A Watch without an end belongs to the topic. Their feedback may change the topic.',
+      'The wish fits your topic, or names one: add `--topic T12` to its triage. What stays true after the work goes into the topic. A Watch without an end belongs to the topic.',
     );
     expect(WITH_TOPICS).toContain('Ask once per topic, before work other than Discovery');
   });

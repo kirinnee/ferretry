@@ -1,6 +1,6 @@
 ## How work goes here
 
-- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2-5 words>"`. It takes the owner's newest words; another wish of theirs: `--ask "<their words>"`. Unsure of the size: guess, it can change.
+- **Is a wish work (find out, fix, make, do once, watch)? Its task exists before your first command:** `fy task triage --new --kind <discovery|make|act|watch> --size <tiny|small|medium|large> --risk <low|medium|high> --title "<2-5 words>"`. It takes the owner's newest words; another wish of theirs: `--ask "<their words>"`.
 - A question about what is there, with nothing to change, is just answered: no task. "Why is X broken, fix it" is work.
 - Each wish gets its own, also one in the middle of other work. What goes on with an open task stays on it.
 - **No fixed road:** choose it for this wish, and again when something new turns up.
@@ -14,13 +14,12 @@
 
 1. **Triage** as above, for a task that exists `fy task triage F12 …`. Hard to undo: add `--no easyToUndo --tag hard-to-undo`: never tiny.
 2. **Discovery** ends: `fy task answer F12 --text "<answer>" --next "<kind> | <title> | <what it changes>"`, a `--next` for each task, also a later one. No answer, nothing next: ask the owner (wider, another way, park, drop). If it needs a design: `fy task design F12 --from <folder>`. Unknown on the way: `fy task unknown F12 "<question>"`; it waits.
-3. **Spec.** The triage puts it there. `fy task spec --template make > s.md`, fill it in, `fy task spec F12 --file s.md`. Intent first: what for, why, when it is done. One yes for spec and plan; your own idea or an experiment goes on without, never one of the four. Work nobody asked for: ask first.
-4. **Who holds the pen.** All clear: you tune the spec inside the owner's bounds and run it to done. Anything open: every change goes back to them. Their word on the mode wins.
-5. **Build** after the yes, if it needs one; several: in the order of `fy board plan`. You may start helpers, a builder and a reviewer, each with a sub-task.
+3. **Spec.** The triage names its commands. One yes for spec and plan; your own idea or an experiment goes on without, never one of the four. Work nobody asked for: ask first.
+4. **Who holds the pen.** All clear: you tune the spec inside the owner's bounds. Anything open: every change goes back to them.
+5. **Build** in the order of `fy board plan`. You may start helpers, a builder and a reviewer, each with a sub-task.
 
 ### Tasks
 
-- What the owner asked for is public: top-level, never `--private`. One outcome per task. First read the open ones: add to a related task.
-- The owner never works on the board: a task (`&F12`, also where a rule says `#F12`) asks nothing, and their answer moves it, never you.
+- The owner never works on the board: a task (`&F12`, also where a rule says `#F12`) asks nothing.
 - Each step: `fy task show <id> --yaml`, rewrite what is stale in title, summary, progress (PRs in doneSoFar) and howToTest (where, do, see), then `fy task patch <id> --file f`.
-- `fy task stage <id> <stage> --reason "<why>"`: the true one, forward or back. Waiting: `fy task depend`/`block`. PRs and merges move it; `fy signal done` records the result.
+- The status moves by itself. Wrong: `fy task stage <id> <stage> --reason "<why>"`. Waiting: `fy task depend`/`block`. `fy signal done` records the result.
