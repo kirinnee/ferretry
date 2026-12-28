@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FERRET_SESSIONS_FOLDER, taskAskCommand } from '@ferretry/core-ferrets/contract';
+import { HAND_OVER_COMMANDS, PASSING_COMMANDS } from '@ferretry/core-ferrets/contract/testing';
 import { fakeDaemon, runHook as shellHook } from '../support/signal-hook.ts';
 
 let repo = '';
@@ -26,87 +27,11 @@ const REMINDER =
   '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Triage the wish before work."}}';
 const AWAY = '{"systemMessage":"Ferretry did not answer, so this went through without a look at its task."}';
 const TOKEN = 'fys_made-up-token';
-const handsOver = [
-  'git commit -m done',
-  'git push',
-  'gh pr create --title done',
-  'true; git commit',
-  'true & git push',
-  'true | gh pr create',
-  '(git commit)',
-  '{ git push; }',
-  'true\ngit commit',
-  'if true; then git commit; else git push; fi',
-  'for x in a; do git push; done',
-  'VAR=x git commit',
-  '/usr/bin/git push',
-  'git -C x commit',
-  'git -c a=b --no-pager push',
-  'git --no-optional-locks commit',
-  'cd x && git commit',
-  'direnv exec . git commit',
-  'nix develop -c git push',
-  'timeout 60 git commit',
-  'nice git push',
-  'nice -n 10 git commit',
-  'env VAR=x git commit',
-  'command git push',
-  'time git commit',
-  'nohup git push',
-  'env timeout 60 git commit',
-  'command env timeout 60 git commit',
-  'git commit -m "escaped \\"quote\\""',
-  'git push origin "$(touch x)"',
-  'git push origin -x',
-  'cat <<EOF\nwords\nEOF\ngit commit',
-  'git commit -n',
-];
-const passes = [
-  'git status',
-  'git diff',
-  'git log',
-  'git show',
-  'git merge x',
-  'git rebase x',
-  'git cherry-pick x',
-  'git revert x',
-  'git stash',
-  'git tag x',
-  'git commit --amend',
-  'git commit --amend -m done',
-  'git commit --dry-run',
-  'git push --tags',
-  'git push origin --delete x',
-  'git push --dry-run',
-  'echo "git commit"',
-  "rg 'git commit'",
-  'fy task new --title "git push fails"',
-  'fy git commit',
-  'echo git commit',
-  'echo xgit commit',
-  'git status git push',
-  'echo "x; git commit"',
-  "echo 'x\ngit push'",
-  'echo "\\\"; git commit"',
-  'echo "x; git commit -m hello"',
-  "echo 'x; git push origin main'",
-  'fy task new --title "x; git push origin main"',
-  'cat <<EOF\ngit commit\nEOF',
-  "cat <<'EOF'\ngit push\nEOF",
-  'cat <<-EOF\n\tgit commit\n\tEOF',
-  'cat <<ONE <<TWO\ngit push\nONE\ngit commit\nTWO',
-  '# git commit',
-  'echo ok # x; git push',
-  'echo "description says git commit"',
-  'git push --delete "$(touch x)"',
-  'command -v git commit',
-  'git -C nowhere commit',
-];
 
 // Both harnesses run the same shell contract; the Codex twin also moves PATH to the fixed system folders.
 function taskHookCases(make: typeof taskAskCommand) {
   describe('a task ask through the real shell and Unix socket', () => {
-    test.each(handsOver)('asks only the event word for %s', async command => {
+    test.each(HAND_OVER_COMMANDS)('asks only the event word for %s', async command => {
       const home = await mkdtemp(join(tmpdir(), 'task-hook-'));
       const daemon = await fakeDaemon(home, async () => new Response(DENY));
       try {
@@ -135,7 +60,7 @@ function taskHookCases(make: typeof taskAskCommand) {
         await rm(home, { recursive: true, force: true });
       }
     });
-    test.each(passes)('asks nobody for %s', async command => {
+    test.each([...PASSING_COMMANDS, 'git -C nowhere commit'])('asks nobody for %s', async command => {
       const home = await mkdtemp(join(tmpdir(), 'task-hook-'));
       const daemon = await fakeDaemon(home, async () => new Response(DENY));
       try {

@@ -5,6 +5,7 @@ import { EXTENSION_ASK_PREFIX } from './extension.ts';
 import { PermissionParamsSchema, type PermissionParams } from '../../contract/index.ts';
 import type { SavedAsk } from '../../contract/run.ts';
 import { type AskLine, askLine, fitsRun } from './ask-line.ts';
+import { ruleMeta } from './meta.ts';
 import { allowOnce, choiceOf, type HeldRequest, outcomeOf } from './permission.ts';
 import type { SessionEvent } from './session.ts';
 
@@ -35,6 +36,11 @@ export interface AskDeskPorts {
    */
   readonly respond: (rpcId: string | number, result: JsonValue) => boolean;
   readonly respondError: (rpcId: string | number, code: number, message: string) => boolean;
+  /**
+   * What a rule of Ferretry says to this call before anybody is asked, whatever the launch allows by itself: the sentence it is refused
+   * with. `undefined` AT ONCE for every call no rule looks at, so that nothing can come between those and their answer.
+   */
+  readonly rule: (params: PermissionParams) => Promise<string | undefined> | undefined;
   /** The held request as the card shows it, masked: the runner's `holdRequest` inside its masker. */
   readonly hold: (rpcId: string | number, params: PermissionParams) => Promise<HeldRequest>;
   /** What the runner knows of this agent now. */
@@ -72,7 +78,7 @@ export const NOT_SURE_ARRIVED = 'Not sure your answer arrived: answer again.';
 /** How many running tools the desk remembers: a bound, never one a real turn comes near. */
 const MAX_TOOLS_SEEN = 256;
 
-const CANCELLED: JsonValue = { outcome: { outcome: 'cancelled' } };
+const CANCELLED = { outcome: { outcome: 'cancelled' } };
 
 export class AskDesk {
   #line: AskLine;
@@ -193,8 +199,38 @@ export class AskDesk {
   async #handle(id: string | number, params: PermissionParams): Promise<void> {
     const epoch = this.#epoch;
     const arrived = this.#clock;
-    const { at, permissions } = this.ports.now();
+    // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
+    const forExtension = params.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
     const toolTitle = params.toolCall.title ?? params.toolCall.kind ?? 'tool call';
+    const looked = forExtension ? undefined : this.ports.rule(params);
+    if (looked !== undefined) {
+      const refusal = await looked;
+      const then = this.ports.now();
+      if (then.exited) return;
+      if (this.#epoch !== epoch) {
+        // A Stop came while the rule was read: nobody is asked, and nothing is allowed after it.
+        this.#written(this.ports.respond(id, CANCELLED));
+        await this.#commit({ t: 'closed', at: then.at }, this.#line, true);
+        return;
+      }
+      if (refusal !== undefined) {
+        const no = params.options.find(option => option.kind === 'reject_once');
+        this.#written(
+          this.ports.respond(id, {
+            ...(no === undefined ? CANCELLED : { outcome: { outcome: 'selected', optionId: no.optionId } }),
+            ...ruleMeta(refusal),
+          }),
+        );
+        this.ports.log.info('an ACP request was refused by the work rule');
+        await this.#commit(
+          { t: 'chose', at: then.at, tool: toolTitle, label: no?.name ?? 'Deny', auto: true },
+          this.#line,
+          true,
+        );
+        return;
+      }
+    }
+    const { at, permissions } = this.ports.now();
     const chosen = permissions === 'allow-once' ? allowOnce(params) : undefined;
     if (chosen !== undefined) {
       // The agent's one-time allow, taken because the launch said so: never an `always`, and written down that it was.
@@ -210,8 +246,6 @@ export class AskDesk {
       );
       return;
     }
-    // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
-    const forExtension = params.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
     const held = await this.ports.hold(id, params);
     const now = this.ports.now();
     if (now.exited) return;
