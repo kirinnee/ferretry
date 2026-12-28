@@ -235,7 +235,7 @@ export const judge = (
       found.push(
         `${row.kind} "${row.id}": the new command "${row.now}" is not a command of this program (a ferret told to type it would fail)`,
       );
-    else {
+    else if (resolved.kind === 'verb') {
       // Every flag the new command names must be one the verb really has.
       const declared = new Set((resolved.entry.options ?? []).flatMap(option => flagNamesOf(option.flag)));
       for (const word of typed.split(/\s+/u).filter(each => /^--?[A-Za-z]/u.test(each))) {

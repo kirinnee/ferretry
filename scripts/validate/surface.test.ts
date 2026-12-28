@@ -286,14 +286,30 @@ describe('the refusal itself: every removed verb and flag, typed through the rea
     for (const row of readRemoved(root)) {
       if (row.kind === 'route' || carriedByVerb(readRemoved(root), row)) continue;
       const words = row.id.split(' ');
-      const argv = typedFor(row, words);
-      const { world, io } = fakeWorld({ registry });
-      const code = await runFy(argv, world);
-      const said = `${io.stdout()}${io.stderr()}`;
-      if (code !== 2)
-        failures.push(`${row.kind} "${row.id}" ends ${code} when typed, not 2 (every refusal of an old word ends 2)`);
-      else if (!printsLine(said, row.now))
-        failures.push(`${row.kind} "${row.id}" is refused but does not print "${sentenceOf(row.now)}"`);
+      // Typed as the old word alone, and as it with the flags the new command names: a refusal built from what was typed may need either.
+      const attempts = [
+        [
+          ...words.slice(0, row.kind === 'verb' ? words.length : -1),
+          ...(row.kind === 'verb' ? [] : [words.at(-1) ?? '', 'x']),
+        ],
+        typedFor(row, words),
+      ];
+      const tried: string[] = [];
+      let ok = false;
+      for (const argv of attempts) {
+        const { world, io } = fakeWorld({ registry });
+        const code = await runFy(argv, world);
+        const said = `${io.stdout()}${io.stderr()}`;
+        if (code === 2 && printsLine(said, row.now)) {
+          ok = true;
+          break;
+        }
+        tried.push(code === 2 ? 'refused but did not print the line' : `ended ${code}, not 2`);
+      }
+      if (!ok)
+        failures.push(
+          `${row.kind} "${row.id}": ${tried.join('; ')} (every refusal of an old word ends 2 and prints "${sentenceOf(row.now)}")`,
+        );
     }
     expect(failures).toEqual([]);
   });
