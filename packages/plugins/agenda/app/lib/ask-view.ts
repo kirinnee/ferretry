@@ -8,6 +8,7 @@
 import {
   DEFAULT_HOW_TO_RESOLVE,
   LINKS_TAB_NAME,
+  NOTICE_OLD_OPEN_CLEARS,
   NOTICE_ONLY_TO_READ,
   NOTICE_READ_THEN_GOT_IT,
 } from '@ferretry/core-asks/contract/v2';
@@ -145,7 +146,11 @@ export const backgroundOf = (context: string | undefined): string | undefined =>
  * A notice that carries words of its own ("Sign in again on Settings, then press Got it.") says what the person has to do, and those are drawn. */
 export const needOf = (ask: Pick<AskFull, 'type' | 'howToResolve'>): string | undefined => {
   const text = ask.howToResolve?.trim() ?? '';
-  const stock = text === DEFAULT_HOW_TO_RESOLVE || text === NOTICE_READ_THEN_GOT_IT || text === NOTICE_ONLY_TO_READ;
+  const stock =
+    text === DEFAULT_HOW_TO_RESOLVE ||
+    text === NOTICE_READ_THEN_GOT_IT ||
+    text === NOTICE_ONLY_TO_READ ||
+    text === NOTICE_OLD_OPEN_CLEARS;
   return text === '' || stock ? undefined : text;
 };
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_HOW_TO_RESOLVE, NOTICE_ONLY_TO_READ, NOTICE_READ_THEN_GOT_IT } from '@ferretry/core-asks/contract/v2';
+import {
+  DEFAULT_HOW_TO_RESOLVE,
+  NOTICE_OLD_OPEN_CLEARS,
+  NOTICE_ONLY_TO_READ,
+  NOTICE_READ_THEN_GOT_IT,
+} from '@ferretry/core-asks/contract/v2';
 import {
   aboutOf,
   backgroundOf,
@@ -76,6 +81,7 @@ describe('the words of an ask', () => {
     expect(needOf({ type: 'task', howToResolve: undefined })).toBeUndefined();
     expect(needOf({ type: 'notice', howToResolve: NOTICE_READ_THEN_GOT_IT })).toBeUndefined();
     expect(needOf({ type: 'notice', howToResolve: NOTICE_ONLY_TO_READ })).toBeUndefined();
+    expect(needOf({ type: 'notice', howToResolve: NOTICE_OLD_OPEN_CLEARS })).toBeUndefined();
     expect(needOf({ type: 'notice', howToResolve: 'Sign in again on Settings, then press Got it.' })).toBe(
       'Sign in again on Settings, then press Got it.',
     );
