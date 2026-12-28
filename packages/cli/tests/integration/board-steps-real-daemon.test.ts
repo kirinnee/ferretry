@@ -33,15 +33,11 @@ describe('the steps of the Board instruction, with the real CLI and a real daemo
     const rule = await readFile(BOARD_RULE, 'utf8');
     const section = rule.slice(rule.indexOf('### From a wish to work'));
     expect(section).toStartWith('### From a wish to work');
-    for (const word of [
-      'fy task triage F12',
-      'fy task stage F12 spec',
-      'fy task spec --template make',
-      'fy task spec F12 --file s.md',
-    ])
+    for (const word of ['fy task triage F12', 'fy task spec --template make', 'fy task spec F12 --file s.md'])
       expect(section).toContain(word);
     for (const word of [
       '`fy board`',
+      '`fy task triage --new --kind <discovery|make|act|watch>',
       '`--parent`',
       '`--private`',
       '`fy task show <id> --yaml`',

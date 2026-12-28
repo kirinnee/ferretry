@@ -181,13 +181,13 @@ describe('WorkController.triage', () => {
   it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {
     const said = async (work: object, card: object = {}, extra: Partial<WorkMoveResponse> = {}) => {
       const { gateway, output, work: commands } = controller();
-      const answer = moveOf({ kind: 'make', stage: 'triage', ...work }, { route: 'spec', ...extra });
+      const answer = moveOf({ kind: 'make', stage: 'spec', ...work }, { route: 'spec', ...extra });
       gateway.reply = { ...answer, card: { ...answer.card, askedBy: 'person', parent: null, ...card } };
       await commands.triage('F7', { ...FLAGS });
       return output.lines.join('\n');
     };
     const plan =
-      'Change no file yet. Write the plan now, in this same turn: `fy task stage F7 spec --reason "the plan comes before the code"`, then `fy task spec --template make > /tmp/plan-F7.md`, fill that file in, then `fy task spec F7 --file /tmp/plan-F7.md`. If it needs the owner\'s yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.\n';
+      "Change no file yet. Write the plan now, in this same turn: `fy task spec --template make > /tmp/plan-F7.md`, fill that file in, then `fy task spec F7 --file /tmp/plan-F7.md`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.\n";
     const again =
       'Or, if it is only minutes of work, triage it again as tiny and do it: `fy task triage F7 --kind make --size tiny --risk low`\n';
     const next = '&F7 triaged — next: spec. Move it with `fy task stage F7 <stage>`';
@@ -221,6 +221,10 @@ describe('WorkController.triage', () => {
     for (const kind of ['act', 'find-out']) should(await said({ kind, triage: triage() })).equal(planOf(kind) + next);
     should(await said({ kind: 'watch', triage: triage() })).startWith(
       `${planOf('watch')}${next}\nStart it with \`fy watch start F7 `,
+    );
+    // Kept in Triage by something else (a design to be agreed first): the move by hand is named too.
+    should(await said({ stage: 'triage', triage: triage() })).startWith(
+      'Change no file yet. Write the plan now, in this same turn: `fy task stage F7 spec --reason "the plan comes before the code"`, then `fy task spec --template make',
     );
     // Another next step has its own rules.
     should(await said({ triage: triage() }, {}, { route: 'discovery' })).startWith('&F7 triaged — next: discovery');
