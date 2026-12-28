@@ -20,7 +20,8 @@ import {
 } from '../../../app/features/compose/kept-words.ts';
 import { FerretPrStrip } from '../../../app/features/ferret-pr/strip.tsx';
 import { forgetPullsOf } from '../../../app/lib/forget.ts';
-import { openPrKey, setOpenPull } from '../../../app/features/project-side/open-pr.ts';
+import { closeThing, openThing, openThings, openThingsKey } from '../../../app/features/project-side/open-things.ts';
+import type { PullThing } from '../../../app/lib/thing.ts';
 import type { FerretPull } from '../../../contract/index.ts';
 
 const ADDRESS: PullAddress = {
@@ -29,6 +30,7 @@ const ADDRESS: PullAddress = {
   name: 'demo',
   number: 7,
 };
+const THING: PullThing = { kind: 'pull', ...ADDRESS };
 const client: PullsClient = { call: (async () => ({ id: 'github-4242', login: 'octo-fake' })) as PullsClient['call'] };
 
 function Hands() {
@@ -101,19 +103,20 @@ describe('unsent words stay when the page goes away', () => {
   });
 
   it('forgetting a computer takes its open PRs (store and memory) and its unsent words, and leaves another computer alone', async () => {
-    setOpenPull('studio', 'zoe', ADDRESS, { byPress: true });
-    setOpenPull('laptop', 'zoe', ADDRESS);
+    openThing('studio', 'zoe', THING);
+    const id = openThing('laptop', 'zoe', THING);
     const key = keptKey('studio', ADDRESS);
     const mounted = await mount(dock(key));
     await press(mounted, '[data-add-line]');
     await mounted.unmount();
     forgetPullsOf('studio');
-    expect(window.localStorage.getItem(openPrKey('studio', 'zoe'))).toBeNull();
-    expect(window.localStorage.getItem(openPrKey('laptop', 'zoe'))).not.toBeNull();
+    expect(window.localStorage.getItem(openThingsKey('studio', 'zoe'))).toBeNull();
+    expect(openThings('studio', 'zoe').things).toEqual([]);
+    expect(window.localStorage.getItem(openThingsKey('laptop', 'zoe'))).not.toBeNull();
     const after = await mount(dock(key));
     expect(after.container.querySelector('[data-pending-count]')?.textContent).toBe('0');
     await after.unmount();
-    setOpenPull('laptop', 'zoe', undefined);
+    closeThing('laptop', 'zoe', id);
   });
 });
 

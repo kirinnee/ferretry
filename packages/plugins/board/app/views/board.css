@@ -1642,12 +1642,15 @@
 
 /* ---- Work lanes: the kind chip, the stage, and the badges a task wears ------------------------------ */
 .fy-board-seg[data-seg='kind'] {
+  /* The meta row is exactly one line of text high and cuts the rest: the pill takes that height, border and all, and never more. */
+  align-self: stretch;
+  box-sizing: border-box;
   margin-left: 6px;
   padding: 0 5px;
   border: var(--stroke) solid currentcolor;
   border-radius: var(--radius-pill, 999px);
   font-size: 0.6875rem;
-  line-height: 1.25;
+  line-height: 1;
 }
 .fy-board-seg[data-seg='kind']::before {
   content: none;

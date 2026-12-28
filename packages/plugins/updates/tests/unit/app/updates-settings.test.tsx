@@ -50,7 +50,10 @@ describe('Settings › Updates', () => {
   test('a daemon that has never checked says so, and a refusal note is shown', () => {
     const markup = html({ available: false, check: { state: 'never' } }, 'Waiting for your confirmation: x.');
     expect(markup).toContain('Not checked');
-    expect(markup).toContain('Not checked yet');
+    // Said once (the badge and the sentence), not again as "Last checked: Not checked yet" and a newest release of "Unknown".
+    expect(markup).toContain('This computer has not looked for a newer version yet.');
+    expect(markup).not.toContain('Not checked yet');
+    expect(markup).not.toContain('Newest release');
     expect(markup).toContain('Waiting for your confirmation: x.');
   });
 });

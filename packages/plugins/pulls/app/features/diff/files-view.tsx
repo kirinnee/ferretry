@@ -1,7 +1,7 @@
 import { Button, Loading } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ContentSide, PullFile, RepoRef } from '../../../contract/index.ts';
-import { DiffFile } from './diff-file.tsx';
+import { DiffFile, type Reach } from './diff-file.tsx';
 import type { LineExtras } from './diff-rows.tsx';
 import { FileTree } from './file-tree.tsx';
 import { type PullsClient, pullParams, pullsApi } from '../../lib/client.ts';
@@ -28,6 +28,8 @@ export interface PullFilesViewProps {
   readonly lineExtras?: LineExtras;
   /** Moves when the page saw the PR change: the files are read again (a `304` while nothing moved). */
   readonly refresh?: number;
+  /** A line somebody is on their way to: its file is drawn, open, as far as that line. */
+  readonly reach?: Reach | undefined;
 }
 
 /**
@@ -42,6 +44,7 @@ export function PullFilesView({
   daemon = 'this-daemon',
   lineExtras,
   refresh = 0,
+  reach,
 }: PullFilesViewProps) {
   const { state, reload } = usePullFiles(client, project, repo, number, refresh);
   const wide = useWide();
@@ -53,7 +56,8 @@ export function PullFilesView({
   // folded; it is scrolled to once it is on the page. Picking the last of 3,000 files draws one card, not 3,000.
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [target, setTarget] = useState<number | undefined>(undefined);
-  const drawn = (index: number): boolean => index < limit || picked.has(index);
+  const drawn = (index: number): boolean =>
+    index < limit || picked.has(index) || (reach !== undefined && files[index]?.path === reach.path);
   useEffect(() => {
     if (target === undefined || !(target < limit || picked.has(target))) return;
     const card = document.getElementById(anchorOf(target));
@@ -142,6 +146,7 @@ export function PullFilesView({
         file={file}
         key={file.path}
         onViewed={value => ticks.setViewed(file, value)}
+        reach={reach?.path === file.path ? reach : undefined}
         split={split}
         viewed={viewed(file)}
       />,

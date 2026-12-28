@@ -41,6 +41,7 @@ import {
 import { ANSWER_RIGHT } from '@ferretry/core-asks/contract/v2';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
+import { DesignPartsState, DesignsDbFile } from './contract/designs-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
   BOARD_SWITCHED_AUDIT,
@@ -430,6 +431,77 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // A design (what a Discovery can put out): its versions, its pages and pictures, and its yes. Who may act is decided as for the spec.
+      route('GET /v1/board/tasks/:taskId/design', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      route('PUT /v1/board/tasks/:taskId/design', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: 'the request id names the version it made: the same request again answers that version',
+      }),
+      route('POST /v1/board/tasks/:taskId/design/approve', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: 'names the version: one that is approved already only brings its task after it',
+      }),
+      route('POST /v1/board/tasks/:taskId/design/withdraw', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: 'takes back the version that waits: one that was taken back already is answered as it is',
+      }),
+      route('POST /v1/board/tasks/:taskId/design/missing', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { skip: 'says which pages still have to be sent; nothing is written' },
+        guard: taskText,
+        naturallyIdempotent: 'a question: nothing is written',
+      }),
+      route('POST /v1/board/tasks/:taskId/design/read', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: fleetUse,
+        noStore: true,
+        audit: { skip: 'the owner read a page of a design: it moves nothing' },
+        guard: taskText,
+        naturallyIdempotent: 'keeps which text of a page was read last: the same again is the same row',
+      }),
+      route('GET /v1/board/tasks/:taskId/design/parts/:sha', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      route('PUT /v1/board/tasks/:taskId/design/parts/:sha', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { skip: 'one page or picture, named by its sha-256; the version that names it is recorded' },
+        guard: taskText,
+        naturallyIdempotent: 'a part is named by the sha-256 of its bytes: the same bytes again are the same part',
+      }),
       route('POST /v1/board/tasks/:taskId/supersede', {
         minimum: 'operator',
         caller: 'any',
@@ -817,6 +889,24 @@ export default definePlugin({
           },
         ],
       }),
+      verb('task design', {
+        summary:
+          'hand over a design (what a Discovery can end with) from a folder of pages, or read, get or take one back',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)', optional: true }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '--from <folder>',
+            help: 'a new version from this folder: one <name>.md for each page, pages.yaml for groups and order, pictures/',
+          },
+          { flag: '--draft', help: 'with --from: show it, and ask nobody for a yes' },
+          { flag: '--check <folder>', help: 'look the folder over and send nothing' },
+          { flag: '--get <folder>', help: 'write the design into a new folder: the approved version, else the newest' },
+          { flag: '--version <n>', help: 'read or get this version' },
+          { flag: '--withdraw <why>', help: 'take back the version that waits; the spec then asks the owner' },
+        ],
+      }),
       verb('task spec', {
         summary: 'write a task’s spec (a new version) from a Markdown file, or print the template to fill in',
         args: [{ name: 'id', help: 'the task id: &F21 (or F21)', optional: true }],
@@ -1161,7 +1251,20 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL, MODES],
+    state: [
+      CARDS,
+      BOARDS,
+      SWEEP,
+      HELD_LINES,
+      ANSWERS,
+      REVIEWS,
+      LOOPS,
+      GITHUB,
+      PLANNING_SKILL,
+      MODES,
+      DesignsDbFile,
+      DesignPartsState,
+    ],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -1217,7 +1320,7 @@ export default definePlugin({
   ],
   doctor: ['board-store'],
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
-  workers: ['board-db'],
+  workers: ['board-db', 'designs-db'],
   // `shareTrees`: the planning skill's folder is shared with every launch. `work`: only the time of an uncommitted file is read (change-read.ts).
   // `checkDirectory`: the owner's home folder is resolved through its links (`resolvedHome`) so Board judges the home project as Projects does.
   permissions: {

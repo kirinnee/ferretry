@@ -31,7 +31,7 @@ import {
 } from '../lib/embed-lanes.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { navigateTo } from '../lib/navigate.ts';
-import { boardTaskPath } from '../lib/paths.ts';
+import { taskPagePath } from '../lib/paths.ts';
 import { BoardTask } from './board-task.tsx';
 import { BoardLane } from './board-lane.tsx';
 
@@ -72,7 +72,7 @@ function Task({
       card={task}
       category={category}
       density="page"
-      href={boardTaskPath(undefined, task.task.id)}
+      href={taskPagePath(task.task.id)}
       names={names}
       now={now}
       onNavigate={navigateTo}
@@ -207,7 +207,7 @@ function ChildTasks({
   const incomplete = machines.some(read => read.truncated) ? (
     <p className="fy-card-embed-more" data-embed-truncated={parent}>
       The board is too big to read in full, so this list may be incomplete.{' '}
-      <RouteLink data-embed-parent-link={parent} onNavigate={navigateTo} to={boardTaskPath(undefined, parent)}>
+      <RouteLink data-embed-parent-link={parent} onNavigate={navigateTo} to={taskPagePath(parent)}>
         Open &{parent}
       </RouteLink>
     </p>

@@ -42,7 +42,8 @@ const wordsOf = (error: unknown): string => String(error instanceof Error ? erro
 const stillMeant = (task: Task | undefined, held: HeldLine): task is Task =>
   task !== undefined &&
   task.dropped === null &&
-  task.work?.spec?.version === held.version &&
+  // A line about a design names the design's version, not the spec's.
+  (held.sendId.startsWith('design-') || task.work?.spec?.version === held.version) &&
   task.work.stage !== 'done' &&
   task.work.stage !== 'parked';
 

@@ -42,6 +42,8 @@ board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bc
 board:board.sqlite#card_events.data	column	1	0	f42a8db8424b92de4ab689c1c7cf2be9783186498187786921763e4adfef3fa6	initial
 board:board.sqlite#tasks.body	column	1	0	a78006346622bf20dda5e0b5469b215e40c757900ea5fe9bb897a99472faa85d	initial
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
+board:designs.sqlite	sqlite	1	6	f507496bf6d756322b153dc9b68d1588350ea461edecd76294b67e1df69451ea	initial
+board:designs.sqlite#designs.body	column	1	0	fe3dc7257c235ff42bb02c7ca3eaf866690167f77de523cf685013c9eaaa64a0	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
 board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
 board:loops.json	json	1	0	ace27de0e689efccf8779cd00c9ec6c6ffa1ebf06284061fa2bc0e6369caf4b6	initial
@@ -129,6 +131,7 @@ gate:hosts.json	json	1	0	1d80138a3d70a7b88ff2de8d8f7d97558762381d35cdf46ea052da6
 gate:owner-reveals.json	json	1	0	da4ee2c2684e4053d3b0abd2bbdb631ac7f89df2f93539f6d71705e09ed4c27b	initial
 git-accounts:accounts.json	json	1	0	6ea0f82f54bb50d933b7fca649c005125c2d530d3bf9cf67cfcc281766711ee6	initial
 git-accounts:backup.json	json	1	0	729b25c8e3ff216f3bc3b6d05b0442b62a90136cd883bfe919780e12d8cd23ee	initial
+git-accounts:gh-asks/*.json	json	1	0	8cd6fdf21534a1f1db066f4752f86872448086c94dc4d17fa7b9524d1678a59f	initial
 git-accounts:merge-claims/*.json	json	1	0	e3175f37d8ead5b3d5d8e20f61cca04800828877e17663047676ad057223daf4	initial
 git-accounts:merge-grants/*.json	json	1	0	72b904dcc2a627375e36c3b1404b77a028ad99cb73c3b59f83053fae929df83f	initial
 git-accounts:merge-requests/*.json	json	1	0	e88c3ef92218ffd832f3456291017820db022ec5386199c4d8e4ec882724d564	initial

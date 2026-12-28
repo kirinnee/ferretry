@@ -159,9 +159,7 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
       now: Date.parse('2026-08-01T12:00:00.000Z'),
       onClose: () => undefined,
       onNavigate: () => undefined,
-      phone: true,
       projectName: (id: string) => id,
-      siblings: [],
       store,
     };
     view = await mount(<BoardDetail {...props} taskId="F3" />);

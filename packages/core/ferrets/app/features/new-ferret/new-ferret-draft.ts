@@ -12,6 +12,7 @@
 import {
   type HarnessKey,
   type ConversationSource,
+  type InitialAttachment,
   ConversationSourceSchema,
   HarnessKeySchema,
   RuntimeNameSchema,
@@ -80,7 +81,7 @@ const StartBodySchema = z.strictObject({
 });
 export type StartBody = z.infer<typeof StartBodySchema>;
 
-export function buildStartBody(draft: NewFerretDraft): StartBody {
+export function buildStartBody(draft: NewFerretDraft, files: readonly InitialAttachment[] = []): StartBody {
   const exact = draft.folderExact !== undefined && draft.folderExact === draft.folder && draft.folder.trim() !== '';
   const folder = exact ? draft.folder : optionalText(draft.folder);
   const model = optionalText(draft.model);
@@ -99,6 +100,8 @@ export function buildStartBody(draft: NewFerretDraft): StartBody {
     ...(draft.harnessConversation === undefined ? {} : { harnessConversation: draft.harnessConversation }),
     ...(draft.conversationSource === undefined ? {} : { conversationSource: draft.conversationSource }),
     ...(draft.harness === undefined ? {} : { harness: draft.harness }),
+    // The files held in the box travel INLINE as base64 in the start body (the daemon bounds them: sixteen files, 32 MiB decoded).
+    ...(files.length === 0 ? {} : { initialAttachments: files.map(file => ({ ...file })) }),
   });
 }
 
@@ -122,17 +125,83 @@ const startedOf = (answer: unknown): StartedFerret => {
  */
 export interface StartAttempt {
   readonly requestId: string;
-  /** The body as sent: what the recovery read's digest is taken of. */
+  /** The body as sent: what the recovery read's digest is taken of. Empty for a start restored after a reload that carried files (only the digest was kept). */
   readonly payload: string;
+  /** The SHA-256 of the body, when it is known: always for a start with files (see {@link keepableAttempt}). */
+  readonly digest?: string;
+  /** The body carried files: the attempt is kept as a digest, never as the body. */
+  readonly withFiles?: true;
+  /** The SHA-256 of the words (prompt and title) this start was SENT with: what a reload compares the words now with. Absent counts as changed. */
+  readonly words?: string;
+}
+
+/** The digest of the words a draft is sent with. */
+export const wordsDigest = async (draft: {
+  readonly prompt: string;
+  readonly title: string;
+}): Promise<string | undefined> => await sha256Hex(JSON.stringify([draft.prompt, draft.title])).catch(() => undefined);
+
+/** The attempt with its digest worked out (a start with files is kept by it). Without WebCrypto the attempt is returned as it was. */
+export async function sealedAttempt(attempt: StartAttempt): Promise<StartAttempt> {
+  if (attempt.withFiles !== true || attempt.digest !== undefined) return attempt;
+  const digest = await sha256Hex(attempt.payload).catch(() => undefined);
+  return digest === undefined ? attempt : { ...attempt, digest };
+}
+
+/** A kept attempt read back: a body kept whole, or (a start that carried files) only its id and digest. */
+export function restoredAttempt(kept: {
+  readonly requestId: string;
+  readonly payload?: string | undefined;
+  readonly digest?: string | undefined;
+  readonly words?: string | undefined;
+}): StartAttempt {
+  return {
+    requestId: kept.requestId,
+    payload: kept.payload ?? '',
+    ...(kept.digest === undefined ? {} : { digest: kept.digest }),
+    ...(kept.payload === undefined ? { withFiles: true as const } : {}),
+    ...(kept.words === undefined ? {} : { words: kept.words }),
+  };
+}
+
+/** A start restored after a reload that carried files: only its digest is left. */
+export const isRestoredWithFiles = (attempt: StartAttempt | undefined): attempt is StartAttempt =>
+  attempt !== undefined && attempt.withFiles === true && attempt.payload === '' && attempt.digest !== undefined;
+
+/**
+ * A start with files whose body is the held start's (the same digest): it takes the HELD request id, so the daemon answers the ferret it
+ * already has instead of starting a second one. Any other body keeps its own id.
+ */
+export function adoptHeld(sealed: StartAttempt, held: StartAttempt | undefined): StartAttempt {
+  if (!isRestoredWithFiles(held)) return sealed;
+  return sealed.digest !== undefined && sealed.digest === held.digest
+    ? { ...sealed, requestId: held.requestId }
+    : sealed;
+}
+
+/** What may stand in the browser's store: a start with files is only its id and digest (never the files). Without a digest it is not kept at all. */
+export function keepableAttempt(
+  attempt: StartAttempt,
+):
+  | { readonly requestId: string; readonly payload?: string; readonly digest?: string; readonly words?: string }
+  | undefined {
+  const words = attempt.words === undefined ? {} : { words: attempt.words };
+  if (attempt.withFiles !== true) return { requestId: attempt.requestId, payload: attempt.payload, ...words };
+  return attempt.digest === undefined ? undefined : { requestId: attempt.requestId, digest: attempt.digest, ...words };
 }
 
 /**
  * The attempt a submit of `draft` is. A resubmit of the same draft (the body is the same) is the held attempt, id and all;
  * a draft that changed is a genuinely new start and gets a fresh id. `held` is the last attempt that has not succeeded.
  */
-export function startAttemptFor(draft: NewFerretDraft, held?: StartAttempt): StartAttempt {
-  const payload = JSON.stringify(buildStartBody(draft));
-  return held !== undefined && held.payload === payload ? held : { requestId: crypto.randomUUID(), payload };
+export function startAttemptFor(
+  draft: NewFerretDraft,
+  held?: StartAttempt,
+  files: readonly InitialAttachment[] = [],
+): StartAttempt {
+  const payload = JSON.stringify(buildStartBody(draft, files));
+  if (held !== undefined && held.payload === payload) return held;
+  return { requestId: crypto.randomUUID(), payload, ...(files.length === 0 ? {} : { withFiles: true as const }) };
 }
 
 /** Whether the daemon answered that this attempt's ferret failed at its start and is stopped, so its id can never start one. */
@@ -173,7 +242,7 @@ const sha256Hex = async (text: string): Promise<string | undefined> => {
 
 /** The daemon's record of the start that carried this attempt, or `undefined` when it knows none (or did not answer). */
 async function recordOfAttempt(client: FerretsClient, attempt: StartAttempt): Promise<unknown> {
-  const digest = await sha256Hex(attempt.payload).catch(() => undefined);
+  const digest = attempt.digest ?? (await sha256Hex(attempt.payload).catch(() => undefined));
   if (digest === undefined) return undefined;
   return await client
     .call('GET /v1/ferrets/by-request/:requestId', {
@@ -188,6 +257,12 @@ const UpSchema = z.object({
   id: z.string().min(1),
   state: z.string().refine(at => at !== 'starting' && at !== 'stopped'),
 });
+
+/** The ferret this attempt started, in ANY state (also one still starting). A question only: it never starts one. */
+export async function knownByAttempt(client: FerretsClient, attempt: StartAttempt): Promise<string | undefined> {
+  const known = z.object({ id: z.string().min(1) }).safeParse(await recordOfAttempt(client, attempt));
+  return known.success ? known.data.id : undefined;
+}
 
 /** The ferret this attempt started, once it is up. A question only: it never starts one. */
 export async function startedByAttempt(client: FerretsClient, attempt: StartAttempt): Promise<string | undefined> {
@@ -208,8 +283,9 @@ export async function startFerret(
   client: FerretsClient,
   draft: NewFerretDraft,
   attempt: StartAttempt | string = crypto.randomUUID(),
+  files: readonly InitialAttachment[] = [],
 ): Promise<StartedFerret> {
-  const payload = typeof attempt === 'string' ? JSON.stringify(buildStartBody(draft)) : attempt.payload;
+  const payload = typeof attempt === 'string' ? JSON.stringify(buildStartBody(draft, files)) : attempt.payload;
   const requestId = typeof attempt === 'string' ? attempt : attempt.requestId;
   // One body snapshot for both POSTs and the digest: the bytes the daemon hashes are the bytes sent.
   const init = { body: JSON.parse(payload) as unknown, headers: { 'x-fy-request-id': requestId } };
