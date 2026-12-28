@@ -14,8 +14,10 @@ const QUESTION = 'Your turn is over and nothing of yours is running';
 /** How long the command runs that a helper told `BG_GO` leaves behind: well over the 5 s after which an idle helper is asked. */
 export const BACKGROUND_SECONDS = 20;
 
-/** What a helper does when the question reaches it: answer in words, say done, or answer only once the test lets it. */
-export type Mode = 'plain' | 'done' | 'hold';
+/** What a helper does when the question reaches it: answer in words, say done, answer only once the test lets it, or ask its lead. */
+export type Mode = 'plain' | 'done' | 'hold' | 'asks';
+/** The last words of a helper that needs its lead. */
+export const NEEDS_LEAD = 'Which colour does the gate get, green or blue?';
 export type { Reply };
 
 /** One request of a ferret to the model: whose it is (the tag in its first prompt), what kind, and the newest message. */
@@ -69,6 +71,7 @@ export class ScriptedModel {
     await Bun.sleep(1_000);
     if (kind === 'question' && mode === 'hold') await this.#held.promise;
     if (kind === 'question' && mode === 'done') return { run: 'fy signal done "x"' };
+    if (kind === 'question' && mode === 'asks') return { say: NEEDS_LEAD };
     if (kind === 'first' && prompt.includes('BG_GO'))
       return { run: `sleep ${String(BACKGROUND_SECONDS)}`, background: true };
     return { say: `answer ${String(n)} of ${tag}` };
