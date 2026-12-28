@@ -564,7 +564,9 @@ describe('asks controller show — an item the board lists do not hold', () => {
       }
       override readItem(sessionId: string, id: string) {
         this.read.push(sessionId);
-        return id === 'A6' ? Promise.resolve(item as never) : Promise.reject(new Error('no such item'));
+        return id === 'A6'
+          ? Promise.resolve(item as never)
+          : Promise.reject(Object.assign(new Error('not found'), { status: 404 }));
       }
     }
     const gateway = new ReadsById(snapshot([]));
@@ -578,6 +580,27 @@ describe('asks controller show — an item the board lists do not hold', () => {
     // Assert
     should(JSON.parse(out.messages[0] ?? '')).deepEqual(item);
     should((missing as Error).message).match(/^no agenda item \^?A7 in /u);
+  });
+
+  it('says "no agenda item" only for a 404: a busy daemon is an error as it is, also for an item the list holds', async () => {
+    // Arrange: A12 is open and in the list; the daemon answers 503 to the read by number
+    const listedItem = { ...humanItem('A12', 'pick a relay'), projection: 'header' } as never;
+    class Busy extends RecordingAgendaGateway {
+      override readItem(): Promise<never> {
+        return Promise.reject(Object.assign(new Error('daemon is busy'), { status: 503 }));
+      }
+    }
+    const gateway = new Busy(snapshot([listedItem]));
+    const controller = new AsksController(gateway, new CapturingOutput(), SESSION);
+    const nowhere = new AsksController(new Busy(snapshot([])), new CapturingOutput(), SESSION);
+
+    // Act
+    const busy = await nowhere.show('A12', {}).catch((error: unknown) => error);
+    const inList = await controller.show('A12', {}).catch((error: unknown) => error);
+
+    // Assert
+    should((busy as Error).message).equal('daemon is busy');
+    should((inList as Error).message).equal('daemon is busy');
   });
 });
 
