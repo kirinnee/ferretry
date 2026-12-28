@@ -104,6 +104,8 @@ describe('a pull request reference', () => {
     expect(revalidateReference(lines, {})).toBeNull();
     expect(referenceTitle(whole)).toBe('Open pull request octo/demo#7');
     expect(referenceTitle(lines)).toBe('Open pull request octo/demo#7 at src/a.ts');
-    expect(proofTokenOf(whole)).toBeUndefined();
+    // Its proof is asked with the whole place, so a press opens the file and the lines too.
+    expect(proofTokenOf(whole)).toEqual({ kind: 'pull', key: 'octo/demo#7' });
+    expect(proofTokenOf(lines)).toEqual({ kind: 'pull', key: 'octo/demo#7:src/a.ts:3' });
   });
 });
