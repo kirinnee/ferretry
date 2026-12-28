@@ -72,6 +72,8 @@ export const workWorld = (
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
     /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. `false`: Loops is off. Absent: nobody says. */
     readonly roundsInUse?: boolean;
+    /** Loops is on: a loop could be started on the task later. */
+    readonly loopsOn?: boolean;
     /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
     readonly repository?: string | null;
     /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
@@ -236,10 +238,11 @@ export const workWorld = (
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
-    ...(options.roundsInUse !== undefined
+    ...(options.roundsInUse !== undefined || options.loopsOn !== undefined
       ? {
           rounds: {
             inUse: () => options.roundsInUse === true,
+            readable: () => options.loopsOn === true,
             repositoryOf: async () => options.repository ?? (options.repository === null ? null : 'pebble/garden'),
           },
         }

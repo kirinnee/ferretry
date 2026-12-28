@@ -173,6 +173,28 @@ describe('what keeps the plan and the yes as they were', () => {
       should((await write(askedBy, { topics: own }, 'Delete the old accounts'))[0]).equal('waiting-owner');
   });
 
+  it('should ask the owner when what they wrote beside their press cannot be read: not knowing is not "nothing"', async () => {
+    const beside = async () => {
+      throw new Error('Asks is down');
+    };
+    const world = workWorld([atSpec(tiny())], { beside });
+    const { approval } = await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
+    should(approval.state).equal('waiting-owner');
+    should(approval.approver).equal('owner');
+    should(world.raised.approvals).have.length(1);
+    const money = workWorld([atSpec(tiny())], { beside: async () => 'and raise the price to 6 dollars' });
+    should((await money.spec.write(F1, { markdown: THREE_LINES }, LEAD)).approval.state).equal('waiting-owner');
+  });
+
+  it('should show the owner the next version of a plan they asked to change, however small it is', async () => {
+    const world = workWorld([atSpec(tiny())]);
+    const first = `${THREE_LINES}\n## Decisions\n- the word is blue (new)\n`;
+    should((await world.spec.write(F1, { markdown: first }, LEAD)).approval.state).equal('waiting-owner');
+    await world.spec.change(F1, { version: 1, text: 'leave the colour as it is' }, { kind: 'owner' }, 'r-change');
+    should((await world.spec.write(F1, { markdown: THREE_LINES }, LEAD)).approval.state).equal('waiting-owner');
+    should(world.raised.approvals).have.length(2);
+  });
+
   it('should ask the owner about what is never tiny, also when the triage calls it tiny', async () => {
     const { answer, world } = await asked(tiny(), undefined, { title: 'Delete the old accounts' });
     should(answer.approval.state).equal('waiting-owner');

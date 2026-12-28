@@ -315,18 +315,6 @@ describe('WorkController.triage', () => {
     await should(work.triage('F7', { ...FLAGS, topic: 'Shop engine' })).be.rejectedWith(/--topic: "Shop engine"/);
   });
 
-  it('should refuse an old word for a loop with one sentence, before anything is read or sent', async () => {
-    const { gateway, output, work } = controller();
-
-    const said = await refusal(work.triage('F7', { ...FLAGS, file: 'no-such-file.yaml', loopGiven: true }));
-
-    should(said).equal(
-      'A task knows no loop any more, and nothing was triaged. Run the same command without --loop, --loop-why and --loop-said. For a loop: `fy round start F7 --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>`',
-    );
-    should(gateway.triages).be.empty();
-    should(output.lines).be.empty();
-  });
-
   it('should send a name with the triage, from flags and from a file, and none when it is empty', async () => {
     const { gateway, work } = controller({ 't.yaml': JSON.stringify({ triage: triage() }) });
 

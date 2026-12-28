@@ -2,7 +2,7 @@
 
 A make task's rounds (`fy round start`) end in one of three ways each time the judge reads a round: the work **passes**, the loop goes on with **another fix round**, or it **stops**. This page owns the rule that decides the last two when the work is not yet ready. The rule is pure code in `packages/plugins/loops/contract/round/breaker.ts`; the runner (`daemon/lib/rounds/runner.ts`) only applies it.
 
-A loop starts when somebody starts one, with `fy round start` ([the rounds instructions](../packages/plugins/rounds/instructions/loops.md)). The triage of a task asks nothing about a loop, and no task is "decided" for or against one.
+A loop starts when somebody starts one, with `fy round start` ([the rounds instructions](../packages/plugins/rounds/instructions/loops.md)). The triage of a task asks nothing about a loop, and no task is "decided" for or against one. One old word stands: where the owner said "no loop" for a task in their own words (an earlier build kept them in `state/board/loops.json`), `fy round start` refuses a ferret, and only the owner starts one there.
 
 ## The breaker
 

@@ -5,6 +5,7 @@ import { Course, RoundRoles } from '../../../contract/index.ts';
 import { LOOPS } from '../../../contract/loops-file.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
+import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import { as, boot, makeTask } from './harness.ts';
 
 /** Tasks are just tasks (the owner, 25 Dec 2026), over the real Board half with Loops ON: only a loop that really runs holds one back. */
@@ -37,7 +38,12 @@ const loopsOn = (running: () => boolean) =>
 const world = async (running: () => boolean = () => false, title = 'Paint the fence green', loops = true) => {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1') });
-  const base = await boot({ realFerrets: { plugins: (loops ? [loopsOn(running)] : []) as never, fakes: { ferrets } } });
+  const base = await boot({
+    store: new StubAsksV2Store(),
+    through: withAgendas,
+    // No git in its folder: what was changed cannot be read, and the owner is asked all the same.
+    spawn: () => ({ stdout: '', stderr: 'fatal: not a git repository', exitCode: 128, signal: null }),
+    realFerrets: { plugins: (loops ? [loopsOn(running)] : []) as never, fakes: { ferrets } } });
   const made = await makeTask(base.host, { title });
   const post = async (path: string, body: object) =>
     await base.host.request('POST', `/v1/board/tasks/${made.id}/${path}`, { body, headers: as('ferret:f1') });
@@ -131,8 +137,6 @@ for (const loops of [true, false])
         const w = await world(() => false, 'Change the paint price', loops);
         if (row !== undefined) w.kept(row);
         await w.atWork();
-        // Git is asked once more when it did not answer the first time.
-        for (let tries = 0; tries < 2 && (await w.built()).status === 503; tries += 1);
         expect((await w.built()).status, JSON.stringify(row)).toBe(409);
         expect(await w.stage()).toBe('work');
         expect(w.items(), JSON.stringify(row)).toHaveLength(1);

@@ -233,7 +233,6 @@ export default implementCli(manifest, {
             perf: list(invocation, 'perf'),
             perfMode: text(invocation, 'perfMode'),
             title: text(invocation, 'title'),
-            loopGiven: ['loop', 'loopWhy', 'loopSaid'].some(old => text(invocation, old) !== undefined),
             lessRisk: text(invocation, 'lessRisk'),
             topic: text(invocation, 'topic'),
           });

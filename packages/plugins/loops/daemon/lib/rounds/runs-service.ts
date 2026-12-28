@@ -80,6 +80,7 @@ export class RunsService {
       );
     if (facts.stage !== 'work')
       throw new ApiError(422, `${task} is in ${facts.stage ?? 'no stage'}: rounds run in the work stage`, 'invalid');
+    if (caller.kind === 'ferret') await this.requireNotForbidden(task);
     const config = {
       folder: parsed.folder,
       runtimes: parsed.runtimes,
@@ -113,6 +114,20 @@ export class RunsService {
     if (row === undefined) throw new ApiError(500, `${task}'s run was not stored`, 'internal');
     this.deps.kick();
     return row;
+  }
+
+  /** The owner said "no loop" for this task in their own words: rounds cost money, so no ferret starts them against that word. Rounds that run already are left alone. */
+  private async requireNotForbidden(task: string): Promise<void> {
+    if ((await this.deps.runs.get(task))?.state === 'active') return;
+    const words = await this.deps.board.ownerSaidNoLoop(task).catch((error: unknown) => {
+      throw new ApiError(503, `the Board could not be read: ${String(error)}`, 'unavailable');
+    });
+    if (words === undefined) return;
+    throw new ApiError(
+      422,
+      `the owner said no loop for ${task}${words === '' ? '' : ` (their words: "${words}")`}, so no rounds start: build it, run its checks and report. Only the owner starts one here`,
+      'invalid',
+    );
   }
 
   /**

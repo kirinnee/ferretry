@@ -89,8 +89,6 @@ export interface TriageFlags {
   readonly perfMode?: string | undefined;
   /** A name for the task; the Board takes it only while the title is still cut from the wish. */
   readonly title?: string | undefined;
-  /** `--loop`, `--loop-why` or `--loop-said`, which a triage no longer takes. */
-  readonly loopGiven?: boolean | undefined;
   /** Why it risks less than the triage of the wish it came out of said. */
   readonly lessRisk?: string | undefined;
   /** The topic the task is put on: `T12`. */
@@ -304,10 +302,6 @@ export class WorkController {
 
   async triage(idText: string, flags: TriageFlags): Promise<void> {
     const ref = requireTaskRef(idText);
-    if (flags.loopGiven === true)
-      refuse(
-        `A task knows no loop any more, and nothing was triaged. Run the same command without --loop, --loop-why and --loop-said. For a loop: \`${this.deps.binary} round start ${ref.id} --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>\``,
-      );
     // An empty --title is none: a triage is never refused for want of a name.
     const title = (flags.title ?? '').trim();
     const long = taskTitleIssue(title);

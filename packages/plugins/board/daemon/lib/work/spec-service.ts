@@ -217,6 +217,8 @@ export interface SpecEffects {
 export interface SpecRounds {
   /** Whether rounds are in use (Loops is on). Then a make spec the rounds cannot read is refused when it is written, before it is stored or shown to the owner. */
   inUse(): boolean;
+  /** Whether a loop could be started on the task later (Loops is on). Then the plan is put in the form a loop reads, so the owner is not asked twice about the same plan; one that cannot be put in it is taken as it was written. */
+  readable?(): boolean;
   /** The GitHub repository (`owner/name`) the project's folder names, `null` when the project names none (or the task has no project). */
   repositoryOf(project: BoardProjectId | undefined): Promise<string | null>;
 }
@@ -297,12 +299,19 @@ const nodeOf = (root: Task, task: Task): TreeNode => ({
 
 /** The task's note when the Board put the plan in the form: what it did, so the lead knows what the owner is asked to approve. */
 const roundsNote = (changes: readonly string[], after = ''): string =>
-  [changes.length === 0 ? '' : `the board put the spec in the form the rounds read: ${changes.join('; ')}.`, after]
+  [changes.length === 0 ? '' : `the Board put the plan in order: ${changes.join('; ')}.`, after]
     .filter(part => part !== '')
     .join(' ');
 
 /** Why the plan of a ferret's own idea comes to the owner where topics are off: there is no topic whose word it could be. */
 const AGENT_PLAN_ASKS = 'a ferret’s own idea: its plan comes to the owner';
+
+/** How the note of the owner's "Change it" begins; the version follows. */
+const CHANGE_ASKED = 'the owner asked for changes to spec version ';
+
+/** The owner was shown a plan of this task and asked for another: the next one is shown to them, however small the task is. */
+const askedToChange = (task: Task): boolean =>
+  task.history.some(event => event.type === 'note' && event.text.startsWith(CHANGE_ASKED));
 
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
@@ -658,7 +667,7 @@ export class SpecService {
         held,
         {
           type: 'note',
-          text: `the owner asked for changes to spec version ${String(request.version)}${words}`.slice(0, 2000),
+          text: `${CHANGE_ASKED}${String(request.version)}${words}`.slice(0, 2000),
         },
         context,
       );
@@ -972,6 +981,7 @@ export class SpecService {
     markdown: string,
   ): Promise<{ readonly markdown: string; readonly changes: readonly string[]; readonly after: string }> {
     const rounds = this.effects.rounds;
+    if (rounds?.inUse() !== true && rounds?.readable?.() === true) return this.inOrder(work, markdown);
     if (rounds?.inUse() !== true || work.kind !== 'make' || work.triage?.quick === true)
       return { markdown, changes: [], after: '' };
     if (asksMergedGreen(markdown)) {
@@ -986,6 +996,14 @@ export class SpecService {
     const ready = readyForRounds(markdown, { repository });
     if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
     return { markdown: ready.markdown, changes: ready.changes, after: ready.after ?? '' };
+  }
+
+  /** The plan of a `make` task put in order for a loop somebody may start later: form alone, no refusal, and no word about a loop. */
+  private inOrder(work: WorkBlock, markdown: string) {
+    const asWritten = { markdown, changes: [], after: '' };
+    if (work.kind !== 'make' || work.triage?.quick === true || asksMergedGreen(markdown)) return asWritten;
+    const ready = readyForRounds(markdown);
+    return ready.refusal === undefined ? { ...asWritten, markdown: ready.markdown, changes: ready.changes } : asWritten;
   }
 
   /** His press on an item of the ferret that writes this plan, looked for only where one can count. */
@@ -1140,7 +1158,8 @@ export class SpecService {
           work.kind === 'make' &&
           idea === 'owner' &&
           tinyAndClear(work.triage) &&
-          neverTiny(await withBeside(task, this.ports)) === undefined &&
+          !askedToChange(task) &&
+          (await this.staysTiny(task)) &&
           (await this.wholeMayGo(task)),
       },
       markdown,
@@ -1166,6 +1185,15 @@ export class SpecService {
       autonomy: word,
       design: unsettled.item,
     };
+  }
+
+  /** Whether neither the task nor what the owner wrote beside their press speaks of one of the four. Words that cannot be read are not "no words": then they are asked. */
+  private async staysTiny(task: Task): Promise<boolean> {
+    try {
+      return neverTiny({ ...task, beside: await this.ports.beside?.(task) }) === undefined;
+    } catch {
+      return false;
+    }
   }
 
   /**

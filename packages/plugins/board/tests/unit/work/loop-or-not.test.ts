@@ -9,6 +9,7 @@ import {
   standingKey,
   unreviewedDoneWords,
 } from '../../../daemon/lib/work/review-gate.ts';
+import { WorkOutcomes } from '../../../daemon/lib/work/work-outcomes.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { reviewStandingOf } from '../../../daemon/lib/work/review-marks.ts';
@@ -82,6 +83,26 @@ describe('an answer an older build kept', () => {
     should(await loops.withoutLoop('F14' as TaskId)).be.false();
     loops.mode = 'unreadable';
     should(await loops.withoutLoop(F12)).be.false();
+  });
+});
+
+describe('the owner’s own "no loop", as the loops plugin reads it', () => {
+  it('should answer their words, and nothing for a ferret’s no, a yes, no row or a file that cannot be read, whatever the switch says', async () => {
+    for (const mode of ['on', 'off'] as const) {
+      const loops = new MemoryLoopDecisions(mode);
+      const { words: _none, ...wordless } = ownerSaid('no') as { words: string } & LoopDecision;
+      loops.rows.set('F12', ownerSaid('no'));
+      loops.rows.set('F13', ferretSaid('no'));
+      loops.rows.set('F14', ownerSaid('yes'));
+      loops.rows.set('F15', wordless);
+      const world = workWorld([], { loops });
+      const port = new WorkOutcomes(world.workPorts, world.board).port(async work => ({ ok: true, value: await work() }));
+      should(await port.ownerSaidNoLoop(F12)).equal('no loop for this');
+      should(await port.ownerSaidNoLoop('F15' as TaskId)).equal('');
+      for (const id of ['F13', 'F14', 'F16']) should(await port.ownerSaidNoLoop(id as TaskId)).be.undefined();
+      loops.mode = 'unreadable';
+      should(await port.ownerSaidNoLoop(F12)).be.undefined();
+    }
   });
 });
 

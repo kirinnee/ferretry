@@ -263,7 +263,13 @@ async function aTaskNamesNoLoop(fy: RealDaemon['fy'], parent: string, scratch: s
   const template = await fy('fx-lead', ['task', 'spec', '--template', 'make']);
   const file = join(scratch, 'corner.md');
   // Nothing new is decided in it: a new decision is the owner's to say yes to, and the plan would wait for that.
-  const formed: Readonly<Record<string, string>> = { ...FORMED, '## Decisions': '- as it was [rule]' };
+  const formed: Readonly<Record<string, string>> = {
+    ...FORMED,
+    // Written the way a ferret writes it, with no goal named: the Board puts it in order.
+    '## Done when': '- the corner is round',
+    '## Built check': '- run: bun test',
+    '## Decisions': '- as it was [rule]',
+  };
   await writeFile(
     file,
     template.out
@@ -275,6 +281,12 @@ async function aTaskNamesNoLoop(fy: RealDaemon['fy'], parent: string, scratch: s
   expect(taken.code, taken.err + taken.out).toBe(0);
   expect(taken.out).toContain('approved (it needed no yes) — the task is at work');
   expect(taken.out).not.toMatch(LOOP_WORDS);
+  // Somebody wants a loop after all: it reads the very plan that was taken, so nobody is asked for a second yes. Only the folder is wrong here, on purpose: no ferret is started.
+  const roles = ['--builder', 'build', '--reviewer', 'check'];
+  const start = await fy('fx-lead', ['round', 'start', id, '--folder', scratch, ...roles]);
+  expect(start.code).not.toBe(0);
+  expect(start.err).toContain("'s work folder or inside it");
+  expect(start.err).not.toMatch(/Done when|Built check|proves|spec/u);
 }
 
 /** The words of a loop, a round or a second look, as a ferret or the owner would read them. */
@@ -347,6 +359,13 @@ export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promis
   // A small one: no answer is asked for.
   const small = await wish('Kitchen clock', 'Make the kitchen clock green.');
   clean('triage', await lead('task', 'triage', small, ...sized('small', 'low')));
+  // An old word, typed from memory: refused with the whole new line, and the task is as it was.
+  const before = await daemon.fy('owner', ['task', 'show', small, '--json']);
+  const old = await lead('task', 'triage', small, ...sized('large', 'high'), '--loop', 'yes', '--loop-why', 'it hurts');
+  expect(old.code).toBe(2);
+  expect(old.err).toContain(`Type: fy task triage ${small} --kind make --size large --risk high`);
+  expect((await lead('task', 'loop', small, 'yes', '--why', 'it hurts')).code).toBe(2);
+  expect((await daemon.fy('owner', ['task', 'show', small, '--json'])).out).toBe(before.out);
   await planned(small, 'Kitchen clock');
   clean('the task', await daemon.fy('owner', ['task', 'show', small]));
 
