@@ -31,7 +31,7 @@ const TYPED: readonly (readonly [readonly string[], string])[] = [
   [['logins', '--json'], 'fy login ls --json'],
   [['credential', 'signin', 'work'], 'fy login signin work'],
   [['fleet', 'recommend', 'mend the gate'], "fy recommend 'mend the gate'"],
-  [['fleet', 'health'], 'fy recommend'],
+  [['fleet', 'health'], 'fy runtime ls'],
   [['harness', 'status', '--json'], 'fy harness claude-code status --json'],
   [['harness', 'update', 'claude', '--to', 'verified'], 'fy harness claude-code update --to verified'],
   [['harness', 'update', 'codex'], 'fy harness codex update'],

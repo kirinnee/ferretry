@@ -16,7 +16,11 @@ export const GONE_NAMES: readonly GoneWord[] = [
   { words: ['logins'], now: ['login', 'ls'] },
   { words: ['credential'], now: ['login'] },
   { words: ['fleet', 'recommend'], now: ['recommend'] },
-  { words: ['fleet'], command: typed => `${typed.binary} recommend` },
+  {
+    words: ['fleet'],
+    why: 'The runtimes are under fy runtime ls, the logins under fy login ls, and which to start a ferret on under fy recommend.',
+    command: typed => `${typed.binary} runtime ls`,
+  },
   // One harness at a time now. No placeholder in a command: a shell reads `<`, `|` and `>` as orders.
   {
     words: ['harness', 'status'],
