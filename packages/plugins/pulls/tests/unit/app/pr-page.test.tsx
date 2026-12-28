@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { diffView } from '@ferretry/app/ui';
 import { PullPageAnswerSchema, type PullPageAnswer } from '../../../contract/index.ts';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { PullPageView } from '../../../app/features/pr-page/pr-page.tsx';
@@ -101,6 +102,34 @@ const shown = async (mounted: Awaited<ReturnType<typeof mount>>, selector = '[da
   await settleUntil(() => mounted.container.querySelector(selector) !== null, selector, interact);
 
 describe('PullPageView', () => {
+  it('takes the room there is for two halves of a diff, and keeps the width of a line one reads for everything else', async () => {
+    const wide = async (tab: 'conversation' | 'files' | 'ci'): Promise<number> => {
+      const mounted = await mount(
+        <RouterProvider>
+          <PullPageView
+            address={ADDRESS}
+            client={clientOf(page())}
+            daemon="workstation"
+            onNavigate={() => undefined}
+            tab={tab}
+          />
+        </RouterProvider>,
+      );
+      await shown(mounted);
+      const found = mounted.container.querySelectorAll('[class*="max-w-[1600px]"]').length;
+      await mounted.unmount();
+      return found;
+    };
+    diffView.forget();
+    // The page and the line over it, which stay as wide as each other.
+    expect(await wide('files')).toBe(2);
+    expect(await wide('conversation')).toBe(0);
+    expect(await wide('ci')).toBe(0);
+    diffView.set({ split: false });
+    expect(await wide('files'), 'Unified').toBe(0);
+    diffView.forget();
+  });
+
   it('asks for the one PR by project, owner~name and number', async () => {
     const calls: unknown[] = [];
     const mounted = await mount(view(clientOf(page(), calls)));

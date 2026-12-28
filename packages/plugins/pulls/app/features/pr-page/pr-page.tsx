@@ -1,5 +1,5 @@
 import { type DaemonFerretScope, LinkPlaceProvider, useRead } from '@ferretry/app';
-import { ExternalLink, Loading, UnderlineTabs } from '@ferretry/app/ui';
+import { ExternalLink, Loading, UnderlineTabs, useDiffView } from '@ferretry/app/ui';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { budgetSentence, PullsChanged, type PullPage } from '../../../contract/index.ts';
 import { CiTab as CiRunsTab } from '../ci-run/ci-runs-list.tsx';
@@ -19,7 +19,7 @@ import { PullHeader, PullHeaderCompact } from './header.tsx';
 import { MergeBar } from '../merge/merge-bar.tsx';
 import { canOfferMerge } from '../merge/merge-model.ts';
 import { findPlace, placeKey } from './place.ts';
-import { PageBar, SideBar } from './way-back.tsx';
+import { PageBar, pageWidth, SideBar } from './way-back.tsx';
 
 export type PullTab = 'conversation' | 'files' | 'ci';
 type TabId = PullTab;
@@ -248,6 +248,9 @@ export function PullPageView({
 }) {
   const { reading, refresh, changes } = useReading(client, address);
   const page = reading.status === 'ready' ? reading.page : reading.status === 'paused' ? reading.page : undefined;
+  // Two halves of a diff take the room there is; everything else on this page is words, and keeps the width one reads.
+  const { split } = useDiffView();
+  const wide = tab === 'files' && split;
   // The foot of the sheet (beside a chat): the dock puts "In the message box" there, outside what scrolls.
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   const frame = (node: ReactNode) =>
@@ -280,12 +283,12 @@ export function PullPageView({
         data-pull-side={side === undefined ? undefined : ''}
       >
         {side === undefined && (
-          <PageBar daemon={daemon} onNavigate={onNavigate} project={address.project}>
+          <PageBar daemon={daemon} onNavigate={onNavigate} project={address.project} wide={wide}>
             {again}
           </PageBar>
         )}
         <div
-          className={`mx-auto w-full min-w-0 ${side === undefined ? 'grid max-w-4xl content-start gap-panel' : page === undefined ? 'grid content-start gap-xs' : 'flex flex-col gap-xs'}${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
+          className={`mx-auto w-full min-w-0 ${side === undefined ? `grid ${pageWidth(wide)} content-start gap-panel` : page === undefined ? 'grid content-start gap-xs' : 'flex flex-col gap-xs'}${reading.status === 'loading' ? ' min-h-[calc(100%-3rem)] grid-rows-[auto_1fr]' : ''}`}
         >
           {side !== undefined && page === undefined && (
             <div className="grid gap-xs">

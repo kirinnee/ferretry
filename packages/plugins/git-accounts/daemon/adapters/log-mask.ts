@@ -14,7 +14,7 @@
  *
  * Every other line stays as it was.
  */
-import { type EchoMask, maskText } from '@ferretry/core-vault/contract';
+import { type EchoMask, maskText, windowOverlap } from '@ferretry/core-vault/contract';
 
 export interface MaskLimits {
   /** How much of the collapsed stream one check reads. */
@@ -33,14 +33,6 @@ export const MASK_LIMITS: MaskLimits = {
   budgetMs: 15_000,
   now: () => performance.now(),
 };
-
-/**
- * The overlap: at least this much, and this many times the longest credential. KNOWN LIMIT: a form can be longer than that
- * (a numeric entity or \u{...} escape takes any number of leading zeros), so a deliberately inflated encoding of the
- * user's own token, longer than the overlap and straddling a window edge (about 8 KB of such padding), is not found.
- */
-const MIN_OVERLAP = 4096;
-const OVERLAP_PER_CHAR = 16;
 
 /** The collapsed stream, where each line's text sits in it, and which line every character belongs to. */
 interface Stream {
@@ -79,8 +71,7 @@ export function maskLog(text: string, around: EchoMask, limits: MaskLimits = MAS
   const stream = streamOf(lines);
   const length = stream.scan.length;
   if (length === 0 || around.sent.length === 0) return text;
-  const longest = Math.max(...around.sent.map(sent => sent.literal.length));
-  const overlap = Math.max(MIN_OVERLAP, OVERLAP_PER_CHAR * longest);
+  const overlap = windowOverlap(around);
   const replaced = new Uint8Array(lines.length);
   /** Every line a stretch of the stream touches. */
   const replaceSpan = (from: number, to: number): void => {

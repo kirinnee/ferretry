@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
+import { diffView } from '@ferretry/app/ui';
 import { WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
 import { readFilesTabState, resetFilesTabStates } from '../../../../app/features/files/files-tab-model.ts';
@@ -268,7 +269,7 @@ describe('the Files tab', () => {
       await settle();
       await click(view.container, 'Show git diff for a.ts');
       await settle();
-      expect(view.container.querySelectorAll('.kt-fs-diff-line').length).toBeGreaterThan(0);
+      expect(view.container.querySelectorAll('[data-diff-line]').length).toBeGreaterThan(0);
 
       await click(view.container, 'Close a.ts');
       await settle();
@@ -526,19 +527,88 @@ describe('the Files tab', () => {
     }
   });
 
-  it('reports what git said about a diff it cannot show as text', async () => {
-    fixture.changes = { repo: true, changes: [], truncated: true };
-    fixture.listings = { '': { entries: [{ name: 'logo.png', type: 'file' }] } };
+  it('draws a changed picture and Markdown file, before and after, by the one choice every diff shares', async () => {
+    const svg = (width: number): string => btoa(`<svg width="${String(width)}" height="9"/>`);
+    const observer = globalThis.IntersectionObserver;
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+    diffView.forget();
+    fixture.changes = { repo: true, changes: [] };
+    fixture.listings = {
+      '': { entries: ['logo.png', 'guide.md', 'new.md'].map(name => ({ name, type: 'file' as const })) },
+    };
     fixture.diffs = {
       'logo.png': 'diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ',
+      'guide.md': '--- a/guide.md\n+++ b/guide.md\n@@ -1 +1 @@\n-# Old words\n+# New words',
+      'new.md': '--- /dev/null\n+++ b/new.md\n@@ -0,0 +1 @@\n+# Only now',
+    };
+    override = url => {
+      const asks = new URL(url, 'https://files.example.test').searchParams;
+      if (!url.includes('/fs/file')) return answer(url);
+      const path = asks.get('path') ?? '';
+      const head = asks.get('rev') === 'head';
+      if (path === 'new.md' && head) throw new DaemonCallError(404, 'not_found', 'not in HEAD: new.md');
+      if (asks.get('format') === 'base64') return { path, size: 9, base64: svg(head ? 10 : 20) };
+      return { path, size: 9, content: head ? '# Old words' : '# New words' };
+    };
+    const view = await open(<FilesTab scope={scope} />);
+    const root = view.container;
+    const choose = async (name: string): Promise<void> => {
+      await interact(() => must(root.querySelector<HTMLElement>(`[data-segment="${name}"]`), name).click());
+      await settle();
+    };
+    const openDiff = async (name: string): Promise<void> => {
+      await click(root, `Open file ${name}`);
+      await settle();
+      await click(root, `Show git diff for ${name}`);
+      await settle();
+    };
+    try {
+      await openDiff('logo.png');
+      expect(root.textContent).toContain('A picture has no lines to show. Choose Rendered to see it.');
+      expect(asked.filter(url => url.includes('rev=head'))).toEqual([]);
+      await choose('drawn');
+      expect(
+        [...root.querySelectorAll('[data-drawn-change] img')].map(
+          each => `${each.getAttribute('alt')} ${each.getAttribute('width')}`,
+        ),
+      ).toEqual(['Before: logo.png 10', 'After: logo.png 20']);
+      await click(root, 'Back to the file list');
+      await settle();
+
+      // The choice was kept: the next file is drawn at once.
+      await openDiff('guide.md');
+      const side = (name: string) => must(root.querySelector(`[data-drawn-side="${name}"]`), name);
+      expect(side('old').textContent).toContain('Old words');
+      expect(side('new').textContent).toContain('New words');
+      await choose('code');
+      expect(root.querySelector('[data-drawn-change]')).toBeNull();
+      expect(root.querySelectorAll('[data-diff-line]')).toHaveLength(2);
+      await choose('drawn');
+      await click(root, 'Back to the file list');
+      await settle();
+      await openDiff('new.md');
+      expect(side('old').textContent).toContain('This file is new.');
+      expect(side('new').textContent).toContain('New words');
+    } finally {
+      await view.unmount();
+      globalThis.IntersectionObserver = observer;
+      diffView.forget();
+    }
+  });
+
+  it('reports what git said about a diff it cannot show as text', async () => {
+    fixture.changes = { repo: true, changes: [], truncated: true };
+    fixture.listings = { '': { entries: [{ name: 'logo.bin', type: 'file' }] } };
+    fixture.diffs = {
+      'logo.bin': 'diff --git a/logo.bin b/logo.bin\nBinary files a/logo.bin and b/logo.bin differ',
       'empty.ts': 'diff --git a/empty.ts b/empty.ts\nindex 1111111..2222222 100644',
     };
     const view = await open(<FilesTab scope={scope} />);
     try {
       expect(view.container.textContent).toContain('Some change dots may be missing');
-      await click(view.container, 'Open file logo.png');
+      await click(view.container, 'Open file logo.bin');
       await settle();
-      await click(view.container, 'Show git diff for logo.png');
+      await click(view.container, 'Show git diff for logo.bin');
       await settle();
       expect(view.container.textContent).toContain('git reports this pair as binary');
 
@@ -658,7 +728,7 @@ describe('the Files tab', () => {
 
   it('shows a truncated diff’s own count rather than pretending it is complete', async () => {
     const hunk = ['diff --git a/big.ts b/big.ts', '@@ -1,9000 +1,9000 @@'];
-    for (let line = 0; line < 4_200; line += 1) hunk.push(`+line ${line}`);
+    for (let line = 0; line < 20_200; line += 1) hunk.push(`+line ${line}`);
     fixture.changes = { repo: true, changes: [] };
     fixture.listings = { '': { entries: [{ name: 'big.ts', type: 'file' }] } };
     fixture.diffs = { 'big.ts': hunk.join('\n') };
