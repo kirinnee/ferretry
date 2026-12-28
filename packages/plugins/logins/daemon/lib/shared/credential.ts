@@ -30,9 +30,18 @@ export function credentialOf(file: LoginFile): Credential {
   return { ...file, harness: harnessKind(file.harness) };
 }
 
+/** Why an address is refused on a login that is no sign-in Claude Code or Codex reads. */
+export const ADDRESS_REFUSED =
+  '"address" belongs only to a signed-in login of Claude Code or Codex: a login with variables names its address in one of them';
+
+/** Whether the login is a person's sign-in (a one-year token too) that its harness can send to another address. */
+export const takesAddress = (credential: Pick<Credential, 'store' | 'token'>): boolean =>
+  credential.store !== 'environment' || credential.token !== undefined;
+
 /** Every rule that spans two fields, as sentences naming the field; empty when the login is usable. */
 export function credentialIssues(credential: Credential): readonly string[] {
   const issues: string[] = [];
+  if (credential.address !== undefined && !takesAddress(credential)) issues.push(ADDRESS_REFUSED);
   if (credential.store !== 'environment') {
     for (const field of [
       'env',

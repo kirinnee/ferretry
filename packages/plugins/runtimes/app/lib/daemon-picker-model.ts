@@ -132,6 +132,7 @@ const accountPickerOption = (
   ...(account.modelCatalog === undefined ? {} : { modelCatalog: account.modelCatalog }),
   available: account.available,
   unavailableReason: account.unavailableReason,
+  ...(account.leftOut === undefined ? {} : { leftOut: account.leftOut }),
   // By LOGIN, never by the runtime's name: a row measures a login, two runtimes on one login share its quota, and a runtime that
   // happens to be named like some other login must not be shown that login's.
   quota: usage.find(row => row.agent === account.credentialId) ?? null,

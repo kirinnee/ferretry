@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { FleetManifestSchema } from '../lib/manifest.ts';
+import type { KitOnePair } from '../../contract/index.ts';
+import { FleetManifestSchema, type HarnessKind } from '../lib/manifest.ts';
 import {
   keptAsideName,
   keptAsideText,
@@ -32,6 +33,7 @@ import {
   type SettingsObject,
   serializeSettings,
 } from '../lib/settings.ts';
+import { type HomeLines, type HomePair, homeBesideLogin } from '../lib/account/one-pair.ts';
 import { AlreadyExistsError, type FleetDisk } from './fleet-disk.ts';
 import { FileMutationJournal, isMutationReservedName, STAGE_PREFIX } from './mutation-journal.ts';
 import type { ApplyLock, MutationJournal, SharedHistoryPooling } from './ports.ts';
@@ -164,6 +166,9 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/** How the record names a line of the settings file beside the `<key>.<member>` ones. */
+const HOME_LINE = 'settings:';
+
 const isPlainRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -172,6 +177,8 @@ interface ApplyState {
   /** Evidence of OUR writes, captured from private copies or planned bytes, never from a published directory listing. */
   readonly written: Map<string, Observed>;
   readonly skipped: SkippedDestination[];
+  /** The lines of a home that name a place or bring a key and are not the profile's, by settings file. */
+  readonly homeLines: Map<string, HomeLines>;
   /** Entries this apply left as found, per record: a record is ONE runtime's, so a name is never shared between two. */
   readonly declined: Map<string, Set<string>>;
   /** The `replaceKeys` members this apply wrote, per record, as `<key>.<member>` to the hash of the value. */
@@ -267,6 +274,8 @@ export class FileFleetProvisioner implements FleetProvisioner {
     private readonly say?: (sentence: string) => void,
     /** The time an aside file records as `keptAt`. */
     private readonly now: () => Date = () => new Date(),
+    /** What a harness says of the lines that name a place or bring a key, asked at the write. */
+    private readonly onePair: (harness: HarnessKind) => KitOnePair | undefined = () => undefined,
   ) {}
 
   async preview(plan: FleetApplyPlan): Promise<FleetApplyPreview> {
@@ -335,6 +344,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const prunedWrappers: string[] = [];
     const state: ApplyState = {
       skipped: [],
+      homeLines: new Map(),
       declined: new Map(),
       members: new Map(),
       records: new Map(),
@@ -383,6 +393,9 @@ export class FileFleetProvisioner implements FleetProvisioner {
     const residue = () => ({
       ...(backupResidue.length === 0 ? {} : { backupResidue }),
       ...(skipped.length === 0 ? {} : { skipped: [...skipped] }),
+      ...(state.homeLines.size === 0
+        ? {}
+        : { homeLines: [...state.homeLines].map(([file, lines]) => ({ path: file, ...lines })) }),
     });
 
     const committed = (sharedHistory: FleetApplyPreview['sharedHistory']): FleetApplyCommittedState => ({
@@ -698,6 +711,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
         priorMembers: operation.priorMembers ?? {},
         path: operation.path,
         ...(operation.record === undefined ? {} : { record: operation.record }),
+        ...(operation.onePair === undefined ? {} : { onePair: operation.onePair }),
         state,
       });
       await this.writeFileAtomically(operation.path, content, operation.mode);
@@ -1194,6 +1208,7 @@ export class FileFleetProvisioner implements FleetProvisioner {
       readonly priorMembers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
       readonly path: string;
       readonly record?: string;
+      readonly onePair?: HomePair;
       readonly state: ApplyState;
     },
   ): Promise<string> {
@@ -1210,8 +1225,13 @@ export class FileFleetProvisioner implements FleetProvisioner {
       );
     }
     const merged = mergeSettingsLayers(resolved);
-    if (options.replaceKeys.length === 0) return serializeSettings(merged, format);
     const previous = options.record === undefined ? NO_RECORD : await this.recordView(options.record, options.state);
+    if (options.onePair !== undefined) {
+      const planned = mergeSettingsLayers(existing === undefined ? resolved : resolved.slice(1));
+      const sources = { standing: existing ?? {}, planned, merged };
+      return serializeSettings(this.besideLogin(options.onePair, sources, previous, options), format);
+    }
+    if (options.replaceKeys.length === 0) return serializeSettings(merged, format);
     const written: Record<string, string> = {};
     const result: Record<string, unknown> = { ...merged };
     for (const key of options.replaceKeys) {
@@ -1271,6 +1291,35 @@ export class FileFleetProvisioner implements FleetProvisioner {
       options.state.members.set(options.record, { ...options.state.members.get(options.record), ...written });
     }
     return serializeSettings(result, format);
+  }
+
+  /** The home's settings without what does not count beside its login; what this apply wrote of such lines goes into the record. */
+  private besideLogin(
+    onePair: HomePair,
+    sources: Parameters<typeof homeBesideLogin>[2],
+    previous: RecordView,
+    { record, path: target, state }: { readonly record?: string; readonly path: string; readonly state: ApplyState },
+  ): SettingsObject {
+    const member = (name: string): string => `${HOME_LINE}${name}`;
+    const hash = (value: unknown): string => sha256Text(stableJson(value));
+    const pair = this.onePair(onePair.harness);
+    // Its plugin was there when the plan was made. Without it nobody can say which line would take a key away: nothing is written.
+    if (pair === undefined)
+      throw new Error(`the settings of ${onePair.harness} could not be checked against its login; try again`);
+    const home = homeBesideLogin(
+      pair,
+      onePair,
+      sources,
+      (name, value) => previous.members[member(name)] === hash(value),
+    );
+    if (record !== undefined) {
+      const written = Object.fromEntries(
+        Object.entries(home.planned).map(([name, value]) => [member(name), hash(value)]),
+      );
+      state.members.set(record, { ...state.members.get(record), ...written });
+    }
+    if (home.lines.takenOut.length + home.lines.kept.length > 0) state.homeLines.set(target, home.lines);
+    return home.settings;
   }
 
   /**

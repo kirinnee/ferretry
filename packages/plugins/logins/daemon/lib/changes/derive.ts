@@ -10,7 +10,13 @@
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { LOGIN_NAME, LoginFileSchema, type LoginChange, type LoginFile } from '../../../contract/index.ts';
-import { credentialIssues, credentialOf, type Credential } from '../shared/credential.ts';
+import {
+  ADDRESS_REFUSED,
+  credentialIssues,
+  credentialOf,
+  type Credential,
+  takesAddress,
+} from '../shared/credential.ts';
 import { isCredentialSafeUrl } from '../shared/environment.ts';
 import {
   credentialEnvironments,
@@ -509,6 +515,18 @@ export function deriveLoginChange(
             ? `Remove the label from login ${change.id}`
             : `Label login ${change.id} ${change.label}`,
         consequences: [],
+        orphanedSecrets: [],
+      };
+    }
+    case 'login.address': {
+      if (!takesAddress(credentialOf(file))) return refuse(ADDRESS_REFUSED);
+      return {
+        writes: [{ id: change.id, patch: { address: change.address ?? undefined } }],
+        summary:
+          change.address === null
+            ? `Send login ${change.id} to its maker again`
+            : `Send login ${change.id} to ${change.address}`,
+        consequences: ['Running ferrets go on as they started until they are restarted.'],
         orphanedSecrets: [],
       };
     }

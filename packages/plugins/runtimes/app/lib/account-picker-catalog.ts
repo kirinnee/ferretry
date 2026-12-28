@@ -25,6 +25,7 @@ import {
   type RuntimeView,
 } from '../../contract/index.ts';
 import { isSupportedHarnessKey, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
+import { leftOutSentence } from './beside-words.ts';
 import { notChosen } from './chosen-runtimes.ts';
 import { type RuntimeWords, runtimeWords } from '../../contract/index.ts';
 import type { RuntimesClient } from './client.ts';
@@ -72,6 +73,8 @@ export interface PickerAccount {
   };
   readonly available: boolean;
   readonly unavailableReason: string | null;
+  /** What of its profile is not used with its login, when something is not. */
+  readonly leftOut?: string;
 }
 
 export interface AccountPickerCatalog {
@@ -168,7 +171,13 @@ export const pickerAccount = (
   // A runtime on a harness Runtimes has no behaviour for is never offered to start on, whatever the daemon said.
   available: runtime.launch.available && (runtime.discovery !== undefined || isSupportedHarnessKey(runtime.harness)),
   unavailableReason: runtimeUnavailableReason(runtime),
+  ...leftOutOf(runtime),
 });
+
+function leftOutOf(runtime: RuntimeView): Pick<PickerAccount, 'leftOut'> {
+  const leftOut = leftOutSentence(runtime);
+  return leftOut === undefined ? {} : { leftOut };
+}
 
 /** All this page needs of the machine: which runtime is its default. */
 const MachineDefaultSchema = z.looseObject({ defaultRuntime: z.string().nullable() });

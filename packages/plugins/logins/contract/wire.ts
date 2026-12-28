@@ -22,7 +22,7 @@ import { HalfChoiceSchema, RestingHalfSchema } from './half-setup.ts';
 import { AddressedHalfSchema } from './resting-halves.ts';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
-import { copilotEnvIssues } from './copilot-provider.ts';
+import { baseUrlIssue, copilotEnvIssues } from './copilot-provider.ts';
 import { opencodeEnvIssues } from './opencode-provider.ts';
 import { LoginRenewalSchema } from './renewal-wire.ts';
 import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
@@ -109,6 +109,16 @@ export type LoginStatusReason = z.infer<typeof LoginStatusReasonSchema>;
 /** Where a credential is kept (C3). */
 export const LoginStoreSchema = z.enum(['host', 'ferretry', 'environment']);
 export type LoginStore = z.infer<typeof LoginStoreSchema>;
+
+/** An address a signed-in login goes to in place of its maker's: HTTPS, or HTTP to this machine, with no password and no query in it. */
+export const LoginAddressSchema = z
+  .string()
+  .trim()
+  .max(1024)
+  .superRefine((value, ctx) => {
+    const issue = baseUrlIssue(value) ?? (/[?#]|\$\{/u.test(value) ? 'has more in it than an address' : undefined);
+    if (issue !== undefined) ctx.addIssue({ code: 'custom', message: `the address ${issue}` });
+  });
 
 /** The provider a login really is, for a `store: environment` login whose harness does not say (a Claude 1-year token). */
 export const LoginProviderSchema = z.enum(['anthropic', 'openai']);
@@ -544,6 +554,8 @@ export const LoginViewSchema = z.strictObject({
   /** Whether `POST /v1/logins/:loginId/check` can run. */
   checkNow: LoginActSchema,
   signOut: LoginSignOutSchema,
+  /** Set on a signed-in login that may go to an address in place of its maker; `address` is there when it has one. */
+  goesTo: z.strictObject({ address: NonEmptyStringSchema.optional() }).optional(),
   /** `store: environment` only: its variables, its preset, what it still needs and its Test. */
   environment: LoginEnvironmentSchema.optional(),
   /** The provider the login really is (a `store: environment` Claude token login says `anthropic`). */
@@ -802,6 +814,12 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
     choice: HalfChoiceSchema,
   }),
   z.strictObject({ kind: z.literal('login.label'), id: NonEmptyStringSchema, label: ChangeLabelSchema.nullable() }),
+  /** The address a signed-in login goes to; `null` takes it back to its maker. */
+  z.strictObject({
+    kind: z.literal('login.address'),
+    id: NonEmptyStringSchema,
+    address: LoginAddressSchema.nullable(),
+  }),
   z.strictObject({ kind: z.literal('login.remove'), id: NonEmptyStringSchema }),
   z.strictObject({ kind: z.literal('login.signout'), id: NonEmptyStringSchema }),
   z.strictObject({
@@ -1414,6 +1432,8 @@ export const LoginFileSchema = z.strictObject({
   provider: LoginProviderSchema.optional(),
   token: LoginTokenReferenceSchema.optional(),
   tokenIssuedAt: InstantSchema.optional(),
+  /** A signed-in login only: where the sign-in is sent in place of its maker (a gateway). A login of variables names its address there. */
+  address: LoginAddressSchema.optional(),
   label: z.string().min(1).optional(),
   // pool was removed (F9010); an old file may still carry it, and it is ignored.
   pool: z

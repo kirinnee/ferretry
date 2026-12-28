@@ -44,6 +44,12 @@ const PROVIDER_KEY_PAIR = 'provider key';
 /** The slot of the Codex provider's base URL. */
 const PROVIDER_SLOT = 'provider';
 
+/** The slot of the address a signed-in login names itself. */
+const ADDRESS_SLOT = 'address';
+
+/** The slots that say where a unit's key goes in place of the program's own address. */
+const isPrimary = (slot: string): boolean => slot === PROVIDER_SLOT || slot === ADDRESS_SLOT || isBaseAddressName(slot);
+
 interface Unit {
   /** By slot: the variable's name, or a fixed word for a place that is no variable. */
   readonly places: ReadonlyMap<string, KeyPlace>;
@@ -107,7 +113,8 @@ function unitOf(file: LoginFile, env: Env, provider: CodexProvider | undefined, 
   ];
   const secret = Object.values(env).some(value => secretsIn(value).length > 0) || file.token !== undefined;
   const own = provider === undefined ? undefined : providerPlace(provider, env);
-  const places = [...(own === undefined ? [] : [own]), ...keyAddressesIn(env, hasTokenShape), ...extra];
+  const named = file.address === undefined ? [] : [readAddress(file.address, {}, ADDRESS_SLOT)];
+  const places = [...(own === undefined ? [] : [own]), ...named, ...keyAddressesIn(env, hasTokenShape), ...extra];
   return {
     places: new Map(places.map(place => [place.slot, place])),
     keyed: file.store !== 'environment' || secret,
@@ -166,7 +173,7 @@ const ownPlace: KeyPlace = { slot: OWN_SLOT, identity: OWN_ADDRESS, host: OWN_AD
 
 /** The places a unit's key may go: its own, and the program's own address when none of them is its primary address. */
 function placesOf(unit: Unit): ReadonlyMap<string, KeyPlace> {
-  const primary = [...unit.places.keys()].some(slot => slot === PROVIDER_SLOT || isBaseAddressName(slot));
+  const primary = [...unit.places.keys()].some(isPrimary);
   return primary ? unit.places : new Map([...unit.places, [OWN_SLOT, ownPlace]]);
 }
 
@@ -235,9 +242,9 @@ export function keyRouteSentences(
     const here = placesOf(unit);
     const gone = [...old.keys()].filter(slot => !here.has(slot) && slot !== OWN_SLOT);
     const dropped = gone.flatMap(slot =>
-      isBaseAddressName(slot) || slot === PROVIDER_SLOT
+      isPrimary(slot)
         ? [
-            `${who} removes ${slot === PROVIDER_SLOT ? 'its provider address' : slot}, so its key goes to the program’s own address`,
+            `${who} removes ${slot === PROVIDER_SLOT ? 'its provider address' : slot === ADDRESS_SLOT ? 'its address' : slot}, so its key goes to the program’s own address`,
           ]
         : isRemovalHeldVariableName(slot)
           ? [`${who} removes ${slot}, so its key may go another way than before`]

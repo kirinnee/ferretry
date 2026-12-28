@@ -6,7 +6,9 @@ import {
   CLAUDE_CODE_HOOKS,
   CLAUDE_CODE_SETTINGS,
   type HarnessConfig,
+  type SettingsItem,
 } from '../../../contract/index.ts';
+import { itemsBeside } from '../../../contract/one-pair.ts';
 import { isConversationId } from '../../lib/harness/claude-path.ts';
 import {
   compareLaunchSettings,
@@ -38,13 +40,19 @@ export async function launchInputs(
   const only = <T>(items: ReadonlyMap<string, T>, names: ReadonlySet<string>): ReadonlyMap<string, T> =>
     new Map([...items].filter(([name]) => names.has(name)));
   const file = core.deps.config.file(configFile);
+  const items: ReadonlyMap<string, SettingsItem> = only(
+    core.deps.config.collection(settingsCollection) as never,
+    selected.settings,
+  );
+  const standing = (await core.deps.loginStanding?.({ login, runtime })) ?? { place: 'open' };
   return {
     permissionMode: file?.permissionMode ?? 'skip',
     // In the record, but only as its effect on the fixed layer (setting on AND bypass mode): see launchSettingsRecord.
     dangerousRmWaiver: file?.dangerousRmWaiver ?? false,
     // Outside the recorded launch settings too: the channel is decided per launch (setting, else the login's type).
     ...(file?.channels === undefined ? {} : { channels: file.channels }),
-    settings: only(core.deps.config.collection(settingsCollection) as never, selected.settings),
+    settings: itemsBeside(items, standing),
+    ...(standing.address === undefined ? {} : { loginAddress: standing.address }),
     hooks: only(core.deps.config.collection(hooksCollection) as never, selected.hooks),
     ...(runtime === undefined ? {} : { runtime }),
     ...(login === undefined ? {} : { login }),
@@ -92,7 +100,7 @@ export const launchSettingsPart = (core: ClaudeCore): Serves<'launchSettings'> =
       if (!recorded.ok || recorded.value === undefined) return UNKNOWN_LAUNCH;
       return compareLaunchSettings(
         recorded.value,
-        launchSettingsRecord(await launchInputs(core, recorded.value.runtime)),
+        launchSettingsRecord(await launchInputs(core, recorded.value.runtime, recorded.value.login)),
       );
     } catch {
       return UNKNOWN_LAUNCH;

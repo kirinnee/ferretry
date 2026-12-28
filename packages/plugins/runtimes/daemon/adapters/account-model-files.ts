@@ -215,6 +215,8 @@ export interface FileFleetCatalogOptions {
   readonly publication: FleetPublication;
   /** Says one plain line (the daemon log): an unreadable manifest is being rebuilt. */
   readonly say?: (sentence: string) => void;
+  /** What each harness's own plugin hands Runtimes, read live. Absent: no plugin gives any. */
+  readonly kits?: FleetCatalogServiceDeps['kits'];
 }
 
 /**
@@ -355,6 +357,8 @@ export function fileFleetCatalogDeps(options: FileFleetCatalogOptions): FleetCat
         // since a load can republish and that must queue behind this apply rather than run inside it (S67).
         async mutate => await options.publication.publishing(mutate),
         options.say,
+        undefined,
+        harness => options.kits?.().get(harness)?.onePair,
       ),
       options.configWriter,
       options.config,

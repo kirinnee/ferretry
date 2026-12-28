@@ -188,6 +188,10 @@ export function fakeLogins(initial: readonly LoginView[] = []): FakeLogins {
     },
     environmentTemplates: async () => templates,
     launchStores: async () => launchStores,
+    signInAddresses: async () =>
+      Object.fromEntries(
+        logins.flatMap(login => (login.goesTo?.address === undefined ? [] : [[login.id, login.goesTo.address]])),
+      ),
     presets: async () => ProviderPresetCatalogSchema.parse({ presets: [] }),
     models: async () =>
       ModelCatalogsViewSchema.parse({ published: { origin: 'https://example.invalid', enabled: false }, catalogs: [] }),

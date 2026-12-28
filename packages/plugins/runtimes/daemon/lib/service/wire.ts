@@ -19,7 +19,9 @@ import type {
   FleetApplyFailureError,
   FleetApplyResult,
   FleetWriteOperation,
+  HomeLinesAt,
 } from '../provisioning.ts';
+import type { HomeLines } from '../account/one-pair.ts';
 import type { FleetManifest } from '../manifest.ts';
 import type {
   ApplyCommittedState as FleetWireCommittedState,
@@ -160,6 +162,19 @@ export const skippedWithinRuntimes = (
   }
   return found;
 };
+
+/** The lines an apply took out of each runtime's settings file, or left there, keyed by the runtime's id. Names only. */
+export const homeLinesOfRuntimes = (
+  lines: readonly HomeLinesAt[] | undefined,
+  accounts: readonly { readonly id: string; readonly home: string }[],
+): Readonly<Record<string, HomeLines>> =>
+  Object.fromEntries(
+    (lines ?? []).flatMap(({ path, takenOut, kept }) =>
+      accounts
+        .filter(({ home }) => path.startsWith(`${home.replace(/\/+$/u, '')}/`))
+        .map(({ id }) => [id, { takenOut, kept }] as const),
+    ),
+  );
 
 /** Residue is optional on the wire, so an apply that left none says nothing rather than empty. */
 const residueOf = (value: {

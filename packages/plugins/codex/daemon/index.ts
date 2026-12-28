@@ -7,7 +7,7 @@ import {
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
-import { codexLoginProvider, harnessProgramOf } from '@ferretry/plugin-logins/contract';
+import { codexLoginProvider, harnessProgramOf, launchStanding } from '@ferretry/plugin-logins/contract';
 import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import {
@@ -27,6 +27,7 @@ import {
   type RecordedLaunch,
   HarnessConfigSchema,
 } from '../contract/index.ts';
+import { codexPlaceRule } from '../contract/one-pair.ts';
 import { codexHarness } from './adapters/codex-harness.ts';
 import { SNAPSHOT_FOLDER } from './lib/provider-flags.ts';
 import { removeSnapshotFolder } from './lib/snapshot-folder.ts';
@@ -388,6 +389,12 @@ export default implementDaemon(manifest, {
         return fastLaunchVerified(model, catalog.held());
       },
       selected: async runtime => await selectedComponents(ctx.uses.runtimes.current(), runtime),
+      loginStanding: async launch =>
+        await launchStanding(
+          { logins: ctx.uses.logins.current(), runtimes: ctx.uses.runtimes.current() },
+          launch,
+          codexPlaceRule,
+        ),
       // The channel the runtime resolves to NOW (its file's `channel`, Codex's measured protocol and the Live replies switch,
       // `resolveChannel`), asked at every launch; anything unreadable is the plain TUI.
       channel: async runtime => {

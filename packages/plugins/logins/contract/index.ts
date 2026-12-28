@@ -62,6 +62,7 @@ export * from './login-need.ts';
 export * from './quota-notes.ts';
 export * from './maker-address.ts';
 export * from './maker-hosts.ts';
+export * from './login-place.ts';
 export * from './resting-halves.ts';
 export * from './half-setup.ts';
 export * from './read-ago.ts';
@@ -129,6 +130,8 @@ export interface LoginsApi {
    * the kernel (`RootHandle.linkCredential`, single use); a runtime wrapper a person runs links the file itself.
    */
   launchStores(): Promise<readonly LoginLaunchStore[]>;
+  /** The address of each signed-in login that names one, by login id, read live from its own file. A harness sends that sign-in there. */
+  signInAddresses(): Promise<Readonly<Record<string, string>>>;
   /**
    * What the built-in agent (`ferretry-free` / `ferretry-strict`) is launched with for this login: the wire it speaks and the
    * NAMES of the variables that hold the key and the base URL, read from the login's own file and preset halves. Never a value

@@ -6,6 +6,7 @@
  * with no filesystem in sight — and so a preview is the same code path minus the last step.
  */
 import type { RuntimeIds } from './account/ids.ts';
+import type { HomeLines, HomePair } from './account/one-pair.ts';
 import type { FleetManifest, HarnessKind } from './manifest.ts';
 import type { SettingsFormat, SettingsObject } from './settings.ts';
 import type { SharedHistoryPreview, SharedHistoryRequest } from './shared-history.ts';
@@ -103,6 +104,8 @@ export type FleetWriteOperation =
        * that is equal to one of these is provably Ferretry's and goes; any other member stays and is named.
        */
       readonly priorMembers?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+      /** What does not count beside the runtime's login (`account/one-pair.ts`), judged over the file as it will stand; `record` keeps what was written. */
+      readonly onePair?: HomePair;
     }
   | {
       readonly kind: 'prune';
@@ -297,6 +300,11 @@ export interface UnrestoredPath {
   readonly backup?: string;
 }
 
+/** {@link HomeLines} and the settings file they stand in. */
+export interface HomeLinesAt extends HomeLines {
+  readonly path: string;
+}
+
 /** What a host actually carries once ordinary provisioning has committed its manifest. */
 export interface FleetApplyCommittedState {
   readonly accountCount: number;
@@ -310,6 +318,8 @@ export interface FleetApplyCommittedState {
   readonly backupResidue?: readonly string[];
   /** Operations left as the disk has them (see {@link SkippedDestination}). The rest of the apply landed. */
   readonly skipped?: readonly SkippedDestination[];
+  /** What was done with the lines of a home's settings file that name a place or bring a key and are not the profile's. */
+  readonly homeLines?: readonly HomeLinesAt[];
   /**
    * The exclusive claim this apply could not verify releasing. Residue, never a failure — but it
    * blocks the next apply until it is cleared, so it is named rather than swallowed.
@@ -437,6 +447,8 @@ export interface FleetApplyResult {
   readonly backupResidue?: readonly string[];
   /** Operations left as the disk has them (see {@link SkippedDestination}). The rest of the apply landed. */
   readonly skipped?: readonly SkippedDestination[];
+  /** What was done with the lines of a home's settings file that name a place or bring a key and are not the profile's. */
+  readonly homeLines?: readonly HomeLinesAt[];
   /**
    * The exclusive claim this apply could not verify releasing. Residue, never a failure — reporting
    * it as one would turn a fleet that fully landed into a fleet the caller believes was refused —

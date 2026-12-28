@@ -9,6 +9,7 @@ import { codexExtrasKit } from './extras.ts';
 import { codexFixedLayerKit } from './fixed-layer.ts';
 import { codexImportKit } from './import.ts';
 import { codexMcpKit } from './mcp.ts';
+import { codexOnePairKit } from './one-pair.ts';
 import { codexWordsKit } from './words.ts';
 import { codexWrapperKit } from './wrapper.ts';
 
@@ -20,5 +21,6 @@ export const codexRuntimesKit: RuntimesHarnessKit = {
   ...codexImportKit,
   ...codexExtrasKit,
   ...codexEndKit,
+  ...codexOnePairKit,
   ...codexWordsKit,
 };

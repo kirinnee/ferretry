@@ -1,6 +1,6 @@
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { harnessProgramOf } from '@ferretry/plugin-logins/contract';
+import { harnessProgramOf, launchStanding } from '@ferretry/plugin-logins/contract';
 import { selectedComponents } from '@ferretry/plugin-runtimes/contract';
 import { milliseconds } from '@ferretry/std';
 import {
@@ -15,6 +15,7 @@ import {
   type HooksItem,
   type SettingsItem,
 } from '../contract/index.ts';
+import { claudePlaceRule } from '../contract/one-pair.ts';
 import manifest from '../manifest.ts';
 import { ClaudeHarness } from './adapters/claude-harness.ts';
 import { CLAUDE_DIALOG_RULES, DIALOG_NUDGES } from './dialog-rules.ts';
@@ -119,6 +120,12 @@ export default implementDaemon(manifest, {
 
     const harness = new ClaudeHarness({
       selected: async runtime => await selectedComponents(uses.runtimes.current(), runtime),
+      loginStanding: async launch =>
+        await launchStanding(
+          { logins: uses.logins.current(), runtimes: uses.runtimes.current() },
+          launch,
+          claudePlaceRule,
+        ),
       roots: kernel.roots,
       config: kernel.config,
       state: kernel.state,

@@ -1,0 +1,40 @@
+/**
+ * What a runtime's page says when a line of its profile, or of its own settings file, does not count beside its login: one address goes
+ * with one key. Names only; the daemon sends no value.
+ */
+import type { RuntimeView } from '../../contract/index.ts';
+
+const listed = (names: readonly string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+const areUsed = (names: readonly string[]): string => (names.length === 1 ? 'is' : 'are');
+
+const them = (names: readonly string[]): string => (names.length === 1 ? 'it' : 'them');
+
+/** What of the profile is not used with this login, and why; absent when all of it is. Said where a ferret starts on it, too. */
+export function leftOutSentence({ beside }: Pick<RuntimeView, 'beside'>): string | undefined {
+  if (beside === undefined || beside.leftOut.length === 0) return undefined;
+  const { place, leftOut } = beside;
+  return place === 'signed-in'
+    ? `A signed-in login goes to its maker only, so ${listed(leftOut)} of this profile ${areUsed(leftOut)} not used. To use a gateway, set the address on the login.`
+    : `This login has its own address, so ${listed(leftOut)} of this profile ${areUsed(leftOut)} not used with it.`;
+}
+
+/** Every sentence of a runtime's page; none when everything counts. */
+export function besideSentences(runtime: Pick<RuntimeView, 'beside'>): readonly string[] {
+  const left = leftOutSentence(runtime);
+  const { takenOut = [], kept = [] } = runtime.beside ?? {};
+  return [
+    ...(left === undefined ? [] : [left]),
+    ...(takenOut.length === 0
+      ? []
+      : [
+          `${listed(takenOut)} stood in this runtime's own settings file. Ferretry took ${them(takenOut)} out: this login does not go there.`,
+        ]),
+    ...(kept.length === 0
+      ? []
+      : [
+          `${listed(kept)} ${kept.length === 1 ? 'stands' : 'stand'} in this runtime's own settings file and not in its profile. If you did not put ${them(kept)} there, take ${them(kept)} out of that file.`,
+        ]),
+  ];
+}

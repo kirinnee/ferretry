@@ -78,6 +78,7 @@ export async function writeHomeFiles(home: RootHandle, input: HomeFilesInput): P
     fast: spec.options?.fast,
     channels: channelsOn(inputs.channels, spec.parts),
     tokenLogin: inputs.tokenLogin,
+    loginAddress: inputs.loginAddress,
     fyCommand: input.fyCommand,
     login: spec.login,
     home: spec.home,

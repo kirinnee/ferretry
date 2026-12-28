@@ -450,6 +450,26 @@ export function launchSettingsCases(): void {
         expect(await plain.harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
       });
 
+      test('a ferret on a login of its own is compared on that login, not on its runtime’s', async () => {
+        const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+        const items = new Map([['work', { settings: { openai_base_url: 'https://gateway.example' } }]]);
+        const asked: unknown[] = [];
+        const harness = over({ value: 'auto' }, port, items, new Map(), undefined, {
+          loginStanding: async who => (
+            asked.push(who), { place: who.login === 'own' ? ('signed-in' as const) : ('open' as const) }
+          ),
+          loginProvider: async login => (login === 'own' ? codexLoginProvider(template()) : undefined),
+        });
+        for (const runtime of ['rt', undefined]) {
+          asked.length = 0;
+          await harness.start({ ...spec, runtime, login: 'own' } as unknown as LaunchSpec, runner, {} as never);
+          expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+          expect(new Set(asked.map(who => JSON.stringify(who)))).toEqual(
+            new Set([JSON.stringify({ login: 'own', runtime })]),
+          );
+        }
+      });
+
       test('a launch with no runtime records no provider, so a later look has nothing to disagree with (never "relaunch needed" for ever)', async () => {
         const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
         // Logins can only be asked by a runtime for a launch that names no login: with none, the answer is none, as in production.

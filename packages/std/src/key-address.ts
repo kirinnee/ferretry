@@ -38,7 +38,7 @@ export type IsSecret = (value: string) => boolean;
 const LONG_SEGMENT = /^[A-Za-z0-9_-]{20,}$/u;
 
 /** A variable name that says it holds an address, in any case. */
-const ADDRESS_NAME = /(?:URL|URI|ENDPOINT|HOST|PROXY|API_BASE)$/iu;
+const ADDRESS_NAME = /(?:URL|URI|ENDPOINT|HOST|PROXY|API_BASE)$|^AWS_ENDPOINT_URL_\w+$/iu;
 
 /**
  * The variables that bind a harness to the configuration folder Ferretry derives from a runtime. A login may never set them
@@ -202,4 +202,28 @@ export function keyAddressesIn(
 }
 
 /** A variable name that is made to hold a key (`ANTHROPIC_AUTH_TOKEN`, `ZHIPU_API_KEY`): setting one picks the key a launch sends. */
-export const isKeyVariableName = (name: string): boolean => /(?:API_KEY|AUTH_TOKEN|_TOKEN|_SECRET)$/u.test(name);
+export const isKeyVariableName = (name: string): boolean =>
+  /(?:API_KEY|AUTH_TOKEN|_TOKEN|_SECRET)$|^AWS_BEARER_TOKEN_/u.test(name);
+
+/**
+ * Amazon's own names for another address: for every service, or for the one that answers a model (AWS SDK reference, "Service-specific
+ * endpoints"). One for another service (`AWS_ENDPOINT_URL_S3`) takes no model key.
+ */
+export const isAwsModelAddressName = (name: string): boolean =>
+  /^AWS_ENDPOINT_URL(?:_BEDROCK(?:_RUNTIME)?)?$/u.test(name);
+
+/**
+ * THE ADDRESSES CLAUDE CODE SENDS ITS KEY TO, by name: its base addresses (each cloud's too), Foundry's resource, its unix socket and
+ * Amazon's. A part of the wider lists above, which also hold what a proxy or a certificate can do; a unit row walks both.
+ */
+export const isClaudeAddressName = (name: string): boolean =>
+  /^(?:ANTHROPIC|CLAUDE)_(?:\w+_)?(?:BASE_URL|RESOURCE|UNIX_SOCKET)$/u.test(name) || isAwsModelAddressName(name);
+
+/** The switch that puts Claude Code on a cloud (`CLAUDE_CODE_USE_BEDROCK`). */
+export const isClaudeCloudSwitchName = (name: string): boolean => /^CLAUDE_CODE_USE_\w+$/u.test(name);
+
+/** The variables Claude Code reads a key of its own from; its custom headers can carry one. */
+export const isClaudeKeyName = (name: string): boolean =>
+  /^(?:ANTHROPIC_(?:\w+_)?(?:API_KEY|AUTH_TOKEN)|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_CUSTOM_HEADERS|AWS_BEARER_TOKEN_BEDROCK)$/u.test(
+    name,
+  );

@@ -9,6 +9,9 @@
     [
       {
         "available": false
+        "beside":
+          "leftOut": []
+          "place": "own-address"
         "defaultModel": null
         "displayName": "codex-golden"
         "home": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a"
@@ -179,8 +182,13 @@
           }
         ]
       "mode": 384
+      "onePair":
+        "flags": []
+        "harness": "codex"
+        "place": "own-address"
       "path": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/config.toml"
       "preserveExisting": true
+      "record": "/fy/fleet/homes/00000000-0000-4000-8000-00000000000a/.fy/materialised.json"
     }
     {
       "kind": "directory"

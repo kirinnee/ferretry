@@ -263,6 +263,7 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
       manifest,
       kernel,
       uses: {
+        logins: { current: () => undefined },
         ferrets: { current: () => ({ get: async () => ({ state: live ? 'working' : 'stopped' }) }) },
         runtimes: {
           current: () => ({ catalog: async () => [{ id: 'runtime', channel: { resolved: launchChannel } }] }),

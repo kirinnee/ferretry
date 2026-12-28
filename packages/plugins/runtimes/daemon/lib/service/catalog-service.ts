@@ -101,6 +101,7 @@ import type { RuntimeRename, SessionStatus } from './foreign.ts';
 import { harnessFactsOf } from './harness-facts.ts';
 import { failedApplySentence } from './failed-apply.ts';
 import { missingRows } from './missing-rows.ts';
+import type { HomeLines } from '../account/one-pair.ts';
 import { expandAssetPath, joinPath } from '../paths.ts';
 import type { ModelCatalogSources } from '../models/catalog.ts';
 import {
@@ -138,7 +139,13 @@ import {
   type SessionRuntimeRename,
   sessionRunning,
 } from './runtime-sessions.ts';
-import { applyFailureSummary, applyResultSummary, operationSummary, skippedWithinRuntimes } from './wire.ts';
+import {
+  applyFailureSummary,
+  applyResultSummary,
+  homeLinesOfRuntimes,
+  operationSummary,
+  skippedWithinRuntimes,
+} from './wire.ts';
 
 // ── Refusals ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -513,6 +520,8 @@ export class FleetCatalogService {
   readonly #changes: FleetProposalStore<ChangePayload, AccountChange>;
   /** What the last apply left as it was, by runtime id. Memory only: it ends with the daemon or the next apply. */
   #skipped: Readonly<Record<string, readonly string[]>> = {};
+  /** What the last apply did with the lines of each home that are not the profile's (`account/one-pair.ts`). Memory only, as above. */
+  #homeLines: Readonly<Record<string, HomeLines>> = {};
 
   constructor(private readonly deps: FleetCatalogServiceDeps) {
     this.#changes = new FleetProposalStore<ChangePayload, AccountChange>({
@@ -672,7 +681,8 @@ export class FleetCatalogService {
     if (sameManifest(plan.manifest, published) && (await this.deps.wrappersCurrent?.(plan)) !== false)
       return 'unchanged';
     try {
-      await this.deps.provisioner.apply(plan, []);
+      const result = await this.deps.provisioner.apply(plan, []);
+      this.#homeLines = homeLinesOfRuntimes(result.homeLines, plan.manifest.accounts);
     } catch (error) {
       throw new FleetCatalogRefusal('fleet_change_failed', errorMessage(error));
     }
@@ -928,6 +938,7 @@ export class FleetCatalogService {
       runningSessions: await this.#runningSessions(),
       runtimeIds: await this.#runtimeIds(),
       skipped: this.#skipped,
+      homeLines: this.#homeLines,
       settingsBodies: bodies.settings ?? {},
       instructionBodies: bodies.instructions ?? {},
       skillFrontmatter: bodies.skillFrontmatter ?? {},
@@ -1468,6 +1479,7 @@ export class FleetCatalogService {
         written = payload.documents.length > 0;
         const result = await this.deps.provisioner.apply(payload.plan, []);
         this.#skipped = skippedWithinRuntimes(result.skipped, payload.plan.manifest.accounts);
+        this.#homeLines = homeLinesOfRuntimes(result.homeLines, payload.plan.manifest.accounts);
         if (record.mutation.kind === 'runtime.rename') await this.#renameSessions(record.mutation);
         return { outcome: 'applied', apply: { outcome: 'committed', result: applyResultSummary(result) } };
       } catch (error) {

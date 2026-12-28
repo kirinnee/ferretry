@@ -17,6 +17,9 @@ import { rootsPortFor } from '../../../../../core/kernel/host/roots.ts';
 import { applyClaimFor } from '../../../daemon/adapters/apply-claim.ts';
 import { credentialMounts, FleetDisk, sourceMounts } from '../../../daemon/adapters/fleet-disk.ts';
 import { FileFleetProvisioner } from '../../../daemon/adapters/file-provisioner.ts';
+import { REAL_KITS } from '../../support/real-kits.ts';
+import type { KitOnePair } from '../../../contract/index.ts';
+import type { HarnessKind } from '../../../daemon/lib/manifest.ts';
 import type { ApplyLock, SharedHistoryPooling } from '../../../daemon/adapters/ports.ts';
 
 export interface FleetWorld {
@@ -35,6 +38,7 @@ export interface FleetWorld {
     readonly publishing?: <T>(mutate: () => Promise<T>) => Promise<T>;
     readonly disk?: FleetDisk;
     readonly say?: (sentence: string) => void;
+    readonly onePair?: (harness: HarnessKind) => KitOnePair | undefined;
   }): FileFleetProvisioner;
   cleanup(): Promise<void>;
 }
@@ -101,6 +105,8 @@ export async function fleetWorld(): Promise<FleetWorld> {
         options?.sharedHistory,
         options?.publishing,
         options?.say,
+        undefined,
+        options?.onePair ?? (harness => REAL_KITS.get(harness as never)?.onePair),
       ),
     cleanup: async () => {
       await rm(parent, { recursive: true, force: true });
