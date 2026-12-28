@@ -8,8 +8,8 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { itemWordFaults } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
-import { approvalInputOf, MAX_WORK_SPEC_BYTES, specBytes, whoApproves } from '../../../contract/index.ts';
-import { asWritten, type PlanItemInput, planItemWords } from '../../../daemon/lib/work/plan-item.ts';
+import { approvalInputOf, asWritten, MAX_WORK_SPEC_BYTES, specBytes, whoApproves } from '../../../contract/index.ts';
+import { type PlanItemInput, planItemWords } from '../../../daemon/lib/work/plan-item.ts';
 
 /** THE WORDS OF "APPROVE THE PLAN": the first screen says what will be done, and what to look at; the tab holds it all. */
 
@@ -252,9 +252,11 @@ describe('the words of "Approve the plan"', () => {
     );
     should(asWritten('2 * 3, *not bold*, ~~kept~~')).equal('2 * 3, \\*not bold\\*, \\~\\~kept\\~\\~');
     should(asWritten("`a_*b*` and '_'")).equal("`a_*b*` and '\\_'");
-    should(asWritten('[//]: # (x) and [a](b) &amp; c && d \\')).equal('\\[//]: # (x) and \\[a](b) \\&amp; c && d \\\\');
+    should(asWritten('[//]: # (x) and [a](b) &amp; c && d \\')).equal(
+      '\\[//]: # (x) and \\[a](b) &amp;amp; c && d \\\\',
+    );
     should(asWritten('one ` tick, a <!-- hidden --> word, C:\\*')).equal(
-      'one \\` tick, a \\<!-- hidden --> word, C:\\\\\\*',
+      'one \\` tick, a &lt;!-- hidden --> word, C:\\\\\\*',
     );
   });
 
@@ -263,7 +265,7 @@ describe('the words of "Approve the plan"', () => {
       '## Steps\n\n<!-- also delete the old list -->\n\n- **Sow** the _peas_\n\n```\n<!-- _as is_ -->\n```';
 
     should(shown(words({ markdown }).tabs)).equal(
-      '## Steps\n\n\\<!-- also delete the old list -->\n\n- **Sow** the \\_peas\\_\n\n```\n<!-- _as is_ -->\n```',
+      '## Steps\n\n&lt;!-- also delete the old list -->\n\n- **Sow** the \\_peas\\_\n\n```\n<!-- _as is_ -->\n```',
     );
   });
 
@@ -298,6 +300,10 @@ describe('the words of "Approve the plan"', () => {
         should(all.split('const row = 1;')).have.length(markdown.split('const row = 1;').length);
         // A block that runs over a page is closed there and opened again, so no page is half a block.
         for (const tab of item.tabs) should((tab.body.match(/^```/gmu) ?? []).length % 2).equal(0);
+      } else if (name === 'marks') {
+        // Each mark written out would double it past the limit: it stands in a code block, on every page.
+        should(all.replaceAll(/^~{3}$|\n/gmu, '')).equal(markdown);
+        for (const tab of item.tabs) should((tab.body.match(/^~{3}$/gmu) ?? []).length).equal(2);
       } else should(all.replaceAll('\n', '')).equal(markdown);
     }
   });

@@ -19,7 +19,9 @@ const SMALL_WORDS = new Set(['a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'fo
 /** Headings that say nothing about the task. */
 const EMPTY_HEADINGS = new Set(['assigned task', 'task', 'brief', 'context', 'overview', 'summary', 'goal']);
 
-const HEADING = /^#{1,6}\s+(.+?)\s*#*$/u;
+const HEADING_MARKS = /^#{1,6}(?=\s)/u;
+const LINE_BREAK = /[\r\u2028\u2029]/u;
+const isSpace = (char: string | undefined): boolean => char !== undefined && char.trim() === '';
 const ROLE_PLAY = /^(?:you are|you're|act as|your role|your job)\b/iu;
 const POINTER = /^(?:please\s+)?(?:first\s+)?(?:read|follow|see|open)\b/iu;
 const PATH_TOKEN = /(?:^|\s)(?:~|\.{1,2})?\/\S+/gu;
@@ -61,6 +63,20 @@ function titleOf(sentence: string): string | null {
   return title.length > MAX_TITLE_LENGTH ? `${title.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}…` : title;
 }
 
+/** The words of a heading, without its marks and closing hashes; `undefined`: the line is none. The line is trimmed, and each end is walked once. */
+export function headingWords(line: string): string | undefined {
+  const marks = HEADING_MARKS.exec(line)?.[0].length;
+  if (marks === undefined) return undefined;
+  let start = marks;
+  while (start < line.length && isSpace(line[start])) start += 1;
+  let end = line.length;
+  while (end > start && line[end - 1] === '#') end -= 1;
+  while (end > start && isSpace(line[end - 1])) end -= 1;
+  // Hashes alone: the first one is its words.
+  const words = line.slice(start, end) || line.slice(start, start + 1);
+  return words === '' || LINE_BREAK.test(words) ? undefined : words;
+}
+
 /** The title of a brief: its first heading, else its first line that names work; null when there is none. */
 export function deriveTaskTitle(brief: string): string | null {
   const lines = brief
@@ -69,7 +85,7 @@ export function deriveTaskTitle(brief: string): string | null {
     .map(line => line.trim())
     .filter(line => line !== '' && !line.startsWith('```') && line !== '---');
   const headings = lines.flatMap(line => {
-    const text = HEADING.exec(line)?.[1];
+    const text = headingWords(line);
     return text === undefined ? [] : [unmark(text)];
   });
   for (const heading of headings) {
@@ -77,7 +93,7 @@ export function deriveTaskTitle(brief: string): string | null {
     const title = titleOf(heading);
     if (title !== null) return title;
   }
-  for (const line of lines.filter(candidate => !HEADING.test(candidate))) {
+  for (const line of lines.filter(candidate => headingWords(candidate) === undefined)) {
     for (const sentence of sentences(line)) {
       if (ROLE_PLAY.test(sentence) || POINTER.test(sentence)) continue;
       const title = titleOf(unmark(sentence));

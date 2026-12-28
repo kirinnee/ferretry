@@ -1550,7 +1550,7 @@
       "id": "deepinfra",
       "label": "DeepInfra",
       "harness": "claude-code",
-      "summary": "Claude Code and Codex on open models with one DeepInfra key.",
+      "summary": "Open models with one DeepInfra key.",
       "docs": "https://docs.deepinfra.com/integrations/anthropic",
       "origin": "built-in",
       "variables": [
@@ -1964,7 +1964,7 @@
       "id": "together",
       "label": "Together AI",
       "harness": "claude-code",
-      "summary": "Claude Code and Codex on open models with one Together key. A first purchase of 15 dollars is needed before it gives out a key.",
+      "summary": "Open models with one Together key. A first purchase of 15 dollars is needed before it gives out a key.",
       "docs": "https://docs.together.ai/docs/inference/messages-api",
       "origin": "built-in",
       "variables": [

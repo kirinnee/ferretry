@@ -313,7 +313,7 @@ The three environments (`model-feed`, `model-feed-clock`, `pwa-deploy-try`) admi
 **Following.** The Feed plugin's kernel job reads `feed.json` at boot and every hour; Refresh joins the same read.
 A feed is taken only when a compiled public key signed exactly that document, its sequence is not lower than the one held, and
 it has not expired. Anything else keeps the feed already held and says why in one sentence ("model feed unverified: …; kept
-the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Updates & models**
+the list from 3 h ago"). `fy feed status` and `fy feed refresh` say the same, and **Settings › This machine › Model list**
 shows the last read, its age and that sentence beside a **Refresh** button. Refresh also checks the published catalog, and
 where the caller may configure the machine it reads each login's own keyed list again (the existing forced read).
 

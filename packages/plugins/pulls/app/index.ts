@@ -10,6 +10,7 @@ import { ferretPrFor } from './features/ferret-pr/ferret-pr-line.ts';
 import { lazyComponent } from './lazy.ts';
 import { forgetPullsOf } from './lib/forget.ts';
 import { ownPagesFor } from './lib/own-pages.ts';
+import { referenceProofHooks } from './reference-proof-hooks.ts';
 
 /**
  * A view module (React), loaded on first use. The specifier is a Vite dynamic-import variable, which is also why the
@@ -166,6 +167,7 @@ export default provideToShell(
     commands: pullsCommands,
     forget: forgetPullsOf,
     hooks: {
+      ...referenceProofHooks,
       // Where a link to GitHub in anybody's words leads: our own page, for a repository of the project it stands in.
       [PULLS_OWN_PAGES_HOOK]: ownPagesFor,
       [INSIGHTS_HOOK]: ({ client }) => projectSection(client),

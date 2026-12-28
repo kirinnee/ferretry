@@ -254,12 +254,16 @@ export function agendaRoutes(parts: AgendaRouteParts) {
     }) satisfies RouteHandler,
 
     'POST /v1/agenda/clear-agents': (async call => {
-      ownerOnly(call, 'only the owner can clear the agent ferrets’ agenda items');
+      ownerOnly(call, 'only the owner can clear ferrets’ agenda items');
       const request = await parseBody(call.request, AgendaClearAgentsRequestSchema);
+      const by = requestPrincipal(call.credential);
+      const dryRun = request.dryRun === true;
       const result =
-        request.dryRun === true
-          ? await parts.clearer.preview()
-          : await parts.clearer.clear(requestPrincipal(call.credential));
+        request.ferret !== undefined
+          ? await parts.clearer.ofFerret(request.ferret as FerretId, { dryRun, by }).catch(machineFailure)
+          : dryRun
+            ? await parts.clearer.preview()
+            : await parts.clearer.clear(by);
       return jsonResponse(AgendaClearAgentsResultSchema.parse(result));
     }) satisfies RouteHandler,
 

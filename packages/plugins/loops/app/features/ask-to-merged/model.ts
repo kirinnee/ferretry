@@ -321,7 +321,7 @@ export function buildView(facts: Facts): View {
       ? ''
       : ` Longest${kind === 'open' ? ' so far' : ''}: ${durationText(longest[1])} in ${laneWord(longest[0])}.`;
   const lead = {
-    merged: `${age} from task to merged.`,
+    merged: `${age} from task to merge.`,
     done: `${age} from task to done.`,
     dropped: `Dropped after ${age}.`,
     open: `Open for ${age}.`,

@@ -178,14 +178,13 @@ describe('what cannot be taken back', () => {
       ?.options?.map(option => answerTone({ raiser: ask?.raiser, raiseKey: ask?.raiseKey }, option.label));
   };
 
-  test('stands first, right under the title, before the repository; the row stands last; the page draws the yes as a danger', async () => {
+  test('stands first, right under the title, then what is sent and where; the page draws the yes as a danger', async () => {
     for (const [argv, first] of FINAL) {
       const w = world();
       await w.gh(argv);
       const why = w.last()?.why as string;
-      expect(why, argv.join(' ')).toStartWith(`**${first}**\n\nAllow once lets`);
-      expect(why.indexOf('- Repository:')).toBeLessThan(why.indexOf('- As the account:'));
-      expect(why.indexOf('- Stands at Ask me:')).toBeGreaterThan(why.indexOf('- Ferret:'));
+      expect(why, argv.join(' ')).toStartWith(`**${first}**\n\n- `);
+      expect(why).toContain('\n- In `acme/app`, as `@octo`\n');
       expect(tones(w), argv.join(' ')).toEqual(['danger', 'calm']);
     }
   });
@@ -497,10 +496,16 @@ describe('what the person sees', () => {
     await w.gh(RELEASE);
     const ask = w.last();
     expect(ask?.title).toBe('Willow wants to make release v2');
-    expect(ask?.why).toContain('- Repository: `acme/app`');
+    expect(ask?.why).toContain('- In `acme/app`, as `@octo`');
     expect(ask?.why).toContain(`- New tag: \`v2\` at commit \`${MAIN}\` (\`main\`)`);
-    expect(ask?.why).toStartWith('**Seen by everybody, at once.**\n\nAllow once lets only this one command through');
-    expect(ask?.why).toContain('- Stands at Ask me: Make or change a release');
+    expect(ask?.why).toStartWith('**Seen by everybody, at once.**\n\n- New tag');
+    // What nobody needs before the press stands under the buttons.
+    expect(w.raised.at(-1)?.tabs).toEqual([
+      {
+        name: 'More about this',
+        body: '- **Allow once** lets only this one command through, within 30 minutes. **No** lets nothing through.\n- Ferret: `willow`\n- Stands at Ask me: Make or change a release',
+      },
+    ]);
     expect(w.raised.at(-1)?.options?.map(each => each.label)).toEqual(['Allow once', 'No']);
   });
 
@@ -713,7 +718,7 @@ describe('what the person sees', () => {
     const at = why.indexOf('`````\n');
     expect(at).toBeGreaterThan(0);
     // The daemon's lines stand before it, and the block ends the question.
-    expect(why.indexOf('- As the account: `@octo`')).toBeLessThan(at);
+    expect(why.indexOf('- In `acme/app`, as `@octo`')).toBeLessThan(at);
     expect(why.indexOf('somebody-else')).toBeGreaterThan(at);
     expect(why.endsWith('\n`````')).toBe(true);
     expect(why).toContain('a<U+202E>b<U+200B>c<U+000D>');
@@ -726,7 +731,10 @@ describe('what the person sees', () => {
     const ask = w.last();
     expect(ask?.why).toContain('It stands whole under “Exact command”');
     expect(ask?.why.length).toBeLessThanOrEqual(2_048);
-    expect(w.raised.at(-1)?.tabs).toEqual([{ name: 'Exact command', body: expect.stringContaining(notes) }]);
+    expect(w.raised.at(-1)?.tabs).toEqual([
+      { name: 'Exact command', body: expect.stringContaining(notes) },
+      { name: 'More about this', body: expect.any(String) },
+    ]);
     const many = Array.from({ length: 4 }, (_, at) => ['-f', `k${at}=${'\u200b'.repeat(30_000)}`]).flat();
     expect(await w.gh(['workflow', 'run', 'release.yml', ...many])).toEqual({
       refused: expect.stringContaining('too long to be shown'),

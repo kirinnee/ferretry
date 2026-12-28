@@ -1,6 +1,6 @@
 # DeepInfra for Claude Code (its Anthropic Messages endpoint) and Codex (its Responses endpoint): one key, both CLIs.
 label: DeepInfra
-summary: Claude Code and Codex on open models with one DeepInfra key.
+summary: Open models with one DeepInfra key.
 docs: https://docs.deepinfra.com/integrations/anthropic
 verified: '2026-12-26'
 catalog: deepinfra

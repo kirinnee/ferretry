@@ -31,6 +31,7 @@ import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { PageLines } from '../ui/page-lines.tsx';
 import { DeadComputerBar } from './dead-computer.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
+import { QuoteSelection } from '../shared/quote-selection.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineOfflineLine, openedAwayWords } from './settings-offline-line.tsx';
@@ -279,6 +280,8 @@ export function Frame() {
             <PageLines whereIs={whereIs} />
             {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
             <InAppLinks />
+            {/* Words marked on any surface that says what it shows can be quoted into the message box in front. */}
+            <QuoteSelection />
             {/* A link tapped with the installed app open is opened here, inside the unsaved-changes guard (S3). */}
             {runtime.launchLinks === undefined ? null : <LaunchLinks inbox={runtime.launchLinks} />}
           </div>
