@@ -6,6 +6,7 @@
 import { type RefObject, useEffect, useMemo, useRef } from 'react';
 import type { AskFull } from '../../contract/index.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
+import { forgetOpenedByItself, openedByItself } from '../lib/first-item.ts';
 import { SeenNotices } from '../lib/notices-act.ts';
 
 /** How much of a row must be inside the window. */
@@ -77,7 +78,8 @@ export function useSeenRows(
 export function useSeenPage(runtime: AgendaRuntime, ask: AskFull | undefined): void {
   const seen = useMemo(() => new SeenNotices(runtime), [runtime]);
   const told = ask?.told === true && ask.state === 'open';
-  const id = told ? ask.id : undefined;
+  // A page that opened by itself is not "seen" by that alone: the person did not choose it, and has not yet read it.
+  const id = told && !openedByItself(ask.id) ? ask.id : undefined;
   const version = told ? ask.version : undefined;
   const show = (): void => {
     if (id !== undefined && version !== undefined && inFront()) seen.show(id, version);
@@ -86,5 +88,13 @@ export function useSeenPage(runtime: AgendaRuntime, ask: AskFull | undefined): v
   showIt.current = show;
   // biome-ignore lint/correctness/useExhaustiveDependencies: shown again when the notice or its words change
   useEffect(() => showIt.current(), [id, version]);
+  // The page is closed: what opened by itself is an ordinary item from now on, and seen as one when the person opens it by a press.
+  const opened = told ? ask.id : undefined;
+  useEffect(
+    () => () => {
+      if (opened !== undefined) forgetOpenedByItself(opened);
+    },
+    [opened],
+  );
   useLeaving(told, seen, show);
 }
