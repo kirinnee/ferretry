@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LoginPlace } from '@ferretry/plugin-logins/contract';
 import { AskConflictError } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { notUsedSentence } from '../../../contract/left-key.ts';
 import { type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import { endNoticeWhenSettled, noticeLeftOut } from '../../../daemon/lib/service/left-key-notice.ts';
@@ -18,7 +19,7 @@ const said = (leftOut: readonly string[], place: 'signed-in' | 'nobody' | 'own-a
   notUsedSentence({ profile: 'work', login: 'mine', beside: { place, leftOut } });
 const raises = (fails?: Error, open: readonly string[] = []) => {
   const closed: unknown[][] = [];
-  const seen: { input: { title: string; why: string }; meta: { requestId: string } }[] = [];
+  const seen: { input: { title: string; why: string; context?: string }; meta: { requestId: string } }[] = [];
   const raise = async (input: never, meta: never) => {
     seen.push({ input, meta });
     if (fails !== undefined) throw fails;
@@ -109,31 +110,53 @@ describe('a gateway of a profile that is not used', () => {
       row('five', ADDRESS, 'own-address'),
     ]);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.input.title).toBe('The gateway of these profiles "one", "three", "two" is not used');
-    const why = seen[0]?.input.why.split('\n') ?? [];
-    expect(why).toHaveLength(3);
-    expect(why[0]).toContain('Settings › Logins › mine');
+    const { title, why, context = '' } = seen[0]?.input ?? {};
+    expect(title).toBe('The gateways of 3 profiles are not used');
+    expect(why).toBe(
+      'A gateway in a profile is not used: its login is for an account. What to change stands below, for each profile.',
+    );
+    const lines = context.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('Settings › Logins › mine');
+    expect(lines.slice(1).every(line => line.includes('ANTHROPIC_AUTH_TOKEN'))).toBeTrue();
     expect(seen[0]?.meta.requestId).toBe('runtimes.left-key');
-    const alone = raises();
-    await noticeLeftOut(alone.asks, [row('one', ADDRESS)]);
-    expect(alone.seen[0]?.input.title).toBe('The gateway of the profile "one" is not used');
-    const flag = raises();
-    await noticeLeftOut(flag.asks, [row('one', ['--settings'])]);
-    expect(flag.seen[0]?.input.title).toBe('Something of the profile "one" is not used');
+    const wordsFor = async (...rows: Parameters<typeof noticeLeftOut>[1]) => {
+      const one = raises();
+      await noticeLeftOut(one.asks, rows);
+      return { title: one.seen[0]?.input.title, why: one.seen[0]?.input.why };
+    };
+    const way = 'its login is for an account. To use a gateway, put its address on the login, under Settings › Logins.';
+    expect(await wordsFor(row('one', ADDRESS))).toEqual({
+      title: 'The gateway of "one" is not used',
+      why: `A gateway in a profile is not used: ${way}`,
+    });
+    expect(await wordsFor(row('one', ['--settings']))).toEqual({
+      title: 'Settings of "one" are not used',
+      why: `Settings in a profile are not used: ${way}`,
+    });
+    expect((await wordsFor(row('one', ['--settings']), row('two', ADDRESS))).title).toBe(
+      'Settings of 2 profiles are not used',
+    );
+    // A name that is too long for a title, or reads like an id, stands below only.
+    for (const name of ['the-long-name-of-the-gateway-at-work', 'mxko2u9z-c3d4b16d'])
+      expect((await wordsFor(row(name, ADDRESS))).title).toBe('The gateway of a profile is not used');
   });
 
-  it('should say whole sentences only, and that there are more when not all of them fit', async () => {
-    const { seen, asks } = raises();
+  it('should keep the rules of a notice with the longest names and with more profiles than fit', async () => {
+    const asks = new StubAsksV2();
     await noticeLeftOut(
       asks,
-      Array.from({ length: 40 }, (_one, at) => row(`profile-${String(at)}`, ADDRESS)),
+      Array.from({ length: 80 }, (_one, at) => row(`${'long-'.repeat(12)}${String(at)}`, at === 0 ? LEFT : ADDRESS)),
     );
-    const { title = '', why = '' } = seen[0]?.input ?? {};
-    expect(title.length).toBeLessThanOrEqual(240);
-    expect(why.length).toBeLessThanOrEqual(2_048);
-    const lines = why.split('\n');
-    expect(lines.at(-1)).toBe('There are more: the page of each runtime says it.');
-    for (const line of lines.slice(0, -1)) expect(line).toEndWith('into Address.');
+    const [open] = (await asks.find({ state: ['open'] })).rows;
+    expect(open?.title).toBe('The gateways of 80 profiles are not used');
+    const lines = (await asks.show(open?.id ?? ''))?.context?.split('\n') ?? [];
+    expect(lines.at(-1)).toBe('…');
+    for (const line of lines.slice(0, -1)) expect(line).toEndWith('.');
+    // Put right: it goes, and a second look finds nothing to close.
+    await endNoticeWhenSettled(asks, [row('one', [])]);
+    await endNoticeWhenSettled(asks, [row('one', [])]);
+    expect((await asks.find({ state: ['open'] })).rows).toEqual([]);
   });
 
   it('should go by itself when nothing is left out any more, and not before', async () => {

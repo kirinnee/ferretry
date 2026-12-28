@@ -194,12 +194,24 @@ describe('process table: the list', () => {
   });
 
   test('many programs that show nothing for good are looked at side by side', async () => {
-    const many = Array.from({ length: 60 }, (_one, at) => ({ pid: at + 1, argv: ['postgres'], environment: [] }));
-    const table = await linuxTable(many);
-    const began = performance.now();
+    const pids = [1, 2, 3];
+    const { proc, ownerOf } = await fakeProc(pids.map(pid => ({ pid, argv: ['postgres'], environment: [] })));
+    // Nobody is let on before all of them have been asked for: one after another would never end.
+    const asked = new Set<string>();
+    const all = Promise.withResolvers<void>();
+    const table = hostProcessTable({
+      platform: 'linux',
+      uid: UID,
+      self: 1000,
+      parent: 999,
+      procRoot: proc,
+      ownerOf: async path => {
+        if (asked.add(path).size === pids.length) all.resolve();
+        await all.promise;
+        return await ownerOf(path);
+      },
+    });
     expect(await table.withEnvironment([`CODEX_HOME=${HOME}`])).toEqual([]);
-    // One after another they would take 60 times 50 ms.
-    expect(performance.now() - began).toBeLessThan(2000);
   });
 
   test('a number that went to another program between two looks does not lend it to the first', async () => {

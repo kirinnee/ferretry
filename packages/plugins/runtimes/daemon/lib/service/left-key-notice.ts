@@ -7,36 +7,30 @@
 import {
   AskConflictError,
   type AsksApiV2,
+  clipLines,
   closeRequest,
+  idInWords,
   NOTICE_BUZZ_URGENCY,
+  NOTICE_TITLE_LENGTH,
   RaiseKeySchema,
 } from '@ferretry/core-asks/contract/v2';
-import { leavesGateway, notUsedSentence } from '../../../contract/left-key.ts';
+import { leavesGateway, leavesKey, notUsedSentence } from '../../../contract/left-key.ts';
 import type { RuntimeView } from '../../../contract/index.ts';
 
 const NOTICE = 'runtimes.left-key';
 
-/** The longest a notice may say; the rest is on each runtime's page. */
-const LONGEST = 2_048;
-const MORE = 'There are more: the page of each runtime says it.';
-
-/** Whole sentences only, as many as fit. */
-function fitting(sentences: readonly string[]): string {
-  if (sentences.join('\n').length <= LONGEST) return sentences.join('\n');
-  const fits: string[] = [];
-  for (const sentence of sentences) {
-    if ([...fits, sentence, MORE].join('\n').length > LONGEST) break;
-    fits.push(sentence);
-  }
-  return [...fits, MORE].join('\n');
-}
+/** The longest the list may be; the rest is on each runtime's page. */
+const LONGEST = 16_000;
 
 type OnLogin = Pick<RuntimeView, 'profile' | 'beside'> & { readonly credential: { readonly id: string } };
 
 const rowsOf = (runtimes: readonly OnLogin[]) =>
   runtimes.flatMap(({ profile, credential, beside }) => {
     const sentence = notUsedSentence({ profile, login: credential.id, beside });
-    return sentence === undefined ? [] : [{ profile, sentence, gateway: leavesGateway(beside?.leftOut ?? []) }];
+    const leftOut = beside?.leftOut ?? [];
+    return sentence === undefined
+      ? []
+      : [{ profile, sentence, gateway: leavesGateway(leftOut), key: leavesKey(leftOut) }];
   });
 
 /** After a publish: the notice goes when nothing is left out any more. Never raises one: who changes a profile now reads it on the page. */
@@ -50,6 +44,28 @@ export async function endNoticeWhenSettled(
   await closeRequest(asks, NOTICE, { reason: 'withdrawn' }, `${NOTICE}.close`);
 }
 
+/** The words: who and what in the title, what to do in the first line, and each profile with its own way below. */
+function wordsOf(rows: ReturnType<typeof rowsOf>) {
+  const profiles = [...new Set(rows.map(({ profile }) => profile))];
+  const gateway = rows.every(row => row.gateway);
+  const many = profiles.length > 1;
+  const title = (whose: string) =>
+    gateway
+      ? `The gateway${many ? 's' : ''} of ${whose} ${many ? 'are' : 'is'} not used`
+      : `Settings of ${whose} are not used`;
+  const named = title(`"${profiles[0] ?? ''}"`);
+  const short = named.length <= NOTICE_TITLE_LENGTH && idInWords(named) === undefined;
+  const what = gateway ? 'A gateway in a profile is not used' : 'Settings in a profile are not used';
+  const way = rows.some(({ key }) => key)
+    ? 'What to change stands below, for each profile.'
+    : 'To use a gateway, put its address on the login, under Settings › Logins.';
+  return {
+    title: many ? title(`${String(profiles.length)} profiles`) : short ? named : title('a profile'),
+    why: `${what}: its login is for an account. ${way}`,
+    context: clipLines([...new Set(rows.map(({ sentence }) => sentence))].toSorted().join('\n'), LONGEST),
+  };
+}
+
 /** After a start: the one notice, or its end. */
 export async function noticeLeftOut(
   asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'> | undefined,
@@ -58,15 +74,11 @@ export async function noticeLeftOut(
   const rows = rowsOf(runtimes);
   if (asks === undefined) return;
   if (rows.length === 0) return await endNoticeWhenSettled(asks, runtimes);
-  const profiles = [...new Set(rows.map(({ profile }) => profile))].toSorted();
-  const named = `${profiles.length === 1 ? 'the profile' : 'these profiles'} ${profiles.map(one => `"${one}"`).join(', ')}`;
-  const what = rows.every(({ gateway }) => gateway) ? 'The gateway' : 'Something';
   try {
     await asks.raise(
       {
         kind: 'notice',
-        title: `${what} of ${named} is not used`.slice(0, 240),
-        why: fitting([...new Set(rows.map(({ sentence }) => sentence))].toSorted()),
+        ...wordsOf(rows),
         urgency: NOTICE_BUZZ_URGENCY,
         about: { kind: 'machine' },
         raisedBy: 'daemon',
