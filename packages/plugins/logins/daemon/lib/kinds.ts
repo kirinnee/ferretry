@@ -40,6 +40,12 @@ import {
   standsAtPresetAddress,
 } from '../../contract/opencode-provider.ts';
 import {
+  halfOfHarness,
+  restingHalfSentence,
+  restingHalves,
+  withoutRestingHalves,
+} from '../../contract/resting-halves.ts';
+import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
   FERRETRY_KEYS,
@@ -347,6 +353,10 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error('OpenCode accepts API-key and endpoint logins only');
       if (kind === undefined || !spendableBy({ ...file, harness: kind }, harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
+      // A half nobody typed, at the maker beside another address, is not started and gets no key (`resting-halves.ts`).
+      const wanted = halfOfHarness(harness);
+      if (wanted !== undefined && restingHalves(file).includes(wanted))
+        throw new Error(restingHalfSentence(file, wanted));
       // GitHub Copilot on the owner's own provider is handed its `copilot:` half alone: the provider variables, the key as a
       // reference, and nothing of the other halves. A login without that half falls through to the GitHub token route below.
       if (harness === COPILOT_TOOL && file.copilot !== undefined) {
@@ -376,8 +386,10 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       }
       // The launch is refused for such a login (`75-launch`); nothing is handed out for it here either.
       if (harness === OPENCODE_TOOL && opencodeKeyAnswer(file).kind === 'other-address') return {};
+      // The built-in agent is planned on a half that starts (`provider-plan`), and is given nothing of one that rests.
+      const started = isFerretryKey(harness) ? withoutRestingHalves(file) : file;
       const half = OTHER_TOOLS.includes(harness)
-        ? { env: { ...file.claude?.env, ...file.codex?.env } }
+        ? { env: { ...started.claude?.env, ...started.codex?.env } }
         : byHarness(harness, { claude: () => file.claude, codex: () => file.codex });
       const merged = { ...(file.env ?? {}), ...(half?.env ?? {}) };
       const out: Record<string, string> = {};

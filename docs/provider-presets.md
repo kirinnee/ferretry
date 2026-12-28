@@ -184,6 +184,12 @@ opencode: # what OpenCode is given
   a key of its own." At another address an `opencode:` half counts only when it names a secret the login does NOT send to its other tools
   (a half a preset wrote carries the same one); the same key stored under two names therefore looks like such a choice. dsh works with
   DeepSeek alone and follows the same rule; it has no part of its own, so its sentence names a login at DeepSeek's own address instead.
+  **The other tools' halves.** A preset writes the maker's address into every half it makes. When another address is typed for one tool, a
+  new login gets that tool's half alone (a half asked for by name is refused with the sentence below). In a login that already has them,
+  the Claude, Codex or Copilot half nobody typed an address for _rests_ (`restingHalves`, `contract/resting-halves.ts`): the file is not
+  changed, the half is not started and no wrapper is made with its key, and the start, the login's page and `fy login` say "Codex uses
+  ‹maker›'s own address, this login uses another one, so it gets no key. To use it there too, give its part a key of its own." A key of
+  its own is a secret no other tool of the login names. A half with no address written is judged at the address its tool then uses.
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.

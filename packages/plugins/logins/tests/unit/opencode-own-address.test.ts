@@ -5,7 +5,7 @@ import { testHost } from '@ferretry/kernel/testing';
 import { Logins } from '@ferretry/core-ferrets/contract';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import {
-  atOwnAddress,
+  atMakerHost,
   LoginsPort,
   offeredFor,
   opencodeAddressChanged,
@@ -123,19 +123,16 @@ describe('EVERY address the login holds is asked, each by itself', () => {
 
 describe('the address of a login is compared as a whole origin', () => {
   test('scheme, host and port; case and a trailing slash do not count; an address that cannot be read is another one', () => {
-    const own = 'https://api.z.ai/api/anthropic';
-    expect(atOwnAddress(undefined, own)).toBe(true);
-    expect(atOwnAddress('', own)).toBe(true);
-    expect(atOwnAddress('https://API.z.ai/', own)).toBe(true);
-    expect(atOwnAddress('https://api.z.ai', own)).toBe(true);
-    expect(atOwnAddress('https://api.z.ai:443/x', own)).toBe(true);
-    expect(atOwnAddress('https://api.z.ai.example/x', own)).toBe(false);
-    expect(atOwnAddress('https://example.com/api.z.ai', own)).toBe(false);
-    expect(atOwnAddress('https://api.z.ai@other.example/x', own)).toBe(false);
-    expect(atOwnAddress('https://api.z.ai:8443/x', own)).toBe(false);
-    expect(atOwnAddress('http://api.z.ai/x', own)).toBe(false);
-    expect(atOwnAddress('${secret:ADDRESS}', own)).toBe(false);
-    expect(atOwnAddress('not an address', own)).toBe(false);
+    expect(atMakerHost('zai-glm', 'https://API.z.ai/', {})).toBe(true);
+    expect(atMakerHost('zai-glm', 'https://api.z.ai', {})).toBe(true);
+    expect(atMakerHost('zai-glm', 'https://api.z.ai:443/x', {})).toBe(true);
+    expect(atMakerHost('zai-glm', 'https://api.z.ai.example/x', {})).toBe(false);
+    expect(atMakerHost('zai-glm', 'https://example.com/api.z.ai', {})).toBe(false);
+    expect(atMakerHost('zai-glm', 'https://api.z.ai@other.example/x', {})).toBe(false);
+    expect(atMakerHost('zai-glm', 'https://api.z.ai:8443/x', {})).toBe(false);
+    expect(atMakerHost('zai-glm', 'http://api.z.ai/x', {})).toBe(false);
+    expect(atMakerHost('zai-glm', '${secret:ADDRESS}', {})).toBe(false);
+    expect(atMakerHost('zai-glm', 'not an address', {})).toBe(false);
   });
 
   test('the Claude address and the Codex address are each its own question', () => {

@@ -1,10 +1,13 @@
 import { err } from '@ferretry/std';
 import {
   LOGINS_CONFIG,
+  halfOfHarness,
   keyToolAddressSentence,
   opencodeAddressChanged,
   opencodeAddressSentence,
   opencodeKeyMissing,
+  restingHalfSentence,
+  restingHalves,
   standsAtPresetAddress,
 } from '../../contract/index.ts';
 import { environmentTemplates } from '../lib/profile-templates.ts';
@@ -47,6 +50,10 @@ export default {
           // A tool that talks to one maker alone (dsh) is asked the same question.
           if (keyToolOf(harness) !== undefined && file?.store === 'environment' && !standsAtPresetAddress(file))
             return keyToolAddressSentence(file, harness);
+          // The half nobody typed, at the maker beside another address: asked before a ferret is started or restarted.
+          const half = halfOfHarness(harness);
+          if (half !== undefined && file?.store === 'environment' && restingHalves(file).includes(half))
+            return restingHalfSentence(file, half);
           const toolOnly =
             file !== undefined &&
             fileKind !== undefined &&
