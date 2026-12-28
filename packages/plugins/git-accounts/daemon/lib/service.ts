@@ -21,13 +21,16 @@ import {
   type GitJobLog,
   type GitJobRef,
   type GitRunResult,
+  type GhRow,
   type GitRunSpec,
   GITHUB_DOOR_BODY_MAX_CHARS,
   type GhRules,
+  rulesOnceAsked,
   START_RULES,
 } from '../../contract/index.ts';
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
+import { AskPasses } from '../features/gh-ask/passes.ts';
 import { checkGhArgs, scrubCut, scrubToken } from './gh-guard.ts';
 import { ENQUEUE_MUTATION, mergeMutation, mergeShaped } from './merge-shape.ts';
 import type { GithubHttp } from './github-http.ts';
@@ -72,6 +75,8 @@ export class GitAccountsService {
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
     /** The rules a FERRET's `gh` is judged by, read from the config file in effect at each call (never cached, never from a request). */
     private readonly rules: () => GhRules,
+    /** The passes of commands the person said yes to. A service that shares them with nobody lets none through. */
+    private readonly passes: AskPasses = new AskPasses(),
   ) {}
 
   async list(): Promise<readonly GitAccount[]> {
@@ -279,9 +284,9 @@ export class GitAccountsService {
     return this.#run(undefined, { program: 'gh', args, forFerret: false });
   }
 
-  /** A ferret's rules are read now; the person's own `fy gh` keeps the start values. */
-  #rulesFor(spec: GitRunSpec): GhRules {
-    return spec.forFerret ? this.rules() : START_RULES;
+  /** A ferret's rules are read now, with the rows a yes opened; the person's own `fy gh` keeps the start values. */
+  #rulesFor(spec: GitRunSpec, asked: readonly GhRow[]): GhRules {
+    return spec.forFerret ? rulesOnceAsked(this.rules(), asked) : START_RULES;
   }
 
   async #run(id: GitAccountId | undefined, spec: GitRunSpec): Promise<GitRunResult> {
@@ -289,7 +294,8 @@ export class GitAccountsService {
       throw new ApiError(403, 'only gh runs with an account', GIT_ACCOUNT_CODES.invalidRequest);
     const help = ghHelpArgs(spec.args);
     const { argv, filter } = splitGhFormat(help ?? spec.args);
-    if (help === undefined) checkGhArgs(argv, this.#rulesFor(spec), spec.forFerret);
+    if (help === undefined)
+      checkGhArgs(argv, this.#rulesFor(spec, this.passes.rowsOf(spec.pass, id, spec.args)), spec.forFerret);
     // Which program runs is settled BEFORE the token is read: a `gh` that cannot be trusted never sees one.
     const launch = await this.ghProgram();
     const { program, path, verify } = launch;
@@ -352,7 +358,9 @@ export class GitAccountsService {
           GIT_ACCOUNT_CODES.invalidRequest,
         );
       // The last look before the send: the run may have waited (a lock, the scratch folder, the program check) while the person changed a row.
-      if (help === undefined) checkGhArgs(argv, this.#rulesFor(spec), spec.forFerret);
+      // A yes is used up here, whatever comes of the send.
+      if (help === undefined)
+        checkGhArgs(argv, this.#rulesFor(spec, this.passes.spend(spec.pass, id, spec.args)), spec.forFerret);
       const result = await this.spawn.runBytes(program, [...argv], {
         env,
         sealed: true,

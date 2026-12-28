@@ -1,4 +1,4 @@
-import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { LoopsPort } from '@ferretry/plugin-loops/contract';
@@ -16,6 +16,7 @@ import {
   filesystemConfigure,
 } from '@ferretry/plugin-projects/contract';
 import {
+  GhAsksState,
   GIT_ACCOUNT_KEYS,
   GIT_ACCOUNT_TOKENS,
   GIT_JOB_LOG_HOSTS,
@@ -149,13 +150,13 @@ export default definePlugin({
   // A launch inside a project linked to an account gets that account's agent and git settings (B4).
   // Accounts shows each connected account's public facts beside the saved sign-ins (W4-5, `accounts.git-view`): read-only.
   hooks: {
-    takes: [{ hook: LaunchParts }, { hook: AccountsGitView, key: GIT_VIEW_KEY }],
+    takes: [{ hook: LaunchParts }, { hook: FerretChanged }, { hook: AccountsGitView, key: GIT_VIEW_KEY }],
     offers: [{ hook: GitAccountRetirers }],
   },
 
   /** Never reached by a ferret, through any root: the sealed OAuth tokens. */
   privacy: {
-    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests', 'merge-grants'],
+    private: ['tokens.json', 'keys.json', 'merge-claims', 'merge-requests', 'merge-grants', 'gh-asks'],
     public: [
       {
         path: 'project-keys.json',
@@ -174,6 +175,7 @@ export default definePlugin({
       MergeClaimsState,
       MergeRequestsState,
       MergeGrantsState,
+      GhAsksState,
     ],
     config: [GitAccountsConfigDef],
     readModels: ['list'],
