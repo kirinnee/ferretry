@@ -330,6 +330,17 @@ describe('the plan in its item', () => {
     expect(short.yes()?.disabled).toBe(false);
   });
 
+  it('the answers stand under the item’s own copy too, once, and in "Overview" when that is open', async () => {
+    const { root, yes } = await open({ panel: false });
+    expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);
+    expect(root.querySelector('[data-copy-foot] [data-answer="approve"]')).toBe(yes());
+    expect(root.querySelector('[data-dock-asked-way]')).toBeNull();
+    await click(root, '[data-item-tab="item:overview"]');
+    await settle();
+    expect(root.querySelectorAll('[data-answer="approve"]')).toHaveLength(1);
+    expect(root.querySelector('[data-item-pane="item:overview"] [data-answer="approve"]')).not.toBeNull();
+  });
+
   it('says how many pages of a long copy were read, and leads to the next; it holds no yes', async () => {
     const { root, yes, goOn } = await open({ panel: false, other: true });
     const line = () => root.querySelector('[data-plan-pages]')?.textContent;
@@ -380,6 +391,7 @@ describe('the plan in its item', () => {
       tabs,
       over: { from: 'f1', raisedBy: 'agent', raiser: 'f1', raiseKey: undefined },
     });
+    await click(own.root, '[data-item-tab="plan"]');
     expect(own.root.querySelector('[data-item-looked-up]')?.textContent).toContain('Merge #9 The gate first.');
   });
 
@@ -516,7 +528,7 @@ describe('the documents of the task an item is about', () => {
 
   it('stand as tabs by themselves, in the order they were written; the one the yes is for is open, and there once', async () => {
     const spec = await open({ documents: ALL, tabs: [...COPY, COST] });
-    expect(spec.tabs()).toEqual(['From discovery', 'Discovery', 'Design', '> Spec', 'Plans', 'Cost']);
+    expect(spec.tabs()).toEqual(['Overview', 'From discovery', 'Discovery', 'Design', '> Spec', 'Plans', 'Cost']);
     await click(spec.root, '[data-item-tab="work:F12:plans"]');
     await settle();
     expect(spec.given.at(-1)).toMatchObject({ kind: 'plans', task: 'F12' });
@@ -528,18 +540,21 @@ describe('the documents of the task an item is about', () => {
       documents: ALL.slice(0, 3),
       says: { task: 'F12', version: 2, newest: 2, canApprove: true, whole: true },
     });
-    expect(design.tabs()).toEqual(['From discovery', 'Discovery', '> Design']);
+    expect(design.tabs()).toEqual(['Overview', 'From discovery', 'Discovery', '> Design']);
     expect(design.yes()?.disabled).toBe(false);
   });
 
   it('come after the tabs of a ferret’s own item, which stays on the page it is read on when one is heard of later', async () => {
     const { root, tabs, hear } = await open({ over: OWN, tabs: [COST] });
+    // It opens on what it asks; the person goes on to its page.
+    expect(tabs()).toEqual(['> Overview', 'Cost', 'More']);
+    await click(root, '[data-item-tab="cost"]');
     expect(root.textContent).toContain('Two pots of paint.');
     await hear([ALL[3]]);
-    expect(tabs()).toEqual(['> Cost', 'Spec']);
+    expect(tabs()).toEqual(['Overview', '> Cost', 'Spec', 'More']);
     // The task went, or the board: its tabs go, and the item stays.
     await hear(null);
-    expect(tabs()).toEqual([]);
+    expect(tabs()).toEqual(['Overview', '> Cost', 'More']);
     expect(root.textContent).toContain('Two pots of paint.');
   });
 
@@ -552,7 +567,8 @@ describe('the documents of the task an item is about', () => {
         { id: 'pages', fromWork: 'design', task: 'F12' },
       ],
     });
-    expect(tabs()).toEqual(['> Spec', 'Design of F12', 'Spec of F12']);
+    expect(tabs()).toEqual(['> Overview', 'Spec', 'Design of F12', 'Spec of F12', 'More']);
+    await click(root, '[data-item-tab="spec"]');
     expect(root.textContent).toContain('My own words.');
     await click(root, '[data-item-tab="work:F12:spec"]');
     await settle();
@@ -567,6 +583,7 @@ describe('the documents of the task an item is about', () => {
       asking: true,
       says: WAITS,
     });
+    await click(root, '[data-item-tab="work:F12:spec"]');
     // Nothing is read to say so: the Board knows the item.
     expect(asked()).not.toContain('A10');
     expect(root.querySelector('[data-asked-elsewhere]')?.textContent).toContain(
@@ -579,12 +596,14 @@ describe('the documents of the task an item is about', () => {
     await mounted?.unmount();
     // The item cannot be read: said there, and the next press tries again.
     const lost = await open({ over: OWN, documents: [ALL[3]], tabs: [], says: WAITS });
+    await click(lost.root, '[data-item-tab="work:F12:spec"]');
     await click(lost.root, '[data-open-asking]');
     await settle();
     expect(lost.went).toEqual([]);
     expect(lost.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('press again');
     await mounted?.unmount();
     const put = await open({ over: OWN, documents: [ALL[3]], tabs: [] });
+    await click(put.root, '[data-item-tab="work:F12:spec"]');
     expect(put.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('on the page of &F12');
     expect(put.root.querySelector('[data-open-asking]')).toBeNull();
   });
@@ -592,7 +611,7 @@ describe('the documents of the task an item is about', () => {
   it('are read from the Discovery the task came from, where they are its', async () => {
     const theirs = [ALL[0], { ...ALL[2], task: 'F3' }, ALL[3]];
     const { root, tabs, given } = await open({ documents: theirs, tabs: COPY });
-    expect(tabs()).toEqual(['From discovery', 'Design', '> Spec']);
+    expect(tabs()).toEqual(['Overview', 'From discovery', 'Design', '> Spec']);
     await click(root, '[data-item-tab="work:F3:design"]');
     await settle();
     // To read, not to approve: the yes of this item is for the spec.
@@ -603,13 +622,13 @@ describe('the documents of the task an item is about', () => {
   it('are those of the one task the item names; with several none stands by itself', async () => {
     const links = { tasks: ['F12', 'F13'], artifacts: [] };
     const many = await open({ over: OWN, documents: ALL, tabs: [COST], links });
-    expect(many.tabs()).toEqual([]);
+    expect(many.tabs()).toEqual(['> Overview', 'Cost', 'More']);
     expect(many.root.querySelector('[data-item-documents]')).toBeNull();
   });
 
   it('stand in an old item that has no page of its own', async () => {
     const old = await open({ over: OWN, documents: ALL.slice(3), round: { page: undefined } });
-    expect(old.tabs()).toEqual(['> Spec', 'Plans']);
+    expect(old.tabs()).toEqual(['> Overview', 'Spec', 'Plans', 'More']);
   });
 
   it('are named as before where the Board draws nothing here', async () => {
@@ -620,6 +639,7 @@ describe('the documents of the task an item is about', () => {
       tabs: [{ id: 'd', fromWork: 'design', task: 'F12' }],
     });
     expect(off.root.querySelector('[data-item-documents]')).toBeNull();
+    await click(off.root, '[data-item-tab="d"]');
     expect(off.root.querySelector('[data-item-looked-up]')?.textContent).toContain('See the design of');
   });
 });

@@ -21,6 +21,28 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* Overview, To do and More: kept behind another tab, with what is half filled in them. */
+.fy-item__part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-item__part[hidden] {
+  display: none;
+}
+/* The answers under an item's own copy of a spec: in sight while it is read. */
+.fy-item__foot {
+  position: sticky;
+  z-index: 1;
+  bottom: calc(var(--fy-doc-under, 0px) * -1);
+  padding-block: var(--gap-sm);
+  border-top: var(--divider-width) solid var(--divider-color);
+  background: var(--surface);
+}
+.fy-item__foot:empty {
+  display: none;
+}
 /* A page of a topic (Topics' panel) stands in the item's own column: the slot's two boxes are no boxes. */
 .fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'],
 .fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'] > .fy-panel {

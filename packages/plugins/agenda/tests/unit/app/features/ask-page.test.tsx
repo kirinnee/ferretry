@@ -1062,9 +1062,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(then.textContent).toContain('Not now parks it');
     // The item lies flat on its sheet: no card in it (only Sort quickly has one).
     expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
-    // What follows stands right under the buttons, and under it only what is looked up.
-    const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
-    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // What follows the answer is looked up: it stands in "More".
+    expect(then.closest('[data-item-pane]')?.getAttribute('data-item-pane')).toBe('item:more');
     expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
     expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
     // The background is there to look up, under the choices (the owner, 2026-12-26: one column, the need first).

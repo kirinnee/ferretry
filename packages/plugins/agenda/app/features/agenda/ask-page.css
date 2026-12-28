@@ -556,6 +556,29 @@
     padding: 0;
   }
 }
+/* What is asked, in one short line at the buttons, while another tab than the first stands open. */
+.fy-dock-asked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: var(--gap-sm) var(--ask-dock-gutter) 0;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.fy-dock-asked > .fy-ask-need__below {
+  flex: none;
+}
+.fy-ask-need__below:is([data-dock-asked-way], [data-item-to-list]) {
+  min-height: var(--control-h);
+}
+.fy-dock-asked > :first-child {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .fy-dock-note:not(:empty) {
   padding: var(--gap-xs) var(--ask-dock-gutter);
 }

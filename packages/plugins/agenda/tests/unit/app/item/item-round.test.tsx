@@ -142,7 +142,7 @@ describe('an item on the ask page', () => {
 
   /** The parts as they stand on the page, from the top: the labels of its parts, and "answers" for the buttons. */
   const order = (root: HTMLElement): (string | null)[] =>
-    [...root.querySelectorAll('.fy-ask-sheet h2, .fy-ask-page__answers')].map(each =>
+    [...root.querySelectorAll('h2, .fy-ask-page__answers')].map(each =>
       each.matches('h2') ? each.textContent : 'answers',
     );
   const CHOICE = {
@@ -175,22 +175,34 @@ describe('an item on the ask page', () => {
     };
   };
 
-  it('stands in ONE column in one order: what it is about, what is needed with its answers, then what is looked up', async () => {
-    const { root } = await open(saying(choicePage(), {}));
-    // The cards stand in one order in every item: what I need first, then what it is about, then where we are.
-    // The ANSWERS stand under the last top card, in the whole width: never a button inside a top card.
-    expect(order(root).slice(0, 5)).toEqual([
-      'What I need from you',
-      'What happens after your answer',
+  /** The tabs in their row, and the one that stands open. */
+  const tabsOf = (root: HTMLElement): (string | null)[] =>
+    [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
+  const openTab = (root: HTMLElement): string | null | undefined =>
+    root.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  const pane = (root: HTMLElement, id: string): HTMLElement =>
+    root.querySelector(`[data-item-pane="item:${id}"]`) as HTMLElement;
+
+  it('opens on "Overview" in one order: Context, what you wanted, where we are, then what I need with its answers', async () => {
+    const { root } = await open(saying(choicePage({ around: 'The gate is new.' }), {}));
+    expect(tabsOf(root)).toEqual(['Overview', 'Notes', 'More']);
+    expect(openTab(root)).toBe('Overview');
+    // The ANSWERS stand under the last card, in the whole width: never a button inside a card.
+    expect(order(pane(root, 'overview'))).toEqual([
+      'Context',
       'What you wanted',
       'Where we are',
+      'What I need from you',
       'answers',
+      'Links',
     ]);
+    expect(order(pane(root, 'more'))).toEqual(['What happens after your answer']);
+    expect(pane(root, 'more').hidden).toBe(true);
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
-    for (const below of ['[data-agenda-tasks]', '[data-item-looked-up]'])
-      expect(
-        answers.compareDocumentPosition(root.querySelector(below) as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
+    expect(
+      answers.compareDocumentPosition(root.querySelector('[data-agenda-tasks]') as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     // No part of it is laid out beside another.
     expect(root.querySelector('[data-short-parts]')).toBeNull();
     await mounted?.unmount();
@@ -198,6 +210,77 @@ describe('an item on the ask page', () => {
     const parts = order(old.root);
     expect(parts.indexOf('answers')).toBeGreaterThan(parts.indexOf('Where we are'));
     expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
+  });
+
+  it('on another tab one short line at the foot says what is asked; "Overview" says it itself, and what a Got it asks is nothing', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    const line = () => root.querySelector('[data-dock-asked]')?.textContent;
+    expect(line()).toBeUndefined();
+    await click(root, '[data-item-tab="notes"]');
+    expect(line()).toBe('Pick the gate colour.Answer →');
+    expect(pane(root, 'overview').hidden).toBe(true);
+    await click(root, '[data-item-tab="item:more"]');
+    expect(line()).toBe('Pick the gate colour.Answer →');
+    await click(root, '[data-item-tab="item:overview"]');
+    expect(line()).toBeUndefined();
+    await mounted?.unmount();
+    // The title is what is asked when the item says no more than it.
+    const bare = await open(saying(choicePage({ need: undefined, leftOut: ['need'] }), {}), { title: 'Moss or plum?' });
+    await click(bare.root, '[data-item-tab="notes"]');
+    expect(bare.root.querySelector('[data-dock-asked]')?.textContent).toBe('Moss or plum?Answer →');
+    await mounted?.unmount();
+    const note = await open(agendaOf(choicePage({ type: 'got-it', need: 'Look at it.' }), { type: 'got-it' }));
+    await click(note.root, '[data-item-tab="notes"]');
+    expect(note.root.querySelector('[data-dock-asked]')).toBeNull();
+  });
+
+  it('answers that stand in "Overview" are one press away from another tab', async () => {
+    const { root } = await open(
+      agendaOf(longPage({ tabs: [{ id: 'notes', title: 'Notes', body: 'Ten a week.' }] }), LONG_FORM),
+    );
+    expect(root.querySelector('[data-dock-asked-way]')).toBeNull();
+    await click(root, '[data-item-tab="notes"]');
+    await click(root, '[data-dock-asked-way]');
+    expect(openTab(root)).toBe('Overview');
+    await mounted?.unmount();
+    // Those of a to-do stand in its own tab, where nothing leads to itself.
+    const todo = await open(agendaOf(todoPage()));
+    await click(todo.root, '[data-item-tab="item:more"]');
+    await click(todo.root, '[data-dock-asked-way]');
+    expect(openTab(todo.root)).toBe('To do');
+    expect(todo.root.querySelector('[data-dock-asked]')).not.toBeNull();
+    expect(todo.root.querySelector('[data-dock-asked-way]')).toBeNull();
+  });
+
+  it('a to-do has its steps in the tab "To do"; "Overview" says how many are done and leads there', async () => {
+    const { root } = await open(agendaOf(todoPage({ ticks: { round: 1, done: { water: '2026-01-01T00:00:00Z' } } })));
+    expect(tabsOf(root)).toEqual(['Overview', 'To do', 'More']);
+    expect(openTab(root)).toBe('Overview');
+    expect(pane(root, 'todo').querySelectorAll('[data-step]')).toHaveLength(2);
+    expect(pane(root, 'overview').querySelector('[data-step], [data-item-finish]')).toBeNull();
+    expect(root.querySelector('[data-item-to-list]')?.textContent).toBe('To do: 1 of 2 done →');
+    await click(root, '[data-item-to-list]');
+    expect(openTab(root)).toBe('To do');
+    expect(pane(root, 'todo').hidden).toBe(false);
+    // Back and there again: the way leads there each time.
+    await click(root, '[data-item-tab="item:overview"]');
+    expect(openTab(root)).toBe('Overview');
+    await click(root, '[data-item-to-list]');
+    expect(openTab(root)).toBe('To do');
+  });
+
+  it('what stands half filled in "Overview" is there again after a look at another tab', async () => {
+    const { root } = await open(
+      agendaOf(longPage({ tabs: [{ id: 'notes', title: 'Notes', body: 'Ten a week.' }] }), LONG_FORM),
+    );
+    const field = root.querySelector(
+      '[data-item-pane="item:overview"] :is(textarea, input[type="text"])',
+    ) as HTMLElement;
+    expect(field).not.toBeNull();
+    await click(root, '[data-item-tab="notes"]');
+    expect(field.isConnected).toBe(true);
+    await click(root, '[data-item-tab="item:overview"]');
+    expect(root.querySelector('[data-item-pane="item:overview"] :is(textarea, input[type="text"])')).toBe(field);
   });
 
   it('says nothing twice: a part that only repeats the title or a part over it is not drawn, and the title is then shown whole', async () => {
@@ -214,8 +297,8 @@ describe('an item on the ask page', () => {
     // The title says it once: a need that only says the title is no ask, so there is no card for it.
     expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
     expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
-    // No card for the need; the answers stand right under the cards, before the links and the tabs.
-    expect(order(root)).toEqual(['What happens after your answer', 'answers', 'Links', 'Notes']);
+    // No card for the need; the answers stand right under the cards, before the links.
+    expect(order(root)).toEqual(['answers', 'Links', 'What happens after your answer']);
   });
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
@@ -253,22 +336,22 @@ describe('an item on the ask page', () => {
     }
   });
 
-  it('"Based on" stands ABOVE the buttons where a press allows something or a yes needs its word, and below them for plain choices', async () => {
+  it('"Based on" stands ABOVE the buttons where a press allows something or a yes needs its word, and in "More" for plain choices', async () => {
     const page = () => saying(choicePage({ need: 'May he?', basis: 'The shed was built in May.' }), {});
     const before = (root: HTMLElement): boolean => {
       const basis = root.querySelector('[data-ask-part="basis"]') as HTMLElement;
       const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
       return Boolean(answers.compareDocumentPosition(basis) & Node.DOCUMENT_POSITION_PRECEDING);
     };
-    expect(
-      before((await open(page())).root),
-      'plain choices: above the buttons too, the answers stand under every card',
-    ).toBe(true);
+    const plain = (await open(page())).root;
+    expect(order(pane(plain, 'more'))).toEqual(['What happens after your answer', 'Based on']);
+    expect(pane(plain, 'overview').querySelector('[data-ask-part="basis"]')).toBeNull();
     for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
       await mounted?.unmount();
       const { root } = await open({ ...page(), request });
       expect(root.querySelectorAll('[data-ask-part="basis"]')).toHaveLength(1);
       expect(before(root), 'a press that allows something: above the buttons').toBe(true);
+      expect(pane(root, 'overview').querySelector('[data-ask-part="basis"]')).not.toBeNull();
     }
   });
 
@@ -417,10 +500,11 @@ describe('an item on the ask page', () => {
     expect((root.querySelector('[data-step="water"] input') as HTMLInputElement).checked).toBe(true);
   });
 
-  it('draws an agenda with NO page as it always was: its background, its form, no item parts', async () => {
+  it('draws an agenda with NO page with every word it has: its background, its form, no item parts', async () => {
     const { root } = await open(agendaOf(undefined));
     expect(root.querySelector('[data-step]')).toBeNull();
-    expect(root.querySelector('[data-item-type], [role="tab"]')).toBeNull();
+    expect(root.querySelector('[data-item-type]')).toBeNull();
+    expect(tabsOf(root)).toEqual(['Overview', 'More']);
     expect(root.textContent).toContain('Old background.');
     expect(root.textContent).toContain('The garden needs two chores.');
     expect(root.querySelector('[data-agenda-form]')).not.toBeNull();

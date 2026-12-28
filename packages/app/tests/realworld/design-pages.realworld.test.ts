@@ -374,10 +374,10 @@ test('in its item the answers stay in sight while the pages are read', async () 
     // What the task has to read stands in the item by itself; the design, which the yes is for, is open.
     const tabs = page.locator('[data-item-tab]');
     await tabs.filter({ hasText: 'Discovery' }).waitFor({ timeout: 90_000 });
-    expect((await tabs.allInnerTexts()).slice(0, 2)).toEqual(['Discovery', 'Design']);
-    expect(await tabs.nth(1).getAttribute('aria-selected')).toBe('true');
-    await tabs.nth(1).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
-    expect(await tabs.nth(1).isVisible(), 'the tabs are on the screen').toBe(true);
+    expect((await tabs.allInnerTexts()).slice(0, 3)).toEqual(['Overview', 'Discovery', 'Design']);
+    expect(await tabs.nth(2).getAttribute('aria-selected')).toBe('true');
+    await tabs.nth(2).evaluate(tab => tab.scrollIntoView({ block: 'center' }));
+    expect(await tabs.nth(2).isVisible(), 'the tabs are on the screen').toBe(true);
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme });
       await shot(page, `item-tabs-${width}-${colorScheme}`);
@@ -595,7 +595,7 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     urgency: 1,
   })) as { id: string };
   // What was found and designed in the Discovery stands in the items of the task that came from it.
-  const all = ['From discovery', 'Design', 'Spec', 'Plans'];
+  const all = ['Overview', 'From discovery', 'Design', 'Spec', 'Plans'];
   for (const { page } of windows) {
     const width = page.viewportSize()?.width ?? 0;
     const tabs = page.locator('[data-item-tab]');
@@ -636,7 +636,8 @@ test('an item shows what its task has to read: one item asks for the yes to the 
     // The ferret's own item about the same task: all of it is there to read, the yes is not.
     await page.goto(asks.replace(/[^/]+$/u, made.id));
     await tab('Plans').waitFor({ timeout: 90_000 });
-    expect(await tabs.allInnerTexts()).toEqual(all);
+    expect(await tabs.allInnerTexts()).toEqual([...all, 'More']);
+    expect(await tab('Overview').getAttribute('aria-selected')).toBe('true');
     await tab('Spec').click();
     await page.getByText('Bed 1 gets its own hose.').waitFor({ timeout: 60_000 });
     expect(await approve.count()).toBe(0);
