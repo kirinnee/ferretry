@@ -67,6 +67,8 @@ const open = async (
     readonly deck?: AskDeckSeam;
     readonly onBack?: () => void;
     readonly title?: string;
+    /** Who raised the ask: the default row says a ferret did; a program's own item says `daemon`. */
+    readonly raisedBy?: 'agent' | 'daemon';
     readonly routes?: NonNullable<ReturnType<typeof askWorld>['daemon']['routes']>;
   } = {},
 ) => {
@@ -78,6 +80,7 @@ const open = async (
     about: { kind: 'machine' },
     raiser: 'board',
     ...(extra.title === undefined ? {} : { title: extra.title }),
+    ...(extra.raisedBy === undefined ? {} : { raisedBy: extra.raisedBy }),
   });
   world.daemon.agendas.A9 = agenda;
   const table = tableOf(world);
@@ -322,6 +325,68 @@ describe('an item on the ask page', () => {
     expect(root.textContent?.split('Check the lamp before Friday.').length).toBe(2);
     expect(root.querySelectorAll('[data-ask-know]')).toHaveLength(1);
     expect(headings(root, 'What I need from you')).toBe(0);
+  });
+
+  it('the words of a Got it are read as words: a link stands to press, a list stands as a list', async () => {
+    const { root } = await open(
+      agendaOf(
+        choicePage({
+          type: 'got-it',
+          need: 'Read [the lamp list](https://example.test/lamps) first.\n\n- one lamp\n- two lamps',
+          tabs: [],
+        }),
+        { type: 'got-it' },
+      ),
+    );
+    expect(root.querySelectorAll('[data-ask-know-words] a[href]')).toHaveLength(1);
+    expect(root.querySelectorAll('[data-ask-know-words] li')).toHaveLength(2);
+    expect(root.textContent).not.toContain('](https://');
+  });
+
+  it('words that begin with a quote are marked, so the quote and the lines after it are shown; a Got it never folds its where', async () => {
+    const quote =
+      '> Which bus?\n\nBus 12, every 20 minutes. It stops at the garden gate and the lamp house on the way.';
+    const asked = await open(saying(choicePage(), { whereWeAre: quote }));
+    const where = asked.root.querySelector('[data-ask-part="where"] .fy-ask-part__text') as HTMLElement;
+    expect(where.getAttribute('data-quoted')).toBe('');
+    expect(where.textContent).toContain('Bus 12');
+    await mounted?.unmount();
+    const told = await open(
+      saying(choicePage({ type: 'got-it', need: 'Check the lamp before Friday.', tabs: [] }), { whereWeAre: quote }),
+    );
+    const answer = told.root.querySelector('[data-ask-part="where"] .fy-ask-part__text') as HTMLElement;
+    expect(answer.hasAttribute('data-top')).toBe(false);
+    expect(told.root.textContent).toContain('Bus 12');
+  });
+
+  /**
+   * ONE ROW FOR A WHOLE KIND OF FAULT: every kind of item x a ferret or a program that raised it x an ask in words, no ask, or an ask that only says the title.
+   * Each part has its own made-up words, and every part that is not left out stands on the page EXACTLY ONCE (a program's words never vanish, nothing is drawn twice).
+   */
+  describe('every word stands exactly once', () => {
+    const kinds: readonly (readonly [string, (over: Record<string, unknown>) => unknown, unknown])[] = [
+      ['a choice', over => choicePage(over), CHOICE],
+      ['a to-do', over => todoPage(over), STEPS_FORM],
+      ['a long form', over => longPage(over), LONG_FORM],
+      ['a Got it', over => choicePage({ type: 'got-it', tabs: [], ...over }), { type: 'got-it' }],
+    ];
+    const needs: readonly (readonly [string, Record<string, unknown>, string | undefined])[] = [
+      ['an ask in words', { need: 'Look at the lamp rail first.' }, 'Look at the lamp rail first.'],
+      ['no ask', { need: undefined, leftOut: ['need'] }, undefined],
+      ['an ask that only says the title', { need: 'Garden chores' }, undefined],
+    ];
+    const count = (root: HTMLElement, words: string): number => (root.textContent ?? '').split(words).length - 1;
+    for (const [kind, make, action] of kinds)
+      for (const raisedBy of ['agent', 'daemon'] as const)
+        for (const [ask, over, needWords] of needs)
+          it(`${kind}, raised by ${raisedBy === 'agent' ? 'a ferret' : 'a program'}, with ${ask}`, async () => {
+            const { root } = await open(agendaOf(make(over), action), { raisedBy });
+            // the about words, the where words and the "Then" line: one each
+            expect(count(root, 'The garden needs two chores.'), 'about').toBe(1);
+            expect(count(root, 'Both are open.'), 'where').toBe(1);
+            expect(count(root, 'Then it is done.'), 'then').toBe(1);
+            if (needWords !== undefined) expect(count(root, needWords), 'the ask').toBe(1);
+          });
   });
 
   it('draws no about and no where for the parts the item leaves out', async () => {

@@ -1059,8 +1059,21 @@ export function AskPage({
     read.kind === 'ready' &&
     (shown.answer !== undefined || shown.closeReason !== undefined);
   const yours = yoursRound || yoursPlain;
+  /** A notice and a Got it ask nothing: they draw no need box, only "For you to know" over the button. */
+  const asksNothingNow = shown !== undefined && (shown.type === 'notice' || itemPage?.type === 'got-it');
+  // A program's words about what it asks stand inside the need's box, so ONLY when that box is drawn: never for a notice or a Got it.
   const factsInside =
-    program && open && shown !== undefined && asksSomething && !itemAnswers && once.about !== undefined;
+    program &&
+    open &&
+    shown !== undefined &&
+    asksSomething &&
+    !itemAnswers &&
+    once.about !== undefined &&
+    !asksNothingNow;
+  // DECIDED ONCE: is the need's box drawn? Its facts and its program's "Then" line stand inside it only then; otherwise the about box and the outer "Then" line draw them.
+  const hasAskWords = once.need !== undefined || factsInside;
+  const needTitled = itemPage === undefined || (!itemAnswers && once.need !== undefined) || factsInside;
+  const needBoxDrawn = needTitled && !asksNothingNow && hasAskWords;
   /**
    * ONE TO THREE PLAIN ANSWERS STAND ON THE MESSAGE BOX, and the item then says what each one means. Only answers that one press gives: never
    * what allows something, never one that opens words or a form, never a secret's, and never without the box they stand on.
@@ -1346,18 +1359,22 @@ export function AskPage({
         below={questionsBelow > 0 ? `${questionsBelow} question${questionsBelow === 1 ? '' : 's'} below` : undefined}
         after={itemAnswers ? undefined : after}
         // A notice and a Got it ask nothing: no card, one small line "For you to know" over the button.
-        asksNothing={shown.type === 'notice' || itemPage?.type === 'got-it'}
+        asksNothing={asksNothingNow}
         // A Got it's own words (the need that says more than the title) stand once, over its button.
-        knowWords={shown.type === 'notice' || itemPage?.type === 'got-it' ? once.need : undefined}
+        knowWords={
+          asksNothingNow && once.need !== undefined ? (
+            <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
+          ) : undefined
+        }
         // No words of an ask (never the title again, never made up): no card; the answers stand by themselves.
-        hasAsk={once.need !== undefined || factsInside || owned}
-        afterInside={program}
+        hasAsk={hasAskWords}
+        afterInside={program && needBoxDrawn}
         becausePrefix={!program}
         // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
         choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
         asWords={inDock}
         disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-        titled={itemPage === undefined || (!itemAnswers && once.need !== undefined)}
+        titled={needTitled}
         confirm={
           match === undefined || heldChange || readyRound === undefined
             ? undefined
@@ -1397,7 +1414,7 @@ export function AskPage({
                 />
               </div>
             ) : null}
-            {program && after !== undefined && !itemAnswers && !choicesStandAlone(choices, inDock) ? (
+            {program && needBoxDrawn && after !== undefined && !itemAnswers && !choicesStandAlone(choices, inDock) ? (
               <AfterLine words={after} />
             ) : null}
           </>

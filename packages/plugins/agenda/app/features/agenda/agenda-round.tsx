@@ -204,7 +204,15 @@ export function AgendaRoundRest({
     );
   const where =
     words.where === undefined ? null : (
-      <AskSection allows={allows} docKey={`agenda:${id}:where`} label="Where we are" part="where" text={words.where} />
+      <AskSection
+        allows={allows}
+        docKey={`agenda:${id}:where`}
+        label="Where we are"
+        part="where"
+        text={words.where}
+        // A Got it asks nothing: its "Where we are" is the answer itself, never folded.
+        whole={itemPageOf(round)?.type === 'got-it' || round.action.type === 'got-it'}
+      />
     );
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">

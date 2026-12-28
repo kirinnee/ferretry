@@ -63,7 +63,7 @@ export interface AskNeedProps {
   /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
   readonly asksNothing?: boolean;
   /** The words a Got it carries (its need, when it says more than the title): drawn once, under "For you to know", over the button. */
-  readonly knowWords?: string | undefined;
+  readonly knowWords?: ReactNode;
   /**
    * Whether there are words of an ask to put in the card (the ferret's own, or a program's facts). Without them there is NO card: the answers stand by
    * themselves under the parts above. Default: there are.
@@ -293,9 +293,9 @@ export function AskNeed({
           For you to know
         </p>
         {knowWords === undefined ? null : (
-          <p className="fy-ask-need__know-words" data-ask-know-words="">
+          <div className="fy-ask-need__know-words" data-ask-know-words="">
             {knowWords}
-          </p>
+          </div>
         )}
       </>
     ) : null;
