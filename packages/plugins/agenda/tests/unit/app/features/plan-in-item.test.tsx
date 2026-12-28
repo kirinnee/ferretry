@@ -92,7 +92,8 @@ const open = async (
     options.closed === true ? { state: 'dismissed', closedAs: 'superseded' } : {},
   );
   if (options.next === true) {
-    world.daemon.pages[''] = page([row(10, { ...item, raiseKey: undefined } as never)]);
+    const { raiseKey: _key, ...listed } = item;
+    world.daemon.pages[''] = page([row(10, listed as never)]);
     world.daemon.asks.A10 = full(10, { ...item, raiseKey: 'board.spec:F12:v5' } as never);
   }
   const table = tableOf(world);
