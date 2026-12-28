@@ -20,3 +20,21 @@ export function numberOfName(name: string): { readonly kind: NumberKind; readonl
 export function plainName(name: string): string {
   return NUMBERED_NAME.exec(name)?.[3] ?? name;
 }
+
+/** The longest a name a person gave may be inside a stored name: the wire takes 255 signs and the longest number prefix (`picture-999-`) is 12. */
+const PLAIN_NAME_LIMIT = 240;
+const TAIL = 24;
+const dropLoneHigh = (text: string): string => (/[\uD800-\uDBFF]$/u.test(text) ? text.slice(0, -1) : text);
+const dropLoneLow = (text: string): string => (/^[\uDC00-\uDFFF]/u.test(text) ? text.slice(1) : text);
+
+/**
+ * The name a person gave, cut to what a stored name can hold: a name too long loses its MIDDLE (a "~" stands there) and keeps its ending, the
+ * extension. Never half of a letter that takes two signs (an emoji). The box stores the file under this name, and voice mode, which sees only
+ * the name the person's file came with, uses the same call to know the name the tray will show.
+ */
+export function fitPlainName(name: string): string {
+  if (name.length <= PLAIN_NAME_LIMIT) return name;
+  const tail = dropLoneLow(name.slice(-TAIL));
+  const head = dropLoneHigh(name.slice(0, PLAIN_NAME_LIMIT - TAIL - 1));
+  return `${head}~${tail}`;
+}

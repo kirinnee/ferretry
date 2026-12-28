@@ -18,7 +18,7 @@
  * edited, and a composer that is not in voice mode (no Talk controls in it) is never touched.
  */
 
-import { plainName } from '@ferretry/plugin-conversation/contract';
+import { fitPlainName, plainName } from '@ferretry/plugin-conversation/contract';
 
 /** How long a file that never made it to a sendable tray (an upload that failed) is waited for before it is let go. */
 const GIVE_UP_MS = 60_000;
@@ -79,12 +79,12 @@ export function sendFilesAtOnce(page: Document = document): () => void {
 
   const wait = (form: HTMLFormElement, files: readonly File[]): void => {
     const held = waiting.get(form);
-    if (held !== undefined) for (const file of files) held.names.add(plainName(file.name));
+    if (held !== undefined) for (const file of files) held.names.add(fitPlainName(plainName(file.name)));
     else {
       const observer = new MutationObserver(() => check(form));
       observer.observe(form, { attributes: true, attributeFilter: ['disabled'], childList: true, subtree: true });
       waiting.set(form, {
-        names: new Set(files.map(file => plainName(file.name))),
+        names: new Set(files.map(file => fitPlainName(plainName(file.name)))),
         observer,
         giveUp: setTimeout(() => release(form), GIVE_UP_MS),
       });

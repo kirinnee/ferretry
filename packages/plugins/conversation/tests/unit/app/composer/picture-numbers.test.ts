@@ -29,6 +29,26 @@ describe('the number of a picture or file in a message box', () => {
     expect(numberFiles([picture('a.png')], [])[0]?.type).toBe('image/png');
   });
 
+  test('a name too long for the wire loses its middle and keeps its ending, never half an emoji', () => {
+    const long = `${'x'.repeat(246)}.png`;
+    const [done] = numberFiles([picture(long)], []);
+    expect(done?.name.length).toBeLessThanOrEqual(255);
+    expect(done?.name.startsWith('picture-1-xxx')).toBe(true);
+    expect(done?.name.endsWith('xxxxxxxxxxxxxxxxxxx.png')).toBe(true);
+    expect(done?.name).toContain('~');
+    // An emoji (two signs) is never cut in two halves, at either cut.
+    for (let at = 0; at < 4; at += 1) {
+      const fancy = `${'x'.repeat(212 + at)}${'😀'.repeat(20)}.png`;
+      const [cut] = numberFiles([picture(fancy)], []);
+      expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(cut?.name ?? '')).toBe(
+        false,
+      );
+      expect((cut?.name ?? '').length).toBeLessThanOrEqual(255);
+    }
+    // A name that fits is left whole.
+    expect(numberFiles([picture('short.png')], [])[0]?.name).toBe('picture-1-short.png');
+  });
+
   test('a carried number is kept only while it is free: a downloaded picture-1-shot.png added beside a held Picture 1 gets the next number', () => {
     expect(numberFiles([picture('picture-1-shot.png')], ['picture-1-shot.png']).map(file => file.name)).toEqual([
       'picture-2-shot.png',
@@ -36,6 +56,11 @@ describe('the number of a picture or file in a message box', () => {
     // Inside one press: a numbered file first and a new one behind it never share a number.
     expect(numberFiles([picture('picture-1-a.png'), picture('b.png')], []).map(file => file.name)).toEqual([
       'picture-1-a.png',
+      'picture-2-b.png',
+    ]);
+    // A carried number with no room for the next (999) is not kept: four digits are no number.
+    expect(numberFiles([picture('picture-999-x.png'), picture('b.png')], []).map(file => file.name)).toEqual([
+      'picture-1-x.png',
       'picture-2-b.png',
     ]);
     // Two carrying the same number in one press: the second moves on.

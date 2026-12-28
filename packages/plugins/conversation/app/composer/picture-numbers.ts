@@ -13,7 +13,7 @@
  * Pure. The mark's shape is written once, here: the box draws it, reads it back, and the transcript reads the number off a stored name.
  */
 
-import { type NumberKind, numberOfName, plainName } from '../../contract/stored-file-names.ts';
+import { fitPlainName, type NumberKind, numberOfName, plainName } from '../../contract/stored-file-names.ts';
 
 export { type NumberKind, numberOfName, plainName };
 
@@ -22,16 +22,6 @@ export const labelOf = (kind: NumberKind, number: number): string => `${kind} ${
 
 /** `[Picture 2]` — what goes into the words. */
 export const markOf = (kind: NumberKind, number: number): string => `[${labelOf(kind, number)}]`;
-
-/** The longest name a stored file may have (the wire's own limit). */
-const NAME_LIMIT = 255;
-
-/** `prefix` + `name` within the limit: a name too long loses its MIDDLE and keeps its ending (the extension). */
-export function fitName(prefix: string, name: string): string {
-  if (prefix.length + name.length <= NAME_LIMIT) return prefix + name;
-  const tail = name.slice(-24);
-  return `${prefix}${name.slice(0, NAME_LIMIT - prefix.length - tail.length - 1)}~${tail}`;
-}
 
 /** The kind a file gets: a picture by its type, anything else a file. */
 export const kindOfFile = (file: Pick<File, 'type'>): NumberKind =>
@@ -47,7 +37,7 @@ export function numberFiles(files: readonly File[], taken: readonly string[]): r
   let last = Math.max(0, ...used);
   return files.map(file => {
     const carried = numberOfName(file.name);
-    if (carried !== undefined && !used.has(carried.number)) {
+    if (carried !== undefined && carried.number < 999 && !used.has(carried.number)) {
       used.add(carried.number);
       last = Math.max(last, carried.number);
       return file;
@@ -55,7 +45,7 @@ export function numberFiles(files: readonly File[], taken: readonly string[]): r
     last += 1;
     used.add(last);
     const kind = kindOfFile(file);
-    return new File([file], fitName(`${kind.toLowerCase()}-${last}-`, plainName(file.name)), {
+    return new File([file], `${kind.toLowerCase()}-${last}-${fitPlainName(plainName(file.name))}`, {
       type: file.type,
       lastModified: file.lastModified,
     });
