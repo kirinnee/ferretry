@@ -10,6 +10,7 @@ import { BoardDbFile } from '../../../contract/board-db.ts';
 import { DesignPartsState, DesignsDbFile } from '../../../contract/designs-db.ts';
 import type { DesignComment, TaskId } from '../../../contract/index.ts';
 import { SqliteDesignStore } from '../../../daemon/adapters/store/design-store.ts';
+import { DESIGNS_DB_SCHEMA } from '../../../daemon/adapters/store/designs-db-schema.ts';
 import { type LazyBoardDb, lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { DESIGNS_DB_WORKER_URL } from '../../../daemon/design-wiring.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
@@ -368,4 +369,37 @@ test('a comment this build cannot read is never guessed at', async () => {
   await world.store.putComments(C1, [{ number: 1, comment: comment as never }], AT);
   const said = await world.store.comments(C1).then(() => 'read', String);
   expect(said).toContain('cannot be read');
+});
+
+// The list is loaded only in the database's own thread, which the coverage of this one never sees: here it is loaded itself.
+test('the tables in the file are the ones the list makes, one CREATE after the other', async () => {
+  const world = await rig();
+  expect(await world.store.rows(C1)).toEqual([]);
+  await open.pop()?.close();
+  const made = new Database(':memory:');
+  const file = new Database(join(world.home, 'state', 'board', 'designs.sqlite'), { readonly: true });
+  try {
+    for (const statement of DESIGNS_DB_SCHEMA) {
+      expect(statement).toMatch(/^CREATE (?:TABLE|INDEX) /u);
+      made.run(statement);
+    }
+    const listed = (db: Database) =>
+      db
+        .query<{ name: string; sql: string }, []>(
+          "SELECT name, sql FROM sqlite_master WHERE name LIKE 'design%' AND sql IS NOT NULL ORDER BY name",
+        )
+        .all();
+    expect(listed(made).map(each => each.name)).toEqual([
+      'design_comments',
+      'design_parts',
+      'design_parts_loose',
+      'design_parts_sha',
+      'design_reads',
+      'designs',
+    ]);
+    expect(listed(file)).toEqual(listed(made));
+  } finally {
+    made.close();
+    file.close();
+  }
 });
