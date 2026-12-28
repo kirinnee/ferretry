@@ -1,0 +1,116 @@
+/**
+ * DID A TURN ONLY READ? (docs/board.md "A plain question makes no task"). A question is answered with nothing changed: the read and search tools, the web, and
+ * a CLOSED list of plain reading commands. Everything else, and everything nobody can judge (another tool, a program outside the list, two commands on one
+ * line, a redirect), is work: then the task is seen. Never the other way round. Pure and total.
+ */
+import { commandOf, type Turn } from './turn-check.ts';
+
+const READING_TOOLS: ReadonlySet<string> = new Set([
+  ...['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'WebFetch', 'WebSearch', 'TodoWrite', 'ToolSearch', 'Skill'],
+  ...['web_search', 'view_image', 'update_plan'],
+]);
+const SHELLS: ReadonlySet<string> = new Set(['Bash', 'shell', 'local_shell', 'shell_command', 'exec_command']);
+
+const PLAIN: ReadonlySet<string> = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'pwd']);
+const GIT: ReadonlySet<string> = new Set(['status', 'log', 'diff', 'show']);
+const FY_READS: ReadonlySet<string> = new Set(['show', 'ls', 'list', 'search', 'status']);
+/** The verbs of a ferret's own item: the answer to a question stands in the chat and in one small item. */
+const FY_ITEM: ReadonlySet<string> = new Set(['add', 'edit', 'patch', 'again', 'done', 'template']);
+const FIND_ACTS = /^-(?:exec|execdir|ok|okdir|delete|fprint\w*|fls)$/u;
+
+/** The words of ONE command between its pipes, quotes taken off; `undefined`: more than one command, a redirect, or something a shell works out first. */
+const partsOf = (line: string): readonly (readonly string[])[] | undefined => {
+  const parts: string[][] = [[]];
+  let word: string | undefined;
+  let quote: string | undefined;
+  const end = (): void => {
+    if (word !== undefined) parts.at(-1)?.push(word);
+    word = undefined;
+  };
+  for (const [at, sign] of [...line].entries()) {
+    if (sign === '\n' || sign === '\r') return undefined;
+    if (quote !== "'" && (sign === '`' || sign === '$' || sign === '\\')) return undefined;
+    if (quote !== undefined) {
+      if (sign === quote) quote = undefined;
+      else word = (word ?? '') + sign;
+      continue;
+    }
+    if (sign === '"' || sign === "'") {
+      quote = sign;
+      word ??= '';
+    } else if (';&<>()'.includes(sign)) return undefined;
+    else if (sign === '|') {
+      if ([...line][at + 1] === '|') return undefined;
+      end();
+      parts.push([]);
+    } else if (/\s/u.test(sign)) end();
+    else word = (word ?? '') + sign;
+  }
+  end();
+  return quote !== undefined || parts.some(part => part.length === 0) ? undefined : parts;
+};
+
+const reads = ([program = '', ...words]: readonly string[]): boolean => {
+  if (PLAIN.has(program)) return true;
+  if (program === 'rg') return !words.some(word => word.startsWith('--pre') || word.startsWith('--hostname-bin'));
+  if (program === 'find') return !words.some(word => FIND_ACTS.test(word));
+  if (program === 'git')
+    return (
+      GIT.has(words[0] ?? '') &&
+      !words.some(word => word.startsWith('--output') || word === '--ext-diff' || word === '-o')
+    );
+  if (program !== 'fy') return false;
+  const [noun = '', verb = ''] = words;
+  return FY_READS.has(verb) || (noun === 'agenda' && FY_ITEM.has(verb)) || (noun === 'signal' && verb === 'done');
+};
+
+/** What only silences a stream changes nothing. */
+const SILENCED = /\s\d?>{1,2}\s*(?:&\d|\/dev\/null)(?=\s|$)/gu;
+const WRAPPED = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh -l?c (?:(["'])([\s\S]*)\1|([\s\S]*))$/u;
+/** The text of an item, written to a temporary file by the shell itself: the quoted end mark means that nothing in it is worked out. */
+const ITEM_TEXT = /^cat\s*>\s*(\/tmp\/[\w./-]+)\s*<<\s*(["'])(\w+)\2\n[\s\S]*?\n\3(?:\n|$)\s*/u;
+
+const plainly = (typed: string, items: string): boolean => {
+  const wrapped = WRAPPED.exec(typed.trim());
+  let line = (wrapped === null ? typed : (wrapped[2] ?? wrapped[3] ?? '')).trim();
+  const item = ITEM_TEXT.exec(line);
+  if (item !== null && isItemFile(item[1] ?? '', items)) {
+    line = line.slice(item[0].length).trim();
+    if (line === '') return true;
+  }
+  const parts = partsOf(line.replace(SILENCED, ''));
+  return parts?.every(reads) === true;
+};
+
+/** A temporary file that a `fy agenda` command of the same turn takes: the text of the item, and no change of anything. */
+const isItemFile = (path: string, items: string): boolean =>
+  path.startsWith('/tmp/') && !path.includes('..') && items.includes(path);
+
+/** What a turn came to: it only read and answered, it read and nothing was said, or it did something. */
+export type TurnCameTo = 'answered' | 'silent' | 'worked';
+
+export const turnCameTo = (turn: Turn): TurnCameTo => {
+  // A turn whose beginning is not in what was read may have done anything before.
+  if (turn.startedAt === undefined || turn.opener === '') return 'worked';
+  const calls = turn.events.flatMap(event => (event.kind === 'tool-call' ? [event.call] : []));
+  const items = calls
+    .flatMap(call => commandOf(call.input) ?? [])
+    .filter(command => /\bfy agenda (?:add|edit|patch|again)\b/u.test(command))
+    .join('\n');
+  for (const { name, input } of calls) {
+    if (READING_TOOLS.has(name)) continue;
+    if (name === 'Write') {
+      const path = (input as { readonly file_path?: unknown } | null)?.file_path;
+      if (typeof path === 'string' && isItemFile(path, items)) continue;
+      return 'worked';
+    }
+    const command = SHELLS.has(name) ? commandOf(input) : undefined;
+    if (command === undefined || !plainly(command, items)) return 'worked';
+  }
+  const last = turn.events.findLastIndex(event => event.kind === 'tool-call');
+  return turn.events
+    .slice(last + 1)
+    .some(event => event.kind === 'message' && event.role === 'assistant' && event.text.trim() !== '')
+    ? 'answered'
+    : 'silent';
+};

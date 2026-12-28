@@ -21,13 +21,14 @@ import type { BoardCaller } from './authority.ts';
 import { BoardIndex } from './graph.ts';
 import type { BoardSnapshot, BoardStore, ClosedCountScope, WriteStamp } from './ports.ts';
 
-/** The tasks a task's derivations name beyond itself: its parent, dependencies and recorded Work holds. */
+/** The tasks a task's derivations name beyond itself: its parent, dependencies, recorded Work holds and what came out of a Discovery. */
 const referencedBy = (tasks: Iterable<Task>): readonly TaskId[] => [
   ...new Set(
     [...tasks].flatMap(task => [
       ...(task.parent === null ? [] : [task.parent.id]),
       ...task.dependsOn.map(dependency => dependency.task.id),
       ...(task.work?.made ?? []),
+      ...(task.work?.next ?? []),
       ...(task.work?.discovery?.outcome?.outcome === 'fanned-out' ? task.work.discovery.outcome.children : []),
     ]),
   ),

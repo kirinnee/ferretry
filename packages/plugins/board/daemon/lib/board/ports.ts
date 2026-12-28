@@ -71,6 +71,8 @@ type ArchivedWrite = 'refuse' | 'maintain';
 export interface WriteOptions {
   /** How a task of an archived board is treated; absent, `refuse`. The store does not read it: the service judges it inside the write. */
   readonly archived?: ArchivedWrite;
+  /** This write itself says whether the task of a first message is in sight (`held-ready.ts`); every other one shows it. */
+  readonly keepsSight?: true;
   /** The kinds of the tasks this write creates, in order: their ids are handed to `decide` and the counters move with the write. */
   readonly creates?: readonly TaskKind[];
 }

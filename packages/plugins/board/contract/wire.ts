@@ -684,6 +684,8 @@ const TaskViewShape = {
   lane: WorkLaneIdSchema,
   /** What a task wears beside its lane: blocked, stalled, needs-you, deadline, failed, superseded, dropped. */
   badges: z.array(WorkBadgeSchema),
+  /** On a Discovery with next tasks (`work.next`): how many of them are still open. While one is, a list never says plain "Done" of it. */
+  goesOn: z.object({ open: NonNegativeIntegerSchema, total: NonNegativeIntegerSchema }).optional(),
   /** The agenda item the task belongs to: its top task's `work.topic`; `null` when it has none. */
   effectiveTopic: AskRefSchema.nullable().optional(),
 };

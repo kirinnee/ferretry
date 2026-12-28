@@ -79,10 +79,15 @@ export const neverTinyRefusal = (
   loops: boolean,
   /** The title this triage gives the task: a new name neither hides what it asks for nor may ask for more. */
   title?: string,
+  /** Everything else the task says of itself, whoever wrote it. Read only for a TINY one, which goes to work with no yes: a word too many costs one short plan. */
+  more: readonly string[] = [],
 ): string | undefined => {
   if (!heldToTheFour(task, record)) return undefined;
   if (record.size !== 'tiny' && record.risk.level !== 'low') return undefined;
-  const found = neverTiny(task) ?? (title === undefined ? undefined : neverTinyIn(title));
+  const found =
+    neverTiny(task) ??
+    (title === undefined ? undefined : neverTinyIn(title)) ??
+    (record.size === 'tiny' ? more.map(neverTinyIn).find(each => each !== undefined) : undefined);
   if (found === undefined) return undefined;
   const size = record.size === 'tiny' ? 'small' : record.size;
   const risk = record.risk.level === 'low' ? 'medium' : record.risk.level;
