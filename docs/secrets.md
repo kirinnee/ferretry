@@ -4216,6 +4216,32 @@ in the way; programs that run code from their arguments (`git -c alias.x='!…'`
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
 
+### A ferret's command of a tool with a login is asked about (point 129: `tools`)
+
+Ferretry sees only what runs **through its tools**. A tool added through a project's Tools whose program is one of `kubectl`, `helm`,
+`argocd`, `aws`, `gcloud`, `az`, `terraform` has five rows per install (Look at things: starts On; Change things, Read passwords and
+keys, Delete things, Any other word: Ask me; passwords and keys, deletes and an unknown word are never On). A command a ferret
+runs through it is read by a table of that program (only `kubectl` has its table in this build; the others run as before until theirs
+lands): a row at Off refuses, On lets it go, Ask me raises ONE question on the agenda (Allow once / Allow for longer / No), answerable on
+any device. Everything else is untouched and not seen: git, tmux, Chrome, a `kubectl` on the computer, a tool run past Ferretry with the
+computer's own login, a wrapper under another name.
+
+- **A yes counts for exactly what was shown**: the command, the cluster's address and namespace (read when the command STARTS, by
+  Ferretry, with the install's own login, never by the ferret), the project, the ferret and the folder it runs in, and what the files
+  it names held. Files, the cluster and the install are read once more after the press: another content, another cluster or an install
+  taken off is "it changed while you were asked", nothing runs and the yes is spent. A yes for longer (3, 10, 50 times; 15 minutes,
+  1 hour, today) exists only for a look or a change on a known namespace and no file; keys, deletes, unknown words, `exec`, `cp`,
+  `attach`, `debug`, `run`, `port-forward`, patches, workloads and rights are once only.
+- **What is shown on the agenda**: the command and the files are code, never words; the Vault's mask is applied, a Secret in a file
+  is shown only by its names and sizes (everything else, notes and comments included, stays out), and the values of
+  `--from-literal`, `--env`, `--docker-password`, `--password`, `--token`, a patch of a Secret, `set env` pairs and NAME=VALUE words
+  behind `--` that say pass, token, secret or key are written "(hidden, N characters)".
+
+Declared gaps: a file named by an address, `-`, `..`, a folder or `-k` is not read, so its yes is once only and its content is
+not shown; a ConfigMap with a password in it, `--overrides` of `run`, `annotate`, a patch of a deployment and a password inside
+`sh -c` or in an address are shown as they are; a custom resource's namespace scope is "not sure" (once only); `exec` inside a pod
+runs whatever it is given, which is why Change things also says it runs programs.
+
 ## Export selected accounts
 
 `POST /v1/accounts/export` takes `{ accounts: [id, ...], seeds: false, recoveryCodes: false }`.

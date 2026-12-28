@@ -366,6 +366,23 @@ function verbKind(verb: string, second: string | undefined): ActKind {
 }
 
 /**
+ * What the table's own parser reads of a command, for the part of the question that hides a value: the verb, the words after it (flag values
+ * are not words), and whether the parser is sure of them (an unknown flag before the verb, or a `--` behind a flag that wants a value, is not).
+ */
+export function kubectlReading(args: readonly string[]): {
+  readonly verb: string | undefined;
+  readonly words: readonly string[];
+  readonly sure: boolean;
+} {
+  const read = parse(args);
+  return {
+    verb: read.words[0],
+    words: read.words.slice(1),
+    sure: !read.unknownFlag && !read.beforeVerbUnknown && !read.dangling,
+  };
+}
+
+/**
  * The act a kubectl command is. `args` are the arguments after the program name. A command is EVERY kind it is (`apply --server-side` is a change
  * and an unknown word), `kind` is the strictest of them, and a row set to Off for any of them says no.
  */

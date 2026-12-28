@@ -100,6 +100,11 @@ describe('a command shown on the agenda', () => {
       MADE_UP,
     );
     expect(shown('patch', 'secret', 'a', `-p{"x":"${MADE_UP}"}`).args.join(' ')).not.toContain(MADE_UP);
+    expect(shown('patch', 'secrets/a', '-p', `{"x":"${MADE_UP}"}`).args.join(' ')).not.toContain(MADE_UP);
+    // A namespace called secret-garden does not make a deployment's patch a secret: the person must see what they say yes to.
+    expect(shown('patch', 'deployment', 'a', '-n', 'secret-garden', '-p', '{"spec":{"replicas":2}}').changed).toBe(
+      false,
+    );
     expect(shown('patch', 'deploy', 'a', '-p', '{"spec":{"replicas":2}}')).toEqual({
       args: ['patch', 'deploy', 'a', '-p', '{"spec":{"replicas":2}}'],
       changed: false,
@@ -117,5 +122,37 @@ describe('a command shown on the agenda', () => {
       args: ['scale', 'deploy/pump', '--replicas=2'],
       changed: false,
     });
+  });
+});
+
+describe('a command shown on the agenda, as kubectl reads it', () => {
+  const shown = (...args: string[]) => shownArgs(args);
+  const MADE = 'abcxyz';
+
+  test('a flag in front that takes a value does not change the verb', () => {
+    expect(
+      shown('-n', 'garden', 'patch', 'secret', 'a', '-p', `{"stringData":{"password":"${MADE}"}}`).args.join(' '),
+    ).not.toContain(MADE);
+    expect(shown('--context', 'prod', 'set', 'env', 'deploy/a', `PASSWORD=${MADE}`).args.join(' ')).not.toContain(MADE);
+  });
+
+  test('the name of a flag is read as pflag reads it: an underscore is a dash', () => {
+    expect(shown('create', 'secret', 'generic', 'x', `--from_literal=password=${MADE}`).args.join(' ')).not.toContain(
+      MADE,
+    );
+    expect(shown('create', 'secret', 'docker-registry', 'x', `--docker_password=${MADE}`).args.join(' ')).not.toContain(
+      MADE,
+    );
+  });
+
+  test('where the reading is not sure, or the patch comes from a file, the patch is hidden', () => {
+    expect(shown('--no-such-flag', 'patch', 'x', '-p', `{"a":"${MADE}"}`).args.join(' ')).not.toContain(MADE);
+    expect(shown('patch', '-f', 'key.yaml', '-p', `{"a":"${MADE}"}`).args.join(' ')).not.toContain(MADE);
+  });
+
+  test('a patch of a deployment in a namespace called secret-garden is shown whole', () => {
+    expect(shown('patch', 'deployment', 'a', '-n', 'secret-garden', '-p', '{"spec":{"replicas":2}}').changed).toBe(
+      false,
+    );
   });
 });
