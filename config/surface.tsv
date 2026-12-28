@@ -2235,6 +2235,7 @@ route	GET /v1/git-accounts/:id/repositories/copy-state/:project
 route	GET /v1/git-accounts/:provider/device/:flowId
 route	GET /v1/git-accounts/gh-acts
 route	GET /v1/git-accounts/gh-leaves
+route	GET /v1/git-accounts/gh-program
 route	GET /v1/git-accounts/merge-consent/:project
 route	GET /v1/git-accounts/merge-grants
 route	GET /v1/git-accounts/project-keys
@@ -2652,6 +2653,7 @@ route	POST /v1/git-accounts/:id/repositories/refresh
 route	POST /v1/git-accounts/:id/repositories/search
 route	POST /v1/git-accounts/:provider/device
 route	POST /v1/git-accounts/:provider/token
+route	POST /v1/git-accounts/gh-program
 route	POST /v1/git-accounts/gh/run
 route	POST /v1/git-accounts/ssh/ask
 route	POST /v1/git-accounts/ssh/check

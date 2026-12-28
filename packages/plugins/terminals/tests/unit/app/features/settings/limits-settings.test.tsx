@@ -70,13 +70,29 @@ describe('S-0137 Settings › Ferret limits', () => {
     expect(shown.container.textContent).not.toContain('Ferrets are kept below');
     const block = shown.container.querySelector('[data-no-memory-limit]');
     expect(block?.textContent).toContain('Ferrets have no memory limit on this computer.');
-    expect(block?.textContent).toContain('Failed to connect to bus');
+    expect(block?.textContent).toContain('No user manager (Failed to connect to bus)');
     // The command stands alone, to copy; what the block says is not said again in the list below it.
     expect(block?.querySelector('code')?.textContent).toBe('fy daemon install');
     expect(block?.querySelector('button')?.getAttribute('aria-label')).toBe('Copy the command');
     expect([...shown.container.querySelectorAll('ul ul li')].map(li => li.textContent)).toEqual([
       'killed for memory: hadi',
     ]);
+    await shown.unmount();
+  });
+
+  it('S-0137 does not say ferrets are kept below a limit while a person has switched limits off', async () => {
+    const shown = await mount(<LimitsSurface api={apiOf(view({ switchedOn: false, enforcement: 'none' }))} />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    expect(shown.container.textContent).toContain('Limits are switched off: ferrets may take all of this computer.');
+    expect(shown.container.textContent).toContain('Ferretry may not answer until some is free again.');
+    expect(shown.container.textContent).not.toContain('Ferrets are kept below');
+    await shown.unmount();
+  });
+
+  it('S-0137 says the limit is a guard, not a lock, where it is in force', async () => {
+    const shown = await mount(<LimitsSurface api={apiOf(view({}))} />);
+    await settled(shown.container, '[data-testid="limits-card"]');
+    expect(shown.container.textContent).toContain('A guard against accidents, not a lock.');
     await shown.unmount();
   });
 

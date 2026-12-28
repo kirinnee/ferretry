@@ -49,6 +49,8 @@ import {
   laneNames,
 } from '../lib/board-view.ts';
 import { taskBesidePath, taskPagePath } from '../lib/paths.ts';
+import { DONE, keepTableChoices, readTableChoices, type TableChoices } from '../lib/task-table.ts';
+import { TaskTable } from './task-table.tsx';
 import { BoardCountsBar } from './board-counts.tsx';
 import { BoardFilterPanel, BoardFilterSheet, BoardFilterToggle } from './board-filters.tsx';
 import { BoardNotice } from './board-notice.tsx';
@@ -185,7 +187,7 @@ export function BoardPage({
     nextParams.set('view', next);
     writeParams(nextParams);
   };
-  /** Board or List chosen: remembered for this device, and the address's own view is dropped so the choice is what shows. */
+  /** Board, List or Table chosen: remembered for this device, and the address's own view is dropped so the choice is what shows. */
   const chooseBase = (next: BoardBase): void => {
     viewMemory.set(next);
     const nextParams = new URLSearchParams(params);
@@ -198,10 +200,17 @@ export function BoardPage({
     writeParams(nextParams);
   };
 
-  // The page's own read: what is open. The Archive keeps it for the header's numbers.
+  const table = view === 'table';
+  const [choices, setChoices] = useState(readTableChoices);
+  const chooseRows = (next: TableChoices): void => {
+    keepTableChoices(next);
+    setChoices(next);
+  };
+  // The page's own read: what is open. The Archive keeps it for the header's numbers. The Table reads private tasks as well: its own "Asked by me"
+  // decides what is drawn, and a question on a private one is never hidden.
   const openFilters = useMemo<BoardFilters>(
-    () => (archive ? { ...filters, state: 'open' } : filters),
-    [archive, filters],
+    () => (archive ? { ...filters, state: 'open' } : table ? { ...filters, agents: true } : filters),
+    [archive, filters, table],
   );
   // A page at a time: a phone reads the one lane under its strip (25 tasks), a desktop each lane that holds any (50).
   const atLane = readableLane(params.get('at'), openFilters.state);
@@ -210,16 +219,19 @@ export function BoardPage({
   const laneStands = phone && view === 'kanban' && atLane !== null;
   const pageScope = useMemo(
     () => ({
-      limit: phone ? PHONE_PAGE : DESKTOP_PAGE,
+      limit: phone && !table ? PHONE_PAGE : DESKTOP_PAGE,
       ...(laneStands && atLane !== null ? { laneIds: [atLane] } : {}),
     }),
-    [phone, laneStands, atLane],
+    [phone, table, laneStands, atLane],
   );
   const board = useBoard(store, machines, openFilters, { scope: pageScope });
   // The Archive's two extra reads; an empty machine list reads nothing.
-  const wantClosed = (archive && filters.state !== 'dropped') || view === 'list';
+  const wantClosed = (archive && filters.state !== 'dropped') || view === 'list' || (table && choices.status === DONE);
   const wantDropped = archive && filters.state !== 'closed';
-  const closedFilters = useMemo<BoardFilters>(() => ({ ...filters, state: 'closed' }), [filters]);
+  const closedFilters = useMemo<BoardFilters>(
+    () => ({ ...filters, state: 'closed', ...(table ? { agents: true } : {}) }),
+    [filters, table],
+  );
   const droppedFilters = useMemo<BoardFilters>(() => ({ ...filters, state: 'dropped' }), [filters]);
   const archiveScope = useMemo(() => ({ limit: phone ? PHONE_PAGE : DESKTOP_PAGE }), [phone]);
   const closed = useBoard(store, wantClosed ? machines : NO_MACHINES, closedFilters, { scope: archiveScope });
@@ -345,7 +357,7 @@ export function BoardPage({
   );
   const archiveShown = archivePage(archiveAll, archivePages);
 
-  const choices = useMemo(() => {
+  const fieldChoices = useMemo(() => {
     const ferrets = new Map<string, string>();
     for (const task of model.cards) {
       for (const id of [task.task.owner, task.task.assignee]) {
@@ -411,6 +423,8 @@ export function BoardPage({
   // Every board is a Work board (the nine lanes): its last lane is Done, and the header says so.
   const finished = 'done';
   const headCounts = headCountsIn(model.counts, view);
+  // The Table has its own "Asked by me", so "Show private" is not offered beside it.
+  const splitsAgents = model.splitsAgents && !table;
   const reading = board.status === 'loading' || board.status === 'idle';
   const failed = board.status === 'error';
   // A phone's strip stands whatever the read of its one lane came to: it is the way to the other lanes.
@@ -432,21 +446,23 @@ export function BoardPage({
         <div className="fy-board__phone-bar">
           <BoardViewSwitch base={boardBaseIn(remembered, phone)} onBase={chooseBase} onOther={setView} view={view} />
           {scopeToggle}
-          <BoardCountsBar
-            activity={filters.activity}
-            counts={headCounts}
-            finished={finished}
-            onActivity={pressCount}
-            onOpenArchive={() => setView('archive')}
-          />
+          {table ? null : (
+            <BoardCountsBar
+              activity={filters.activity}
+              counts={headCounts}
+              finished={finished}
+              onActivity={pressCount}
+              onOpenArchive={() => setView('archive')}
+            />
+          )}
           <BoardFilterSheet
             archive={archive}
-            choices={choices}
+            choices={fieldChoices}
             filters={filters}
             onChange={next => setFilters(next)}
             pinnedProject={pinProject}
             quietFerret={scopeFerret}
-            splitsAgents={model.splitsAgents}
+            splitsAgents={splitsAgents}
           />
         </div>
       ) : (
@@ -456,13 +472,15 @@ export function BoardPage({
             <h1 className={pinProject === null ? 'fy-board__title' : 'sr-only'}>Board</h1>
             <BoardViewSwitch base={boardBaseIn(remembered, phone)} onBase={chooseBase} onOther={setView} view={view} />
             <div className="fy-board__tools">
-              <BoardCountsBar
-                activity={filters.activity}
-                counts={headCounts}
-                finished={finished}
-                onActivity={pressCount}
-                onOpenArchive={() => setView('archive')}
-              />
+              {table ? null : (
+                <BoardCountsBar
+                  activity={filters.activity}
+                  counts={headCounts}
+                  finished={finished}
+                  onActivity={pressCount}
+                  onOpenArchive={() => setView('archive')}
+                />
+              )}
               {scopeToggle}
               <BoardFilterToggle
                 filters={filters}
@@ -471,18 +489,18 @@ export function BoardPage({
                 open={filtersOpen}
                 pinnedProject={pinProject}
                 quietFerret={scopeFerret}
-                splitsAgents={model.splitsAgents}
+                splitsAgents={splitsAgents}
               />
             </div>
           </header>
           {filtersOpen ? (
             <BoardFilterPanel
               archive={archive}
-              choices={choices}
+              choices={fieldChoices}
               filters={filters}
               onChange={next => setFilters(next)}
               pinnedProject={pinProject}
-              splitsAgents={model.splitsAgents}
+              splitsAgents={splitsAgents}
             />
           ) : null}
         </>
@@ -592,6 +610,15 @@ export function BoardPage({
           loading={closed.status === 'loading'}
           model={model}
           onClearFilter={() => setFilters(NO_BOARD_FILTERS)}
+        />
+      ) : table ? (
+        <TaskTable
+          choices={choices}
+          env={env}
+          failed={closed.status === 'error'}
+          loading={closed.status === 'loading'}
+          models={choices.status === DONE ? [model, closed.model] : [model]}
+          onChoose={chooseRows}
         />
       ) : view === 'tree' ? (
         <TreeView env={env} model={model} />

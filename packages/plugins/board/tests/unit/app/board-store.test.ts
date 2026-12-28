@@ -73,7 +73,7 @@ describe('DaemonBoardStore reads', () => {
     const { store, port } = open(fakePort({ ...daemon.port }));
     const { key } = store.watch(query, [laptop]);
     await flush();
-    // The open board: backlog…verify lanes with tasks in them; Done is not on it, and New / Spec hold nothing.
+    // The open board: backlog…verify lanes with tasks in them; Done is not on it, and Triage / Spec hold nothing.
     expect(
       pagesOf(port)
         .map(call => call.split(':')[2])
