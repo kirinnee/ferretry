@@ -1,4 +1,5 @@
 import {
+  isArchivedFerret,
   statusOf,
   TERMINAL_SEND_STATUSES,
   type MailboxHost,
@@ -170,7 +171,13 @@ export default {
           evidence: new EntriesSendEvidence(async ferret => {
             const id = tryParseSessionId(ferret);
             const summary = id === undefined ? undefined : await ferrets.get(id);
-            const harness = id === undefined ? undefined : await ferrets.harness?.(id);
+            // A proof is a read: an archived ferret's transcript comes through the door that brings nothing back.
+            const harness =
+              id === undefined
+                ? undefined
+                : (await isArchivedFerret(ferrets, id))
+                  ? await ferrets.reading?.(id)
+                  : await ferrets.harness?.(id);
             const name = summary === undefined ? undefined : evidenceName(summary.harness);
             return name === undefined || harness === undefined
               ? undefined
