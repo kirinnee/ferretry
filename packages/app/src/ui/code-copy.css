@@ -70,9 +70,11 @@
     height: 44px;
     background: transparent;
   }
-  /* Named three times: the hypermedia sheet sets the room of every code in its own page (`.dh-doc .code-block .ch-pre`). */
-  .fy-code.fy-code.fy-code > pre {
-    padding-top: 44px;
+  /* A line of its own and not more padding: each look sets the padding of a code block itself, so what stands here is added to it. */
+  .fy-code > pre::before {
+    content: '';
+    display: block;
+    height: 36px;
   }
   .fy-code.fy-code.fy-code > .code-lang {
     top: 0;
