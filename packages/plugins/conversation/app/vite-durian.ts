@@ -198,11 +198,11 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
   ].map((name): [string, boolean] => [name, true]),
 );
 // MEASURING ONLY: the sheets of text, code, tables and links (theme, base, dh.css, motion, phones); the rest left out
-for (const name of ['controls.css (scoped)', 'parts.css (scoped)', 'tiers.css (scoped)', 'hold.css (scoped)', 'parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)', 'parts/references/style.css (scoped)', 'styles/data-type.css (the data type layer, scoped)']) (SHEETS as Map<string, boolean>).delete(name);
+for (const name of ['hold.css (scoped)', 'parts/glossary/style.css (scoped)', 'parts/references/style.css (scoped)', 'styles/data-type.css (the data type layer, scoped)', 'parts.css (scoped)']) (SHEETS as Map<string, boolean>).delete(name);
 const SHEET_MARK = /^\/\* ---- (.*?) ---- \*\/$/gmu;
 /** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
 const LEFT_OUT =
-  /^(?:(?:controls|parts|tiers|hold)\.css|parts\/kit\/kit\.css|styles\/data-type\.css|(?:chartprims|charts11|codewalk|colours|diagrams|inline-marks|pagecharts|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css|engine\/.*) ?/u;
+  /^(?:(?:parts|hold)\.css|styles\/data-type\.css|(?:chartprims|charts11|codewalk|colours|diagrams|inline-marks|pagecharts|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css|engine\/.*) ?/u;
 
 /** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
 export const DRAWN_SHEETS: readonly string[] = [...SHEETS.keys()];
