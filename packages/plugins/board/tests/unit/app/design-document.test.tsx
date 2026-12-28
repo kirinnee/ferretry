@@ -231,11 +231,12 @@ describe('a task’s design', () => {
     expect(document.querySelector('.fy-work-approve')).toBeNull();
     await view?.unmount();
     const seen: (SpecSeen | null)[] = [];
-    await show(world(design(1, { a: 'a' }), ['a']), { approve: 'host', onDesign: each => seen.push(each) });
+    const asked = design(1, { a: 'a' }, { agenda: 'A7' });
+    await show(world(asked, ['a']), { approve: 'host', onDesign: each => seen.push(each) });
     expect(document.querySelector('.fy-work-approve')).toBeNull();
     expect(find('.fy-work-doc__head').textContent).toBe(`${task.title}version 1`);
     await stoodStill();
-    expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true, whole: true });
+    expect(seen.at(-1)).toEqual({ task: 'F1', version: 1, newest: 1, canApprove: true, whole: true, asks: 'A7' });
   });
 
   it('keeps the page when a later read fails, holds the yes meanwhile, and tells the host anew once a read works', async () => {

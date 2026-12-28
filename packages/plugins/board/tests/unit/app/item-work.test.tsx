@@ -390,6 +390,14 @@ describe('the spec tab', () => {
     }
   });
 
+  it('tells its host which item asks for the yes, as the daemon names it', async () => {
+    const seen: unknown[] = [];
+    const w = world([withSpec(2, V2)]);
+    w.state.current = specState({ agenda: 'A7' });
+    await show(w, { task: 'F1', kind: 'spec', approve: 'host', onSpec: (at: unknown) => seen.push(at) });
+    expect(seen.at(-1)).toMatchObject({ canApprove: true, asks: 'A7' });
+  });
+
   it('tells its host that there is no spec to show, for a task without one and for a task it cannot read', async () => {
     for (const tasks of [[boardTask('F1')], []]) {
       const seen: unknown[] = [];

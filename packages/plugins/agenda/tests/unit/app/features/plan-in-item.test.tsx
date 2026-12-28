@@ -250,6 +250,7 @@ const open = async (
       ),
     yes: () => root.querySelector<HTMLButtonElement>('[data-answer="approve"]'),
     change: () => root.querySelector<HTMLButtonElement>('[data-answer="change"]'),
+    asked: () => JSON.stringify(world.daemon.asked),
     answers: () => world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer'),
   };
 };
@@ -510,6 +511,7 @@ describe('the documents of the task an item is about', () => {
   ] as const;
   /** An item a ferret raised for itself. */
   const OWN = { from: 'f1', raisedBy: 'agent', raiser: 'f1', raiseKey: undefined };
+  const WAITS = { task: 'F12', version: 4, newest: 4, canApprove: true, whole: true, asks: 'A10' };
   const COST = { id: 'cost', title: 'Cost', body: 'Two pots of paint.' };
 
   it('stand as tabs by themselves, in the order they were written; the one the yes is for is open, and there once', async () => {
@@ -558,7 +560,15 @@ describe('the documents of the task an item is about', () => {
   });
 
   it('are only read in an item that does not ask for the yes: one line says which does, and opens it', async () => {
-    const { root, went, tell } = await open({ over: OWN, documents: [ALL[3]], tabs: [], asking: true });
+    const { root, went, tell, asked } = await open({
+      over: OWN,
+      documents: [ALL[3]],
+      tabs: [],
+      asking: true,
+      says: WAITS,
+    });
+    // Nothing is read to say so: the Board knows the item.
+    expect(asked()).not.toContain('A10');
     expect(root.querySelector('[data-asked-elsewhere]')?.textContent).toContain(
       'Version 4 waits for your yes in ^A10.',
     );
@@ -566,6 +576,13 @@ describe('the documents of the task an item is about', () => {
     expect(went.map(each => String(each.id))).toEqual(['A10']);
     await tell({ task: 'F12', version: 4, newest: 4, canApprove: false, whole: true });
     expect(root.querySelector('[data-asked-elsewhere]')).toBeNull();
+    await mounted?.unmount();
+    // The item cannot be read: said there, and the next press tries again.
+    const lost = await open({ over: OWN, documents: [ALL[3]], tabs: [], says: WAITS });
+    await click(lost.root, '[data-open-asking]');
+    await settle();
+    expect(lost.went).toEqual([]);
+    expect(lost.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('press again');
     await mounted?.unmount();
     const put = await open({ over: OWN, documents: [ALL[3]], tabs: [] });
     expect(put.root.querySelector('[data-asked-elsewhere]')?.textContent).toContain('on the page of &F12');
