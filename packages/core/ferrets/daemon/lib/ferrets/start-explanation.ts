@@ -1,0 +1,45 @@
+/**
+ * WHAT THE STOPPED RECORD KEEPS OF A START THAT FAILED: the sentence whoever asked for it was answered, so the ferret's own page, its Info
+ * and `fy status` can say it to everybody who comes later.
+ *
+ * The record is read by more eyes than the answer was (the list, every device that may see ferrets, other ferrets), so it is the narrower of
+ * the two: a sentence that names a secret, a variable of the environment, or a file outside the ferret's own folder is not kept. A fixed one
+ * stands in its place that says where the reason can be read: a Resume answers it again, to the one who presses. Pure.
+ */
+import { START_EXPLAINED_MAX, type StartFailure } from '../../../contract/index.ts';
+
+export const START_REASON_NOT_KEPT =
+  'the reason names a file, a secret or a setting of this computer, so it is not kept here. Resume tries again and shows it';
+
+/** A path from the root, the home or a relative start, at the beginning of a word (an address on the web is held for one as well). */
+const PATH = /(?:^|[\s"'`(=:<[])(?:~|\.{1,2})?\/[^\s]/u;
+/** A name as the environment and the Vault write them (`TEAM_TOKEN`), a value given to one, or a reference to one. */
+const VARIABLE = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\b|\b[A-Z][A-Z0-9_]*=|\$\{?[A-Za-z_]/u;
+const SECRET = /\bsecrets?\b/iu;
+
+/** The sentence without what it says about the ferret's OWN folder, which its record names anyway: that folder and one path beneath it. */
+const withoutOwnFolder = (words: string, folder: string | undefined): string => {
+  if (folder === undefined || folder === '' || folder === '/') return words;
+  return words
+    .split(folder)
+    .map((part, at) => (at === 0 ? part : part.replace(/^\/[^\s"'`]*/u, '')))
+    .join('');
+};
+
+const namesThisComputer = (words: string, folder: string | undefined): boolean => {
+  const rest = withoutOwnFolder(words, folder);
+  return PATH.test(rest) || VARIABLE.test(rest) || SECRET.test(rest);
+};
+
+/** The cause's `explained` for this failure, always within its bound; a longer sentence is cut, said by its last character. */
+export function startExplanation(
+  failure: Pick<StartFailure, 'reason'>,
+  folder: string | undefined,
+): { readonly explained?: string } {
+  const words = failure.reason.trim();
+  if (words === '') return {};
+  if (namesThisComputer(words, folder)) return { explained: START_REASON_NOT_KEPT };
+  return {
+    explained: words.length <= START_EXPLAINED_MAX ? words : `${words.slice(0, START_EXPLAINED_MAX - 1).trimEnd()}…`,
+  };
+}

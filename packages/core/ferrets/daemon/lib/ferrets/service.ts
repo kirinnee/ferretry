@@ -153,6 +153,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
+import { startExplanation } from './start-explanation.ts';
 import { untypedStart, type UntypedStart } from './untyped-start.ts';
 import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
@@ -1615,7 +1616,9 @@ export class FerretsService
     } catch {
       this.queuedDecisions.delete(record.id);
       await line.finish(record.id);
-      await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed' }).catch(() => undefined);
+      await this.settle(record, 'stopped', 'stopped', { kind: 'start_failed', explained: QUEUE_UNAVAILABLE }).catch(
+        () => undefined,
+      );
       return failed('failed', QUEUE_UNAVAILABLE);
     }
   }
@@ -1640,11 +1643,8 @@ export class FerretsService
       failure = { code: 'failed', reason: DETACHED_LAUNCH_FAILED };
     }
     if (failure === undefined) return;
-    // A runner that said it cannot run now gave a fixed sentence of its own: it is the explanation, so the person reads it.
-    const said =
-      failure.code === 'runner_unavailable' && failure.reason.length <= START_EXPLAINED_MAX
-        ? failure.reason
-        : undefined;
+    // Nobody was waiting for the answer, so the record is the one place where the reason can still be read.
+    const refused = failure;
     let settled: boolean;
     try {
       settled = await this.serial.run(id, async () => {
@@ -1653,7 +1653,7 @@ export class FerretsService
         if (current.handle !== undefined) return false;
         await this.settle(current, 'stopped', 'stopped', {
           kind: 'start_failed',
-          ...(said === undefined ? {} : { explained: said }),
+          ...startExplanation(refused, current.folder),
         });
         return true;
       });
@@ -3152,6 +3152,17 @@ export class FerretsService
   }
 
   /**
+   * Whether a ferret whose start failed still holds the message it was started with, never typed: a Resume sends it, once. The same proof
+   * the resume makes, asked without doing anything; a doubt is a no.
+   */
+  async firstMessageKept(ferret: FerretId): Promise<boolean> {
+    const record = this.registry.get(ferret);
+    if (record?.state !== 'stopped' || record.handle !== undefined || record.cause?.kind !== 'start_failed')
+      return false;
+    return (await this.firstTaskOwed(record, 'refused', () => undefined)) !== undefined;
+  }
+
+  /**
    * The assigned task a refused start never typed, or `undefined` (a doubt types nothing). POSITIVE proof only: no launch
    * ever opened a pane for this record (`launchCount` none, no launch kept, no conversation), and the effect ledger says the
    * task is `unclaimed` with turn 1 — written by no author — the only turn there is. A task that BEGAN is never typed again.
@@ -3159,10 +3170,10 @@ export class FerretsService
   private async firstTaskOwed(
     record: FerretRecord,
     left: 'refused' | 'stopped',
+    say: (outcome: OwedFirstTask) => void = outcome => this.ports.owedFirst?.(record.id, outcome),
   ): Promise<{ readonly prompt: string; readonly instruction: string } | undefined> {
     const recovery = this.ports.session?.firstTurnRecovery;
     if (recovery === undefined) return undefined;
-    const say = (outcome: OwedFirstTask) => this.ports.owedFirst?.(record.id, outcome);
     // A record with no launch evidence is not yet one that never ran (a build before the evidence has none either): the ledger
     // must ALSO say the task was never begun, and a record that names a conversation is one that ran.
     if (
@@ -3831,7 +3842,8 @@ export class FerretsService
   ): Promise<Result<FerretId, StartFailure>> {
     await this.settle(record, 'stopped', 'stopped', {
       kind: 'start_failed',
-      ...(explained === undefined ? {} : { explained }),
+      // The harness's own fixed sentence, when it knew the screen, is the better one.
+      ...(explained === undefined ? startExplanation({ reason }, record.folder) : { explained }),
     });
     return failed(code, reason);
   }
