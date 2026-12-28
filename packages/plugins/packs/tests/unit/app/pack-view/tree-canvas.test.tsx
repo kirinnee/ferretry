@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { installManualClock, type ManualClock } from '@ferretry/app/testing';
 import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { act, type ReactElement } from 'react';
 import { DRAG_SLOP, isDrag, twoFingerStep } from '../../../../app/lib/touch-gesture.ts';
@@ -17,10 +18,15 @@ const click = async (element: Element | null): Promise<void> => {
 };
 
 let view: Mounted | null = null;
+// The end of a drag arms a short timer (`SWALLOW_MS`): on a busy machine a row took longer than that and waited on the real clock.
+let clock: ManualClock;
+beforeEach(() => {
+  clock = installManualClock();
+});
 afterEach(async () => {
   await view?.unmount();
   view = null;
-  jest.useRealTimers();
+  clock.restore();
 });
 
 const tree = treeOf(membersOf(mockupPack()));
@@ -704,7 +710,6 @@ describe('what a real browser found', () => {
     expect(surface).toBeDefined();
   });
   it('does not keep swallowing clicks after a touch drag (a touch drag sends none), not after a key and not after a moment', async () => {
-    jest.useFakeTimers();
     let clicks = 0;
     view = await mount(
       canvas({
@@ -731,7 +736,7 @@ describe('what a real browser found', () => {
     expect(clicks).toBe(1);
     await drag(21);
     await act(async () => {
-      jest.advanceTimersByTime(120);
+      clock.advance(120);
     });
     await click(link());
     expect(clicks).toBe(2);

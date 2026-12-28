@@ -1,6 +1,7 @@
 import { afterAll, mock } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import type { MouseEvent, ReactNode } from 'react';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { editConfigText, readConfigText } from '@ferretry/std/yaml';
 import type { ConfigFiles } from '../../../app/lib/pack-config.ts';
 import * as realUiModule from '../../../app/ui.ts';
@@ -26,11 +27,15 @@ const UI_SEAM = fileURLToPath(new URL('../../../app/ui.ts', import.meta.url));
 
 /**
  * Installs `doubles` in place of the app shell's seam (`app/ui.ts`) for the calling suite, and puts the real seam
- * back when that suite's tests are done, so the next suite in the process finds the module as it ships.
+ * back when that suite's tests are done, so the next suite in the process finds the module as it ships. The same for the
+ * browser's `IntersectionObserver` ({@link setOnScreen}): left behind, it told every later suite that all is in sight.
  */
 export const mockUi = (doubles: object = uiDoubles): void => {
   mock.module(UI_SEAM, () => doubles);
+  const restoreObserver = rememberOwn(globalThis, 'IntersectionObserver');
+  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = FakeIntersectionObserver;
   afterAll(() => {
+    restoreObserver();
     mock.module(UI_SEAM, () => realUi);
   });
 };
@@ -46,7 +51,7 @@ const sharedClock: ShellClock = {
 export const pageVisible = { value: true };
 /**
  * What the browser's IntersectionObserver tells a panel about being on screen. The unit DOM has none that ever answers, so every
- * suite that draws a panel gets this one: it says "on screen" the moment something is watched, and a test moves it with
+ * suite that draws a panel gets this one ({@link mockUi}): it says "on screen" the moment something is watched, and a test moves it with
  * {@link setOnScreen} to prove a hidden panel does no work.
  */
 const watchers = new Set<{ readonly callback: (entries: { isIntersecting: boolean }[]) => void }>();
@@ -72,7 +77,6 @@ class FakeIntersectionObserver {
     watchers.delete(this.self);
   }
 }
-(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = FakeIntersectionObserver;
 
 /** Every side-panel request the doubles were asked for, newest last. */
 export const sidePanelRequests: { daemon?: string | undefined; ferret: string; panelId: string }[] = [];

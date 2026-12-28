@@ -302,6 +302,24 @@ describe('a tiny job', () => {
     await w.host.stop();
   });
 
+  test('it waits for a slot when the Board starts, and he has the result: it ends all the same, one on its way to a plan does not', async () => {
+    for (const [resumeTo, stands] of [
+      ['work', 'done'],
+      ['spec', 'stalled'],
+    ] as const) {
+      const w = await world('make', 'tiny', [], true);
+      await w.raisesItself();
+      await w.store.write(w.id as never, async current => {
+        const task = current as { readonly work: object };
+        return { task: { ...task, work: { ...task.work, stage: 'stalled', resumeTo } } as never, result: undefined };
+      });
+      // No turn of it ends any more: the look after the start finds it.
+      await w.quiet();
+      expect(await w.stageNow()).toBe(stands);
+      await w.host.stop();
+    }
+  });
+
   test('with Loops switched off nothing can watch it: it ends by itself just the same', async () => {
     const w = await world('make', 'tiny', [], true);
     await w.raisesItself();

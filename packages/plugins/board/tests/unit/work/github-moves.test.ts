@@ -322,6 +322,21 @@ describe('githubMoved', () => {
     should(next?.history.at(-1)?.actor).deepEqual({ kind: 'daemon' });
   });
 
+  it('should move one that waits for a slot just so, and leave one the owner holds or that waits on a task', async () => {
+    const waits = { stage: 'stalled', resumeTo: 'work' } as const;
+
+    const outcome = await moved(makeTask(waits));
+    const held = await moved(
+      makeTask({ ...waits, ownerHold: { by: 'rounds', ask: 'A1', since: NOW, words: 'stuck' } as never }),
+    );
+    const behind = await moved(makeTask(waits), { task: null }, [{ ref: { id: 'F2' } }] as never);
+
+    should(outcome.task?.work.stage).equal('built');
+    should(outcome.task?.work.resumeTo).equal(undefined);
+    should(held.task).equal(null);
+    should(behind.task).equal(null);
+  });
+
   it('should build on the task the watcher already changed, and keep what the watcher decided', async () => {
     // Arrange
     const task = makeTask();
