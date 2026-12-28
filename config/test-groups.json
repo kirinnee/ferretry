@@ -161,6 +161,7 @@
       "prefixes": [
         "packages/plugins/connections/",
         "packages/plugins/loops/",
+        "packages/plugins/rounds/",
         "packages/plugins/updates/",
         "packages/plugins/voice/"
       ]

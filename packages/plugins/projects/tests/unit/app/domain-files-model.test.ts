@@ -28,7 +28,8 @@ describe('domain files model', () => {
     expect(DOMAIN_FILE_IDS).toEqual(['loops', 'tools', 'pulls', 'board']);
     for (const id of DOMAIN_FILE_IDS) {
       expect(DOMAIN_FILES[id].id).toBe(id);
-      expect(DOMAIN_FILES[id].plugin).toBe(id);
+      // Loops are the plugin `rounds`; the plugin `loops` runs the watches.
+      expect(DOMAIN_FILES[id].plugin).toBe(id === 'loops' ? 'rounds' : id);
       expect(DOMAIN_FILES[id].file(ID)).toContain(ID);
       expect(DOMAIN_FILES[id].title).not.toBe('');
       expect(DOMAIN_FILES[id].blurb).not.toBe('');

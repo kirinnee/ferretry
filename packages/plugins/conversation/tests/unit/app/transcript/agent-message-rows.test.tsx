@@ -283,6 +283,13 @@ describe('a Ferretry message from any part of Ferretry', () => {
     }
   });
 
+  test('what a watch says reads Watches, what a loop says reads Loops: one plugin sends both', () => {
+    const chip = (text: string) => textOf(render(<TranscriptRow entry={entryFor('Loops', text)} />));
+    expect(chip('Watch F12: the page answers 500.')).toContain('Ferretry · Watches');
+    expect(chip('Round 2 of F12 starts.')).toContain('Ferretry · Loops');
+    expect(chip('Watch out in round 2.')).toContain('Ferretry · Loops');
+  });
+
   test('a move notice wears the arrows icon, and a part with no icon of its own the cog', () => {
     const iconOf = (feature: string) =>
       render(<TranscriptRow entry={entryFor(feature, 'Moving you.')} />).root.findByProps({
