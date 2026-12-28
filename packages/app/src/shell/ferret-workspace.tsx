@@ -221,24 +221,25 @@ function FerretWorkspaceBody({
     setWanted(undefined);
   }, [wanted, open, mounted, panels]);
   const reveal = useCallback(
-    (asked: string): void => {
+    (asked: string, target?: string): void => {
       // A link or a request that still says `helpers` lands on the Pack page.
       const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
       if (panel === undefined) return;
-      setChosenTab(panelKey(panel));
+      if (target === undefined) setChosenTab(panelKey(panel));
+      else store.select(`${panelKey(panel)}:${target}`);
       sidePaneOpen.set(true);
       setWanted(panelId);
     },
-    [panels, setChosenTab],
+    [panels, setChosenTab, store],
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
   // The header's Options › Info (and any act outside the workspace) asks for a tab by id.
   // The chat is not a panel: asking for it (a panel's "Open chat" / "Reply" for this same ferret) takes the column back to it.
   const showOrChat = useCallback(
-    (panelId: string): void => {
+    (panelId: string, target?: string): void => {
       if (panelId === CHAT_TAB) sideExpand.set(false);
-      else reveal(panelId);
+      else reveal(panelId, target);
     },
     [reveal],
   );
@@ -360,7 +361,7 @@ function PhoneWorkspace({
 
   /** A panel of this ferret asks for another one (`files`): its chip becomes the one on show. */
   const showPanel = useCallback(
-    (asked: string): void => {
+    (asked: string, target?: string): void => {
       // The chat is not a panel: asking for it (a panel's "Go there") chooses the Chat tab, whose box is hidden behind any other.
       if (asked === CHAT_TAB) {
         setChosen(CHAT_TAB);
@@ -368,9 +369,11 @@ function PhoneWorkspace({
       }
       const panelId = currentPanelId(asked);
       const panel = panels.find(candidate => candidate.id === panelId);
-      if (panel !== undefined) setChosen(panelKey(panel));
+      if (panel === undefined) return;
+      if (target === undefined) setChosen(panelKey(panel));
+      else store.select(`${panelKey(panel)}:${target}`);
     },
-    [panels, setChosen],
+    [panels, setChosen, store],
   );
   const shows = useCallback((panelId: string): boolean => panelPlaced(panels, panelId), [panels]);
   useSidePanelRequests(daemon, subject, showPanel);
