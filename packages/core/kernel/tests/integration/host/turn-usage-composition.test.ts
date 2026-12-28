@@ -7,14 +7,15 @@ import { Harnesses, Runners, type TurnUsage, type UsageReader } from '../../../.
 import { FakeHarness, FakeRunner, T0 } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
+import { ok } from '@ferretry/std';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { daemonImplementations } from '../../../src/generated/plugins.ts';
 import { testHost } from '../../../testing/index.ts';
 
 /**
- * M4 through the daemon: the REAL Ferrets and the REAL Usage halves, as the generated registry builds them. Usage asks
- * Ferrets (`turnUsage`) what a ferret spent, and Ferrets reads it from the harness the ferret runs. A harness that reports
- * turns makes the ferret's tokens evidence; one that cannot be read makes them "unknown", never zero. (The Claude harness's
+ * M4 through the daemon: the REAL Ferrets and the REAL Usage halves, as the generated registry builds them. Usage builds a
+ * finished ferret's row from Context's fold of Conversation's per-turn read. A transcript that reports a request makes the
+ * ferret's tokens evidence; one that cannot be read makes them "unknown", never zero. (The Claude harness's
  * own transcript reader is proved by its package's tests.) Fixture values only.
  */
 
@@ -26,7 +27,7 @@ const real = (id: string) => {
 
 /** A harness whose usage reader answers `turns`, or throws when it is `undefined`. */
 class SpendingHarness extends FakeHarness {
-  constructor(private readonly spent: readonly TurnUsage[] | undefined) {
+  constructor(readonly spent: readonly TurnUsage[] | undefined) {
     super();
   }
   override readonly usage: UsageReader = {
@@ -37,7 +38,54 @@ class SpendingHarness extends FakeHarness {
   };
 }
 
-const world = async (harness: FakeHarness) => {
+/**
+ * Conversation's per-turn read over the turns a test handed each ferret: Usage builds a finished ferret's row from Context's
+ * fold of exactly this read (one usage event per request). A ferret named in `unreadable` answers a refusal: it has no row figures.
+ */
+const conversationOver = (
+  spentOf: (ferret: string) => readonly TurnUsage[] | undefined,
+  unreadable: (ferret: string) => boolean = () => false,
+) => ({
+  ...fakeConversation(),
+  events: async (ferret: string, options?: { readonly from?: number }) => {
+    const turns = unreadable(ferret) ? undefined : spentOf(ferret);
+    if (turns === undefined)
+      return { ok: false as const, error: { code: 'unreadable', message: 'transcript unreadable' } };
+    const from = options?.from ?? 0;
+    return ok({
+      v: 1,
+      file: `transcript-${ferret}`,
+      from,
+      end: 100 * turns.length,
+      size: 100 * turns.length,
+      checkpoint: 'c',
+      spendFromOffset: 0,
+      events:
+        from > 0
+          ? []
+          : turns.map((each, index) => ({
+              kind: 'usage' as const,
+              offset: 100 * index,
+              length: 100,
+              at: String(each.at),
+              messageId: `m-${ferret}-${String(index)}`,
+              cachePolicy: 'write-ttl' as const,
+              model: each.model,
+              input: each.inputTokens,
+              output: each.outputTokens,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cacheWrite5m: 0,
+              cacheWrite1h: 0,
+              reasoning: 0,
+              contextTokens: each.inputTokens,
+              contextWindow: 200_000,
+            })),
+    });
+  },
+});
+
+const world = async (harness: SpendingHarness) => {
   const runner = new FakeRunner();
   const host = await testHost({
     everyDirectory: true,
@@ -74,7 +122,7 @@ const world = async (harness: FakeHarness) => {
       gate: new FakeGate(),
       vault: new FakeVault(),
       asks: new StubAsksV2(),
-      conversation: fakeConversation(),
+      conversation: conversationOver(() => harness.spent),
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
