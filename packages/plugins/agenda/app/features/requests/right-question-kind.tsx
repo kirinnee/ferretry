@@ -64,13 +64,13 @@ const isMoreTab = (tab: AskTabText): boolean => /^more\b/iu.test(tab.name.trim()
 
 /**
  * A tab's text carries its own fence (three back-ticks above and below the command): for the eye only that first and last line go, so the
- * command stands as written. A text without both lines is shown as it is.
+ * command stands as written. The first line goes only when nothing but the fence and one word of a language stands on it; any other text is shown as it is.
  */
 export const unfenced = (body: string): string => {
   const lines = body.split('\n');
   const first = lines[0] ?? '';
   const last = lines[lines.length - 1] ?? '';
-  return lines.length >= 2 && /^\s*```/u.test(first) && /^\s*```\s*$/u.test(last)
+  return lines.length >= 2 && /^\s*```[\w+#.-]{0,20}\s*$/u.test(first) && /^\s*```\s*$/u.test(last)
     ? lines.slice(1, -1).join('\n')
     : body;
 };

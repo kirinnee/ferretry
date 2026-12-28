@@ -374,6 +374,9 @@ describe('a tab that carries its own fence', () => {
     expect(unfenced('```sh\ngh pr close 12\n```')).toBe('gh pr close 12');
     expect(unfenced('```\na\nb\n```')).toBe('a\nb');
     expect(unfenced('gh pr close 12')).toBe('gh pr close 12');
+    // Words behind the three back-ticks on that line are part of what is shown: nothing goes.
+    expect(unfenced('```sh rm -rf x\ngh pr close 12\n```')).toBe('```sh rm -rf x\ngh pr close 12\n```');
+    expect(unfenced('```ts extra\na\n```')).toBe('```ts extra\na\n```');
     // Only the outer pair goes: a fence inside the command is part of what is run.
     expect(unfenced('```\necho "```"\n```')).toBe('echo "```"');
     expect(unfenced('```sh\nno closing line')).toBe('```sh\nno closing line');
