@@ -38,7 +38,7 @@ export function EndedUnderAsk({
         ? ' Send tries again.'
         : ' What you send starts it again.';
   return (
-    <p className="m-0 px-3 py-1 text-sm text-fg" data-ask-ferret-ended={rest} role="status">
+    <p className="m-0 px-1 py-1 text-sm text-fg" data-ask-ferret-ended={rest} role="status">
       {said}
       {then}
     </p>
