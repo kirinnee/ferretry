@@ -125,7 +125,7 @@ describe('the Antigravity sign-in routes', () => {
   });
   test('every route is fleet.configure, person-only and never stored', () => {
     const declared = manifest.actions?.routes ?? [];
-    expect(declared.map(route => route.key ?? JSON.stringify(route).slice(0, 40)).length).toBe(4);
+    expect(declared.map(route => route.key ?? JSON.stringify(route).slice(0, 40)).length).toBe(5);
     for (const route of declared) {
       expect(JSON.stringify(route)).toContain('configure');
       expect(JSON.stringify(route)).toContain('"noStore":true');
