@@ -1,7 +1,7 @@
 /** What Status draws from the climbs the daemon sends: the viewer's quarters, hours and days in credits, the line, the bars not read. Invented numbers only. */
 import { describe, expect, it } from 'bun:test';
-import type { CreditsKind } from '@ferretry/plugin-logins/contract';
-import { burnViews, creditViews, usedWords } from '../../../../app/features/status/status-section.tsx';
+import { type CreditsKind, creditViews } from '@ferretry/plugin-logins/contract';
+import { burnViews, usedWords } from '../../../../app/features/status/status-section.tsx';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;

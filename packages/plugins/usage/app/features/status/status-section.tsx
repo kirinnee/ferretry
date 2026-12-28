@@ -129,9 +129,6 @@ export function burnViews(
   return views;
 }
 
-/** What each maker has in credits, for the page: Logins' own words, the same ones Home draws. */
-export { creditViews };
-
 /** A person's "Check now" on one login of one computer: `POST /v1/logins/:loginId/check`. Only a press calls it. */
 type LoginCheck = (connection: DaemonConnection, loginId: string) => Promise<LoginView>;
 
