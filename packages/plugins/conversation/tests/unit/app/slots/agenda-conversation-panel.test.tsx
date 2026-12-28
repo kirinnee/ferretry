@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { getForegroundPinScope, quoteBoxInFront } from '@ferretry/app';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { ensureDom, mount, type Mounted, runAsync } from '@ferretry/app/testing';
 import {
@@ -49,6 +50,14 @@ describe('the open ask’s conversation (slot agenda.conversation)', () => {
     expect(client.callsTo('GET /v1/ferrets/:ferretId').map(call => call.params['ferretId'])).toContain('f1');
     expect(mounted.container.textContent).not.toContain('names no ferret');
     await mounted.unmount();
+  });
+
+  test('the box in front is the item’s own, so words quoted there never land in the chat it covers', async () => {
+    const { mounted } = await open({ ferret: 'f1', ask: 'A3' });
+    expect(getForegroundPinScope()).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A3' });
+    expect(quoteBoxInFront('alpha')).toEqual({ daemonId: 'alpha', ferretId: 'f1', item: 'A3' });
+    await mounted.unmount();
+    expect(getForegroundPinScope()).toBeNull();
   });
 
   test('hands the form card’s Send on to the chat, which answers the form with it', async () => {

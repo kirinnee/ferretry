@@ -55,6 +55,16 @@ const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> =
   relay: 'Through a relay server, which cannot read what passes. Nothing else, even when it can’t be reached.',
 };
 
+/** The same, in one line each: what a card says until "More" is pressed. The words Relay, WebRTC and tunnel stay; the reasons go behind "More". */
+const CARRIER_PREFERENCE_SHORT: Readonly<Record<CarrierSetting, string>> = {
+  default: 'Its tunnel if it has one, else a relay.',
+  auto: 'Whichever answers first.',
+  direct: 'This machine’s own address.',
+  webrtc: 'Straight to the machine, also from elsewhere.',
+  tunnel: 'Through its Cloudflare tunnel.',
+  relay: 'Through a relay server.',
+};
+
 /** What a selector needs to know about one machine to say what each option would do. */
 export interface CarrierPreferenceAvailability {
   /** Whether this build can dial WebRTC at all. */
@@ -427,11 +437,23 @@ export function CarrierPreferenceSelector({
 }: CarrierPreferenceSelectorProps) {
   // One name per group: two machines' groups on one page must not share a radio set.
   const name = useId();
+  const [more, setMore] = useState(false);
+  const moreId = `${name}-more`;
   return (
     <fieldset className="m-0 min-w-0 border-0 p-0" data-carrier-preference={value}>
       <legend className={legendHidden ? 'sr-only' : 'mb-1 text-ui font-semibold text-fg'}>{legend}</legend>
       <div className="fy-cp">
-        <div className="fy-cp__grid">
+        <button
+          type="button"
+          className="mb-1 flex min-h-[44px] items-center border-0 bg-transparent p-0 text-ui font-semibold text-accent underline"
+          aria-expanded={more}
+          aria-controls={moreId}
+          data-carrier-preference-more=""
+          onClick={() => setMore(open => !open)}
+        >
+          {more ? 'Less' : 'More'}
+        </button>
+        <div className="fy-cp__grid" id={moreId}>
           {CARRIER_SETTINGS.map(preference => {
             const checked = preference === value;
             // Refused (greyed) only while it is not the ticked one: a device already on it can still see it and leave it.
@@ -471,7 +493,7 @@ export function CarrierPreferenceSelector({
                   {checked ? <Check size={14} className="ml-auto shrink-0" aria-hidden="true" /> : null}
                 </span>
                 <span className={cn('text-meta leading-tight text-muted', refused !== undefined && 'opacity-60')}>
-                  {CARRIER_PREFERENCE_DESCRIPTION[preference]}
+                  {more ? CARRIER_PREFERENCE_DESCRIPTION[preference] : CARRIER_PREFERENCE_SHORT[preference]}
                 </span>
                 {note === undefined ? null : (
                   <span id={noteId} className="text-meta leading-tight text-warn" data-carrier-preference-note="">

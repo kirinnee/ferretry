@@ -115,7 +115,7 @@ describe('the name and status panels', () => {
     expect(wordOf(mounted.container)?.className).toBe('fy-ferret-status__word');
   });
 
-  it('say how to start and stop beside the state: Resume when stopped, Stop (asked twice) when running', async () => {
+  it('say how to start and stop beside the state: Resume when stopped, Stop, which opens the window that asks, when running', async () => {
     const h = harness(ferretSummary('a1', { state: 'stopped' }));
     const Status = createStatusPanel(h.client) as ComponentType<PanelProps>;
     mounted = await mount(<Status subject="a1" />);
@@ -130,7 +130,7 @@ describe('the name and status panels', () => {
     expect(root.querySelector('[data-ferret-start]')).toBeNull();
     await click(root, '[data-ferret-stop]');
     expect(h.calls.map(call => call.route)).not.toContain('POST /v1/ferrets/:ferretId/stop');
-    await click(root, '[data-ferret-stop-confirm]');
+    await click(document, '[data-stop-only]');
     expect(h.calls.map(call => call.route)).toContain('POST /v1/ferrets/:ferretId/stop');
   });
 
@@ -194,14 +194,14 @@ describe('the actions panel', () => {
   };
   const writes = (h: Harness): string[] => h.calls.filter(call => call.route !== GET).map(call => call.route);
 
-  it('stops a ferret only after the in-menu confirm, then reads the ferret again', async () => {
+  it('stops a ferret only after its window was answered, then reads the ferret again', async () => {
     const h = harness(ferretSummary('a1', { name: 'hadi' }));
     const root = await open(h);
     await click(root, '[data-ferret-action-item="stop"]');
     expect(writes(h)).toEqual([]);
-    expect(root.textContent).toContain('Stop Hadi?');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Stop Hadi?');
     const before = h.calls.length;
-    await click(root, '[data-menu-confirm-yes]');
+    await click(document, '[data-stop-only]');
     expect(writes(h)).toEqual(['POST /v1/ferrets/:ferretId/stop']);
     expect(h.calls.slice(before).some(call => call.route === GET)).toBe(true);
   });
@@ -211,7 +211,7 @@ describe('the actions panel', () => {
     h.refuse.set('POST /v1/ferrets/:ferretId/stop', new Refused('only the owner may stop a ferret', 403, 'forbidden'));
     const root = await open(h);
     await click(root, '[data-ferret-action-item="stop"]');
-    await click(root, '[data-menu-confirm-yes]');
+    await click(document, '[data-stop-only]');
     expect(pageSays('refused')).toEqual(['Hadi was not stopped: only the owner may stop a ferret']);
   });
 

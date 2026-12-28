@@ -1,12 +1,13 @@
-import { Button, ExternalLink } from '@ferretry/app/ui';
+import { AddressesShown, CodeCopy, ProseView } from '@ferretry/app';
+import { Button, ExternalLink, TextLink } from '@ferretry/app/ui';
 import { type ReactNode, useMemo, useState } from 'react';
-import { VisibleRuns } from '../diff/visible-text.tsx';
+import { VisibleRuns, writtenOut } from '../diff/visible-text.tsx';
 import { type Block, type Inline, parseVisible, visibleText } from './prose-model.ts';
 
 /**
  * GitHub text, drawn inert (E4). It is built only from the tree `parseProse` makes, as React elements: there is no
- * `dangerouslySetInnerHTML`, no `<img>`, no script, no raw tag (React escapes the text), and a link is the app's one `ExternalLink`
- * (a new tab, or wherever the "Open links in" setting says; never a Ferretry reference), and a hidden control character
+ * `dangerouslySetInnerHTML`, no `<img>`, no script, no raw tag (React escapes the text), and a link is the app's one `TextLink`
+ * (a new tab, or wherever the "Open links in" setting says; our own page for a pull request, run or issue of the same project; never a Ferretry reference), and a hidden control character
  * (a bidi override, a zero-width mark) is drawn as a visible chip, never passed on.
  *
  * An image is drawn as "image: <alt>" with a link to where the text lives on GitHub (`sourceUrl`), because opening a
@@ -30,26 +31,13 @@ function drawInline(nodes: readonly Inline[], sourceUrl: string, key = ''): Reac
         return <em key={id}>{drawInline(node.children, sourceUrl, `${id}.`)}</em>;
       case 'strike':
         return <s key={id}>{drawInline(node.children, sourceUrl, `${id}.`)}</s>;
-      case 'link': {
-        // The label is the author's; the address is the page's. It is drawn beside the label, in the page, so a tap on a
-        // phone (no hover, no tooltip) shows where it goes before it goes there. A label that already is the address says it once.
-        const label = node.children.map(child => (child.kind === 'text' ? child.text : '')).join('');
+      case 'link':
+        // The label is the author's; the address is the page's, and stands beside it (`AddressesShown`).
         return (
-          <span key={id}>
-            <ExternalLink data-gh-link="" href={node.href} title={node.href}>
-              {drawInline(node.children, sourceUrl, `${id}.`)}
-            </ExternalLink>
-            {label === node.href ? null : (
-              <>
-                {' '}
-                <span className="break-all text-meta text-muted" data-gh-dest="">
-                  ({node.href})
-                </span>
-              </>
-            )}
-          </span>
+          <TextLink data-gh-link="" href={node.href} key={id} title={node.href}>
+            {drawInline(node.children, sourceUrl, `${id}.`)}
+          </TextLink>
         );
-      }
       default:
         // an image
         return (
@@ -88,11 +76,14 @@ function drawBlocks(blocks: readonly Block[], sourceUrl: string, key = ''): Reac
         );
       case 'code':
         return (
-          <pre className="mono overflow-x-auto rounded-control bg-surface-2 p-sm text-meta" key={id}>
-            <code>
-              <VisibleRuns text={block.text} />
-            </code>
-          </pre>
+          <div className="fy-code" key={id}>
+            <pre className="mono overflow-x-auto rounded-control bg-surface-2 p-sm text-meta">
+              <code>
+                <VisibleRuns text={block.text} />
+              </code>
+            </pre>
+            <CodeCopy text={block.text} />
+          </div>
         );
       default:
         // a rule
@@ -169,15 +160,52 @@ function collapsed(text: string): readonly Block[] {
   return putBlocks(parseVisible(`${body}${mark}`), mark, run);
 }
 
+/**
+ * The text up to its last empty line within `limit` that stands in no fence, or `undefined` without one: a cut there goes through no link,
+ * no table and no code.
+ */
+export function cutAtGap(text: string, limit: number): string | undefined {
+  let at = 0;
+  let gap = 0;
+  let fence: string | undefined;
+  for (const line of text.slice(0, limit).split('\n')) {
+    const mark = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (fence === undefined) fence = mark;
+    else if (mark?.startsWith(fence) === true && line.trim() === mark) fence = undefined;
+    if (fence === undefined && line.trim() === '') gap = at;
+    at += line.length + 1;
+  }
+  return gap === 0 ? undefined : text.slice(0, gap);
+}
+
+/**
+ * A stranger's text: read by the chat's own view (tables, code, parts) under the limits for strangers (`ProseProps.strangers`), and drawn by
+ * the small inert reader above until that is there, where it may not draw, and for what it cannot read.
+ */
 export function SafeProse({ text, sourceUrl }: { readonly text: string; readonly sourceUrl: string }) {
   const [open, setOpen] = useState(false);
   const visible = useMemo(() => visibleText(text), [text]);
   const long = visible.length > COLLAPSED_CHARS;
-  const blocks = useMemo(() => (long && !open ? collapsed(visible) : parseVisible(visible)), [long, open, visible]);
+  const cut = long && !open;
+  const strangers = useMemo(
+    // `.md` is of the small reader alone: its rules for code and tables would lie over those of the chat's view.
+    () => ({
+      standIn: <div className="md">{drawBlocks(cut ? collapsed(visible) : parseVisible(visible), sourceUrl)}</div>,
+    }),
+    [cut, sourceUrl, visible],
+  );
+  const read = useMemo(() => {
+    const part = cut ? cutAtGap(visible, COLLAPSED_CHARS) : visible;
+    return part === undefined ? undefined : writtenOut(part);
+  }, [cut, visible]);
   return (
-    <div className="md fy-seg min-w-0 break-words" data-gh-text="">
-      {drawBlocks(blocks, sourceUrl)}
-      {long && !open && (
+    <div className="fy-seg min-w-0 break-words" data-gh-text="">
+      {read === undefined ? (
+        <AddressesShown>{strangers.standIn}</AddressesShown>
+      ) : (
+        <ProseView demoteHeadings strangers={strangers} text={read} />
+      )}
+      {cut && (
         <p className="m-0" data-gh-collapsed="">
           <Button onClick={() => setOpen(true)} size="sm" type="button">
             Show all {visible.length.toLocaleString('en-US')} characters

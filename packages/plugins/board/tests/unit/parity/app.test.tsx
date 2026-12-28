@@ -16,7 +16,7 @@ import manifest from '../../../manifest.ts';
 import app from '../../../app/index.ts';
 import { NO_BOARD_FILTERS, boardFiltersToSearch, parseBoardFilters } from '../../../app/lib/board-model.ts';
 import { parseWorkName } from '../../../app/lib/task-name.ts';
-import { boardTaskPath, boardPath, taskPagePath } from '../../../app/lib/paths.ts';
+import { boardPath, taskPagePath } from '../../../app/lib/paths.ts';
 import { BoardFilterSheet } from '../../../app/views/board-filters.tsx';
 import { TaskName } from '../../../app/views/task-name.tsx';
 import { boardTask, COUNTS, PROJECT } from '../app/board-support.ts';
@@ -208,9 +208,13 @@ describe('the app half the shell builds', () => {
         'the Board settings switch',
       );
       root.querySelector<HTMLElement>('[role="switch"]')?.click();
-      await new Promise(resolve => setTimeout(resolve, 50));
-      expect(root.textContent).toContain(
-        'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+      await settleUntil(
+        () =>
+          root.textContent?.includes(
+            'Not in effect yet: something in this file waits for you. Look at it in Settings › Files first; confirming puts ALL of it into effect.',
+          ) === true,
+        () => `the change is said to be held; drew: ${root.textContent ?? ''}`,
+        interact,
       );
     } finally {
       putOutcome = 'applied';
@@ -558,14 +562,12 @@ describe('words and routes', () => {
     expect(boardPath()).toBe('/d/studio/board');
   });
 
-  it('S-0367 daemonBoardCardPath: a card id after /board opens that card; /card/<id> is its own page', () => {
-    expect(boardTaskPath(undefined, 'F12')).toBe('/board/F12');
+  it('S-0367 daemonBoardCardPath: a card has a page of its own', () => {
     expect(taskPagePath('F12')).toBe('/task/F12');
   });
 
-  it('S-0367 daemonBoardCardPath: both are per daemon, so under /d/<daemon>/ on a daemon address', async () => {
+  it('S-0367 daemonBoardCardPath: it is per daemon, so under /d/<daemon>/ on a daemon address', async () => {
     await at('/d/studio/board/F1');
-    expect(boardTaskPath(undefined, 'F12')).toBe('/d/studio/board/F12');
     expect(taskPagePath('F12')).toBe('/d/studio/task/F12');
   });
 

@@ -96,9 +96,10 @@
   margin-top: 0;
 }
 /* AN OLDER PAGE STILL BEING READ (`transcript-staging.ts`): every row before the marker is mounted but not laid out, so
-   none of them changes height on screen; the history row above them stays. */
+   none of them changes height on screen; the history row above them stays. The rows carry `data-staged` (`transcript-window.tsx`):
+   a `:has(~ marker)` rule made the browser ask every row of a long chat whether a marker followed it. */
 .fy-transcript-staged,
-.fy-transcript-content > :not(.fy-transcript-history):has(~ .fy-transcript-staged) {
+.fy-transcript-content > [data-staged] {
   display: none;
 }
 .fy-message {
@@ -773,6 +774,10 @@ button.fy-receipt {
 .fy-composer .fy-composer-input-layer textarea {
   min-height: 22px;
 }
+/* A first message is long: four lines high at rest (its ceiling is half the screen, set in the composer). */
+.fy-composer[data-composer-roomy] .fy-composer-input-layer textarea {
+  min-height: 88px;
+}
 .fy-composer .fy-composer-row button {
   min-height: 36px;
   min-width: 36px;
@@ -1108,6 +1113,11 @@ button.fy-receipt {
   border-left: var(--stroke-heavy) solid var(--border-strong);
   color: var(--fy-muted);
   padding-left: 9px;
+}
+/* One sign of a quote is enough: where its ">" is shown (Markdown), the bar is not. */
+.fy-live-editor [data-block='quote']:has(> [data-md-marker='quote']:not([data-md-hidden])) {
+  border-left: 0;
+  padding-left: 0;
 }
 .fy-live-editor [data-block='code'],
 .fy-live-editor [data-block='fence'] {

@@ -81,6 +81,12 @@ const summaryOf = (id: string) => ({
   quota: { fiveHourPercent: 12, weeklyPercent: 38, provider: 'claude' },
 });
 
+/** `?code=1`: the last answer of the chat, and the topic's page (`?topic=1`), end with a block of code. Made up. */
+const CODE_SAMPLE =
+  new URLSearchParams(globalThis.location?.search ?? '').get('code') === '1'
+    ? '\n\n```ts\nexport const expired = (savedAt: number, now: number): boolean =>\n  now - savedAt > EIGHT_HOURS_IN_MILLISECONDS; // both in ms\n```'
+    : '';
+
 /** Invented current conversation rows, shared by the mobile shell's sync surface. */
 export const CONVERSATION_ROWS = [
   {
@@ -129,7 +135,7 @@ export const CONVERSATION_ROWS = [
     id: 'invented:4',
     version: { epoch: 1, seq: 7 },
     kind: 'assistant-text',
-    text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.`,
+    text: `Done. The guard now reads milliseconds, and the new test fails without the fix. Running the suite next.${CODE_SAMPLE}`,
     at: ago(2),
   },
 ];
@@ -708,8 +714,124 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
   },
   action: CARD_SPEC_ACTION,
 });
+/**
+ * `?cards=item-got-it|item-choice|item-form|item-long`: an item a FERRET wrote with a type (it carries a `page`), as the item page draws it: the four kinds of the small cards.
+ * A got-it whose need is left to the page (no words of its own) draws no need card; made-up garden words.
+ */
+const ITEM_KINDS = ['item-got-it', 'item-choice', 'item-form', 'item-long'] as const;
+const isItemKind = (kind: string): boolean => (ITEM_KINDS as readonly string[]).includes(kind);
+const ITEM_FIELDS = [
+  {
+    id: 'colour',
+    type: 'one',
+    label: 'Which colour?',
+    options: [{ label: 'Green' }, { label: 'Grey' }, { label: 'Blue' }],
+  },
+  { id: 'note', type: 'text', label: 'Anything to add?' },
+];
+/** A form of three questions: a pick of one, a pick of several and a text; made-up garden words. */
+const FORM_FIELDS = [
+  { id: 'day', type: 'one', label: 'Which day suits you?', options: [{ label: 'Friday' }, { label: 'Saturday' }] },
+  {
+    id: 'carry',
+    type: 'many',
+    label: 'What goes with the cart?',
+    options: [{ label: 'Pots' }, { label: 'Seeds' }, { label: 'Tools' }],
+  },
+  { id: 'note', type: 'text', label: 'Anything the gardener should know?' },
+];
+const ITEM_SECTIONS = [
+  { id: 'colour', title: 'The colour', body: 'Pick a colour for the gate. Green fits the hedge; grey fits the fence.' },
+  { id: 'note', title: 'A note', body: 'Anything to add before the painter comes on Monday?' },
+];
+const itemRound = (kind: string) => {
+  const choice = {
+    type: 'choice',
+    options: [
+      { id: 'green', label: 'Green', detail: 'Matches the hedge, hides the dirt.' },
+      { id: 'grey', label: 'Grey', detail: 'Matches the fence, shows the rain.' },
+    ],
+    recommended: 'green',
+    why: 'It is the colour the hedge already has.',
+  };
+  const action =
+    kind === 'item-got-it'
+      ? { type: 'got-it' }
+      : kind === 'item-choice'
+        ? choice
+        : { type: 'form', fields: kind === 'item-long' ? ITEM_FIELDS : FORM_FIELDS };
+  const page =
+    kind === 'item-got-it'
+      ? {
+          type: 'got-it',
+          leftOut: [],
+          tabs: [{ id: 'report', title: 'Report', body: 'The pump was cleaned this morning.' }],
+        }
+      : kind === 'item-choice'
+        ? { type: 'choice', need: 'Pick the colour of the new gate.', leftOut: [], tabs: [] }
+        : kind === 'item-form'
+          ? { type: 'form', need: 'Tell me when the cart goes and what it carries.', leftOut: [], tabs: [] }
+          : {
+              type: 'long-form',
+              need: 'Answer what you like.',
+              leftOut: [],
+              tabs: [],
+              sections: ITEM_SECTIONS,
+              ticks: { round: 1, done: {} },
+            };
+  return {
+    id: 'A1',
+    etag: 'etag-1',
+    state: 'open',
+    waiting: 'owner',
+    topic: 'A7',
+    agenda: {
+      title: kind === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate',
+      topic: 'A7',
+      premise:
+        kind === 'item-got-it'
+          ? 'You asked for the pond to run clear again. The pump was cleaned and it runs.'
+          : 'The old gate is gone and a new one stands in the garden.',
+      context: 'The pond pump keeps the water clear. It clogged with leaves last week, so the water turned green.',
+      whereWeAre: kind === 'item-got-it' ? 'The water runs again and is clearing.' : 'The gate is bare wood and dry.',
+      links: { tasks: [], artifacts: [] },
+      rounds: [
+        { action, after: kind === 'item-got-it' ? 'I leave the pump alone.' : 'I paint the gate the colour you pick.' },
+      ],
+    },
+    action,
+    page,
+  };
+};
+/** `?cards=tonight|tonight-long|tonight-refused`: the ferret asks "Tonight or Monday?", for the answers on the chat's own message box. */
+let tonightAnswered = false;
+const tonightRoutes = (): Record<string, (request: TransportRequest) => unknown> => ({
+  'GET /v1/agenda/asks/A1': () => ({
+    ...CARD_ASK,
+    title: 'Shall the invented greenhouse be moved tonight or on Monday?',
+    recommendation: 'Monday — nobody waits for it.',
+    options:
+      CARD_KIND === 'tonight-long'
+        ? [
+            { label: 'Tonight, while nobody is there and the invented lamps are still off' },
+            { label: 'Monday', description: 'The invented lamps burn one night longer.' },
+            { label: 'Not at all: leave the greenhouse where it stands until the spring' },
+          ]
+        : [{ label: 'Tonight' }, { label: 'Monday' }],
+  }),
+  // Without this route the machine refuses the answer.
+  ...(CARD_KIND === 'tonight-refused'
+    ? {}
+    : {
+        'POST /v1/ferrets/zoe/agenda': () => {
+          tonightAnswered = true;
+          return { ok: true };
+        },
+      }),
+});
 const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> => {
   if (CARD_KIND === '') return {};
+  if (CARD_KIND.startsWith('tonight')) return tonightRoutes();
   const ask: Record<string, unknown> =
     CARD_KIND === 'permission' || CARD_KIND === 'closed-permission'
       ? {
@@ -745,29 +867,41 @@ const cardRoutes = (): Record<string, (request: TransportRequest) => unknown> =>
             howToResolve: 'Merge it?',
             options: [{ label: 'Merge' }, { label: 'Not now' }],
           }
-        : CARD_KIND === 'notice'
+        : CARD_KIND === 'notice' || CARD_KIND === 'notice-todo'
           ? {
               ...CARD_ASK,
               type: 'notice',
-              title: 'The seed order arrived',
-              why: 'The seeds came a day early. They are in the shed, on the left shelf.',
-              howToResolve: undefined,
+              title: CARD_KIND === 'notice' ? 'The seed order arrived' : 'The garden login ran out',
+              why:
+                CARD_KIND === 'notice'
+                  ? 'The seeds came a day early. They are in the shed, on the left shelf.'
+                  : 'The shed account was signed out on Monday, so the lamps cannot be set.',
+              ...(CARD_KIND === 'notice' ? {} : { raisedBy: 'daemon' }),
+              howToResolve: CARD_KIND === 'notice' ? undefined : 'Sign in again on Settings, then press Got it.',
               options: undefined,
             }
-          : CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
+          : isItemKind(CARD_KIND)
             ? {
                 ...CARD_ASK,
                 type: 'agenda',
-                title: 'Approve the spec of the badge colour',
-                state: CARD_KIND === 'closed' ? 'answered' : 'open',
+                title: CARD_KIND === 'item-got-it' ? 'The pond pump was cleaned' : 'The colour of the new gate',
               }
-            : CARD_ASK;
+            : CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
+              ? {
+                  ...CARD_ASK,
+                  type: 'agenda',
+                  title: 'Approve the spec of the badge colour',
+                  state: CARD_KIND === 'closed' ? 'answered' : 'open',
+                }
+              : CARD_ASK;
   return {
     'GET /v1/agenda/asks/A1': () => ask,
     'GET /v1/agenda/asks/A1/tabs': () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 1, indexedAt: ago(1) }),
     ...(CARD_KIND === 'spec' || CARD_KIND === 'closed' || CARD_KIND === 'said'
       ? { 'GET /v1/agendas/A1': () => cardSpecRound(CARD_KIND === 'closed' ? 'answered' : 'open') }
-      : {}),
+      : isItemKind(CARD_KIND)
+        ? { 'GET /v1/agendas/A1': () => itemRound(CARD_KIND) }
+        : {}),
   };
 };
 /** The project the rows below belong to, and what the board counts say about them. */
@@ -2222,7 +2356,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/agenda/asks': (request: TransportRequest) => ({
     v: 1,
     entity: 'ask',
-    rows: request.query?.cursor === undefined ? ASK_ROWS : [],
+    rows: request.query?.cursor === undefined && !tonightAnswered ? ASK_ROWS : [],
     next: null,
     version: 1,
     indexedAt: ago(1),
@@ -2266,6 +2400,33 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     current: null,
   }),
   ...cardRoutes(),
+  // `?topic=1`: the machine keeps the one invented topic the invented agenda item stands in.
+  ...(new URLSearchParams(globalThis.location?.search ?? '').get('topic') === '1'
+    ? {
+        'GET /v1/topics/A7': () => ({
+          id: 'A7',
+          etag: 'e1',
+          state: 'open',
+          lead: 'zoe',
+          topic: {
+            title: 'A quieter badge',
+            premise: 'The badge in the corner should inform and not alarm.',
+            context: 'Two colours were tried in spring.',
+            tabs: [
+              {
+                id: 'status',
+                title: 'Status',
+                type: 'status',
+                body: `The new colour is chosen.\n\nThe badge is drawn in the menu and on the home page.${CODE_SAMPLE}`,
+              },
+            ],
+            pinned: [],
+          },
+          agendas: [],
+          updatedAt: ago(30),
+        }),
+      }
+    : {}),
 };
 
 const FERRET_PATH = /^\/v1\/ferrets\/([^/]+)(\/.*)?$/u;
@@ -2278,6 +2439,12 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
   if (task !== null) {
     const found = CARDS.find(entry => entry.id === task[1]);
     if (found !== undefined) return json({ card: found, laneSet });
+    const row = BOARD_ROWS.find(entry => entry.id === task[1]);
+    if (row !== undefined)
+      return json({
+        card: { ...row, premise: 'Customers pay through this queue, so a dropped charge is money chased by hand.' },
+        laneSet,
+      });
     return json({ code: 'not-found', error: 'no such card on the fake board' }, 404);
   }
   const match = FERRET_PATH.exec(request.path);

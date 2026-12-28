@@ -19,6 +19,8 @@ export {
   ContextMenu,
   type ContextMenuItem,
   CopyButton,
+  type PageLineAbout,
+  pageLines,
   GroupArrow,
   PageGroupList,
   PageTabs,
@@ -53,9 +55,12 @@ export {
   type ListRefreshEnvironment,
   openRequest,
   PageStripPlace,
+  AddressesStay,
   PanelSlot,
+  ShownWhole,
   WorkProse,
   type ReferenceSurface,
+  LinkPlaceProvider,
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
@@ -81,6 +86,7 @@ export {
   topicAddress,
   TopicMark,
   useCloseOverlay,
+  usePageCovered,
   useOverlayOwnChat,
   useOwnOverlayHead,
   useOptionalRouter,
@@ -91,6 +97,7 @@ export {
   useScreenHref,
   useSwallowLiftClick,
   useTabMenuGesture,
+  QuoteSource,
 } from '@ferretry/app';
 
 export {

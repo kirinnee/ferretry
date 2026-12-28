@@ -142,6 +142,11 @@ describe('speakableSegments: links, references and ids', () => {
     expect(said('Is ~L12 still running?')).toEqual(['Is loop L12 still running?']);
   });
 
+  test('a pull request is "pull request" and its number, with the file it names', () => {
+    expect(said('Look at %pull:octo/demo#7 first.')).toEqual(['Look at pull request 7 first.']);
+    expect(said('Look at %pull:octo/demo#7:src/guard:10-12 first.')).toEqual(['Look at pull request 7, guard first.']);
+  });
+
   test('a skill reference is "skill" and its name', () => {
     expect(said('Run $update-config first.')).toEqual(['Run skill update-config first.']);
   });
@@ -220,6 +225,8 @@ describe('speakableSegments: a long reply', () => {
   test('faster speech fits more into the same minute', () => {
     expect(readingCapCharacters(1)).toBe(900);
     expect(readingCapCharacters(2)).toBe(1800);
+    expect(readingCapCharacters(4)).toBe(3600);
+    expect(readingCapCharacters(9)).toBe(3600);
     expect(readingCapCharacters(0.1)).toBe(720);
     expect(readingCapCharacters(Number.NaN)).toBe(900);
     const slow = speakableSegments(long, { maxCharacters: readingCapCharacters(0.8) }).segments.length;

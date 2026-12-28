@@ -119,6 +119,15 @@ describe('reading ahead', () => {
     expect(aheadOf(c, 'A1')).toEqual({});
   });
 
+  it('holds the three read last: the one before, the one after and the next one that needs the owner', async () => {
+    const c = client({
+      'GET /v1/agenda/asks/:ask': full(9),
+      'GET /v1/agenda/asks/:ask/:child': tabsPage([]),
+    });
+    for (const id of ['A1', 'A2', 'A3', 'A2', 'A4']) await readAhead(c, id, false);
+    expect(['A1', 'A2', 'A3', 'A4'].filter(id => aheadOf(c, id).ask !== undefined)).toEqual(['A2', 'A3', 'A4']);
+  });
+
   it('leaves what it could not read to the page', async () => {
     const c = client({});
     await readAhead(c, 'A9', true);

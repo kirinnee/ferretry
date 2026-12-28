@@ -10,6 +10,7 @@
  *   2. the machine's Parakeet hears the clip (the status moves on from loading);
  *   3. the ferret receives the line (the talking ferret's transcript holds it);
  *   4. a `<voice>` reply written to the ferret's transcript is spoken by the machine's Kokoro voice: the Stop button says so.
+ *   5. the speed button in the controls: three presses save 2× in the machine's `voice.yaml`, and the next reply is spoken faster.
  * Set `FY_VOICE_E2E_SHOTS_DIR` to keep the pictures. Skipped unless the models dir is given.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
@@ -186,5 +187,56 @@ describe.skipIf(MODELS === '' || DAEMON === '')('voice mode end to end', () => {
     console.log(`status over time: ${JSON.stringify(seen)}`);
     await shot('4-reply-spoken');
     expect(seen.some(status => /speak|read|answer|repl/iu.test(status))).toBe(true);
+    // 5. faster, while the call is on.
+    const speed = page.locator('[data-voice-mode-speed]');
+    const box = await speed.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    for (const said of ['1.2×', '1.5×', '2×']) {
+      await speed.tap();
+      await page.waitForFunction(
+        text => document.querySelector('[data-voice-mode-speed]')?.textContent === text,
+        said,
+        { timeout: 10_000 },
+      );
+    }
+    const file = join(world.daemon.home, 'config', 'voice.yaml');
+    const saved = Date.now() + 30_000;
+    let text = '';
+    while (Date.now() < saved && !text.includes('speed: 2')) {
+      text = await readFile(file, 'utf8').catch(() => '');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    expect(text).toContain('speed: 2');
+    // A computer that cannot make speech that fast says which speed it holds, and speaks at that.
+    const limit = await page
+      .locator('[data-voice-speed-note]')
+      .innerText({ timeout: 6_000 })
+      .catch(() => '');
+    console.log(`limit: ${limit}`);
+    await shot('5-two-times');
+    const spoken = async (): Promise<string[]> =>
+      (await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8'))
+        .split('\n')
+        .filter(line => line.includes('voice.reply.spoke'));
+    const before = (await spoken()).length;
+    transcript?.append([
+      '<voice>This sentence is spoken faster than the first one was, and every word is still there.</voice>',
+    ]);
+    const heard = Date.now() + 120_000;
+    while (Date.now() < heard && (await spoken()).length === before)
+      await new Promise(resolve => setTimeout(resolve, 250));
+    const lines = (await spoken()).slice(before);
+    console.log(`spoken after the press: ${lines.join('\n')}`);
+    expect(lines.length).toBeGreaterThan(0);
+    const at = Math.max(...lines.map(line => Number(/"speed":([\d.]+)/u.exec(line)?.[1] ?? 0)));
+    if (limit === '') expect(at).toBe(2);
+    else expect(at).toBeLessThan(2);
+    await shot('5-reply-at-two-times');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await speed.waitFor({ state: 'visible' });
+    await shot('5-wide');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });

@@ -26,6 +26,8 @@ export function WithAppHooks({
       appHook: (daemon: string, name: string): unknown =>
         onDaemon[daemon] !== undefined && name in onDaemon[daemon] ? onDaemon[daemon][name] : provided[name],
       deviceSync: (daemon: string): DeviceSync | undefined => sync?.(daemon),
+      // Browsers is not here, so a link opens the browser's own way.
+      linkProvision: () => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
       // No plugin registers a surface here, so no one provides the shell's prose view and the Markdown fallback draws.

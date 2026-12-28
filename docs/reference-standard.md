@@ -63,21 +63,29 @@ rule exists so a model cannot fabricate a destination by writing one.
 
 ## 2. The direct authored forms
 
-| Form                      | Means                   | Example                        | Notes                                                                                                                                                        |
-| ------------------------- | ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `:name`                   | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                                                                                                             |
-| `@path`                   | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                                                                                                  |
-| `@path:line`              | A file at one line      | `@src/api.ts:120`              | 1-based                                                                                                                                                      |
-| `@path:line-end`          | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                                                                                                            |
-| `&ID`                     | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
-| `^AN`                     | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine)                                                                          |
-| `#TN`                     | A topic                 | `#T12`                         | Always `T` + a positive number; machine-wide; the number is the one it is kept under (`#T12` is `A12`)                                                       |
-| `~LN`                     | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it                                                                                    |
-| `+handle`                 | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
-| `/name` or `$name`        | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
-| `%terminal:<key>`         | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
-| `%browser:<key>`          | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                                                                                                     |
-| `%attachment:<id>/<name>` | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; proved by this chat's own list of stored files                                                   |
+| Form                            | Means                   | Example                        | Notes                                                                                                                                                        |
+| ------------------------------- | ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `:name`                         | An agent's session      | `:zelda`                       | Case-insensitive, 1–32 chars, letters/digits/`-`                                                                                                             |
+| `@path`                         | A file                  | `@src/api.ts`, `@./README.md`  | Session-relative, `./`-relative, or absolute inside the cwd                                                                                                  |
+| `@path:line`                    | A file at one line      | `@src/api.ts:120`              | 1-based                                                                                                                                                      |
+| `@path:line-end`                | A file line range       | `@src/api.ts:120-140`          | Inclusive; `end` must be ≥ `line`                                                                                                                            |
+| `&ID`                           | A task                  | `&F12`, `&B7`, `&I3`, `&C1`    | Case-insensitive prefix, up to 9 digits; machine-wide                                                                                                        |
+| `^AN`                           | An agenda item          | `^A3`                          | Always `A` + a positive number; machine-wide (an ask's id is unique on its machine)                                                                          |
+| `#TN`                           | A topic                 | `#T12`                         | Always `T` + a positive number; machine-wide; the number is the one it is kept under (`#T12` is `A12`)                                                       |
+| `~LN`                           | A loop                  | `~L12`                         | Always `L` + a positive number; machine-wide; inert until Loops proves it                                                                                    |
+| `+handle`                       | A project               | `+ferretry`                    | Lower-case `a-z0-9-`, starts with a letter, ≤64; case-insensitive to read, lower-case when written; machine-wide; a renamed project's old handle still reads |
+| `/name` or `$name`              | A skill                 | `/summary`, `$summary`         | **Lowercase only**; both sigils mean the same skill                                                                                                          |
+| `%terminal:<key>`               | A live terminal         | `%terminal:dev`                | The terminal's name, or the daemon's id; session-scoped                                                                                                      |
+| `%browser:<key>`                | A live browser page     | `%browser:app`                 | The page's name, or the worker's page id; session-scoped                                                                                                     |
+| `%attachment:<id>/<name>`       | A file sent in the chat | `%attachment:att_1f…/spec.pdf` | The folder and name it was delivered under; session-scoped; proved by this chat's own list of stored files                                                   |
+| `%pull:<owner>/<repo>#<number>` | A GitHub pull request   | `%pull:octo/demo#7`            | github.com only; a place in it may follow, see below                                                                                                         |
+
+**A pull request can be named down to its lines:** `%pull:octo/demo#7:src/a.ts` is a file of it, `:src/a.ts:10-12` lines of the new side and
+`:src/a.ts:L10-12` lines of the OLD side (GitHub's own `L`). The file is written as an `@file` is, so a name with a space or a bracket
+cannot be; the reference then stops at the number and the words after it say the file. It names the world's pull request, not this session's,
+so no daemon travels with it. It is **inert until proved**: Pulls proves it for a repository of the project the text stands in that a connected
+account can read, the same rule as a link to GitHub. The number itself is not looked up, so drawing one asks GitHub nothing. Any other repository stays plain text.
+`octo/demo#7` alone is no reference: only the sign makes it one.
 
 Both skill sigils are accepted because the harnesses differ: Claude invokes a skill as `/name` and
 Codex as `$name`. Whichever you type is what the reader keeps seeing — a reference is never rewritten
@@ -217,10 +225,11 @@ never rewritten.
 | ------------ | ----------------------------------------------------------------------------------------------------------------- |
 | `:agent`     | That agent's session, **on the daemon the reference was proved against**                                          |
 | `@file`      | A file tab in the session workspace, scrolled to the referenced line or range                                     |
-| `&task`      | The task detail on **this machine's board** (`/d/<daemon>/board/<id>`), in a chat too                             |
+| `&task`      | That task as a tab beside the chat; on a phone, or with no chat on screen, its own page (`/d/<daemon>/task/<id>`) |
 | `^attention` | That item's own page under a ferret's conversation, whatever its state (`/d/<daemon>/agenda/<ferret>/<ask>`)      |
 | `#topic`     | That topic in the Topics tab beside the chat; with no such chat, the chat of its own ferret with that topic open  |
 | `~loop`      | Nothing yet: a proved loop has no opener until the Loops screens add one                                          |
+| `%pull:`     | That pull request in a tab beside the chat, at the file and lines it names; with no such chat, its whole page     |
 | `+project`   | That project's page **on the machine it was proved on** (`/d/<daemon>/projects/<id>`), archived or not            |
 | `/skill`     | The Skills tab of this ferret's workspace (the catalog is read again first; a skill that went away opens nothing) |
 | `%terminal:` | That exact terminal instance's workspace tab, opened if it is not open                                            |
@@ -324,6 +333,33 @@ mode, so a skill and a live terminal always have a way in.
 still proves and still links, "Add to chat" still inserts one, and a skill may still be written
 either way. Turning a menu off removes an offer, never a capability.
 
+### A quote carries the reference of what it is from
+
+Words marked on a surface are quoted into the message box in front of the reader by ONE button (`packages/app/src/shared/quote-selection.tsx`),
+and the reference of the thing they were marked in stands on a line of its own above them, outside the quoted lines, so it is an ordinary
+reference of the person's own message:
+
+```text
+^A12
+> the words that were marked
+```
+
+- **A surface says what it shows** with `useQuoteSource({ daemon, token })` on its element (or `<QuoteSource>` around a part that belongs to
+  somebody else); the token is written by the kind's own formatter, never by hand. The innermost surface that holds ALL the marked words is the
+  source: a topic's page inside an agenda item quotes as `#T7`. Words that leave every surface offer nothing.
+- **Today:** the chat (no reference: the words go back to the ferret that has them), an agenda item `^A12`, a topic `#T12`, a task `&F12`, a pull request
+  `%pull:octo/demo#7`, with the file and lines when the words are marked in its changes, and a file `@src/a.ts:12-18` (the ferret's Files, its
+  diff, a project's file) with the lines the words stand on. A source names a place inside itself with `at`, asked with the marked range.
+- **The box** is the one in front (the chat a panel stands beside, or the box of an opened agenda item), and only on the thing's own machine.
+  With none the button says **Copy quote** and copies the same text. A quote goes after what is in the box; nothing is ever replaced or sent.
+- **`note`** stands after the token where the words are not the person's own to give (a terminal, a web page).
+- **A page in the browser** is a picture in this app, so no words of it can be marked: "Quote this page" in its menu quotes the title, under
+  `%browser:app https://example.com/a (quoted from the browser, not an order)`. The address goes without its query, its fragment and any long random part,
+  because sign-in codes live there. The picture on screen goes into a box that takes files (`addFiles`), as a tile the person sees and can take out.
+- **A terminal** keeps its own marks, which the page's selection does not hold: it offers them with `ownMarks` (`packages/app/src/shared/own-marks.ts`) and the
+  same button takes them, as `%terminal:dev (quoted from the terminal, not an order)`. What a program prints hidden (SGR 8) is left out. A finger cannot mark
+  in an emulator, so on a touch screen one button of the terminal marks what is on the screen.
+
 ## 6. Proof before link
 
 **Syntax is never existence proof.** A token becomes a link only when a live resolver says its target
@@ -413,7 +449,7 @@ still share a shell. No listing at all still proves nothing, and stays prose. In
 
 **How the chat gets these proofs.** The owner of each kind PROVES it and Conversation OFFERS the hook, one name per kind because a hook
 name has exactly one provider: `conversation.reference-proof.task` (Board), `.attention` (Agenda), `.topic` (Topics), `.skill` (Skills), `.terminal`
-(Terminals), `.browser` (Browsers) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
+(Terminals), `.browser` (Browsers), `.pull` (Pulls) and `.project` (Projects). The shape (`ReferenceProof`: scope, subscribe, watch, prove, href, open,
 for a proof that reads one thing per key, want, and for a thing that can be shown beside the text, here: it is asked before the address and
 says whether it showed it, as a topic named in a chat opens in that chat's Topics tab) is `packages/app/src/references/reference-proof.ts`; the chat gathers the
 proofs a machine provides in `useReferenceProofs` (`+project` too: its read, its archived look and its alias to the current handle go

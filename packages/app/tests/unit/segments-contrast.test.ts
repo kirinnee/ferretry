@@ -62,14 +62,14 @@ describe('the four segments', () => {
     expect(mapOf('dark').get('seg-based')).toBe('#d58ac0');
   });
 
-  it('draws a card with its own ground and a border all round, no stripe at the left; the name over the words, in a 248 px column from 640 px of the card', () => {
+  it('draws a card with its own ground and a border all round, no stripe at the left; the name ONE line over the words at every width (no column)', () => {
     expect(css).toMatch(
       /\.fy-ask-part\[data-seg\],\s*\.fy-ask-need\[data-seg\] \{[^}]*container-type: inline-size[^}]*border: 1px solid[^}]*border-radius: 14px/u,
     );
     // The cards' own rules have no left edge (a small fold triangle further up the sheet may).
     expect(css.slice(css.indexOf('THE CARDS'))).not.toMatch(/border-inline-start/u);
-    expect(css).toMatch(/grid-template-columns: 248px minmax\(0, 1fr\)/u);
-    expect(css).toMatch(/\.fy-ask-parts,\s*\[data-ask-why\] \{\s*gap: 12px/u);
+    expect(css).not.toMatch(/grid-template-columns: 248px/u);
+    expect(css).toMatch(/\.fy-ask-parts,\s*\[data-ask-why\] \{\s*gap: 8px/u);
     // The grounds counted in the drawing: dark 14 / need 17 / choices 8; light 9 / need 8 in the warning ground / choices the warning ground 45 %.
     expect(css).toMatch(/--card-ground: color-mix\(in srgb, var\(--seg\) 14%, var\(--surface\)\)/u);
     expect(css).toMatch(

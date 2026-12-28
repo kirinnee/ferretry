@@ -88,6 +88,35 @@ export const noneCanStartLine = (
     : `No runtime can start now. The first one is back at ${timeOf(back)}.`;
 };
 
+/** Whether this blocked runtime waits for a person (a sign-in, an install), not for a quota to come back. */
+export const needsSetup = (option: AccountPickerOption): boolean =>
+  !option.available && !(option.quota?.atLimit === true && option.quota.authOk !== false);
+
+/** Whether this blocked runtime waits for a person, and only for a sign-in (the daemon's reason says so), not for an install. */
+const waitsForSignIn = (option: AccountPickerOption): boolean =>
+  needsSetup(option) && /sign/iu.test(option.unavailableReason ?? '');
+
+/**
+ * The one sentence above the tiles when none can be chosen. When EVERY blocked runtime waits for a person (the first day), it says
+ * what to do, because "No runtime can start now" alone leaves a new person nowhere to go: "Sign in" when each only needs a sign-in,
+ * "Set one up" when any needs something else (a program that is not installed): the tile under it says which. Otherwise it is
+ * `noneCanStartLine`.
+ */
+export const noneCanStartWords = (
+  blocked: readonly AccountPickerOption[],
+  now: number,
+  timeOf: (instant: number) => string,
+): string => {
+  if (blocked.length === 0 || !blocked.every(needsSetup)) return noneCanStartLine(blocked, now, timeOf);
+  return blocked.every(waitsForSignIn)
+    ? 'No runtime is ready yet. Sign in to one to start a ferret.'
+    : 'No runtime is ready yet. Set one up to start a ferret.';
+};
+
+/** The label of the one button beside that sentence: it goes to Settings, Runtimes either way. */
+export const noneCanStartButton = (blocked: readonly AccountPickerOption[]): string =>
+  blocked.every(waitsForSignIn) ? 'Sign in' : 'Set up';
+
 /** What a tile says in place of its figures when the reading behind them is too old to trust. */
 export const OLD_READING = 'Quota reading is old';
 

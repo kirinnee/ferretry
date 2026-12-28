@@ -26,6 +26,7 @@
 
 import { NOT_SURE } from '../../lib/answer-words.ts';
 import { RECORD_FORMAT } from '../../shell.ts';
+import { HeldAnswers } from './held-answers.ts';
 
 /**
  * What one answer asks of the daemon: a board action (`act`: `POST …/agenda`, or the machine agenda's own route), or the reply to
@@ -60,6 +61,8 @@ export interface AgendaOutboxEntry {
   readonly drafts?: Readonly<Record<string, string>>;
   /** The daemon said no: in its words. The row is never sent again, and stays until the owner has seen it. */
   readonly refused?: string;
+  /** Not sent before this instant (ISO), so an Undo can still take it back (`held-answers.ts`). */
+  readonly notBefore?: string;
   readonly createdAt: string;
   /** Orders entries made in the same millisecond, and survives a reload. */
   readonly seq: number;
@@ -139,6 +142,9 @@ export const SETTLED_ELSEWHERE: unique symbol = Symbol('agenda-outbox-settled-el
  */
 export const MAY_HAVE_APPLIED: unique symbol = Symbol('agenda-outbox-may-have-applied');
 
+/** What a waiting caller is told when the owner took the answer back before it was sent: the machine never heard of it. */
+export const TAKEN_BACK: unique symbol = Symbol('agenda-outbox-taken-back');
+
 /** How a machine is asked: ONE entry, under its own request id. Resolves with the daemon's raw answer. */
 interface AgendaOutboxSender {
   /** `signal` aborts when this try has waited past its deadline: the request must end then. */
@@ -155,6 +161,8 @@ export interface AgendaOutboxStanding extends AgendaOutboxEntry {
   readonly phase: AgendaOutboxPhase;
   /** False when this device could not store the answer: it goes out only while this page stays open. */
   readonly kept: boolean;
+  /** It waits a few seconds for an Undo: that is no answer that cannot leave. */
+  readonly held: boolean;
 }
 
 /** Where an entry stands with storage: being written, written (another tab can see it), or not storable. */
@@ -266,6 +274,8 @@ export interface AgendaOutboxOptions {
   readonly onAcknowledged?: (entry: AgendaOutboxEntry, answer: unknown) => void;
   /** An answer whose caller is gone, or left at once, was refused: its item belongs back in the lists, with the words that went with it. */
   readonly onRefused?: (entry: AgendaOutboxEntry) => void;
+  /** The owner took an answer back before it was sent: told before anybody hears that it is gone, so the item is back in its lists by then. */
+  readonly onTakenBack?: (entry: AgendaOutboxEntry) => void;
 }
 
 export interface AgendaOutboxSubmit {
@@ -277,6 +287,8 @@ export interface AgendaOutboxSubmit {
   readonly request: AgendaOutboxRequest;
   /** The screen that gave it goes on at once: a refusal is kept on this device for the owner, whoever else hears it. */
   readonly leaves?: boolean;
+  /** Keeps it on this device this long before it is sent, so it can be taken back. Never where nothing outlives the page. */
+  readonly holdMs?: number;
 }
 
 /**
@@ -312,6 +324,7 @@ export class AgendaOutbox {
   readonly #clearTimer: (handle: unknown) => void;
   readonly #onAcknowledged: ((entry: AgendaOutboxEntry, answer: unknown) => void) | undefined;
   readonly #onRefused: ((entry: AgendaOutboxEntry) => void) | undefined;
+  readonly #onTakenBack: ((entry: AgendaOutboxEntry) => void) | undefined;
   readonly #locks: AgendaOutboxLocks | null;
   readonly #entries = new Map<string, AgendaOutboxEntry>();
   /** Whether each entry is stored yet: nothing leaves before its row is durable (or known to be unstorable). */
@@ -336,6 +349,8 @@ export class AgendaOutbox {
   readonly #busy = new Set<string>();
   /** The answers the daemon refused and the owner has not seen yet, by id: on this device, and never sent again. */
   readonly #refused = new Map<string, AgendaOutboxEntry>();
+  /** The answers that wait a few seconds for an Undo. */
+  readonly #held: HeldAnswers;
   #refusals: readonly AgendaOutboxRefusal[] = [];
   #snapshot: readonly AgendaOutboxStanding[] = [];
   #seq = 0;
@@ -356,6 +371,16 @@ export class AgendaOutbox {
     this.#onAcknowledged = options.onAcknowledged;
     this.#onRefused = options.onRefused;
     this.#locks = options.locks === undefined ? browserAgendaOutboxLocks() : options.locks;
+    this.#held = new HeldAnswers({
+      now: this.#clock,
+      setTimer: this.#setTimer,
+      clearTimer: this.#clearTimer,
+      send: entry => {
+        this.#publish();
+        void this.drain(entry.daemonId, entry.ferretId);
+      },
+    });
+    this.#onTakenBack = options.onTakenBack;
   }
 
   /** Reads what a previous page left behind, and tries it at once. */
@@ -388,6 +413,7 @@ export class AgendaOutbox {
     if (this.#entries.has(entry.id)) return;
     this.#entries.set(entry.id, entry);
     this.#commits.set(entry.id, 'saved');
+    this.#held.watch(entry);
     this.#seq = Math.max(this.#seq, entry.seq);
   }
 
@@ -429,7 +455,7 @@ export class AgendaOutbox {
   async submit(input: AgendaOutboxSubmit): Promise<AgendaOutboxSubmission> {
     await this.load();
     this.#seq += 1;
-    const entry: AgendaOutboxEntry = {
+    let entry: AgendaOutboxEntry = {
       format: input.request.route === 'round' ? LATER_ROW_FORMAT : RECORD_FORMAT,
       id: this.#mintId(),
       daemonId: input.daemonId,
@@ -438,6 +464,9 @@ export class AgendaOutbox {
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.drafts === undefined ? {} : { drafts: input.drafts }),
       request: input.request,
+      ...(input.holdMs === undefined || this.#backend.durable === false
+        ? {}
+        : { notBefore: new Date(this.#clock() + input.holdMs).toISOString() }),
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
     };
@@ -467,6 +496,13 @@ export class AgendaOutbox {
       commit = 'memory-only';
     }
     if (this.#entries.has(entry.id)) {
+      // What no page after this one could send does not wait: it would be lost with the page.
+      if (commit === 'memory-only' && entry.notBefore !== undefined) {
+        const { notBefore: _never, ...now } = entry;
+        entry = now;
+        this.#entries.set(entry.id, entry);
+      }
+      this.#held.watch(entry);
       this.#commits.set(entry.id, commit);
       this.#publish();
     } else if (commit === 'saved') {
@@ -475,6 +511,44 @@ export class AgendaOutbox {
     }
     void this.drain(entry.daemonId, entry.ferretId);
     return { id: entry.id, kept: commit === 'saved', settled, queued: queuedPromise };
+  }
+
+  /**
+   * Takes back an answer that still waits for its instant: `true` when the machine will never hear of it, `false` when it is too late (it
+   * is being sent, or another tab has sent it). Where its row cannot be taken off this device it stays an answer, and the failure is told.
+   */
+  async takeBack(id: string): Promise<boolean> {
+    const entry = this.#entries.get(id);
+    if (entry === undefined || !this.#held.holds(entry)) return false;
+    // From here on this page never sends it, whatever wakes a drain meanwhile.
+    this.#entries.delete(id);
+    this.#gone.add(id);
+    this.#held.forget(id);
+    let here: boolean;
+    try {
+      here = (await this.#backend.all()).some(row => row.id === id);
+      await this.#backend.delete(id);
+    } catch (failure) {
+      this.#gone.delete(id);
+      this.#entries.set(id, entry);
+      this.#held.watch(entry);
+      this.#publish();
+      void this.drain(entry.daemonId, entry.ferretId);
+      throw failure;
+    }
+    this.#commits.delete(id);
+    const waiter = this.#waiters.get(id);
+    this.#waiters.delete(id);
+    if (here) this.#onTakenBack?.(entry);
+    this.#publish();
+    waiter?.queued();
+    waiter?.resolve(here ? TAKEN_BACK : SETTLED_ELSEWHERE);
+    return here;
+  }
+
+  /** Nobody can press Undo any more (the page is hidden or closed): what waited for it is sent now. */
+  sendHeld(): void {
+    this.#held.letGo();
   }
 
   /** The signal may be back: forget the backoff and send every waiting ferret's answers now. */
@@ -564,7 +638,8 @@ export class AgendaOutbox {
       // The store is the truth between tabs: what another tab sent while this one waited is gone, what it queued is ours to order.
       await this.#reconcile(daemonId, ferretId);
       const next = [...this.#entries.values()]
-        .filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId)
+        // One that waits for an Undo is passed over: it goes by itself when its time has come, and holds nobody up.
+        .filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId && !this.#held.holds(entry))
         .sort(order)[0];
       if (next === undefined) return;
       // The head is still being written: it goes (and what is behind it) once the write lands, which wakes a drain again.
@@ -664,6 +739,7 @@ export class AgendaOutbox {
       this.#entries.delete(entry.id);
       this.#commits.delete(entry.id);
       this.#gone.add(entry.id);
+      this.#held.forget(entry.id);
       const waiter = this.#waiters.get(entry.id);
       this.#waiters.delete(entry.id);
       if (waiter === undefined) this.#onAcknowledged?.(entry, undefined);
@@ -700,6 +776,7 @@ export class AgendaOutbox {
     this.#entries.delete(entry.id);
     this.#commits.delete(entry.id);
     this.#gone.add(entry.id);
+    this.#held.forget(entry.id);
     this.#publish();
     try {
       await this.#backend.delete(entry.id);
@@ -743,6 +820,7 @@ export class AgendaOutbox {
       this.#entries.delete(entry.id);
       this.#commits.delete(entry.id);
       this.#gone.add(entry.id);
+      this.#held.forget(entry.id);
       const waiter = this.#waiters.get(entry.id);
       this.#waiters.delete(entry.id);
       waiter?.queued();
@@ -764,6 +842,7 @@ export class AgendaOutbox {
   stop(): void {
     this.#stopped = true;
     this.#wake.clear();
+    this.#held.stop();
     for (const key of [...this.#timers.keys()]) this.#cancelTimer(key);
     this.#listeners.clear();
   }
@@ -774,6 +853,7 @@ export class AgendaOutbox {
       ...entry,
       phase: sending.has(entry.id) ? ('sending' as const) : ('queued' as const),
       kept: this.#commits.get(entry.id) !== 'memory-only',
+      held: this.#held.holds(entry),
     }));
     this.#refusals = [...this.#refused.values()].sort(order).map(entry => ({
       id: entry.id,

@@ -31,7 +31,8 @@ import { boardAdapter } from '../../../../loops/daemon/lib/rounds/adapters.ts';
 import { judgePassedOn } from '../../../../loops/daemon/lib/rounds/judged.ts';
 import { HEAD_A, HEAD_B, SPEC } from '../../../../loops/tests/support/rounds-facts.ts';
 import { CONFIG, review, rig as roundsRig, toReviewing } from '../../../../loops/tests/support/rounds-rig.ts';
-import { MergeClaimsState, MergeGrantsState, MergeRequestsState } from '../../../contract/index.ts';
+import { MergeClaimsState, MergeGrantsState, MergeRequestsState, START_RULES } from '../../../contract/index.ts';
+import { AskPasses } from '../../../daemon/features/gh-ask/passes.ts';
 import type { MergeTarget } from '../../../daemon/features/merge-consent/resolver.ts';
 import { mergeWiring } from '../../../daemon/features/merge-consent/wiring.ts';
 
@@ -288,6 +289,10 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     const asks = made.asksView('git-accounts');
     const clock = systemClock();
     const { consent } = mergeWiring({
+      devices: async () => [],
+      rules: () => START_RULES,
+      rulesMoved: () => undefined,
+      audit: async () => undefined,
       state: made.folder,
       // Real time; only the wait between two looks at an unanswered question is skipped.
       clock: {
@@ -307,6 +312,7 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
         }) as never,
       projects: () => undefined,
       asks: () => asks,
+      passes: new AskPasses(),
       board: () => made.api,
       loops: () => ({
         judgePassed: judgePassedOn({

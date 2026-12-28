@@ -1,5 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ANSWER_IN_APP, MERGE_QUESTION_KEY, READ_FIRST, WORDS_STAY } from '../../../../contract/v2/index.ts';
+import {
+  ANSWER_IN_APP,
+  answerEnd,
+  GH_FINAL_QUESTION_KEY,
+  GH_FOR_HOUR,
+  GH_LEAVE_QUESTION_KEY,
+  GH_QUESTION_KEY,
+  isRightQuestion,
+  MERGE_QUESTION_KEY,
+  OWNER_ANSWERS,
+  READ_FIRST,
+  requireDeviceForRight,
+  requireVersionForRight,
+  WORDS_STAY,
+} from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
@@ -109,6 +123,41 @@ const topicQuestion = async (): Promise<string> => {
   );
 };
 
+/** As the board raises the owner's yes to a design: the one line of the list that the owner may answer without a paired device. */
+const designQuestion = async (raiser = 'board', key = 'board.design:'): Promise<string> => {
+  const made = await topics.createTopic(
+    'asks',
+    { topic: { title: 'Pears', premise: 'The pears need a plan.', tabs: [] } },
+    { ...meta(), by: 'host' },
+  );
+  const options = [
+    { id: 'approve', label: 'Approve' },
+    { id: 'change', label: 'Change it' },
+    { id: 'not-now', label: 'Not now' },
+  ];
+  return await topics.raiseAgenda(
+    raiser,
+    {
+      agenda: {
+        title: 'Approve the design: Pears',
+        topic: made.id,
+        premise: 'The design waits for your yes: 2 pages.',
+        context: 'It is about the pears.',
+        whereWeAre: 'No answer yet.',
+        rounds: [
+          {
+            action: { type: 'choice', options, recommended: 'approve', why: 'Only if this is how you want it.' },
+            after: 'Its ferret writes the plan.',
+          },
+        ],
+        links: { tasks: [], artifacts: [] },
+      },
+      urgency: 1,
+    } as never,
+    { ...meta(), raiseKey: `${key}${crypto.randomUUID()}:v3` },
+  );
+};
+
 const versionOf = async (id: string): Promise<number> => (await rig.service().show(id as never))?.version ?? 0;
 const byOlder = async (who: object, id: string, choice: string, askVersion?: number | null) =>
   await older({
@@ -200,6 +249,52 @@ describe('a yes that gives a right', () => {
   });
 });
 
+describe('the yes to a design', () => {
+  test('is taken from the owner’s fy as from a paired device; a yes to a merge from the same fy is refused as before', async () => {
+    for (const who of [human, device()])
+      expect((await byNewer(who, await designQuestion(), 'approve')).status).toBe(200);
+    expect((await byOlder(human, await mergeQuestion(), 'Yes')).status).toBe(403);
+    expect((await byNewer(human, await topicQuestion(), 'own')).status).toBe(403);
+  });
+
+  test('is no ferret’s, no lead’s and not the Warden’s', async () => {
+    const id = await designQuestion();
+    for (const who of [warden, agentIn(FERRET), agentIn(LEAD)])
+      expect((await byNewer(who, id, 'approve')).status).toBeGreaterThanOrEqual(400);
+    await untouched(id, 'board');
+    const question = { raiser: 'board', raiseKey: 'board.design:C12:v3' };
+    const yes = { effect: 'choose', choice: 'approve' } as const;
+    for (const by of [LEAD, 'warden', 'agenda', 'admin-ui'])
+      expect(() => requireDeviceForRight(by, question, yes), by).toThrow(OWNER_ANSWERS);
+    expect(() => requireDeviceForRight(LEAD, question, { ...yes, choice: 'change' })).not.toThrow();
+  });
+
+  test('names the version it was given to: an older one is refused, and the question stays', async () => {
+    const id = await designQuestion();
+    const before = `${id}.v${String(await versionOf(id))}`;
+    const read = await topics.readAgenda(id as never, { existing: false });
+    const rounds = read?.agenda.rounds.map(({ reply: _reply, ...round }) => round);
+    const next = { ...read?.agenda, premise: 'The design waits for your yes: 3 pages.', rounds };
+    await topics.replaceAgenda('board', id as never, { etag: read?.etag, agenda: next } as never, meta());
+    const late = await newer({
+      method: 'POST',
+      path: `/v1/agendas/${id}/answer`,
+      headers: human as never,
+      body: JSON.stringify({ etag: before, reply: { type: 'choice', choice: 'approve' } }),
+    });
+    expect(late.status).toBe(409);
+    await untouched(id, 'board');
+    expect(() =>
+      requireVersionForRight(
+        { raiser: 'board', raiseKey: 'board.design:C12:v3' },
+        { effect: 'choose', choice: 'approve' },
+      ),
+    ).toThrow(READ_FIRST);
+    expect(isRightQuestion({ raiser: 'board', raiseKey: 'board.design:C12:v3' })).toBe(true);
+    expect(isRightQuestion({ raiser: 'pulls', raiseKey: 'board.design:C12:v3' })).toBe(false);
+  });
+});
+
 describe('a question for a right keeps its words', () => {
   const OWNERS = ['host', 'device:phone'];
   const STRANGERS = ['admin-ui', 'connector:cg_abcdefghij', 'agenda', LEAD, FERRET];
@@ -252,7 +347,16 @@ describe('a question for a right keeps its words', () => {
 
   const QUESTIONS = [
     ['a merge or a push', mergeQuestion, plain, 'git-accounts', 'Yes'],
+    ['a GitHub command', () => mergeQuestion('git-accounts', GH_QUESTION_KEY), plain, 'git-accounts', 'Yes'],
+    [
+      'one nobody can take back',
+      () => mergeQuestion('git-accounts', GH_FINAL_QUESTION_KEY),
+      plain,
+      'git-accounts',
+      'Yes',
+    ],
     ['keep going on its own', topicQuestion, agenda, 'board', 'own'],
+    ['the yes to a design', designQuestion, agenda, 'board', 'approve'],
   ] as const;
   for (const [name, ask, ways, raiser, yes] of QUESTIONS) {
     test(`${name}: nobody but its raiser writes it, and the yes after such a try is for the words that stand`, async () => {
@@ -350,4 +454,13 @@ describe('a question for a right keeps its words', () => {
     expect((await byOlder(device(), await mergeQuestion(), 'No', null)).status).toBe(200);
     expect((await byOlder(device(), await mergeQuestion('git-accounts', 'other:'), 'Yes', null)).status).toBe(200);
   });
+});
+
+test('the end of a yes that lasts an hour counts from now, on that button of that question alone', () => {
+  const leave = { raiser: 'git-accounts', raiseKey: `${GH_LEAVE_QUESTION_KEY}1` };
+  expect(answerEnd(leave, GH_FOR_HOUR, 1_000)).toBe(3_601_000);
+  for (const choice of ['Allow once', 'For today', 'No']) expect(answerEnd(leave, choice, 1_000)).toBeUndefined();
+  expect(answerEnd({ ...leave, raiser: 'board' }, GH_FOR_HOUR, 1_000)).toBeUndefined();
+  expect(answerEnd({ ...leave, raiseKey: `${GH_FINAL_QUESTION_KEY}1` }, GH_FOR_HOUR, 1_000)).toBeUndefined();
+  expect(answerEnd({ raiser: 'git-accounts' }, GH_FOR_HOUR, 1_000)).toBeUndefined();
 });

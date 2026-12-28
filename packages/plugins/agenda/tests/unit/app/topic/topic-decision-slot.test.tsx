@@ -30,6 +30,9 @@ const gatePanels = (seen: (AgendaDecisionSlotProps & { readonly subject?: string
         <button data-claim="" onClick={() => props.claim(['yes'])} type="button">
           claim
         </button>
+        <button data-claim-plan="" onClick={() => props.claim(['approve'])} type="button">
+          claim the plan
+        </button>
         <button data-unclaim="" onClick={() => props.claim([])} type="button">
           unclaim
         </button>
@@ -65,6 +68,21 @@ const drawWithGate = async (
     />,
   );
   return mounted.container as HTMLElement;
+};
+
+/** Every element that asked to be brought into view, by its text, while `during` ran. */
+const broughtIntoView = async (during: (asked: readonly string[]) => Promise<void>): Promise<void> => {
+  const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  const asked: string[] = [];
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement): void {
+    asked.push(this.textContent ?? '');
+  };
+  try {
+    await during(asked);
+  } finally {
+    if (before === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', before);
+  }
 };
 
 const buttons = (root: HTMLElement): string[] =>
@@ -124,6 +142,56 @@ describe('the decision slot', () => {
   });
 });
 
+describe('the yes to a plan or a design on a row', () => {
+  const PLAN_ACTION = {
+    type: 'choice',
+    options: [
+      { id: 'approve', label: 'Approve' },
+      { id: 'not-now', label: 'Not now' },
+    ],
+    recommended: 'approve',
+    why: 'It is right.',
+  } as never;
+  const planWorld = (raiseKey: string, tasks: string[] = ['F1']) => {
+    const w = world(tasks);
+    const open = openAgenda(2, { action: PLAN_ACTION });
+    w.agendas = { A2: { ...open, agenda: { ...open.agenda, links: { tasks } } } };
+    w.asks = { A2: { raiser: 'board', raiseKey } };
+    return w;
+  };
+
+  it('is offered by no row, with no panel, with a panel that never answers and with one that lets go; the row leads to the text', async () => {
+    for (const [raiseKey, way] of [
+      ['board.spec:F1:v2', 'Read the plan'],
+      ['board.design:F1:v2', 'Read the design'],
+      ['board.spec:F1:v2:after-A7', 'Read the plan'],
+    ] as const) {
+      const w = planWorld(raiseKey);
+      const root = await drawWithGate(w, []);
+      expect(buttons(root)).toEqual(['Not now']);
+      expect(root.querySelector('[data-read-plan]')?.textContent).toBe(way);
+      expect(root.querySelector('[data-read-plan]')?.getAttribute('href')).toContain('A2');
+      await click(root, '[data-unclaim]');
+      expect(buttons(root)).toEqual(['Not now']);
+      await mounted?.unmount();
+      // An agenda about no task mounts no panel at all.
+      const alone = await drawWithGate(planWorld(raiseKey, []), []);
+      expect(alone.querySelector('[data-gate]')).toBeNull();
+      expect(buttons(alone)).toEqual(['Not now']);
+      expect(alone.querySelector('[data-read-plan]')?.textContent).toBe(way);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
+  it('shows one way, not two: the row’s own goes when the panel shows its own', async () => {
+    const root = await drawWithGate(planWorld('board.spec:F1:v2'), []);
+    await click(root, '[data-claim-plan]');
+    expect(root.querySelector('[data-read-plan]')).toBeNull();
+    expect(buttons(root)).toEqual(['Not now']);
+  });
+});
+
 describe('what a panel says a press came to is kept by the tab, keyed to the agenda and the task', () => {
   const SENTENCE = '&F1 holds spec version 3, not 2: read it again';
   /** A live refresh closed A2 (the spec moved to v3) and raised A3: the row, and the panel in it, are gone. */
@@ -172,6 +240,22 @@ describe('what a panel says a press came to is kept by the tab, keyed to the age
     expect(alerts(root)).toEqual(['already approved', SENTENCE]);
     await interact(() => first.outcome('F2', null));
     expect(alerts(root)).toEqual([SENTENCE]);
+  });
+
+  it('brings each refusal into view once: another drawing of the row does not, another sentence does', async () => {
+    const seen: (AgendaDecisionSlotProps & { readonly subject?: string })[] = [];
+    const root = await drawWithGate(world(['F1', 'F2']), seen);
+    const first = seen[0] as AgendaDecisionSlotProps;
+    await broughtIntoView(async asked => {
+      await interact(() => first.outcome('F1', 'no authority'));
+      expect(asked).toEqual(['no authority']);
+      // A second task's refusal draws the row again, and the first one still stands in it.
+      await interact(() => first.outcome('F2', 'already approved'));
+      expect(alerts(root)).toEqual(['no authority', 'already approved']);
+      expect(asked).toEqual(['no authority', 'already approved']);
+      await interact(() => first.outcome('F1', SENTENCE));
+      expect(asked).toEqual(['no authority', 'already approved', SENTENCE]);
+    });
   });
 });
 

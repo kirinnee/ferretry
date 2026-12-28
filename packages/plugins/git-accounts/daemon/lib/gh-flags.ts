@@ -44,10 +44,59 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'label edit': flags('', '--color -c --description -d --name -n'),
   'run rerun': flags('--failed --debug -d', '--job -j'),
   'run cancel': flags('--force'),
+  // Chosen one by one: no flag that reads a file, opens a browser or a template, reaches past the repository (an organization, an
+  // environment), or takes everything at once (`cache delete --all`).
+  'workflow run': flags('', '--ref -r -f --raw-field'),
+  'workflow enable': flags(''),
+  'workflow disable': flags(''),
+  'release create': flags(
+    '--draft -d --prerelease -p --generate-notes --latest --verify-tag',
+    '--notes -n --title --target --notes-start-tag --discussion-category',
+  ),
+  'release edit': flags(
+    '--draft --prerelease --latest --verify-tag',
+    '--notes -n --title --tag --target --discussion-category',
+  ),
+  'release delete': flags('--yes -y --cleanup-tag'),
+  'release delete-asset': flags('--yes -y'),
+  'variable set': flags('', '--body -b'),
+  'variable delete': flags(''),
+  'secret delete': flags(''),
+  'label delete': flags('--yes'),
+};
+
+/** How many words stand beside the flags. More is a file to upload or a second target, fewer is a question `gh` would ask at a terminal. */
+const COMMAND_WORDS: Readonly<Record<string, number>> = {
+  'workflow run': 1,
+  'workflow enable': 1,
+  'workflow disable': 1,
+  'release create': 1,
+  'release edit': 1,
+  'release delete': 1,
+  'release delete-asset': 2,
+  'variable set': 1,
+  'variable delete': 1,
+  'secret delete': 1,
+  'label delete': 1,
+};
+/** Whether as many words stand beside the flags as this command takes. A command nobody counted passes: its own rules hold. */
+export const wordsFit = (argv: readonly string[]): boolean => {
+  const takes = COMMAND_WORDS[`${argv[0]} ${argv[1]}`];
+  return takes === undefined || positionals(argv)?.length === takes;
 };
 
 /** The flags whose value is a person's own words. */
-const TEXTS: ReadonlySet<string> = new Set(['--body', '-b', '--title', '--comment', '-c', '--description', '-d']);
+const TEXTS: ReadonlySet<string> = new Set([
+  '--body',
+  '-b',
+  '--title',
+  '--comment',
+  '-c',
+  '--description',
+  '-d',
+  '--notes',
+  '-n',
+]);
 export const commandFlags = (command: string): Flags | undefined => COMMAND_FLAGS[command];
 
 /**

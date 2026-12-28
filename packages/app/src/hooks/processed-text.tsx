@@ -1,6 +1,6 @@
 import type { DisplaySpan, PostProcessingTarget } from '@ferretry/kernel/manifest';
 import { type ClipboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { ExternalLink } from '../ui/external-link.tsx';
+import { TextLink } from '../ui/external-link.tsx';
 import { type Processed, postProcessBy } from './post-process.ts';
 import { useProcessors } from './processor-gate.tsx';
 
@@ -51,7 +51,7 @@ export function Spans({ spans }: { readonly spans: readonly DisplaySpan[] }): Re
         span.kind === 'link' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: spans are a fixed ordered list, never reordered.
           <span key={index} data-plugin-link="">
-            <ExternalLink href={span.href}>{span.text}</ExternalLink>
+            <TextLink href={span.href}>{span.text}</TextLink>
             {hiddenHost(span) === undefined ? null : (
               <span className="text-muted" data-plugin-link-host="">{` (${hiddenHost(span)})`}</span>
             )}

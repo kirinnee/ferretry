@@ -1,6 +1,26 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { deviceHeights, heightKey, PENDING_PROSE_ATTRIBUTE, provideToShell } from '@ferretry/app';
-import { ensureDom, interact, type Mounted, mount, must, ShellContext, WithViewPlace } from '@ferretry/app/testing';
+import {
+  clearForegroundPinScope,
+  deviceHeights,
+  heightKey,
+  PENDING_PROSE_ATTRIBUTE,
+  provideToShell,
+  registerComposerQuoteTarget,
+  setForegroundPinScope,
+} from '@ferretry/app';
+import {
+  ensureDom,
+  forgetPageLines,
+  interact,
+  type Mounted,
+  mount,
+  must,
+  pageSays,
+  QuoteSelection,
+  settleUntil,
+  ShellContext,
+  WithViewPlace,
+} from '@ferretry/app/testing';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { type ReactElement, type ReactNode, useState } from 'react';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -127,9 +147,7 @@ const detail = async (task: ReturnType<typeof boardTask>, daemon: string, provid
         now={0}
         onClose={() => undefined}
         onNavigate={() => undefined}
-        phone
         projectName={id => id}
-        siblings={[]}
         store={store}
         taskId={task.id}
       />,
@@ -144,6 +162,47 @@ const reopen = async (task: ReturnType<typeof boardTask>, daemon: string, provid
   await view?.unmount();
   return detail(task, daemon, provided);
 };
+
+describe('words marked in a task are quoted with its reference', () => {
+  it('into the message box of the machine the SHELL names, not the one the board calls its own', async () => {
+    freshStorage();
+    const root = await detail(boardTask('F1', { brief: 'Upgrade the cache.' }), 'garden', true);
+    const button = await mount(<QuoteSelection />);
+    const scope = { daemonId: 'garden', ferretId: 'zoe' };
+    let draft = 'kept';
+    const dispose = registerComposerQuoteTarget({
+      ...scope,
+      draft: () => draft,
+      replaceDraft: next => {
+        draft = next;
+      },
+    });
+    setForegroundPinScope(scope);
+    try {
+      await interact(async () => {
+        const words = must(root.querySelector('[data-section="brief"] section[data-mark="durian"]'), 'the brief');
+        const range = document.createRange();
+        range.selectNodeContents(words);
+        const selection = must(window.getSelection(), 'a selection');
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        await new Promise(done => setTimeout(done, 40));
+      });
+      const quote = must(document.querySelector<HTMLButtonElement>('[data-quote-button="box"]'), 'the Quote button');
+      await interact(async () => quote.click());
+      // The page says where the quote went one frame later: waited for, and cleared, or the next test file reads it.
+      await settleUntil(() => pageSays().length > 0, 'the page says where the quote went', interact);
+      expect(draft).toContain('kept');
+      expect(draft).toContain('&F1\n> Upgrade the cache.');
+    } finally {
+      clearForegroundPinScope(scope);
+      dispose();
+      await button.unmount();
+      forgetPageLines();
+    }
+  });
+});
 
 describe('a text of a task holds the height it had on this device while it is still being read', () => {
   /** The key a height is kept under here: nothing in this test scrolls, so the room is the window. */
