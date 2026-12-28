@@ -1,10 +1,15 @@
 import { ApiError, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   type DesignComment,
+  DesignCommentDropRequestSchema,
   type DesignCommentRequest,
   DesignCommentRequestSchema,
   type DesignCommentsSent,
   DesignCommentWordsRequestSchema,
+  type DesignCommentWriteRequest,
+  DesignCommentWriteRequestSchema,
+  type DesignCommentWritten,
+  type DesignUnsent,
   type TaskId,
 } from '../../contract/index.ts';
 import type { BoardCaller } from '../lib/board/index.ts';
@@ -21,8 +26,13 @@ export interface DesignCommentSubsystem {
     requestId?: string,
   ): Promise<{ readonly comment: DesignComment }>;
   send(id: TaskId, caller: BoardCaller): Promise<DesignCommentsSent>;
-  write(id: TaskId, number: number, words: string, caller: BoardCaller): Promise<{ readonly comment: DesignComment }>;
-  drop(id: TaskId, number: number, caller: BoardCaller): Promise<{ readonly comment: DesignComment | null }>;
+  write(
+    id: TaskId,
+    number: number,
+    request: DesignCommentWriteRequest,
+    caller: BoardCaller,
+  ): Promise<DesignCommentWritten>;
+  drop(id: TaskId, number: number, shown: DesignUnsent, caller: BoardCaller): Promise<DesignCommentWritten>;
   settle(id: TaskId, number: number, caller: BoardCaller): Promise<{ readonly comment: DesignComment }>;
   answer(id: TaskId, number: number, words: string, caller: BoardCaller): Promise<{ readonly comment: DesignComment }>;
 }
@@ -66,14 +76,15 @@ export const designCommentRoutes = (comments: DesignCommentSubsystem): DesignCom
     const caller = boardAnswerer(call);
     const id = pathTaskId(call);
     const number = numberOf(call);
-    const { words } = await parseBody(call, DesignCommentWordsRequestSchema);
-    return await answer(async () => await comments.write(id, number, words, caller));
+    const request = await parseBody(call, DesignCommentWriteRequestSchema);
+    return await answer(async () => await comments.write(id, number, request, caller));
   },
   'POST /v1/board/tasks/:taskId/design/comments/:number/drop': async call => {
     const caller = boardAnswerer(call);
     const id = pathTaskId(call);
     const number = numberOf(call);
-    return await answer(async () => await comments.drop(id, number, caller));
+    const { unsent } = await parseBody(call, DesignCommentDropRequestSchema);
+    return await answer(async () => await comments.drop(id, number, unsent, caller));
   },
   'POST /v1/board/tasks/:taskId/design/comments/:number/settle': async call => {
     const caller = boardAnswerer(call);

@@ -10,6 +10,9 @@ import {
   type DesignComment,
   type DesignCommentRequest,
   type DesignCommentsSent,
+  type DesignCommentWriteRequest,
+  type DesignCommentWritten,
+  type DesignUnsent,
   formatTaskRef,
   MAX_DESIGN_COMMENTS,
   type Task,
@@ -73,21 +76,34 @@ export class DesignComments {
     });
   }
 
-  async write(id: TaskId, number: number, words: string, caller: BoardCaller): Promise<{ comment: DesignComment }> {
+  /** Writes back, or changes what waits unsent: only what the writer's window shows, so no window wipes out the words of another. */
+  async write(
+    id: TaskId,
+    number: number,
+    request: DesignCommentWriteRequest,
+    caller: BoardCaller,
+  ): Promise<DesignCommentWritten> {
     return await this.inTurn(id, async task => {
       this.requireOwner(caller);
       const all = await this.ports.designs.comments(id);
       const held = this.among(all, task, number);
-      const comment = this.fitting(all, rules.writeBack(held, { words, at: this.now() }));
+      const may = rules.mayWrite(held, request);
+      if (may === 'done') return { comment: held };
+      if (may !== 'go') return { comment: held, ...may };
+      const comment = this.fitting(all, rules.writeBack(held, { words: request.words, at: this.now() }));
       await this.ports.designs.putComments(id, [{ number, comment }], this.now());
       return { comment };
     });
   }
 
-  async drop(id: TaskId, number: number, caller: BoardCaller): Promise<{ comment: DesignComment | null }> {
+  async drop(id: TaskId, number: number, shown: DesignUnsent, caller: BoardCaller): Promise<DesignCommentWritten> {
     return await this.inTurn(id, async task => {
       this.requireOwner(caller);
-      const comment = rules.dropUnsent(await this.one(task, number));
+      const held = await this.one(task, number);
+      const may = rules.mayDrop(held, shown);
+      if (may === 'done') return { comment: held };
+      if (may !== 'go') return { comment: held, ...may };
+      const comment = rules.dropUnsent(held);
       await this.ports.designs.putComments(id, [{ number, comment }], this.now());
       return { comment: comment ?? null };
     });

@@ -59,7 +59,15 @@ export type DesignComment = z.infer<typeof DesignCommentSchema>;
 export const StoredDesignCommentSchema = DesignCommentSchema.omit({ number: true, state: true });
 
 export const DesignCommentsAnswerSchema = z.strictObject({ comments: z.array(DesignCommentSchema) });
-export const DesignCommentAnswerSchema = z.strictObject({ comment: DesignCommentSchema.nullable() });
+export const DesignCommentAnswerSchema = z.strictObject({
+  comment: DesignCommentSchema.nullable(),
+  /** Nothing was changed, and why: what waits unsent is not what the writer's window showed. `comment` is as it is now. */
+  refused: z.string().optional(),
+});
+export interface DesignCommentWritten {
+  readonly comment: DesignComment | null;
+  readonly refused?: string;
+}
 
 export const DesignCommentRequestSchema = z
   .strictObject({ ...PlaceShape, words: WordsSchema })
@@ -68,6 +76,23 @@ export const DesignCommentRequestSchema = z
   });
 export type DesignCommentRequest = z.infer<typeof DesignCommentRequestSchema>;
 export const DesignCommentWordsRequestSchema = z.strictObject({ words: WordsSchema });
+
+/**
+ * The words that wait unsent AS THE WRITER'S WINDOW SHOWS THEM, letter for letter as they were read. A draft tells no other window of itself, and the
+ * number of one that was never sent is used again: without this, a second window would wipe out words its reader never saw.
+ */
+export const DesignUnsentSchema = z.strictObject({
+  words: DesignCommentSaySchema.shape.words,
+  at: DesignCommentSaySchema.shape.at,
+});
+export type DesignUnsent = z.infer<typeof DesignUnsentSchema>;
+/** `null`: the window shows nothing unsent on this comment. */
+export const DesignCommentWriteRequestSchema = z.strictObject({
+  words: WordsSchema,
+  unsent: DesignUnsentSchema.nullable(),
+});
+export type DesignCommentWriteRequest = z.infer<typeof DesignCommentWriteRequestSchema>;
+export const DesignCommentDropRequestSchema = z.strictObject({ unsent: DesignUnsentSchema });
 
 export const DesignCommentsSentSchema = z.strictObject({
   sent: z.number().int().nonnegative(),
