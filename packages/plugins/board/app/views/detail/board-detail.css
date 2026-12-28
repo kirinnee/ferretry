@@ -55,6 +55,12 @@
   padding: var(--gap-md) var(--gap-md) var(--gap-md);
   overflow-y: auto;
 }
+/* A page of its own is as wide as a text is read well, with room for the list of a document's pages beside it. */
+.fy-board-detail[data-mode='page'] .fy-board-detail__content {
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
+}
 .fy-board-detail__empty {
   margin: 0;
   padding: var(--gap-md);
