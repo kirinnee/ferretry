@@ -39,6 +39,9 @@ export type UpdateMeta = z.infer<typeof UpdateMetaSchema>;
 export const ResumeMetaSchema = z.strictObject({ lastSeq: z.number().int().min(0) });
 export type ResumeMeta = z.infer<typeof ResumeMetaSchema>;
 
+/** On the answer to `session/request_permission` (runner → agent): why a request could only be denied. */
+export const RefusedMetaSchema = z.strictObject({ refused: z.string().min(1).max(300) });
+
 /** The `sessionUpdate` value an agent sends for a compaction (a kind the runner reads from `_meta`, never by guessing). */
 export const COMPACTION_UPDATE = 'ferretry_compaction';
 

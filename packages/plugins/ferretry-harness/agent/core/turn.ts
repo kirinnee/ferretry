@@ -32,6 +32,7 @@ import type {
   ToolOutcome,
   Usage,
 } from '../../contract/index.ts';
+import { readMeta, RefusedMetaSchema } from '../../contract/index.ts';
 
 type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 
@@ -67,6 +68,11 @@ const FLUSH_MS = 100;
 const TOOL_CANCELLED = 'cancelled before it ran';
 const TURN_CANCELLED = 'not run — the turn was cancelled first';
 const REJECTED = 'the person did not allow this tool call';
+/** What the model reads after a no: with the reason where the person had no other choice, so it can go on another way. */
+const rejected = (result: unknown): string => {
+  const why = readMeta((result as { _meta?: unknown } | null | undefined)?._meta, RefusedMetaSchema)?.refused;
+  return why === undefined ? REJECTED : `${REJECTED}. ${why}`;
+};
 
 /** `opened` is what the model is given instead of `prompt` (`openHandoff`); the chat and the runner's record keep the prompt as sent. */
 export async function runTurn(
@@ -425,7 +431,7 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
       signal,
     );
     if (answer === 'cancelled' || signal.aborted) return finish(false, TOOL_CANCELLED);
-    if (answer.error !== undefined || !allowed(answer.result)) return finish(false, REJECTED);
+    if (answer.error !== undefined || !allowed(answer.result)) return finish(false, rejected(answer.result));
   }
   // From here on the tool may have an effect: this line is on disk before it runs.
   log.emit({ kind: 'tool-start', id: call.id }, true);

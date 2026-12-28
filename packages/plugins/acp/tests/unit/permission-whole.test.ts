@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { PermissionRequestSchema } from '@ferretry/plugin-claude-code/contract';
 import type { PermissionParams } from '../../contract/index.ts';
-import { choiceOf, holdRequest, outcomeOf } from '../../daemon/lib/permission.ts';
+import { answerTo, choiceOf, holdRequest, outcomeOf } from '../../daemon/lib/permission.ts';
 
 const ID = '0123456789abcdef';
 const asked = (
@@ -52,6 +52,18 @@ describe('a command: the whole input in `what`, or no allow', () => {
       expect(chosen.mapped).toBe('deny');
       expect(JSON.stringify(outcomeOf(chosen))).not.toContain('yes');
     }
+  });
+
+  test('the no to it carries the sentence the person read; a no a person chose carries none', () => {
+    const over = held({ rawInput: `echo ${'a'.repeat(15_996)}` });
+    const no = choiceOf(over, { kind: 'deny' }) as never;
+    expect(answerTo(over, no)).toEqual({
+      ...(outcomeOf(no) as object),
+      _meta: { 'ferretry.dev': { refused: String(view(over).question) } },
+    });
+    const whole = held({ rawInput: 'ls' });
+    const chosen = choiceOf(whole, { kind: 'deny' }) as never;
+    expect(answerTo(whole, chosen)).toEqual(outcomeOf(chosen));
   });
 
   test('a mask that hides a part (a secret) is no cut: what is left fits, so Allow stays', () => {

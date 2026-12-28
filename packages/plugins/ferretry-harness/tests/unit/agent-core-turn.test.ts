@@ -106,6 +106,28 @@ describe('prompt → tool → answer', () => {
     }
   });
 
+  it('tells the model why, where the request could only be denied, and only the no otherwise', async () => {
+    const no = 'the person did not allow this tool call';
+    const cases: readonly (readonly [unknown, string])[] = [
+      [undefined, no],
+      [{ 'ferretry.dev': { refused: 'It is too long to show.' } }, `${no}. It is too long to show.`],
+      [{ 'ferretry.dev': { refused: 7 } }, no],
+    ];
+    for (const [answerMeta, told] of cases) {
+      const w = open(
+        world({
+          model: fakeModel([callTool('bash', { command: 'ls' }), say('ok')]),
+          tools: fakeTools([spec('bash', 'execute')], async () => ({ ok: true, text: 'done' })),
+          permission: () => 'reject_once',
+          answerMeta,
+        }),
+      );
+      const sid = await start(w);
+      await prompt(w, sid, 'list');
+      should(w.updates().find(update => update.status === 'failed')?.rawOutput).equal(told);
+    }
+  });
+
   it('answers a call to a tool it was not offered with a failed result and carries on', async () => {
     const w = open(
       world({
