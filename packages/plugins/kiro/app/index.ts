@@ -1,4 +1,30 @@
+import { createElement } from 'react';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
+import { KiroSignInLookSchema, KiroSignInViewSchema } from '../contract/index.ts';
+import { ensureKiroRuntime } from './features/kiro-runtime.ts';
+import { type KiroSignInApi, KiroSignInPanel } from './features/sign-in-panel.tsx';
 
-export default implementApp(manifest, { build: () => ({}) });
+export default implementApp(manifest, {
+  build: ({ client }) => {
+    const api: KiroSignInApi = {
+      read: async () => KiroSignInViewSchema.parse(await client.call('GET /v1/kiro/sign-in', { quiet: true })),
+      look: async () => KiroSignInLookSchema.parse(await client.call('GET /v1/kiro/sign-in/look', { quiet: true })),
+      start: async way =>
+        KiroSignInViewSchema.parse(await client.call('POST /v1/kiro/sign-in', { body: { with: way } })),
+      cancel: async () => KiroSignInViewSchema.parse(await client.call('DELETE /v1/kiro/sign-in')),
+      use: async use => KiroSignInViewSchema.parse(await client.call('PUT /v1/kiro/sign-in/use', { body: { use } })),
+      runtime: async () => await ensureKiroRuntime(client),
+    };
+    return {
+      panels: {
+        // The setup's Sign in page and Add login mount this with plain props: what to do once signed in, and where the keys are.
+        'sign-in': props => {
+          const given: Readonly<Record<string, unknown>> = { ...props };
+          const tell = (name: string) => (typeof given[name] === 'function' ? (given[name] as () => void) : undefined);
+          return createElement(KiroSignInPanel, { api, onSignedIn: tell('onSignedIn'), onUseKey: tell('onUseKey') });
+        },
+      },
+    };
+  },
+});

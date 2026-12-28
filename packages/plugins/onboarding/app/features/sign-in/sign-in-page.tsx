@@ -47,6 +47,8 @@ export type FlowOf = (
   refresh: () => void,
   /** One more quiet button for the row under the field of an open sign-in ("Use a key instead"). */
   extra?: ReactNode,
+  /** Opens the row's keys: for a tool whose own panel draws "Use a key instead" itself, for it has a setting to put back first. */
+  useKey?: () => void,
 ) => ReactNode;
 
 const STATUS = {
@@ -320,6 +322,7 @@ export function SignInPage({
                         Use a key instead
                       </Button>
                     ) : undefined,
+                    () => openWay(row.key, 'key'),
                   )
                 )}
                 {/* A tool that takes keys only (or the person chose a key) has no sign-in lines: the way to one is a quiet button. */}

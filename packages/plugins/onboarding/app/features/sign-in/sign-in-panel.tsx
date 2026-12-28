@@ -44,7 +44,7 @@ export function createSignInPanel(client: PluginClient) {
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
-      (row, way, refresh, extra) => {
+      (row, way, refresh, extra, useKey) => {
         // A ticked tool that is not on this machine: its install card, and the page moves on to its sign-in once the tool is here.
         if (row.state.kind === 'missing')
           return daemon === undefined ? null : (
@@ -87,8 +87,20 @@ export function createSignInPanel(client: PluginClient) {
             </span>
           );
         if (daemon === undefined) return null;
+        // A tool whose own plugin signs in (Kiro): that plugin's panel, found by the tool's key. It tells the page when it is done.
+        if (row.ownSignIn === true && way === 'sign-in')
+          return (
+            <span className="contents" data-sign-in-own={row.key}>
+              <PanelSlot
+                daemon={daemon}
+                slot="settings"
+                include={ref => ref.plugin === row.key && ref.id === 'sign-in'}
+                props={{ onSignedIn: refresh, onUseKey: useKey }}
+              />
+            </span>
+          );
         const opens = OPENS[row.key];
-        // Any other tool that needs a login (Kiro, OpenCode, ...) has no sign-in slot of its own here: it gets Logins' add-login panel locked
+        // Any other tool that needs a login (OpenCode, ..., or Kiro by a key) has no sign-in slot of its own here: it gets Logins' add-login panel locked
         // to ITS keys, so the row is never an empty line a person cannot act on.
         if (opens === undefined)
           return (
