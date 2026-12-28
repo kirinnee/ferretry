@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { SessionSpend } from '../../../contract/index.ts';
 import { foldFromSpend } from '../../../daemon/lib/analytics/spend-fold.ts';
+import { INCOMPLETE_USAGE_NOTE } from '../../../daemon/lib/context/fold-state.ts';
 
 /**
  * The Insights row's usage comes from Context's fold, the reader the budget, Context and the live cost count with. The review's
@@ -74,6 +75,24 @@ describe('the Insights row from Context’s fold', () => {
 
 describe('a read to its end whose figures are a floor', () => {
   const floor = (over: Partial<Measured> = {}): Measured => ({ ...read(over), status: 'partial', note: 'a floor' });
+  it('says that every token is there only when just the price is in doubt, else requests may be missing', () => {
+    const whole = (given: Parameters<typeof foldFromSpend>[0]) => {
+      const { usage } = foldFromSpend(given);
+      return usage.kind === 'usage' ? [usage.floor === true, usage.wholeTokens === true] : usage.reason;
+    };
+    const model = 'claude-opus-5';
+    const some = { usdMicros: 9_000, unpricedCalls: 1, why: 'no split' };
+    const noSplit = { ...floor(), note: INCOMPLETE_USAGE_NOTE };
+    // The whole transcript was read and one request has no price: its tokens are counted.
+    expect(whole({ spend: read({ cost: some }), model })).toEqual([true, true]);
+    // A tool's report states every token and no split of its cache writes.
+    expect(whole({ spend: noSplit, model, toEnd: true, toolReport: true })).toEqual([true, true]);
+    // The same words about a transcript mean a request that could not be read; an earlier conversation and a last line still coming too.
+    expect(whole({ spend: noSplit, model, toEnd: true })).toEqual([true, false]);
+    expect(whole({ spend: floor(), model, toEnd: true, toolReport: true })).toEqual([true, false]);
+    expect(whole({ spend: noSplit, model, toEnd: true, toolReport: true, again: true })).toEqual([true, false]);
+    expect(whole({ spend: read(), model })).toEqual([false, false]);
+  });
   it('still makes a row, stamped as a floor, with the dollars that ARE known kept ("at least", never nothing)', () => {
     const fold = foldFromSpend({ spend: floor(), model: 'claude-opus-5', toEnd: true });
     expect(fold).toMatchObject({

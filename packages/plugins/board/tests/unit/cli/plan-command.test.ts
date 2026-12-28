@@ -101,6 +101,11 @@ describe('fy board plan', () => {
   });
 
   test('says when today’s spend is unknown, and which stalled tasks stay stalled because of it', () => {
+    const unpriced = (count: number) => body(report({ noPrice: { count, ferrets: [], uncertain: 0 } }))[0];
+    expect(unpriced(1)).toBe(
+      'limit unchecked: 1 ferret has no known price, so nothing starts by itself under a spend limit until you say "Go on for today" on the agenda',
+    );
+    expect(unpriced(2)).toContain('2 ferrets have no known price');
     expect(body(report({ spendUnread: true, kept: ['F7'] }))).toEqual([
       "spend unknown: today's spend could not be read, so the plan has no spend limit applied",
       '&F7 stays stalled: spend unknown',
