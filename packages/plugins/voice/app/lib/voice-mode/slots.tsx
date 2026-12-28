@@ -1,6 +1,7 @@
 import { type ReactNode, useSyncExternalStore } from 'react';
 import type { StreamState } from '../../../contract/index.ts';
 import type { VoiceStreamHandle } from '../stream/voice-stream.ts';
+import type { VoicePluginClient } from '../../shell-voice.ts';
 import type { VoiceModeStore } from './voice-mode-store.ts';
 
 /**
@@ -71,6 +72,8 @@ export interface PanelSlotProps {
   readonly state: StreamState;
   readonly stream: VoiceStreamHandle | null;
   readonly end: () => void;
+  /** The client of the machine THIS call runs on: the slots are one for the page, whichever of its machines was opened last. */
+  readonly client?: VoicePluginClient;
   /** The call's shared state, when the runner hands it (the kept words are put in it for the call bar). */
   readonly store?: VoiceModeStore;
 }

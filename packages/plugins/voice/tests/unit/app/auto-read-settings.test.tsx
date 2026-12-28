@@ -233,16 +233,27 @@ describe('<AutoReadSettings>', () => {
     expect(r.controller.getState().status).toBe('stopped');
   });
 
-  test('speed: a labelled slider from 0.8 to 2.0 that saves and reads out its value', async () => {
+  test('speed: a labelled slider from 0.8 to 4.0 that saves and reads out its value', async () => {
     const r = rig();
     const root = await show(r);
     const slider = byId<HTMLInputElement>(root, 'auto-read-rate');
-    expect([slider.min, slider.max, slider.step]).toEqual(['0.8', '2', '0.1']);
+    expect([slider.min, slider.max, slider.step]).toEqual(['0.8', '4', '0.1']);
     expect(root.querySelector('output')?.textContent).toBe('1.1×');
     await change(slider, '1.8');
     expect(r.store.get().rate).toBe(1.8);
     expect(root.querySelector('output')?.textContent).toBe('1.8×');
     expect(slider.getAttribute('aria-valuetext')).toBe('1.8× normal speed');
+  });
+
+  test('speed: above 2 it says that not every voice can follow', async () => {
+    const r = rig();
+    const root = await show(r);
+    const slider = byId<HTMLInputElement>(root, 'auto-read-rate');
+    await change(slider, '2');
+    expect(root.querySelector('[data-voice-rate-depends]')).toBeNull();
+    await change(slider, '3.5');
+    expect(r.store.get().rate).toBe(3.5);
+    expect(root.querySelector('[data-voice-rate-depends]')?.textContent).toContain('Not every voice can go this fast');
   });
 
   test('longest reading: 30 seconds up to no limit', async () => {
