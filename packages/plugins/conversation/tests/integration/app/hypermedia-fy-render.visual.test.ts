@@ -120,8 +120,12 @@ const open = async (
     if (message.type() === 'error') errors.push(message.text());
   });
   await tab.goto(`${origin}/?theme=studio-${scheme}${page ? '&page=1' : ''}`);
-  await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img');
-  if (!page) await tab.waitForSelector('iframe[data-fy-render-frame="html"]');
+  // A page draws a block only near the screen: its test scrolls them in and waits for each itself.
+  if (page) await tab.waitForSelector('.dh-doc [data-fy-render-type]', { state: 'attached' });
+  else {
+    await tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img');
+    await tab.waitForSelector('iframe[data-fy-render-frame="html"]');
+  }
   return { tab, close: async () => await context.close(), foreign, errors };
 };
 
@@ -215,6 +219,7 @@ describe('nothing at or after an unclosed opener draws while the message streams
             for (const box of document.querySelectorAll('.dh-doc [data-fy-render-type]'))
               box.scrollIntoView({ block: 'center' });
           });
+          await draws.tab.waitForSelector('.dh-doc [data-fy-render-type="svg"] img', { timeout: 30_000 });
           await draws.tab.waitForSelector('.dh-doc [data-fy-render-type="mermaid"] img[src^="data:image/svg+xml"]', {
             timeout: 60_000,
           });
