@@ -87,6 +87,7 @@ export const KIRO_SCREEN_CHANGED = 'Kiro changed its sign-in screen, so nothing 
 export const KIRO_SIGN_IN_PRESSED = defineState({
   name: 'signInPressed',
   path: 'sign-in-pressed.json',
+  maxBytes: 1024,
   store: 'json',
   format: 1,
   schema: z.strictObject({ format: z.literal(1), pressed: z.literal(true) }),

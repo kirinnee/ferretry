@@ -26,12 +26,12 @@ export default implementDaemon(manifest, {
       return found.found ? { binary: found.binary, version: found.version } : undefined;
     };
     const after = (ms: number, run: () => void) => kernel.clock.after(milliseconds(ms), run);
-    const wait = async (ms: number) => await new Promise<void>(resolve => void after(ms, resolve));
+    const pause = async (ms: number) => await new Promise<void>(resolve => void after(ms, resolve));
     const setting = new KiroSignInSetting(kernel, config);
     const signIn = new KiroSignInFlow({
       program,
       spawn: async (binary, onOutput) =>
-        spawnKiroSignIn(kernel, await harness.signInEnvironment(), wait)(binary, onOutput),
+        spawnKiroSignIn(kernel, await harness.signInEnvironment(), pause)(binary, onOutput),
       ask: harness.askSignedIn,
       signedIn: harness.noteSignedIn,
       setting,
@@ -48,7 +48,7 @@ export default implementDaemon(manifest, {
           const [signedIn, found, runtimes] = await Promise.all([
             harness.lookAtSignIn(),
             program(),
-            // Only for a sentence on the card, so a list that cannot be read leaves it out.
+            // Only for a sentence in the panel, so a list that cannot be read leaves it out.
             (async () => await ctx.uses.runtimes.current()?.list())().catch(() => undefined),
           ]);
           const keys = runtimes?.some(runtime => runtime.harness === KIRO && runtime.login !== KIRO) === true;

@@ -49,29 +49,29 @@ chat shows a real transcript and the reply can stream (`docs/reply-streaming.md`
 ## Signing in from the app
 
 "Sign in to Kiro" stands in the setup and in Settings, Logins, Add login. A person picks Google, GitHub or AWS Builder ID, opens a link on
-any device, checks that the page shows the same short code, and the card says "Signed in" by itself. Nothing is pasted back.
+any device, checks that the page shows the same short code, and the panel says "Signed in" by itself. Nothing is pasted back.
 
 - **How.** `kiro-cli login --use-device-flow` runs under a pseudo-terminal (`script`, Linux only) in this machine's own Kiro folder, and
   Ferretry presses its menu: `--social google` is not obeyed by 3.11.1 (_measured_, 2026-12-28). **The menu read word for word is the
-  guard, not the version**: one word other and no key is pressed, and the card gives the line for a terminal.
+  guard, not the version**: one word other and no key is pressed, and the panel gives the line for a terminal.
 - **What is shown.** Only a link of the one host each choice uses (`app.kiro.dev` for Google and GitHub, `view.awsapps.com` for Builder ID:
   https, no name or port), built from the parsed address. Link and code go to the device that pressed; another device learns only that a
   sign-in is running. They are in no log, no error and no file.
 - **The setting.** The press turns `signIn: host` on inside one act, which asks a paired device for its passkey once. A cancel, ten
   minutes, a stop, a crash or a restart takes it back (`sign-in-pressed.json` in this plugin's state says that one is under way). While it is
-  on, runtimes that spend a key do not start: the card says so before the press, and the refusal names the way back.
-- **Who is signed in.** Asked of Kiro (`whoami`, exit code only) before a start, after EVERY end, when the card opens and on "Look again",
-  never by a clock. Confirmed in the very second it was ended: the card says so and offers "Use this sign-in".
+  on, runtimes that spend a key do not start: the panel says so before the press, and the refusal names the way back.
+- **Who is signed in.** Asked of Kiro (`whoami`, exit code only) before a start, after EVERY end, when the panel opens and on "Look again",
+  never by a clock. Confirmed in the very second it was ended: the panel says so and offers "Use this sign-in".
   Its "no" beats a kept good end (somebody signed out at a terminal since).
-- **A runtime to start on** is made once after a sign-in, by the card or, when a phone threw the card away meanwhile, by the setup's page.
+- **A runtime to start on** is made once after a sign-in, by the panel or, when a phone threw the panel away meanwhile, by the setup's page.
 - **Kiro's environment** is a fixed list: the sealed names of every child and Kiro's own folders and switches.
-- **Unproven:** a sign-in finished by a real person from the app; anything on macOS (its `script` takes other words, so the card gives the
+- **Unproven:** a sign-in finished by a real person from the app; anything on macOS (its `script` takes other words, so the panel gives the
   terminal line).
 
 ## Not done on purpose
 
 - **Hooks** (`<home>/hooks/*.json`): the kit has no hook part and the owner's rule is no hooks.
-- **Kiro's browser login with a loopback listener, and an organization's sign-in**: the app uses the device code only, and an organization asks for an address to be typed into Kiro, so both stay at a terminal ("Another way" on the card gives the line). A start with neither a Kiro API-key login nor the machine sign-in is refused in one plain sentence (`start.decide`) rather than started to print "Not logged in".
+- **Kiro's browser login with a loopback listener, and an organization's sign-in**: the app uses the device code only, and an organization asks for an address to be typed into Kiro, so both stay at a terminal ("Another way" on the panel gives the line). A start with neither a Kiro API-key login nor the machine sign-in is refused in one plain sentence (`start.decide`) rather than started to print "Not logged in".
 
 ## Known gaps
 

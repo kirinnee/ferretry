@@ -3,7 +3,7 @@
  *
  * A login with a key gets its runtime by itself; a tool's own sign-in is no login record (its runtime's credential is the tool), so nobody
  * would make one. This is Runtimes' ONE create path (stage a `runtime.put`, apply exactly that change), and every refusal stays the
- * daemon's. The tool's own sign-in card calls it, and so does the setup's Next: a phone may have thrown the card away meanwhile.
+ * daemon's. The tool's own sign-in panel calls it, and so does the setup's Next: a phone may have thrown the panel away meanwhile.
  */
 import { z } from 'zod';
 import { AccountChangeRequestSchema, ProposalApplyRequestSchema } from './wire/index.ts';
@@ -49,7 +49,7 @@ export async function ensureOwnSignInRuntime(client: RuntimeMaker, tool: OwnTool
   try {
     return await make(client, tool, runtimes);
   } catch (refusal) {
-    // The card and the setup's Next, or two devices, in the same second: the other one made it, so nothing was refused that matters.
+    // The panel and the setup's Next, or two devices, in the same second: the other one made it, so nothing was refused that matters.
     const made = ownOf(await readRuntimes(client).catch(() => []), tool);
     if (made !== undefined) return made;
     throw refusal;
