@@ -317,7 +317,11 @@ class MarkedSet extends Set<string> {
 
 export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
   /** The finished rows of the last read, for the questions that come with it: see {@link SHARED_ROWS_MS}. Nobody may change them. */
-  private finished: { readonly rows: readonly AnalyticsRawSession[]; readonly atMs: number } | undefined;
+  private finished:
+    | { readonly rows: readonly AnalyticsRawSession[]; readonly atMs: number; readonly made: number }
+    | undefined;
+  /** How many times the finished rows were made: what a waiting timer remembers of them. */
+  private timesMade = 0;
   /** Something the finished rows are made of moved (also in the middle of a pass): the next read makes them anew. */
   private readonly outdated = (): void => {
     this.finished = undefined;
@@ -486,12 +490,17 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
       // A row that keeps its old figures because its conversation cannot be read now says so, never as a current figure.
       .map(row => (this.keptOld.has(row.id) ? { ...row, keepsOldPrice: true } : row))
       .map(row => (this.keptMoved.has(row.id) ? { ...row, atLeast: true, lacksTokens: true } : row));
-    this.finished = { rows, atMs };
-    // Nothing is held for a page nobody looks at. The timer remembers the moment, never the rows: a copy thrown away earlier is free at once.
-    this.parts.trigger?.after?.(SHARED_ROWS_MS, () => {
-      if (this.finished?.atMs === atMs) this.finished = undefined;
-    });
+    this.timesMade += 1;
+    this.finished = { rows, atMs, made: this.timesMade };
+    this.letGoLater(this.timesMade);
     return rows;
+  }
+
+  /** Nothing is held for a page nobody looks at. The wait knows the rows by number only: rows thrown away before it ends are free at once. */
+  private letGoLater(made: number): void {
+    this.parts.trigger?.after?.(SHARED_ROWS_MS, () => {
+      if (this.finished?.made === made) this.finished = undefined;
+    });
   }
 
   /** The stored rows and an honest account of what they are. */

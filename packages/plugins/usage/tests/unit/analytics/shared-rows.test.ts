@@ -215,6 +215,22 @@ describe('the finished rows of the index', () => {
     expect(second).toEqual(first);
   });
 
+  it('are free as soon as they are thrown away: the wait that would let them go does not hold them', async () => {
+    const w = world();
+    await w.service.ingest();
+    const held: WeakRef<readonly AnalyticsRawSession[]>[] = [];
+    // Twenty times a page asks and a mark moves: each time new rows, the ones before are thrown away.
+    for (let n = 0; n < 20; n += 1) {
+      held.push(new WeakRef(w.service.read().rows));
+      w.state.now += SHARED_ROWS_MS;
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+    Bun.gc(true);
+    // No wait has ended. The newest rows are held, and the engine may still see one or two on its stack: never all twenty.
+    expect(w.later).toHaveLength(20);
+    expect(held.filter(each => each.deref() !== undefined).length).toBeLessThan(5);
+  });
+
   it('show a write of the index at once', async () => {
     const w = world();
     w.state.asking = true;
@@ -306,7 +322,7 @@ describe('the finished rows of the index', () => {
     w.state.listed = [candidate('a', '2026-12-20T03:00:00.000Z'), candidate('b')];
     w.state.spend = () => spent(10);
     expect((await w.service.ingest()).ingested).toBe(0);
-    expect(w.rowOf('a')).toMatchObject({ tokens: 1_000, keepsOldPrice: true, atLeast: true });
+    expect(w.rowOf('a')).toMatchObject({ tokens: 1_000, keepsOldPrice: true, atLeast: true, lacksTokens: true });
     expect(w.rowOf('b')).toMatchObject({ tokens: 1_000, keepsOldPrice: true });
     w.state.spend = whole;
     w.state.prices = [rate(1_000_000)];
