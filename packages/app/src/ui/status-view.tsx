@@ -69,36 +69,69 @@ export const readAgoWords = (at: number, now: number): string => {
   return `Read ${String(days)} ${days === 1 ? 'day' : 'days'} ago`;
 };
 
-/** How fast a maker's week is spent (the daemon keeps the readings; the page draws the last 24 hours and the last 14 days). */
+/** What the logins of unknown size used, in percent of ONE week of each (a sum over them), by the quarter hour, the hour and the day. */
+export interface StatusApartView {
+  readonly quarters: readonly number[];
+  readonly hours: readonly number[];
+  readonly days: readonly number[];
+  /** A used amount in words: "40 % of one week". */
+  readonly words: (percent: number) => string;
+}
+
+/**
+ * How fast a maker's week is spent, in CREDITS (the daemon keeps the readings; the page draws the last day by the quarter hour, the last 24
+ * hours by the hour and the last 14 days by the day, one at a time).
+ */
 export interface StatusBurnView {
-  /** Percent of one week (`unit`) spent in each of the last 24 hours, oldest first. */
+  /** Credits used in each of the last 96 quarter hours, oldest first, the last being the quarter of now. */
+  readonly quarters: readonly number[];
+  /** The same for each of the last 24 hours. */
   readonly hours: readonly number[];
   /** The same for the last 14 days, the last bar being today. */
   readonly days: readonly number[];
-  /** What 100% is: "one Ultra week" for Claude, "one week" for a maker with no plan table. */
+  /** What one credit is: "1 credit = a week of Pro". */
   readonly unit: string;
-  /** Logins whose plan size is not known: named, not counted. */
-  readonly unknown: readonly string[];
-  /** "At this speed the week needs 1.4 Ultras, you have 3." Absent where it cannot be said. */
+  /** A used amount in words, made by the owner of the unit ("0.5 credits, 6 %"): never finer than what was read. */
+  readonly words: (credits: number) => string;
+  /** Whether a login of known size is counted: the bars in credits are drawn only then (the page never guesses it from the numbers). */
+  readonly sized: boolean;
+  /** The logins whose size is not known, drawn by themselves in percent of one week and never weighed into the credits; absent where there are none. */
+  readonly apart?: StatusApartView;
+  /** "At this speed a week needs 14 credits; you have 80." Absent where it cannot be said. */
   readonly line?: string;
-  /** The words of each bar, oldest first ("Sat 3 PM", "Fri Dec 26", "Today"): what a press, a hover or an arrow key says first. */
+  /** The words of each bar, oldest first ("Sat 3:15 PM", "Sat 3 PM", "Today"): what a press, a hover or an arrow key says first. */
+  readonly quarterLabels: readonly string[];
   readonly hourLabels: readonly string[];
   readonly dayLabels: readonly string[];
   /** The first bar that was read: the ones before it are drawn as not read, never as nothing used. */
+  readonly quarterFrom: number;
   readonly hourFrom: number;
   readonly dayFrom: number;
 }
 
-/** A spent amount in words: one decimal below 10%, whole numbers above; never "0%" for something that moved. */
-export const spentWords = (value: number): string =>
-  value > 0 && value < 0.1 ? '<0.1%' : `${String(value >= 10 ? Math.round(value) : Math.round(value * 10) / 10)}%`;
+/** What a maker's credits say on the page: the left of the total, when it comes back, what a credit is, who is counted apart. */
+export interface StatusCreditsView {
+  /** "62.5 of 80 credits left"; absent where no login has a known size. */
+  readonly line?: string;
+  /** The whole percent of the total left: where it is here it IS the big number and its bar, and the count of logins gives way. */
+  readonly percent?: number;
+  /** "Tue 9:00 AM: 78% becomes 90%": the next refresh, by credits. */
+  readonly becomes?: string;
+  /** "Tue 9:00 AM +7.0 (9 %)", in order of time. */
+  readonly back: readonly string[];
+  readonly unit: string;
+  /** "Size not known for cal, dan: counted apart": it stands once on the page. */
+  readonly notKnown?: string;
+  /** How many logins the credits are made of: where it is smaller than the maker's logins, the big number says "N of M logins", whatever the reason. */
+  readonly counted: number;
+}
 
 /** One row of bars: the height is the share of the tallest bar (never taller than the box), with the numbers said beside it. */
 function Bars({
   title,
   values,
   labels,
-  unit,
+  words,
   firstRead,
   from,
   to,
@@ -107,7 +140,7 @@ function Bars({
   /** The words of each bar. */
   readonly labels: readonly string[];
   readonly values: readonly number[];
-  readonly unit: string;
+  readonly words: (credits: number) => string;
   /** The first bar that was read. */
   readonly firstRead: number;
   readonly from: string;
@@ -122,7 +155,7 @@ function Bars({
     const label = labels[index] ?? '';
     const value = values[index] ?? 0;
     if (index < firstRead) return `${label}: not read`;
-    return value <= 0 ? `${label}: nothing used` : `${label}: ${spentWords(value)} of ${unit}`;
+    return value <= 0 ? `${label}: nothing used` : `${label}: ${words(value)}`;
   };
   const onKey = (event: KeyboardEvent): void => {
     const to =
@@ -144,12 +177,12 @@ function Bars({
     <div className="fy-status__burn" data-status-burn="">
       <p className="fy-status__burn-title">
         <span>{title}</span>
-        <b>{total === 0 ? 'Nothing' : `${spentWords(total)} of ${unit}`}</b>
+        <b>{total === 0 ? 'Nothing' : words(total)}</b>
       </p>
       {/* One tab stop for the whole row; the arrow keys walk the bars, a press or a hover says one. */}
       {/* biome-ignore lint/a11y/useSemanticElements: a row of bars read with the arrow keys is a group, not a form fieldset */}
       <div
-        aria-label={`${title}: ${total === 0 ? 'nothing used' : `${spentWords(total)} of ${unit}`}. Arrow keys read each bar.`}
+        aria-label={`${title}: ${total === 0 ? 'nothing used' : words(total)}. Arrow keys read each bar.`}
         className="fy-status__bars"
         // biome-ignore lint/a11y/noStaticElementInteractions: the row takes the arrow keys and the mouse leaving; a bar says itself on a press or a hover
         onBlur={() => setPicked(undefined)}
@@ -190,33 +223,128 @@ function Bars({
   );
 }
 
-/** The spending of one maker: per hour and per day, and the one line of what that means. */
+const STEPS = [
+  { id: 'quarter', name: '15 min' },
+  { id: 'hour', name: 'Hour' },
+  { id: 'day', name: 'Day' },
+] as const;
+
+/** The row of bars of the chosen step: the quarters, the hours or the days of one unit; the labels and the first read bar are the same for all. */
+function BarsOf({
+  step,
+  quarters,
+  hours,
+  days,
+  words,
+  suffix,
+  view,
+}: {
+  readonly step: (typeof STEPS)[number]['id'];
+  readonly quarters: readonly number[];
+  readonly hours: readonly number[];
+  readonly days: readonly number[];
+  readonly words: (amount: number) => string;
+  /** Said after the title ("Last 24 hours, logins apart"). */
+  readonly suffix: string;
+  readonly view: StatusBurnView;
+}) {
+  return step === 'quarter' ? (
+    <Bars
+      firstRead={view.quarterFrom}
+      from="24 hours ago"
+      labels={view.quarterLabels}
+      title={`Last 24 hours, by 15 minutes${suffix}`}
+      to="Now"
+      values={quarters}
+      words={words}
+    />
+  ) : step === 'hour' ? (
+    <Bars
+      firstRead={view.hourFrom}
+      from="24 hours ago"
+      labels={view.hourLabels}
+      title={`Last 24 hours${suffix}`}
+      to="Now"
+      values={hours}
+      words={words}
+    />
+  ) : (
+    <Bars
+      firstRead={view.dayFrom}
+      from="14 days ago"
+      labels={view.dayLabels}
+      title={`Last 14 days${suffix}`}
+      to="Today"
+      values={days}
+      words={words}
+    />
+  );
+}
+
+/** The spending of one maker in credits: bars by the quarter hour, the hour or the day (one at a time), and the one line of what that means. */
 function Burn({ burn }: { readonly burn: StatusBurnView }) {
+  const [step, setStep] = useState<(typeof STEPS)[number]['id']>('hour');
+  const name = useId();
   return (
     <div className="fy-status__spend" data-status-spend="">
       <h3 className="fy-status__sub">Used</h3>
-      <Bars
-        firstRead={burn.hourFrom}
-        from="24 hours ago"
-        labels={burn.hourLabels}
-        title="Last 24 hours"
-        to="Now"
-        unit={burn.unit}
-        values={burn.hours}
-      />
-      <Bars
-        firstRead={burn.dayFrom}
-        from="14 days ago"
-        labels={burn.dayLabels}
-        title="Last 14 days"
-        to="Today"
-        unit={burn.unit}
-        values={burn.days}
-      />
-      {burn.line === undefined ? null : <p className="fy-status__small">{burn.line}</p>}
-      {burn.unknown.length === 0 ? null : (
-        <p className="fy-status__small">{`Plan not known for ${burn.unknown.join(', ')}: not counted.`}</p>
+      <div aria-label="Step of the bars" className="fy-status__steps" data-status-steps="" role="radiogroup">
+        {STEPS.map(each => (
+          <label className="fy-status__step" data-on={each.id === step ? '' : undefined} key={each.id}>
+            <input
+              checked={each.id === step}
+              name={name}
+              onChange={() => setStep(each.id)}
+              type="radio"
+              value={each.id}
+            />
+            {each.name}
+          </label>
+        ))}
+      </div>
+      {burn.sized ? (
+        <BarsOf
+          days={burn.days}
+          hours={burn.hours}
+          quarters={burn.quarters}
+          step={step}
+          suffix=""
+          view={burn}
+          words={burn.words}
+        />
+      ) : null}
+      {burn.apart === undefined ? null : (
+        <BarsOf
+          days={burn.apart.days}
+          hours={burn.apart.hours}
+          quarters={burn.apart.quarters}
+          step={step}
+          suffix={burn.sized ? ', size not known' : ''}
+          view={burn}
+          words={burn.apart.words}
+        />
       )}
+      {burn.line === undefined ? null : <p className="fy-status__small">{burn.line}</p>}
+    </div>
+  );
+}
+
+/** What a maker has in credits: the left of the total and its percent, when it comes back, what a credit is. */
+function Credits({ credits }: { readonly credits: StatusCreditsView }) {
+  // Nothing of this maker is counted in credits (every login of it is of unknown size): there is no credit to explain and nobody to be apart from.
+  if (credits.counted === 0) return null;
+  return (
+    <div className="fy-status__credits" data-status-credits="">
+      {credits.line === undefined ? null : <p className="fy-status__credits-line">{credits.line}</p>}
+      {credits.back.length === 0 ? null : (
+        <p className="fy-status__small" data-status-credits-back="">
+          {`Comes back: ${[...credits.back.slice(0, 2), ...(credits.back.length > 2 ? ['and more'] : [])].join(' · ')}`}
+        </p>
+      )}
+      <p className="fy-status__small" data-status-credits-unit="">
+        {credits.unit}
+      </p>
+      {credits.notKnown === undefined ? null : <p className="fy-status__small">{credits.notKnown}</p>}
     </div>
   );
 }
@@ -347,19 +475,23 @@ function Maker({
   rows,
   signInTo,
   burn,
+  credits,
 }: {
   readonly kind: StatusKindView;
   readonly rows: readonly StatusRowView[];
   readonly burn?: StatusBurnView;
+  readonly credits?: StatusCreditsView;
   readonly signInTo?: (loginId: string) => string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
-  const refresh = refreshLine(kind);
+  // Where the sizes are known the credits ARE the number (one percent, not two); only where none is, the count of logins stays.
+  const inCredits = credits?.percent !== undefined;
+  const percent = inCredits ? credits.percent : kind.percent === undefined ? undefined : wholeLeft(kind.percent);
+  const refresh = inCredits ? credits.becomes : refreshLine(kind);
   const ultra = kind.id === 'claude' && rows.some(row => row.size === 'Ultra');
   const how =
-    kind.how === undefined
+    kind.how === undefined || inCredits
       ? undefined
       : ultra
         ? `${kind.how.words} Ultra was called Max 20x until 30 October.`
@@ -382,7 +514,11 @@ function Maker({
         <>
           <div className="fy-status__big" data-tone={usageTone(percent)}>
             <span className="fy-status__num">{`${String(percent)}%`}</span>
-            <span className="fy-status__left">left this week</span>
+            <span className="fy-status__left">
+              {inCredits && credits.counted < kind.of
+                ? `left this week, ${String(credits.counted)} of ${String(kind.of)} logins`
+                : 'left this week'}
+            </span>
             {behind ? (
               <button
                 aria-controls={id}
@@ -408,6 +544,7 @@ function Maker({
           {how}
         </p>
       )}
+      {credits === undefined ? null : <Credits credits={credits} />}
       {burn === undefined ? null : <Burn burn={burn} />}
       <ul className="fy-status__logins">
         {rows.map(row => (
@@ -441,11 +578,14 @@ export function StatusMakers({
   readAgo,
   signInTo,
   burn,
+  credits,
 }: {
   readonly kinds: readonly StatusKindView[];
   readonly rows: readonly StatusRowView[];
   /** How fast each maker's week is spent, by maker id; a maker with none draws no bars. */
   readonly burn?: ReadonlyMap<string, StatusBurnView>;
+  /** What each maker has in credits, by maker id; a maker with none says nothing of credits. */
+  readonly credits?: ReadonlyMap<string, StatusCreditsView>;
   /** The one button of the page ("Check now"). */
   readonly action?: ReactNode;
   readonly said?: ReactNode;
@@ -481,6 +621,7 @@ export function StatusMakers({
         {speaking.map(kind => (
           <Maker
             burn={burn?.get(kind.id)}
+            credits={credits?.get(kind.id)}
             key={kind.id}
             kind={kind}
             rows={rows.filter(row => row.kindId === kind.id)}
@@ -496,27 +637,36 @@ export function StatusMakers({
 /** The small card of a computer's first page: "Left this week", a line for each maker that has a number. No sum. It leads to Status. */
 export function StatusMakersGlance({
   kinds,
+  credits,
   to,
 }: {
   readonly kinds: readonly StatusKindView[];
+  /** What each maker has in credits, by maker id: where it is, the credits ARE the number (Home and Status say the same one). */
+  readonly credits?: ReadonlyMap<string, StatusCreditsView>;
   /** Where Status is. */
   readonly to?: string;
 }) {
-  const numbered = kinds.filter(kind => kind.percent !== undefined);
+  const numbered = kinds.filter(kind => kind.percent !== undefined || credits?.get(kind.id)?.percent !== undefined);
   return (
     <div className="fy-status__glance" data-status-glance="">
       <h3 className="fy-status__h">Left this week</h3>
       {numbered.length === 0 ? <p className="fy-status__small">No login has told us yet.</p> : null}
       {numbered.map(kind => {
-        const percent = wholeLeft(kind.percent ?? 0);
+        const mine = credits?.get(kind.id);
+        const inCredits = mine?.percent !== undefined;
+        const percent = inCredits ? mine.percent : wholeLeft(kind.percent ?? 0);
+        const refresh = inCredits ? mine.becomes : refreshLine(kind);
         return (
           <div className="fy-status__glance-row" data-status-glance-maker={kind.id} key={kind.id}>
             <span className="fy-status__glance-name">{kind.label}</span>
             <Meter label={`${kind.label}, week`} left={percent} thin />
             <b>{`${String(percent)}%`}</b>
+            {inCredits && mine.counted < kind.of ? (
+              <span className="fy-status__small">{`${String(mine.counted)} of ${String(kind.of)} logins`}</span>
+            ) : null}
             {kind.fiveStop === undefined ? (
-              refreshLine(kind) === undefined ? null : (
-                <span className="fy-status__small">{refreshLine(kind)}</span>
+              refresh === undefined ? null : (
+                <span className="fy-status__small">{refresh}</span>
               )
             ) : (
               <span className="fy-status__amber">{`Waits until ${kind.fiveStop.until}`}</span>

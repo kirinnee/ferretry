@@ -7,11 +7,22 @@
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
 import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
-import { ActionButton, readAgoWords, RouteLink, type StatusBurnView, StatusMakers } from '@ferretry/app/ui';
+import {
+  ActionButton,
+  readAgoWords,
+  RouteLink,
+  type StatusBurnView,
+  type StatusApartView,
+  StatusMakers,
+} from '@ferretry/app/ui';
 import {
   barsOf,
   barStarts,
   checkTogetherKind,
+  type CreditsKind,
+  creditsOf,
+  creditText,
+  creditViews,
   firstRead,
   type LoginBurn,
   LoginBurnSchema,
@@ -27,6 +38,9 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
 import { analyticsErrorMessage } from '../analytics/analytics-response-view.tsx';
 
+/** The daemon's burn points are percents of an Ultra week, which is ten credits. */
+const POINTS_PER_CREDIT = 10;
+
 /** Reads one machine's logins. */
 type LoginsRequest = (connection: DaemonConnection) => Promise<LoginList>;
 
@@ -38,16 +52,45 @@ export const fetchLogins = async (client: UsageClient): Promise<LoginList> =>
 export const fetchBurn = async (client: UsageClient): Promise<LoginBurn> =>
   LoginBurnSchema.parse(await client.call('GET /v1/logins/burn'));
 
-/** What the bars say for each maker, in the viewer's own hours and days (the daemon sends the climbs, not the bars). */
-export function burnViews(burn: LoginBurn, now: number, zone?: string): ReadonlyMap<string, StatusBurnView> {
+/** A used amount of credits in words: "0.5 credits, 6 %" of the maker's total where it has one; never finer than what was read. */
+export const usedWords = (credits: number, total: number | undefined): string => {
+  const amount = creditText(credits);
+  const words = amount === '0' ? '<0.01 credits' : `${amount} credit${amount === '1' ? '' : 's'}`;
+  if (total === undefined || total <= 0) return words;
+  const percent = (credits / total) * 100;
+  return `${words}, ${percent > 0 && percent < 1 ? '<1' : String(Math.round(percent))} %`;
+};
+
+/** A used amount of a login of unknown size, in words: percent of ONE week of its own, never finer than what was read. */
+const apartWords = (percent: number): string =>
+  percent > 0 && percent < 1 ? '<1 % of one week' : `${String(Math.round(percent))} % of one week`;
+
+/** What the logins of unknown size used, in percent of one week of each, by the viewer's quarter hours, hours and days. */
+function apartOf(rises: LoginBurn['makers'][number]['apart'], now: number, zone?: string): StatusApartView {
+  const { quarters, hours, days } = barsOf(rises, now, zone);
+  return { quarters, hours, days, words: apartWords };
+}
+
+/**
+ * What the bars say for each maker, in the viewer's own quarter hours, hours and days, in CREDITS (the daemon sends the climbs, not the
+ * bars; its points are percents of an Ultra week, ten credits). `credits` says what each maker's total is, for the percent of it.
+ */
+export function burnViews(
+  burn: LoginBurn,
+  credits: readonly CreditsKind[],
+  now: number,
+  zone?: string,
+): ReadonlyMap<string, StatusBurnView> {
   const views = new Map<string, StatusBurnView>();
+  const inCredits = (points: readonly number[]): readonly number[] => points.map(each => each / POINTS_PER_CREDIT);
   for (const maker of burn.makers) {
-    const { hours, days } = barsOf(maker.rises, now, zone);
-    const claude = maker.kind === 'claude';
+    const { quarters, hours, days } = barsOf(maker.rises, now, zone);
+    const mine = credits.find(each => each.id === maker.kind);
+    const total = mine?.total;
     // Nothing was read before `since`: those bars are drawn as not read, and the speed waits for 7 whole days that were read.
     const read = firstRead(maker.since, now, zone);
     const speed = ultrasNeeded(days, maker.held, read.day);
-    const needed = speed === undefined ? undefined : Math.round(speed.needed * 10) / 10;
+    const needed = speed === undefined ? undefined : Math.round(speed.needed * POINTS_PER_CREDIT * 10) / 10;
     const sinceWords =
       maker.since === undefined
         ? 'Counting starts with the next reading.'
@@ -57,26 +100,29 @@ export function burnViews(burn: LoginBurn, now: number, zone?: string): Readonly
         ? sinceWords
         : needed === 0 || maker.held <= 0
           ? undefined
-          : claude
-            ? `At this speed the week needs ${String(needed)} ${needed === 1 ? 'Ultra' : 'Ultras'}; you have ${String(Math.round(maker.held * 10) / 10)}.`
-            : `At this speed the week needs ${String(needed)} ${needed === 1 ? 'week' : 'weeks'}; you have ${String(maker.held)}.`;
-    // What a press or a hover on a bar says first: its hour or day, in the viewer's own zone.
+          : `At this speed a week needs ${creditText(needed)} credits; you have ${creditText(maker.held * POINTS_PER_CREDIT)}.`;
+    // What a press or a hover on a bar says first: its quarter, hour or day, in the viewer's own zone.
     const starts = barStarts(now, zone);
     const words = (format: Intl.DateTimeFormatOptions) => (at: number) =>
       new Intl.DateTimeFormat('en-US', { ...format, ...(zone === undefined ? {} : { timeZone: zone }) })
         .format(at)
         .replace(/\u202f/gu, ' ');
     views.set(maker.kind, {
-      hours,
-      days,
+      quarters: inCredits(quarters),
+      hours: inCredits(hours),
+      days: inCredits(days),
+      quarterLabels: starts.quarters.map(words({ weekday: 'short', hour: 'numeric', minute: '2-digit' })),
       hourLabels: starts.hours.map(words({ weekday: 'short', hour: 'numeric' })),
       dayLabels: starts.days.map((at, index) =>
         index === starts.days.length - 1 ? 'Today' : words({ weekday: 'short', month: 'short', day: 'numeric' })(at),
       ),
+      quarterFrom: read.quarter,
       hourFrom: read.hour,
       dayFrom: read.day,
-      unit: claude ? 'one Ultra week' : 'one week',
-      unknown: maker.unknownSize,
+      unit: mine?.unit ?? '',
+      words: credits => usedWords(credits, total),
+      sized: maker.sized.length > 0,
+      ...(maker.unknownSize.length === 0 ? {} : { apart: apartOf(maker.apart, now, zone) }),
       ...(line === undefined ? {} : { line }),
     });
   }
@@ -171,6 +217,7 @@ export function StatusSection(props: StatusSectionProps) {
 
   const link = daemonSettingsHref(daemonId, 'logins', 'logins');
   const together = read.status === 'answered' ? quotaTogether(read.list.logins, now().getTime(), timeZone) : undefined;
+  const credits = read.status === 'answered' ? creditsOf(read.list.logins, now().getTime(), timeZone) : undefined;
   const checkIds = together?.total.checkIds;
   const signedOut = together?.rows.some(row => row.reason === 'signed-out') === true;
 
@@ -219,7 +266,8 @@ export function StatusSection(props: StatusSectionProps) {
     );
   return (
     <StatusMakers
-      burn={burn === undefined ? undefined : burnViews(burn, now().getTime(), timeZone)}
+      burn={burn === undefined ? undefined : burnViews(burn, credits ?? [], now().getTime(), timeZone)}
+      credits={credits === undefined ? undefined : creditViews(credits)}
       action={
         checkIds === undefined || checkIds.length === 0 ? undefined : (
           <ActionButton busyLabel="Checking…" onAction={check} variant="secondary">

@@ -8,12 +8,13 @@
  *   - A refresh is a moved reset time, or a fall that two readings in a row agree on (a reading with no reset time).
  *   - The points are weighed to ONE Ultra week: points x the plan's size / 10 (Ultra 10, Max 5, Pro 1: sizes are Logins' own table,
  *     \`CLAUDE_PLAN_SIZES\`). A login whose size is not known adds nothing and is NAMED, never guessed.
- *   - Hours and days are the viewer's own (zone is a parameter), the last 24 hours and the last 14 days, oldest first, the current
- *     hour / day last.
+ *   - Quarter hours, hours and days are the viewer's own (zone is a parameter): the last 24 hours in 96 quarters, 24 hours and the
+ *     last 14 days, oldest first, the current quarter / hour / day last.
  */
 
 /** The size that is "one Ultra week"; a login weighs `size / ULTRA_SIZE`. */
 const ULTRA_SIZE = 10;
+const QUARTER_MS = 900_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 /** A reset time that moves later by more than this is a refresh (a reading's own wobble is minutes, a week is days). */
@@ -91,6 +92,8 @@ export function risesOf(samples: readonly BurnSample[]): readonly Rise[] {
 }
 
 export interface BurnBars {
+  /** Percent of ONE Ultra week used in each of the last 96 quarter hours (24 hours), oldest first; the last is the quarter of `now`. */
+  readonly quarters: readonly number[];
   /** Percent of ONE Ultra week used in each of the last 24 hours, oldest first; the last is the hour of `now`. */
   readonly hours: readonly number[];
   /** The same for the last 14 days (the viewer's days); the last is today so far. */
@@ -131,26 +134,48 @@ const hourStart = (at: number, zone: string | undefined): number => {
   return local - (((local % HOUR_MS) + HOUR_MS) % HOUR_MS) - offset;
 };
 
+/** The start of the viewer's quarter hour that holds `at` (every zone's offset is a whole number of quarter hours). */
+const quarterStart = (at: number, zone: string | undefined): number => {
+  const offset = offsetAt(at, zone);
+  const local = at + offset;
+  return local - (((local % QUARTER_MS) + QUARTER_MS) % QUARTER_MS) - offset;
+};
+
 /** How far back the daemon keeps climbs for the bars: the 14 days, with a day's margin for the viewer's zone. */
 const BURN_KEEP_MS = 15 * DAY_MS;
 
-/** Every login's climbs, weighed to one Ultra week and kept for the last {@link BURN_KEEP_MS}; a login of unknown size is named, not counted. */
+/**
+ * Every login's climbs, kept for the last {@link BURN_KEEP_MS}, in TWO units that are never mixed: the logins of known size, weighed to
+ * one Ultra week (`rises`, `sized` names them); and the logins whose size is not known, named (`unknownSize`) with their climbs as they
+ * were read, in percent of THAT login's own week (`apart`). A login of unknown size is never guessed into the first and never missing
+ * from the second: what a person used is always somewhere.
+ */
 export function weightedRises(
   logins: readonly BurnLogin[],
   now: number,
-): { readonly rises: readonly Rise[]; readonly unknownSize: readonly string[] } {
+): {
+  readonly rises: readonly Rise[];
+  readonly apart: readonly Rise[];
+  readonly sized: readonly string[];
+  readonly unknownSize: readonly string[];
+} {
   const rises: Rise[] = [];
+  const apart: Rise[] = [];
   const unknown: string[] = [];
+  const sized: string[] = [];
   for (const login of logins) {
     if (login.size === undefined || login.size <= 0) {
       unknown.push(login.id);
+      for (const rise of risesOf(login.samples))
+        if (rise.at <= now && rise.at > now - BURN_KEEP_MS) apart.push({ at: rise.at, points: rise.points });
       continue;
     }
+    sized.push(login.id);
     const weight = login.size / ULTRA_SIZE;
     for (const rise of risesOf(login.samples))
       if (rise.at <= now && rise.at > now - BURN_KEEP_MS) rises.push({ at: rise.at, points: rise.points * weight });
   }
-  return { rises, unknownSize: unknown };
+  return { rises, apart, sized, unknownSize: unknown };
 }
 
 /** The last 24 hours and the last 14 days of weighed climbs, in the viewer's zone, oldest first; the last bar is now's hour / today. */
@@ -158,48 +183,67 @@ export function weightedRises(
 export function barStarts(
   now: number,
   zone?: string,
-): { readonly hours: readonly number[]; readonly days: readonly number[] } {
+): { readonly quarters: readonly number[]; readonly hours: readonly number[]; readonly days: readonly number[] } {
+  const thisQuarter = quarterStart(now, zone);
   const thisHour = hourStart(now, zone);
   // Days are counted back from the start of today by noon of each day, so a day that is 23 or 25 hours long is still one day.
   const today = dayStart(now, zone);
   return {
+    quarters: Array.from({ length: 96 }, (_, back) => thisQuarter - back * QUARTER_MS).reverse(),
     hours: Array.from({ length: 24 }, (_, back) => hourStart(thisHour + HOUR_MS / 2 - back * HOUR_MS, zone)).reverse(),
     days: Array.from({ length: 14 }, (_, back) => dayStart(today + DAY_MS / 2 - back * DAY_MS, zone)).reverse(),
   };
 }
 
-export function barsOf(rises: readonly Rise[], now: number, zone?: string): Pick<BurnBars, 'hours' | 'days'> {
+export function barsOf(rises: readonly Rise[], now: number, zone?: string): BurnBars {
+  const quarters = new Array<number>(96).fill(0);
   const hours = new Array<number>(24).fill(0);
   const days = new Array<number>(14).fill(0);
+  const thisQuarter = quarterStart(now, zone);
   const thisHour = hourStart(now, zone);
   const { days: starts } = barStarts(now, zone);
   for (const rise of rises) {
     if (rise.at > now) continue;
+    const quarterBack = Math.round((thisQuarter - quarterStart(rise.at, zone)) / QUARTER_MS);
+    if (quarterBack >= 0 && quarterBack < 96)
+      quarters[95 - quarterBack] = (quarters[95 - quarterBack] ?? 0) + rise.points;
     const hourBack = Math.round((thisHour - hourStart(rise.at, zone)) / HOUR_MS);
     if (hourBack >= 0 && hourBack < 24) hours[23 - hourBack] = (hours[23 - hourBack] ?? 0) + rise.points;
     const dayAt = starts.findLastIndex(start => start <= rise.at);
     if (dayAt >= 0) days[dayAt] = (days[dayAt] ?? 0) + rise.points;
   }
-  return { hours, days };
+  return { quarters, hours, days };
 }
 
-/** Which hour bar and which day bar hold `at` (the last bar is now's hour / today); absent where it is outside the bars. */
-function markIndexes(at: number, now: number, zone?: string): { readonly hour?: number; readonly day?: number } {
-  const { hours, days } = barsOf([{ at, points: 1 }], now, zone);
+/** Which quarter, hour and day bar hold `at` (the last bar is now's quarter / hour / today); absent where it is outside the bars. */
+function markIndexes(
+  at: number,
+  now: number,
+  zone?: string,
+): { readonly quarter?: number; readonly hour?: number; readonly day?: number } {
+  const { quarters, hours, days } = barsOf([{ at, points: 1 }], now, zone);
+  const quarter = quarters.indexOf(1);
   const hour = hours.indexOf(1);
   const day = days.indexOf(1);
-  return { ...(hour < 0 ? {} : { hour }), ...(day < 0 ? {} : { day }) };
+  return {
+    ...(quarter < 0 ? {} : { quarter }),
+    ...(hour < 0 ? {} : { hour }),
+    ...(day < 0 ? {} : { day }),
+  };
 }
 
-/** The first hour bar and the first day bar that are read (the bar that holds `since` counts as read); 24 and 14 where nothing is. */
+/**
+ * The first quarter, hour and day bar that are read (the bar that holds `since` counts as read); 96, 24 and 14 where nothing is.
+ * A bar before it is drawn as not read, never as nothing used.
+ */
 export function firstRead(
   since: number | undefined,
   now: number,
   zone?: string,
-): { readonly hour: number; readonly day: number } {
-  if (since === undefined || since > now) return { hour: 24, day: 14 };
+): { readonly quarter: number; readonly hour: number; readonly day: number } {
+  if (since === undefined || since > now) return { quarter: 96, hour: 24, day: 14 };
   const marks = markIndexes(since, now, zone);
-  return { hour: marks.hour ?? 0, day: marks.day ?? 0 };
+  return { quarter: marks.quarter ?? 0, hour: marks.hour ?? 0, day: marks.day ?? 0 };
 }
 
 /**
