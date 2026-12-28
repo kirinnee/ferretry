@@ -81,6 +81,8 @@ export function shownFile(text: string): ShownFile {
       out.push(part);
       continue;
     }
+    // A tag (`kind: !!str Secret`, `!<tag:…>`) is another spelling the reader does not vouch for: a document that holds one and the word is not shown.
+    if (/(^|[\s:[,{-])!/mu.test(part)) return { hidden: true };
     const read = readConfigText(part);
     if (!read.ok) return { hidden: true };
     const verdict = judge(read.read.value, part.split('\n').length);

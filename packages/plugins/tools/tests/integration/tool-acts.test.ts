@@ -148,8 +148,12 @@ async function install(host: RunningHost) {
 
 const boot2 = async (store: StubAsksV2Store) => await boot(store, true);
 
-const kubectl = async (host: RunningHost, ...argv: string[]) =>
-  (await call(host, 'POST', '/v1/tools/run', 'ferret', { tool: 'kubectl', argv, cwd: project.path })).json;
+const kubectl = async (host: RunningHost, ...argv: string[]) => {
+  const answered = await call(host, 'POST', '/v1/tools/run', 'ferret', { tool: 'kubectl', argv, cwd: project.path });
+  // A route that did not answer 200 is told whole here, so a red row says why.
+  if (answered.status !== 200) throw new Error(`HTTP ${String(answered.status)}: ${JSON.stringify(answered.json)}`);
+  return answered.json;
+};
 
 /** The first answer that is not "still building": the build runs ahead, in the background. */
 async function whenBuilt(host: RunningHost, ...argv: string[]) {
