@@ -324,6 +324,22 @@ describe('an item on the ask page', () => {
     expect(headings(root, 'What I need from you')).toBe(0);
   });
 
+  it('the words of a Got it are read as words: a link stands to press, a list stands as a list', async () => {
+    const { root } = await open(
+      agendaOf(
+        choicePage({
+          type: 'got-it',
+          need: 'Read [the lamp list](https://example.test/lamps) first.\n\n- one lamp\n- two lamps',
+          tabs: [],
+        }),
+        { type: 'got-it' },
+      ),
+    );
+    expect(root.querySelectorAll('[data-ask-know-words] a[href]')).toHaveLength(1);
+    expect(root.querySelectorAll('[data-ask-know-words] li')).toHaveLength(2);
+    expect(root.textContent).not.toContain('](https://');
+  });
+
   it('draws no about and no where for the parts the item leaves out', async () => {
     const { root } = await open(agendaOf(todoPage({ leftOut: ['about', 'where'] })));
     expect(root.textContent).not.toContain('The garden needs two chores.');

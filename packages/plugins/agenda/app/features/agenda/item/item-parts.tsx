@@ -187,7 +187,7 @@ export function ItemAsk({
   const need = said === undefined && partShown(page, 'need') ? page.need : said;
   return (
     <div className="fy-item" data-item-type={page.type}>
-      {notice}
+      {part === 'answers' ? null : notice}
       {part === 'answers' || need === undefined || need === null ? null : (
         <AskSection
           docKey={`agenda:${read.id}:need`}
