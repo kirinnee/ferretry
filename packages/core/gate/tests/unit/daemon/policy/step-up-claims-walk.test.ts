@@ -78,7 +78,7 @@ describe('every claim in the source names an act that rides the minute or stands
     // the always-ask acts that a claim names directly must be exactly ones the order lists
     for (const act of seen)
       if (asks.has(act))
-        expect([
+        expect<string[]>([
           'add-device',
           'register-worker',
           'widen-device',
@@ -88,7 +88,7 @@ describe('every claim in the source names an act that rides the minute or stands
           'copy-accounts',
           'clone-secrets',
           'approve-sign-in-rule',
-        ]).toContain(act);
+        ]).toContain(String(act));
   });
 
   /** The claims that name their act through a name, each with the act it carries (the source says it in the same file). */

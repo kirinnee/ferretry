@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_SECURITY_SETTINGS } from '@ferretry/core-gate/contract';
+import {
+  DEFAULT_SECURITY_SETTINGS,
+  STEP_UP_ACTS_ALWAYS_ASK,
+  STEP_UP_ACTS_EVERY_CALLER,
+} from '@ferretry/core-gate/contract';
 import { stepUpRoutes } from '../../../../daemon/lib/routes/step-up.ts';
 import {
   ChallengeLedger,
@@ -9,12 +13,7 @@ import {
   StepUpService,
   type StoredPasskey,
 } from '../../../../daemon/lib/step-up/index.ts';
-import {
-  STEP_UP_ACTS,
-  STEP_UP_ACTS_ALWAYS_ASK,
-  STEP_UP_ACTS_EVERY_CALLER,
-  stepUpRidesMinute,
-} from '../../../../daemon/lib/wire.ts';
+import { STEP_UP_ACTS, stepUpRidesMinute } from '../../../../daemon/lib/wire.ts';
 import { respond } from '../../../support/daemon/call.ts';
 
 /**
@@ -98,7 +97,7 @@ function machine() {
     undefined,
     undefined,
     undefined,
-    { subjectOf: subject => subject },
+    { subjectOf: subject => subject as never },
   );
   const ask = (key: string, body: unknown) => respond(routes, key, { body: JSON.stringify(body), device: phone });
   /** A real passkey: options for no act, then the assertion. */
@@ -123,7 +122,7 @@ describe('the minute through the real route, for every act that every caller mus
   });
 
   for (const act of STEP_UP_ACTS_EVERY_CALLER) {
-    const subject = SUBJECTS[act];
+    const subject = SUBJECTS[act] as string;
     if (stepUpRidesMinute(act)) {
       it(`${act} RIDES: after a passkey its subject takes the minute's yes, once, and no other subject does`, async () => {
         const world = machine();
