@@ -470,8 +470,13 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   machine), does the daemon ask ONE question for each piece of new work, through `ferrets.wake` (Mailbox delivers it): "Your turn
   is over and nothing of yours is running. Finished: `fy signal done "<result>"`. Need an answer or a decision from your lead: write it
   here as your last words and end your turn without a signal, your lead gets them. Waiting for something that comes by itself:
-  `fy signal waiting`. Otherwise go on." So a helper that needs its lead ends the lead's wait with **exit 4** and its question, stays
-  alive, and goes on at the lead's `fy send`. It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
+  `fy signal waiting --on "<what>" --until <how long, like 45m>`. Otherwise go on." So a helper that needs its lead ends the lead's wait with **exit 4** and its question, stays
+  alive, and goes on at the lead's `fy send`.
+  **A wait that names nothing ends it too.** A helper that said `fy signal waiting` with no `--until`, no `--on` and no `--peer` (or
+  with its own lead as the peer) waits for nothing that could come, while its lead waits for it. With every fact below as for a
+  question, the lead's wait ends at once with **exit 4** and the helper's last words, and the helper is asked nothing. A job of its
+  own, or one nobody can rule out, is what it waits for: then the wait goes on. `fy resume` of a living ferret with words refuses
+  and names `fy send`: the words were lost before. It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
   state has been `idle` for 5 s without a break, no declared wait or long work, no question, permission, dialog, usage limit or
   unsent draft on its screen, no message queued or being typed (Mailbox's answer), no live helper of its own at any depth (one
   that cannot be read counts as live), and nothing running in the background. **A fact that cannot be read means no question
