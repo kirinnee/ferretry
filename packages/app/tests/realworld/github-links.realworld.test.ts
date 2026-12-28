@@ -346,6 +346,8 @@ describe('the text of a pull request and of an issue', () => {
         await durianStyles(page);
         await durianDiffStyles(page);
         await settled(page, { within: 30_000 }).catch(() => undefined);
+        // The file opens drawn as itself: the git diff button of its toolbar shows the change.
+        await page.getByRole('button', { name: 'Show git diff for docs/beds.md' }).click({ timeout: 30_000 });
         // The file's own bar over a change: Code or Rendered.
         await page
           .locator('[data-diff-bar]')
