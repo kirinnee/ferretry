@@ -2,16 +2,16 @@
  * HELD READY (docs/board.md "A plain question makes no task"): the daemon makes a task for the owner's first message. When the turn only read and answered,
  * nobody sees that task, counts it or is reminded of it, until something is work.
  *
- * - A task is born SEEN and goes out of sight at the end of a turn that only read (`reading-turn.ts`) and gave an answer. A turn that did anything, or that
- *   ended with no reply, leaves it in sight, or brings it back: no wish is lost with a ferret that broke off.
+ * - A task is born SEEN and goes out of sight at the end of a turn when the ferret only read (`reading-turn.ts`) since the task was made, and gave an answer.
+ *   Anything it did, or an end with no reply, leaves the task in sight, or brings it back: no wish is lost with a ferret that broke off.
  * - It has no field of its own. {@link FIRST_MESSAGE} names what the task was made for; out of sight is `private` by DEFAULT, which no other task of the
  *   owner's own on the top level is. Every write of it shows it (`BoardService.write`), and a build that does not know this reads a private task.
  */
-import type { Task, TaskId } from '../../../contract/index.ts';
+import { prHistory, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
-import { type TurnCameTo, turnCameTo } from './reading-turn.ts';
+import { sinceThen, type TurnCameTo, turnCameTo } from './reading-turn.ts';
 import type { TranscriptEvent } from './transcript-events.ts';
-import { BOARD_CHECK_TAIL, lastTurn } from './turn-check.ts';
+import { BOARD_CHECK_TAIL } from './turn-check.ts';
 import { deriveTaskTitle, isBornTitle } from './task-title.ts';
 import { type VisibilityFacts, defaultVisibility, withDefaultVisibility } from './visibility.ts';
 
@@ -35,7 +35,7 @@ export const isHeldReady = (task: HeldFacts): boolean => forFirstMessage(task) &
 /** Whether nothing was ever done with it, so that a turn that only read may take it out of sight. */
 export const isUntouched = (task: Task): boolean =>
   forFirstMessage(task) &&
-  task.links.prs.length === 0 &&
+  prHistory(task).length === 0 &&
   task.links.branch === null &&
   task.links.commits.length === 0 &&
   task.files.length === 0 &&
@@ -109,7 +109,7 @@ export class HeldReady {
     try {
       const task = await this.taskOf(ferret);
       if (task === undefined) return;
-      const came = await this.cameTo(ferret);
+      const came = await this.cameTo(ferret, task);
       if (came === 'answered') {
         if (!isHeldReady(task))
           await this.ports.write(task.id, held => (isUntouched(held) ? { ...held, visibility: 'private' } : null));
@@ -132,7 +132,8 @@ export class HeldReady {
   /** Whether the ferret, saying done, only answered a question: then there is no task to speak of. */
   async isPlainAnswer(ferret: string): Promise<boolean> {
     try {
-      return (await this.taskOf(ferret)) !== undefined && (await this.cameTo(ferret)) !== 'worked';
+      const task = await this.taskOf(ferret);
+      return task !== undefined && (await this.cameTo(ferret, task)) !== 'worked';
     } catch {
       return false;
     }
@@ -144,7 +145,7 @@ export class HeldReady {
     return task !== undefined && isUntouched(task) ? task : undefined;
   }
 
-  private async cameTo(ferret: string): Promise<TurnCameTo> {
-    return turnCameTo(lastTurn(await this.ports.tail(ferret, BOARD_CHECK_TAIL)));
+  private async cameTo(ferret: string, task: Task): Promise<TurnCameTo> {
+    return turnCameTo(sinceThen(await this.ports.tail(ferret, BOARD_CHECK_TAIL), task.createdAt, BOARD_CHECK_TAIL));
   }
 }

@@ -24,7 +24,7 @@ const DIRECTORY = {
 
 const treeWith = (...tasks: Parameters<typeof boardTask>[0][]) => {
   const ports = world({
-    store: new MemoryBoardStore(tasks.map(overrides => boardTask({ ask: AGENT_ASK, ...overrides }))),
+    store: MemoryBoardStore.ofParts(tasks.map(overrides => boardTask({ ask: AGENT_ASK, ...overrides }))),
     parents: new FakeParents(PARENTS),
     helpers: DIRECTORY,
   });
@@ -89,7 +89,7 @@ describe('claiming a card', () => {
     });
   });
 
-  it('should start a card nobody triaged on the quick path: Doing, no spec, a quick triage record', async () => {
+  it('should start a part of a triaged card on the quick path: Doing, no spec, a quick triage record', async () => {
     // Arrange
     const { ports, service } = treeWith({ owner: 'lead', ask: AGENT_ASK });
 
@@ -106,11 +106,11 @@ describe('claiming a card', () => {
       type: 'staged',
       from: 'triage',
       to: 'work',
-      reason: 'started without triage',
+      reason: 'part of &F9001, triaged there',
     });
   });
 
-  it('should refuse a claim of the owner’s own untriaged ask with the triage command, and write nothing', async () => {
+  it('should refuse a claim of the owner’s own untriaged ask, send the helper to its lead, and write nothing', async () => {
     // Arrange
     const { ports, service } = treeWith({ owner: 'lead', ask: { text: 'build the board', source: 'owner' } });
 
@@ -118,10 +118,7 @@ describe('claiming a card', () => {
     const error = await refusal(service.act('F1', claim, ferret('child')));
 
     // Assert
-    should(error.message).containEql('fy task triage F1 --kind');
-    should(error.message).containEql('--size');
-    should(error.message).containEql('--risk');
-    should(error.message).containEql('--discovery');
+    should(error.message).equal('&F1 is not triaged yet: ask your lead to triage it. Your own work goes on.');
     should(ports.store.cards.get('F1')?.assignee).be.null();
     should(ports.store.cards.get('F1')?.work.stage).equal('triage');
   });
