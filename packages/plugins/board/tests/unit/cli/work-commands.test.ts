@@ -173,8 +173,10 @@ describe('WorkController.triage', () => {
     for (const over of kept) should(await said({ triage: triage(over) })).equal(plan + next);
     // Whatever the kind, the plan comes first, with the template of that kind; only a make task is offered the tiny way out.
     const planOf = (kind: string): string => plan.replace('--template make', `--template ${kind}`);
-    for (const kind of ['act', 'find-out', 'watch'])
-      should(await said({ kind, triage: triage() })).equal(planOf(kind) + next);
+    for (const kind of ['act', 'find-out']) should(await said({ kind, triage: triage() })).equal(planOf(kind) + next);
+    should(await said({ kind: 'watch', triage: triage() })).startWith(
+      `${planOf('watch')}${next}\nStart it with \`fy watch start F7 `,
+    );
     // Another next step has its own rules.
     should(await said({ triage: triage() }, {}, { route: 'discovery' })).startWith('&F7 triaged — next: discovery');
   });
@@ -256,6 +258,26 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).containEql('say so in that message: "You asked for a loop.');
     should(output.lines[0]).not.match(/agenda|item/iu);
     should(output.lines[0]).not.containEql('shown to the owner on the task');
+  });
+
+  it('should tell how a Watch starts and never to finish it, and who can switch watches on where they are off', async () => {
+    const said = async (stage: 'work' | 'triage', loopsOff = false, agendaOff = false) => {
+      const { gateway, output, work } = controller({}, loopsOff, agendaOff);
+      gateway.answer = moveOf({ kind: 'watch', stage }, { route: 'spec' });
+      await work.triage('F7', { ...FLAGS, kind: 'watch' });
+      return output.lines[0] ?? '';
+    };
+    const tiny = await said('work');
+    should(tiny).containEql('&F7 triaged — a tiny Watch, at work. Start it with `fy watch start F7 ');
+    should(tiny).containEql('never mark it done before');
+    should(tiny).not.containEql('task stage F7 done');
+    should(await said('triage')).match(/next: spec[\s\S]+\nStart it with `fy watch start F7 /u);
+    const off = await said('work', true);
+    should(off).containEql(
+      'it is off here. Ask the owner on the agenda to switch it on: `fy plugin on loops --with-needs`',
+    );
+    should(off).not.containEql('watch start');
+    should(await said('triage', true, true)).containEql('Ask the owner in your last message');
   });
 
   it('should say no word of a loop there while Loops is off', async () => {

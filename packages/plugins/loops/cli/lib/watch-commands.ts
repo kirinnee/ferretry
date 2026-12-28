@@ -9,6 +9,8 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
+import { readTask } from '@ferretry/plugin-board/contract';
+import { z } from 'zod';
 import { LoopsEndpoints, type WatchRow } from '../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
 import { WATCH_APPROVAL_ON_AGENDA } from '../../contract/watch-approval.ts';
@@ -85,6 +87,21 @@ const statusOf = (row: WatchRow, onAgenda: boolean = WATCH_APPROVAL_ON_AGENDA): 
     : `WAITING FOR THE OWNER: only the owner approves this, ${onAgenda ? 'on its agenda item or ' : ''}by typing ${SHOWN_COMMANDS.watchApprove(row.task, row.digest)} themselves; nothing runs until then`;
 };
 
+/** The lead of the topic a task is on, or the sentence that says why there is none to wake. */
+const topicLead = async (
+  client: PluginClient,
+  taskId: string,
+): Promise<{ readonly lead: string } | { readonly why: string }> => {
+  const name = 'name the ferret to wake: --wake <ferret>';
+  const { card: task } = readTask(await client.call('GET /v1/board/tasks/:taskId', { params: { taskId } }));
+  // A task that is not triaged yet holds the topic it was made for beside its Work block.
+  const topic = task.effectiveTopic ?? task.topic;
+  if (topic == null) return { why: `${taskId} is on no topic, so it has no lead: ${name}` };
+  const answer = await client.call('GET /v1/topics/:id', { params: { id: topic.id } });
+  const { lead } = z.object({ lead: z.string().optional() }).parse(answer);
+  return lead === undefined ? { why: `the topic of ${taskId} has no lead: ${name}` } : { lead };
+};
+
 function renderWatch(row: WatchRow): string {
   const s = row.stats;
   const lines = [
@@ -131,12 +148,18 @@ export function buildWatchVerbs(client: PluginClient, io: TerminalIo): Record<Wa
         rules.push(parsed.rule);
       }
       const until = textOf(invocation, 'until');
+      let wake = textOf(invocation, 'wake');
+      if (wake === undefined) {
+        const found = await topicLead(client, id);
+        if ('why' in found) return usage(found.why);
+        wake = found.lead;
+      }
       const spec = {
         probe: { kind: textOf(invocation, 'probe'), target: textOf(invocation, 'target'), timeoutSec: timeout },
         everySec: every,
         window: until === undefined ? 'forever' : { until },
         rules,
-        wake: textOf(invocation, 'wake'),
+        wake,
         decisionApi: has(invocation, 'api'),
         modelFilter: has(invocation, 'model'),
       };

@@ -159,7 +159,9 @@ export default definePlugin({
   },
   instructions: [
     // Each text speaks of its own thing only; a text about two is given only where both run (docs/launch-settings.md, "Texts stack").
-    { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' }, order: 0 },
+    // How work goes where nothing keeps tasks: the Board says it in its own words, with its commands.
+    { id: 'work', text: 'instructions/work.md', when: { withoutPlugin: 'board' }, order: 1 },
     { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
     {
       id: 'notify',

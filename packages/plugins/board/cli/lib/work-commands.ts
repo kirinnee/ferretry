@@ -30,6 +30,7 @@ import { refuse } from './errors.ts';
 import { patchProblems, readPatchText } from './patch-document.ts';
 import type { BoardOutput, TextFiles } from './ports.ts';
 import { taskTitleIssue } from './task-title.ts';
+import { watchNext } from './watch-next.ts';
 
 /** What the Work controller needs from the daemon: the two writes. */
 interface WorkGateway {
@@ -361,6 +362,17 @@ export class WorkController {
       return this.deps.output.success(
         `${formatTaskRef(response.card)} is a Discovery and at work: find it out, change nothing. It ends with its answer: \`${this.deps.binary} task answer ${response.card.id} --text "<what you found>"\`, with \`--next "<make|act|watch|discovery> | <title> | <what it changes>"\` for each task that comes out of it${made}.${titleStays(response, title)}`,
       );
+    const watch =
+      response.card.work.kind === 'watch'
+        ? watchNext(response.card.id, this.deps.binary, {
+            loops: (await this.deps.loopsOff?.()) === true,
+            agenda: (await this.deps.agendaOff?.()) === true,
+          })
+        : undefined;
+    if (watch !== undefined && response.card.work.stage === 'work')
+      return this.deps.output.success(
+        `${formatTaskRef(response.card)} triaged — a tiny Watch, at work${made}. ${watch}${titleStays(response, title)}`,
+      );
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
       const agendaOff = (await this.deps.agendaOff?.()) === true;
@@ -382,7 +394,7 @@ export class WorkController {
       return this.deps.output.success(
         `${formatTaskRef(response.card)} triaged${made}. ${response.next}${titleStays(response, title)}`,
       );
-    const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}${titleStays(response, title)}`;
+    const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}${titleStays(response, title)}${watch === undefined ? '' : `\n${watch}`}`;
     // A make task going to its spec is handed the open work its plan must say how it fits (`## Fits with the open work`).
     this.deps.output.success(
       response.openWork === undefined

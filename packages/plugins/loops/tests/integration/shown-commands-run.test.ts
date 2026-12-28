@@ -350,6 +350,11 @@ beforeAll(async () => {
   // A ferret's task lands only on a board that is ON, and Unfiled is off by default: the owner switches it on, as he does at the machine.
   const on = await fy(['board', 'on', '--project', 'Unfiled']);
   if (on.code !== 0) throw new Error(`fy board on answered ${String(on.code)}: ${on.err}${on.out}`);
+  // The watch's task is the lead's own, on a topic of its own: a watch started without a name wakes that topic's lead.
+  const page = await file('bench.yaml', 'title: The cedar bench\npremise: It stands outside.\ntabs: []\n');
+  const made = await fy(['topic', 'new', '--file', page], 'lead');
+  const topic = /#(T\d+)/u.exec(made.out)?.[1];
+  if (topic === undefined) throw new Error(`fy topic new answered ${String(made.code)}: ${made.err}${made.out}`);
   // Five real tasks through the real `fy task new`; the ids are the daemon's.
   for (const key of Object.keys(ids) as (keyof typeof ids)[]) {
     // The supersede task is made by the second ferret, so it is that ferret's task (its owner); the lead holds it (the assignee).
@@ -367,9 +372,10 @@ beforeAll(async () => {
         'https://example.test/pine-ledger',
         '--assignee',
         LEAD_NAME,
+        ...(key === 'watch' ? ['--thread', topic, '--new'] : []),
         '--json',
       ],
-      key === 'supersede' ? 'second' : 'owner',
+      key === 'supersede' ? 'second' : key === 'watch' ? 'lead' : 'owner',
     );
     if (made.code !== 0)
       throw new Error(
