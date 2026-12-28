@@ -157,90 +157,42 @@ describe('the reader', () => {
 
 describe('the run of agy usage', () => {
   const kernelOf = (
-    child: {
-      out?: string[];
-      bytes?: number;
-      code?: number | null;
-      killed?: string[];
-      throwKill?: boolean;
-      broken?: boolean;
-    },
+    answer: { stdout?: string; exitCode?: number | null; refuse?: boolean },
     record: { program?: string; args?: readonly string[]; options?: unknown } = {},
-    timers: (() => void)[] = [],
   ) =>
     ({
-      clock: {
-        after: (_duration: unknown, run: () => void) => {
-          timers.push(run);
-          return () => undefined;
-        },
-      },
       spawn: {
-        start: (program: string, args: readonly string[], options: unknown) => {
+        run: async (program: string, args: readonly string[], options: unknown) => {
           Object.assign(record, { program, args, options });
+          if (answer.refuse === true) throw new Error('over the cap, or the time ran out');
           return {
-            stdout: new ReadableStream<Uint8Array>({
-              start: c => {
-                for (const piece of child.out ?? []) c.enqueue(new TextEncoder().encode(piece));
-                if (child.broken === true) c.error(new Error('cut'));
-                if (child.bytes !== undefined) c.enqueue(new Uint8Array(child.bytes));
-                if (child.broken !== true) c.close();
-              },
-            }),
-            stderr: new ReadableStream<Uint8Array>({
-              start: c => {
-                c.enqueue(new TextEncoder().encode('noise'));
-                if (child.broken === true) c.error(new Error('cut'));
-                else c.close();
-              },
-            }),
-            kill: (signal: string) => {
-              child.killed?.push(signal);
-              if (child.throwKill === true) throw new Error('gone');
-            },
-            exited: Promise.resolve(child.code === undefined ? 0 : child.code),
+            exitCode: answer.exitCode === undefined ? 0 : answer.exitCode,
+            signal: null,
+            stdout: answer.stdout ?? '',
+            stderr: 'noise',
           };
         },
       },
     }) as never;
 
-  test('runs the program with usage --json, the machine sign-in home and a sealed environment, and returns what it printed', async () => {
+  test('runs the program with usage --json, the machine sign-in home, a sealed environment, a time limit and a byte cap, and returns what it printed', async () => {
     const record: { program?: string; args?: readonly string[]; options?: Record<string, unknown> } = {};
-    const text = await runAgyUsage(kernelOf({ out: ['{"a":', '1}'] }, record), '/state/home')('/pinned/antigravity');
+    const text = await runAgyUsage(kernelOf({ stdout: '{"a":1}' }, record), '/state/home')('/pinned/antigravity');
     expect(text).toBe('{"a":1}');
     expect(record.program).toBe('/pinned/antigravity');
     expect(record.args).toEqual(['usage', '--json']);
     expect(record.options).toMatchObject({
       sealed: true,
-      ownGroup: true,
+      maxBytes: 256 * 1024,
       env: { HOME: '/state/home', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     });
+    expect(record.options?.timeout).toBeDefined();
   });
 
-  test('a program that fails, or prints more than a usage answer can be, gives nothing', async () => {
-    expect(await runAgyUsage(kernelOf({ out: ['x'], code: 1 }), '/h')('/p')).toBeUndefined();
-    expect(await runAgyUsage(kernelOf({ out: ['x'], code: null }), '/h')('/p')).toBeUndefined();
-    const killed: string[] = [];
-    expect(await runAgyUsage(kernelOf({ bytes: 300 * 1024, killed }), '/h')('/p')).toBeUndefined();
-    expect(killed).toEqual(['SIGTERM']);
-  });
-
-  test('streams that break part way are no error: nothing is read, and the exit code decides', async () => {
-    expect(await runAgyUsage(kernelOf({ broken: true }), '/h')('/p')).toBe('');
-    expect(await runAgyUsage(kernelOf({ broken: true, code: 2 }), '/h')('/p')).toBeUndefined();
-  });
-
-  test('the time limit ends the program with a signal, and an already gone program is no error', async () => {
-    const timers: (() => void)[] = [];
-    const killed: string[] = [];
-    const text = await runAgyUsage(kernelOf({ out: ['{}'], killed }, {}, timers), '/h')('/p');
-    expect(text).toBe('{}');
-    timers[0]?.();
-    expect(killed).toEqual(['SIGTERM']);
-    // A program that is already gone when the limit fires: the kill throws, and that is no error.
-    const again: (() => void)[] = [];
-    expect(await runAgyUsage(kernelOf({ out: ['{}'], throwKill: true }, {}, again), '/h')('/p')).toBe('{}');
-    expect(() => again[0]?.()).not.toThrow();
+  test('a program that fails, is ended by a signal, or runs over the cap or the time (the run refuses) gives nothing', async () => {
+    expect(await runAgyUsage(kernelOf({ stdout: 'x', exitCode: 1 }), '/h')('/p')).toBeUndefined();
+    expect(await runAgyUsage(kernelOf({ stdout: 'x', exitCode: null }), '/h')('/p')).toBeUndefined();
+    expect(await runAgyUsage(kernelOf({ refuse: true }), '/h')('/p')).toBeUndefined();
   });
 });
 
