@@ -142,6 +142,39 @@ describe('the small card on Home', () => {
   });
 });
 
+describe('the Status card of Home, in credits', () => {
+  const credits = (over: Partial<StatusCreditsView> = {}): StatusCreditsView => ({
+    line: '10 of 15 credits left',
+    percent: 67,
+    becomes: 'Mon 10:00 AM: 67% becomes 93%',
+    back: [],
+    unit: '1 credit = a week of Pro',
+    counted: 3,
+    ...over,
+  });
+  const glance = (over: Partial<StatusCreditsView> = {}, of = 3) =>
+    renderToStaticMarkup(
+      <StatusMakersGlance credits={new Map([['claude', credits(over)]])} kinds={[kind({ percent: 70, of })]} />,
+    );
+  it('says the credits number and the refresh by credits, never the equal count (70%), so Home and Status say one number', () => {
+    const markup = glance();
+    expect(markup).toContain('67%');
+    expect(markup).not.toContain('70%');
+    expect(markup).toContain('Mon 10:00 AM: 67% becomes 93%');
+  });
+  it('says "N of M logins" whenever fewer logins are counted than the maker has, whatever the reason, and nothing when all are', () => {
+    expect(glance({ counted: 1 })).toContain('1 of 3 logins');
+    expect(glance({ counted: 3 })).not.toContain('of 3 logins');
+  });
+  it('keeps the equal count where no size is known at all', () => {
+    const { percent: _percent, becomes: _becomes, line: _line, ...bare } = credits();
+    const markup = renderToStaticMarkup(
+      <StatusMakersGlance credits={new Map([['claude', { ...bare, counted: 0 }]])} kinds={[kind({ percent: 70 })]} />,
+    );
+    expect(markup).toContain('70%');
+  });
+});
+
 describe('the spending bars of a maker', () => {
   const quarters = Array.from({ length: 96 }, (_, index) => (index === 95 ? 0.5 : 0));
   const hours = Array.from({ length: 24 }, (_, index) => (index === 20 ? 0.6 : 0));
@@ -234,7 +267,7 @@ describe('the spending bars of a maker', () => {
       back: ['Tue 9:00 AM +7 (9 %)', 'Wed 2:00 PM +10 (13 %)', 'Thu 3:00 PM +5 (6 %)'],
       unit: '1 credit = a week of Pro',
       notKnown: 'Size not known for cal: counted apart',
-      apartCount: 1,
+      counted: 1,
     });
     expect(markup).toContain('62.5 of 80 credits left');
     // ONE percent: the credits are the big number and its bar; the count of logins (35%) gives way, and so does its "how".
@@ -254,7 +287,7 @@ describe('the spending bars of a maker', () => {
       back: [],
       unit: '1 credit = a week of Plus',
       notKnown: 'Size not known for ada: counted apart',
-      apartCount: 1,
+      counted: 0,
     });
     // Where no size is known at all, the count of logins stays the big number, as before.
     expect(markup).toContain('35%');

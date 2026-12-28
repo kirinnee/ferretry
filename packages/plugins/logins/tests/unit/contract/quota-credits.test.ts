@@ -53,6 +53,8 @@ describe('creditsOf', () => {
     // The percent stands once, as the big number; what the next refresh makes of it is said by credits too.
     expect(one?.becomes).toBe('Mon 10:00 AM: 67% becomes 93%');
     expect(one?.unit).toBe('1 credit = a week of Pro');
+    // The two logins the percent is made of; the third (no plan word) is apart: "2 of 3 logins" is said from this count.
+    expect(one?.counted).toBe(2);
   });
   it('says when each refresh comes and how much it gives back, in credits and in percent of the total, in time order', () => {
     expect(one?.back.map(each => each.words)).toEqual(['Mon 10:00 AM +4 (27 %)', 'Tue 10:00 AM +1 (7 %)']);

@@ -13,7 +13,6 @@ import {
   RouteLink,
   type StatusBurnView,
   type StatusApartView,
-  type StatusCreditsView,
   StatusMakers,
 } from '@ferretry/app/ui';
 import {
@@ -23,6 +22,7 @@ import {
   type CreditsKind,
   creditsOf,
   creditText,
+  creditViews,
   firstRead,
   type LoginBurn,
   LoginBurnSchema,
@@ -31,7 +31,6 @@ import {
   LoginListSchema,
   type LoginView,
   LoginViewSchema,
-  notKnownWords,
   quotaTogether,
   signInsHash,
 } from '@ferretry/plugin-logins/contract';
@@ -130,24 +129,8 @@ export function burnViews(
   return views;
 }
 
-/** What each maker has in credits, for the page: the left of the total, when it comes back, what a credit is, who is counted apart. */
-export function creditViews(credits: readonly CreditsKind[]): ReadonlyMap<string, StatusCreditsView> {
-  return new Map(
-    credits.map(kind => {
-      const notKnown = notKnownWords(kind.notKnown.map(each => each.name));
-      const view: StatusCreditsView = {
-        ...(kind.line === undefined ? {} : { line: kind.line }),
-        back: kind.back.map(each => each.words),
-        unit: kind.unit,
-        ...(notKnown === undefined ? {} : { notKnown }),
-        ...(kind.percent === undefined ? {} : { percent: kind.percent }),
-        ...(kind.becomes === undefined ? {} : { becomes: kind.becomes }),
-        apartCount: kind.notKnown.length,
-      };
-      return [kind.id, view] as const;
-    }),
-  );
-}
+/** What each maker has in credits, for the page: Logins' own words, the same ones Home draws. */
+export { creditViews };
 
 /** A person's "Check now" on one login of one computer: `POST /v1/logins/:loginId/check`. Only a press calls it. */
 type LoginCheck = (connection: DaemonConnection, loginId: string) => Promise<LoginView>;

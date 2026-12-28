@@ -51,6 +51,8 @@ export interface CreditsKind {
   readonly becomes?: string;
   /** The coming refreshes in order of time, the ones that give credits back. */
   readonly back: readonly CreditsBack[];
+  /** How many logins the total and the percent are made of (those of known size that were read): "N of M logins" is said whenever N is smaller than M. */
+  readonly counted: number;
   /** Logins that count but whose size is not known: named, in no total, never 0. */
   readonly notKnown: readonly { readonly id: string; readonly name: string }[];
 }
@@ -107,6 +109,7 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
         ? {}
         : { becomes: `${quotaWhen(first.at, now, zone, 'short')}: ${String(percent)}% becomes ${String(after)}%` }),
       back,
+      counted: sized.length,
       notKnown,
     });
   }
@@ -116,3 +119,33 @@ export function creditsOf(logins: readonly LoginView[], now: number, zone?: stri
 /** "Size not known for cal, dan: counted apart", or nothing. It stands once on the page, naming them. */
 export const notKnownWords = (names: readonly string[]): string | undefined =>
   names.length === 0 ? undefined : `Size not known for ${names.join(', ')}: counted apart`;
+
+/** What a page draws of one maker's credits: the same words for Status and for Home, so the two never say two numbers for one thing. */
+export interface CreditsPage {
+  readonly line?: string;
+  readonly percent?: number;
+  readonly becomes?: string;
+  readonly back: readonly string[];
+  readonly unit: string;
+  readonly notKnown?: string;
+  readonly counted: number;
+}
+
+/** The credits of each maker as a page draws them, by maker id. */
+export function creditViews(credits: readonly CreditsKind[]): ReadonlyMap<string, CreditsPage> {
+  return new Map(
+    credits.map(kind => {
+      const notKnown = notKnownWords(kind.notKnown.map(each => each.name));
+      const view: CreditsPage = {
+        ...(kind.line === undefined ? {} : { line: kind.line }),
+        ...(kind.percent === undefined ? {} : { percent: kind.percent }),
+        ...(kind.becomes === undefined ? {} : { becomes: kind.becomes }),
+        back: kind.back.map(each => each.words),
+        unit: kind.unit,
+        counted: kind.counted,
+        ...(notKnown === undefined ? {} : { notKnown }),
+      };
+      return [kind.id, view] as const;
+    }),
+  );
+}

@@ -122,8 +122,8 @@ export interface StatusCreditsView {
   readonly unit: string;
   /** "Size not known for cal, dan: counted apart": it stands once on the page. */
   readonly notKnown?: string;
-  /** How many logins of this maker are counted apart (their size is not known): with some, the big number says of whom it is. */
-  readonly apartCount: number;
+  /** How many logins the credits are made of: where it is smaller than the maker's logins, the big number says "N of M logins", whatever the reason. */
+  readonly counted: number;
 }
 
 /** One row of bars: the height is the share of the tallest bar (never taller than the box), with the numbers said beside it. */
@@ -513,8 +513,8 @@ function Maker({
           <div className="fy-status__big" data-tone={usageTone(percent)}>
             <span className="fy-status__num">{`${String(percent)}%`}</span>
             <span className="fy-status__left">
-              {inCredits && credits.apartCount > 0
-                ? `left this week, ${String(kind.of - credits.apartCount)} of ${String(kind.of)} logins`
+              {inCredits && credits.counted < kind.of
+                ? `left this week, ${String(credits.counted)} of ${String(kind.of)} logins`
                 : 'left this week'}
             </span>
             {behind ? (
@@ -635,27 +635,36 @@ export function StatusMakers({
 /** The small card of a computer's first page: "Left this week", a line for each maker that has a number. No sum. It leads to Status. */
 export function StatusMakersGlance({
   kinds,
+  credits,
   to,
 }: {
   readonly kinds: readonly StatusKindView[];
+  /** What each maker has in credits, by maker id: where it is, the credits ARE the number (Home and Status say the same one). */
+  readonly credits?: ReadonlyMap<string, StatusCreditsView>;
   /** Where Status is. */
   readonly to?: string;
 }) {
-  const numbered = kinds.filter(kind => kind.percent !== undefined);
+  const numbered = kinds.filter(kind => kind.percent !== undefined || credits?.get(kind.id)?.percent !== undefined);
   return (
     <div className="fy-status__glance" data-status-glance="">
       <h3 className="fy-status__h">Left this week</h3>
       {numbered.length === 0 ? <p className="fy-status__small">No login has told us yet.</p> : null}
       {numbered.map(kind => {
-        const percent = wholeLeft(kind.percent ?? 0);
+        const mine = credits?.get(kind.id);
+        const inCredits = mine?.percent !== undefined;
+        const percent = inCredits ? mine.percent : wholeLeft(kind.percent ?? 0);
+        const refresh = inCredits ? mine.becomes : refreshLine(kind);
         return (
           <div className="fy-status__glance-row" data-status-glance-maker={kind.id} key={kind.id}>
             <span className="fy-status__glance-name">{kind.label}</span>
             <Meter label={`${kind.label}, week`} left={percent} thin />
             <b>{`${String(percent)}%`}</b>
+            {inCredits && mine.counted < kind.of ? (
+              <span className="fy-status__small">{`${String(mine.counted)} of ${String(kind.of)} logins`}</span>
+            ) : null}
             {kind.fiveStop === undefined ? (
-              refreshLine(kind) === undefined ? null : (
-                <span className="fy-status__small">{refreshLine(kind)}</span>
+              refresh === undefined ? null : (
+                <span className="fy-status__small">{refresh}</span>
               )
             ) : (
               <span className="fy-status__amber">{`Waits until ${kind.fiveStop.until}`}</span>

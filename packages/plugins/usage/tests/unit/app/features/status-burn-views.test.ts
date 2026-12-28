@@ -37,6 +37,7 @@ const claudeCredits: CreditsKind = {
   line: '16 of 20 credits left',
   becomes: 'Sun 1:30 PM: 80% becomes 100%',
   back: [],
+  counted: 2,
   notKnown: [],
 };
 const codexCredits: CreditsKind = {
@@ -166,12 +167,12 @@ describe('creditViews', () => {
       back: ['Sun 1:30 PM +4 (20 %)'],
       unit: '1 credit = a week of Pro',
       notKnown: 'Size not known for a: counted apart',
-      apartCount: 1,
+      counted: 2,
     });
   });
   it('says no total line and no counted-apart line where there is none', () => {
     const { line: _line, percent: _percent, becomes: _becomes, ...bare } = claudeCredits;
     const view = creditViews([bare]).get('claude');
-    expect(view).toEqual({ back: [], unit: '1 credit = a week of Pro', apartCount: 0 });
+    expect(view).toEqual({ back: [], unit: '1 credit = a week of Pro', counted: 2 });
   });
 });
