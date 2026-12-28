@@ -2,8 +2,11 @@
  * The browser entry for the PR page: the REAL `PullPageView` over a scripted client and FAKE data (no real repository,
  * login or account). Cases: `?case=long|merged|draft|paused|hostile|flood`. `?pixel=<url>` plants a remote image in the description so
  * a test can prove the page never requests it. `?theme=<family>-<mode>`.
+ * `?chat=dark|light`: the page beside a ferret's message box, in Paint. `&tab=files`: its changed files.
  */
+import { registerComposerQuoteTarget } from '@ferretry/app';
 import { RouterProvider } from '@ferretry/app/testing/router';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PullPageAnswerSchema } from '../../../../contract/index.ts';
 import type { PullsClient } from '../../../../app/lib/client.ts';
@@ -11,6 +14,14 @@ import { PullPageView } from '../../../../app/features/pr-page/pr-page.tsx';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+const chat = params.get('chat');
+if (chat !== null)
+  Object.assign(document.documentElement.dataset, {
+    theme: `watercolour-${chat}`,
+    style: 'paint',
+    palette: 'watercolour',
+    mode: chat,
+  });
 const kind = params.get('case') ?? 'long';
 const pixel = params.get('pixel') ?? 'https://tracker.invalid/pixel.png';
 
@@ -192,23 +203,80 @@ const answers: Record<string, unknown> = {
   paused: { kind: 'paused', until: '2026-02-03T16:00:00.000Z' },
 };
 
+const files = {
+  files: [
+    {
+      path: 'src/handoff.ts',
+      status: 'modified',
+      additions: 2,
+      deletions: 1,
+      patch:
+        '@@ -10,4 +10,5 @@ export const handoff\n const from = read(body);\n-return send(from);\n+const to = read(body.to);\n+return send(from, to);\n // the end',
+    },
+  ],
+  truncated: false,
+  unreadable: 0,
+  fromCache: false,
+};
 const client: PullsClient = {
-  call: (async () => PullPageAnswerSchema.parse(answers[kind])) as PullsClient['call'],
+  call: (async (route: string) =>
+    chat !== null && route.endsWith('/files')
+      ? files
+      : chat !== null && route.endsWith('/threads')
+        ? { threads: [], truncated: false, fetchedAt: '2026-02-03T15:30:00Z' }
+        : PullPageAnswerSchema.parse(answers[kind])) as PullsClient['call'],
+};
+
+const BOX = { daemonId: 'workstation', ferretId: 'zoe' };
+/** The message box the page stands beside. */
+function Box() {
+  const [draft, setDraft] = useState('');
+  useEffect(() => {
+    let now = '';
+    return registerComposerQuoteTarget({
+      ...BOX,
+      draft: () => now,
+      replaceDraft: next => {
+        now = next;
+        setDraft(next);
+      },
+    });
+  }, []);
+  return (
+    <textarea
+      aria-label="Message"
+      className="h-40 w-full rounded-control border border-border bg-surface p-sm text-fg"
+      onChange={event => setDraft(event.target.value)}
+      value={draft}
+    />
+  );
+}
+const address = {
+  project: '11111111-1111-4111-8111-111111111111',
+  owner: 'octo-fake',
+  name: 'ferretry-demo',
+  number: 42,
 };
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   // The real app always has a router, and the CI tab's run list reads it: without one the page threw and blanked.
   <RouterProvider>
-    <PullPageView
-      address={{
-        project: '11111111-1111-4111-8111-111111111111',
-        owner: 'octo-fake',
-        name: 'ferretry-demo',
-        number: 42,
-      }}
-      client={client}
-      daemon="workstation"
-      onNavigate={() => undefined}
-    />
+    {chat === null ? (
+      <PullPageView address={address} client={client} daemon="workstation" onNavigate={() => undefined} />
+    ) : (
+      <div className="mx-auto flex max-w-[640px] flex-col gap-md bg-bg p-xs">
+        <div style={{ height: 640 }}>
+          <PullPageView
+            address={address}
+            client={client}
+            daemon="workstation"
+            onNavigate={() => undefined}
+            side={{ chat: BOX, onBack: () => undefined, whole: '/whole' }}
+            tab={params.get('tab') === 'files' ? 'files' : 'conversation'}
+          />
+        </div>
+        <Box />
+      </div>
+    )}
   </RouterProvider>,
 );
