@@ -23,6 +23,7 @@ import {
   type TaskView,
 } from '../../contract/index.ts';
 import { designIn, useDesign, useDesignPages } from '../hooks/use-design.ts';
+import { useStill } from '../hooks/use-still.ts';
 import { useDocPlace } from '../hooks/use-doc-place.ts';
 import { usePageReads } from '../hooks/use-page-reads.ts';
 import type { BoardWriteError } from '../lib/board-client.ts';
@@ -296,9 +297,11 @@ function DesignReading({
   };
   const href = useCallback((page: string): string => designPagePath(task.id, page), [task.id]);
   const mine = approve === 'here';
+  // A second tap meant for "Next page" or "Try again" never says the yes: it takes a press only once the foot has stood still for a moment.
+  const still = useStill(`${open} ${String(version)} ${String(missing.length)} ${String(known)}`, APPROVE_SETTLE_MS);
   const button =
     !mine || !design.canApprove || now.version !== version || missing.length > 0 ? null : settled ? (
-      <ApproveSpec onApprove={say} version={version} waits={!whole} />
+      <ApproveSpec onApprove={say} version={version} waits={!whole || !still} />
     ) : (
       <div aria-hidden="true" className="fy-item-work__approve-wait" data-approve-waits="" />
     );
@@ -333,14 +336,22 @@ function DesignReading({
                       </button>
                     </p>
                   )}
-                  {!foot || next === undefined ? null : (
+                  {!foot || all.length < 2 ? null : (
+                    // Its place stays on the last page: the yes never moves to where this was just pressed.
                     <button
-                      aria-label={`Next page: ${next.title}`}
+                      aria-label={next === undefined ? undefined : `Next page: ${next.title}`}
                       className="kt-btn fy-work-doc__next"
-                      onClick={() => go(next.id)}
+                      disabled={next === undefined}
+                      onClick={next === undefined ? undefined : () => go(next.id)}
                       type="button"
                     >
-                      Next page <ArrowRight aria-hidden="true" size={14} />
+                      {next === undefined ? (
+                        'Last page'
+                      ) : (
+                        <>
+                          Next page <ArrowRight aria-hidden="true" size={14} />
+                        </>
+                      )}
                     </button>
                   )}
                   {button}
