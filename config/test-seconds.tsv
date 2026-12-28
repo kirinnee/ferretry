@@ -6496,7 +6496,7 @@ int	2.0	packages/app/tests/integration/ferret-asks.visual.test.ts
 int	5.5	packages/app/tests/integration/ferret-page-reveal.visual.test.ts
 int	0.4	packages/app/tests/integration/fullscreen-dialog.visual.test.ts
 int	1.1	packages/app/tests/integration/home-hooks-app.visual.test.ts
-int	8.9	packages/app/tests/integration/loading-in-place.visual.test.ts
+int	5.3	packages/app/tests/integration/loading-in-place.visual.test.ts
 int	2.1	packages/app/tests/integration/machine-stop.visual.test.ts
 int	17.8	packages/app/tests/integration/mobile-pages.visual.test.ts
 int	4.8	packages/app/tests/integration/notification-open.test.ts
@@ -6505,7 +6505,7 @@ int	17.8	packages/app/tests/integration/onboarding-e2e.visual.test.ts
 int	15.4	packages/app/tests/integration/paint-paper.visual.test.ts
 int	3.0	packages/app/tests/integration/pairing-code-leak.visual.test.ts
 int	10.6	packages/app/tests/integration/phone-list-place.visual.test.ts
-int	13.2	packages/app/tests/integration/phone-list-scroll.visual.test.ts
+int	9.6	packages/app/tests/integration/phone-list-scroll.visual.test.ts
 int	5.0	packages/app/tests/integration/plugin-frame.security.test.ts
 int	0.4	packages/app/tests/integration/plugin-panel.visual.test.ts
 int	10.4	packages/app/tests/integration/project-setup-resume.visual.test.ts
@@ -7401,7 +7401,7 @@ int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.s
 int	1.7	packages/plugins/conversation/tests/integration/app/fy-render-frame.visual.test.ts
 int	4.5	packages/plugins/conversation/tests/integration/app/fy-render-html.security.test.ts
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
-int	26.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
+int	25.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	6.3	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
 int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
@@ -7609,7 +7609,7 @@ int	4.6	packages/plugins/onboarding/tests/integration/app/setup-flow.visual.test
 int	0.0	packages/plugins/onboarding/tests/integration/onboarding-host.test.ts
 int	0.1	packages/plugins/opencode/tests/integration/session-store.test.ts
 int	3.8	packages/plugins/packs/tests/integration/app/pack-messages.visual.test.ts
-int	9.1	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
+int	5.7	packages/plugins/packs/tests/integration/app/pack-page.visual.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/adapters.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/guide-config.test.ts
 int	0.0	packages/plugins/packs/tests/integration/daemon/guide-snapshot.test.ts
@@ -7660,7 +7660,7 @@ int	3.0	packages/plugins/proxies/tests/integration/forwarder.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/proxies.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/worker-approval.test.ts
 int	0.4	packages/plugins/pulls/tests/integration/app/pr-page.visual.test.ts
-int	2.5	packages/plugins/pulls/tests/integration/app/project-ci.visual.test.ts
+int	1.6	packages/plugins/pulls/tests/integration/app/project-ci.visual.test.ts
 int	0.5	packages/plugins/pulls/tests/integration/app/pulls-list.visual.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/branch-pulls-loopback.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/cache-disk.test.ts
