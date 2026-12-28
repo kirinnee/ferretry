@@ -36,7 +36,8 @@ export const plainAnswers = ({
   readonly type: AskFull['type'] | undefined;
   /** The round, for an agenda item. */
   readonly round: AgendaRound | undefined;
-  readonly choices: readonly { readonly key: string }[];
+  /** A choice that draws itself (`custom`, a group that folds several options) opens in the item, so it is never plain. */
+  readonly choices: readonly { readonly key: string; readonly custom?: unknown }[];
   /** One of the answers is the owner's words. */
   readonly wordy: boolean;
 }): boolean =>
@@ -47,6 +48,7 @@ export const plainAnswers = ({
   round?.action.type !== 'form' &&
   choices.length > 0 &&
   choices.length <= MOST_IN_DOCK &&
+  !choices.some(choice => choice.custom !== undefined) &&
   !wordy &&
   !choices.some(choice => asksForWords(subject, choice.key));
 

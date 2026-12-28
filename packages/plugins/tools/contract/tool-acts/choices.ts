@@ -38,7 +38,7 @@ export function targetWords(target: string): string {
   const where = slash === -1 ? '' : target.slice(slash + 1);
   const place = where === '(cluster-wide)' ? 'the whole cluster' : where;
   const text = place === '' ? cluster : `${place} (${cluster})`;
-  return text.length > 44 ? `${text.slice(0, 43)}…` : text;
+  return text.length > 44 ? `${text.slice(0, 20)}…${text.slice(-23)}` : text;
 }
 
 /** The long buttons for one question: every whom × every how, each saying the whole sentence. `undefined` when the kind may not last. */

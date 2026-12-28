@@ -136,6 +136,7 @@ import { holdsNote, NoteBeforeYes, NoteLine } from './before-yes.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers } from './dock-answers.tsx';
 import { AfterLine, type AskChoice, AskChoices, AskNeed, choicesStandAlone } from './ask-need.tsx';
+import { foldGroups, groupsOf } from './ask-longer.tsx';
 import { askFormFor, askFromOf, contextStandsFirst } from './ask-renderers.tsx';
 import { currentRound, doneCount, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { OVERVIEW_TAB, TODO_TAB } from './item/item-parts.tsx';
@@ -913,15 +914,20 @@ export function AskPage({
           )
       : inWords !== undefined && !ownBox
         ? []
-        : answers.map(answer => ({
-            key: answer.key,
-            label: answer.label,
-            detail: details.get(answer.label),
-            recommended: answer.label === recommended.label,
-            tone: answerTone(right, answer.label),
-            half: lasting && details.get(answer.label) === undefined,
-            onPress: () => press(answer),
-          }));
+        : foldGroups(
+            answers.map(answer => ({
+              key: answer.key,
+              label: answer.label,
+              detail: details.get(answer.label),
+              recommended: answer.label === recommended.label,
+              tone: answerTone(right, answer.label),
+              half: lasting && details.get(answer.label) === undefined,
+              onPress: () => press(answer),
+            })),
+            groupsOf(shown?.options),
+            choice => choice.onPress(),
+            pressed,
+          );
   const need = shown === undefined ? undefined : needOf(shown);
   const contextFirst = open && owned && shown !== undefined && contextStandsFirst(shown);
   const background =

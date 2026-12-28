@@ -73,7 +73,7 @@ export const MAX_AGENDA_POINTS_LENGTH = 16_000;
 export const MAX_AGENDA_WHERE_LENGTH = 200_000;
 export const MAX_AGENDA_FOLDED_DETAIL_LENGTH = 200_000;
 export const MAX_AGENDA_SOURCE_REF_LENGTH = 512;
-export const MAX_AGENDA_ASK_OPTIONS = 12;
+export const MAX_AGENDA_ASK_OPTIONS = 16;
 export const MAX_AGENDA_ASK_OPTION_LENGTH = 120;
 /** The most fields a form carries, and the longest id one has. */
 export const MAX_AGENDA_FIELDS = 12;
@@ -110,6 +110,9 @@ export type AgendaSource = z.infer<typeof AgendaSourceSchema>;
 const AgendaAskOptionSchema = z.strictObject({
   label: singleLine(MAX_AGENDA_ASK_OPTION_LENGTH),
   description: singleLine(MAX_AGENDA_ASK_OPTION_DETAIL_LENGTH).optional(),
+  /** A button's name that folds the options of its group (`AskOptionSchema` in v2/input.ts says how they read). */
+  group: singleLine(40).optional(),
+  pick: z.tuple([singleLine(24), singleLine(32)]).optional(),
 });
 export type AgendaAskOption = z.infer<typeof AgendaAskOptionSchema>;
 
@@ -191,6 +194,9 @@ const AgendaTaskAnswerSchema = z.strictObject({
   label: singleLine(MAX_AGENDA_ASK_OPTION_LENGTH),
   does: AgendaAnswerEffectSchema,
   description: singleLine(MAX_AGENDA_ASK_OPTION_DETAIL_LENGTH).optional(),
+  /** A button's name that folds the options of its group (`AskOptionSchema` in v2/input.ts says how they read). */
+  group: singleLine(40).optional(),
+  pick: z.tuple([singleLine(24), singleLine(32)]).optional(),
 });
 export type AgendaTaskAnswer = z.infer<typeof AgendaTaskAnswerSchema>;
 

@@ -22,7 +22,7 @@ export const NOTICE_ONLY_TO_READ = 'Only to read. It goes once you have seen it.
 /** The stock line a notice carried until opening it stopped clearing it: a notice still open from then holds it, and it says nothing to do. */
 export const NOTICE_OLD_OPEN_CLEARS = 'Read it in the agenda; opening it clears it.';
 export const MAX_CONTEXT = 64_000;
-export const MAX_OPTIONS = 12;
+export const MAX_OPTIONS = 16;
 export const MAX_OPTION = 120;
 export const MAX_OPTION_DETAIL = 240;
 
@@ -110,10 +110,30 @@ export const WrittenFormFieldSchema = AgendaFormFieldSchema.superRefine((field, 
   if (path !== undefined) context.addIssue({ code: 'custom', path: [...path], message: UNSTORABLE_TEXT_MESSAGE });
 });
 
-export const AskOptionSchema = z.strictObject({
-  label: oneLine(MAX_OPTION),
-  description: oneLine(MAX_OPTION_DETAIL).optional(),
-});
+/** The most a group name and each of an option's two short words may hold. */
+export const MAX_OPTION_GROUP = 40;
+export const MAX_OPTION_PICK = [24, 32] as const;
+
+export const AskOptionSchema = z
+  .strictObject({
+    label: oneLine(MAX_OPTION),
+    description: oneLine(MAX_OPTION_DETAIL).optional(),
+    /**
+     * Options that share a group fold behind ONE button of that name; pressed, the page shows the first words of each as a row of choices,
+     * then the second words, and one button that carries the whole label. What is answered is the option's own label, so nothing that
+     * checks an answer changes. A group and its two words come together or not at all.
+     */
+    group: oneLine(MAX_OPTION_GROUP).optional(),
+    pick: z.tuple([oneLine(MAX_OPTION_PICK[0]), oneLine(MAX_OPTION_PICK[1])]).optional(),
+  })
+  .superRefine((option, context) => {
+    if ((option.group === undefined) !== (option.pick === undefined))
+      context.addIssue({
+        code: 'custom',
+        path: ['pick'],
+        message: 'an option names its group and its two words, or neither',
+      });
+  });
 export type AskOption = z.infer<typeof AskOptionSchema>;
 
 /** One tab of the ferret's own: bounded as v1's (≤ 6 tabs, ≤ 200 KB together). */
@@ -164,6 +184,32 @@ export const RaiseInputSchema = z
       context.addIssue({ code: 'custom', path: ['fields'], message: 'a form names its fields, and only a form' });
     if ((input.kind === 'choice') !== (input.options !== undefined))
       context.addIssue({ code: 'custom', path: ['options'], message: 'a choice names its options, and only a choice' });
+    const grouped = (input.options ?? []).filter(option => option.group !== undefined);
+    const groups = new Set(grouped.map(option => option.group));
+    const names = new Set((input.options ?? []).map(option => option.label.toLowerCase()));
+    for (const name of groups) {
+      if (grouped.filter(option => option.group === name).length < 2)
+        context.addIssue({
+          code: 'custom',
+          path: ['options'],
+          message: 'a group needs at least two options: one stands as itself',
+        });
+      if (names.has((name ?? '').toLowerCase()))
+        context.addIssue({
+          code: 'custom',
+          path: ['options'],
+          message: 'a group may not be named like one of the options: a press would be told apart from nothing',
+        });
+    }
+    const pairs = (input.options ?? []).flatMap(option =>
+      option.group === undefined ? [] : [`${option.group}\0${option.pick?.join('\0')}`],
+    );
+    if (new Set(pairs).size !== pairs.length)
+      context.addIssue({
+        code: 'custom',
+        path: ['options'],
+        message: 'two options of one group may not have the same two words: a press could stand for the other sentence',
+      });
     const labels = (input.options ?? []).map(option => option.label);
     if (new Set(labels).size !== labels.length)
       context.addIssue({ code: 'custom', path: ['options'], message: 'option labels must be unique' });

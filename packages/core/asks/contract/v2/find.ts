@@ -152,7 +152,16 @@ export const AskFullSchema = AskRowSchema.extend({
   recommendation: z.string().optional(),
   howToResolve: z.string().optional(),
   context: z.string().optional(),
-  options: z.array(z.strictObject({ label: z.string(), description: z.string().optional() })).optional(),
+  options: z
+    .array(
+      z.strictObject({
+        label: z.string(),
+        description: z.string().optional(),
+        group: z.string().optional(),
+        pick: z.tuple([z.string(), z.string()]).optional(),
+      }),
+    )
+    .optional(),
   snoozedUntil: z.string().optional(),
   closedAt: z.string().optional(),
   /** Why a closed ask closed without an answer: the raiser's reason, or `dismissed` for the owner's own clear. */

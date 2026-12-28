@@ -24,6 +24,8 @@ export interface AskChoice {
   /** In a list: shares its line with the short answer next to it. */
   readonly half?: boolean;
   readonly onPress: () => void;
+  /** Drawn in the place of this choice's button (a group that folds several options, `ask-longer.tsx`); gets whether the answers are off now. */
+  readonly custom?: (disabled: boolean) => ReactNode;
 }
 
 /** The longest label that still stands in a row of two or three. */
@@ -54,61 +56,67 @@ export function AskChoices({
   const watched = useAnswersWatched(choices.length > 1 ? choices.map(choice => choice.key).join('\n') : '', onBelow);
   return (
     <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined} ref={watched}>
-      {choices.map(choice => (
-        <Fragment key={choice.key}>
-          {confirm?.key !== choice.key ? null : (
-            <div className="fy-ask-confirm" data-ask-confirm="">
-              <label htmlFor={confirmField}>
-                To pick “{choice.label}”, type: <strong className="fy-ask-confirm__word">{confirm.text}</strong>
-              </label>
-              {/* A phone's keyboard must not change the word: no capital, no correction. Enter sends nothing. */}
-              <input
-                autoCapitalize="none"
-                autoComplete="off"
-                autoCorrect="off"
-                data-ask-confirm-word=""
-                data-warn-confirm=""
-                disabled={disabled || choice.held === true}
-                id={confirmField}
-                maxLength={200}
-                onChange={event => confirm.onTyped(event.target.value)}
-                spellCheck={false}
-                type="text"
-                value={confirm.typed}
-              />
-            </div>
-          )}
-          <Button
-            busy={pressed === choice.key}
-            className="fy-ask-choice"
-            data-answer={choice.key}
-            data-half={listed && choice.half === true ? '' : undefined}
-            data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
-            data-recommended={choice.recommended === true ? '' : undefined}
-            data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
-            disabled={
-              disabled || choice.held === true || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)
-            }
-            onClick={choice.onPress}
-            type="button"
-            variant={
-              choice.tone === 'danger'
-                ? 'destructive'
-                : choices.length === 1 && choice.label === 'Got it'
-                  ? 'primary'
-                  : 'secondary'
-            }
-          >
-            <span className="fy-ask-choice__words">
-              <span className="fy-ask-choice__top">
-                <span className="fy-ask-choice__label">{choice.label}</span>
-                {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
+      {choices.map(choice =>
+        choice.custom !== undefined ? (
+          <Fragment key={choice.key}>{choice.custom(disabled === true)}</Fragment>
+        ) : (
+          <Fragment key={choice.key}>
+            {confirm?.key !== choice.key ? null : (
+              <div className="fy-ask-confirm" data-ask-confirm="">
+                <label htmlFor={confirmField}>
+                  To pick “{choice.label}”, type: <strong className="fy-ask-confirm__word">{confirm.text}</strong>
+                </label>
+                {/* A phone's keyboard must not change the word: no capital, no correction. Enter sends nothing. */}
+                <input
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  data-ask-confirm-word=""
+                  data-warn-confirm=""
+                  disabled={disabled || choice.held === true}
+                  id={confirmField}
+                  maxLength={200}
+                  onChange={event => confirm.onTyped(event.target.value)}
+                  spellCheck={false}
+                  type="text"
+                  value={confirm.typed}
+                />
+              </div>
+            )}
+            <Button
+              busy={pressed === choice.key}
+              className="fy-ask-choice"
+              data-answer={choice.key}
+              data-half={listed && choice.half === true ? '' : undefined}
+              data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
+              data-recommended={choice.recommended === true ? '' : undefined}
+              data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
+              disabled={
+                disabled ||
+                choice.held === true ||
+                (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)
+              }
+              onClick={choice.onPress}
+              type="button"
+              variant={
+                choice.tone === 'danger'
+                  ? 'destructive'
+                  : choices.length === 1 && choice.label === 'Got it'
+                    ? 'primary'
+                    : 'secondary'
+              }
+            >
+              <span className="fy-ask-choice__words">
+                <span className="fy-ask-choice__top">
+                  <span className="fy-ask-choice__label">{choice.label}</span>
+                  {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
+                </span>
+                {words?.(choice)}
               </span>
-              {words?.(choice)}
-            </span>
-          </Button>
-        </Fragment>
-      ))}
+            </Button>
+          </Fragment>
+        ),
+      )}
     </div>
   );
 }

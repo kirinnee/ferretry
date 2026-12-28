@@ -44,6 +44,8 @@ describe('the buttons of the question', () => {
   test('a target is said in few words and never too long for a button', () => {
     expect(targetWords('https://prod.example:6443/garden')).toBe('garden (prod.example:6443)');
     expect(targetWords('https://prod.example:6443/(cluster-wide)')).toBe('the whole cluster (prod.example:6443)');
-    expect(targetWords(`https://${'a'.repeat(80)}/x`).length).toBeLessThanOrEqual(44);
+    const long = targetWords(`https://prod-${'a'.repeat(80)}-eu.example:6443/garden`);
+    expect(long.length).toBeLessThanOrEqual(44);
+    expect(long).toContain('eu.example:6443)');
   });
 });

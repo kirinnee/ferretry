@@ -28,6 +28,11 @@ export const MERGE_QUESTION_KEY = 'merge-press:';
 
 /** What the key of a question about a ferret's GitHub command (a row at Ask me) starts with. */
 export const GH_QUESTION_KEY = 'gh-ask:';
+
+/** What the key of a question about a ferret's command of a tool with a login (kubectl, aws, …) starts with. */
+export const TOOL_QUESTION_KEY = 'tool-ask:';
+/** The same for a command whose yes is for once only: keys, deletes, an unknown word, a program inside, rights. There is no long button. */
+export const TOOL_FINAL_QUESTION_KEY = `${TOOL_QUESTION_KEY}once:`;
 /** The same for a command that nobody can take back: something is deleted, or everybody sees it at once. */
 export const GH_FINAL_QUESTION_KEY = `${GH_QUESTION_KEY}final:`;
 /** The same for a command whose yes can last a while. */
@@ -49,6 +54,7 @@ const DAY_END = /^[0-9a-f]+:d([0-9]{1,4}):/u;
 const RIGHT_QUESTIONS: readonly RightQuestion[] = [
   { raiser: 'git-accounts', key: MERGE_QUESTION_KEY, no: ['No', 'no'] },
   { raiser: 'git-accounts', key: GH_QUESTION_KEY, no: ['No'], final: GH_FINAL_QUESTION_KEY },
+  { raiser: 'tools', key: TOOL_QUESTION_KEY, no: ['No'], final: TOOL_FINAL_QUESTION_KEY },
   { raiser: 'board', key: 'board.autonomy:', no: ['ask'] },
   // The yes to a design (`board.design:<task>:v<version>`): the task goes to its spec, and the spec is asked about by its own rules.
   { raiser: 'board', key: 'board.design:', no: ['change', 'not-now'], who: 'owner' },

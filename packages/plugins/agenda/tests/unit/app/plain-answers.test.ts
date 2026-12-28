@@ -86,3 +86,11 @@ describe('which item draws illustrations in its own tabs', () => {
     expect(ownTabsDraw(own as never, { kind: 'login' })).toBe(false);
   });
 });
+
+describe('a choice that draws itself', () => {
+  it('is never plain: a group that folds several options opens in the item, not on the message box', () => {
+    expect(
+      asked({ choices: [{ key: 'once' }, { key: 'no' }, { key: 'group:Allow for longer', custom: () => null }] }),
+    ).toBe(false);
+  });
+});
