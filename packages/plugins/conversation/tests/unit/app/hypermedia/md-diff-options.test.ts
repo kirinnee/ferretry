@@ -24,9 +24,14 @@ describe('the options of the rendered diff', () => {
   }
 
   it('is the same set for both, apart from the mode', () => {
+    // The same options by name and kind: a function is a new closure each call, so it is compared by being one.
+    const shape = (options: object): string[] =>
+      Object.entries(options).map(
+        ([key, value]) => `${key}:${typeof value === 'function' ? 'function' : JSON.stringify(value)}`,
+      );
     const { mode: m1, ...stranger } = viewOptions({ trust: 'stranger', mode: 'split' }, 'n');
     const { mode: m2, ...own } = viewOptions({ trust: 'own', mode: 'unified' }, 'n');
-    expect(stranger).toEqual(own);
+    expect(shape(stranger)).toEqual(shape(own));
     expect([m1, m2]).toEqual(['split', 'unified']);
   });
 

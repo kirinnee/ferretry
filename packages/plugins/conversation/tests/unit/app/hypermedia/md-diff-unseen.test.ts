@@ -73,6 +73,25 @@ describe('unseenLines', () => {
     expect(unseenSentence(lines)).toContain('and more');
   });
 
+  it('names a reference link whose definition is another, beside a marked word', () => {
+    const definitions = '\n[good]: https://good.example/i\n[bad]: https://bad.example/i\n';
+    expect(
+      unseen(`Get [the installer][good] 1.2\n${definitions}`, `Get [the installer][bad] 1.3\n${definitions}`).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('names an address with a bracket in it, beside a marked word', () => {
+    expect(
+      unseen('Get [it](https://x.example/a_(b)/good) 1.2\n', 'Get [it](https://x.example/a_(b)/bad) 1.3\n').length,
+    ).toBeGreaterThan(0);
+    expect(
+      unseen('Get [it](https://x.example/a\\)good) 1.2\n', 'Get [it](https://x.example/a\\)bad) 1.3\n').length,
+    ).toBeGreaterThan(0);
+    expect(
+      unseen('Get [it](<https://x.example/good>) 1.2\n', 'Get [it](<https://x.example/bad>) 1.3\n').length,
+    ).toBeGreaterThan(0);
+  });
+
   describe('a table, row by row', () => {
     const rows = (nine: string, two: string) => [
       `| one | [Download](https://x.example/1) |`,
